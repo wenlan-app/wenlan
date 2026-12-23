@@ -5,6 +5,7 @@
 use crate::error::ServerError;
 use crate::memory_routes::extract_agent_name;
 use crate::route_registry::{get, post, TrackedRouter};
+use crate::space_header::SpaceHeader;
 use crate::state::SharedState;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -81,9 +82,12 @@ pub struct AiChangesQuery {
 ///
 /// The setting that applies at `path` and where it comes from.
 pub async fn handle_get_note_ai_changes(
+    State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
     Query(query): Query<AiChangesQuery>,
 ) -> Result<Json<NoteAiChanges>, ServerError> {
+    crate::source_routes::refuse_source_outside_space(&state, header_space.as_deref(), &id).await?;
     let source = vault(&id)?;
     let path = vault_notes::normalize_key(&query.path)?;
     let config = wenlan_core::config::load_config();
@@ -135,13 +139,28 @@ pub struct ProposalsQuery {
     pub source_id: Option<String>,
 }
 
+/// Refuses a caller limited to one Space: a vault's notes belong to none, so
+/// a proposal and the note beside it are not for it.
+fn refuse_space_limit(header_space: Option<&str>) -> Result<(), ServerError> {
+    if header_space.is_none_or(|space| space.trim().is_empty()) {
+        return Ok(());
+    }
+    Err(ServerError::ValidationError(
+        "This connection is limited to one Space, and notes in a vault belong to none. \
+         Look at proposed note changes in Wenlan."
+            .into(),
+    ))
+}
+
 /// GET /api/notes/proposals?source_id=...
 pub async fn handle_list_note_proposals(
+    SpaceHeader(header_space): SpaceHeader,
     Query(query): Query<ProposalsQuery>,
-) -> Json<NoteProposalsResponse> {
-    Json(NoteProposalsResponse {
+) -> Result<Json<NoteProposalsResponse>, ServerError> {
+    refuse_space_limit(header_space.as_deref())?;
+    Ok(Json(NoteProposalsResponse {
         proposals: vault_notes::list_proposals(query.source_id.as_deref()),
-    })
+    }))
 }
 
 /// A note's path from either its absolute path or the id of a memory read
@@ -207,8 +226,10 @@ pub async fn handle_propose_note_change(
 /// GET /api/notes/proposals/{id}: the proposal beside the note as it is now.
 pub async fn handle_get_note_proposal(
     State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
 ) -> Result<Json<NoteProposalView>, ServerError> {
+    refuse_space_limit(header_space.as_deref())?;
     let proposal = vault_notes::load_proposal(&id)?;
     let source = vault(&proposal.source_id)?;
     let pages = pages_folder(&state).await;
@@ -218,8 +239,10 @@ pub async fn handle_get_note_proposal(
 
 /// DELETE /api/notes/proposals/{id}: decline. The note is not touched.
 pub async fn handle_dismiss_note_proposal(
+    SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
+    refuse_space_limit(header_space.as_deref())?;
     if !vault_notes::remove_proposal(&id)? {
         return Err(ServerError::NotFound(format!("proposal {id}")));
     }

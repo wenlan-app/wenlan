@@ -3,6 +3,7 @@
 
 use crate::error::ServerError;
 use crate::route_registry::{delete, get, post, TrackedRouter};
+use crate::space_header::SpaceHeader;
 use crate::state::{ServerState, SharedState};
 use axum::{
     extract::{Path, State},
@@ -36,7 +37,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/sources/{id}",
             delete(handle_remove_source_checked).patch(handle_update_source),
         )
-        .route("/api/sources/{id}/sync", post(handle_sync_source))
+        .route("/api/sources/{id}/sync", post(handle_sync_source_checked))
         .route(
             "/api/sources/{id}/unreadable-files",
             get(handle_unreadable_files),
@@ -142,13 +143,52 @@ fn is_google_drive_path(path: &std::path::Path) -> bool {
         .contains("/Library/CloudStorage/GoogleDrive-")
 }
 
+/// The Space this request is limited to, or `None` without a limit.
+async fn space_limit(
+    state: &SharedState,
+    header_space: Option<&str>,
+) -> Result<Option<wenlan_core::read_scope::ReadScope>, ServerError> {
+    if header_space.is_none_or(|space| space.trim().is_empty()) {
+        return Ok(None);
+    }
+    let db = { state.read().await.db.clone() }.ok_or(ServerError::DbNotInitialized)?;
+    crate::read_scope::effective_read_scope(&db, None, header_space)
+        .await
+        .map(Some)
+}
+
+/// Refuses a source that does not file into the Space this request is limited
+/// to, as if there were no such source.
+pub(crate) async fn refuse_source_outside_space(
+    state: &SharedState,
+    header_space: Option<&str>,
+    id: &str,
+) -> Result<(), ServerError> {
+    let Some(limit) = space_limit(state, header_space).await? else {
+        return Ok(());
+    };
+    let inside = wenlan_core::config::load_config()
+        .sources
+        .iter()
+        .any(|source| source.id == id && limit.matches(source.space.as_deref()));
+    if inside {
+        Ok(())
+    } else {
+        Err(ServerError::NotFound(format!("Source not found: {id}")))
+    }
+}
+
 // ===== Handlers =====
 
 /// GET /api/sources
+///
+/// A caller limited to one Space sees only the sources that file into it.
 pub async fn handle_list_sources(
     State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
 ) -> Result<Json<Vec<Source>>, ServerError> {
     let db = { state.read().await.db.clone() };
+    let limit = space_limit(&state, header_space.as_deref()).await?;
     let pending = match &db {
         Some(db) => db.pending_zotero_disconnects().await?,
         None => Vec::new(),
@@ -234,6 +274,9 @@ pub async fn handle_list_sources(
             }
         }
     }
+    if let Some(limit) = limit {
+        sources.retain(|source| limit.matches(source.space.as_deref()));
+    }
     for source in &mut sources {
         // Sources added before the flag existed: the path says what they are.
         if source.source_type == SourceType::Directory && !source.is_file {
@@ -255,7 +298,7 @@ pub async fn handle_list_sources(
 /// the default Space, and stores it: every concept of the bundle lands there.
 pub async fn handle_add_source(
     State(state): State<Arc<RwLock<ServerState>>>,
-    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    SpaceHeader(header_space): SpaceHeader,
     Json(body): Json<AddSourceRequest>,
 ) -> Result<Json<Source>, ServerError> {
     // The terminal sends a full path the way Windows spells it, `\\?\C:\…`.
@@ -495,9 +538,12 @@ fn okf_overlap_error(
 /// reads it. Turning follow back on sets `Active` (an `Unavailable` source also
 /// restarts as `Active`; the next sync re-checks its root).
 pub async fn handle_update_source(
+    State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
     Json(body): Json<UpdateSourceRequest>,
 ) -> Result<Json<Source>, ServerError> {
+    refuse_source_outside_space(&state, header_space.as_deref(), &id).await?;
     if body.follow_changes
         && wenlan_core::config::load_config()
             .sources
@@ -543,9 +589,11 @@ struct RemoveSourceQuery {
 }
 async fn handle_remove_source_checked(
     State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<RemoveSourceQuery>,
 ) -> Result<StatusCode, ServerError> {
+    refuse_source_outside_space(&state, header_space.as_deref(), &id).await?;
     match (query.expected_revision,query.expected_identity) {
         (Some(revision),Some(identity))=>{
             let db={state.read().await.db.clone().ok_or(ServerError::DbNotInitialized)?};
@@ -1347,8 +1395,10 @@ async fn prepare_queued_documents(
 /// "couldn't read this file" instead of showing it as still being indexed.
 pub async fn handle_unreadable_files(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<wenlan_types::sources::UnreadableFile>>, ServerError> {
+    refuse_source_outside_space(&state, header_space.as_deref(), &id).await?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -1360,6 +1410,15 @@ pub async fn handle_unreadable_files(
         .map(|(path, reason)| wenlan_types::sources::UnreadableFile { path, reason })
         .collect();
     Ok(Json(files))
+}
+
+async fn handle_sync_source_checked(
+    State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
+    Path(id): Path<String>,
+) -> Result<Json<SyncStatsResponse>, ServerError> {
+    refuse_source_outside_space(&state, header_space.as_deref(), &id).await?;
+    handle_sync_source(State(state), Path(id)).await
 }
 
 pub async fn handle_sync_source(
@@ -1938,6 +1997,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_source_outside_the_callers_space_is_not_there() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let env = DataDirGuard::new();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(
+                &env._tmp.path().join("db"),
+                Arc::new(wenlan_core::events::NoopEmitter),
+            )
+            .await
+            .unwrap(),
+        );
+        let folder = |name: &str| {
+            let path = env._tmp.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("photo.xyz"), "x").unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let state: SharedState = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let add = |name: &'static str, space: Option<&'static str>| {
+            handle_add_source(
+                State(state.clone()),
+                SpaceHeader(space.map(str::to_string)),
+                Json(AddSourceRequest {
+                    source_type: "directory".into(),
+                    path: folder(name),
+                    follow_changes: None,
+                }),
+            )
+        };
+        for space in ["work", "clinic"] {
+            db.create_space(space, None, false).await.unwrap();
+        }
+        let Json(work) = add("reports", Some("work")).await.unwrap();
+        let Json(clinic) = add("patients", Some("clinic")).await.unwrap();
+        let Json(unfiled) = add("scans", None).await.unwrap();
+
+        let work_only = || SpaceHeader(Some("work".into()));
+        let Json(seen) = handle_list_sources(State(state.clone()), work_only())
+            .await
+            .unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].id, work.id);
+        let Json(all) = handle_list_sources(State(state.clone()), SpaceHeader(None))
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3);
+
+        for id in [&clinic.id, &unfiled.id, &"no-such-source".to_string()] {
+            let missing = |result: Result<(), ServerError>| match result {
+                Err(ServerError::NotFound(text)) => {
+                    assert_eq!(text, format!("Source not found: {id}"))
+                }
+                other => panic!("{id}: {other:?}"),
+            };
+            let at = || (State(state.clone()), work_only(), Path(id.clone()));
+            let (s, h, i) = at();
+            missing(handle_sync_source_checked(s, h, i).await.map(drop));
+            let (s, h, i) = at();
+            missing(handle_unreadable_files(s, h, i).await.map(drop));
+            let (s, h, i) = at();
+            let stop = UpdateSourceRequest {
+                follow_changes: false,
+            };
+            missing(handle_update_source(s, h, i, Json(stop)).await.map(drop));
+            let (s, h, i) = at();
+            let query = axum::extract::Query(RemoveSourceQuery {
+                expected_revision: None,
+                expected_identity: None,
+            });
+            missing(handle_remove_source_checked(s, h, i, query).await.map(drop));
+        }
+        assert_eq!(wenlan_core::config::load_config().sources.len(), 3);
+
+        // Its own source works, and so does any source without a limit.
+        for (space, id) in [(work_only(), &work.id), (SpaceHeader(None), &clinic.id)] {
+            handle_sync_source_checked(State(state.clone()), space, Path(id.clone()))
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn import_once_source_registers_paused_and_patch_switches_it() {
         let _lock = crate::TEST_DATA_DIR_LOCK
             .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -1966,6 +2113,8 @@ mod tests {
         ));
 
         let Json(updated) = handle_update_source(
+            State(SharedState::default()),
+            SpaceHeader(None),
             Path(source.id.clone()),
             Json(UpdateSourceRequest {
                 follow_changes: true,
@@ -1980,6 +2129,8 @@ mod tests {
         ));
 
         let Json(updated) = handle_update_source(
+            State(SharedState::default()),
+            SpaceHeader(None),
             Path(source.id.clone()),
             Json(UpdateSourceRequest {
                 follow_changes: false,
@@ -1994,6 +2145,8 @@ mod tests {
         ));
 
         let missing = handle_update_source(
+            State(SharedState::default()),
+            SpaceHeader(None),
             Path("directory-missing".to_string()),
             Json(UpdateSourceRequest {
                 follow_changes: true,
@@ -2326,9 +2479,10 @@ mod tests {
             assert!(reported(&locked_dir, SKIP_REASON_UNREADABLE));
             assert_eq!(stats.errors, 1);
         }
-        let Json(unreadable) = handle_unreadable_files(State(state), Path(source_id))
-            .await
-            .unwrap();
+        let Json(unreadable) =
+            handle_unreadable_files(State(state), SpaceHeader(None), Path(source_id))
+                .await
+                .unwrap();
         assert_eq!(unreadable.len(), 1);
         assert_eq!(std::path::Path::new(&unreadable[0].path), grown_path);
     }
@@ -3069,7 +3223,9 @@ mod tests {
         let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
             .await
             .unwrap();
-        let Json(sources) = handle_list_sources(State(state.clone())).await.unwrap();
+        let Json(sources) = handle_list_sources(State(state.clone()), SpaceHeader(None))
+            .await
+            .unwrap();
         assert_eq!(
             sources[0].memory_count, 1,
             "one file is kept, edited or not"

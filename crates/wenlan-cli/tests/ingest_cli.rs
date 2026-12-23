@@ -322,6 +322,13 @@ fn sources_add_directory_sends_the_space_it_names() {
     let body: serde_json::Value = serde_json::from_str(&add.body).expect("JSON body");
     assert_eq!(body["source_type"], "directory");
     assert_eq!(add.space_header.as_deref(), Some("Research"));
+    // `--space` is a choice, not a limit: a source added before to another
+    // Space is still found and read.
+    let sync = reqs
+        .iter()
+        .find(|r| r.path.ends_with("/sync"))
+        .expect("POST sync");
+    assert_eq!(sync.space_header, None);
 }
 
 #[test]

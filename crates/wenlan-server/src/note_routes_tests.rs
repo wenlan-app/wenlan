@@ -277,6 +277,28 @@ async fn an_ai_change_lands_only_after_the_person_accepts_it() {
     assert_eq!(view["current"], "Launch in September.\n");
     assert_eq!(view["proposal"]["content"], "Launch in October.\n");
 
+    // A caller limited to one Space gets neither the proposal nor the note.
+    for (method, uri) in [
+        ("GET", "/api/notes/proposals".to_string()),
+        ("GET", format!("/api/notes/proposals/{id}")),
+        ("DELETE", format!("/api/notes/proposals/{id}")),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(&uri)
+            .header(crate::space_header::HEADER_NAME, "work")
+            .body(Body::empty())
+            .unwrap();
+        let reply = tower::ServiceExt::oneshot(&mut app, request).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        let bytes = axum::body::to_bytes(reply.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(text.contains("limited to one Space"), "{text}");
+        assert!(!text.contains("Launch"), "{text}");
+    }
+
     // The AI cannot accept its own change.
     let (status, _) = send(
         &mut app,
