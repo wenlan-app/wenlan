@@ -8,7 +8,7 @@ import { i18n } from "../../i18n";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
 import type { Page, SearchResult, SharedStatus, Space } from "../../lib/tauri";
-import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, listPagesExplicitBrowse, listShares, publishPageDraft, searchPages, sortMemoryTopics, teamStatus, updatePageDraft } from "../../lib/tauri";
+import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, listPagesExplicitBrowse, listShares, publishPageDraft, searchPages, sortMemoryTopics, teamJoinedLibrary, teamStatus, updatePageDraft } from "../../lib/tauri";
 import { clearPendingPairingCode } from "../../lib/pairingLink";
 import { setExperiment } from "../../lib/experiments";
 import Main from "./Main";
@@ -86,7 +86,7 @@ const homeRetiredState = vi.hoisted(() => ({ retired: false }));
 vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
 // Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
 vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: () => null, useActivityNeedsYou: () => false }));
-vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean }) => <div data-testid="section-list" data-section={props.section}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
+vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean; directoryTab?: string }) => <div data-testid="section-list" data-section={props.section} data-directory-tab={props.directoryTab}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
     eventListeners.set(event, handler);
@@ -107,6 +107,7 @@ vi.mock("../../lib/tauri", () => ({
   listShares: vi.fn().mockResolvedValue([]),
   teamStatus: vi.fn().mockRejectedValue(new Error("off")),
   teamMemberships: vi.fn().mockResolvedValue([]),
+  teamJoinedLibrary: vi.fn().mockResolvedValue({ teams: [] }),
   listMemoriesRich: vi.fn().mockResolvedValue([]),
   agentDisplayName: (tool: string) => tool,
   getAiMemoryImport: vi.fn().mockResolvedValue(undefined),
@@ -226,6 +227,7 @@ vi.mock("./Sidebar", () => ({
     activityCurrent?: boolean;
     onNavigateGraph?: () => void;
     onNavigatePages?: () => void;
+    onNavigateSkills?: () => void;
     onNavigateHome?: () => void;
     onNavigateSettings?: () => void;
     onNavigateSpaces?: (create: boolean) => void;
@@ -260,6 +262,7 @@ vi.mock("./Sidebar", () => ({
       <button type="button" onClick={props.onNavigateHome}>Open home</button>
       <button type="button" onClick={props.onCreatePage}>Sidebar new page</button>
       <button type="button" onClick={props.onNavigatePages}>Open wiki</button>
+      <button type="button" onClick={props.onNavigateSkills}>Open skills row</button>
       <button type="button" onClick={props.onNavigateSettings}>Open settings</button>
       <button type="button" onClick={props.onNavigateGraph}>Open graph</button>
       <button type="button" onClick={() => props.onNavigateSpaces?.(false)}>Open spaces</button>
@@ -728,6 +731,7 @@ describe("Main search", () => {
     vi.mocked(searchPages).mockResolvedValue([]);
     vi.mocked(listShares).mockReset().mockResolvedValue([]);
     vi.mocked(teamStatus).mockReset().mockRejectedValue(new Error("off"));
+    vi.mocked(teamJoinedLibrary).mockReset().mockResolvedValue({ teams: [] });
     takeRemotePairingLinkMock.mockReset();
     takeRemotePairingLinkMock.mockResolvedValue(null);
     takeOpenLinkMock.mockReset();
@@ -1550,6 +1554,19 @@ describe("Main search", () => {
     expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-space", "Work");
   });
 
+  it.each([["on", "skills"], ["off", "plugins"]] as const)("with the new sidebar %s, the Skills row opens the %s list", async (state, tab) => {
+    if (state === "on") {
+      localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+      vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    }
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: "Open skills row" }));
+    const list = await screen.findByTestId("section-list");
+    expect(list).toHaveAttribute("data-section", "skills");
+    expect(list).toHaveAttribute("data-directory-tab", tab);
+  });
+
   it("tells an owner to share a Space when their team has none", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
@@ -2205,7 +2222,6 @@ describe("Main search", () => {
   });
 
   it("shows recent pages in an empty search and opens the selected page", async () => {
-    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [activePage(draftPage("page-recent", "Research pages", ""), 2)] : []);
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1,
       entries: [{ id: "page-recent", title: "Research pages", visitedAt: Date.now() }],
@@ -2238,7 +2254,8 @@ describe("Main search", () => {
     expect(screen.queryByRole("button", { name: "Open Page: Private 0" })).not.toBeInTheDocument();
   });
 
-  it("fills desktop Search recents from the team side with the experiment off, past newer Private Spaces and an older Private page", async () => {
+  it("fills desktop Search recents from the team side with the experiment on, past newer Private Spaces and an older Private page", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = {
       teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]),
@@ -2268,6 +2285,69 @@ describe("Main search", () => {
     await waitFor(() => expect(recent.getAllByRole("button")).toHaveLength(6));
     teamPages.forEach((page) => expect(recent.getByRole("button", { name: `Open Page: ${page.title}` })).toBeInTheDocument());
     expect(recent.queryByRole("button", { name: "Open Page: Private notes" })).not.toBeInTheDocument();
+  });
+
+  it("with the experiment off, desktop Search recents take the newest six, then keep the team side's, as before", async () => {
+    const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = {
+      teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]),
+      inScope: (spaceName) => spaceName === "Team Space", teamWritable: [],
+    };
+    const privateSpaces = Array.from({ length: 5 }, (_, i) => space(`private-space-${i}`, `Private Space ${i}`));
+    listSpacesMock.mockResolvedValue(privateSpaces);
+    const teamPages = Array.from({ length: 6 }, (_, i) => ({ ...activePage(draftPage(`team-${i}`, `Team ${i}`, ""), 2), space: "Team Space" }));
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? teamPages : []);
+    localStorage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      entries: privateSpaces.map((privateSpace, i) => ({ id: privateSpace.id, name: privateSpace.name, visitedAt: Date.now() - i })),
+    }));
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      entries: teamPages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - 20 - i })),
+    }));
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    const recent = within(await screen.findByRole("region", { name: "Recently opened" }));
+    expect(await recent.findByRole("button", { name: "Open Page: Team 0" })).toBeInTheDocument();
+    expect(recent.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it.each([["on", true], ["off", false]] as const)("with the experiment %s, page search on a team's side keeps the side's matches past five of another side's", async (state, found) => {
+    if (state === "on") localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]), inScope: (spaceName) => spaceName === "Team Space", teamWritable: [] };
+    const matches = [
+      ...Array.from({ length: 5 }, (_, i) => ({ ...activePage(draftPage(`private-${i}`, `Private notes ${i}`, "notes"), 2), space: "Private Space" })),
+      { ...activePage(draftPage("team-page", "Team notes", "notes"), 2), space: "Team Space" },
+    ];
+    vi.mocked(searchPages).mockImplementation(async (_query, limit) => matches.slice(0, limit ?? 5));
+    useSearchMock.mockReturnValue({ query: "notes", setQuery: setSearchQueryMock, debouncedQuery: "notes", results: [] });
+    renderMain();
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(searchPages).toHaveBeenCalled());
+    if (found) expect(await screen.findByRole("button", { name: /Team notes/ })).toBeInTheDocument();
+    else {
+      expect(searchPages).toHaveBeenCalledWith("notes", 5);
+      await waitFor(() => expect(screen.getByText(/No close matches/)).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: /Team notes/ })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: /Private notes/ })).not.toBeInTheDocument();
+  });
+
+  it("UX-TEAM-MEMBER-8 Search on a joined team's side says the link stopped working, with no Retry", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const team = { key: "team:t1", hosted: false, shares: [], team: { id: "t1", name: "Acme" } } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]), inScope: (spaceName) => spaceName === "Team Space", teamWritable: [] };
+    vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "unreachable", reason: "link_ended" } }] } as never);
+    useSearchMock.mockReturnValue({ query: "notes", setQuery: setSearchQueryMock, debouncedQuery: "notes", results: [] });
+    renderMain();
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    const dialog = screen.getByRole("dialog", { name: "Search" });
+    expect(await within(dialog).findByText("Your link to Acme stopped working. Ask the team's owner for a new one.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Can't reach the team server/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("filters recent pages to the selected side in desktop Search when the experiment is on", async () => {

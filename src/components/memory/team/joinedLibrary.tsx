@@ -27,7 +27,7 @@ export function useJoinedTeamLibrary({ enabled = true }: { readonly enabled?: bo
   });
 }
 
-function teamName(team: JoinedTeamLibrary["team"], fallback: string): string {
+export function teamName(team: JoinedTeamLibrary["team"], fallback: string): string {
   return team?.name?.trim() || fallback;
 }
 
@@ -179,7 +179,7 @@ function linkEnded(library: JoinedTeamLibraryState): boolean {
 }
 
 /** The shown teams this computer joined whose pages cannot be read, and why. */
-function shownTeamsDown(
+export function shownTeamsDown(
   why: "away" | "link_ended",
   libraries: JoinedTeamLibraries | undefined,
   team: TeamGroup | "every" | null,

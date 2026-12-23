@@ -203,7 +203,8 @@ describe("NoteTabs", () => {
     ["New page", { createDisabled: false, home: true }],
     ["Home", { createDisabled: true, home: true }],
     ["the group's content", { createDisabled: true, home: false }],
-  ] as const)("moves focus to %s after the last tab closes, never to the page body", async (target, { createDisabled, home }) => {
+  ] as const)("with the new sidebar, moves focus to %s after the last tab closes, never to the page body", async (target, { createDisabled, home }) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const user = userEvent.setup();
     const content = document.createElement("div");
     content.id = "wiki-note-content";
@@ -223,6 +224,25 @@ describe("NoteTabs", () => {
       } else {
         expect(screen.getByRole("button", { name: target })).toHaveFocus();
       }
+    } finally {
+      content.remove();
+      localStorage.removeItem("wenlan-experiment-new-sidebar");
+    }
+  });
+
+  it("with the new sidebar off, leaves focus where it falls when the last tab closes and there is no New page, as before", async () => {
+    const user = userEvent.setup();
+    const content = document.createElement("div");
+    content.id = "wiki-note-content";
+    document.body.append(content);
+    try {
+      const { props, rerender } = renderTabs({ tabs: [tabs[0]], onHome: vi.fn(), onCreate: undefined });
+      screen.getByRole("button", { name: "Close First page" }).focus();
+      await user.keyboard("{Enter}");
+      rerender(<NoteTabs {...props} tabs={[]} activeKey={undefined} />);
+      expect(screen.getByRole("button", { name: "Home" })).not.toHaveFocus();
+      expect(content).not.toHaveFocus();
+      expect(document.body).toHaveFocus();
     } finally {
       content.remove();
     }

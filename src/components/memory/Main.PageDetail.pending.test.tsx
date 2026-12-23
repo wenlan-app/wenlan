@@ -600,15 +600,28 @@ describe("Main published PageDetail navigation guards", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
   });
 
-  it("moves focus to the central group when the last right-hand tab closes, never to the page body", async () => {
+  it("with the new sidebar, moves focus to the central group when the last right-hand tab closes, never to the page body", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.pointer({ keys: "[MouseRight]", target: document.querySelector<HTMLElement>('[data-note-tab-group="primary"] [role="tab"][aria-selected="true"]')! });
+      await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
+      const right = await screen.findByRole("region", { name: "Right pages" });
+      await user.click(within(right).getByRole("button", { name: /^Close / }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
+      expect(document.body).not.toHaveFocus();
+      expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
+    } finally { localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("with the new sidebar off, leaves focus where it falls when the last right-hand tab closes, as before", async () => {
     const { user } = renderMain({ initialPageId: "page-one" });
     await user.pointer({ keys: "[MouseRight]", target: document.querySelector<HTMLElement>('[data-note-tab-group="primary"] [role="tab"][aria-selected="true"]')! });
     await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
     const right = await screen.findByRole("region", { name: "Right pages" });
     await user.click(within(right).getByRole("button", { name: /^Close / }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
-    expect(document.body).not.toHaveFocus();
-    expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
+    expect(document.body).toHaveFocus();
   });
 
   const moveToRightGroup = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -716,6 +729,27 @@ describe("Main published PageDetail navigation guards", () => {
       expect(fromCentral).toHaveAttribute("data-folder", "Browsed");
       expect(fromRight).toHaveAttribute("data-folder", "");
     } finally { localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("on a team's side with no Space this person may write in, neither group's New page starts a Private draft", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Team A", host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only: true }] as never);
+    const error = vi.spyOn(toast, "error");
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      const right = await moveToRightGroup(user);
+      const central = document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!;
+      await waitFor(() => expect(within(central).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      await user.click(within(central).getByRole("button", { name: "New page" }));
+      expect(screen.queryByTestId("draft-editor")).toBeNull();
+      expect(error).toHaveBeenCalledTimes(2);
+      expect(error).toHaveBeenCalledWith("You can’t create pages in this team.");
+    } finally {
+      error.mockRestore();
+      localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar");
+    }
   });
 
   it("with the new sidebar off, the right group's New page starts a draft with no Space and no folder, as before", async () => {

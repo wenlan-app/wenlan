@@ -4,6 +4,7 @@ import { House, Plus, X } from "@phosphor-icons/react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { isTileView, type NoteTab } from "./noteTabState";
+import { useExperiment } from "../../../lib/experiments";
 import "./noteTabs.css";
 type NoteTabsProps<T extends NoteTab> = {
   readonly tabs: readonly T[];
@@ -51,6 +52,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
   const list = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const homeButton = useRef<HTMLButtonElement>(null);
+  const [newSidebar] = useExperiment("new-sidebar");
   const closing = useRef<{ key: string; index: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);
@@ -65,13 +67,15 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     if (!pending || tabs.some(tab => tab.key === pending.key)) return;
     closing.current = null;
     if (tabs.length === 0) {
-      focusGroup([createButton.current, homeButton.current], contentId);
+      // Off, New page takes focus when it is there, as before.
+      if (newSidebar) focusGroup([createButton.current, homeButton.current], contentId);
+      else createButton.current?.focus();
       return;
     }
     const buttons = list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     const active = tabs.findIndex(tab => tab.key === activeKey);
     buttons?.[active >= 0 ? active : Math.min(pending.index, tabs.length - 1)]?.focus();
-  }, [tabs, activeKey, contentId]);
+  }, [tabs, activeKey, contentId, newSidebar]);
   useEffect(() => {
     const strip = list.current;
     if (!strip) return;

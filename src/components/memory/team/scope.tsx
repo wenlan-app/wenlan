@@ -62,13 +62,16 @@ export function useScopeState(): ScopeState {
   // with no shares there, it is on no team.
   const status = useTeamStatus({ enabled: !__WENLAN_REVIEW__ });
   const memberships = useTeamMemberships({ enabled: !__WENLAN_REVIEW__ });
-  // Each query keeps its latest good answer: a reset or a failed refetch later
-  // never sends a screen back to waiting, nor back to an older answer.
+  // With the new sidebar, each query keeps its latest good answer: a reset or
+  // a failed refetch later never sends a screen back to waiting, nor back to
+  // an older answer. Off, the window reads each query as it stands.
+  const [newSidebar] = useExperiment("new-sidebar");
   const latest = useRef<{ shares?: typeof shares.data; status?: typeof status.data; memberships?: typeof memberships.data }>({});
   if (shares.data !== undefined) latest.current.shares = shares.data;
   if (status.data !== undefined) latest.current.status = status.data;
   if (memberships.data !== undefined) latest.current.memberships = memberships.data;
-  const { shares: sharesData, status: statusData, memberships: membershipsData } = latest.current;
+  const { shares: sharesData, status: statusData, memberships: membershipsData } = newSidebar
+    ? latest.current : { shares: shares.data, status: status.data, memberships: memberships.data };
   const teams = useMemo(() => teamGroups(sharesData, statusData, membershipsData), [sharesData, statusData, membershipsData]);
   const [chosen, setChosen] = useState(readStored);
   const team = teams.find((group) => group.key === chosen) ?? null;

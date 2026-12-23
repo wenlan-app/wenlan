@@ -65,7 +65,7 @@ import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
 import { ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
-import { shownJoinedTeamPages, useJoinedTeamLibrary } from "./team/joinedLibrary";
+import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
@@ -280,17 +280,19 @@ export default function Main({
     setSecondaryOpen(present);
     if (!present) { focusedGroup.current = "primary"; setActiveNoteGroupId("primary"); }
   }, []);
+  const [newSidebarOn] = useExperiment("new-sidebar");
   // The right group takes its whole strip with it when its last tab closes, so
-  // focus it held falls to the page body: it goes to the group that stays.
+  // focus it held falls to the page body: with the new sidebar it goes to the
+  // group that stays. Off, it stays where it fell, as before.
   const secondaryWasOpen = useRef(false);
   useLayoutEffect(() => {
-    if (secondaryWasOpen.current && !secondaryOpen && document.activeElement === document.body) {
+    if (newSidebarOn && secondaryWasOpen.current && !secondaryOpen && document.activeElement === document.body) {
       const strip = document.querySelector('[data-note-tab-group="primary"]');
       const find = (selector: string) => strip?.querySelector<HTMLElement>(selector);
       focusGroup([find('[role="tab"][aria-selected="true"]'), find(".note-tab-create"), find(".note-tab-home")]);
     }
     secondaryWasOpen.current = secondaryOpen;
-  }, [secondaryOpen]);
+  }, [secondaryOpen, newSidebarOn]);
   const pendingDraftNavigationRef = useRef<{
     readonly action: (sourceView: View) => void;
     readonly refuse: () => void;
@@ -834,11 +836,19 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
+  // With the new sidebar, a new page on a team's side goes in a Space of the
+  // team this person may write in: with none, it is refused, never Private.
+  const refusesTeamDraft = (next: View): boolean => {
+    if (!newSidebarOn || !teamSide || next.kind !== "page-draft" || next.space || next.draftId || next.sessionKey != null) return false;
+    toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam"));
+    return true;
+  };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
     let next = onSide(requested);
     // Until the teams load, a new page has no side to go to; a draft already
     // started has one.
     if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
+    if (refusesTeamDraft(next)) { onRefused?.(); return; }
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
@@ -992,7 +1002,7 @@ export default function Main({
   const newSecondaryDraft = (): NoteView | null => {
     if (!newSidebarOn) return { kind: "page-draft", space: null };
     const next = onSide({ kind: "page-draft", space: null });
-    return next.kind === "page-draft" ? inMemberSpace(next) : null;
+    return next.kind === "page-draft" && !refusesTeamDraft(next) ? inMemberSpace(next) : null;
   };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
     activeKey={isTabView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
@@ -1171,9 +1181,13 @@ export default function Main({
     enabled: debouncedQuery.length > 0,
   });
 
+  // With the new sidebar on a computer on a team, Search asks for more pages
+  // and keeps the shown side's first five, so another side's matches never
+  // crowd them out. Off, it asks for five, as before.
+  const pagesBySide = newSidebarOn && scope.teams.length > 0;
   const { data: conceptResults = [], isFetching: conceptSearchLoading, error: conceptSearchError } = useQuery({
-    queryKey: ["searchPages", debouncedQuery],
-    queryFn: () => searchPages(debouncedQuery, 5),
+    queryKey: pagesBySide ? ["searchPages", debouncedQuery, "by-side"] : ["searchPages", debouncedQuery],
+    queryFn: () => searchPages(debouncedQuery, pagesBySide ? 50 : 5),
     enabled: debouncedQuery.length > 0,
   });
 
@@ -1186,7 +1200,6 @@ export default function Main({
   // What you're working on: the home list, matched here by title. An
   // experiment: while it is off, search shows no things either.
   const [thingsOn] = useExperiment("things");
-  const [newSidebarOn] = useExperiment("new-sidebar");
   const { data: allThings = [] } = useQuery({
     queryKey: THINGS_QUERY_KEY,
     queryFn: listThings,
@@ -1204,14 +1217,23 @@ export default function Main({
   const archivedResults = archivedPages
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
-  const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space));
+  const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space)).slice(0, pagesBySide ? 5 : undefined);
   const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
-  const pageIdsOnSide = new Set(pagesOnSide.filter((page) => scope.inScope(page.space)).map((page) => page.id));
-  const recentOnSide = recentSearchItems
-    .filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
-    .slice(0, 6);
+  // A link the team server no longer accepts is not the server being away:
+  // it says so, with no Retry (UX-TEAM-MEMBER-8).
+  const joinedSide = newSidebarOn ? teamSide : null;
+  const joinedLinkEnded = shownTeamsDown("link_ended", joinedSearch.data, joinedSide)[0];
+  const joinedUnavailable = !!joinedSide && !joinedSide.hosted
+    && (joinedSearch.isError || shownTeamsDown("away", joinedSearch.data, joinedSide).length > 0);
+  // The new sidebar keeps the side's newest six. Off, it takes the newest six,
+  // then keeps the side's when this computer is on a team, as before.
+  const pageIdsOnSide = new Set((newSidebarOn ? pagesOnSide.filter((page) => scope.inScope(page.space)) : pagesOnSide).map((page) => page.id));
+  const isRecentOnSide = (item: RecentSearchItem) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id);
+  const recentOnSide = newSidebarOn ? recentSearchItems.filter(isRecentOnSide).slice(0, 6)
+    : scope.teams.length > 0 ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
+      : recentSearchItems.slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
     displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
@@ -1376,7 +1398,7 @@ export default function Main({
       title: entry.name,
       visitedAt: entry.visitedAt,
     }));
-    // Kept whole: Search filters these to the side shown, then takes six.
+    // Kept whole: Search takes six of these (see recentOnSide).
     setRecentSearchItems([...pages, ...recentSpaces]
       .sort((left, right) => right.visitedAt - left.visitedAt || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id)));
   }, [mobileSearchOpen, spaces]);
@@ -1904,7 +1926,8 @@ export default function Main({
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
             onNavigatePages={() => navigateSection("docs")}
-            onNavigateSkills={() => openDirectory("plugins")}
+            // The old sidebar names this row Plugins; the new one names it Skills.
+            onNavigateSkills={() => openDirectory(newSidebarOn ? "skills" : "plugins")}
             onNavigateRules={() => navigateSection("rules")}
             onOpenSkill={openSkillTile}
             onOpenRule={openRuleTile}
@@ -2484,7 +2507,8 @@ export default function Main({
           thingResults={thingResults}
           conceptResults={pageResultsOnSide}
           joinedResults={joinedResults}
-          joinedUnavailable={newSidebarOn && !!teamSide && !teamSide.hosted && (joinedSearch.isError || (joinedSearch.data?.teams ?? []).some(({ team, library }) => team?.id === teamSide.team?.id && library.state === "unreachable"))}
+          joinedUnavailable={joinedUnavailable}
+          joinedLinkEnded={joinedLinkEnded ? teamName(joinedLinkEnded.team, t("team.unnamed")) : undefined}
           onRetryJoined={() => { void joinedSearch.refetch(); }}
           archivedResults={archivedResults}
           conversationHits={onTeamSide ? [] : conversationHits}
