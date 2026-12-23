@@ -388,14 +388,16 @@ const markdownBlockTheme = EditorView.theme({
   // first or last line is drawn: scrolled deep into a long block it has neither.
   // The radius makes up for their width.
   ".cm-md-code:has(> .cm-writing-fenced-code-first)": {
-    borderTop: "5px solid transparent",
-    borderTopLeftRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 5px)",
-    borderTopRightRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 5px)",
+    "--code-space-above": "5px",
+    borderTop: "var(--code-space-above) solid transparent",
+    borderTopLeftRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + var(--code-space-above))",
+    borderTopRightRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + var(--code-space-above))",
   },
   ".cm-md-code:has(> .cm-writing-fenced-code-last)": {
-    borderBottom: "9px solid transparent",
-    borderBottomLeftRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 9px)",
-    borderBottomRightRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 9px)",
+    "--code-space-below": "9px",
+    borderBottom: "var(--code-space-below) solid transparent",
+    borderBottomLeftRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + var(--code-space-below))",
+    borderBottomRightRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + var(--code-space-below))",
   },
   ".cm-md-code": {
     boxSizing: "border-box",
