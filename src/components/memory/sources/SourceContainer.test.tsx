@@ -13,6 +13,7 @@ vi.mock("../../../lib/tauri", () => ({
   listIndexedFiles: vi.fn(),
   listRegisteredSources: vi.fn(),
   listUnreadableFiles: vi.fn(),
+  PAGE_WAITS_FOR_MODEL: "page_waits_for_model",
   readSourceDir: vi.fn(),
   getChunks: vi.fn(),
   readSourceText: vi.fn(),
@@ -263,12 +264,17 @@ describe("Sources containers", () => {
   });
 
   it("says a file Wenlan could not read is unreadable instead of still indexing", async () => {
-    vi.mocked(readSourceDir).mockResolvedValue([{ name: "scan.pdf", isDirectory: false }, { name: "blank.txt", isDirectory: false }, { name: "waiting.txt", isDirectory: false }]);
-    vi.mocked(listUnreadableFiles).mockResolvedValue(["/notes/Vault/scan.pdf", "/notes/Vault/blank.txt"]);
+    vi.mocked(readSourceDir).mockResolvedValue([{ name: "scan.pdf", isDirectory: false }, { name: "blank.txt", isDirectory: false }, { name: "waiting.txt", isDirectory: false }, { name: "read.md", isDirectory: false }]);
+    vi.mocked(listUnreadableFiles).mockResolvedValue([
+      { path: "/notes/Vault/scan.pdf", reason: "no text" },
+      { path: "/notes/Vault/blank.txt", reason: "empty" },
+      { path: "/notes/Vault/read.md", reason: "page_waits_for_model" },
+    ]);
     renderLibrary();
 
     fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
     expect(await screen.findByRole("button", { name: /scan\.pdf/ })).toHaveTextContent("Couldn’t read this file");
+    expect(screen.getByRole("button", { name: /read\.md/ })).toHaveTextContent("No page yet. It is made when an AI model is ready.");
     expect(listUnreadableFiles).toHaveBeenCalledWith("vault-1");
 
     fireEvent.click(screen.getByRole("button", { name: /blank\.txt/ }));

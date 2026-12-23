@@ -195,15 +195,26 @@ fn linked_vaults_response(
     cfg: &wenlan_core::config::Config,
     notes_added: Option<u64>,
 ) -> LinkedVaultsResponse {
+    let pages = cfg.knowledge_path_or_default();
     LinkedVaultsResponse {
         vaults: cfg
             .linked_vaults
             .iter()
-            .map(|link| LinkedVaultEntry {
-                path: link.path.to_string_lossy().into_owned(),
-                folder: link.folder.clone(),
-                ai_edits: link.ai_edits,
-                linked_at: link.linked_at,
+            .map(|link| {
+                let (kept_pages, kept_notes) = wenlan_core::linked_vault::held_notes(
+                    link,
+                    &pages,
+                    &wenlan_core::linked_vault::state_dir(),
+                )
+                .unwrap_or_default();
+                LinkedVaultEntry {
+                    path: link.path.to_string_lossy().into_owned(),
+                    folder: link.folder.clone(),
+                    ai_edits: link.ai_edits,
+                    linked_at: link.linked_at,
+                    kept_pages,
+                    kept_notes,
+                }
             })
             .collect(),
         notes_added,
@@ -212,10 +223,12 @@ fn linked_vaults_response(
 
 /// GET /api/linked-vaults
 pub async fn handle_list_linked_vaults() -> Result<Json<LinkedVaultsResponse>, ServerError> {
-    Ok(Json(linked_vaults_response(
-        &wenlan_core::config::load_config(),
-        None,
-    )))
+    let response = tokio::task::spawn_blocking(|| {
+        linked_vaults_response(&wenlan_core::config::load_config(), None)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?;
+    Ok(Json(response))
 }
 
 /// POST /api/linked-vaults

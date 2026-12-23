@@ -1343,7 +1343,7 @@ async fn prepare_queued_documents(
 /// Directory and OKF sources queue changed files for document enrichment;
 /// an Obsidian vault or Logseq graph upserts changed notes through the quality gate
 /// (`obsidian_sync`). The background scheduler runs the same routines.
-/// The source's files Wenlan will never read, with why, so the app can say
+/// The source's files Wenlan will never read or has no page for yet, with why, so the app can say
 /// "couldn't read this file" instead of showing it as still being indexed.
 pub async fn handle_unreadable_files(
     State(state): State<Arc<RwLock<ServerState>>>,

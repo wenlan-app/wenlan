@@ -45,6 +45,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use wenlan_types::responses::KeptNotes;
+
 use crate::error::WenlanError;
 
 /// A vault note is copied only once it has not changed for this long, so a
@@ -1156,6 +1158,37 @@ pub fn new_page_needs_lock(pages: &Path, relative: &str) -> bool {
 pub fn page_ids(link: &LinkedVault, state_dir: &Path) -> Result<Vec<String>, WenlanError> {
     let state = read_state(&state_file(state_dir, &link.path))?;
     Ok(state.notes.into_values().filter_map(|n| n.id).collect())
+}
+
+/// The notes kept on one side because many went from the other at once: those
+/// gone from the vault, then those whose page is gone. None while the vault
+/// itself cannot be reached, nor for a note back on both sides.
+pub fn held_notes(
+    link: &LinkedVault,
+    pages: &Path,
+    state_dir: &Path,
+) -> Result<(Option<KeptNotes>, Option<KeptNotes>), WenlanError> {
+    if !link.path.is_dir() {
+        return Ok((None, None));
+    }
+    let wiki = pages.join(&link.folder);
+    let state = read_state(&state_file(state_dir, &link.path))?;
+    let (mut kept_pages, mut kept_notes) = (None, None);
+    for (rel, rec) in state.notes {
+        let Some(at) = rec.held else { continue };
+        let kept = match (taken(&link.path.join(&rel)), taken(&wiki.join(&rel))) {
+            (false, true) => &mut kept_pages,
+            (true, false) => &mut kept_notes,
+            _ => continue,
+        };
+        let kept = kept.get_or_insert(KeptNotes {
+            notes: Vec::new(),
+            since: at,
+        });
+        kept.notes.push(rel);
+        kept.since = kept.since.max(at);
+    }
+    Ok((kept_pages, kept_notes))
 }
 
 /// Where the copy state of linked vaults is kept: beside `config.json`.

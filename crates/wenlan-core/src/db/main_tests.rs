@@ -60883,6 +60883,44 @@ async fn an_unreadable_document_is_finished_with_its_reason_and_listed() {
 }
 
 #[tokio::test]
+async fn a_document_without_a_page_until_a_model_is_ready_says_so() {
+    let (db, _dir) = test_db().await;
+    db.enqueue_document("folder-notes", "/notes/a.md", Some("hash"))
+        .await
+        .unwrap();
+    db.claim_next_pending().await.unwrap().unwrap();
+    db.defer_document_enrichment_until_provider(
+        "folder-notes",
+        "/notes/a.md",
+        1,
+        "hash",
+        Some(crate::document_enrichment::SOURCE_PAGE_NOT_WRITTEN),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        db.list_unreadable_documents_for_source("folder-notes")
+            .await
+            .unwrap(),
+        vec![(
+            "/notes/a.md".to_string(),
+            wenlan_types::sources::PAGE_WAITS_FOR_MODEL.to_string()
+        )]
+    );
+
+    // Its page exists, kept as the person left it: nothing to say.
+    let page_id = crate::document_enrichment::source_page_id("folder-notes", "/notes/a.md");
+    db.insert_page(&page_id, "a", None, "Mine.", None, None, &[], "2026-01-01")
+        .await
+        .unwrap();
+    assert!(db
+        .list_unreadable_documents_for_source("folder-notes")
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn held_point_excludes_its_episode_from_search() {
     let (db, _dir) = test_db().await;
     db.upsert_documents(vec![RawDocument {

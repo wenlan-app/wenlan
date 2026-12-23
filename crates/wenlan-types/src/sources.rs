@@ -386,6 +386,10 @@ pub struct UnreadableFile {
     pub reason: String,
 }
 
+/// An [`UnreadableFile`] reason: the file was read and can be searched, but it
+/// has no page until an AI model is ready to make one.
+pub const PAGE_WAITS_FOR_MODEL: &str = "page_waits_for_model";
+
 /// The effective setting for one path in a vault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteAiChanges {

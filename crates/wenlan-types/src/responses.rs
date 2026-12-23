@@ -1580,11 +1580,27 @@ pub struct LinkedVaultEntry {
     /// When it was linked, in seconds since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_at: Option<i64>,
+    /// Notes gone from the vault whose pages Wenlan kept, because many went
+    /// at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_pages: Option<KeptNotes>,
+    /// Notes whose pages are gone, kept in the vault for the same reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_notes: Option<KeptNotes>,
+}
+
+/// Notes a linked vault keeps on one side after many went from the other.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct KeptNotes {
+    /// Paths in the vault.
+    pub notes: Vec<String>,
+    /// When the latest of them went, in seconds since the epoch.
+    pub since: u64,
 }
 
 /// `GET`/`POST`/`DELETE /api/linked-vaults` response: every linked vault,
 /// and after a link, how many notes its first pass brought in.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct LinkedVaultsResponse {
     pub vaults: Vec<LinkedVaultEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
