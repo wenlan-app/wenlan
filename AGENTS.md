@@ -25,6 +25,9 @@ are read only when the task needs them.
 | Platform and release work | `docs/cross-platform.md`, `docs/RELEASING.md` |
 | Live daemon/app verification | `.claude/skills/run-wenlan/SKILL.md`, then the relevant verify/prove skill |
 
+Before the first task, read the person's own rules through Wenlan (`read_personal_rules`);
+if Wenlan is not connected, say so in your first reply.
+
 ## Build and verification
 
 The default Cargo workspace covers the five daemon crates; the desktop app must be
@@ -189,10 +192,8 @@ once a day against real runs.
 - Put setup that tests repeat (a fake home, tool folders, a scratch daemon) in a shared
   helper. Reuse or extend the helper instead of copying setup into a new test.
 
-Hooks install automatically via `package.json`'s `postinstall`
-(`scripts/install-git-hooks.mjs`) when you run `pnpm install`. The manual fallback for
-a checkout without `pnpm install` is `git config core.hooksPath .githooks`. Do not
-claim hooks are active without checking the current worktree.
+Hooks install on `pnpm install`; without it, run `git config core.hooksPath .githooks`.
+Do not claim hooks are active without checking the current worktree.
 Cloud threads skip `.claude/settings.json` hooks; guards they need live in CI.
 
 ## Repository invariants
