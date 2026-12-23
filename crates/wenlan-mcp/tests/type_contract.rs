@@ -1677,6 +1677,8 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
             conversation_text: false,
             on_hold: None,
         }],
+        folders_unread: false,
+        held_folders: Vec::new(),
     };
 
     Mock::given(method("POST"))

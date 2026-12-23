@@ -2,6 +2,16 @@
 use super::*;
 use std::time::{Duration, SystemTime};
 
+thread_local! {
+    /// The file [`read_seen`] fails to read, for a test.
+    pub(super) static UNREADABLE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn cannot_read(path: Option<PathBuf>) {
+    UNREADABLE.with(|name| *name.borrow_mut() = path);
+}
+
 struct Setup {
     _dir: tempfile::TempDir,
     vault: PathBuf,
@@ -39,11 +49,15 @@ impl Setup {
 
     /// A pass a minute from now, so every file has settled.
     fn pass(&self) -> BridgeStats {
+        self.pass_in(Duration::from_secs(60))
+    }
+
+    fn pass_in(&self, after: Duration) -> BridgeStats {
         bridge_pass_at(
             &self.link,
             &self.pages,
             &self.state,
-            SystemTime::now() + Duration::from_secs(60),
+            SystemTime::now() + after,
         )
         .unwrap()
     }
@@ -316,6 +330,223 @@ fn a_vault_that_is_gone_deletes_nothing() {
     assert_eq!(stats.held_gone, Some(30), "{stats:?}");
     assert_eq!(stats.removed_from_wiki, 0);
     assert!(s.wiki("n0.md").exists());
+}
+
+#[test]
+fn a_held_note_stays_held_when_fewer_are_gone() {
+    let s = setup();
+    let name = |n: usize| format!("n{n}.md");
+    for n in 0..100 {
+        s.put_vault(&name(n), &format!("note {n}\n"));
+    }
+    s.pass();
+    for n in 0..30 {
+        std::fs::remove_file(s.vault.join(name(n))).unwrap();
+    }
+    assert_eq!(s.pass().held_gone, Some(30));
+    // Ten are back. Twenty gone would be an ordinary delete on their own.
+    for n in 0..10 {
+        s.put_vault(&name(n), &format!("note {n}\n"));
+    }
+    let stats = s.pass();
+    assert_eq!((stats.held_gone, stats.removed_from_wiki), (Some(20), 0));
+    // The rest come back and nothing is held any more: one delete is a delete.
+    for n in 10..30 {
+        s.put_vault(&name(n), &format!("note {n}\n"));
+    }
+    assert_eq!(s.pass().held_gone, None);
+    std::fs::remove_file(s.vault.join(name(0))).unwrap();
+    assert_eq!(s.pass().removed_from_wiki, 1);
+}
+
+#[test]
+fn a_big_delete_that_was_meant_does_not_hold_later_ones() {
+    let s = setup();
+    let name = |n: usize| format!("n{n}.md");
+    for n in 0..100 {
+        s.put_vault(&name(n), &format!("note {n}\n"));
+    }
+    // One note was never on this computer.
+    s.put_vault(".away.md.icloud", "placeholder");
+    s.pass();
+    for n in 0..30 {
+        std::fs::remove_file(s.vault.join(name(n))).unwrap();
+    }
+    assert_eq!(s.pass().held_gone, Some(30));
+    // Soon after, it may still be the same loss.
+    std::fs::remove_file(s.vault.join(name(40))).unwrap();
+    assert_eq!(s.pass().held_gone, Some(31));
+    std::fs::remove_file(s.vault.join(name(50))).unwrap();
+    std::fs::remove_file(s.wiki(&name(60))).unwrap();
+    let stats = s.pass_in(Duration::from_secs(2 * 60 * 60));
+    assert_eq!(
+        (
+            stats.held_gone,
+            stats.removed_from_wiki,
+            stats.moved_to_trash
+        ),
+        (Some(31), 1, 1),
+        "{stats:?}"
+    );
+}
+
+#[test]
+fn many_gone_are_held_also_while_a_new_note_is_only_online() {
+    let s = setup();
+    let name = |n: usize| format!("n{n}.md");
+    for n in 0..100 {
+        s.put_vault(&name(n), &format!("note {n}\n"));
+    }
+    s.pass();
+    s.put_vault(".x.md.icloud", "placeholder");
+    for n in 0..30 {
+        std::fs::remove_file(s.vault.join(name(n))).unwrap();
+    }
+    assert_eq!(s.pass().held_gone, Some(30));
+    // Half are back and the new note is here: the rest stay held.
+    for n in 0..15 {
+        s.put_vault(&name(n), &format!("note {n}\n"));
+    }
+    std::fs::rename(s.vault.join(".x.md.icloud"), s.vault.join("x.md")).unwrap();
+    let stats = s.pass();
+    assert_eq!((stats.held_gone, stats.removed_from_wiki), (Some(15), 0));
+}
+
+#[test]
+fn a_note_whose_name_another_page_took_goes_to_the_trash() {
+    let s = setup();
+    for name in ["a.md", "b.md", "c.md"] {
+        s.put_vault(name, name);
+    }
+    s.pass();
+    s.stamp("a.md", "page_1");
+    s.stamp("b.md", "page_2");
+    s.pass();
+    // b is only online when its page is deleted and a's page takes its name.
+    std::fs::rename(s.vault.join("b.md"), s.vault.join(".b.md.icloud")).unwrap();
+    std::fs::remove_file(s.wiki("b.md")).unwrap();
+    s.pass();
+    std::fs::rename(s.wiki("a.md"), s.wiki("b.md")).unwrap();
+    s.pass();
+    std::fs::rename(s.vault.join(".b.md.icloud"), s.vault.join("b.md")).unwrap();
+    s.pass();
+    assert_eq!(s.vault_text("b.md").as_deref(), Some("a.md"));
+    assert_eq!(s.vault_text(".trash/b.md").as_deref(), Some("b.md"));
+}
+
+#[test]
+fn a_small_vault_that_is_suddenly_empty_deletes_nothing() {
+    for empty_vault in [true, false] {
+        let s = setup();
+        let names = ["a.md", "b.md", "c.md"];
+        for name in names {
+            s.put_vault(name, name);
+        }
+        s.pass();
+        let side = if empty_vault {
+            s.vault.clone()
+        } else {
+            s.wiki("")
+        };
+        for name in names {
+            std::fs::remove_file(side.join(name)).unwrap();
+        }
+        assert_eq!(s.pass().held_gone, Some(3));
+        // One is back, then the side empties again.
+        std::fs::write(side.join("a.md"), "a.md").unwrap();
+        assert_eq!(s.pass().held_gone, Some(2));
+        std::fs::remove_file(side.join("a.md")).unwrap();
+        let stats = s.pass();
+        assert_eq!(stats.held_gone, Some(3), "{stats:?}");
+        assert_eq!(stats.removed_from_wiki + stats.moved_to_trash, 0);
+    }
+}
+
+#[test]
+fn a_note_icloud_keeps_online_is_not_a_deleted_note() {
+    let s = setup();
+    for name in ["sub/a.md", "b.md", "c.md"] {
+        s.put_vault(name, "x\n");
+    }
+    s.pass();
+    let away = s.vault.join("sub/.a.md.icloud");
+    std::fs::rename(s.vault.join("sub/a.md"), &away).unwrap();
+    // An edit in Wenlan waits too, instead of making a second note.
+    s.put_wiki("sub/a.md", "edited\n");
+    assert_eq!(s.pass(), BridgeStats::default());
+    assert_eq!(s.wiki_text("sub/a.md").as_deref(), Some("edited\n"));
+    assert!(!s.vault.join("sub/a.md").exists());
+    // Another note deleted meanwhile is still an ordinary delete.
+    std::fs::remove_file(s.vault.join("b.md")).unwrap();
+    assert_eq!(s.pass().removed_from_wiki, 1);
+    // Back on this computer, the edit reaches it.
+    std::fs::rename(&away, s.vault.join("sub/a.md")).unwrap();
+    assert_eq!(s.pass().to_vault, 1);
+    assert_eq!(s.vault_text("sub/a.md").as_deref(), Some("edited\n"));
+}
+
+#[test]
+fn a_note_that_fails_to_read_on_either_side_is_left_alone() {
+    for in_vault in [true, false] {
+        let s = setup();
+        let side = if in_vault {
+            s.vault.join("a.md")
+        } else {
+            s.wiki("a.md")
+        };
+        for name in ["a.md", "b.md", "c.md"] {
+            s.put_vault(name, name);
+        }
+        s.pass();
+        cannot_read(Some(side.clone()));
+        // Another note with the same text is not taken for its new name.
+        s.put_vault("copy.md", "a.md");
+        let stats = s.pass();
+        assert_eq!(
+            (stats.renamed, stats.to_wiki),
+            (0, 1),
+            "{side:?}: {stats:?}"
+        );
+        assert_eq!(stats.removed_from_wiki + stats.moved_to_trash, 0);
+        cannot_read(None);
+        assert_eq!(s.pass(), BridgeStats::default(), "{side:?}");
+        assert!(s.vault.join("a.md").exists() && s.wiki("a.md").exists());
+    }
+}
+
+#[test]
+fn a_note_renamed_while_only_online_keeps_its_page() {
+    let s = setup();
+    for name in ["a.md", "b.md", "c.md"] {
+        s.put_vault(name, name);
+    }
+    s.pass();
+    s.stamp("a.md", "page_1");
+    s.pass();
+    std::fs::rename(s.vault.join("a.md"), s.vault.join(".new.md.icloud")).unwrap();
+    assert_eq!(s.pass(), BridgeStats::default());
+    assert!(s.wiki("a.md").exists());
+    std::fs::rename(s.vault.join(".new.md.icloud"), s.vault.join("new.md")).unwrap();
+    assert_eq!(s.pass().renamed, 1);
+    assert!(s.wiki_text("new.md").unwrap().contains("page_1"));
+}
+
+#[test]
+fn a_page_renamed_onto_a_note_that_is_only_online_waits() {
+    let s = setup();
+    for name in ["a.md", "b.md", "c.md"] {
+        s.put_vault(name, name);
+    }
+    s.pass();
+    s.stamp("a.md", "page_1");
+    s.pass();
+    s.put_vault(".new.md.icloud", "placeholder");
+    // Only online since before the rename.
+    assert_eq!(s.pass(), BridgeStats::default());
+    std::fs::rename(s.wiki("a.md"), s.wiki("new.md")).unwrap();
+    assert_eq!(s.pass(), BridgeStats::default());
+    assert_eq!(s.vault_text("a.md").as_deref(), Some("a.md"));
+    assert!(!s.vault.join("new.md").exists() && !s.vault.join(".trash").exists());
 }
 
 #[test]

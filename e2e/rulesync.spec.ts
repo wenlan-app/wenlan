@@ -116,7 +116,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const rows = list.locator(".rules-need-row");
   await expect(rows).toHaveCount(4);
   await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
-  const plan = rows.filter({ hasText: "An AI tool suggests new rules" });
+  const plan = rows.filter({ hasText: "An AI tool suggests rule changes" });
   await expect(plan).toContainText("Puts back Codex’s missing rules file");
   await expect(plan).toContainText("Shared rules: 3 updated");
   // The plan and the move both skip Muse Code: said once, on the row that ends it.

@@ -2,14 +2,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { getSpaceFolders, setSpaceFolders } from "../../../lib/tauri";
+import { getSpaceFolders, listSpaces, setSpaceFolders } from "../../../lib/tauri";
 import { KNOWLEDGE_FOLDERS_QUERY_KEY } from "./useKnowledgeFolders";
 
 export const SPACE_FOLDERS_QUERY_KEY = ["space-folders"] as const;
 
 /** Asks once whether each Space's pages go in a folder of their own.
  *  Nothing moves until the person says yes. Shown only once the Wiki lists
- *  pages; an older daemon (or the fixture-only preview) that cannot answer
+ *  pages and there is a Space of the person's own to name a folder after; an
+ *  older daemon (or the fixture-only preview) that cannot answer
  *  shows nothing. */
 export function SpaceFoldersPrompt({ noteCount }: { readonly noteCount: number | null }) {
   const { t } = useTranslation();
@@ -24,7 +25,9 @@ export function SpaceFoldersPrompt({ noteCount }: { readonly noteCount: number |
     onError: () => { toast.error(t("pages.folders.spaceFoldersFailed")); },
   });
   const unasked = isSuccess && data === null;
-  if (!unasked || noteCount === null || noteCount === 0) return null;
+  const ready = unasked && noteCount !== null && noteCount > 0;
+  const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: ready });
+  if (!ready || !spaces.data?.some((space) => !space.suggested)) return null;
   return (
     <div className="wiki-space-folders-prompt" role="group" aria-label={t("pages.folders.spaceFoldersAsk")}>
       <p className="wiki-space-folders-ask">{t("pages.folders.spaceFoldersAsk")}</p>
