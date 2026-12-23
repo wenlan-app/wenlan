@@ -20,8 +20,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::{
-    AdoptedSkill, Adoption, AdoptionEntry, AdoptionFile, CredentialLocations,
-    RuleCredentialLocation,
+    AdoptedSkill, Adoption, AdoptionEntry, CredentialLocations, RuleCredentialLocation,
 };
 use wenlan_core::rulesync_personal::credentials::{
     contains_credential_bytes, credential_line_numbers, CREDENTIAL_FILE_REASON,
