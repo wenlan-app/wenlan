@@ -438,7 +438,30 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
         )),
         _ => {}
     }
+    let is_left_out = |reason: &str| matches!(reason, "unsupported" | "too_large");
+    if let Some(total) = stats.left_out.filter(|total| *total > 0) {
+        let named: Vec<String> = stats
+            .skipped_files
+            .iter()
+            .filter(|file| is_left_out(&file.reason))
+            .map(|file| match file.reason.as_str() {
+                "too_large" => format!("{} (too large)", file.path),
+                _ => file.path.clone(),
+            })
+            .collect();
+        out.push_str(&format!(
+            "  {total} file(s) left out. Wenlan reads .md and .txt up to 1 MB, .pdf and .docx up to 10 MB: {}",
+            named.join(", ")
+        ));
+        match total.saturating_sub(named.len() as u64) {
+            0 => out.push('\n'),
+            more => out.push_str(&format!(" and {more} more\n")),
+        }
+    }
     for file in &stats.skipped_files {
+        if is_left_out(&file.reason) {
+            continue;
+        }
         out.push_str(&format!(
             "  {}: {}\n",
             file.path,
@@ -494,6 +517,7 @@ mod tests {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         }
     }
 
@@ -578,10 +602,18 @@ mod tests {
     #[test]
     fn format_stats_says_why_a_file_was_not_read() {
         let s = SyncStats {
-            skipped_files: vec![wenlan_types::responses::SkippedSourceFile {
-                path: "/notes/journal.md".to_string(),
-                reason: "too_large_kept".to_string(),
-            }],
+            skipped_files: [
+                ("/notes/journal.md", "too_large_kept"),
+                ("/notes/pic.png", "unsupported"),
+            ]
+            .map(
+                |(path, reason)| wenlan_types::responses::SkippedSourceFile {
+                    path: path.to_string(),
+                    reason: reason.to_string(),
+                },
+            )
+            .to_vec(),
+            left_out: Some(3),
             ..stats(1, 0, 1, 0)
         };
         let out = format_stats("directory-notes", &s);
@@ -589,6 +621,8 @@ mod tests {
             out.contains("/notes/journal.md: is now too large to read"),
             "{out}"
         );
+        assert!(out.contains("3 file(s) left out"), "{out}");
+        assert!(out.contains("/notes/pic.png and 2 more"), "{out}");
     }
 
     #[test]

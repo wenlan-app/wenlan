@@ -46,6 +46,8 @@ pub struct FolderScan {
     pub unreadable: Vec<PathBuf>,
     /// Files of a supported kind over its size limit.
     pub too_large: Vec<PathBuf>,
+    /// Files of a kind Wenlan does not read.
+    pub unsupported: Vec<PathBuf>,
 }
 
 impl FolderScan {
@@ -129,6 +131,8 @@ pub fn scan_folder(root: &Path) -> FolderScan {
 
     walk_recursive(root, root, &mut scan);
     scan.files.sort();
+    scan.too_large.sort();
+    scan.unsupported.sort();
     scan
 }
 
@@ -226,6 +230,8 @@ fn walk_recursive(root: &Path, dir: &Path, scan: &mut FolderScan) {
                 scan.files.push(path);
             } else if is_directory_format_supported(&path) {
                 scan.too_large.push(path);
+            } else {
+                scan.unsupported.push(path);
             }
         }
     }

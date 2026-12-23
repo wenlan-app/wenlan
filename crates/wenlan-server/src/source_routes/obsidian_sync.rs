@@ -269,6 +269,7 @@ async fn sync_obsidian_source_locked(
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         });
     };
 

@@ -485,6 +485,7 @@ fn blocked_outcome() -> DirectorySyncOutcome {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         },
         newly_queued: 0,
         queued_paths: Vec::new(),

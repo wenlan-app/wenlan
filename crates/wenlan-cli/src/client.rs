@@ -69,6 +69,9 @@ pub struct SyncStats {
     /// Files and folders this sync stored nothing from, each with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<wenlan_types::responses::SkippedSourceFile>,
+    /// How many files of a folder were left out for their kind or size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// Local mirror of the daemon's `AmbientSweepReport`/`AmbientJobSweepResult`

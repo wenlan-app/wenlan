@@ -108,13 +108,18 @@ pub struct SyncStatsResponse {
     /// not listed. Capped at `SKIPPED_FILES_LIMIT`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<SkippedFile>,
+    /// Folder sources only: how many files of the folder were left out for
+    /// their kind or size. `skipped_files` names them, up to its cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// A file a sync read but stored nothing from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkippedFile {
     pub path: String,
-    /// `unreadable` (a folder that could not be opened; what came from it
+    /// `unsupported` (a kind of file Wenlan does not read), `too_large` (over
+    /// the size limit, never read), `unreadable` (a folder that could not be opened; what came from it
     /// before is kept), `too_large_kept` (the file grew past the size limit;
     /// its last text is kept), `link_index` (a list of links to other notes; those notes are read
     /// instead), `wenlan_page` (one of Wenlan's own pages), `empty`, or
@@ -126,6 +131,8 @@ pub struct SkippedFile {
 pub(crate) const SKIPPED_FILES_LIMIT: usize = 50;
 pub(crate) const SKIP_REASON_UNREADABLE: &str = "unreadable";
 const SKIP_REASON_TOO_LARGE_KEPT: &str = "too_large_kept";
+const SKIP_REASON_TOO_LARGE: &str = "too_large";
+const SKIP_REASON_UNSUPPORTED: &str = "unsupported";
 
 /// Detect Google Drive File Provider paths on macOS. Files at these paths are
 /// often "online-only" placeholders — `std::fs::read_to_string()` blocks and
@@ -754,6 +761,7 @@ async fn finalize_sync(
         queued_files: batch_counts.map(|counts| counts.queued_files),
         waiting_files: batch_counts.map(|counts| counts.waiting_files),
         skipped_files: Vec::new(),
+        left_out: None,
     })
 }
 
@@ -816,7 +824,13 @@ pub(crate) async fn sync_directory_source(
     let scan = tokio::task::spawn_blocking(move || {
         directory_root_is_live(&root).then(|| {
             let mut scan = scan_folder(&root);
-            scan.files = wenlan_core::pages_folder::without_pages_folder(&root, &pages, scan.files);
+            for files in [&mut scan.files, &mut scan.too_large, &mut scan.unsupported] {
+                *files = wenlan_core::pages_folder::without_pages_folder(
+                    &root,
+                    &pages,
+                    std::mem::take(files),
+                );
+            }
             scan
         })
     })
@@ -839,6 +853,7 @@ pub(crate) async fn sync_directory_source(
                 queued_files: None,
                 waiting_files: None,
                 skipped_files: Vec::new(),
+                left_out: None,
             },
             newly_queued: 0,
             queued_paths: Vec::new(),
@@ -1188,11 +1203,24 @@ pub(crate) async fn sync_directory_source(
         .unreadable
         .iter()
         .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNREADABLE));
+    let left_out = scan.unsupported.len() + scan.too_large.len() - too_large_kept.len();
+    let too_large_new = scan
+        .too_large
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .filter(|path| !too_large_kept.contains(path))
+        .map(|path| (path, SKIP_REASON_TOO_LARGE));
+    let unsupported = scan
+        .unsupported
+        .iter()
+        .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNSUPPORTED));
     let kept = too_large_kept
-        .into_iter()
-        .map(|path| (path, SKIP_REASON_TOO_LARGE_KEPT));
+        .iter()
+        .map(|path| (path.clone(), SKIP_REASON_TOO_LARGE_KEPT));
     let skipped_files = unreadable
         .chain(kept)
+        .chain(too_large_new)
+        .chain(unsupported)
         .take(SKIPPED_FILES_LIMIT)
         .map(|(path, reason)| SkippedFile {
             path,
@@ -1202,6 +1230,7 @@ pub(crate) async fn sync_directory_source(
 
     let stats = SyncStatsResponse {
         skipped_files,
+        left_out: (left_out > 0).then_some(left_out as u64),
         ..finalize_sync(
             db,
             &id,
@@ -1362,7 +1391,8 @@ pub async fn handle_sync_source(
                 .collect();
             stats.ingested = stats.ingested.saturating_sub(not_read.len() + left);
             stats.skipped += not_read.len();
-            stats.skipped_files.extend(not_read);
+            // Before the left-out files, so the cap never hides them.
+            stats.skipped_files.splice(0..0, not_read);
             stats.skipped_files.truncate(SKIPPED_FILES_LIMIT);
             stats.queued_files = (left > 0).then_some(left as u64);
         }
@@ -1656,6 +1686,7 @@ mod tests {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         };
         let s = serde_json::to_string(&with).unwrap();
         assert!(
@@ -2963,6 +2994,7 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("fake.docx"), "not a Word document").unwrap();
         std::fs::write(root.join("pic.png"), "png").unwrap();
+        std::fs::write(root.join("log.txt"), "long line\n".repeat(120_000)).unwrap();
         let (db, _db_dir) = new_test_db().await;
         let state = Arc::new(RwLock::new(ServerState {
             db: Some(db.clone()),
@@ -2991,6 +3023,13 @@ mod tests {
             .skipped_files
             .iter()
             .any(|file| file.path.ends_with("fake.docx") && !file.reason.is_empty()));
+        assert_eq!(stats.left_out, Some(2));
+        for (name, reason) in [("pic.png", "unsupported"), ("log.txt", "too_large")] {
+            assert!(stats
+                .skipped_files
+                .iter()
+                .any(|file| file.path.ends_with(name) && file.reason == reason));
+        }
     }
 
     #[tokio::test]
