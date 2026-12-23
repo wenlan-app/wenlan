@@ -425,7 +425,8 @@ async fn joined_team_library_marks_an_unreachable_team_without_waiting_for_the_l
     let started = Instant::now();
     let (status, _, body) = daemon_get("/api/team/joined/library", person_headers()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    // Windows itself takes about two seconds to refuse a closed local port.
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
     assert!(body["teams"].as_array().unwrap().iter().any(|team| {
         team["team"]["id"] == "team-offline" && team["library"]["state"] == "unreachable"
     }));

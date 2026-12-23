@@ -441,11 +441,12 @@ async fn the_state_check_allows_the_four_states_and_nothing_else() {
 
 #[test]
 fn resolve_code_path_accepts_a_plain_relative_path_under_an_absolute_root() {
-    let resolved = resolve_code_path("/repo", "src/lib.rs").unwrap();
-    assert_eq!(resolved, Path::new("/repo/src/lib.rs"));
+    let repo = if cfg!(windows) { "C:/repo" } else { "/repo" };
+    let resolved = resolve_code_path(repo, "src/lib.rs").unwrap();
+    assert_eq!(resolved, Path::new(repo).join("src/lib.rs"));
     // A trailing slash on the root and a dotted file name are ordinary.
-    assert!(resolve_code_path("/repo/", "a/.hidden.rs").is_ok());
-    assert!(resolve_code_path("/repo", "a/b..c/d").is_ok());
+    assert!(resolve_code_path(&format!("{repo}/"), "a/.hidden.rs").is_ok());
+    assert!(resolve_code_path(repo, "a/b..c/d").is_ok());
 }
 
 #[test]

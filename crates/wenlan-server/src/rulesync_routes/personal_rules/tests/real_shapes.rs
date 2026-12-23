@@ -4,7 +4,9 @@
 //! made-up files, and the whole journey run on each: bring in, sync, keep the
 //! tool's own version, a shared change, use the shared rules again, restore.
 
-use super::super::super::tests::{pullback_file, review_file, CLAUDE, CODEX, SHARED_RULES};
+use super::super::super::tests::{
+    pullback_file, review_file, slashes, CLAUDE, CODEX, SHARED_RULES,
+};
 use super::*;
 use wenlan_types::rulesync::PullbackAction;
 
@@ -430,7 +432,10 @@ fn real_shapes_command_edited_with_a_card_waiting_and_skill_edited_with_none() {
     let refused = fixture.setup.restore().unwrap();
     for path in [COMMAND, ".claude/skills/notes"] {
         assert!(
-            refused.blocked.iter().any(|block| block.starts_with(path)),
+            refused
+                .blocked
+                .iter()
+                .any(|block| slashes(block).starts_with(path)),
             "{refused:?}"
         );
     }

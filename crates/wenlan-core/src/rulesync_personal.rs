@@ -227,7 +227,7 @@ mod rulesync_windows_descriptor_tests {
 
 #[cfg(windows)]
 pub use windows_acl::{
-    check_windows_replacement, copy_windows_dacl, open_windows_tool_dir,
+    check_windows_replacement, copy_windows_dacl, keep_windows_dacl, open_windows_tool_dir,
     prepare_windows_file_replacement, read_windows_owner, windows_access_error,
     windows_owner_is_assignable, windows_permissions_error,
 };
@@ -719,6 +719,23 @@ mod windows_acl {
         replacement_descriptor(old, 0)
             .and_then(|sd| sd.set_staged_owner(staged))
             .map_err(windows_permissions_error)
+    }
+
+    /// Give `live`, which has just replaced `old`, the permissions `old` had
+    /// when the replacement changed them: Windows works out inherited ones
+    /// from the folder the new file was staged in, which misses an entry
+    /// meant for direct children only.
+    pub fn keep_windows_dacl(old: &impl AsRawHandle, live: &impl AsRawHandle) -> io::Result<()> {
+        let same = || {
+            let old = SecurityDescriptor::read(old, DACL_SECURITY_INFORMATION)?;
+            let live = SecurityDescriptor::read(live, DACL_SECURITY_INFORMATION)?;
+            let (old, live) = (old.dacl()?, live.dacl()?);
+            Ok(old.protected == live.protected && old.aces == live.aces)
+        };
+        if same().map_err(windows_permissions_error)? {
+            return Ok(());
+        }
+        copy_windows_dacl(old, live)
     }
 
     pub fn copy_windows_dacl(old: &impl AsRawHandle, staged: &impl AsRawHandle) -> io::Result<()> {
@@ -2844,7 +2861,8 @@ mod tests {
         let home = Path::new("/home/person");
         let generated = ["Prefer tests.".to_owned()];
         let base = master.base_rule_text("codexcli", &generated, home);
-        let pointer = "- Before a PR, read /home/person/.wenlan/rules/pr-proof.md\n";
+        let file = home.join(read_when_needed_path("pr-proof"));
+        let pointer = format!("- Before a PR, read {}\n", file.display());
         assert!(base.contains(&format!("## Read when needed\n\n{pointer}")));
         assert!(base.find("Read when needed") < base.find("## My rules\n\n- Prefer tests."));
         assert!(!base.contains("How I work"), "{base}");
@@ -3106,12 +3124,14 @@ mod tests {
             ..serde_json::from_str(r#"{"token":"t","files":[]}"#).unwrap()
         };
         shorten_read_when_needed_pointers(&mut plan, home);
-        let shown = "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+- Before a pull request, read /home/ada/.wenlan/rules/pr-proof.md.bak\n";
+        let shown = format!(
+            "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+{pointer}.bak\n"
+        );
         assert_eq!(plan.files[0].diff, shown);
         assert_eq!(plan.files[1].diff, shown);
         assert_eq!(
             plan.files[1].text_diff,
-            Some(AdoptionTextDiff::Extracted { diff: shown.into() })
+            Some(AdoptionTextDiff::Extracted { diff: shown })
         );
     }
 
