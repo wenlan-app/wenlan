@@ -1247,15 +1247,12 @@ function SettingUpStep({
             // probe from the window and failing this row on exactly the
             // installs that have data to import.
             // The nonce is load-bearing, not decoration. The daemon rejects a
-            // store whose first 200 chars prefix-match an existing memory
-            // (`has_memory_content`, LIKE '<prefix>%'), so a fixed probe
+            // store whose whole text matches a memory already in the same Space
+            // (`has_standing_memory_content`), so a fixed probe
             // sentence would 422 as a duplicate on the second run — and a
             // wall-clock timestamp isn't enough either: React StrictMode
             // double-invokes this effect inside the same millisecond, which
-            // 422s the second write and reds the row. Keep the nonce, and keep
-            // every locale's `probeMemory` under 200 chars with the nonce
-            // filled in, so the nonce sits inside the window the daemon
-            // actually compares (resources.test.ts pins this). The copy is
+            // 422s the second write and reds the row. Keep the nonce. The copy is
             // localized because a failed cleanup leaves it in the user's
             // memories, where it has to explain itself.
             const probeContent = t("setup.settingUp.probeMemory", {

@@ -28008,8 +28008,7 @@ impl MemoryDB {
             .await
     }
 
-    /// Compares `content` with every chunk of each memory in `scope` that
-    /// `counts` (SQL over `m`) lets through and that begins the same way.
+    /// Looks for `content` as given and as a save keeps it (redacted).
     async fn has_whole_text(
         &self,
         content: &str,
@@ -28017,6 +28016,21 @@ impl MemoryDB {
         counts: &str,
     ) -> Result<bool, WenlanError> {
         let content = content.trim();
+        if self.has_exact_text(content, scope, counts).await? {
+            return Ok(true);
+        }
+        let redacted = redact_pii(content);
+        Ok(redacted != content && self.has_exact_text(&redacted, scope, counts).await?)
+    }
+
+    /// Compares trimmed `content` with every chunk of each memory in `scope`
+    /// that `counts` (SQL over `m`) lets through and that begins the same way.
+    async fn has_exact_text(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+        counts: &str,
+    ) -> Result<bool, WenlanError> {
         let mut conditions = vec!["m.source = 'memory' AND m.chunk_index = 0 AND (\
              substr(?, 1, length(trim(m.content, char(9,10,13,32)))) \
                  = trim(m.content, char(9,10,13,32)) \

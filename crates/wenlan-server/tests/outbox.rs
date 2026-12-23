@@ -122,7 +122,7 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         reconcile_summary_version: false,
         session: None,
         payload: OutboxPayload::MemoryStore(StoreMemoryRequest {
-            content: "outbox replay stores this durable memory".into(),
+            content: "outbox replay stores this for ana@example.com".into(),
             memory_type: Some("fact".into()),
             space: WriteSpaceTarget::Named("demo".into()),
             source_agent: None,
@@ -165,7 +165,7 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         1
     );
     assert!(db
-        .has_memory_content("outbox replay stores this durable memory")
+        .has_memory_content("outbox replay stores this for ana@example.com")
         .await
         .unwrap());
 

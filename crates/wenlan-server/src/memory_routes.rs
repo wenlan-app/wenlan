@@ -510,9 +510,11 @@ async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
-    Json(req): Json<StoreMemoryRequest>,
+    Json(mut req): Json<StoreMemoryRequest>,
     is_open_question: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
+    // Some AI tools fill in every field: a blank id counts as left out.
+    req.supersedes = req.supersedes.filter(|id| !id.trim().is_empty());
     let db = {
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -4302,6 +4304,14 @@ mod novelty_store_tests {
         store(lucide, "one", None)
             .await
             .expect("a forgotten memory can be saved again");
+
+        // A blank `supersedes` counts as left out, and a text saved with
+        // something cut out of it is still the same text.
+        let with_email = "Ana answers support questions at ana@example.com";
+        let saved = store(with_email, "one", Some("")).await.unwrap();
+        let saved = db.get_memory_detail(&saved).await.unwrap().unwrap();
+        assert_eq!(saved.supersedes, None);
+        assert!(duplicate(store(with_email, "one", Some("  ")).await));
     }
 
     #[tokio::test]

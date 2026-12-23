@@ -3943,12 +3943,12 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
         .await,
         Kept::New(_)
     ));
-    // Forgotten: still blocks (as before the night existed).
+    // Forgotten: still blocks, also when the save cut something out of it.
     let kept = match keep_memory(
         &db,
         &writer,
         daemon_request(
-            "The demo is in the big hall on Tuesday",
+            "Questions about the demo go to ana@example.com",
             "fact",
             Uncategorized,
         ),
@@ -3966,7 +3966,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             &db,
             &writer,
             daemon_request(
-                "The demo is in the big hall on Tuesday",
+                "Questions about the demo go to ana@example.com",
                 "fact",
                 Uncategorized
             ),
