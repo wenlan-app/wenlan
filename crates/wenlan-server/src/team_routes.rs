@@ -226,11 +226,18 @@ async fn on_server<T: serde::de::DeserializeOwned>(
 /// - a Space hosted here keeps its team access, and members' computers
 ///   follow it by its id.
 pub(crate) async fn rename_space(
-    db: &wenlan_core::db::MemoryDB,
+    state: &SharedState,
     name: &str,
     new_name: &str,
     description: Option<&str>,
 ) -> Result<wenlan_core::db::Space, ServerError> {
+    let (db, page_root) = {
+        let s = state.read().await;
+        (
+            s.db.clone().ok_or(ServerError::DbNotInitialized)?,
+            s.lint_config.page_root().map(std::path::Path::to_path_buf),
+        )
+    };
     let new_name = new_name.trim();
     let settings = shared_space::settings_path();
     let share = shared_space::share_settings_at(&settings, &Scope::Space(name.to_string()))?;
@@ -277,6 +284,16 @@ pub(crate) async fn rename_space(
         .update_space(name, new_name, description)
         .await
         .map_err(ServerError::from)?;
+    if let Some(root) = page_root.filter(|_| renaming) {
+        // After the answer: a large Space has many files.
+        let (db, space) = (db.clone(), space.name.clone());
+        tokio::spawn(async move {
+            let files = wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root, &db);
+            if let Err(error) = files.rewrite_space_files(&db, &space).await {
+                tracing::warn!("[spaces] files of a renamed Space not rewritten: {error}");
+            }
+        });
+    }
     if renaming {
         if let Some(share) = share {
             let (from, to) = (name.to_string(), new_name.to_string());
@@ -882,7 +899,7 @@ pub async fn handle_host_space(
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?
             .and_then(|space| space.description);
-        rename_space(&db, &space, new_name, description.as_deref()).await?;
+        rename_space(&state, &space, new_name, description.as_deref()).await?;
         return Ok(Json(Default::default()));
     }
     let settings = shared_space::settings_path();

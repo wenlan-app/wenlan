@@ -21,12 +21,12 @@ mod folders;
 pub use folders::{
     adoption_frontmatter, collision_key, create_knowledge_folder, drop_pending_adoption,
     follow_external_moves, has_origin_version, knowledge_edit_targets, knowledge_markdown_paths,
-    list_knowledge_folders, move_projected_page, note_missing_pages, note_person_file,
-    origin_id_line, page_file_still_gone, pending_adoptions, person_page_files,
+    list_knowledge_folders, move_projected_page, note_file_taken_in, note_missing_pages,
+    note_person_file, origin_id_line, page_file_still_gone, pending_adoptions, person_page_files,
     read_knowledge_markdown, reclaim_returned_page, record_person_note, recorded_page_file,
-    restamp_person_note, stamp_person_note, unstamp_person_note, validate_knowledge_folder_path,
-    wenlan_page_digests, KnowledgeFolderEntry, MissingPages, PersonPageFile, MASS_MISSING_FLOOR,
-    MISSING_SETTLE_SECS,
+    release_page_copy, restamp_person_note, stamp_person_note, unstamp_person_note,
+    validate_knowledge_folder_path, wenlan_page_digests, KnowledgeFolderEntry, MissingPages,
+    PersonPageFile, WrittenPageFile, MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
 };
 
 const KNOWLEDGE_STATE_SCHEMA_V2: u32 = 2;
@@ -790,12 +790,25 @@ impl KnowledgeWriter {
             return Err(WenlanError::Conflict(PAGE_ARCHIVED_SINCE_READ.into()));
         }
         let mapped = state.pages.get(&page.id).map(|entry| entry.file.as_str());
-        let claimants = folders::origin_paths(&capabilities.root, &page.id)?;
-        if claimants.len() > 1
-            || claimants
-                .first()
-                .is_some_and(|path| mapped.is_some_and(|mapped| mapped != path))
-        {
+        // One write of many skips the scan of the whole folder when the page's
+        // own file still names it: no other file could change where it goes.
+        let own_file = mapped.filter(|file| {
+            !regenerate_index
+                && !is_reserved_okf_filename(file.rsplit('/').next().unwrap_or(file))
+                && folders::page_parent(&capabilities.root, file).is_ok_and(|(parent, name)| {
+                    Self::read_origin_id(&parent, &OsString::from(name)).as_deref()
+                        == Some(page.id.as_str())
+                })
+        });
+        let claimants = match own_file {
+            Some(file) => vec![file.to_string()],
+            None => folders::origin_paths(&capabilities.root, &page.id)?,
+        };
+        // A copy the person made elsewhere does not take the page from the
+        // file it is recorded at.
+        let at_mapped =
+            mapped.is_some_and(|mapped| claimants.iter().any(|claimant| claimant == mapped));
+        if !at_mapped && (claimants.len() > 1 || (mapped.is_some() && !claimants.is_empty())) {
             return Err(WenlanError::Conflict(
                 "page_projection_identity_ambiguous".into(),
             ));
@@ -851,7 +864,7 @@ impl KnowledgeWriter {
         )?;
         let leaving_reserved = mapped
             .is_some_and(|path| is_reserved_okf_filename(path.rsplit('/').next().unwrap_or(path)));
-        if !leaving_reserved && claimants.first().is_some_and(|path| path != &filename) {
+        if !leaving_reserved && !claimants.is_empty() && !claimants.contains(&filename) {
             return Err(WenlanError::Conflict(
                 "page_projection_identity_ambiguous".into(),
             ));
@@ -1048,17 +1061,24 @@ impl KnowledgeWriter {
         // Regenerate unconditionally, not only when a page above was rewritten:
         // a fresh knowledge root reconciled for the first time has no index.md
         // at all yet, even though no page was individually behind.
-        if self.write_provenance {
-            if let Err(e) =
-                KnowledgeProjectionWrite::with_projection_capabilities(&self.path, |capabilities| {
-                    let state = folders::read_state_strict(&capabilities.wenlan)?;
-                    Self::regenerate_index_cap(capabilities, &state)
-                })
-            {
-                log::warn!("[reconcile] index.md regeneration failed: {e}");
-            }
-        }
+        self.regenerate_index_after_many();
         Ok(stats)
+    }
+
+    /// The one `index.md` regeneration after a pass of page writes that each
+    /// skipped it.
+    fn regenerate_index_after_many(&self) {
+        if !self.write_provenance {
+            return;
+        }
+        if let Err(e) =
+            KnowledgeProjectionWrite::with_projection_capabilities(&self.path, |capabilities| {
+                let state = folders::read_state_strict(&capabilities.wenlan)?;
+                Self::regenerate_index_cap(capabilities, &state)
+            })
+        {
+            log::warn!("[knowledge] index.md regeneration failed: {e}");
+        }
     }
 
     /// Pages whose `state.json` entry predates recorded file hashes and whose
@@ -5509,14 +5529,20 @@ fn projection_from_earlier_build(
     target_bytes: &[u8],
     page: &Page,
 ) -> bool {
-    let without_hash = |state: &serde_json::Value| {
+    // A renamed Space reaches its pages' files after its pages, without a new
+    // page version; the recorded bytes below still prove the file untouched.
+    let hashed = stored.get("content_sha256").is_some();
+    let comparable = |state: &serde_json::Value| {
         let mut state = state.clone();
         if let Some(fields) = state.as_object_mut() {
             fields.remove("content_sha256");
+            if hashed {
+                fields.remove("space");
+            }
         }
         state
     };
-    if without_hash(stored) != without_hash(expected_state) {
+    if comparable(stored) != comparable(expected_state) {
         return false;
     }
     let Ok(raw) = std::str::from_utf8(target_bytes) else {
@@ -6260,6 +6286,47 @@ impl KnowledgeProjectionWrite {
     ) -> Result<String, WenlanError> {
         check_permit(permit, page)?;
         self.write_page(page)
+    }
+
+    /// Writes the files of a renamed Space's pages again, since they name
+    /// their Space. Only files already there; one holding an edit keeps it.
+    pub async fn rewrite_space_files(
+        &self,
+        database: &crate::db::MemoryDB,
+        space: &str,
+    ) -> Result<(), WenlanError> {
+        let files = self.writer.page_files();
+        for page in database
+            .list_pages_by_space("active", Some(space), 1_000_000, 0)
+            .await?
+        {
+            if !files.contains_key(&page.id) {
+                continue;
+            }
+            // Read again: an edit may have landed since the list was read.
+            let Some(page) = database.get_page(&page.id).await? else {
+                continue;
+            };
+            let written = match crate::truth_adapter::page_write_permit(database, &page.id).await {
+                Ok(Some(permit)) => check_permit(&permit, &page).and_then(|()| {
+                    skip_if_archived_since_read(
+                        &page,
+                        self.writer
+                            .write_page_with_regenerate_index(&self.guard, &page, false),
+                    )
+                }),
+                Ok(None) => continue,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = written {
+                log::warn!(
+                    "[knowledge] the file of {} still names its Space's old name: {error}",
+                    page.id
+                );
+            }
+        }
+        self.writer.regenerate_index_after_many();
+        Ok(())
     }
 
     pub fn remove_page(&self, page_id: &str) -> Result<(), WenlanError> {
