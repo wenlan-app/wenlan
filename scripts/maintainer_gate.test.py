@@ -82,6 +82,8 @@ class MaintainerGate(unittest.TestCase):
         team = "crates/wenlan-server/src/team_routes.rs"
         self.assertIn("security", check([team], {team: ["+pub(crate) fn joining_person(headers: &HeaderMap)"]})[0])
         self.assertEqual(check([team], {team: ["+    let name = space_label(&space);"]}), [])
+        library = "crates/wenlan-server/src/team_library_routes.rs"
+        self.assertIn("security", check([library], {library: ["-    human(&state, &member)?;"]})[0])
 
     def test_removed_person_guard_waits(self):
         path = "crates/wenlan-server/src/notes.rs"

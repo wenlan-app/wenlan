@@ -48,6 +48,8 @@ path security crates/wenlan-server/src/team_policy.rs
 path security crates/wenlan-server/src/team_policy/*
 path security crates/wenlan-core/src/team.rs
 path security crates/wenlan-types/src/person_key.rs
+path security crates/wenlan-core/src/presence.rs
+path security app/src/presence.rs
 path security crates/wenlan-server/src/web_static.rs
 path security crates/wenlan-mcp/src/plan_answer.rs
 path security crates/wenlan-mcp/src/serve.rs
@@ -56,9 +58,11 @@ removed security app/src/* \b(post_json|team_call)_as_person\b
 # team_routes.rs changes often, so only adding, removing or re-declaring its access
 # functions waits. An edit inside one passes: the independent reviewer adds
 # `needs-maintainer` for that.
-added security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|joining_person|require_member|member_key_may_write|credential_may_reach|same_site_as_host|set_admin_here|handle_\w*(member|invite|admin|join|key|compromised)\w*)\b
-removed security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|joining_person|require_member|member_key_may_write|credential_may_reach|same_site_as_host|set_admin_here|handle_\w*(member|invite|admin|join|key|compromised)\w*)\b
+added security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|joining_person|require_member|member_key_may_write|credential_may_reach|same_site_as_host|set_admin_here|admit_browser|team_admin|own_origin|create_invite|reissue_invite|approve_pending|reset_compromised|(add|update|remove)_member_here|new_key_here|revoke_member_tool_key|handle_\w*(member|invite|admin|join|key|compromised)\w*)\b
+removed security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|joining_person|require_member|member_key_may_write|credential_may_reach|same_site_as_host|set_admin_here|admit_browser|team_admin|own_origin|create_invite|reissue_invite|approve_pending|reset_compromised|(add|update|remove)_member_here|new_key_here|revoke_member_tool_key|handle_\w*(member|invite|admin|join|key|compromised)\w*)\b
+removed security crates/wenlan-server/src/team_library_routes.rs \b(human\(|person_allowed|fn (set_grant|issue_key|revoke_key)\b)
 # Saved keys, and links from outside this computer.
+path security crates/wenlan-core/src/repo_wiki_github.rs
 path security crates/wenlan-core/src/rulesync_credentials.rs
 path security crates/wenlan-server/src/rulesync_routes/key_shares.rs
 path security crates/wenlan-server/src/remote_link_routes.rs
