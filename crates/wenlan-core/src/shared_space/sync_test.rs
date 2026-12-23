@@ -3004,6 +3004,67 @@ async fn a_lock_set_on_one_side_reaches_the_other_and_so_does_the_unlock() {
 }
 
 #[tokio::test]
+async fn a_lock_changed_while_someone_else_edits_is_kept_on_both_sides() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    settle(&a, &b, &folder).await;
+
+    // A locks, then unlocks the page while B edits the text, twice over:
+    // B's edit is shared after A's lock is in the folder, and before.
+    for (locked, a_first, text) in [
+        (true, true, "Fish, pasta or soup."),
+        (false, true, "Soup."),
+        (true, false, "Soup or salad."),
+        (false, false, "Salad."),
+    ] {
+        a.db.set_page_review_required(&id, locked).await.unwrap();
+        tick().await;
+        b.edit(&id, text).await;
+        if a_first {
+            a.sync(&folder).await;
+        }
+        b.sync(&folder).await;
+        settle(&a, &b, &folder).await;
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, text);
+            let kept = member.page(&id).await.unwrap().review_required;
+            assert_eq!(kept, locked, "{text}");
+        }
+    }
+
+    // B saves twice before A's next pass.
+    b.edit(&id, "Salad or soup.").await;
+    b.sync(&folder).await;
+    b.edit(&id, "Salad, soup or fish.").await;
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Salad, soup or fish.");
+        assert!(member.page(&id).await.unwrap().review_required);
+    }
+
+    // B, who has the lock, edits and then unlocks. A's own edit under the
+    // lock, made before, does not lock the page again.
+    a.edit(&id, "Salad, soup or fish. Bread.").await;
+    tick().await;
+    b.edit(&id, "Salad, soup or fish. Wine.").await;
+    b.sync(&folder).await;
+    b.db.set_page_review_required(&id, false).await.unwrap();
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+}
+
+#[tokio::test]
 async fn a_verified_deletion_identity_archives_the_matching_local_page() {
     let member = Member::new("Mina").await;
     let id = member
