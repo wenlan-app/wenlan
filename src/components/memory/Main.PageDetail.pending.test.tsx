@@ -653,19 +653,17 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
-  it.each([["on a team's side", false], ["in the team browser", true]])("%s, the right group's New page starts the same draft as the central one", async (_name, browser) => {
+  it.each([["on a team's side", false, "Acme/Team B/Docs"], ["in the team browser", true, "Team B/Docs"]])("%s, the right group's New page opens in the central one's Space at its root, not in the folder open", async (_name, browser, folder) => {
     if (!browser) localStorage.setItem("wenlan-scope", "team:t1");
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listShares).mockResolvedValue(browser ? [] : teamShares("Team A", "Team B"));
     const access = browser ? teamAccessFor({ member_id: "m", name: "Ari", spaces: [{ space: "Team A", access: "write" }, { space: "Team B", access: "write" }] }) : undefined;
-    const folder = browser ? "Team A/Docs" : "Docs";
     vi.mocked(listPages).mockImplementation(async (status) => status === "active" ? [listed("page-one", "Notes/page-one.md"), listed("page-two", `${folder}/page-two.md`)] as never : []);
     try {
       const { fromRight, fromCentral } = await newPagesFromBothGroups({ kind: "page", pageId: "page-one" }, access);
       expect(fromRight).toHaveAttribute("data-space", "Team A");
-      expect(fromRight).toHaveAttribute("data-folder", folder);
-      expect(fromCentral.dataset.space).toBe(fromRight.dataset.space);
-      expect(fromCentral.dataset.folder).toBe(fromRight.dataset.folder);
+      expect(fromRight).toHaveAttribute("data-folder", "");
+      expect(fromCentral.dataset.space).toBe("Team A");
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
@@ -675,16 +673,15 @@ describe("Main published PageDetail navigation guards", () => {
     ["Team A/Docs", "keeps a folder inside the chosen Space", "Team A/Docs"],
     ["Team A", "keeps the Space's own top folder", "Team A"],
     ["Team AB/Docs", "drops a folder whose name only starts like the Space", ""],
-  ])("in the team browser, a new page on %s: each group %s", async (browsed, _what, expected) => {
+  ])("in the team browser, the central New page on %s %s", async (browsed, _what, expected) => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listPages).mockImplementation(async (status) => status === "active" ? [listed("page-one", "page-one.md"), listed("page-two", "page-two.md")] as never : []);
     const access = teamAccessFor({ member_id: "m", name: "Ari", spaces: [{ space: "Team A", access: "write" }, { space: "Team B", access: "write" }] });
     try {
       const { fromRight, fromCentral } = await newPagesFromBothGroups({ kind: "page", pageId: "page-one", inventoryScope: `folder:${browsed}` }, access);
-      for (const draft of [fromRight, fromCentral]) {
-        expect(draft).toHaveAttribute("data-space", "Team A");
-        expect(draft).toHaveAttribute("data-folder", expected);
-      }
+      expect(fromCentral).toHaveAttribute("data-space", "Team A");
+      expect(fromCentral).toHaveAttribute("data-folder", expected);
+      expect(fromRight).toHaveAttribute("data-folder", "");
     } finally { localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
@@ -716,13 +713,13 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
-  it("the right group's New page falls back to the browsed folder when the open page is at the root, as the central one does", async () => {
+  it("the right group's New page starts at the root, while the central one takes the browsed folder", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listPages).mockImplementation(async (status) => status === "active" ? [listed("page-one", "page-one.md"), listed("page-two", "page-two.md")] as never : []);
     try {
       const { fromRight, fromCentral } = await newPagesFromBothGroups({ kind: "page", pageId: "page-one", inventoryScope: "folder:Browsed" });
       expect(fromCentral).toHaveAttribute("data-folder", "Browsed");
-      expect(fromRight).toHaveAttribute("data-folder", "Browsed");
+      expect(fromRight).toHaveAttribute("data-folder", "");
     } finally { localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

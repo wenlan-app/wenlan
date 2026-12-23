@@ -984,7 +984,7 @@ export default function Main({
       if (tab) moveToSecondary(tab, beforeKey);
     } else void secondaryGroupRef.current?.move(tabKey, beforeKey);
   };
-  // The draft both groups' New page buttons start.
+  // The draft the central group's New page button starts.
   const newPageDraft = (): PageDraft => ({
     kind: "page-draft",
     space: null,
@@ -992,12 +992,11 @@ export default function Main({
     inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
       ? view.inventoryScope : undefined,
   });
-  // The right group opens it in the Space and folder the central group would: navigateTo's team side, showView's team member rules, and the
-  // browsed folder PageDraftEditor falls back to. With the new sidebar off it keeps its old draft: no Space, the root.
+  // The right group opens at the root of the Space the central group would use: navigateTo's team side and showView's team member rules.
+  // With the new sidebar off it keeps its old draft: no Space.
   const newSecondaryDraft = (): NoteView | null => {
     if (!newSidebarOn) return { kind: "page-draft", space: null };
-    const draft = newPageDraft();
-    const next = onSide({ ...draft, folderPath: draft.folderPath ?? (draft.inventoryScope ? inventoryFolderPath(draft.inventoryScope) ?? undefined : undefined) });
+    const next = onSide({ kind: "page-draft", space: null });
     return next.kind === "page-draft" ? inMemberSpace(next) : null;
   };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
