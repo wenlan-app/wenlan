@@ -69,8 +69,8 @@ function renders(node: Nodes): boolean {
 }
 
 function splitPage(markdown: string): ChangedBlock[] {
-  // The parser drops a leading BOM, which would shift every slice by one.
-  const text = markdown.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  // The parser drops leading BOMs, which would shift every slice.
+  const text = markdown.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
   const blocks: ChangedBlock[] = [];
   for (const node of parser.parse(text).children) {
     const start = node.position?.start.offset;

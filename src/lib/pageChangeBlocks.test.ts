@@ -176,6 +176,10 @@ describe("pageChangeSegments", () => {
       "- rendered: Price 1",
       "+ rendered: Price 2",
     ]);
+    expect(outline(pageChangeSegments("\uFEFF\uFEFFPrice 1", "\uFEFF\uFEFFPrice 2"))).toEqual([
+      "- rendered: Price 1",
+      "+ rendered: Price 2",
+    ]);
   });
 
   it("reports no change for the same page", () => {
