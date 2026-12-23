@@ -49,21 +49,20 @@ function proseWords(source: string): { tag: string; words: StyledWord[] } | null
   return { tag: node.type === "heading" ? `h${node.depth}` : "p", words };
 }
 
+/** Spacing in formatted text shows the same however much there is, so only text whose every
+ * space is one plain space (or a line break Markdown folds) can show formatted without hiding a change. */
+const plainSpacing = (words: StyledWord[]) =>
+  words.every((word) => (word.text.match(/\s+/g) ?? []).every((run) => run === " " || run === "\n"));
+
 /** A same-kind paragraph or heading pair as formatted words, or null when its tag changed,
- * it is too long, its spacing changed anywhere, or nothing but the Markdown behind it changed. */
+ * it is too long, any of its spacing is not one plain space, or its words are the same. */
 function formattedChange(was: ChangedBlock, now: ChangedBlock): Part | null {
   if (was.display !== "rendered" || now.display !== "rendered") return null;
   const [a, b] = [proseWords(was.source), proseWords(now.source)];
-  if (!a || !b || a.tag !== b.tag || a.words.length * b.words.length > MAX_DIFF_CELLS) return null;
-  // Spacing matches as spacing, so a word added with its space reads as one added run.
+  if (!a || !b || a.tag !== b.tag || !plainSpacing(a.words) || !plainSpacing(b.words)
+    || a.words.length * b.words.length > MAX_DIFF_CELLS) return null;
+  // A folded line break reads as a space, so it matches one.
   const words = diffTokens(a.words, b.words, (word) => `${word.styles.join(",")}\u0000${/\S/.test(word.text) ? word.text : " "}`);
-  // Spacing that changed in place would show as no change here; the exact word diff marks it.
-  let [i, j] = [0, 0];
-  for (const { kind } of words) {
-    if (kind === "same" && a.words[i].text !== b.words[j].text) return null;
-    if (kind !== "ins") i++;
-    if (kind !== "del") j++;
-  }
   return words.some((word) => word.kind !== "same") ? { kind: "changedProse", tag: a.tag, words } : null;
 }
 
@@ -79,14 +78,10 @@ function changeParts(before: string, after: string): Part[] {
     const [was, now] = [removed[0], added[0]];
     if (removed.length === 1 && added.length === 1
       && (was.display === "fallback" || now.display === "fallback" || (was.type === now.type && PROSE.has(was.type)))) {
-      const words = exactWords(was.source, now.source);
-      // A change only to spacing would mark nothing but blanks: show both sides as written.
-      if (words.some((word) => word.kind !== "same" && /\S/.test(word.text))) {
-        parts.push(formattedChange(was, now) ?? { kind: "changed", words });
-        removed = [];
-        added = [];
-        return;
-      }
+      parts.push(formattedChange(was, now) ?? { kind: "changed", words: exactWords(was.source, now.source) });
+      removed = [];
+      added = [];
+      return;
     }
     for (const block of removed) parts.push({ kind: "removed", block });
     for (const block of added) parts.push({ kind: "added", block });

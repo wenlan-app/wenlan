@@ -75,6 +75,16 @@ describe("PageChangeView", () => {
     expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: \u3000\u3000A", "Added:  B"]);
   });
 
+  for (const [kind, was, now] of [["paragraph", "Gate  A", "Gate A"], ["heading", "# Gate  A", "# Gate A"]]) {
+    it(`marks spacing that alone changed in a ${kind}, as written`, () => {
+      const { container } = render(<PageChangeView before={blocks("Intro.", was)} after={blocks("Intro.", now)} />);
+      const [changed] = marked(container, "changed");
+      expect(changed.querySelector(".page-change__body p, .page-change__body h1")).toBeNull();
+      expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed:   ", "Added:  "]);
+      expect(marked(container, "removed")).toHaveLength(0);
+    });
+  }
+
   it("marks a change to formatting alone, such as a word made bold", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
     const [changed] = marked(container, "changed");
@@ -166,11 +176,11 @@ describe("PageChangeView", () => {
     expect(added[1].querySelector("strong")?.textContent).toBe("closing");
   });
 
-  it("shows both sides as written when a table changed only its spacing", () => {
+  it("marks spacing that alone changed in a table, as written", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "| a |\n| --- |")} after={blocks("Intro.", "|  a |\n| --- |")} />);
-    expect(marked(container, "changed")).toHaveLength(0);
-    expect(marked(container, "removed")[0].textContent).toBe("Removed| a |\n| --- |");
-    expect(marked(container, "added")[0].textContent).toBe("Added|  a |\n| --- |");
+    const [changed] = marked(container, "changed");
+    expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed:  ", "Added:   "]);
+    expect(marked(container, "removed")).toHaveLength(0);
   });
 
   it("says so when the text did not change", () => {
