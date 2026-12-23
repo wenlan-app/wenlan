@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../lib/tauri", async (original) => ({
   ...(await original<typeof import("../../../lib/tauri")>()),
   listRecentChanges: vi.fn(),
   getPageRevisions: vi.fn(),
-  updatePage: vi.fn(),
 }));
 
-import { getPageRevisions, listRecentChanges, updatePage, type SharedStatus } from "../../../lib/tauri";
+import { getPageRevisions, listRecentChanges, type SharedStatus } from "../../../lib/tauri";
 import { i18n } from "../../../i18n";
 import { SpaceRecentChanges, changeWho } from "./SpaceRecentChanges";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
@@ -49,7 +48,6 @@ beforeEach(async () => {
       { kind: "person_edit", at: 1_700_000_000, version: 3, edited_by: "manual_edit", text: "Ship in June." },
     ],
   });
-  vi.mocked(updatePage).mockReset().mockResolvedValue({ outcome: "saved" });
 });
 
 describe("recent changes on a shared Space", () => {
@@ -75,17 +73,16 @@ describe("recent changes on a shared Space", () => {
     expect(listRecentChanges).toHaveBeenCalledWith(5, "Product");
   });
 
-  it("opens the change and puts the earlier text back as this person's edit", async () => {
-    renderChanges();
+  it("opens the change, with no way to put text back from here", async () => {
+    renderChanges("write");
     fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
-      id: "p1", content: "Ship in June.", expectedVersion: 4, callerId: "wenlan-app",
-    })));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByTestId("history-change-text")).toHaveTextContent("Hire two.");
+    expect(within(dialog).queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
+    expect(within(dialog).queryByText("The page has changed since then.")).toBeNull();
   });
 
-  it("opens the newest version and puts back the one before it, though the list's time order differs", async () => {
+  it("opens the newest version, though the list's time order differs", async () => {
     const row = (version: number, at: number, text: string) => ({ kind: "person_edit" as const, at, version, edited_by: "manual_edit", text });
     // A clock was ahead when version 3 was saved, so it lists above version 4.
     vi.mocked(getPageRevisions).mockResolvedValue({
@@ -94,11 +91,11 @@ describe("recent changes on a shared Space", () => {
     });
     renderChanges();
     fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Ship in June.", expectedVersion: 4 })));
+    expect(await screen.findByTestId("history-change-text")).toHaveTextContent("Hire two.");
+    expect(screen.queryByText("The page has changed since then.")).toBeNull();
   });
 
-  it("offers no put back when the page changed after the newest version read, and links to the page", async () => {
+  it("says when the page changed after the newest version read, and links to the page", async () => {
     vi.mocked(getPageRevisions).mockResolvedValue({
       page_id: "p1", current_version: 5, user_edited: false, entries: [],
       history: [
@@ -109,34 +106,8 @@ describe("recent changes on a shared Space", () => {
     renderChanges();
     fireEvent.click(await screen.findByText("Amy changed Roadmap"));
     expect(await screen.findByText("The page has changed since then.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open the page" }));
     expect(onOpenPage).toHaveBeenCalledWith("p1");
-  });
-
-  it("says so when the page changed again before the text could go back", async () => {
-    vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "version moved" });
-    renderChanges();
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't put it back");
-  });
-
-  it("a team member who can edit the Space puts the earlier text back through the same save", async () => {
-    renderChanges("write");
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
-      id: "p1", content: "Ship in June.", expectedVersion: 4,
-    })));
-  });
-
-  it("a team member who only reads the Space sees the change with no put back", async () => {
-    renderChanges("read");
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
-    expect(updatePage).not.toHaveBeenCalled();
   });
 
   it("names a page the person started in the app and published, or restored, as theirs, never their AI tool", () => {
@@ -176,6 +147,19 @@ describe("recent changes on a shared Space with the new sidebar on", () => {
     expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();
     expect(screen.getByText("Bo's AI tool added Pricing")).toBeInTheDocument();
     expect(screen.getByText("You changed Notes")).toBeInTheDocument();
+  });
+
+  it("names a row from its own Space's member list, and a teammate where there is none", async () => {
+    // Research's team gives Zed the id that Product's team gives Amy.
+    const both = [...shares, { ...shares[0], target: "Research", members: [{ id: "amy", name: "Zed" }] }] as SharedStatus[];
+    vi.mocked(listRecentChanges).mockImplementation(async (_limit, space) => [
+      { page_id: `p-${space}`, title: `${space}`, change_kind: "revised", changed_at_ms: Date.now() - 60_000, edited_by: "shared_person:amy", changed_sentences: 1 },
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><SpaceRecentChanges space={["Product", "Research", "Notes"]} shares={both} onOpenPage={onOpenPage} /></QueryClientProvider>);
+    expect(await screen.findByText("Zed changed Research")).toBeInTheDocument();
+    expect(screen.getByText("Amy changed Product")).toBeInTheDocument();
+    expect(screen.getByText("a teammate changed Notes")).toBeInTheDocument();
   });
 
   it("calls a tool yours only when it is, whatever another member's team address says", () => {

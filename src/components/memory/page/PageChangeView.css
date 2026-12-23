@@ -69,8 +69,8 @@
   font-weight: 600;
 }
 
+/* The page's own text color: on the clay tints, secondary text falls under 4.5:1. */
 .page-change__block--removed .page-change__body {
-  color: var(--mem-text-secondary);
   text-decoration: line-through;
 }
 
@@ -83,6 +83,12 @@
 .page-change__words del {
   /* No padding: a marked run of spaces keeps the width it has in the text, so code stays aligned. */
   border-radius: var(--mem-r-3);
+}
+
+/* A word and the one that replaced it are two marks, kept apart so they do not read as one. */
+.page-change__words del + ins,
+.page-change__words ins + del {
+  margin-inline-start: 0.3em;
 }
 
 /* Added words are underlined and removed words struck, so the marks read without color too. */
@@ -105,6 +111,7 @@
 /* Inside a removed block, symbols sit in their own box, which a strike does not cross. */
 .page-change__words del .page-change__blank {
   display: inline-block;
+  color: var(--mem-text);
 }
 
 .page-change__words del.page-change__blank-mark {

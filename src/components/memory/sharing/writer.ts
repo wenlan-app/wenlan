@@ -46,7 +46,7 @@ const TERMINAL_ID = "wenlan-cli";
 
 function members(context: WriterContext) {
   const result = new Map<string, { id: string; name: string }>();
-  // The first list that names an id names it.
+  // Ids are per team: callers pass one row's own list (sharesForRow), so two teams' ids never meet here.
   for (const share of context.shares ?? []) for (const person of share.members) if (!result.has(person.id)) result.set(person.id, person);
   return result;
 }

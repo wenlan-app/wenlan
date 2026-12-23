@@ -154,7 +154,7 @@ import { ShareDialog } from "./sharing/ShareDialog";
 import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
-import { pageShare, sharedWriter, spaceShare, useShares } from "./sharing/sharing";
+import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
 import { HowIWorkPage } from "./skills/HowIWorkPage";
 import { RulesFolderPageHead } from "./skills/RulesToolsHeader";
 import { howIWorkHeading, howIWorkPageTitle, isHowIWorkPage } from "./skills/howIWorkModel";
@@ -1326,11 +1326,11 @@ export default function PageDetail({
     const writers = new Map<number, string>();
     for (const sentence of currentSentences ?? []) {
       if (sentence.author === "original") continue;
-      const label = sentenceWriterLabel(t, sentence, sharedWriter(sentence.shared_by, shares.data, t));
+      const label = sentenceWriterLabel(t, sentence, sharedWriter(sentence.shared_by, sharesForRow(shares.data, page?.space), t));
       for (const citation of sentence.citations ?? []) writers.set(citation.occurrence, label);
     }
     return writers;
-  }, [currentSentences, shares.data, t]);
+  }, [currentSentences, shares.data, page?.space, t]);
   const editorSentenceAuthorship = useMemo<SentenceAuthorshipSettings | null>(() => {
     if (!currentSentences) return null;
     return {
@@ -3161,7 +3161,7 @@ export default function PageDetail({
         {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
         {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !renaming
           && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && lastVisit?.key === visitKey && (
-          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={shares.data} />
+          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={sharesForRow(shares.data, page.space)} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (
@@ -3803,6 +3803,7 @@ export default function PageDetail({
             <ThisSentence
               key={`${page.id}:${cursorSentence?.hash ?? ""}`}
               pageId={page.id}
+              space={page.space}
               sentence={cursorSentence}
               onFixMyself={(text) => { editorRef.current?.selectText(text); }}
               disabled={storedActionBlocked}
@@ -3895,7 +3896,7 @@ export default function PageDetail({
               onUnmarkBasis={basisEditable ? unmarkBasis : undefined}
               codeBasis={codeBasisRefs}
               onUnmarkCodeBasis={teamAccess.member ? undefined : unmarkCodeBasis}
-              shares={shares.data}
+              shares={sharesForRow(shares.data, page.space)}
               openVersion={openLostVersion}
               onOpenedVersion={clearOpenLostVersion}
               sourcesAction={page.status === "active" && canUpdateFromSources && !teamAccess.member ? <button

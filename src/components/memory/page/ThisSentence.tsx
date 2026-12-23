@@ -6,12 +6,14 @@ import type { TFunction } from "i18next";
 import { flagPageSentence, recheckPageSentence, type PageSentence } from "../../../lib/tauri";
 import { leadingWeakReason } from "../editor/sentenceAuthorship";
 import { SaidLines } from "./SaidLines";
-import { sharedWriter, useShares } from "../sharing/sharing";
+import { sharedWriter, sharesForRow, useShares } from "../sharing/sharing";
 import { aiToolName } from "./format";
 import "./thisSentence.css";
 
 interface ThisSentenceProps {
   readonly pageId: string;
+  /** The page's Space: whose member list names who wrote the sentence. */
+  readonly space?: string | null;
   /** The sentence the cursor is in; nothing shows without one. */
   readonly sentence: PageSentence | null;
   /** Put the cursor on the sentence so the person can fix it themselves. */
@@ -68,7 +70,7 @@ function evidenceKey(sentence: PageSentence) {
  * can't be backed up can be rechecked alone (docs/ux/spec.md, UX-WHO-1,
  * UX-WHO-3, UX-WHO-4).
  */
-export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSentenceProps) {
+export function ThisSentence({ pageId, space, sentence, onFixMyself, disabled }: ThisSentenceProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [choosing, setChoosing] = useState(false);
@@ -101,7 +103,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
   if (!sentence || sentence.author === "original") return null;
   const weak = leadingWeakReason(sentence.weak ?? []);
   // Another member's sentence names them, not "Yours".
-  const sharedName = sharedWriter(sentence.shared_by, shares.data, t);
+  const sharedName = sharedWriter(sentence.shared_by, sharesForRow(shares.data, space), t);
   // The memories it cites; the daemon finds which lines of their
   // conversation said the same thing (UX-WHO-6).
   const memories = (sentence.citations ?? [])

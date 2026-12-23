@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { PageIcon } from "../assets/PageIcon";
 import type { Page, SharedStatus } from "../../../lib/tauri";
 import { relativeMs } from "../page/format";
-import { sharedWriter } from "../sharing/sharing";
+import { sharedWriter, sharesForRow } from "../sharing/sharing";
 import "../sharing/sharing.css";
 import type { AssetLens } from "../../../lib/assetLens";
 import type { SpaceDetailCopy } from "./copy";
@@ -78,7 +78,7 @@ export function SpaceDossierContent({ copy, navigation, pages, lens, shares }: S
  *  this person's own changes. */
 function SharedRowMeta({ page, shares, locale }: { readonly page: Page; readonly shares?: readonly SharedStatus[]; readonly locale: string }) {
   const { t } = useTranslation();
-  const who = sharedWriter(page.last_edited_by, shares, t);
+  const who = sharedWriter(page.last_edited_by, sharesForRow(shares, page.space), t);
   if (!who) return null;
   const at = Date.parse(page.last_modified);
   return <span className="shared-row-meta">{t("sharing.rowBy", { who, when: Number.isFinite(at) ? relativeMs(at, locale) : "" })}</span>;

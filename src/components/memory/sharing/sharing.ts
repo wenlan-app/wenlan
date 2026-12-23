@@ -29,6 +29,15 @@ export function pageShare(shares: readonly SharedStatus[] | undefined, pageId: s
   return shares?.find((share) => share.kind === "page" && share.target === pageId);
 }
 
+/** The lists that may name the people in one row. With the new sidebar shown,
+ *  only its own Space's, so an id two Spaces share never names the other one's
+ *  person; a row with no shared Space has none, and reads "a teammate". */
+export function sharesForRow(shares: readonly SharedStatus[] | undefined, space: string | null | undefined): readonly SharedStatus[] | undefined {
+  if (!shares || !newSidebarShown()) return shares;
+  const own = space ? shareOfSpace(shares, space) : undefined;
+  return own ? [own] : [];
+}
+
 /** The other members, by name. */
 export function others(share: SharedStatus): SharedMember[] {
   return share.members.filter((member) => member.id !== share.member_id);

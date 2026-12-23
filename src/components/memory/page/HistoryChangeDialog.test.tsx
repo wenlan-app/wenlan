@@ -38,6 +38,7 @@ const getPageRevisions = vi.fn(async () => ({
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/tauri")>()),
   getPageRevisions: (...args: unknown[]) => getPageRevisions(...(args as [])),
+  updatePage: vi.fn(async () => ({ outcome: "conflict", message: "version moved" })),
 }));
 
 function renderInfo() {
@@ -94,6 +95,13 @@ describe("page history", () => {
     const dialog = await openWithPutBack(older, [saved(3, "Three."), older, saved(1, "One.")]);
     expect(await within(dialog).findByTestId("history-change-text")).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: PUT_BACK })).toBeNull();
+  });
+
+  it("says so when the page changed again before the text could go back", async () => {
+    const latest = saved(3, "Three.");
+    const dialog = await openWithPutBack(latest, [latest, saved(2, "Two.")]);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't put it back");
   });
 
   it("UX-HIST-2: an edit compares with the edit before it, a source with its own earlier version", () => {

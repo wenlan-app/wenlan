@@ -13,11 +13,9 @@ interface Props {
   readonly pageId: string;
   readonly item: PageHistoryItem;
   readonly onDone: () => void;
-  /** More queries to refresh once the text is back. */
-  readonly invalidate?: readonly (readonly unknown[])[];
 }
 
-export function PutBackButton({ pageId, item, onDone, invalidate = [] }: Props) {
+export function PutBackButton({ pageId, item, onDone }: Props) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const revisions = useQuery({
@@ -43,8 +41,8 @@ export function PutBackButton({ pageId, item, onDone, invalidate = [] }: Props) 
       if (outcome.outcome !== "saved") throw new Error(outcome.outcome);
     },
     onSuccess: () => {
-      for (const queryKey of [["page-revisions-text", pageId], ["page-revisions", pageId], ["page", pageId], ["page-sentences", pageId], ...invalidate]) {
-        void queryClient.invalidateQueries({ queryKey: [...queryKey] });
+      for (const queryKey of [["page-revisions-text", pageId], ["page-revisions", pageId], ["page", pageId], ["page-sentences", pageId]]) {
+        void queryClient.invalidateQueries({ queryKey });
       }
       onDone();
     },

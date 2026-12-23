@@ -31,7 +31,7 @@ import {
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { SpaceRecentChanges } from "../space-detail/SpaceRecentChanges";
-import { SHARES_KEY, sharedWriter, teamKeyOf, teamLabel, useShares } from "../sharing/sharing";
+import { SHARES_KEY, sharedWriter, sharesForRow, teamKeyOf, teamLabel, useShares } from "../sharing/sharing";
 import { TEAM_KEY, TEAM_MEMBERSHIPS_KEY, activeMembers, prefillTeamUrl, rememberTeamUrl, sameName, useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { IssuedCode, MemberMenu, codeOf, errorText, memberTag, usesSignIn } from "../sharing/TeamMembers";
 import { shortDate } from "../../../web/TeamOwnDialogs";
@@ -301,7 +301,7 @@ function useWaitingRows(shares: readonly SharedStatus[] | undefined, teamShares:
   const rows = items.flatMap((item, index) => {
     const page = pages[index]?.data;
     if (!page || !spaces.has(page.space ?? "")) return [];
-    const who = sharedWriter(item.edited_by, shares, t) ?? "";
+    const who = sharedWriter(item.edited_by, sharesForRow(shares, page.space), t) ?? "";
     return [(
       <li key={item.revision_source_id}>
         <button type="button" onClick={() => onOpenPage(item.target_source_id)}>

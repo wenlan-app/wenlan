@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // "Who changed what" on a shared Space: the newest page changes, each naming
 // the person or AI that made it, how many sentences it touched and when.
-// Opening one shows the change and can put the page back as it was before.
+// Opening one shows the change; putting text back is in the page's own history.
 import { useEffect, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -14,11 +14,10 @@ import {
   type SharedStatus,
 } from "../../../lib/tauri";
 import { HistoryChangeDialog } from "../page/HistoryChangeDialog";
-import { PutBackButton } from "../page/PutBackButton";
 import { Button } from "../settings/primitives";
 import { relativeMs } from "../page/format";
 import { lifecycleActorName } from "../page/historyItems";
-import { sharedWriter } from "../sharing/sharing";
+import { sharedWriter, sharesForRow } from "../sharing/sharing";
 import { teamAiWriter, WENLAN_WRITERS as WENLAN, writerAgentName } from "../sharing/teamPeople";
 import { resolveWriter } from "../sharing/writer";
 import { useTeamAccess } from "../../../web/teamAccess";
@@ -94,13 +93,14 @@ export function SpaceRecentChanges({ space, shares, onOpenPage }: Props) {
           const lifecycle = change.change_kind === "archived" || change.change_kind === "restored" ? change.change_kind : null;
           const created = !lifecycle && (change.change_kind === "created" || change.changed_sentences == null);
           let what: string;
+          const rowShares = sharesForRow(shares, change.space);
           if (lifecycle) {
-            const named = lifecycleActorName(t, change.edited_by, shares);
+            const named = lifecycleActorName(t, change.edited_by, rowShares);
             what = named == null
               ? t(`team.changes.${lifecycle}Unnamed`, { title: change.title })
               : t(`team.changes.${lifecycle}`, { who: named, title: change.title });
           } else {
-            const who = changeWho(change.edited_by, shares, t, change.agent);
+            const who = changeWho(change.edited_by, rowShares, t, change.agent);
             what = t(created ? "team.changes.added" : "team.changes.changed", { who, title: change.title });
           }
           const meta = [
@@ -118,15 +118,14 @@ export function SpaceRecentChanges({ space, shares, onOpenPage }: Props) {
           );
         })}
       </ul>
-      {open && <ChangeDialog change={open} space={open.space} shares={shares} onClose={() => setOpen(null)} onOpenPage={onOpenPage} />}
+      {open && <ChangeDialog change={open} shares={sharesForRow(shares, open.space)} onClose={() => setOpen(null)} onOpenPage={onOpenPage} />}
     </section>
   );
 }
 
-/** The page's newest change, with a way back to the text before it. */
-function ChangeDialog({ change, space, shares, onClose, onOpenPage }: { readonly change: PageChange; readonly space: string; readonly shares?: readonly SharedStatus[]; readonly onClose: () => void; readonly onOpenPage: (pageId: string) => void }) {
+/** The page's newest change; a link to the page when it moved on after it. */
+function ChangeDialog({ change, shares, onClose, onOpenPage }: { readonly change: PageChange; readonly shares?: readonly SharedStatus[]; readonly onClose: () => void; readonly onOpenPage: (pageId: string) => void }) {
   const { t } = useTranslation();
-  const teamAccess = useTeamAccess();
   const revisions = useQuery({
     queryKey: ["page-revisions-text", change.page_id],
     queryFn: () => getPageRevisions(change.page_id, true),
@@ -144,7 +143,7 @@ function ChangeDialog({ change, space, shares, onClose, onOpenPage }: { readonly
     if (missing) onClose();
   }, [missing, onClose]);
   if (!item) return null;
-  // The page moved on after the newest change read here: there is nothing safe to put back.
+  // The page moved on after the newest change read here.
   const changedSince = (revisions.data?.current_version ?? 0) > (item.version ?? 0);
   return (
     <HistoryChangeDialog
@@ -152,12 +151,10 @@ function ChangeDialog({ change, space, shares, onClose, onOpenPage }: { readonly
       item={item}
       shares={shares}
       onClose={onClose}
-      // A team member puts text back only in a Space they can edit.
       action={changedSince ? <>
         <p className="basis-diff__status">{t("team.changes.changedSince")}</p>
         <Button variant="secondary" onClick={() => { onClose(); onOpenPage(change.page_id); }}>{t("team.changes.openPage")}</Button>
-      </> : teamAccess.member && !teamAccess.canEdit(space) ? undefined
-        : <PutBackButton pageId={change.page_id} item={item} onDone={onClose} invalidate={[["recent-changes", space]]} />}
+      </> : undefined}
     />
   );
 }
