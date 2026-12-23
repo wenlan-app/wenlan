@@ -20,7 +20,18 @@ import { scopeBlocked, useScope } from "../team/scope";
 const upsertPageTab = (tabs: readonly PageTab[], view: NoteView) => upsertTab(tabs, view) as PageTab[];
 const promotePageTab = (tabs: readonly PageTab[], source: NoteView, next: NoteView) => promoteTab(tabs, source, next) as PageTab[];
 
+/** What the right group holds, set aside while the window shows another side. */
+export interface ParkedNoteGroup {
+  readonly tabs: PageTab[];
+  readonly view: NoteView | null;
+  readonly drafts: ReadonlyMap<string, string>;
+}
+
 export interface SecondaryNoteGroupHandle {
+  /** What is open now. Flush first: this only copies. */
+  park: () => ParkedNoteGroup;
+  /** Replaces what is open, without flushing it; nothing given closes the group. */
+  restore: (parked?: ParkedNoteGroup) => void;
   flush: () => Promise<boolean>;
   contains: (view: NoteView) => boolean;
   open: (view: NoteView, tab?: PageTab, commit?: () => boolean, beforeKey?: string | null) => Promise<boolean>;
@@ -182,7 +193,16 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
       show(remaining[Math.min(index, remaining.length - 1)]?.view ?? null);
     }
   };
-  useImperativeHandle(ref, () => ({ flush, open, contains: next => !!findTab(next),
+  const restore = (parked?: ParkedNoteGroup) => {
+    intent.current = null;
+    dirty.current = false;
+    saving.current = false;
+    draftIdentityByTab.current = new Map(parked?.drafts);
+    updateTabs(parked?.tabs ?? []);
+    show(parked?.view ?? null);
+  };
+  useImperativeHandle(ref, () => ({ flush, open, restore,
+    park: () => ({ tabs: tabsRef.current, view: viewRef.current, drafts: new Map(draftIdentityByTab.current) }), contains: next => !!findTab(next),
     reorder: (key, beforeKey) => updateTabs(reorderNoteTab(tabsRef.current, key, beforeKey)),
     move: async (key, beforeKey) => { const tab = tabsRef.current.find(item => item.key === key); if (tab) await transfer(tab, beforeKey); },
     removePage,
