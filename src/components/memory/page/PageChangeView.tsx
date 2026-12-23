@@ -49,19 +49,17 @@ function proseWords(source: string): { tag: string; words: StyledWord[] } | null
   return { tag: node.type === "heading" ? `h${node.depth}` : "p", words };
 }
 
-/** Spacing in formatted text shows the same however much there is, so only text whose every
- * space is one plain space (or a line break Markdown folds) can show formatted without hiding a change. */
-const plainSpacing = (words: StyledWord[]) =>
-  words.every((word) => (word.text.match(/\s+/g) ?? []).every((run) => run === " " || run === "\n"));
+/** Formatted text shows spacing the same however much there is, so only a block written on one
+ * line with single plain spaces, and no backslash at its end, can show formatted without hiding a
+ * change. Decided on the page's own text: Markdown drops some spacing when it reads it. */
+const plainSource = (source: string) => !/[^\S ]| {2}|\\$/.test(source);
 
 /** A same-kind paragraph or heading pair as formatted words, or null when its tag changed,
- * it is too long, any of its spacing is not one plain space, or its words are the same. */
+ * it is too long, either side's own text is not plain, or its words are the same. */
 function formattedChange(was: ChangedBlock, now: ChangedBlock): Part | null {
-  if (was.display !== "rendered" || now.display !== "rendered") return null;
+  if (was.display !== "rendered" || now.display !== "rendered" || !plainSource(was.source) || !plainSource(now.source)) return null;
   const [a, b] = [proseWords(was.source), proseWords(now.source)];
-  if (!a || !b || a.tag !== b.tag || !plainSpacing(a.words) || !plainSpacing(b.words)
-    || a.words.length * b.words.length > MAX_DIFF_CELLS) return null;
-  // A folded line break reads as a space, so it matches one.
+  if (!a || !b || a.tag !== b.tag || a.words.length * b.words.length > MAX_DIFF_CELLS) return null;
   const words = diffTokens(a.words, b.words, (word) => `${word.styles.join(",")}\u0000${/\S/.test(word.text) ? word.text : " "}`);
   return words.some((word) => word.kind !== "same") ? { kind: "changedProse", tag: a.tag, words } : null;
 }
@@ -144,9 +142,32 @@ function Marked({ kind, children }: { kind: DiffSegment["kind"]; children: React
   return <span>{children}</span>;
 }
 
+const BLANK_SYMBOLS: Record<string, string> = { " ": "\u00B7", "\t": "\u2192", "\n": "\u21B5" };
+
+/** Spacing that alone was removed or added, drawn as symbols and named, since blank marks look alike.
+ * An added line break also breaks the line, so the new layout still reads. */
+function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
+  const { t } = useTranslation();
+  const count = (match: (char: string) => boolean) => Array.from(text).filter(match).length;
+  const named = [
+    ["pageHistory.blankSpaces", count((char) => char === " ")],
+    ["pageHistory.blankTabs", count((char) => char === "\t")],
+    ["pageHistory.blankLineBreaks", count((char) => char === "\n")],
+    ["pageHistory.blankOtherSpaces", count((char) => !(char in BLANK_SYMBOLS))],
+  ] as const;
+  const shown = Array.from(text, (char) => (BLANK_SYMBOLS[char] ?? "\u237D") + (kind === "ins" && char === "\n" ? "\n" : "")).join("");
+  const Tag = kind;
+  return <Tag>
+    <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {named.filter(([, n]) => n > 0).map(([key, n]) => t(key, { count: n })).join(", ")}</span>
+    <span className="page-change__blank" aria-hidden="true">{shown}</span>
+  </Tag>;
+}
+
 function Words({ words }: { words: DiffSegment[] }) {
   return <div className="page-change__source page-change__words">
-    {words.map((word, i) => <Marked key={i} kind={word.kind}>{word.text}</Marked>)}
+    {words.map((word, i) => word.kind !== "same" && !/\S/.test(word.text)
+      ? <Blank key={i} kind={word.kind} text={word.text} />
+      : <Marked key={i} kind={word.kind}>{word.text}</Marked>)}
   </div>;
 }
 

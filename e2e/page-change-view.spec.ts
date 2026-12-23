@@ -23,7 +23,7 @@ const AFTER = [
   ...paragraphs("Arrival", 4),
   "## Getting around the city",
   ...paragraphs("Transit", 2),
-  "| Line | Last tram |\n| --- | --- |\n| 28 | 11 pm |\n| 15 | 11 pm |",
+  "| Line  | Last tram |\n| --- | --- |\n| 28 | 11 pm |\n| 15 | 11 pm |",
   ...paragraphs("Evening", 2),
   "- Pastéis de Belém\n- Time Out Market\n- **A Cevicheria**, book ahead",
   "Trams are busiest *before nine*, so start early.",
@@ -89,8 +89,12 @@ test("the page line opens a long change formatted, folded and marked in words", 
 
   // The table cannot show formatted: its one cell change reads as a word diff.
   const changed = text.locator('[data-page-change="changed"]').nth(1);
-  await expect(changed.locator("del")).toHaveText(/10/);
-  await expect(changed.locator("ins")).toHaveText(/11/);
+  await expect(changed.locator("del", { hasText: "10" })).toHaveText(/10/);
+  await expect(changed.locator("ins", { hasText: "11" })).toHaveText(/11/);
+  // A space added on its own shows as a symbol, named for a screen reader.
+  const blank = changed.locator("ins").first();
+  await expect(blank.locator(".page-change__blank")).toHaveText("··");
+  await expect(blank.locator(".sr-only")).toHaveText("Added: 2 spaces");
   await expect(text.locator("table")).toHaveCount(0);
 
   // The five unchanged blocks above the first change fold; the two between changes show in full.
@@ -98,27 +102,29 @@ test("the page line opens a long change formatted, folded and marked in words", 
   // The first fold, found by place: its name changes once it opens.
   const fold = text.getByRole("button").first();
   await expect(text.getByText(/^Transit note 1:/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("cv2b-1280-light.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2c-1280-light.png"), animations: "disabled" });
   // Further down: a list grew an item, and a new paragraph followed it, both formatted.
   await expect(text.locator('[data-page-change="added"] strong')).toHaveText("A Cevicheria");
   await expect(text.locator('[data-page-change="added"] em')).toHaveText("before nine");
   await text.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.screenshot({ path: testInfo.outputPath("cv2b-1280-light-end.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2c-1280-light-end.png"), animations: "disabled" });
 
   await fold.focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(fold).toHaveText("Hide unchanged parts");
   await expect(text.getByText(/^Arrival note 1:/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("cv2b-1280-light-unfolded.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2c-1280-light-unfolded.png"), animations: "disabled" });
   expect(errors.pageErrors).toEqual([]);
 });
 
 for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as const) {
   test(`the change reads at ${width} in ${theme}`, async ({ page }, testInfo) => {
     const { dialog, errors } = await openChange(page, theme, width);
-    await expect(dialog.locator('[data-page-change="changed"]').nth(1).locator("ins")).toHaveText(/11/);
-    await page.screenshot({ path: testInfo.outputPath(`cv2b-${width}-${theme}.png`), animations: "disabled" });
+    const table = dialog.locator('[data-page-change="changed"]').nth(1);
+    await expect(table.locator("ins", { hasText: "11" })).toHaveText(/11/);
+    await expect(table.locator(".page-change__blank").last()).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`cv2c-${width}-${theme}.png`), animations: "disabled" });
     expect(errors.pageErrors).toEqual([]);
   });
 }
