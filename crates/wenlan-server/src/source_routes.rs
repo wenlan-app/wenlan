@@ -243,7 +243,8 @@ pub async fn handle_add_source(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(body): Json<AddSourceRequest>,
 ) -> Result<Json<Source>, ServerError> {
-    let path = PathBuf::from(&body.path);
+    // The terminal sends a full path the way Windows spells it, `\\?\C:\…`.
+    let path = PathBuf::from(wenlan_core::folder_check::plain_path(body.path.clone()));
     if !path.exists() {
         return Err(ServerError::ValidationError(format!(
             "Path does not exist: {}",
@@ -418,7 +419,10 @@ fn add_source_conflict(
     source_type: &SourceType,
     config: &wenlan_core::config::Config,
 ) -> Option<String> {
-    if config.sources.iter().any(|s| s.path == path) {
+    if config.sources.iter().any(|s| {
+        let known = s.path.to_string_lossy().into_owned();
+        std::path::Path::new(&wenlan_core::folder_check::plain_path(known)) == path
+    }) {
         return Some(format!(
             "Source already registered for path: {}",
             path.display()

@@ -1678,7 +1678,7 @@ pub async fn serve_team_listener(shared: SharedState, shutdown: ShutdownHandle) 
                 tracing::warn!(%error, "Hosted Space migration will be retried on access");
             }
         }
-        let listener = match tokio::net::TcpListener::bind(&addr).await {
+        let listener = match crate::lifecycle::bind_listener(&addr).await {
             Ok(listener) => listener,
             Err(error) => {
                 tracing::error!("[team] cannot listen on {addr}: {error}");
