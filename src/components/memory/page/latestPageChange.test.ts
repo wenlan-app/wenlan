@@ -82,6 +82,16 @@ describe("latestPageChange", () => {
     expect(latestPageChange(revisions(undone, [], 4), t, undefined, 2)).toMatchObject({ item: { version: 2 }, name: "ChatGPT / Codex" });
   });
 
+  it("ends at a teammate's save too, even one that changed no sentence: their undo is credited, not the tool before it", () => {
+    const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee",
+      members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }] as unknown as SharedStatus[];
+    const teammate = (version: number, over: Partial<PageHistoryItem> = {}) => edit(version, { kind: "person_edit", edited_by: "shared_person:ben", agent: null, ...over });
+    const history = [teammate(4, { changed_sentences: 0 }), teammate(3), edit(2, { agent: "codex" })];
+    expect(latestPageChange(revisions(history, [], 4), t, shares, 4)).toMatchObject({ item: { version: 4 }, name: "a teammate" });
+    expect(latestPageChange(revisions(history, [], 4), t, shares, 2)).toMatchObject({ item: { version: 2 }, name: "ChatGPT / Codex" });
+    expect(latestPageChange(revisions(history, [], 4), t, undefined, 4)).toBeNull();
+  });
+
   it("takes the writer of a history seed from its version's changelog entry, else shows nothing", () => {
     const seed = edit(1, { edited_by: "migration_87", agent: null });
     const entry = { version: 1, at: 1010, edited_by: "agent_refresh", agent: "codex" };

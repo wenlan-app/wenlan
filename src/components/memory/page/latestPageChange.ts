@@ -29,13 +29,13 @@ export function latestPageChange(
       return entry ? { ...row, edited_by: entry.edited_by, agent: entry.agent ?? null } : row;
     });
   for (const item of rows) {
+    // A person's save ends the search whatever it changed: an undo changes no sentence and is still the latest change.
+    if (item.kind === "ai_edit" && !isTextChange(item)) continue;
     const writer = resolveWriter(item, { shares, t });
-    // Your own save ends the search whatever it changed: an undo changes no sentence and is still the latest change.
-    // A row filed as a person's edit is never credited to Wenlan or a tool: unclear means no line.
-    if (item.kind === "person_edit" && writer.kind !== "teammate") return null;
-    if (!isTextChange(item)) continue;
     // Who a member is, and whether it was you, waits for the member list: no line until it is known.
     if (shares === undefined && (writer.kind === "teammate" || (writer.kind === "tool" && writer.id.startsWith("shared_ai:")))) return null;
+    // A row filed as a person's edit is never credited to Wenlan or a tool: unclear means no line.
+    if (item.kind === "person_edit" && writer.kind !== "teammate") return null;
     const name = writer.kind === "wenlan" ? t("team.changes.wenlan") : writer.kind === "teammate" || writer.kind === "tool" ? writer.name : null;
     return name ? { item, name } : null;
   }
