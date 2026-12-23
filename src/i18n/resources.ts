@@ -4274,6 +4274,8 @@ const en = {
         "All {{count}} conversations already imported",
       conversationsUpdated_one: "{{count}} conversation went on since the last import; its new messages were added",
       conversationsUpdated_other: "{{count}} conversations went on since the last import; their new messages were added",
+      conversationsUnreadable_one: "{{count}} conversation couldn’t be read and was left out",
+      conversationsUnreadable_other: "{{count}} conversations couldn’t be read and were left out",
       stageInBackground: " · {{stage}} in background",
       conversationsImported:
         "{{count}} conversations imported from {{vendor}}{{stageSuffix}}",
@@ -8961,6 +8963,8 @@ const zhHans = {
         "全部 {{count}} 个对话都已导入过",
       conversationsUpdated_one: "{{count}} 个对话在上次导入后有新消息，已补上",
       conversationsUpdated_other: "{{count}} 个对话在上次导入后有新消息，已补上",
+      conversationsUnreadable_one: "有 {{count}} 个对话读不了，没有导入",
+      conversationsUnreadable_other: "有 {{count}} 个对话读不了，没有导入",
       stageInBackground: " · {{stage}} 在后台进行",
       conversationsImported:
         "已从 {{vendor}} 导入 {{count}} 个对话{{stageSuffix}}",
@@ -13640,6 +13644,8 @@ const zhHant = {
         "全部 {{count}} 個對話都已匯入過",
       conversationsUpdated_one: "{{count}} 個對話在上次匯入後有新訊息，已補上",
       conversationsUpdated_other: "{{count}} 個對話在上次匯入後有新訊息，已補上",
+      conversationsUnreadable_one: "有 {{count}} 個對話讀不了，沒有匯入",
+      conversationsUnreadable_other: "有 {{count}} 個對話讀不了，沒有匯入",
       stageInBackground: " · {{stage}} 在背景進行",
       conversationsImported:
         "已從 {{vendor}} 匯入 {{count}} 個對話{{stageSuffix}}",

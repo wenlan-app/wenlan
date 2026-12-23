@@ -6323,6 +6323,7 @@ export interface ImportChatExportResponse {
   conversations_new: number;
   /** Chats imported before that went on since and got their new messages. */
   conversations_updated?: number;
+  conversations_unreadable?: number;
   conversations_skipped_existing: number;
   memories_stored: number;
 }
