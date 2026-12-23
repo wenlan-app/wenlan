@@ -166,6 +166,13 @@ describe("pageChangeSegments", () => {
     ]);
   });
 
+  it("falls back to the whole page when nesting is too deep to parse", () => {
+    expect(outline(pageChangeSegments(">".repeat(6000) + "a", "b"))).toEqual([
+      "- fallback: " + ">".repeat(6000) + "a",
+      "+ rendered: b",
+    ]);
+  });
+
   it("still slices a page that starts with a byte order mark", () => {
     expect(outline(pageChangeSegments("\uFEFFPrice 1", "\uFEFFPrice 2"))).toEqual([
       "- rendered: Price 1",

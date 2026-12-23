@@ -71,14 +71,20 @@ function renders(node: Nodes): boolean {
 function splitPage(markdown: string): ChangedBlock[] {
   // The parser drops leading BOMs, which would shift every slice.
   const text = markdown.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
+  const whole: ChangedBlock[] = text.trim() ? [{ source: text, display: "fallback" }] : [];
   const blocks: ChangedBlock[] = [];
-  for (const node of parser.parse(text).children) {
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start == null || end == null) return text.trim() ? [{ source: text, display: "fallback" }] : [];
-    // From the start of its line, so a change to its indentation still counts.
-    const from = text.lastIndexOf("\n", start - 1) + 1;
-    blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback" });
+  try {
+    for (const node of parser.parse(text).children) {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start == null || end == null) return whole;
+      // From the start of its line, so a change to its indentation still counts.
+      const from = text.lastIndexOf("\n", start - 1) + 1;
+      blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback" });
+    }
+  } catch {
+    // Very deep nesting can overflow the parser; show the whole page as text.
+    return whole;
   }
   return blocks;
 }
