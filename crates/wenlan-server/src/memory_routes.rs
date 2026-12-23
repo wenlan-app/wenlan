@@ -523,7 +523,7 @@ async fn handle_store_memory_inner(
     let trimmed_content = req.content.trim();
     if trimmed_content.chars().count() < 10 {
         return Err(ServerError::ValidationError(
-            "Memory content must be at least 10 characters".into(),
+            wenlan_types::save_refusal::TOO_SHORT.into(),
         ));
     }
 
@@ -559,8 +559,7 @@ async fn handle_store_memory_inner(
         None | Some("") => None,
         Some(mt) if MemoryType::is_knowledge_alias(mt) => {
             return Err(ServerError::ValidationError(
-                "memory_type \"knowledge\" is too broad to store; pass fact, lesson, or gotcha"
-                    .into(),
+                wenlan_types::save_refusal::KNOWLEDGE_TOO_BROAD.into(),
             ));
         }
         Some(mt) if MemoryType::is_profile_alias(mt) => {
