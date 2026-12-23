@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPageRevisions, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
+import { getPageRevisions, type PageChangelogEntry, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { diffWords } from "../../../lib/wordDiff";
 import ContentRenderer from "../ContentRenderer";
 import MarkdownDiff from "../MarkdownDiff";
@@ -37,13 +37,15 @@ function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
  * The text before and after one change. An edit compares with the edit just
  * before it; a source's new version compares with that source's version
  * before it in the same history; with `since`, an edit compares with the
- * text at that version or the last kept before it. `before` is null when no
- * earlier text is kept.
+ * text at that version (from the changelog when the history groups it into
+ * one row) or the last kept before it. `before` is null when no earlier text
+ * is kept.
  */
 export function historyTexts(
   history: readonly PageHistoryItem[],
   item: PageHistoryItem,
   since?: number,
+  entries: readonly PageChangelogEntry[] = [],
 ): { before: string | null; after: string | null } {
   const index = history.findIndex((candidate) => sameItem(candidate, item));
   const found = index >= 0 ? history[index] : item;
@@ -54,6 +56,10 @@ export function historyTexts(
       candidate.kind === "source_update" && candidate.source?.page_id === found.source?.page_id);
     return { before: previous?.source?.text ?? null, after: found.source?.text ?? null };
   }
+  // Grouped saves are one row, but the changelog keeps the text of each version.
+  const opened = since != null && found.version != null && since < found.version
+    ? entries.find((entry) => entry.version === since && entry.text != null) : undefined;
+  if (opened) return { before: opened.text ?? null, after: found.text ?? null };
   const kept = (candidate: PageHistoryItem) => candidate.kind !== "source_update" && candidate.text != null;
   const previous = (since != null ? older.find((candidate) => kept(candidate) && candidate.version != null && candidate.version <= since) : undefined)
     ?? older.find(kept);
@@ -83,7 +89,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
   }, []);
 
   const texts = useMemo(
-    () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item, since) : null),
+    () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item, since, textsQuery.data.entries) : null),
     [textsQuery.data, item, since],
   );
   const segments = useMemo(

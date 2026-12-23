@@ -73,6 +73,16 @@ describe("markdownDiff", () => {
     );
   });
 
+  it("marks a changed table header, not only its rows", () => {
+    const before = "| Item | Cost |\n| --- | --- |\n| Tea | 3 |";
+    const after = "| Item | Price |\n| --- | --- |\n| Tea | 3 |";
+    expect(readable(markdownDiff(before, after, "unified"))).toBe("| Item | [-Cost-] {+Price+} |\n| --- | --- |\n| Tea | 3 |");
+    expect(readable(markdownDiff(before, after, "before"))).toBe("| Item | [-Cost-] |\n| --- | --- |\n| Tea | 3 |");
+    // A header with other columns shows its new side whole.
+    expect(readable(markdownDiff(before, "| Item | Cost | Tax |\n| --- | --- | --- |\n| Tea | 3 | 1 |", "after")))
+      .toBe("| {+Item+} | {+Cost+} | {+Tax+} |\n| --- | --- | --- |\n| {+Tea+} | {+3+} | {+1+} |");
+  });
+
   it("reads a setext heading as a heading", () => {
     const [block] = splitBlocks("Title\n=====\n\ntext");
     expect(block.kind).toBe("heading");
@@ -103,5 +113,16 @@ describe("markdownDiff", () => {
     expect(out.split(`](${FOLD_HREF})`).length - 1).toBe(1);
     for (const kept of [1, 2, 4, 8, 10, 11, 12]) expect(out).toContain(`Block ${kept} stays.`);
     for (const folded of [5, 6, 7]) expect(out).not.toContain(`Block ${folded} stays.`);
+  });
+
+  it("never folds a link definition, so a link that uses it still works", () => {
+    const blocks = (changed: string) =>
+      [changed, "Block 2 stays.", "Block 3 stays.", "[ref]: https://example.com", "Block 5 stays.", "Block 6 stays.", "Block 7 stays.", "Block 8 stays.", "Block 9 stays."].join("\n\n");
+    const out = markdownDiff(blocks("Block 1 stays."), blocks("Block 1 stays, and says more."), "unified", "Show unchanged text");
+    expect(out).toContain("[ref]: https://example.com");
+    expect(out).toContain("Block 2 stays.");
+    // The blocks after it still fold.
+    expect(out).not.toContain("Block 7 stays.");
+    expect(out.split(`](${FOLD_HREF})`).length - 1).toBe(1);
   });
 });

@@ -26,6 +26,8 @@ export function latestPageChange(
     .find((row) => row.edited_by !== "title_rename" && row.edited_by !== "citation_backfill" && row.changed_sentences !== 0);
   if (!item) return null;
   const writer = resolveWriter(item, { shares, t });
+  // A row filed as a person's edit is never credited to Wenlan or a tool: unclear means no line.
+  if (item.kind === "person_edit" && writer.kind !== "teammate") return null;
   const name = writer.kind === "wenlan" ? t("team.changes.wenlan") : writer.kind === "teammate" || writer.kind === "tool" ? writer.name : null;
   return name ? { item, name } : null;
 }

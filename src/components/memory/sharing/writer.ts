@@ -71,9 +71,12 @@ function toolWriter(rawId: string, context: WriterContext): Writer {
   return { kind: "tool", id, name: resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) };
 }
 
-function escapedToolWriter(rawName: string, context: WriterContext): Writer {
+function escapedToolWriter(rawName: string, context: WriterContext, named = true): Writer {
   const name = rawName.trim();
   if (!name) return { kind: "unnamed" };
+  // A team ending wins over the name, so a member's id is never printed as a tool's name.
+  const teamTool = teamToolWriter(name, context, named);
+  if (teamTool) return teamTool;
   // `tool:<name>` is a tool that called itself that, even "you" or "the terminal": an AI tool, name in quotes (UX-SKILL-14).
   return { kind: "tool", id: name, name: context.t("sharing.selfNamedAi", { name }) };
 }
@@ -100,7 +103,7 @@ function ownerAiWriter(context: WriterContext): Writer | null {
 
 function aiToolWriter(rawId: string, context: WriterContext, named = true): Writer {
   const id = rawId.trim();
-  if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5), context);
+  if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5), context, named);
   const teamWriter = teamToolWriter(id, context, named);
   if (teamWriter) return teamWriter;
   const ownerWriter = ownerAiWriter(context);
@@ -150,13 +153,13 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     const forTool = agent && !isWenlanWriter(agent) ? toolWriter(agent, context) : null;
     return forTool?.kind === "tool" ? forTool : { kind: "wenlan" };
   }
-  if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context);
+  if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context, false);
   if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context, false);
   if (editedBy === "rule_save" && agent === RULE_REMOVED_IN_APP) return { kind: "you", via: "app" };
   if (editedBy === "agent_refresh" || editedBy === "agent_create" || editedBy === "person_asked"
       || editedBy === "own_device_ai" || editedBy === "rule_save") {
     if (!agent) return { kind: "unnamed" };
-    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context);
+    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context, false);
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
     const teamTool = teamToolWriter(agent, context, false);
     if (teamTool) return teamTool;

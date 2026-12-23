@@ -1915,7 +1915,8 @@ describe("new sidebar page change line", () => {
     secondary.unmount();
     render(inGroup("primary"));
     expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
-    expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
+    // The copy kept from the pane is on screen at once; the open is recorded when the page has loaded.
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
   });
 
   it("records the version shown once, at open: a later change moves the line, not the record", async () => {
@@ -1986,5 +1987,36 @@ describe("new sidebar page change line", () => {
     const { user } = setup({ ...revisions, history: history.map(({ text: _text, ...rest }) => rest) });
     await user.click(await screen.findByRole("button", { name: "See what changed" }));
     expect((await screen.findByTestId("history-change-text")).textContent).toContain("One.");
+  });
+
+  it("keeps comparing with the version opened before when the open is recorded again", async () => {
+    markPageShown("private", "concept_abc", 1);
+    const { getPageRevisions } = await import("../../lib/tauri");
+    const row = (version: number, text: string) => ({ kind: "ai_edit" as const, at: editedAt + version, version, edited_by: "agent_refresh", agent: "Codex", text });
+    const history = [row(3, "Three."), row(2, "Two."), row(1, "One.")];
+    (getPageRevisions as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...revisions, history });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(REVISIONS_KEY, { ...revisions, history: history.map(({ text: _text, ...rest }) => rest) });
+    const view = (state: "loading" | "ready") => (
+      <QueryClientProvider client={client}><ScopeProvider value={scope(null, state)}><PageDetail {...props} /></ScopeProvider></QueryClientProvider>
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(view("ready"));
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    // The lookup that says which library this is runs again: the page is recorded again, and the record is now version 3.
+    rerender(view("loading"));
+    rerender(view("ready"));
+    rerender(view("ready"));
+    await user.click(await screen.findByRole("button", { name: "See what changed" }));
+    expect((await screen.findByTestId("history-change-text")).textContent).toContain("One.");
+  });
+
+  it("records the version it loaded, not an older copy kept from an earlier visit", async () => {
+    const { getPage } = await import("../../lib/tauri");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["page", "concept_abc"], { ...(await getPage("concept_abc", "explicit")), version: 1 });
+    client.setQueryData(REVISIONS_KEY, revisions);
+    renderWithQuery(<PageDetail {...props} />, client);
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
   });
 });

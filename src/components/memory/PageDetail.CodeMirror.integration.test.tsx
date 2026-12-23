@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import PageDetail from "./PageDetail";
+import { setExperiment } from "../../lib/experiments";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -409,6 +410,33 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     act(() => { view.dispatch({ selection: { anchor: view.state.doc.length } }); });
     await waitFor(() => expect(tauriMocks.renamePage).toHaveBeenCalledWith(PAGE.id, "Renamed here", expect.any(Number)));
     expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining("# Renamed here") }));
+  });
+
+  it("keeps the page line when the title is the document's own first heading", async () => {
+    tauriMocks.getPage.mockResolvedValue({ ...PAGE, content: `# ${PAGE.title}\n\nBody copy.\n` });
+    tauriMocks.getPageRevisions.mockResolvedValue({
+      page_id: PAGE.id, current_version: PAGE.version, user_edited: false, stale_reason: null, entries: [],
+      history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000) - 60, version: PAGE.version, edited_by: "agent_refresh", agent: "Codex" }],
+    });
+    setExperiment("new-sidebar", true);
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const user = userEvent.setup();
+      render(
+        <QueryClientProvider client={client}>
+          <PageDetail pageId={PAGE.id} onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("heading", { name: PAGE.title });
+      await user.click(screen.getByTestId("page-document-reading"));
+      await screen.findByRole("textbox", { name: "Page editor" });
+      // The page's own heading stands in for the title, and the line is still there.
+      expect(screen.queryByRole("button", { name: "Rename page" })).toBeNull();
+      expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "See what changed" })).toBeVisible();
+    } finally {
+      setExperiment("new-sidebar", false);
+    }
   });
 
   it("keeps the page name when its title line is emptied", async () => {

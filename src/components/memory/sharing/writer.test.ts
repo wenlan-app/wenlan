@@ -81,6 +81,15 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "ai:unknown" }, memberContext)).toEqual(ownerAi);
   });
 
+  it("a self-named tool with a team ending reads as that member's tool, never printing the member id", () => {
+    const named = { kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" };
+    const unnamed = { kind: "tool", id: "shared_ai:ben2", name: "a teammate's AI tool" };
+    expect(resolveWriter({ agent_name: "tool:you@team.ben2" }, context)).toEqual(named);
+    expect(resolveWriter({ edited_by: "tool:you@team.ben2" }, context)).toEqual(unnamed);
+    expect(resolveWriter({ edited_by: "ai:tool:you@team.ben2" }, context)).toEqual(unnamed);
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "tool:you@team.ben2" }, context)).toEqual(unnamed);
+  });
+
   it("resolves connected tools and keeps escaped names as tools", () => {
     const connectedTools = [{ name: "my-script", display_name: "Local API", id: "a", agent_type: "", description: null, enabled: true, trust_level: "", last_seen_at: null, memory_count: 0, created_at: 0, updated_at: 0 }];
     const toolsContext = { ...context, connectedTools };

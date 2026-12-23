@@ -76,6 +76,20 @@ describe("page history", () => {
     for (const since of [undefined, 3, 4, 9, 0]) expect(historyTexts(rows, rows[0], since).before, String(since)).toBe("Three.");
   });
 
+  it("a version inside a run of grouped saves is still the one the change compares with", () => {
+    // Saves 2 to 4 are listed as one row; the changelog keeps each version's text.
+    const rows: PageHistoryItem[] = [
+      { kind: "ai_edit", at: NOW - 10, version: 5, edited_by: "agent_refresh", text: "Five." },
+      { kind: "person_edit", at: NOW - 20, version: 4, first_version: 2, edited_by: "manual_edit", text: "Four." },
+      { kind: "ai_edit", at: NOW - 30, version: 1, edited_by: "agent_refresh", text: "One." },
+    ];
+    const entries = [3, 2].map((version) => ({ version, at: NOW - 30 + version, edited_by: "manual_edit", text: `Version ${version}.` }));
+    expect(historyTexts(rows, rows[0], 3, entries).before).toBe("Version 3.");
+    expect(historyTexts(rows, rows[0], 3).before).toBe("One.");
+    // Only an older version is the one to compare with.
+    expect(historyTexts(rows, rows[0], 5, [{ ...entries[0], version: 5 }]).before).toBe("Four.");
+  });
+
   it("UX-HIST-1: a source's new version is in the same list as the edits", () => {
     renderInfo();
     const list = screen.getByRole("list", { name: "Revision history" });
@@ -200,6 +214,12 @@ describe("See what changed", () => {
     await userEvent.click(folds[0]);
     expect(within(text).getByText("Paragraph 2 stays as it was.")).toBeTruthy();
     expect(within(text).queryByRole("button", { name: "Show unchanged text" })).toBeNull();
+  });
+
+  it("a link of the page's own stays a link, even one that looks like the fold", async () => {
+    const text = await open("Go to [Jump](#show-unchanged) now.", "Go to [Jump](#show-unchanged) right now.");
+    expect(within(text).queryByRole("button", { name: "Jump" })).toBeNull();
+    expect(within(text).getByText("Jump").closest("a")?.getAttribute("href")).toBe("#show-unchanged");
   });
 
   it("shows the text as the page shows it, not as Markdown", async () => {

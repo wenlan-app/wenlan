@@ -17,6 +17,9 @@ interface MarkdownDiffProps {
   fold?: { label: string; onShow: () => void };
 }
 
+// Markdown percent-encodes the private-use character when it reads the link.
+const FOLD_TARGET = encodeURI(FOLD_HREF);
+
 type MarkProps = React.HTMLAttributes<HTMLElement> & { node?: unknown; "data-diff"?: string };
 
 /** A revision rendered the way the page reads, with the changed words marked:
@@ -28,7 +31,7 @@ export default function MarkdownDiff({ before, after, side, insStyle, delStyle, 
   const components = useMemo(
     () => ({
       ...markdownComponents,
-      a: ({ href, children }: { node?: unknown; href?: string; children?: React.ReactNode }) => href === FOLD_HREF
+      a: ({ href, children }: { node?: unknown; href?: string; children?: React.ReactNode }) => href === FOLD_TARGET
         ? <button type="button" className="markdown-diff-fold" onClick={onShow}>{children}</button>
         : <markdownComponents.a href={href}>{children}</markdownComponents.a>,
       // A strikethrough the page itself has stays a plain <del>.

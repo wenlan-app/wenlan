@@ -38,6 +38,13 @@ describe("latestPageChange", () => {
     }
   });
 
+  it("never credits Wenlan or a tool for a row filed as a person's edit", () => {
+    // An old `create` (Wenlan's own writer) filed as a person's edit: unclear, so no line.
+    expect(latestPageChange(revisions([own(3, { edited_by: "create" })]), t)).toBeNull();
+    expect(latestPageChange(revisions([own(3, { edited_by: "distill" }), edit(2)]), t)).toBeNull();
+    expect(latestPageChange(revisions([edit(3, { edited_by: "distill", agent: null })]), t)).toMatchObject({ name: "Wenlan" });
+  });
+
   it("waits while the history is behind the page", () => {
     expect(latestPageChange(revisions([edit(3)], [], 3), t, undefined, 3)).toMatchObject({ item: { version: 3 } });
     expect(latestPageChange(revisions([edit(2)], [], 2), t, undefined, 3)).toBeNull();

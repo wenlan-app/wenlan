@@ -214,8 +214,12 @@ type FoldedStep = Step | { op: "fold" };
 const FOLD_CONTEXT = 1;
 const FOLD_MIN = 3;
 
-/** The target of the link a fold is written as, so a view can show it as a control. */
-export const FOLD_HREF = "#show-unchanged";
+/** The target of the link a fold is written as, so a view can show it as a control. A private-use character, like the marks: page text has no such link. */
+export const FOLD_HREF = "#\uE004";
+
+/** A link or footnote definition is never folded: the links that use it would read as plain text. */
+const DEFINITION = /^ {0,3}\[[^\]]+\]:/;
+const foldable = (step: Step) => step.op === "same" && !DEFINITION.test(step.block.raw);
 
 /** A run of unchanged blocks keeps one block of context beside each change; what is left, when it is three blocks or more, becomes one `fold`. */
 function foldSteps(steps: Step[]): FoldedStep[] {
@@ -223,12 +227,12 @@ function foldSteps(steps: Step[]): FoldedStep[] {
   const out: FoldedStep[] = [];
   let i = 0;
   while (i < steps.length) {
-    if (steps[i].op !== "same") {
+    if (!foldable(steps[i])) {
       out.push(steps[i++]);
       continue;
     }
     let end = i;
-    while (end < steps.length && steps[end].op === "same") end++;
+    while (end < steps.length && foldable(steps[end])) end++;
     const head = i === 0 ? 0 : FOLD_CONTEXT;
     const tail = end === steps.length ? 0 : FOLD_CONTEXT;
     if (end - i - head - tail < FOLD_MIN) out.push(...steps.slice(i, end));
@@ -383,7 +387,12 @@ function tableDiff(before: Block | null, after: Block | null, side: Side): strin
     return rows.map((row) => (isSeparatorRow(row) ? row : markRow(row, open, close))).join("\n");
   }
   const head = (rows: string[]) => (rows.length > 1 && isSeparatorRow(rows[1]) ? rows.slice(0, 2) : rows.slice(0, 1));
-  const header = side === "before" ? head(oldRows) : head(newRows);
+  const [oldHead, newHead] = [head(oldRows), head(newRows)];
+  // A changed header marks its cells; one with other columns shows its side whole.
+  const [was, now] = [oldHead[0], newHead[0]];
+  const headRow = was.trim() === now.trim() ? (side === "before" ? was : now)
+    : cellDiff(was, now, side) ?? (side === "before" ? markRow(was, DEL_OPEN, DEL_CLOSE) : markRow(now, INS_OPEN, INS_CLOSE));
+  const header = [headRow, ...(side === "before" ? oldHead : newHead).slice(1)];
   const oldBody = oldRows.slice(head(oldRows).length);
   const newBody = newRows.slice(head(newRows).length);
   const pairs = lcsPairs(oldBody, newBody, (x, y) => x.trim() === y.trim());

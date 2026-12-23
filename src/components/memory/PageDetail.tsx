@@ -593,6 +593,7 @@ export default function PageDetail({
     isLoading,
     isLoadingError: pageLoadFailed,
     isFetching: pageIsFetching,
+    isFetchedAfterMount: pageFetched,
     refetch: refetchPage,
   } = useQuery({
     queryKey: ["page", pageId],
@@ -721,13 +722,14 @@ export default function PageDetail({
   // A team page restored before its team is known would be recorded on Private; and with no answer, on no side.
   const sideKnown = !teamScope.teamData || teamScope.teamData.ready;
   // Opening the page in the main view records the version shown, for Recent to compare with later; the right-hand pane records nothing.
-  const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && page != null
+  // A copy kept from an earlier visit is not the version shown: it waits for the page to load.
+  const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && pageFetched && page != null
     ? `${side}\n${pageId}` : null;
-  const [lastOpened, setLastOpened] = useState<{ key: string; version?: number }>();
+  // The version before this open is what "See what changed" compares with: read once per open, so a repeated effect cannot move it.
+  const openedBefore = useRef<{ key: string; version?: number } | undefined>(undefined);
+  if (openKey !== null && openedBefore.current?.key !== openKey) openedBefore.current = { key: openKey, version: pageLastShown(side, pageId) };
   useEffect(() => {
     if (openKey === null || page == null) return;
-    // The version before this open is what "See what changed" compares with.
-    setLastOpened({ key: openKey, version: pageLastShown(side, pageId) });
     markPageShown(side, pageId, page.version);
   }, [openKey]);
   const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
@@ -3099,10 +3101,10 @@ export default function PageDetail({
         )}
 
         {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
-        {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming
+        {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !renaming
           && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && (
           <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version}
-            since={lastOpened?.key === openKey ? lastOpened?.version : undefined} shares={shares.data} />
+            since={openedBefore.current?.key === openKey ? openedBefore.current?.version : undefined} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (
