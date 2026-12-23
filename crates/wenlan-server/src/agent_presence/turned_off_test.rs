@@ -322,6 +322,28 @@ async fn a_tool_turned_off_changes_nothing_and_cannot_turn_itself_on() {
 }
 
 #[tokio::test]
+async fn a_tool_name_that_cannot_be_read_changes_nothing() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let before = snapshot(&f).await;
+
+    for (what, method, uri, body) in changes(&f).await {
+        let caller = Caller::Tool("off-b\u{f6}t");
+        let (status, answer) = send(&f.app, caller, method, &uri, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {answer}");
+        assert_eq!(
+            answer["error"], "The tool name in x-agent-name can't be read, so nothing was changed.",
+            "{what}: {answer}"
+        );
+        assert_eq!(snapshot(&f).await, before, "{what} changed something");
+    }
+}
+
+#[tokio::test]
 async fn a_tool_turned_off_still_reads() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -343,14 +365,15 @@ async fn a_tool_turned_off_still_reads() {
         assert_eq!(status, StatusCode::OK, "{method} {uri}: {answer}");
     }
     // Reads that send a body: the lint an MCP tool hands its judgements to,
-    // the next page of a repair plan, how a repair is going, and the lines a
-    // page cites from code. Each may still fail on its own terms, but not
-    // because the tool is turned off.
+    // the next page of a repair plan, how a repair is going, a preview of a
+    // public webpage, and the lines a page cites from code. Each may still
+    // fail on its own terms, but not because the tool is turned off.
     for uri in [
         "/api/lint?profile=deep&agent_assist=true".to_string(),
         "/api/repairs/plan/entries".to_string(),
         "/api/repairs/status".to_string(),
         "/api/repairs/prepare-operation/status".to_string(),
+        "/api/webpage/fetch".to_string(),
         format!("/api/pages/{}/code-basis/cited", f.page),
         format!("/api/pages/{}/code-basis/lines", f.page),
     ] {

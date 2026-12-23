@@ -4,7 +4,8 @@
 use rmcp::model::CallToolResult;
 use wenlan_mcp::client::WenlanClient;
 use wenlan_mcp::tools::{
-    CaptureParams, SteepAction, SteepParams, TransportMode, UpdateBriefParams, WenlanMcpServer,
+    CaptureParams, CreateFolderParams, DocFixParams, MovePageParams, PageBasisParams,
+    RenamePageParams, SteepAction, SteepParams, TransportMode, UpdateBriefParams, WenlanMcpServer,
     WritePageParams,
 };
 use wenlan_types::responses::StoreMemoryResponse;
@@ -441,4 +442,78 @@ async fn forget_and_confirm_carry_the_session() {
             "{wanted}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_other_page_writes_carry_the_session() {
+    let _guard = ENV_LOCK.lock().await;
+    clear_env();
+    std::env::set_var("WENLAN_SESSION", "claude-code:abc-123");
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    let server = server(&mock, TransportMode::Stdio);
+
+    // The daemon mock answers none of these; only what is sent is checked.
+    let params = |value| serde_json::from_value::<RenamePageParams>(value).unwrap();
+    let _ = server
+        .rename_page_impl(params(serde_json::json!({
+            "page_id": "page_s1", "title": "New", "expected_version": 1
+        })))
+        .await;
+    let params = |value| serde_json::from_value::<MovePageParams>(value).unwrap();
+    let _ = server
+        .move_page_impl(params(serde_json::json!({
+            "page_id": "page_s1", "expected_storage_path": "a.md",
+            "folder_path": "f", "operation_id": "op_1"
+        })))
+        .await;
+    let params = |value| serde_json::from_value::<CreateFolderParams>(value).unwrap();
+    let _ = server
+        .create_folder_impl(params(serde_json::json!({ "name": "f" })))
+        .await;
+    for action in ["mark", "confirm", "remove"] {
+        let params = |value| serde_json::from_value::<PageBasisParams>(value).unwrap();
+        let _ = server
+            .page_basis_impl(params(serde_json::json!({
+                "page_id": "page_s1", "basis_page_id": "page_s2",
+                "action": action, "version": 1
+            })))
+            .await;
+    }
+    let params = |value| serde_json::from_value::<DocFixParams>(value).unwrap();
+    let _ = server
+        .doc_fix_impl(params(serde_json::json!({
+            "action": "unfollow", "page_id": "page_s1", "space": "Work"
+        })))
+        .await;
+    clear_env();
+
+    let writes: Vec<_> = sent(&mock)
+        .await
+        .into_iter()
+        .filter(|r| r.method.as_str() != "GET" && r.url.path() != "/api/sessions")
+        .map(|r| (format!("{} {}", r.method, r.url.path()), session_header(&r)))
+        .collect();
+    let session = || Some("claude-code:abc-123".to_string());
+    assert_eq!(
+        writes,
+        [
+            ("POST /api/pages/page_s1/rename".to_string(), session()),
+            ("POST /api/pages/page_s1/move".to_string(), session()),
+            ("POST /api/knowledge/folders".to_string(), session()),
+            (
+                "PUT /api/pages/page_s1/basis/page_s2".to_string(),
+                session()
+            ),
+            (
+                "POST /api/pages/page_s1/basis/page_s2/confirm".to_string(),
+                session()
+            ),
+            (
+                "DELETE /api/pages/page_s1/basis/page_s2".to_string(),
+                session()
+            ),
+            ("POST /api/spaces/Work/wiki/docs".to_string(), session()),
+        ]
+    );
 }

@@ -6120,12 +6120,11 @@ impl WenlanMcpServer {
                     ))]));
                 };
                 let body = wenlan_types::BasisVersionRequest { version };
+                let client = self.session_client(None).await;
                 let result = if action == PageBasisAction::Mark {
-                    self.client
-                        .put::<_, wenlan_types::BasisRef>(&path, &body)
-                        .await
+                    client.put::<_, wenlan_types::BasisRef>(&path, &body).await
                 } else {
-                    self.client
+                    client
                         .post::<_, wenlan_types::BasisRef>(&format!("{path}/confirm"), &body)
                         .await
                 };
@@ -6149,8 +6148,8 @@ impl WenlanMcpServer {
                 }
             }
             PageBasisAction::Remove => {
-                match self
-                    .client
+                let client = self.session_client(None).await;
+                match client
                     .delete::<wenlan_types::BasisRemoveResponse>(&path)
                     .await
                 {
@@ -6610,8 +6609,8 @@ impl WenlanMcpServer {
             }
         };
         let path = format!("/api/spaces/{}/wiki/docs", url_encode_simple(&space));
-        match self
-            .client
+        let client = self.session_client(None).await;
+        match client
             .post::<_, wenlan_types::repo_wiki::RepoDocsReply>(&path, &request)
             .await
         {
@@ -6658,8 +6657,9 @@ impl WenlanMcpServer {
             expected_version: params.expected_version,
         };
         let path = format!("/api/pages/{}/rename", url_encode_simple(&params.page_id));
+        let client = self.session_client(None).await;
         let resp: wenlan_types::responses::RenamePageResponse =
-            try_call!(self.client.post(&path, &req), "rename_page");
+            try_call!(client.post(&path, &req), "rename_page");
         let mut text = format!(
             "Renamed page to \"{}\" (version {}).",
             resp.title, resp.version
@@ -7464,8 +7464,9 @@ impl WenlanMcpServer {
             parent_path: params.parent_path,
             name: params.name,
         };
+        let client = self.session_client(None).await;
         let response: wenlan_types::responses::CreateKnowledgeFolderResponse = try_call!(
-            self.client.post("/api/knowledge/folders", &request),
+            client.post("/api/knowledge/folders", &request),
             "create_folder"
         );
         let value = serde_json::to_value(response)
@@ -7502,8 +7503,8 @@ impl WenlanMcpServer {
             operation_id: params.operation_id,
         };
         let path = format!("/api/pages/{}/move", params.page_id);
-        let response: wenlan_types::responses::MovePageResponse = match self
-            .client
+        let client = self.session_client(None).await;
+        let response: wenlan_types::responses::MovePageResponse = match client
             .post(&path, &request)
             .await
         {

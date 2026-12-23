@@ -191,7 +191,7 @@ pub(crate) async fn note_page_writer(
 /// The requests that change something and stay open to a tool the person
 /// turned off, as (method, route). Each changes none of the person's data:
 /// - reads that send their question in a POST body: a tool turned off still
-///   reads, as its GET reads do;
+///   reads, as its GET reads do (a preview of a public webpage is one);
 /// - `POST /api/sessions`: the handshake an MCP server makes when it starts,
 ///   which only names the session its later reads belong to.
 ///
@@ -218,6 +218,7 @@ pub(crate) const OPEN_TO_A_TOOL_TURNED_OFF: &[(&str, &str)] = &[
     ("POST", "/api/themes/check"),
     ("POST", "/api/rules/personal/show"),
     ("POST", "/api/rules/personal/skills/read"),
+    ("POST", "/api/webpage/fetch"),
     ("POST", "/api/sessions"),
 ];
 
@@ -360,12 +361,21 @@ impl CallingTool {
 
 /// Refuse a change from a tool the person turned off ([`calling_tool`],
 /// [`CallingTool::refuse_if_turned_off`]), for routes that do not otherwise
-/// look the tool up.
+/// look the tool up. A tool name in `x-agent-name` that cannot be read is
+/// refused too: it cannot be looked up.
 pub(crate) async fn refuse_changes_from_a_tool_turned_off(
     state: &crate::state::SharedState,
     headers: &axum::http::HeaderMap,
     body_agent: Option<&str>,
 ) -> Result<(), crate::error::ServerError> {
+    if headers
+        .get("x-agent-name")
+        .is_some_and(|name| name.to_str().is_err())
+    {
+        return Err(crate::error::ServerError::BadRequest(
+            "The tool name in x-agent-name can't be read, so nothing was changed.".into(),
+        ));
+    }
     let tool = calling_tool(headers, body_agent);
     if tool.name().is_none() {
         return Ok(());
