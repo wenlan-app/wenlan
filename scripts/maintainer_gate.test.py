@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/maintainer_gate.py and the shipped rule file."""
 import importlib.util
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -93,6 +95,32 @@ class MaintainerGate(unittest.TestCase):
     def test_new_typed_yes_as_the_person_waits(self):
         cli = "crates/wenlan-cli/src/commands/page_tools.rs"
         self.assertTrue(check([cli], {cli: ["+    let person = confirm_is_the_persons("]}))
+
+    def test_renaming_or_hiding_a_change_still_waits(self):
+        guarded = "crates/wenlan-core/src/team.rs"
+        for hide in ("rename", "attributes"):
+            with self.subTest(hide), tempfile.TemporaryDirectory() as repo:
+                def git(*args):
+                    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                                    *args], cwd=repo, check=True, capture_output=True)
+                git("init")
+                for name, text in ((guarded, "team\n" * 9), ("crates/a.rs", "a\n"),
+                                   (".github/maintainer-gate.txt", (ROOT / ".github/maintainer-gate.txt").read_text())):
+                    (Path(repo) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(repo) / name).write_text(text)
+                git("add", ".")
+                git("commit", "-m", "base")
+                if hide == "rename":
+                    git("mv", guarded, "crates/other.rs")
+                else:
+                    (Path(repo) / ".gitattributes").write_text("*.rs -diff\n")
+                    (Path(repo) / "crates/a.rs").write_text("api_key\n")
+                (Path(repo) / "image.png").write_bytes(b"\x89\xff\n")
+                git("add", ".")
+                git("commit", "-m", "change")
+                run = subprocess.run([sys.executable, ROOT / "scripts/maintainer_gate.py", "--base", "HEAD^",
+                                      "--head", "HEAD"], cwd=repo, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
 
     def test_exact_path_rules_name_files_that_exist(self):
         # A renamed file would otherwise drop out of the gate unseen.
