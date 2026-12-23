@@ -645,6 +645,9 @@ pub struct ConceptScan {
     /// failure detail, sorted by path. They are neither concepts nor
     /// confirmed untyped, so a caller must neither import nor delete them.
     pub unresolved: Vec<(std::path::PathBuf, String)>,
+    /// Folders that could not be read. Nothing below them was seen, so
+    /// nothing below them may be taken for deleted.
+    pub unreadable: Vec<std::path::PathBuf>,
 }
 
 /// The bundle's concept files as `(concept id, absolute path)`, sorted by
@@ -653,7 +656,7 @@ pub fn scan_concepts(bundle_root: &Path) -> Vec<(String, std::path::PathBuf)> {
     scan_bundle(bundle_root).concepts
 }
 
-/// Scan the bundle. Starts from `directory::scan_directory` (no hidden files,
+/// Scan the bundle. Starts from `directory::scan_folder` (no hidden files,
 /// symlinks or oversized files) and keeps `.md` files that are not reserved
 /// names, are not an untyped `INSTRUCTIONS.md`, and do not sit under a
 /// subfolder holding a Wenlan export marker. An `INSTRUCTIONS.md` that cannot
@@ -669,7 +672,9 @@ fn scan_bundle_with(
 ) -> ConceptScan {
     let mut exported: HashMap<std::path::PathBuf, bool> = HashMap::new();
     let mut scan = ConceptScan::default();
-    for path in crate::sources::directory::scan_directory(bundle_root) {
+    let folder = crate::sources::directory::scan_folder(bundle_root);
+    scan.unreadable = folder.unreadable;
+    for path in folder.files {
         if is_reserved(&path) || under_wenlan_export(bundle_root, &path, &mut exported) {
             continue;
         }
