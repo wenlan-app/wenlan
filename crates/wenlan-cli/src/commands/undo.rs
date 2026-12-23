@@ -25,9 +25,21 @@ const ACTIVITY_ACTIONS: &str = "forget,memory_restore";
 
 #[derive(Debug, Clone)]
 pub(super) enum Change {
-    Page { id: String, version: i64 },
-    ArchivedPage { id: String, version: i64 },
-    Memory { id: String },
+    Page {
+        id: String,
+        version: i64,
+    },
+    /// A rename or a move to another Space: a new version with the same text.
+    PageSettled {
+        id: String,
+    },
+    ArchivedPage {
+        id: String,
+        version: i64,
+    },
+    Memory {
+        id: String,
+    },
     SkillUpdated(SkillUpdatedLine),
     SkillSent(ToolChangeSentLine),
     SkillRemoved(SkillRemovedLine),
@@ -44,6 +56,10 @@ pub(super) enum Closed {
     PutBack,
     Archived,
     NoEarlierText,
+    /// The title changed, not the text.
+    Renamed,
+    /// The Space changed, not the text.
+    Moved,
     /// The person asked for it in their own words, so it is their text now.
     PersonAsked,
     DeletedForGood,
@@ -240,7 +256,11 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
         code,
         what,
         name: page.title.clone(),
-        by: item.agent.clone().or_else(|| item.edited_by.clone()),
+        by: match item.edited_by.as_deref() {
+            // Wenlan updates links itself when a page or heading is renamed.
+            Some("link_rename") => Some("wenlan".into()),
+            by => item.agent.clone().or_else(|| by.map(Into::into)),
+        },
         at: item.at,
         until,
         change,
@@ -255,6 +275,35 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
                 // version has nothing before it.
                 if item.restored_from.is_some() || version <= 1 {
                     return None;
+                }
+                let by = item.edited_by.as_deref().unwrap_or_default();
+                // The accept has its own Activity row. Its text counts as the
+                // person's, so the daemon refuses to change or drop it for an
+                // undo; the page's history still puts an earlier version back.
+                if by == "revision_accept" {
+                    return None;
+                }
+                // These wrote a version but no new text, so putting the
+                // earlier text back would change nothing. Who did it is not
+                // recorded.
+                let settled = match by {
+                    "title_rename" => Some(("page renamed", Closed::Renamed)),
+                    "space_move" => Some(("page moved to another Space", Closed::Moved)),
+                    _ => None,
+                };
+                if let Some((what, closed)) = settled {
+                    let mut change = candidate(
+                        Change::PageSettled {
+                            id: page.page_id.clone(),
+                        },
+                        what,
+                        item,
+                        Until::NoLimit,
+                        Some(closed),
+                        undo_code("page", &page.page_id, version),
+                    );
+                    change.by = item.agent.clone();
+                    return Some(change);
                 }
                 let closed = match page_undo(history, revisions.current_version, version) {
                     // No version of an archived page can be put back.
@@ -521,6 +570,8 @@ fn pick<'a>(found: &'a [Candidate], code: &str, not_read: &[String]) -> Result<&
         Some(Closed::PutBack) => bail!("\"{name}\" was archived and put back since, so that change can't be undone on its own. See its versions with `wenlan pages history {0}`, then put one back with `wenlan pages restore {0} VERSION`.", page_word(change)),
         Some(Closed::Archived) => bail!("\"{name}\" was archived since. Put it back first: run `wenlan undo` to see its code."),
         Some(Closed::NoEarlierText) => bail!("Wenlan did not keep the text \"{name}\" had before that change, so it can't be undone."),
+        Some(Closed::Renamed) => bail!("That change renamed \"{name}\", so no code undoes it. Give it another title with `wenlan pages rename {0} TITLE`.", page_word(change)),
+        Some(Closed::Moved) => bail!("That change moved \"{name}\" to another Space, so no code undoes it. Ask your AI tool to move it back to the Space you want."),
         Some(Closed::DeletedForGood) => bail!("\"{name}\" was deleted for good, so it can't be undone. Run `wenlan undo` to see what can be undone."),
         Some(Closed::PersonAsked) => bail!("That change to \"{name}\" is one you asked an AI tool for in your own words, so no code undoes it. Edit the page, or ask the AI tool to put the earlier version back."),
     }
@@ -529,7 +580,9 @@ fn pick<'a>(found: &'a [Candidate], code: &str, not_read: &[String]) -> Result<&
 /// The page as the `wenlan pages` commands take it: titles can repeat.
 fn page_word(change: &Candidate) -> &str {
     match &change.change {
-        Change::Page { id, .. } | Change::ArchivedPage { id, .. } => id,
+        Change::Page { id, .. } | Change::PageSettled { id } | Change::ArchivedPage { id, .. } => {
+            id
+        }
         _ => &change.name,
     }
 }
@@ -803,6 +856,58 @@ mod tests {
             item(2, "ai_edit", true, None),
         ];
         assert_eq!(page_undo(&only, 2, 2), Err(Closed::NoEarlierText));
+    }
+
+    #[test]
+    fn ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo() {
+        let page: PageChange = serde_json::from_value(json!({
+            "page_id": "page_1", "title": "Tea", "change_kind": "revised",
+            "changed_at_ms": 60_000
+        }))
+        .unwrap();
+        let changes = |writer: &str| {
+            let mut history = vec![
+                item(2, "ai_edit", true, None),
+                item(1, "ai_edit", true, None),
+            ];
+            history[0].edited_by = Some(writer.into());
+            history[1].edited_by = Some("agent_create".into());
+            let mut revisions: ListPageRevisionsResponse = serde_json::from_value(json!({
+                "page_id": "page_1", "current_version": 2, "user_edited": false, "entries": []
+            }))
+            .unwrap();
+            revisions.history = history;
+            page_changes(&page, &revisions)
+        };
+        for (writer, what, closed, next) in [
+            (
+                "title_rename",
+                "page renamed",
+                Closed::Renamed,
+                "wenlan pages rename page_1",
+            ),
+            (
+                "space_move",
+                "page moved to another Space",
+                Closed::Moved,
+                "Ask your AI tool",
+            ),
+        ] {
+            let found = changes(writer);
+            assert_eq!((found.len(), found[0].what), (1, what));
+            assert_eq!(found[0].by, None);
+            assert_eq!(found[0].closed, Some(closed));
+            let refused = pick(&found, &found[0].code, &[]).unwrap_err().to_string();
+            assert!(refused.contains(next), "{refused}");
+        }
+        // A link that followed a rename is new text, so its undo stays.
+        let links = changes("link_rename");
+        assert_eq!(
+            (links[0].by.as_deref(), &links[0].closed),
+            (Some("wenlan"), &None)
+        );
+        assert!(changes("revision_accept").is_empty());
+        assert_eq!(changes("agent_refresh")[0].closed, None);
     }
 
     #[test]

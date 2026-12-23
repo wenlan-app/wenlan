@@ -730,11 +730,48 @@ impl Location {
         key: &Key,
         receipt: &RecordedEntry,
     ) -> Result<()> {
-        let doc = self.document(Some(bytes))?;
+        let mut doc = self.document(Some(bytes))?;
         let entry = doc
             .entry(key)
             .context("the recorded entry is missing or ambiguous")?;
-        let span = self.span(bytes, &doc, entry)?;
+        let added_server = key.feature == Mcp
+            && key.member.is_none()
+            && matches!(receipt.original, OriginalEntry::Inserted { .. });
+        let mut exact = bytes.clone();
+        let restored = self.restore_exact(&mut exact, &doc, entry, receipt);
+        if !added_server {
+            restored?;
+            *bytes = exact;
+            return Ok(());
+        }
+        let unchanged = document::same_value(self.format, &receipt.delivered, &entry.value);
+        doc.entries.remove(key);
+        let others_kept = |next: &[u8]| {
+            self.document(Some(next))
+                .is_ok_and(|next| next.entries == doc.entries)
+        };
+        if restored.is_ok() && others_kept(&exact) {
+            *bytes = exact;
+            return Ok(());
+        }
+        // The tool or the person rewrote the file around a server that is
+        // still the one Wenlan added: take out that server alone.
+        ensure!(unchanged, "the recorded entry changed");
+        let path = key.name.iter().map(String::as_str).collect::<Vec<_>>();
+        let next = document::remove_rewritten(self.format, bytes, &path)?;
+        ensure!(others_kept(&next), "the entry layout changed");
+        *bytes = next;
+        Ok(())
+    }
+
+    fn restore_exact(
+        &self,
+        bytes: &mut Vec<u8>,
+        doc: &Document,
+        entry: &Entry,
+        receipt: &RecordedEntry,
+    ) -> Result<()> {
+        let span = self.span(bytes, doc, entry)?;
         ensure!(
             bytes[span.clone()] == receipt.delivered,
             "the recorded entry changed"
@@ -3538,6 +3575,107 @@ mod tests {
         let text = std::str::from_utf8(&result).unwrap();
         assert!(text.starts_with("# top comment\nmodel = 'fixture' # keep this\n"));
         assert!(text.contains("[mcp_servers.other]\ncommand='other' # this comment belongs to other\n\n[unrelated]\nkeep = [ 2, 1 ]\n"), "{text}");
+    }
+
+    /// Taking a shared server back out leaves everything else, also after the
+    /// tool or the person rewrote the rest of the file (UX-SKILL-17).
+    #[test]
+    fn rulesync_personal_settings_restore_a_server_from_a_rewritten_file() {
+        let server = |location: &Location, name: &str| {
+            let source = file(".cursor/mcp.json");
+            let bytes = format!(r#"{{"mcpServers":{{"{name}":{{"command":"{name}"}}}}}}"#);
+            let doc = source.document(Some(bytes.as_bytes())).unwrap();
+            let mut entry = doc.reviewable_entries(source.tool).next().unwrap().clone();
+            entry.key = Key {
+                name: vec![
+                    if location.format == Format::Toml {
+                        "mcp_servers"
+                    } else {
+                        "mcpServers"
+                    }
+                    .into(),
+                    name.into(),
+                ],
+                ..entry.key
+            };
+            entry.container = entry.key.name.clone();
+            entry
+        };
+
+        // Codex: a server block pasted later still parses, and either server
+        // comes out without moving the other one.
+        let codex = file(".codex/config.toml");
+        let own = b"model = 'fixture'\n\n[features]\nx = true\n";
+        let (one, two) = (server(&codex, "one"), server(&codex, "two"));
+        let (bytes, first) = codex.edit_recorded(None, Some(own), &one).unwrap();
+        let mut back = bytes.clone();
+        codex.restore_entry(&mut back, &one.key, &first).unwrap();
+        assert_eq!(back, own);
+        let pasted = [&bytes[..], b"\n[mcp_servers.mine]\ncommand = 'mine'\n"].concat();
+        let (mut bytes, second) = codex.edit_recorded(None, Some(&pasted), &two).unwrap();
+        for (key, receipt) in [(&one.key, &first), (&two.key, &second)] {
+            codex.restore_entry(&mut bytes, key, receipt).unwrap();
+        }
+        let left = document::read(Format::Toml, &bytes).unwrap();
+        assert_eq!(
+            left,
+            json!({"model":"fixture","features":{"x":true},"mcp_servers":{"mine":{"command":"mine"}}})
+        );
+
+        // The one-line form earlier versions wrote.
+        let mut old =
+            b"mcp_servers = { one = { command = \"one\" }, mine = { command = \"mine\" } }\n"
+                .to_vec();
+        codex.restore_entry(&mut old, &one.key, &first).unwrap();
+        assert_eq!(
+            document::read(Format::Toml, &old).unwrap(),
+            json!({"mcp_servers":{"mine":{"command":"mine"}}})
+        );
+
+        for kept in [
+            "# my notes\n[mcp_servers.one]\ncommand = \"one\"\n",
+            "[mcp_servers]\none = { command = \"one\" } # my note\nmine = { command = \"mine\" }\n",
+        ] {
+            let mut bytes = kept.as_bytes().to_vec();
+            assert!(codex.restore_entry(&mut bytes, &one.key, &first).is_err());
+            assert_eq!(bytes, kept.as_bytes());
+        }
+
+        // Claude Code writes its whole file again in its own layout.
+        let claude = file(".claude.json");
+        let one = server(&claude, "one");
+        let (_, receipt) = claude
+            .edit_recorded(None, Some(br#"{"projects":{}}"#), &one)
+            .unwrap();
+        for (rewritten, left) in [
+            (
+                "{\n  \"mcpServers\": {\n    \"one\": {\n      \"command\": \"one\"\n    },\n    \"mine\": {}\n  }\n}\n",
+                "{\n  \"mcpServers\": {\n    \"mine\": {}\n  }\n}\n",
+            ),
+            (
+                "{\n  \"mcpServers\": {\n    \"mine\": {},\n    \"one\": {\n      \"command\": \"one\"\n    }\n  }\n}\n",
+                "{\n  \"mcpServers\": {\n    \"mine\": {}\n  }\n}\n",
+            ),
+            (
+                "{\n  \"mcpServers\": {\n    \"one\": {\n      \"command\": \"one\"\n    }\n  }\n}\n",
+                "{\n  \"mcpServers\": {}\n}\n",
+            ),
+        ] {
+            let mut bytes = rewritten.as_bytes().to_vec();
+            claude.restore_entry(&mut bytes, &one.key, &receipt).unwrap();
+            assert_eq!(String::from_utf8(bytes).unwrap(), left);
+        }
+        // A server the person changed, or one with a comment beside it, stays.
+        for kept in [
+            r#"{"mcpServers":{"one":{"command":"changed"}}}"#,
+            "{\"mcpServers\":{\"mine\":{}, // note\n \"one\": {\"command\": \"one\"}}}",
+        ] {
+            let mut bytes = kept.as_bytes().to_vec();
+            assert!(claude
+                .restore_entry(&mut bytes, &one.key, &receipt)
+                .is_err());
+            assert_eq!(bytes, kept.as_bytes());
+        }
     }
 
     #[test]

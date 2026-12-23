@@ -126,6 +126,14 @@ function removePlainPaths(text: string): string {
   return rulesSetupDiffParts(withoutLinkTargets).filter((part) => !part.hidden).map((part) => part.text).join("");
 }
 
+/** The person's own folder reads as "~", so no user name shows. */
+const HOME = /(?<![\w.])(?:file:\/\/|\/mnt\/[a-z](?=\/))?(?:[A-Za-z]:)?(?:[\\/]Users[\\/]|\/home\/(?=[^\s/]+\/))(?:[\w\p{Script=Latin}](?:[\w\p{Script=Latin}.-]*[\w\p{Script=Latin}])?|\p{L}+)/gu;
+
+/** A description is prose about files too, so it keeps every word and path the person wrote. */
+function descriptionText(text: string): string {
+  return text.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1").replace(HOME, "~");
+}
+
 function shortenHome(path: string): string {
   return path.replace(/\/Users\/[^/]+/gu, "~").replace(/\/home\/[^/]+/gu, "~")
     .replace(/[A-Za-z]:\\Users\\[^\\]+/gu, "~");
@@ -150,6 +158,16 @@ export function isExactCodeRow(text: string, rows: readonly (Row | PlainRow)[], 
   return false;
 }
 
+/** A front matter value without its YAML quotes, their escapes and a comment after them. */
+function yamlText(value: string): string {
+  const single = /^'((?:[^']|'')*)'(?:\s+#.*)?$/u.exec(value);
+  if (single) return single[1].replace(/''/gu, "'");
+  const double = /^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/u.exec(value)?.[1];
+  // A quote with no end goes on in the next lines.
+  if (!double) return value.replace(/^["']/u, "");
+  try { return String(JSON.parse(double)); } catch { return double.slice(1, -1); }
+}
+
 /** A description's text: the line's own value, or for a block scalar (`>-`) the indented
  *  lines after it. `rows` starts at the `description:` row (or holds the whole front matter). */
 function descriptionOf(rows: readonly Row[], value: string | undefined): string | undefined {
@@ -161,7 +179,7 @@ function descriptionOf(rows: readonly Row[], value: string | undefined): string 
 /** Readable Plain rows: front matter is omitted, Markdown is cleaned, and edited lines pair.
  *  Code is left to the Exact view, but Plain says how many code lines it left out. */
 export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[]): {
-  rows: PlainRow[]; fileLabels: string[]; description?: string; code: Record<"added" | "removed", number> } {
+  rows: PlainRow[]; fileLabels: string[]; description?: PlainRow; code: Record<"added" | "removed", number> } {
   const parsed = parseRulesSetupDiff(diff);
   const all = filteredRows ?? parsed.rows;
   let description: string | undefined;
@@ -175,11 +193,11 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     if (!fileRows.length || fileRows.some((row) => row.change === "added")) continue;
     removedFiles.add(file);
     const field = (key: string) => fileRows.filter((row) => row.meta)
-      .map((row) => new RegExp(`^${key}:\\s*["']?(.*?)["']?\\s*$`, "iu").exec(row.text.trim())?.[1]).find(Boolean);
+      .map((row) => yamlText(new RegExp(`^${key}:\\s*(.*)$`, "iu").exec(row.text.trim())?.[1] ?? "")).find(Boolean);
     const name = field("name") ?? file.replace(/^.*[\\/]/u, "").replace(/\.md$/iu, "");
     const what = descriptionOf(fileRows.filter((row) => row.meta), field("description"));
     const label = name.toLowerCase() === "skill" ? file.replace(/[\\/]SKILL\.md$/iu, "").replace(/^.*[\\/]/u, "") : name;
-    rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(removePlainPaths(what)))}` : label, change: "removed", file, name: label });
+    rows.push({ text: what ? `${label}: ${cleanPlainLine(descriptionText(what))}` : label, change: "removed", file, name: label });
   }
   const inFence: Record<"added" | "removed", boolean> = { added: false, removed: false };
   let fenceHunk = 0;
@@ -190,8 +208,8 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     if (row.file !== undefined && removedFiles.has(row.file)) continue;
     const raw = row.text.trim();
     if (row.meta) {
-      const descriptionLine = /^description:\s*["']?(.*?)["']?\s*$/iu.exec(raw);
-      const value = descriptionLine?.[1] && descriptionOf(all.slice(at).filter((next) => next.meta && next.change === row.change && next.file === row.file), descriptionLine[1]);
+      const line = yamlText(/^description:\s*(.*)$/iu.exec(raw)?.[1] ?? "");
+      const value = line && descriptionOf(all.slice(at).filter((next) => next.meta && next.change === row.change && next.file === row.file), line);
       if (value) {
         if (row.change === "added") description = value.trim();
         else oldDescription = value.trim();
@@ -250,9 +268,11 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   const priority: Record<PlainRow["change"], number> = { added: 0, removed: 1, changed: 2 };
   rows.sort((a, b) => priority[a.change] - priority[b.change]);
   // A description that changed reads "old → new"; one that only appears reads as itself.
-  if (description && oldDescription && oldDescription !== description) description = `${oldDescription} → ${description}`;
-  else if (description && oldDescription === description) description = undefined;
-  return { rows, fileLabels: parsed.fileLabels, code, ...(description ? { description } : {}) };
+  const prose = (text = "") => cleanPlainLine(descriptionText(text), true);
+  const after = prose(description), before = prose(oldDescription);
+  const described: PlainRow | undefined = !after || after === before ? undefined
+    : before ? { text: `${before} → ${after}`, change: "changed", before, after } : { text: after, change: "added" };
+  return { rows, fileLabels: parsed.fileLabels, code, ...(described ? { description: described } : {}) };
 }
 
 /** A Plain line with its inline code shown as code: monospace, characters intact.
@@ -343,7 +363,7 @@ export function plainSkillText(text: string): { rows: string[]; description?: st
   // A new skill reads like a file that is all added lines: the same Plain rules apply.
   const lines = text.replace(/^\uFEFF/u, "").replace(/\r\n?/gu, "\n").replace(/\n$/u, "").split("\n");
   const plain = plainRulesSetupDiff(`--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n`);
-  return { rows: plain.rows.map((row) => row.text), code: plain.code, ...(plain.description ? { description: plain.description } : {}) };
+  return { rows: plain.rows.map((row) => row.text), code: plain.code, ...(plain.description ? { description: plain.description.text } : {}) };
 }
 
 export function RulesSetupSkillText({ text }: { readonly text: string }) {
@@ -352,7 +372,7 @@ export function RulesSetupSkillText({ text }: { readonly text: string }) {
   if (!view) return <pre className="rules-need-skill-text" dir="auto">{text}</pre>;
   const plain = view === "plain" ? plainSkillText(text) : undefined;
   return <div className="rules-setup-skill-view" dir="auto">
-    {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+    {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> <PlainInline text={plain.description} /></p>}
     {plain && !plain.rows.length && !plain.description
       ? !plain.code.added && <p className="rules-setup-diff-note">{t("rulesSetup.diffNoReadableText")}</p>
       : view === "exact"
@@ -475,7 +495,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
           return <section key={path || `file-${fileIndex}`} className="rules-setup-diff-file-group">
             {exactPath && <div className="rules-setup-diff-file" dir="auto">{fileLabels?.[path] ?? fileLabelList?.[fileIndex] ?? exactPath}</div>}
             {plainLabel && <div className="rules-setup-diff-file" dir="auto">{plainLabel}</div>}
-            {plain?.description && fileIndex === 0 && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+            {plain?.description && fileIndex === 0 && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> <ChangedLine row={plain.description} /></p>}
             {plain ? plainGroups.map((kind) => {
               const matching = fileRows.filter((row) => row.change === kind);
               if (!matching.length) return null;

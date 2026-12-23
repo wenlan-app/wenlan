@@ -5491,11 +5491,9 @@ mod tests {
         let (f, before) = key_fixture();
         let claude = f.setup.home.join(".claude.json");
         let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
-        // Share the safe server alone first to know the bytes without the copy.
         f.setup
             .share_using(&plan.token, fixture_skill_renderer)
             .unwrap();
-        let without_copy = fs::read(&claude).unwrap();
         historical_key(&f, false);
         let edited = fs::read_to_string(&claude)
             .unwrap()
@@ -5510,28 +5508,23 @@ mod tests {
             ),
             "{restored:?}"
         );
-        // The kept copy sits next to the safe server Wenlan added, so that
-        // entry's recorded surroundings no longer match: it stays, with a
-        // plain way out, and nothing else in the file changes.
-        assert!(
-            restored
-                .blocked
-                .iter()
-                .any(|line| line.starts_with(".claude.json")
-                    && line.contains(
-                        "Remove the kept server, then run `wenlan rules restore` again."
-                    )),
-            "{restored:?}"
-        );
-        assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
-        assert!(!data_holds_key(&f));
-
-        // Once the person removes the kept copy, restore finishes.
-        fs::write(&claude, &without_copy).unwrap();
-        let restored = f.setup.restore().unwrap();
+        // Only the safe server Wenlan added comes out; the kept copy and
+        // everything else in the file stay.
         assert!(restored.blocked.is_empty(), "{restored:?}");
-        assert_eq!(tree(&f.setup.home), before);
+        let before_restore: serde_json::Value = serde_json::from_str(&edited).unwrap();
+        let mut expected = before_restore.clone();
+        let servers = expected["mcpServers"].as_object_mut().unwrap();
+        servers.retain(|name, _| name == "keyed");
+        assert_eq!(servers.len(), 1, "{edited}");
+        assert_ne!(expected.to_string(), before_restore.to_string());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&claude).unwrap())
+                .unwrap(),
+            expected
+        );
         assert!(!data_holds_key(&f));
+        fs::write(&claude, EMPTY_CLAUDE).unwrap();
+        assert_eq!(tree(&f.setup.home), before);
     }
 
     #[test]

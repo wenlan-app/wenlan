@@ -2961,7 +2961,7 @@ async fn check_write_citations(
 /// how to recover.
 fn page_read_required_conflict(id: &str, current_version: i64) -> ServerError {
     ServerError::Conflict(format!(
-        "page {id} has the user's own writing, so a refresh must say which version it read; \
+        "page {id} can hold writing that must not be lost, so a refresh must say which version it read; \
          read it with read_page and retry write_page with expected_version {current_version}"
     ))
 }
