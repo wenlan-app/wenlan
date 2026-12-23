@@ -2965,8 +2965,8 @@ fn page_write_conflict_result(
             .map(|version| format!("expected_version {version}"))
             .unwrap_or_else(|| "its page.version as expected_version".to_string());
         return CallToolResult::error(vec![ContentBlock::text(format!(
-            "write_page refused, nothing was written: page {page_id} has the user's own \
-             writing, so a refresh must say which version it read. Read it with read_page \
+            "write_page refused, nothing was written: page {page_id} can hold \
+             writing that must not be lost, so a refresh must say which version it read. Read it with read_page \
              and retry write_page with {retry}."
         ))]);
     }

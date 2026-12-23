@@ -166,7 +166,7 @@ and wait for evidence that people need them.
 
 - **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live in a Team group beneath Private, with whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
 - **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
-- **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code.
+- **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code. When the server answers but the page was withdrawn or the person lost access to it, the page says "This page is no longer shared with you." and offers no Retry.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
 - **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
@@ -298,6 +298,11 @@ and wait for evidence that people need them.
   is set aside.
   原文：首頁「還沒寫成頁」那一行拿掉，移到活動頁（Qi-Xuan 2026-11-24 18:51Z 選「拿掉，移到活動頁」；18:55Z 對草圖說「可以」）。取代 2026-11-10「yes」的首頁那一行設計。
 
+- **UX-HOME-9** `shipped` While the AI tool the getting-started card hands
+  over to has not reached Wenlan since it was added, the card says "Restart
+  {tool} to finish", in the same words as Settings, and never calls it
+  connected. The next step stays open meanwhile.
+  原文：選擇卡「Yes, say restart to finish」（2026-12-22 22:26Z，問：Home 說已接上，但 Settings 還在等重啟）。
 - **UX-HOME-8** `shipped` Your own library has no home once it is past
   getting started: the app opens on the page you read last, beside the Docs
   folder tree, or on Docs when there is none; afterwards (Back, the last tab
@@ -1359,7 +1364,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
   project is remembered after its folder is deleted. Deleted work folders are grouped
-  under their repository when Codex still remembers it. The tool filters and the
+  under their repository when Codex still remembers it. Names that differ only
+  in capitals ("Savoir", "savoir") are one project, spelled as its topics were
+  sorted under, else as its Space is, else as most of its memories were noted. When the look at the work folders runs
+  out of time, the tiles and the terminal say some names may be wrong or out of
+  date. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
   Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）；選擇卡「Yes, read it, read-only」（Let Wenlan read Codex's state file to group deleted work folders? 2026-12-20 08:53Z）。
@@ -3354,7 +3363,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Plain / Exact switch applies to the whole opened area; Exact shows each file
   under its tool and base file name, with home paths shortened. Plain omits
   front matter, headings, markup and paths, and shows description changes as
-  a sentence. A long changed line shows only its changed words in
+  a sentence; a one-line description keeps the paths written in it, home as "~". A long changed line shows only its changed words in
   place, the old ones struck through, with the unchanged words far from them
   left out; a table row reads as its cells, an empty cell as a dash, a pipe inside code kept. An opened
   card reads on the page, not in a box that scrolls inside it. If no readable text remains, localized notes explain the change.
@@ -4776,7 +4785,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   answered with at least one Accept. Accept all is the person's own yes for
   every Space shown. An ask from an AI tool names no tool brand ("An AI tool
   suggests 1 change to your shared rules"); the tools it reaches are named under
-  it. The same proposal made twice is one row, and an answer covers both. A change
+  it, and "other text changed" when it also edits text the count leaves out. The
+  same proposal made twice is one row, and an answer covers both. A change
   that waits for a tool's rule file shows Undo like one that went through. On a
   phone the filter chips wrap onto more lines; none is cut off. An AI tool's
   waiting skill has Update in all tools or Use in all tools, See changes, and
@@ -4793,6 +4803,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
   `UX-SKILL-55: a yes turned off as outdated stays off while it is checked again`,
+  `UX-SKILL-55: a rule card says when plain text changed too, beside the rules it counts`,
   `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
   `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
   `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
@@ -5101,7 +5112,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   exact change has an undo today: a page an AI tool or the terminal updated, an
   archived page, a forgotten memory, a removed skill, a rule an AI tool
   changed. New items, waiting changes, page text
-  the person asked for in their own words (UX-WHO-2) and changes without an undo show no such line. `wenlan undo CODE` runs the undo
+  the person asked for in their own words (UX-WHO-2), a rename, a move to another
+  Space, a waiting change the person accepted, and changes without an undo show no such line
+  (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
   nothing new is stored. `wenlan undo` alone lists what can still be undone,
@@ -5121,13 +5134,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that address in words. Tests
   `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
+  `ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo`,
   `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
   `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 - **UX-CLI-20** `shipped` `wenlan activity` shows in the terminal what the web
   Activity screen shows: Changed, Read, and Reported by a tool, newest first
   in each, and a part with nothing is left out. An entry says what happened, the
-  item's name in quotes, the tool as the person knows it and the time; a read
+  item's name in quotes, the tool as the person knows it and the time (a
+  request that named no tool, from the bare `wenlan` command, a hook or a
+  script alike, reads "a tool with no name" in the terminal and on the web,
+  never "the terminal", "API" or "System": the daemon cannot tell them
+  apart; an act recorded as the person's own reads "you" in both); a read
   says "read", never "used", and a tool saying a rule changed its approach stands
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change
@@ -5137,13 +5155,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
   included) and `--kind page|rule|skill|memory` change that. An empty result says
   what would show there and how to look further back; what could not be read, or
-  is too much to list, is said. Tests
+  is too much to list, is said, on the web too: its list ends by saying that it
+  holds only the newest events. Tests
   `ux_cli_20_today_and_cut_note`,
   `ux_cli_20_sections_are_split_and_newest_first`,
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
   `ux_cli_20_a_doubtful_undo_is_not_put_on_another_tools_change`,
   `ux_cli_20_an_archived_page_has_no_open_line`,
+  `ux_cli_20_a_rename_names_no_tool_and_an_accept_is_yours`,
   `ux_cli_20_the_same_read_again_is_one_line`,
+  `ux_cli_20_the_list_says_where_it_stops`,
   `ux_cli_20_kind_shows_only_that_kind`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。

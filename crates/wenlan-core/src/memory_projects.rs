@@ -21,6 +21,9 @@ pub struct MemoryProjects {
     /// Whether work folders were looked into. Without, the names are only
     /// what is remembered: good to show, not to file memories by.
     pub looked: bool,
+    /// The one spelling of a name that differs only in capitals, by its
+    /// lower case: "Savoir" and "savoir" are one project.
+    spelling: BTreeMap<String, String>,
 }
 
 impl MemoryProjects {
@@ -29,11 +32,91 @@ impl MemoryProjects {
     pub fn of(&self, id: &str, space: Option<&str>) -> BTreeMap<MemoryProject, BTreeSet<String>> {
         self.noted.get(id).cloned().unwrap_or_else(|| {
             let project = match space {
-                Some(space) => MemoryProject::Named(space.into()),
+                Some(space) => self.spelled(MemoryProject::Named(space.into())),
                 None => MemoryProject::NoProject,
             };
             BTreeMap::from([(project, BTreeSet::new())])
         })
+    }
+
+    fn spelled(&self, project: MemoryProject) -> MemoryProject {
+        match project {
+            MemoryProject::Named(name) => MemoryProject::Named(
+                self.spelling
+                    .get(&name.to_lowercase())
+                    .cloned()
+                    .unwrap_or(name),
+            ),
+            other => other,
+        }
+    }
+
+    /// Folds again, keeping the spelling a project was already sorted into
+    /// topics under (`sorted`), so its topics stay with it whatever else
+    /// changes. The topic homes are stored by that spelling.
+    pub fn keep_sorted_spellings(&mut self, spaces: &BTreeSet<String>, sorted: &BTreeSet<String>) {
+        self.fold_spellings(spaces, sorted);
+    }
+
+    /// Folds names that differ only in capitals into one spelling: one
+    /// already sorted into topics, else a registered Space's own, else the
+    /// one most memories were noted under, else the first in order. A
+    /// repository's name at its origin and its folder's name can differ
+    /// only so.
+    fn fold_spellings(&mut self, spaces: &BTreeSet<String>, sorted: &BTreeSet<String>) {
+        let mut counts = BTreeMap::<String, BTreeMap<String, usize>>::new();
+        for projects in self.noted.values() {
+            for project in projects.keys() {
+                if let MemoryProject::Named(name) = project {
+                    *counts
+                        .entry(name.to_lowercase())
+                        .or_default()
+                        .entry(name.clone())
+                        .or_default() += 1;
+                }
+            }
+        }
+        for name in spaces.iter().chain(sorted) {
+            counts
+                .entry(name.to_lowercase())
+                .or_default()
+                .entry(name.clone())
+                .or_default();
+        }
+        self.spelling = counts
+            .into_iter()
+            .filter_map(|(lower, spellings)| {
+                let most_of = |keep: &dyn Fn(&str) -> bool| {
+                    spellings
+                        .iter()
+                        .filter(|(name, _)| keep(name))
+                        .max_by(|a, b| {
+                            (spaces.contains(a.0), a.1)
+                                .cmp(&(spaces.contains(b.0), b.1))
+                                .then(b.0.cmp(a.0))
+                        })
+                        .map(|(name, _)| name)
+                };
+                let chosen = most_of(&|name| sorted.contains(name))
+                    .or_else(|| most_of(&|_| true))?
+                    .clone();
+                (spellings.len() > 1 || chosen != lower).then_some((lower, chosen))
+            })
+            .collect();
+        if self.spelling.is_empty() {
+            return;
+        }
+        let mut folded = BTreeMap::<String, BTreeMap<MemoryProject, BTreeSet<String>>>::new();
+        for (id, projects) in std::mem::take(&mut self.noted) {
+            let entry = folded.entry(id).or_default();
+            for (project, tools) in projects {
+                entry
+                    .entry(self.spelled(project))
+                    .or_default()
+                    .extend(tools);
+            }
+        }
+        self.noted = folded;
     }
 }
 
@@ -87,6 +170,7 @@ fn memory_projects_with(
         noted: BTreeMap::new(),
         learned: Vec::new(),
         looked: !looks.is_none(),
+        spelling: BTreeMap::new(),
     };
     for row in rows {
         let (Decided::Point { id, .. } | Decided::Same { id }) = &row.decided else {
@@ -169,6 +253,7 @@ fn memory_projects_with(
             .or_default()
             .insert(tool.as_str().into());
     }
+    out.fold_spellings(spaces, &BTreeSet::new());
     out
 }
 
@@ -726,5 +811,55 @@ mod tests {
             found.learned.is_empty(),
             "nothing is learned without a look"
         );
+    }
+    #[test]
+    fn ux_mem_11_names_that_differ_only_in_capitals_are_one_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let facts = SpaceFacts::read(
+            &home.join("no-settings"),
+            &home.join("no-store"),
+            None,
+            Some(&home),
+        );
+        let row = |folder: &str, id: &str| LedgerRow {
+            key: format!("codex\t{}\t{id}", home.join(folder).display()),
+            file: "file".into(),
+            decided: Decided::Same { id: id.into() },
+            gone: false,
+            project: None,
+        };
+        let rows = [
+            row("code/Savoir", "one"),
+            row("old/savoir", "two"),
+            row("more/savoir", "three"),
+        ];
+        let named = |name: &str| vec![MemoryProject::Named(name.into())];
+        // The spelling most memories were noted under.
+        let found = memory_projects_unlooked(&rows, &facts, &BTreeSet::new(), Some(&home), None);
+        for id in ["one", "two", "three"] {
+            assert_eq!(projects(&found, id), named("savoir"));
+        }
+        // A registered Space's own spelling wins, also for a memory only the
+        // Space holds.
+        let spaces = BTreeSet::from(["Savoir".to_string()]);
+        let found = memory_projects_unlooked(&rows, &facts, &spaces, Some(&home), None);
+        for id in ["one", "two", "three"] {
+            assert_eq!(projects(&found, id), named("Savoir"));
+        }
+        assert_eq!(
+            found
+                .of("in-space-only", Some("savoir"))
+                .into_keys()
+                .collect::<Vec<_>>(),
+            named("Savoir")
+        );
+        // Already sorted into topics under one spelling: that one stays,
+        // so its topics stay with it.
+        let mut found = found;
+        found.keep_sorted_spellings(&spaces, &BTreeSet::from(["savoir".to_string()]));
+        for id in ["one", "two", "three"] {
+            assert_eq!(projects(&found, id), named("savoir"));
+        }
     }
 }

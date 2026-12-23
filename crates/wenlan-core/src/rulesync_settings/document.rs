@@ -160,6 +160,76 @@ fn remove_toml(item: &mut Item, path: &[&str]) -> Result<bool> {
     }
 }
 
+/// Whether `bytes`, one entry's native text, holds `value` in any layout.
+pub(super) fn same_value(format: Format, bytes: &[u8], value: &Value) -> bool {
+    match format {
+        Format::Json => parse_jsonc_value(bytes).is_ok_and(|other| other == *value),
+        Format::Toml => std::str::from_utf8(bytes).is_ok_and(|text| {
+            read(format, format!("entry = {text}").as_bytes())
+                .is_ok_and(|other| other.get("entry") == Some(value))
+        }),
+        Format::CommandRules => false,
+    }
+}
+
+/// Remove the member at `path` whatever the layout around it, for a file its
+/// tool or the person rewrote. A comment beside the member is refused.
+pub(super) fn remove_rewritten(format: Format, bytes: &[u8], path: &[&str]) -> Result<Vec<u8>> {
+    if format != Format::Json {
+        let next = remove(format, bytes, path)?;
+        // The TOML writer drops comments attached to what it removes.
+        let marks = |bytes: &[u8]| bytes.iter().filter(|byte| **byte == b'#').count();
+        ensure!(marks(&next) == marks(bytes), "the entry layout changed");
+        return Ok(next);
+    }
+    let (name, parents) = path.split_last().context("missing settings path")?;
+    let parts = parents.iter().map(|key| Part::Key(key)).collect::<Vec<_>>();
+    let tree = json_tree(bytes)?;
+    let parent = tree
+        .node_at(&parts)
+        .context("the settings parent is missing")?;
+    let Items::Object(members) = &parent.items else {
+        bail!("settings parent has a different shape");
+    };
+    let index = members
+        .iter()
+        .position(|(key, _)| key == name)
+        .context("the settings entry is missing")?;
+    let value = &members[index].1.span;
+    let close = parent.span.end - 1;
+    let previous = index.checked_sub(1).map(|index| members[index].1.span.end);
+    let before = previous.unwrap_or(parent.span.start + 1);
+    let after = members
+        .get(index + 1)
+        .map_or(close, |(_, next)| next.span.start);
+    let key = serde_json::to_string(name)?;
+    // Only the member's own name and separators may stand around its value.
+    let lead = std::str::from_utf8(&bytes[before..value.start])?.trim_start();
+    let lead = if previous.is_some() {
+        lead.strip_prefix(',').map(str::trim_start)
+    } else {
+        Some(lead)
+    };
+    let own = lead
+        .and_then(|text| text.strip_prefix(&key))
+        .and_then(|text| text.trim().strip_prefix(':'))
+        .is_some_and(str::is_empty);
+    let trail = std::str::from_utf8(&bytes[value.end..after])?;
+    let end = match (members.get(index + 1), previous) {
+        // The comma before goes with it; what follows stays.
+        (_, Some(_)) => value.end,
+        (None, None) if trail.trim().is_empty() => close,
+        (Some(_), None) if trail.trim_start().starts_with(',') => {
+            value.end + trail.find(',').unwrap_or_default() + 1
+        }
+        _ => bail!("the entry layout changed"),
+    };
+    ensure!(own, "the entry layout changed");
+    let mut next = bytes.to_vec();
+    next.drain(before..end);
+    Ok(next)
+}
+
 fn remove_json(tree: &Node, bytes: &[u8], path: &[&str]) -> Result<Vec<u8>> {
     let (name, parents) = path.split_last().context("missing settings path")?;
     let parts = parents.iter().map(|key| Part::Key(key)).collect::<Vec<_>>();
@@ -348,6 +418,7 @@ fn edit_toml(item: &mut Item, path: &[Part<'_>], value: toml_edit::Value) -> Res
     };
     match first {
         Part::Key(key) => {
+            let in_section = item.is_table();
             let table = item
                 .as_table_like_mut()
                 .context("settings parent is not a table")?;
@@ -367,6 +438,12 @@ fn edit_toml(item: &mut Item, path: &[Part<'_>], value: toml_edit::Value) -> Res
             }
             let child = if rest.is_empty() {
                 Item::Value(value)
+            } else if in_section && matches!(rest, [Part::Key(_)]) {
+                // A one-line table would make a `[section.name]` the person
+                // or the tool adds later invalid TOML.
+                let mut new = Item::Table(toml_edit::Table::new());
+                edit_toml(&mut new, rest, value)?;
+                new
             } else {
                 let mut new = Item::Value(match rest[0] {
                     Part::Key(_) => toml_edit::Value::InlineTable(toml_edit::InlineTable::new()),

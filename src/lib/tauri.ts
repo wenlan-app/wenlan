@@ -2148,6 +2148,7 @@ export interface TeamPageSources {
 
 export type JoinedTeamPage =
   | { state: "ready"; page: TeamPageRead; sources: TeamPageSources }
+  | { state: "not_shared" }
   | { state: "unreachable"; reason: string };
 
 /** Lists every joined team's read-only library for the member app. */
@@ -5000,6 +5001,8 @@ export interface AiMemorySources {
   projects?: AiMemoryProject[];
   /** Why no project is sorted into topics by itself now (UX-MEM-12). */
   topics_wait?: MemoryTopicProblem | null;
+  /** Work folders did not answer in time: names may be wrong or out of date (UX-MEM-11). */
+  folders_unread?: boolean;
 }
 
 export type MemoryProject = { named: string } | "codex_chats" | "no_project";

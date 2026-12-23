@@ -688,6 +688,12 @@ describe("Main search", () => {
     vi.mocked(listMemoriesRich).mockClear();
     const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
     fireEvent.click(await screen.findByRole("button", { name: "By project" }));
+    expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument();
+    // Folders that did not answer in time: some names may be wrong, and the line says so.
+    await show({}, { folders_unread: true });
+    expect(await screen.findByText(/some project names may be wrong or out of date/)).toBeInTheDocument();
+    await show({});
+    await waitFor(() => expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument());
     // Too few memories for topics.
     fireEvent.click(screen.getByRole("button", { name: /^garden/ }));
     expect(screen.queryByText(/Topics are on their way/)).not.toBeInTheDocument();
@@ -778,6 +784,30 @@ describe("Main search", () => {
     expect(opened()).toBe(false);
     await user.keyboard("{Enter}");
     expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery");
+  });
+
+  it.each([[false, true], [true, false]])("Enter pressed while searching opens the top result once it is there, unless more is typed (typed: %s)", async (typed, opens) => {
+    let answer = (_: Page[]) => {};
+    vi.mocked(searchPages).mockImplementation((query) => query === "rollback"
+      ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve([]));
+    useSearchMock.mockImplementation(() => {
+      const [query, setQuery] = useState("rollback");
+      setSearchQueryMock.mockImplementation(setQuery);
+      return { query, setQuery: setSearchQueryMock, debouncedQuery: query, results: [] };
+    });
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: i18n.t("main.searchButton") }));
+    const input = await screen.findByRole("textbox", { name: i18n.t("main.searchButton") });
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    if (typed) { await user.type(input, "x"); await user.type(input, "{Backspace}"); }
+    await act(async () => answer([{ id: "page-recovery", title: "Recovery", domain: "Wenlan", summary: null, content: "Rollback preserves it." } as Page]));
+    if (opens) await waitFor(() => expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery"));
+    else {
+      await screen.findByRole("button", { name: /Recovery/ });
+      expect(screen.queryByTestId("page-detail")).toBeNull();
+    }
   });
 
   it("keeps the Wiki directory inside the workspace instead of the header", () => {

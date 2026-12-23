@@ -34,6 +34,25 @@ export function SearchModal({
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
+  // The words Enter was pressed on while they were still being searched.
+  const waitingEnterRef = useRef<string | null>(null);
+
+  const openFirstResult = () => {
+    const first = dialogRef.current?.querySelector<HTMLButtonElement>(
+      ".search-modal-results .search-recent-button:not(:disabled), .search-modal-results .search-result-button:not(:disabled)",
+    );
+    first?.click();
+    return !!first;
+  };
+
+  // It opens the top result once that search is done, unless the person went on
+  // typing, closed the search or moved to a result meanwhile.
+  useEffect(() => {
+    if (open && loading && waitingEnterRef.current === query) return;
+    const go = open && !error && waitingEnterRef.current === query && document.activeElement === inputRef.current;
+    waitingEnterRef.current = null;
+    if (go) openFirstResult();
+  }, [open, loading, error, query, inputRef]);
 
   useLayoutEffect(() => {
     if (open) {
@@ -135,19 +154,13 @@ export function SearchModal({
             onKeyDown={(event) => {
               if (
                 event.key !== "Enter" ||
-                loading ||
                 !event.currentTarget.value.trim() ||
                 event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
                 event.nativeEvent.isComposing ||
                 event.keyCode === 229
               ) return;
-              const firstResult = dialogRef.current?.querySelector<HTMLButtonElement>(
-                ".search-modal-results .search-recent-button:not(:disabled), .search-modal-results .search-result-button:not(:disabled)",
-              );
-              if (firstResult) {
-                event.preventDefault();
-                firstResult.click();
-              }
+              if (loading) waitingEnterRef.current = query;
+              else if (openFirstResult()) event.preventDefault();
             }}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={placeholder}

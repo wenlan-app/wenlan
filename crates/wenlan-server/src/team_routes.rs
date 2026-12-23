@@ -1194,10 +1194,15 @@ async fn joined_page_for_team(
     if cached_team.as_ref().is_some_and(|team| team.id != team_id) {
         return None;
     }
-    let info = match remote::library::<wenlan_types::team_library::TeamLibraryInfo>(&url, &key, "")
-        .await
+    let info = match remote::library_if_shared::<wenlan_types::team_library::TeamLibraryInfo>(
+        &url, &key, "",
+    )
+    .await
     {
-        Ok(info) if info.team.id == team_id => info,
+        Ok(Some(info)) if info.team.id == team_id => info,
+        Ok(None) if cached_team.is_some() => {
+            return Some(wenlan_types::team_library::JoinedTeamPage::NotShared)
+        }
         Ok(_) => return None,
         Err(error) if cached_team.as_ref().is_some_and(|team| team.id == team_id) => {
             return Some(wenlan_types::team_library::JoinedTeamPage::Unreachable {
@@ -1210,11 +1215,16 @@ async fn joined_page_for_team(
     let page_path = format!("/pages/{encoded_page}");
     let sources_path = format!("/pages/{encoded_page}/sources");
     let (page, sources) = tokio::join!(
-        remote::library::<wenlan_types::team_library::TeamItem>(&url, &key, &page_path,),
-        remote::library::<wenlan_types::team_library::TeamPageSources>(&url, &key, &sources_path,),
+        remote::library_if_shared::<wenlan_types::team_library::TeamItem>(&url, &key, &page_path,),
+        remote::library_if_shared::<wenlan_types::team_library::TeamPageSources>(
+            &url,
+            &key,
+            &sources_path,
+        ),
     );
     let page = match page {
-        Ok(page) => page,
+        Ok(Some(page)) => page,
+        Ok(None) => return Some(wenlan_types::team_library::JoinedTeamPage::NotShared),
         Err(error) => {
             return Some(wenlan_types::team_library::JoinedTeamPage::Unreachable {
                 reason: unreachable_library_reason(&error),
@@ -1222,7 +1232,8 @@ async fn joined_page_for_team(
         }
     };
     let mut sources = match sources {
-        Ok(sources) => sources,
+        Ok(Some(sources)) => sources,
+        Ok(None) => return Some(wenlan_types::team_library::JoinedTeamPage::NotShared),
         Err(error) => {
             return Some(wenlan_types::team_library::JoinedTeamPage::Unreachable {
                 reason: unreachable_library_reason(&error),

@@ -221,6 +221,7 @@ pub(crate) async fn memory_projects(
         .into_iter()
         .map(|space| space.name)
         .collect();
+    let spaces_kept = spaces.clone();
     let (rows, spaces) = (Arc::new(rows), Arc::new(spaces));
     let read = move |looked: bool| {
         let (rows, spaces) = (rows.clone(), spaces.clone());
@@ -241,10 +242,24 @@ pub(crate) async fn memory_projects(
             )
         }
     };
-    static WAITING: AtomicUsize = AtomicUsize::new(0);
-    answered_in_time(&WAITING, FOLDER_LOOKS_LIMIT, read(true), read(false))
+    // Names that differ only in capitals fold into the spelling a project
+    // was sorted under, so its topics stay with it.
+    let sorted: std::collections::BTreeSet<String> = db
+        .memory_topic_homes()
         .await
-        .map_err(|e| ServerError::Internal(e.to_string()))
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .into_keys()
+        .filter_map(|project| match project {
+            wenlan_types::requests::MemoryProject::Named(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+    let mut found = answered_in_time(&WAITING, FOLDER_LOOKS_LIMIT, read(true), read(false))
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    found.keep_sorted_spellings(&spaces_kept, &sorted);
+    Ok(found)
 }
 
 /// The folder looks of one read get this long. A cold read of a library of
@@ -512,6 +527,7 @@ pub async fn handle_get_ai_memory_sources(
         total,
         projects,
         topics_wait,
+        folders_unread: !of.looked,
     }))
 }
 

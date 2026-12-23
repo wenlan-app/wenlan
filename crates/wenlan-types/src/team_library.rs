@@ -250,6 +250,9 @@ pub enum JoinedTeamPage {
         page: Box<TeamPageRead>,
         sources: TeamPageSources,
     },
+    /// The team server answered that this person cannot read the page: it was
+    /// withdrawn, or they lost access.
+    NotShared,
     Unreachable {
         reason: String,
     },
