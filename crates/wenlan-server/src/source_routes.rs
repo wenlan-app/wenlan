@@ -94,8 +94,9 @@ pub struct SyncStatsResponse {
     /// deserialize cleanly and a `None` is omitted from the wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<String>,
-    /// OKF sources only: files handed to the document queue and not yet
-    /// prepared after this sync.
+    /// Files handed to the document queue and not yet prepared after this
+    /// sync. For a folder, set only when the sync ran out of time to read
+    /// them all; they are not counted in `ingested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued_files: Option<u64>,
     /// OKF sources only: files not yet handed to the queue because a batch
@@ -117,7 +118,8 @@ pub struct SkippedFile {
     /// before is kept), `too_large_kept` (the file grew past the size limit;
     /// its last text is kept), `link_index` (a list of links to other notes; those notes are read
     /// instead), `wenlan_page` (one of Wenlan's own pages), `empty`, or
-    /// `too_short` (the text left is too short or only boilerplate).
+    /// `too_short` (the text left is too short or only boilerplate). For a
+    /// file the reader refused, the reader's own words.
     pub reason: String,
 }
 
@@ -299,6 +301,11 @@ pub async fn handle_add_source(
                 return Err(ServerError::ValidationError(
                     "Path is not a file or directory".to_string(),
                 ));
+            }
+            if path.is_file() {
+                if let Some(refusal) = wenlan_core::sources::directory::refusal_for_file(&path) {
+                    return Err(ServerError::ValidationError(refusal));
+                }
             }
             let knowledge_path = config.knowledge_path_or_default();
             if is_reserved_ingest_root(&path, &knowledge_path) {
@@ -1341,7 +1348,25 @@ pub async fn handle_sync_source(
             // prepared and searchable without waiting for the idle gate.
             crate::import_routes::request_import_priority(&state, &db, None).await;
         }
-        return Ok(Json(outcome.stats));
+        let mut stats = outcome.stats;
+        if source.source_type == SourceType::Directory {
+            // The sync counted every changed file; now that they were read,
+            // count only the ones that gave text and say why the others did not.
+            let queued: std::collections::HashSet<&String> = outcome.queued_paths.iter().collect();
+            let not_read: Vec<SkippedFile> = db
+                .list_unreadable_documents_for_source(&source.id)
+                .await?
+                .into_iter()
+                .filter(|(path, _)| queued.contains(path))
+                .map(|(path, reason)| SkippedFile { path, reason })
+                .collect();
+            stats.ingested = stats.ingested.saturating_sub(not_read.len() + left);
+            stats.skipped += not_read.len();
+            stats.skipped_files.extend(not_read);
+            stats.skipped_files.truncate(SKIPPED_FILES_LIMIT);
+            stats.queued_files = (left > 0).then_some(left as u64);
+        }
+        return Ok(Json(stats));
     }
 
     let quality_gate = {
@@ -2920,6 +2945,52 @@ mod tests {
                 .is_none(),
             "renamed file should NOT be queued (chunks reused, not re-enriched)"
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_gave_no_text_is_not_counted_as_ingested() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let root = source_root.path();
+        std::fs::write(
+            root.join("good.txt"),
+            "Good notes with enough words to be kept and found again later.",
+        )
+        .unwrap();
+        std::fs::write(root.join("fake.docx"), "not a Word document").unwrap();
+        std::fs::write(root.join("pic.png"), "png").unwrap();
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let refused = handle_add_source(
+            State(state.clone()),
+            crate::space_header::SpaceHeader(None),
+            Json(AddSourceRequest {
+                source_type: "directory".into(),
+                follow_changes: None,
+                path: root.join("pic.png").to_string_lossy().into_owned(),
+            }),
+        )
+        .await
+        .expect_err("a picture on its own is refused");
+        assert!(refused.to_string().contains("Save it as one of those"));
+
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, root);
+        let Json(stats) = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!((stats.ingested, stats.skipped), (1, 1));
+        assert!(stats
+            .skipped_files
+            .iter()
+            .any(|file| file.path.ends_with("fake.docx") && !file.reason.is_empty()));
     }
 
     #[tokio::test]

@@ -345,7 +345,7 @@ async fn run_in_space(
         ResolvedFormat::Json => print_json(&stats)?,
         ResolvedFormat::Table => {
             print!("{}", format_stats(&id, &stats));
-            if stats.ingested > 0 {
+            if stats.ingested > 0 || stats.queued_files.is_some_and(|queued| queued > 0) {
                 // Best effort: a failed count prints no hint, never an error.
                 let waiting = client.new_material_total().await.ok();
                 let background = wenlan_core::config::load_config().background_ai_enabled();
@@ -428,11 +428,15 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
     if let Some(paused) = &stats.paused {
         out.push_str(&format!("  steep paused: {}\n", paused));
     }
-    if let (Some(queued), Some(waiting)) = (stats.queued_files, stats.waiting_files) {
-        out.push_str(&format!(
+    match (stats.queued_files, stats.waiting_files) {
+        (Some(queued), Some(waiting)) => out.push_str(&format!(
             "  {} file(s) queued for preparation, {} waiting for the next batch\n",
             queued, waiting
-        ));
+        )),
+        (Some(queued), None) => out.push_str(&format!(
+            "  {queued} file(s) still to be read in the background\n"
+        )),
+        _ => {}
     }
     for file in &stats.skipped_files {
         out.push_str(&format!(

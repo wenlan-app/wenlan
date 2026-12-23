@@ -242,6 +242,27 @@ fn size_limit(path: &Path) -> Option<u64> {
     }
 }
 
+/// Why a file someone picked by itself will not be read, and what to do about
+/// it. `None` when it is a supported kind within its size limit.
+pub fn refusal_for_file(path: &Path) -> Option<String> {
+    let Some(limit) = size_limit(path) else {
+        return Some(
+            "Wenlan cannot read this kind of file. It reads .md, .txt, .pdf and .docx. \
+             Save it as one of those and add that file."
+                .to_string(),
+        );
+    };
+    let size = fs::metadata(path).ok()?.len();
+    (size > limit).then(|| {
+        format!(
+            "This file is too large to read: {:.1} MB, and the limit for this kind is {} MB. \
+             Split it into smaller files and add those.",
+            size as f64 / (1024.0 * 1024.0),
+            limit / (1024 * 1024)
+        )
+    })
+}
+
 /// Check if a file is indexable: right extension and within size limits.
 fn is_indexable(path: &Path) -> bool {
     let Some(limit) = size_limit(path) else {
