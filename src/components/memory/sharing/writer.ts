@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { TFunction } from "i18next";
-import { resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
 import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
 
 export type Writer =
@@ -30,7 +30,6 @@ const WENLAN_WRITERS = new Set([
   "distill", "re_distill", "page_growth", "refinery_merge", "citation_backfill",
   "link_rename", "create",
 ]);
-const UNNAMED_WRITERS = new Set(["", "api", "unknown", "system", "test-agent", "smoke-test"]);
 const PERSON_ID = /^person:.+$/;
 
 function isWenlanWriter(id: string): boolean {
@@ -55,14 +54,17 @@ function personWriter(id: string, context: WriterContext, via: "app" | "file" | 
 
 function toolWriter(rawId: string, context: WriterContext): Writer {
   const id = rawId.trim();
-  if (!id) return { kind: "unnamed" };
+  if (isUnnamedAgent(id)) return { kind: "unnamed" };
   const name = resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]);
   return { kind: "tool", id, name };
 }
 
 function escapedToolWriter(rawName: string): Writer {
   const name = rawName.trim();
-  return name ? { kind: "tool", id: name, name } : { kind: "unnamed" };
+  if (!name) return { kind: "unnamed" };
+  // A tool that calls itself the person is an AI tool with that name in quotes, never "you" (UX-SKILL-14).
+  const called = isThePerson(name) || /^(you|你)$/iu.test(name) ? `“${name}”` : name;
+  return { kind: "tool", id: name, name: called };
 }
 
 function memberAiWriter(id: string, context: WriterContext): Writer {
@@ -91,7 +93,7 @@ function aiToolWriter(rawId: string, context: WriterContext): Writer {
   if (teamWriter) return teamWriter;
   const ownerWriter = ownerAiWriter(context);
   if (ownerWriter) return ownerWriter;
-  if (UNNAMED_WRITERS.has(id) || PERSON_ID.test(id)) return { kind: "unnamed" };
+  if (PERSON_ID.test(id)) return { kind: "unnamed" };
   return toolWriter(id, context);
 }
 
@@ -118,8 +120,8 @@ export function writerName(writer: Writer, t: TFunction): string {
 export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   if ("agent_name" in raw) {
     const agent = raw.agent_name?.trim() ?? "";
-    if (agent === "person") return { kind: "you", via: "unknown" };
-    if (UNNAMED_WRITERS.has(agent) || PERSON_ID.test(agent)) return { kind: "unnamed" };
+    if (isThePerson(agent)) return { kind: "you", via: "unknown" };
+    if (isUnnamedAgent(agent) || PERSON_ID.test(agent)) return { kind: "unnamed" };
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
     if (agent.startsWith("ai:")) return aiToolWriter(agent.slice(3), context);

@@ -174,6 +174,9 @@ pub struct AiMemorySources {
     /// may be wrong or out of date (UX-MEM-11).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folders_unread: bool,
+    /// Folders the system held back, so some of it is a guess (UX-MEM-11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_folders: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

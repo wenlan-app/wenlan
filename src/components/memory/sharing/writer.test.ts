@@ -51,9 +51,9 @@ describe("resolveWriter", () => {
   });
 
   it("resolves connected tools and keeps escaped names as tools", () => {
-    const connectedTools = [{ name: "api", display_name: "Local API", id: "a", agent_type: "", description: null, enabled: true, trust_level: "", last_seen_at: null, memory_count: 0, created_at: 0, updated_at: 0 }];
+    const connectedTools = [{ name: "my-script", display_name: "Local API", id: "a", agent_type: "", description: null, enabled: true, trust_level: "", last_seen_at: null, memory_count: 0, created_at: 0, updated_at: 0 }];
     const toolsContext = { ...context, connectedTools };
-    expect(resolveWriter({ edited_by: "agent_create", agent: "api" }, toolsContext)).toEqual({ kind: "tool", id: "api", name: "Local API" });
+    expect(resolveWriter({ edited_by: "agent_create", agent: "my-script" }, toolsContext)).toEqual({ kind: "tool", id: "my-script", name: "Local API" });
     expect(resolveWriter({ edited_by: "ai:claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
     expect(resolveWriter({ edited_by: "person_asked", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
     expect(resolveWriter({ edited_by: "own_device_ai", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
@@ -92,5 +92,19 @@ describe("resolveWriter", () => {
     }
     expect(resolveWriter({ agent: "claude-code" }, context)).toEqual({ kind: "unnamed" });
     expect(resolveWriter({}, context)).toEqual({ kind: "unnamed" });
+  });
+
+  it("never reads a tool as you, and words a tool with no name as Activity does", () => {
+    for (const raw of [{ edited_by: "tool:you" }, { edited_by: "rule_save", agent: "tool:你" }, { agent_name: "tool:You" }]) {
+      expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: expect.stringMatching(/^“.+”$/u) });
+    }
+    expect(resolveWriter({ agent_name: "tool:you" }, context)).toEqual({ kind: "tool", id: "you", name: "“you”" });
+    for (const agent of ["api", "unknown", "system", "agent_refresh"]) {
+      expect(resolveWriter({ edited_by: "agent_refresh", agent }, context), agent).toEqual({ kind: "unnamed" });
+    }
+    for (const agent_name of ["human", "manual_edit", "own-device"]) {
+      expect(resolveWriter({ agent_name }, context), agent_name).toEqual({ kind: "you", via: "unknown" });
+    }
+    expect(resolveWriter({ agent_name: "agent-refresh" }, context)).toEqual({ kind: "unnamed" });
   });
 });
