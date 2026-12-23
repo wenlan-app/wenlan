@@ -36,7 +36,8 @@ export function unusualRuns(text: string): string[] {
   const out = [parts[0]];
   for (let i = 1; i < parts.length; i += 2) {
     const [run, next] = [parts[i], parts[i + 1]];
-    if (run === "\u200D" && PICTOGRAPH_END.test(out[out.length - 1]) && PICTOGRAPH_START.test(next)) out[out.length - 1] += run + next;
+    // Test the text part just before the run, not the merged tail, so a long row of emoji stays linear.
+    if (run === "\u200D" && PICTOGRAPH_END.test(parts[i - 1].slice(-4)) && PICTOGRAPH_START.test(next)) out[out.length - 1] += run + next;
     else out.push(run, next);
   }
   return out;

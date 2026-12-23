@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { pageChangeSegments, type PageChangeSegment } from "./pageChangeBlocks";
+import { pageChangeSegments, unusualRuns, type PageChangeSegment } from "./pageChangeBlocks";
 
 /** One line per segment: `= n` for an unchanged run, `~ spacing` for a change
  * no block holds, `- ` / `+ ` with the source of a removed or added block. */
@@ -290,4 +290,14 @@ describe("change view regexes on older WebKit", () => {
       expect(fs.readFileSync(path.resolve(process.cwd(), file), "utf8")).not.toContain("(?<");
     });
   }
+});
+
+describe("unusualRuns on a long row of emoji", () => {
+  it("keeps 64,000 family emoji whole and stays fast", () => {
+    const text = "👨\u200D👩\u200D👧".repeat(64000);
+    const start = performance.now();
+    const parts = unusualRuns(text);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(parts).toEqual([text]);
+  });
 });
