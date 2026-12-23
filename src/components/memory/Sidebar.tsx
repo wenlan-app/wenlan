@@ -376,7 +376,7 @@ export default function Sidebar({
           {sidebarVisible && useNewSidebar && (!web || !onNavigateHome) && onNavigateActivity && onOpenSource && (
             <BrokenSourcesStatus
               compact={compact}
-              current={activityCurrent}
+              current={false}
               onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
               onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
             />
