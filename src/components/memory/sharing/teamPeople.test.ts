@@ -20,6 +20,9 @@ beforeEach(async () => {
 afterEach(() => setTeamPeople(null));
 
 describe("names in a team member's browser", () => {
+  // A team member's browser never shows the new sidebar.
+  beforeEach(() => setExperiment("new-sidebar", false));
+
   it("names the owner's own edits, each member's, and the member's own as theirs", () => {
     expect(teamWriter("manual_edit", t)).toBe("Lin");
     expect(teamWriter("person_create", t)).toBe("Lin");

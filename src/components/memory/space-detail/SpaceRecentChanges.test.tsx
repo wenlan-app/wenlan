@@ -48,6 +48,8 @@ beforeEach(async () => {
 });
 
 describe("recent changes on a shared Space", () => {
+  beforeEach(() => setExperiment("new-sidebar", false));
+
   it("fails quiet without retries for a migrated hosted-only member", async () => {
     vi.mocked(listRecentChanges).mockRejectedValue(new Error("409"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
