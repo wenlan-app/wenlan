@@ -34,9 +34,9 @@ selected explicitly with `-p wenlan-app`.
   git push` (pre-push is fast/non-compiling by default; CI is the required gate).
 - The full workspace suite is the CI/main backstop, not a per-worker or per-review-pass
   default. Do not rerun an unchanged, trustworthy receipt without a concrete reason.
-- A failing scripted check (tests, lint, build) gets at most three attempts, in local
-  and cloud sessions alike; then stop and report the failing output to whoever handed
-  you the work.
+- A failing scripted check (tests, lint, build) gets three runs at most, local or cloud,
+  each rerun after a fix (CI flakes: see below); then stop and report the failing output
+  to whoever handed you the work.
 - Eval quality runs, live GPU smokes, and deployed checks are measurement lanes. Run
   them only when the change or requested evidence requires them.
 - A change to what a person sees (a screen, wording, a flow) is not done on green tests:
