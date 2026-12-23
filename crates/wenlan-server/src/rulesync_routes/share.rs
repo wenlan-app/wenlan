@@ -2770,6 +2770,7 @@ mod tests {
         adopt(&f);
 
         let saved = f.setup.load().unwrap().unwrap();
+        eprintln!("DIAG {:#?}", saved.master);
         assert!(!saved.master.shared.contains(COMMON_RULE));
         assert!(!saved.master.shared.contains("Claude overlay."));
         assert_eq!(
