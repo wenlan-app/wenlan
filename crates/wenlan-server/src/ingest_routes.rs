@@ -474,10 +474,7 @@ async fn handle_ingest_webpage_inner(
                     && header_space.as_deref().is_none_or(|h| h.trim().is_empty());
                 if !names_none {
                     return Err(ServerError::Conflict(
-                        wenlan_types::save_refusal::link_saved_elsewhere(
-                            &req.url,
-                            saved_in.as_deref(),
-                        ),
+                        wenlan_types::save_refusal::link_saved_elsewhere(saved_in.as_deref()),
                     ));
                 }
                 resolved_write_space = match saved_in {

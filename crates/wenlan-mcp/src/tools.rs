@@ -529,6 +529,8 @@ const WEB_WRITE_REFUSAL_MESSAGE: &str =
     "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff. The owner's whole-library connection also allows read_personal_rules, propose_personal_rules, read_skill, save_skill, withdraw_skill, ask_to_sync_rules, and answer_rule_plan.";
 const WEB_WRITE_SPACE_REFUSAL_MESSAGE: &str =
     "Nothing was changed: this item was not found in the Space this connection is limited to.";
+const SAVE_LINK_REFUSAL_MESSAGE: &str =
+    "This connection cannot save this link, so nothing was changed. Ask the person to save it in Wenlan.";
 const WEB_WRITE_BAD_ID_MESSAGE: &str =
     "Invalid id. Use the item's opaque identifier, not a URL or file path.";
 
@@ -4380,7 +4382,12 @@ impl WenlanMcpServer {
         output
     }
 
-    pub async fn capture_impl(&self, params: CaptureParams) -> Result<CallToolResult, McpError> {
+    pub async fn capture_impl(
+        &self,
+        mut params: CaptureParams,
+    ) -> Result<CallToolResult, McpError> {
+        // Some AI tools fill in every field: a blank id counts as left out.
+        params.supersedes = params.supersedes.filter(|id| !id.trim().is_empty());
         // Tool was renamed `remember -> capture` in v0.4. The HTTP request
         // body shape (StoreMemoryRequest) is unchanged; only the MCP-facing
         // tool name shifted.
@@ -4463,6 +4470,14 @@ impl WenlanMcpServer {
                         "Already saved: {}. Nothing was changed. Save again without create_only to replace the saved copy.",
                         req.url
                     ))]));
+            }
+            Err(WenlanError::Api { status: 409, .. })
+                if crate::lock_state::is_locked()
+                    || self.agent_identity.team_member().is_some() =>
+            {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    SAVE_LINK_REFUSAL_MESSAGE,
+                )]));
             }
             Err(error) => return Ok(tool_error(error, "source save")),
         };
@@ -12891,10 +12906,22 @@ mod tests {
             .await
             .unwrap();
         let _ = server.capture_impl(capture(None)).await.unwrap();
+        for blank in ["", "  "] {
+            let (reply, note) =
+                crate::updated::with_card_note(server.capture_impl(capture(Some(blank)))).await;
+            assert_ne!(reply.unwrap().is_error, Some(true));
+            assert!(
+                matches!(
+                    note,
+                    Some(crate::updated::CardNote::Memory { updated: false, .. })
+                ),
+                "a blank id replaces nothing"
+            );
+        }
         let sent = received(&mock).await;
         assert_eq!(
             sent.iter().filter(|(method, _)| method == "POST").count(),
-            2,
+            4,
             "{sent:?}"
         );
         assert_eq!(
@@ -19067,6 +19094,28 @@ mod tests {
 
         std::env::remove_var("WENLAN_SPACE");
         crate::lock_state::init_from_env();
+    }
+
+    #[tokio::test]
+    async fn save_source_refusal_uses_fixed_words() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let _pin = pin_space(Some("work")).await;
+        let mock = MockServer::start().await;
+        let reason = wenlan_types::save_refusal::link_saved_elsewhere(Some("home"));
+        Mock::given(path("/api/ingest/webpage"))
+            .respond_with(
+                ResponseTemplate::new(409).set_body_json(serde_json::json!({ "error": reason })),
+            )
+            .mount(&mock)
+            .await;
+        let refused = web_write_server(mock.uri())
+            .save_source_impl(save_source_params("https://example.com/a"))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(text_of(&refused), SAVE_LINK_REFUSAL_MESSAGE);
     }
 
     #[test]

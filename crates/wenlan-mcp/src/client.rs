@@ -792,15 +792,9 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     ) {
         return Some(reason);
     }
-    // Why a save was refused, in the words the terminal shows.
-    if wenlan_types::save_refusal::is_for_tools(&reason) {
-        return Some(
-            reason
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(DETAIL_MAX_CHARS)
-                .collect(),
-        );
+    // Why a save was refused, in fixed words.
+    if let Some(told) = wenlan_types::save_refusal::for_tools(&reason) {
+        return Some(told);
     }
     // A "needs review first" refusal keeps only its opening: tool names and
     // fixed words. The file and reason after it stay behind.
@@ -1024,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_save_reaches_the_agent_with_the_reason_the_terminal_shows() {
+    fn a_refused_save_reaches_the_agent_with_its_reason_in_fixed_words() {
         use wenlan_types::save_refusal::*;
         let bad_type = "nonsense".parse::<wenlan_types::MemoryType>().unwrap_err();
         for reason in [
@@ -1032,15 +1026,23 @@ mod tests {
             TOO_SHORT.to_string(),
             KNOWLEDGE_TOO_BROAD.to_string(),
             SUPERSEDES_UNKNOWN.to_string(),
-            space_not_registered("alhpa"),
-            link_saved_elsewhere("https://example.com/a", Some("one")),
-            bad_type,
         ] {
             let body = serde_json::json!({ "error": reason }).to_string();
             assert_eq!(parse_api_error_reason(body.as_bytes()), Some(reason));
         }
-        let other = br#"{"error":"Space 'x' is not registered; PRIVATE_SENTINEL"}"#;
-        assert_eq!(parse_api_error_reason(other), None);
+        for (reason, says) in [
+            (space_not_registered("nonsense"), "Space is not registered"),
+            (link_saved_elsewhere(Some("nonsense")), "already saved"),
+            (link_saved_elsewhere(None), "already saved"),
+            (bad_type, "use one of: identity"),
+        ] {
+            let body = serde_json::json!({ "error": reason }).to_string();
+            let told = parse_api_error_reason(body.as_bytes()).expect("the reason is told");
+            assert!(told.contains(says) && !told.contains("nonsense"), "{told}");
+            // The same opening with another ending is not one of these.
+            let body = serde_json::json!({ "error": format!("{reason} and more") }).to_string();
+            assert_eq!(parse_api_error_reason(body.as_bytes()), None);
+        }
     }
 
     #[test]

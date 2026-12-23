@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the daemon says when it refuses a save, in words the terminal shows
-//! as they are. An AI tool is told the same sentence: `is_for_tools` is how
-//! the MCP server tells these from other daemon text, which it never passes on.
+//! as they are. An AI tool gets fixed words for the same reason (`for_tools`);
+//! the MCP server passes on no other daemon text.
+
+use crate::MemoryType;
 
 /// The same text already stands in the Space the memory goes to. Readers match
 /// on the part before "in this Space".
@@ -23,27 +25,56 @@ pub fn space_not_registered(name: &str) -> String {
 
 /// A link is kept once; saving it into another Space would take it away from
 /// the one it is in (`None`: no Space).
-pub fn link_saved_elsewhere(url: &str, space: Option<&str>) -> String {
+pub fn link_saved_elsewhere(space: Option<&str>) -> String {
     match space {
         Some(space) => format!("{LINK_ELSEWHERE}in Space \"{space}\", and Wenlan keeps one copy of a link, so nothing was changed. To update that copy, save it again with Space \"{space}\"."),
-        None => format!("{LINK_ELSEWHERE}outside any Space, and Wenlan keeps one copy of a link, so nothing was changed. To keep it in a Space instead, the person removes that copy with `wenlan sources remove {url}`, then it can be saved again."),
+        None => format!("{LINK_ELSEWHERE}outside any Space, and Wenlan keeps one copy of a link, so nothing was changed. To keep it in a Space instead, the person removes that copy with `wenlan sources remove` and the link, then it can be saved again."),
     }
 }
 
-/// Whether `reason` is one of the sentences here. Each holds only fixed words
-/// and names from the save itself or of the Space that has the link.
-pub fn is_for_tools(reason: &str) -> bool {
-    [
+const LINK_ELSEWHERE_FOR_TOOLS: &str = "This link is already saved somewhere else in Wenlan, which keeps one copy of a link, so nothing was changed. Ask the person which Space it is in, then save it again with that Space.";
+
+/// The fixed words an AI tool is told when `reason` is one of the refusals here.
+pub fn for_tools(reason: &str) -> Option<String> {
+    if let Some(fixed) = [
         DUPLICATE,
         TOO_SHORT,
         KNOWLEDGE_TOO_BROAD,
         SUPERSEDES_UNKNOWN,
     ]
-    .contains(&reason)
-        || reason.starts_with(LINK_ELSEWHERE)
-        || reason.starts_with(INVALID_TYPE)
-        || reason
-            .strip_prefix("Space '")
-            .and_then(|rest| rest.split_once("' is not registered;"))
-            .is_some_and(|(name, _)| space_not_registered(name) == reason)
+    .into_iter()
+    .find(|fixed| *fixed == reason)
+    {
+        return Some(fixed.to_string());
+    }
+    // The whole sentence must match, not only how it starts.
+    let around = |start: &str, end: &str| {
+        reason
+            .strip_prefix(start)
+            .and_then(|rest| rest.split_once(end))
+            .map(|(name, _)| name)
+    };
+    if reason == link_saved_elsewhere(None)
+        || around(LINK_ELSEWHERE, ", and Wenlan keeps")
+            .and_then(|place| place.strip_prefix("in Space \"")?.strip_suffix('"'))
+            .is_some_and(|space| link_saved_elsewhere(Some(space)) == reason)
+    {
+        return Some(LINK_ELSEWHERE_FOR_TOOLS.to_string());
+    }
+    if around("Space '", "' is not registered;")
+        .is_some_and(|name| space_not_registered(name) == reason)
+    {
+        return Some(
+            "That Space is not registered; create it first or choose Uncategorized".to_string(),
+        );
+    }
+    if around(INVALID_TYPE, "', valid values: ")
+        .is_some_and(|name| name.parse::<MemoryType>().is_err_and(|e| e == reason))
+    {
+        return Some(format!(
+            "That memory_type is not valid; use one of: {}",
+            MemoryType::all_values().join(", ")
+        ));
+    }
+    None
 }

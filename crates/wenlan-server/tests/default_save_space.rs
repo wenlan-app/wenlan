@@ -445,7 +445,7 @@ async fn saved_webpage_source_follows_write_space_precedence() {
         assert_eq!(status, StatusCode::CONFLICT, "{refused}");
         assert_eq!(
             refused["error"],
-            wenlan_types::save_refusal::link_saved_elsewhere(link, Some("shared"))
+            wenlan_types::save_refusal::link_saved_elsewhere(Some("shared"))
         );
     }
     let kept = db.get_memories_by_source_id("webpage", link).await.unwrap();
