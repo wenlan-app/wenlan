@@ -2,7 +2,7 @@
 //! Dispatch of hosted page changes. Member-supplied versions can only mutate
 //! pages and cards through the transaction in db::member_sync.
 
-use super::{second_page_id, version, Held, Pass, Together};
+use super::{locked_together, second_page_id, version, Held, Pass, Together};
 use crate::db::member_sync::{
     MemberSyncConflict, MemberSyncInput, MemberSyncOperation, MemberSyncOutcome, MemberSyncWriter,
 };
@@ -66,6 +66,10 @@ impl Pass<'_> {
             },
             Together::Notice => MemberSyncConflict::Notice,
         });
+        // A lock kept over the head's is shared next pass.
+        let locked = lost.map_or(head.meta.locked, |(mine, _)| {
+            locked_together(versions, mine, head)
+        });
         let merged = matches!(conflict, Some(MemberSyncConflict::Merge { .. }));
         let outcome = self
             .member_writer()
@@ -76,6 +80,7 @@ impl Pass<'_> {
                 operation: MemberSyncOperation::Edit {
                     preceding,
                     conflict,
+                    locked,
                 },
             })
             .await?;
