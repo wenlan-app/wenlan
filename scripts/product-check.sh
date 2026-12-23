@@ -5,7 +5,7 @@
 # person would, on throwaway setups, and write one dated page that says which
 # lines are true, partly true, not yet true, or could not be checked.
 #
-#   scripts/product-check.sh [--fresh] [--your-setup] --bin DIR --out DIR
+#   scripts/product-check.sh [--fresh] [--your-setup] --bin DIR
 #                            [--embed-cache DIR] [--publish]
 #
 #   --fresh        a new setup: two AI tools with the same two rules and one
@@ -16,9 +16,6 @@
 #                  AI tool files (scripts/real-data-copy.sh); never writes the
 #                  real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
-#   --out DIR      a new folder directly under ~/wenlan-real-copy/product-check
-#                  for the setups, the results and scorecard.md; any other path,
-#                  and one that exists, is refused
 #   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
 #   --publish      after the page is written: replace the Wenlan page
@@ -35,10 +32,12 @@
 #                  Codex's default) adds look-and-wording notes from the
 #                  screenshots. Notes only; they never change a result
 #
+# Each run makes a new folder for the setups, the results and scorecard.md,
+# ~/wenlan-real-copy/product-check/<time>-<number>, and prints "results: <folder>".
 # Every setup this makes is a scratch copy with its own port, data root and
-# fake home, in a new folder under --out, and its daemon is stopped at the end.
-# Nothing is deleted: remove old --out folders yourself (--your-setup's holds a
-# copy of your data). A setup that could not be made or started is listed on the
+# fake home, in a new folder under it, and its daemon is stopped at the end.
+# Nothing is deleted: remove old folders yourself (--your-setup's holds a copy
+# of your data). A setup that could not be made or started is listed on the
 # page as not run: never a pass.
 #
 # Every catch the maintainer makes becomes a journey here, or a line in
@@ -48,40 +47,34 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
+FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
     --your-setup) YOURS=1; shift ;;
     --bin) BIN="$2"; shift 2 ;;
-    --out) OUT="$2"; shift 2 ;;
     --embed-cache) EMBED="$2"; shift 2 ;;
     --publish) PUBLISH=1; shift ;;
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,42p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,41p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[[ -n $BIN && -n $OUT ]] || { echo "usage: $0 [--fresh] [--your-setup] --bin DIR --out DIR" >&2; exit 2; }
+[[ -n $BIN ]] || { echo "usage: $0 [--fresh] [--your-setup] --bin DIR" >&2; exit 2; }
 ((FRESH || YOURS)) || { echo "pick --fresh, --your-setup, or both" >&2; exit 2; }
 for b in wenlan wenlan-server wenlan-mcp; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b" >&2; exit 1; }
 done
 BIN="$(cd "$BIN" && pwd -P)"
-# Made here, so nothing already on disk is read as tonight's or written over, and
-# only directly under one root. Checked before anything is written, on real paths:
-# a link on the way cannot lead anywhere else.
-python3 -c 'import os, sys
-home, out = sys.argv[1:]
-parent, name = os.path.split(out)
-root = os.path.join(os.path.realpath(home), "wenlan-real-copy", "product-check")
-sys.exit(name in ("", ".", "..") or os.path.realpath(parent or ".") != root)' "$HOME" "$OUT" \
-  || { echo "refusing: --out must be a new folder directly under $HOME/wenlan-real-copy/product-check: $OUT" >&2; exit 1; }
+# A new folder each run, so nothing already on disk is read as tonight's or
+# written over: mkdir without -p fails on one that exists.
+OUT="$HOME/wenlan-real-copy/product-check/$(date +%Y%m%d-%H%M%S)-$RANDOM"
 mkdir -p "$(dirname "$OUT")"
-mkdir "$OUT" || { echo "refusing: --out must be a path that does not exist yet: $OUT" >&2; exit 1; }
+mkdir "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
+echo "results: $OUT"
 SCRATCH="$OUT/setups"
 mkdir "$SCRATCH"
 EXPECT=""
@@ -91,9 +84,15 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
 # The folders of a setup, inside the new folder made for it.
 new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
 
-# Stops a setup's daemon. The folder stays.
-stop_setup() {
-  WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$1" --stop >>"$LOGF" 2>&1 || true
+# Starts a setup's daemon script as a child of this shell, and waits until it says
+# its daemon is verified. Killing it stops the daemon.
+start_daemon() {
+  WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$1" --port "$2" >>"$LOGF" 2>&1 &
+  daemons="$daemons $!"
+  until grep -q "^ready: kill $!," "$LOGF"; do
+    kill -0 "$!" 2>/dev/null || return 1
+    sleep 1
+  done
 }
 
 # Runs the journeys against one prepared setup directory.
@@ -105,7 +104,10 @@ check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
   local name="$1" dir="$2" port="$3" member="${4:-}"
-  if ! WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --port "$port" >>"$LOGF" 2>&1; then
+  # The daemons stop when this subshell does.
+  daemons=""
+  trap '[[ -z $daemons ]] || kill $daemons 2>/dev/null || true; wait' EXIT
+  if ! start_daemon "$dir" "$port"; then
     log "$name: the scratch daemon did not start; see $LOGF"
     return 1
   fi
@@ -120,7 +122,7 @@ check_setup() (
   [[ -n $WEB_FROM ]] && web=(--web-from "$WEB_FROM")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
-    if WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$member" --port $((port + 2)) >>"$LOGF" 2>&1 \
+    if start_daemon "$member" $((port + 2)) \
       && ( source "$member/scratch.env" && cd "$HOME" && "$BIN/wenlan" setup --basic --yes --format table ) >>"$LOGF" 2>&1; then
       web+=(--member-env "$member/scratch.env")
     else
@@ -164,8 +166,6 @@ if ((FRESH)); then
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
   check_setup fresh "$dir" 17981 "$mate" || true
-  stop_setup "$mate"
-  stop_setup "$dir"
 fi
 
 if ((YOURS)); then
@@ -176,7 +176,6 @@ if ((YOURS)); then
     # Its last line is the copy it just made: never the folder's "last" one.
     dir="${copied##*$'\n'}"
     check_setup your-setup "$dir" 17982 || true
-    stop_setup "$dir"
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi

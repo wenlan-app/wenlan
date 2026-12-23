@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Start (or stop) a scratch wenlan-server on a copy made by real-data-copy.sh.
-# Builds nothing: it takes the binaries already in this checkout's target dir, or
-# in WENLAN_BIN_DIR when set. The daemon runs from its own copy of wenlan-server
-# in <copy>/bin. A recorded pid is killed only while its command line is that
-# program's path and nothing else, and it started when the pid file says.
+# Start a scratch wenlan-server on a copy made by real-data-copy.sh, and stop it
+# when this script ends. Builds nothing: it takes the binaries already in this
+# checkout's target dir, or in WENLAN_BIN_DIR when set. The daemon runs from its
+# own copy of wenlan-server in <copy>/bin.
 #
-#   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
-#   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
+#   scripts/real-data-daemon.sh <copy dir> [--port N]
+#
+# The daemon is this script's child: the script starts it, verifies it, prints the
+# env file and a "ready:" line, and then waits. Ctrl-C, or killing the script,
+# stops the daemon (kill -9 of the script leaves it running). Run it in the
+# background or in another terminal to use the daemon meanwhile.
 #
 # Before every start the copy is checked again, as when it was sealed.
 # The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR, CODEX_HOME, TMPDIR
@@ -14,8 +17,7 @@
 # off, its own port, WENLAN_NO_AUTOSTART=1, and of your environment only the
 # program path, language, logging and library settings: any other variable could
 # name a real folder. It is stopped again unless
-# /api/health's data root and /api/knowledge/path are both inside the copy. It
-# runs detached, so it outlives the shell that started it.
+# /api/health's data root and /api/knowledge/path are both inside the copy.
 #
 # The env file it writes (<copy>/scratch.env) is what any CLI, MCP or AI-tool
 # run against the copy must source. wenlan-mcp ignores the environment for its
@@ -25,53 +27,20 @@ set -euo pipefail
 
 COPY="${1:-}"
 [[ -n "$COPY" && -d "$COPY/data" && -d "$COPY/ai-tools/home" ]] || {
-  echo "usage: $0 <copy dir made by real-data-copy.sh> [--port N|--stop]" >&2; exit 2; }
+  echo "usage: $0 <copy dir made by real-data-copy.sh> [--port N]" >&2; exit 2; }
 COPY="$(cd "$COPY" && pwd -P)"
 shift
 PORT=17931
-STOP=0
 while (($#)); do
   case "$1" in
     --port) PORT="$2"; shift 2 ;;
-    --stop) STOP=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 STATE="$COPY/daemon"
-PIDFILE="$STATE/wenlan-server.pid" # the pid, then when it started
 SERVER="$COPY/bin/wenlan-server"
 FILES="$(dirname "$0")/real-data-copy-seal.py"
-
-pid_alive() { kill -0 "$1" 2>/dev/null; }
-# When $pid started, in one form whatever the shell's language and time zone.
-started() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null | xargs || true; }
-# A dead daemon's pid goes to other programs, so its command line is held against
-# the one this copy's daemon has, built from the folder and read from no file.
-# C.UTF-8: in the C locale ps escapes a folder name beyond ASCII.
-stop_own() {
-  if [[ -n $born && "$(LC_ALL=C.UTF-8 ps -ww -o args= -p "$pid" 2>/dev/null)" == "$SERVER" && "$(started)" == "$born" ]]; then
-    kill "$pid"
-  else
-    echo "pid $pid is not the copy's daemon; nothing was stopped" >&2; return 1
-  fi
-}
-
-# The copy is checked before the pid file is touched: a link could lead it, or
-# daemon/, anywhere.
-if ((STOP)); then
-  # The files only: a daemon that has since stored a row that reaches outside must
-  # still be stopped.
-  python3 "$FILES" files "$COPY"
-  [[ -f "$PIDFILE" ]] || { echo "no recorded daemon for $COPY"; exit 0; }
-  read -r pid born <"$PIDFILE" || true
-  if pid_alive "$pid"; then
-    stop_own || exit 1
-    for _ in $(seq 1 60); do pid_alive "$pid" || break; sleep 0.5; done
-    pid_alive "$pid" && { echo "pid $pid did not exit" >&2; exit 1; }
-  fi
-  rm -f "$PIDFILE"; echo "stopped pid $pid"; exit 0
-fi
 
 # real-data-copy-seal.py writes this last: without it a link may still reach real files.
 [[ -f "$COPY/.sealed" && ! -L "$COPY/.sealed" ]] || { echo "refusing: $COPY has no .sealed, so it is not a finished copy" >&2; exit 1; }
@@ -86,9 +55,6 @@ for bin in wenlan-server wenlan-mcp wenlan; do
   [[ -x "$TARGET/$bin" ]] || { echo "missing $TARGET/$bin: build first (cargo build -p wenlan-server -p wenlan-mcp -p wenlan)" >&2; exit 1; }
 done
 
-if [[ -f "$PIDFILE" ]] && pid="$(cut -d' ' -f1 "$PIDFILE")" && pid_alive "$pid"; then
-  echo "a daemon for this copy is already running (pid $pid)" >&2; exit 1
-fi
 if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
   echo "port $PORT already answers: pick another with --port" >&2; exit 1
 fi
@@ -123,15 +89,15 @@ cat >"$COPY/scratch-mcp.json" <<EOF
 EOF
 
 LOG="$STATE/wenlan-server.log"
-# Double fork + setsid: the daemon must not die with this shell's session.
-python3 - "$SERVER" "$LOG" "$PIDFILE" "$FAKE_HOME" "$DATA" "$COPY" "$PORT" <<'PY'
+# python3 becomes the daemon, so $! is the daemon's own pid.
+python3 - "$SERVER" "$LOG" "$STATE" "$FAKE_HOME" "$DATA" "$COPY" "$PORT" <<'PY' &
 import os, sys
-server, log, pidfile, home, data, state, port = sys.argv[1:]
+server, log, tmp, home, data, state, port = sys.argv[1:]
 keep = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "RUST_LOG", "RUST_BACKTRACE",
         "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "ORT_DYLIB_PATH")
 env = {k: os.environ[k] for k in keep if k in os.environ}
 env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
-           CODEX_HOME=os.path.join(home, ".codex"), TMPDIR=os.path.dirname(pidfile),
+           CODEX_HOME=os.path.join(home, ".codex"), TMPDIR=tmp,
            WENLAN_PORT=port, WENLAN_NO_AUTOSTART="1")
 # The model comes from the copy's cache, and a missing one is not downloaded.
 # fastembed 5.13.1 reads HF_HOME and HF_ENDPOINT (src/common.rs:170-174). Neither
@@ -141,12 +107,6 @@ env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
 env.update(HF_HOME=os.path.join(data, "memorydb/fastembed_cache"),
            HF_HUB_OFFLINE="1", HF_ENDPOINT="http://127.0.0.1:0",
            WENLAN_RERANKER_MODE="off")
-if os.fork():
-    os.wait(); sys.exit(0)  # first child writes the pid file before exiting
-os.setsid()
-pid = os.fork()
-if pid:
-    open(pidfile, "w").write(str(pid)); os._exit(0)
 fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
 os.dup2(fd, 1); os.dup2(fd, 2)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
@@ -154,14 +114,15 @@ os.chdir(state)
 os.execve(server, [server], env)
 PY
 
-pid="$(cat "$PIDFILE")"
-born="$(started)"
-echo "$pid $born" >"$PIDFILE"
-echo "started wenlan-server pid $pid on $HOST (log: $LOG)"
-refuse() { echo "REFUSING: $1" >&2; stop_own && { rm -f "$PIDFILE"; echo "stopped pid $pid" >&2; }; exit 1; }
+child=$!
+# However this script ends, its daemon is stopped, and gone before the script is.
+trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
+echo "started wenlan-server pid $child on $HOST (log: $LOG)"
+refuse() { echo "REFUSING: $1" >&2; exit 1; }
 ok=0
 for _ in $(seq 1 240); do
-  pid_alive "$pid" || { echo "daemon exited during start; last log lines:" >&2; tail -20 "$LOG" >&2; rm -f "$PIDFILE"; exit 1; }
+  # A daemon that is gone has a pid that is no longer ours to signal: no trap.
+  kill -0 "$child" 2>/dev/null || { trap - EXIT; echo "daemon exited during start; last log lines:" >&2; tail -20 "$LOG" >&2; exit 1; }
   if curl -fsS -m 2 "$HOST/api/health" >/dev/null 2>&1; then ok=1; break; fi
   sleep 1
 done
@@ -180,4 +141,7 @@ echo "verified: data root $root"
 echo "verified: pages     $pages"
 echo "env file: $COPY/scratch.env   (source it before any CLI or AI-tool run)"
 echo "mcp file: $COPY/scratch-mcp.json"
-echo "stop:     $0 $COPY --stop"
+echo "ready: kill $$, or Ctrl-C, stops the daemon"
+wait "$child" && status=0 || status=$?
+trap - EXIT
+exit "$status"

@@ -424,8 +424,6 @@ elif mode == "model":
     note_dropped()
 elif mode == "recheck":
     check_copy()
-elif mode == "files":
-    only_plain_files()
 else:
     switch_off()
     seal()

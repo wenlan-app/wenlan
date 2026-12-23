@@ -56,7 +56,8 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
 - Every Wenlan process the job starts for testing (daemon, CLI, MCP) is scratch: first
   unset the tool-folder variables as `scripts/product-check.sh` does, then start the
   daemon with `scripts/real-data-daemon.sh` on a real-data copy or a fresh setup laid
-  out as `product-check.sh --fresh` builds it, source the `scratch.env` it writes, and
+  out as `product-check.sh --fresh` builds it (the script stays running, so run it in the
+  background; ending it stops the daemon), source the `scratch.env` it writes, and
   start `wenlan-mcp --origin-url "$WENLAN_HOST"`. These never write the maintainer's
   real home or data folders.
 - The worker's own Wenlan tools stay on the real library, so it uses them only for what
