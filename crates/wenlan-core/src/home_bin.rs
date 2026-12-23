@@ -532,6 +532,7 @@ fn join_and(places: &[String]) -> String {
 
 fn report_has_concern(report: &BinaryReport) -> bool {
     cli_is_behind(report)
+        || older_daemon(report).is_some()
         || report
             .entries
             .iter()
@@ -580,6 +581,14 @@ fn cli_is_behind(report: &BinaryReport) -> bool {
             .is_some_and(|daemon| report.cli_version < *daemon)
 }
 
+/// The version of a daemon still running from before an update.
+fn older_daemon(report: &BinaryReport) -> Option<&Version> {
+    report
+        .daemon_version
+        .as_ref()
+        .filter(|daemon| **daemon < report.cli_version)
+}
+
 fn home_is_stale_against_bundle(report: &BinaryReport) -> bool {
     report.bundle_version.is_some()
         && report.entries.iter().any(|entry| match &entry.kind {
@@ -594,6 +603,12 @@ fn home_is_stale_against_bundle(report: &BinaryReport) -> bool {
 
 fn concern_notes(report: &BinaryReport) -> Vec<String> {
     let mut notes = Vec::new();
+    if let Some(daemon) = older_daemon(report) {
+        notes.push(format!(
+            "WARNING: Wenlan is still running {daemon}. Run `wenlan restart` to use {}.",
+            report.cli_version
+        ));
+    }
     if home_is_stale_against_bundle(report) {
         let command = report.bundle_dir.as_ref().map(|dir| {
             dir.join(executable_name("wenlan", report.host))
@@ -602,7 +617,7 @@ fn concern_notes(report: &BinaryReport) -> Vec<String> {
         });
         notes.push(
             "WARNING: PATH and MCP configs that run ~/.wenlan/bin use an older Wenlan than the app \
-             bundle, so they talk to a newer daemon with an older client."
+             bundle."
                 .to_string(),
         );
         match command {
@@ -627,7 +642,7 @@ fn concern_notes(report: &BinaryReport) -> Vec<String> {
     }) || cli_is_behind(report)
     {
         notes.push(
-            "WARNING: ~/.wenlan/bin is older than the running daemon. Open the Wenlan app once so \
+            "WARNING: the Wenlan in ~/.wenlan/bin is out of date. Open the Wenlan app once so \
              it can point ~/.wenlan/bin at its own binaries."
                 .to_string(),
         );
@@ -1835,6 +1850,12 @@ mod tests {
         assert!(!quiet.contains("WARNING"), "{quiet}");
         assert!(quiet.contains("0.20.7"), "{quiet}");
         assert!(quiet.contains("the daemon"), "{quiet}");
+
+        // The daemon from before an update is still the one running.
+        current.daemon_version = Some(version("0.18.10"));
+        let behind = render_binary_report(&current);
+        assert!(behind.contains("still running 0.18.10"), "{behind}");
+        assert!(behind.contains("`wenlan restart`"), "{behind}");
     }
 
     #[test]
@@ -1862,7 +1883,7 @@ mod tests {
             version: version("0.18.10"),
         };
         let text = render_binary_report(&report);
-        assert!(text.contains("older than the running daemon"), "{text}");
+        assert!(text.contains("out of date"), "{text}");
         assert!(text.contains("Open the Wenlan app"), "{text}");
         assert!(!text.contains("doctor --repair"), "{text}");
     }

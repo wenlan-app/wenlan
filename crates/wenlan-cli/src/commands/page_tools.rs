@@ -497,9 +497,34 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
     out
 }
 
-pub fn run_pages(
+/// The client for the person at this terminal; none for an AI tool, a script
+/// or a Wenlan on another computer.
+fn persons_client(has_ai_identity: bool) -> Option<crate::client::WenlanClient> {
+    let person = confirm_is_the_persons(
+        has_ai_identity,
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    );
+    person
+        .then(|| crate::client::WenlanClient::for_local_rules_with_identity(None, None).ok())
+        .flatten()
+}
+
+/// The archive's answer in the words `delete_page` uses, Undo line included.
+fn archived_text(id: &str, done: &wenlan_types::responses::PageRemovalResponse) -> String {
+    match done.version {
+        Some(version) => format!(
+            "Page archived. Its history is kept.\nUndo wenlan undo {}",
+            wenlan_types::undo::undo_code("page-archived", id, version)
+        ),
+        None => "The page is not active; nothing was archived.".into(),
+    }
+}
+
+pub async fn run_pages(
     action: PageToolAction,
     caller: &Caller,
+    has_ai_identity: bool,
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
@@ -598,7 +623,12 @@ pub fn run_pages(
                 }
                 return Ok(());
             }
-            let text = session.call_text("delete_page", json!({ "page_id": id }))?;
+            // A yes typed in the person's own terminal is theirs; with --yes,
+            // or from an AI tool, it stays the AI tool's delete.
+            let text = match persons_client(has_ai_identity).filter(|_| !yes) {
+                Some(client) => archived_text(&id, &client.archive_page_as_person(&id).await?),
+                None => session.call_text("delete_page", json!({ "page_id": id }))?,
+            };
             if !quiet
                 && format == ResolvedFormat::Table
                 && !text.contains("is not active; nothing was archived")

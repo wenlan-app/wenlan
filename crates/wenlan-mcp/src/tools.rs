@@ -3377,9 +3377,10 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
     let code = reason.split(':').next().unwrap_or(reason);
     let text = match code {
         "page_is_the_persons" => {
-            "This page holds writing the person wrote or edited, or it is locked for their \
+            "This page may hold the person's own writing, or it is locked for their \
              review, so only they can remove it. They can archive it in Wenlan from the \
-             page's \u{22EF} menu (Archive page). Nothing was changed."
+             page's \u{22EF} menu (Archive page), or by running `wenlan pages delete` in their \
+             own terminal. Nothing was changed."
         }
         "permanent_delete_needs_person" => {
             "Only the person can delete a page for good, in the Wenlan app. delete_page \
