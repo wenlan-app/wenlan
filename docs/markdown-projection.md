@@ -13,7 +13,7 @@ or unchanged save. The additive `projection_status` is:
 | Value | Meaning |
 |---|---|
 | `synced` | The latest loaded DB row was projected (or its exact rendered bytes already existed). |
-| `pending` | DB saved; Markdown repair failed or external edits were preserved. `projection_error` gives the reason. |
+| `pending` | DB saved; Markdown repair failed or an external edit that could not be taken in was preserved. `projection_error` gives the reason. |
 | `hidden` | The existing truth gate does not permit automatic projection. |
 | `not_configured` | This server state has no projection root. |
 
@@ -30,6 +30,17 @@ version stamp alone never authorizes replacing a file. Differing external text
 is preserved unless it matches the last written bytes or has already been
 adopted as canonical Page prose. Legacy entries without a digest establish one
 when their prose matches DB; unknown differing prose stays intact.
+
+A write that finds such an edit takes it into the page first and starts over: a
+write made on a named version is then refused as a conflict, and any other lands
+with the edit kept in the page's history.
+
+The page watcher reads an edit made on an older version (the stamp is behind and
+the bytes are not the ones last written) by merging it line by line with the page,
+from the version it was made on. Where both changed the same lines the file's text
+becomes the page and the replaced text stays in its history. A recorded file whose
+front matter is broken or gone is still its page, known by its path. If history does
+not hold the version the edit was made on, the file is left alone.
 
 Before replacement, the writer moves the old inode into
 `.wenlan/projection-recovery/`, validates the inode actually moved, and installs

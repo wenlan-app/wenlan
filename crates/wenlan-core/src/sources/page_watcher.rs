@@ -11,12 +11,11 @@
 //! re-distill escalation branch fires instead of clobbering the user's
 //! prose.
 //!
-//! Conflict direction: if the md's `origin_version` is less than the DB's,
-//! the daemon wrote last and the md on disk is stale (probably from a
-//! refinery cycle that hasn't re-projected yet). We skip rather than
-//! roll the DB back. The reverse (md ahead, DB behind) doesn't happen in
-//! practice — the daemon is the only writer that bumps the version
-//! column.
+//! Conflict direction: a file stamped with an older version than the DB that
+//! still holds the bytes Wenlan wrote is only behind, and is skipped rather
+//! than rolling the DB back. One that differs from those bytes is a person's
+//! edit of an older version, and is put together with the page
+//! ([`take_in_older_edit`]).
 //!
 //! v1 is poll-only, runs on the same cadence as the refinery scheduler
 //! tick. An event-driven `notify` watcher is a follow-up if 30-second
@@ -233,6 +232,22 @@ pub async fn sync_page_file_if_changed(
     SEEN.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, modified);
+    Ok(stats.applied > 0)
+}
+
+/// Takes in an edit of the page's file that a write to the page found
+/// waiting, whatever [`sync_page_file_if_changed`] has seen before. Returns
+/// whether the page changed.
+pub(crate) async fn take_in_waiting_edit(
+    db: &MemoryDB,
+    knowledge_path: &Path,
+    page_id: &str,
+) -> Result<bool, WenlanError> {
+    let writer = crate::export::knowledge::KnowledgeWriter::new(knowledge_path.to_path_buf(), db);
+    let Some(file) = writer.page_filename(page_id) else {
+        return Ok(false);
+    };
+    let stats = sync_filesystem_edits_in(db, knowledge_path, &[file]).await?;
     Ok(stats.applied > 0)
 }
 
@@ -611,10 +626,11 @@ async fn sync_one_file(
     knowledge_path: &Path,
     targets: &HashMap<String, String>,
     person: &HashMap<String, crate::export::knowledge::PersonPageFile>,
-    written: &HashMap<String, (String, String)>,
+    written: &HashMap<String, crate::export::knowledge::WrittenPageFile>,
 ) -> Result<Outcome, WenlanError> {
     let (raw, _) = crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
     let (fm, _) = obsidian::extract_frontmatter(&raw);
+    let mut broken_text = None;
     // Line by line too, for a note whose frontmatter YAML does not parse.
     let page_id = match fm
         .get_str("origin_id")
@@ -624,7 +640,20 @@ async fn sync_one_file(
         .or_else(|| crate::export::knowledge::origin_id_line(&raw))
     {
         Some(id) => id,
-        None => return Ok(Outcome::SkippedNoOriginId),
+        // The file Wenlan wrote for a page, saved with its front matter
+        // broken or gone: still that page, known by its place.
+        None => {
+            match (
+                written.iter().find(|(_, last)| last.file == relative),
+                text_past_broken_frontmatter(&raw),
+            ) {
+                (Some((id, _)), Some(text)) => {
+                    broken_text = Some(text);
+                    id.clone()
+                }
+                _ => return Ok(Outcome::SkippedNoOriginId),
+            }
+        }
     };
 
     // Wenlan is writing this page right now and put the file in place
@@ -669,18 +698,36 @@ async fn sync_one_file(
             return Ok(Outcome::Unchanged);
         }
     } else {
-        let md_version = crate::export::knowledge::projected_origin_version(&fm);
-        if md_version < existing.version {
-            return Ok(Outcome::SkippedDaemonAhead { page_id });
-        }
+        let md_version = page_file_version(&fm, &raw);
+        let last = written.get(&page_id).filter(|last| last.file == relative);
         // The file holds exactly the bytes Wenlan last wrote for this page:
         // its own write, not the person's, even when today's render differs
         // (a newer build renders differently, or the page changed without a
         // new version). Decided by the stored checksum, never by history.
-        if written.get(&page_id).is_some_and(|(file, digest)| {
-            file == relative && *digest == crate::sources::directory::sha256_hex(raw.as_bytes())
-        }) {
+        let own_bytes = last.is_some_and(|last| {
+            last.digest == crate::sources::directory::sha256_hex(raw.as_bytes())
+        });
+        if own_bytes && md_version < existing.version {
+            return Ok(Outcome::SkippedDaemonAhead { page_id });
+        }
+        if own_bytes {
             return Ok(Outcome::Unchanged);
+        }
+        if !own_bytes && (md_version < existing.version || broken_text.is_some()) {
+            let Some(last) = last else {
+                return Ok(Outcome::SkippedDaemonAhead { page_id });
+            };
+            let older = OlderEdit {
+                relative,
+                text: broken_text.unwrap_or_else(|| projected_content(&raw)),
+                raw: &raw,
+                version: if md_version > 0 {
+                    md_version
+                } else {
+                    last.version
+                },
+            };
+            return take_in_older_edit(db, knowledge_path, &existing, older).await;
         }
     }
 
@@ -849,6 +896,133 @@ async fn sync_one_file(
     .await?;
 
     Ok(Outcome::Applied { page_id })
+}
+
+/// The version a page file is stamped with, read line by line too when its
+/// front matter does not parse. 0 when it names none.
+fn page_file_version(fm: &obsidian::NoteFrontmatter, raw: &str) -> i64 {
+    match crate::export::knowledge::projected_origin_version(fm) {
+        0 => raw
+            .lines()
+            .take_while(|line| !line.trim().is_empty())
+            .find_map(|line| {
+                line.strip_prefix("origin_version:")?
+                    .trim()
+                    .trim_matches(['"', '\''])
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0),
+        version => version,
+    }
+}
+
+/// The page text of a file Wenlan wrote whose front matter no longer names
+/// the page: all of it when the front matter is gone, what follows the first
+/// blank line when it is still there but broken. `None` when no text is left.
+fn text_past_broken_frontmatter(raw: &str) -> Option<String> {
+    let lf = raw
+        .strip_prefix('\u{feff}')
+        .unwrap_or(raw)
+        .replace("\r\n", "\n");
+    let text = if lf.starts_with("---") {
+        lf.split_once("\n\n")?.1
+    } else {
+        &lf
+    };
+    let text = projected_content(&format!("---\n---\n\n{text}"));
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// A person's edit of a page file made on an older version of the page.
+struct OlderEdit<'a> {
+    relative: &'a str,
+    raw: &'a str,
+    text: String,
+    version: i64,
+}
+
+/// The page text a file held at `version`, from the page's history.
+async fn file_text_at(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    version: i64,
+) -> Result<Option<String>, WenlanError> {
+    Ok(db.get_page_history_at(&page.id, version).await?.map(|at| {
+        let mut then = page.clone();
+        then.content = at.content;
+        projected_content(&crate::export::knowledge::render_markdown_for(&then))
+    }))
+}
+
+/// Puts an edit of an older version together with the page as it is now.
+/// Where both changed the same lines the file's text becomes the page, and
+/// the text it replaces stays in the page's history. The file is then
+/// written again, so the two meet.
+async fn take_in_older_edit(
+    db: &MemoryDB,
+    knowledge_path: &Path,
+    page: &crate::pages::Page,
+    edit: OlderEdit<'_>,
+) -> Result<Outcome, WenlanError> {
+    let page_id = page.id.clone();
+    let now = projected_content(&crate::export::knowledge::render_markdown_for(page));
+    let merged = if same_page_text_ignoring_save_noise(&edit.text, &now) {
+        now.clone()
+    } else {
+        // Without the version it was made on, an edit cannot be told from a
+        // file that is only old.
+        let Some(base) = file_text_at(db, page, edit.version).await? else {
+            return Ok(Outcome::SkippedDaemonAhead { page_id });
+        };
+        if same_page_text_ignoring_save_noise(&edit.text, &base) {
+            now.clone()
+        } else {
+            crate::shared_space::merge::merge3(&base, &now, &edit.text).unwrap_or(edit.text)
+        }
+    };
+    let changed = merged != now;
+    if changed {
+        let written = crate::post_write::page_write(
+            db,
+            crate::post_write::PageWrite::UpdatePreservingSources {
+                page_id: &page.id,
+                req: wenlan_types::requests::UpdatePageRequest {
+                    content: merged,
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                edited_by: "fs_edit",
+                // The file still holds the edit, so it is written below, once
+                // the page has that text.
+                knowledge_path: None,
+                basis: crate::db::BasisWrite::default(),
+            },
+        )
+        .await?;
+        if !written.wrote {
+            // The page moved meanwhile; the next pass starts from there.
+            return Ok(Outcome::SkippedDaemonAhead { page_id });
+        }
+    }
+    crate::export::knowledge::note_file_taken_in(
+        knowledge_path,
+        &page.id,
+        edit.relative,
+        edit.raw,
+    )?;
+    if let Some(latest) = db.get_page(&page.id).await? {
+        crate::export::knowledge::KnowledgeProjectionWrite::new(knowledge_path.to_path_buf(), db)
+            .write_page_gated(db, &latest)
+            .await?;
+    }
+    Ok(if changed {
+        Outcome::Applied { page_id }
+    } else {
+        Outcome::Unchanged
+    })
 }
 
 /// The file of an archived page is back in the folder (put back from the
@@ -1959,6 +2133,83 @@ mod tests {
     }
 
     /// Pretend every page file now gone went missing long ago.
+    /// A hand edit of an older version of the page (a save in Wenlan landed
+    /// first, or an editor had an old copy open) meets the page: put
+    /// together, or, on the same lines, the replaced text is in its history.
+    #[tokio::test]
+    async fn a_hand_edit_of_an_older_version_is_taken_in() {
+        type Edit = fn(&str) -> String;
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        let cases: [(&str, Edit, &str); 5] = [
+            (
+                "page_merge",
+                |raw| raw.replace("one", "one by hand"),
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_overlap",
+                |raw| raw.replace("three", "three by hand"),
+                "one\n\ntwo\n\nthree by hand",
+            ),
+            (
+                "page_broken_yaml",
+                |raw| {
+                    raw.replace("one", "one by hand")
+                        .replace("title: \"", "title: a: \"")
+                },
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_unclosed",
+                |raw| {
+                    raw.replace("one", "one by hand")
+                        .replace("\n---\n\n", "\n\n")
+                },
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_no_frontmatter",
+                |_| "one by hand\n\ntwo\n\nthree\n".to_string(),
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+        ];
+        for (id, edit, expected) in cases {
+            let (_, file) =
+                insert_projected_page(&db, &writer, id, "one\n\ntwo\n\nthree", &["mem_seed"]).await;
+            let path = dir.path().join(&file);
+            let raw = std::fs::read_to_string(&path).unwrap();
+            let edited = edit(&raw);
+            assert_ne!(edited, raw);
+            std::fs::write(&path, edited).unwrap();
+            db.update_page_content(
+                id,
+                "one\n\ntwo\n\nthree saved",
+                &["mem_seed"],
+                "manual_edit",
+            )
+            .await
+            .unwrap();
+
+            let stats = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            assert_eq!(stats.applied, 1, "{id}: {stats:?}");
+            let page = db.get_page(id).await.unwrap().unwrap();
+            assert_eq!(page.content, expected, "{id}");
+            assert!(db
+                .list_page_history(id, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|at| at.content == "one\n\ntwo\n\nthree saved"));
+            let now = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(origin_id_of(&path), id);
+            assert_eq!(projected_content(&now), expected, "{id}");
+            let again = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            assert_eq!((again.applied, again.errors), (0, 0), "{id}: {again:?}");
+        }
+    }
+
     fn backdate_missing(dir: &Path) {
         let path = dir.join(".wenlan/state.json");
         let mut state: serde_json::Value =

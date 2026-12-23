@@ -464,6 +464,15 @@ pub struct PersonPageFile {
     pub frontmatter: String,
 }
 
+/// What Wenlan last wrote to a page's file, as `state.json` records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenPageFile {
+    pub file: String,
+    /// SHA-256 of those bytes.
+    pub digest: String,
+    pub version: i64,
+}
+
 /// Every page recorded as a note the person put in the folder.
 pub fn person_page_files(path: &Path) -> Result<HashMap<String, PersonPageFile>, WenlanError> {
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
@@ -487,18 +496,48 @@ pub fn person_page_files(path: &Path) -> Result<HashMap<String, PersonPageFile>,
 }
 
 /// Every page Wenlan writes itself (not a note the person put in the folder)
-/// whose `state.json` entry records the SHA-256 of the bytes last written:
-/// page id -> (file, digest). A file holding exactly those bytes is Wenlan's
-/// own write, whatever today's render of the page looks like.
-pub fn wenlan_page_digests(path: &Path) -> Result<HashMap<String, (String, String)>, WenlanError> {
+/// whose `state.json` entry records the SHA-256 of the bytes last written,
+/// by page id. A file holding exactly those bytes is Wenlan's own write,
+/// whatever today's render of the page looks like.
+pub fn wenlan_page_digests(path: &Path) -> Result<HashMap<String, WrittenPageFile>, WenlanError> {
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         let state = read_state_strict(&capabilities.wenlan)?;
         Ok(state
             .pages
             .into_iter()
             .filter(|(_, entry)| entry.person_frontmatter.is_none())
-            .filter_map(|(id, entry)| Some((id, (entry.file, entry.content_sha256?))))
+            .filter_map(|(id, entry)| {
+                let written = WrittenPageFile {
+                    file: entry.file,
+                    digest: entry.content_sha256?,
+                    version: entry.version,
+                };
+                Some((id, written))
+            })
             .collect())
+    })
+}
+
+/// Records that the text in `raw`, the person's edit of a file Wenlan wrote,
+/// is in the page now, so Wenlan's next write may replace those bytes. Bytes
+/// saved since `raw` was read stay protected.
+pub fn note_file_taken_in(
+    path: &Path,
+    page_id: &str,
+    relative: &str,
+    raw: &str,
+) -> Result<(), WenlanError> {
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let mut state = read_state_strict(&capabilities.wenlan)?;
+        let Some(entry) = state
+            .pages
+            .get_mut(page_id)
+            .filter(|entry| entry.file == relative)
+        else {
+            return Ok(());
+        };
+        entry.content_sha256 = Some(projection_digest(raw.as_bytes()));
+        save_state(&capabilities.wenlan, &state)
     })
 }
 
