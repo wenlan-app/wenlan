@@ -36,6 +36,11 @@ use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::SharedState;
 
+#[cfg(windows)]
+const SIDECAR: &str = "wenlan-mcp.exe";
+#[cfg(not(windows))]
+const SIDECAR: &str = "wenlan-mcp";
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RemoteLinkInitError {
     #[error("remote link executable path is unavailable")]
@@ -75,11 +80,7 @@ pub fn supervisor_config(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or(RemoteLinkInitError::ExecutablePath)?;
-    #[cfg(windows)]
-    let sidecar_name = "wenlan-mcp.exe";
-    #[cfg(not(windows))]
-    let sidecar_name = "wenlan-mcp";
-    let mcp_binary = parent.join(sidecar_name);
+    let mcp_binary = parent.join(SIDECAR);
     if !mcp_binary.is_file() {
         return Err(RemoteLinkInitError::MissingSidecar);
     }
@@ -418,7 +419,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let executable = temp.path().join("wenlan-server");
         fs::write(&executable, b"").unwrap();
-        fs::write(temp.path().join("wenlan-mcp"), b"").unwrap();
+        fs::write(temp.path().join(SIDECAR), b"").unwrap();
         assert!(
             supervisor_config("http://127.0.0.1:7878".into(), &executable, true, None,)
                 .unwrap()
@@ -431,7 +432,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let executable = temp.path().join("wenlan-server");
         fs::write(&executable, b"").unwrap();
-        fs::write(temp.path().join("wenlan-mcp"), b"").unwrap();
+        fs::write(temp.path().join(SIDECAR), b"").unwrap();
         let store = temp.path().join("isolated-link");
         let config = supervisor_config(
             "http://127.0.0.1:7878".into(),
@@ -442,7 +443,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(config.store_dir, store);
-        assert_eq!(config.mcp_binary, temp.path().join("wenlan-mcp"));
+        assert_eq!(config.mcp_binary, temp.path().join(SIDECAR));
     }
 
     #[test]
@@ -677,7 +678,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let executable = temp.path().join("wenlan-server");
         fs::write(&executable, b"").unwrap();
-        fs::write(temp.path().join("wenlan-mcp"), b"").unwrap();
+        fs::write(temp.path().join(SIDECAR), b"").unwrap();
         let config = supervisor_config(
             "http://127.0.0.1:7878".into(),
             &executable,
