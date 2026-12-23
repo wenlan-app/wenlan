@@ -282,7 +282,13 @@ fn setup_status(
     setup: impl FnOnce() -> Result<Setup>,
 ) -> Result<RulesSetupStatus> {
     if !enabled {
-        return Ok(RulesSetupStatus::default());
+        // Off, a setup that was never brought in can still be started: the
+        // person's yes to the preview is what turns tool sync on.
+        return Ok(RulesSetupStatus {
+            can_adopt: std::env::var_os("WENLAN_RULESYNC").is_none()
+                && setup().is_ok_and(|setup| setup.never_brought_in()),
+            ..Default::default()
+        });
     }
     let setup = setup()?;
     setup.status_for_caller(person)
@@ -316,12 +322,8 @@ async fn adopt_preview(
     headers: HeaderMap,
     Json(request): Json<AdoptPreviewRequest>,
 ) -> Result<Json<AdoptionPlan>, ServerError> {
+    // With tool sync off this still refuses an AI tool; a person may look.
     require_local_rules_access(&headers)?;
-    if !wenlan_core::rulesync_personal::enabled() {
-        return Err(ServerError::ValidationError(
-            wenlan_core::rulesync_personal::SYNC_OFF.into(),
-        ));
-    }
     tokio::task::spawn_blocking(move || Setup::system_ready()?.preview_adoption(&request.home))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -408,6 +410,36 @@ async fn adopt(
     Json(request): Json<AdoptRequest>,
 ) -> Result<Json<RulesSyncReport>, ServerError> {
     execute(state, headers, Operation::Adopt(request)).await
+}
+
+/// Tool sync turned on by a yes to Bring in. It goes off again unless that
+/// Bring in went through, also when the request is dropped halfway.
+struct SwitchedOnToAdopt {
+    keep: bool,
+}
+
+impl SwitchedOnToAdopt {
+    fn new() -> Result<Self> {
+        wenlan_core::rulesync_personal::set_enabled(true)?;
+        Ok(Self { keep: false })
+    }
+
+    /// Something to restore needs tool sync on: after any Bring in that went
+    /// through, and after a first one that stopped partway. A refused one
+    /// leaves it off, whatever an earlier setup left behind.
+    fn keeps_on(can_restore: bool, was_started: bool, went_through: bool) -> bool {
+        can_restore && (went_through || !was_started)
+    }
+}
+
+impl Drop for SwitchedOnToAdopt {
+    fn drop(&mut self) {
+        if !self.keep {
+            if let Err(error) = wenlan_core::rulesync_personal::set_enabled(false) {
+                tracing::warn!("[rules setup] tool sync could not be turned off again: {error:#}");
+            }
+        }
+    }
 }
 
 async fn share_preview(
@@ -853,8 +885,10 @@ async fn execute(
         operation,
         Operation::Sync | Operation::Adopt(_) | Operation::Share(_)
     ) {
+        // With tool sync off this refuses an AI tool's adoption too, so only
+        // a person's yes to the preview turns it on.
         require_local_rules_access(&headers)?;
-        if !wenlan_core::rulesync_personal::enabled() {
+        if !matches!(operation, Operation::Adopt(_)) && !wenlan_core::rulesync_personal::enabled() {
             return Err(ServerError::ValidationError(
                 wenlan_core::rulesync_personal::SYNC_OFF.into(),
             ));
@@ -868,6 +902,21 @@ async fn execute(
     } else {
         None
     };
+    // Under the lock, so no background pass sees tool sync on before the
+    // setup is brought in.
+    let mut switched_on = None;
+    if matches!(operation, Operation::Adopt(_)) && !wenlan_core::rulesync_personal::enabled() {
+        // An AI tool that waited for the lock may find tool sync off by now.
+        // Set by the environment, the saved switch has no say.
+        if ai_caller || std::env::var_os("WENLAN_RULESYNC").is_some() {
+            return Err(ServerError::ValidationError(
+                wenlan_core::rulesync_personal::SYNC_OFF.into(),
+            ));
+        }
+        switched_on = Some(
+            SwitchedOnToAdopt::new().map_err(|error| ServerError::Internal(error.to_string()))?,
+        );
+    }
     let has_db = state.read().await.db.is_some();
     // Adopt syncs right after it, so it needs the lines too. Only a Restore,
     // which puts back files as they were, and a setup with no library on
@@ -892,6 +941,7 @@ async fn execute(
         } else {
             Setup::system_ready()?
         };
+        let was_started = switched_on.is_some() && !setup.never_brought_in();
         let result: Result<RulesSyncReport> = match operation {
             Operation::Adopt(request) => {
                 if ai_caller || request.confirmed_plan_id.is_some() {
@@ -965,15 +1015,25 @@ async fn execute(
                 tracing::warn!(code = ?notice.code, "[rules setup] sync left this undelivered: {message}");
             }
         }
+        if let Some(switched_on) = &mut switched_on {
+            switched_on.keep = SwitchedOnToAdopt::keeps_on(
+                !setup.never_brought_in(),
+                was_started,
+                result.is_ok(),
+            );
+        }
         if auto_share_after && result.is_ok() {
             auto_share_logged(auto_share_after_sync);
         }
+        // The lock goes last, and only when the work is done, even if the
+        // request was dropped.
+        drop(switched_on);
+        drop(page_serial);
         result
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     let mut result = result.map_err(personal_rules::server_error)?;
-    drop(page_serial);
     if sync_checkouts {
         let (db, page_root) = {
             let state = state.read().await;
@@ -1864,6 +1924,13 @@ fn append_brought_in_rule_notes(plan: &mut AdoptionPlan, notes: &BroughtInRuleNo
 }
 
 impl Setup {
+    /// No setup is in use here and no backup waits to be restored.
+    fn never_brought_in(&self) -> bool {
+        self.load_if_present().is_ok_and(|manifest| {
+            manifest.is_none_or(|manifest| !manifest.adopted && manifest.backup.is_empty())
+        })
+    }
+
     fn initial_status() -> RulesSetupStatus {
         RulesSetupStatus {
             enabled: true,
@@ -23116,13 +23183,40 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_22_bring_in_keeps_tool_sync_on_only_with_something_to_restore() {
+        for (can_restore, was_started, went_through, on) in [
+            (false, false, false, false), // the first one refused
+            (true, false, true, true),    // the first one went through
+            (true, false, false, true),   // the first one stopped partway
+            (true, true, true, true),     // a later one went through
+            (true, true, false, false),   // a later one refused
+        ] {
+            assert_eq!(
+                SwitchedOnToAdopt::keeps_on(can_restore, was_started, went_through),
+                on
+            );
+        }
+    }
+
+    #[test]
     fn rulesync_setup_status_is_read_only_and_reports_both_review_kinds() {
-        let off = setup_status(false, true, || {
-            panic!("disabled status must never locate the home")
-        })
-        .unwrap();
-        assert_eq!(off, RulesSetupStatus::default());
         let f = Fixture::new();
+        // Off and never brought in, Bring in is offered; nothing is written.
+        let off = || {
+            setup_status(false, true, || {
+                Ok(Setup::new(f.setup.home.clone(), f.setup.data.clone()))
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            off(),
+            RulesSetupStatus {
+                can_adopt: true,
+                ..Default::default()
+            }
+        );
+        let no_home = setup_status(false, true, || anyhow::bail!("no tool home")).unwrap();
+        assert_eq!(no_home, RulesSetupStatus::default());
         let initial = f.setup.status().unwrap();
         assert!(initial.enabled);
         assert!(!initial.adopted && !initial.can_restore);

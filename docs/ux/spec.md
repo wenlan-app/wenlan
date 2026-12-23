@@ -3317,7 +3317,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skip applies to that release, and Update is UX-SKILL-41.
 - **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
   daemon’s plan with affected tools, counts, reasons for skipped items,
-  and settings changes. For each referenced rule file Wenlan finds, the preview
+  and settings changes. On the Rules page it is there from the start, also
+  while tool sync is still off: only the person’s yes to that plan turns tool
+  sync on, and a refused one leaves it off. A first one that stops partway keeps
+  it on, so Restore can put the files back. While its button is
+  grey, a line says what Wenlan is doing.
+  原文：選擇卡「Yes, show it straight away」（2026-12-22 17:08Z，問：規則頁一開始就放「搬進來」，按下預覽的確認才打開規則）。 For each referenced rule file Wenlan finds, the preview
   names the file and says it will stay in place after import. Approval binds
   the entire plan. Restore asks again and says later edits stay for review.
 - **UX-SKILL-23** `shipped` Rules setup renders daemon messages from
