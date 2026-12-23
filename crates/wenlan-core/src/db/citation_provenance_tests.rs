@@ -169,6 +169,16 @@ async fn lifecycle_cas_keeps_prose_and_references_across_repeated_null_invalidat
 async fn a_renamed_source_keeps_its_citations_and_their_trust() {
     let (db, _temp) = test_db().await;
     seed(&db).await;
+    // An earlier change of paper-b that a recheck has since cleared: the page
+    // holds its verified citations again, and the rename must keep them.
+    capture_on(
+        &*db.conn.lock().await,
+        "review",
+        &["paper-b".into()],
+        "changed",
+    )
+    .await
+    .unwrap();
     db.rebind_source_id("file", "paper-a", "paper-renamed")
         .await
         .unwrap();

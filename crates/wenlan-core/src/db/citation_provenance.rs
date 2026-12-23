@@ -72,6 +72,10 @@ struct CitationProvenance {
     body_digest: String,
     citations: Vec<PageCitation>,
     affected_locators: BTreeSet<String>,
+    /// `affected_locators` as it was before the last capture, so a rename can
+    /// take that capture back.
+    #[serde(default)]
+    affected_before: BTreeSet<String>,
     #[serde(default)]
     historical_locators: BTreeSet<String>,
     impacts: Vec<SourceLifecycleImpact>,
@@ -227,11 +231,13 @@ async fn capture_kind_on(
                 body_digest: digest(&page.content),
                 citations,
                 affected_locators: BTreeSet::new(),
+                affected_before: BTreeSet::new(),
                 historical_locators: BTreeSet::new(),
                 impacts: prior_impacts,
             }
         }
     };
+    saved.affected_before = saved.affected_locators.clone();
     saved.affected_locators.extend(locators.iter().cloned());
     if let Some(historical) = historical {
         for locator in locators {
@@ -651,13 +657,7 @@ pub(super) async fn follow_renamed_source_on(
         return Ok(());
     };
     saved.impacts.pop();
-    // What an earlier change of this page version affected stays affected.
-    saved.affected_locators = saved
-        .impacts
-        .iter()
-        .filter(|impact| impact.page_version == saved.version)
-        .flat_map(|impact| impact.source_ids.iter().cloned())
-        .collect();
+    saved.affected_locators = std::mem::take(&mut saved.affected_before);
     for locators in [&mut saved.affected_locators, &mut saved.historical_locators] {
         if locators.remove(old_id) {
             locators.insert(new_id.to_string());
