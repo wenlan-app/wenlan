@@ -817,18 +817,25 @@ export default function PageDetail({
   ]), [outboundTargetByLabel, pageId, pickedLinkTargets]);
 
   // `[[Title]]` names a note in the page's own Space and `[[Space/Title]]` one
-  // in another, so the `[[` menu reads every Space.
+  // in another, so the `[[` menu reads every Space: one read per Space, so not
+  // before a `[` is typed or that menu opens. From then on this page's editor
+  // session keeps the list live, so a rename or save refreshes it.
+  const [linkListWantedIn, setLinkListWantedIn] = useState<string | null>(null);
+  const linkListPlace = `${page?.id}:${editorSessionEpoch}`;
+  const wantLinkList = () => setLinkListWantedIn(linkListPlace);
   const linkSpace = page?.space ?? null;
   const { data: linkCandidates } = useQuery({
     // Under ["pages"] so every rename and delete that refreshes the library refreshes this too.
     queryKey: ["pages", "link-notes", linkSpace],
     queryFn: () => loadAllLinkCandidates(linkSpace),
-    enabled: editing && !!page,
+    enabled: editing && !!page && linkListWantedIn === linkListPlace,
     staleTime: 30_000,
-    retry: false,
+    // One more try, for a menu already waiting on the first read.
+    retry: 1,
   });
-  const linkNotes = useMemo((): LinkCompletionNote[] => (
-    page ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates ?? [] }) : []
+  const linkNotes = useMemo((): LinkCompletionNote[] | null => (
+    // No menu until there is a list, rather than say that nothing matches.
+    page && linkCandidates ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates }) : null
   ), [linkCandidates, linkSpace, page]);
 
   const showWikiLinkPreview = useCallback((targetId: string, anchor: HTMLAnchorElement, keyboard: boolean) => {
@@ -3518,6 +3525,8 @@ export default function PageDetail({
                   describedBy="page-markdown-editor-description"
                   wikiLinkTargets={editorWikiLinkTargets}
                   linkNotes={linkNotes}
+                  onLinkMenuChange={(open) => { if (open) wantLinkList(); }}
+                  onLinkBracket={wantLinkList}
                   onLinkPick={pickLink}
                   sourceLinks={sourceLinks}
                   onSavePastedSource={savePastedSource}

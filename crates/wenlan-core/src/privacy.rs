@@ -70,6 +70,36 @@ fn redact_numeric_matches_outside_uuids(text: &str, pattern: &Regex, replacement
     result
 }
 
+/// What to tell whoever saved `text` when [`redact_pii`] cuts something out of
+/// it, or `None` when it is kept whole.
+pub fn cut_out_notice(text: &str) -> Option<String> {
+    let kept = redact_pii(text);
+    if kept == text {
+        return None;
+    }
+    let cut: Vec<&str> = [
+        ("SSN", "a social security number"),
+        ("AWS_KEY", "an AWS key"),
+        ("PRIVATE_KEY", "a private key"),
+        ("API_KEY", "a password or key"),
+        ("EMAIL", "an email address"),
+        ("CREDIT_CARD", "a card number"),
+        ("PHONE", "a phone number"),
+    ]
+    .into_iter()
+    .filter(|(label, _)| {
+        let marker = format!("[REDACTED:{label}]");
+        kept.matches(&marker).count() > text.matches(&marker).count()
+    })
+    .map(|(_, words)| words)
+    .collect();
+    Some(format!(
+        "{}, because it looks like {}. The saved text has [REDACTED] marks in its place. If you need it, keep it somewhere else.",
+        wenlan_types::save_refusal::CUT_OUT,
+        cut.join(" and ")
+    ))
+}
+
 /// Redact PII patterns from text, replacing matches with [REDACTED].
 pub fn redact_pii(text: &str) -> String {
     let mut result =

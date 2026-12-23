@@ -216,8 +216,8 @@ impl MemoryDB {
             .get_space_without_private_counts(normalized)
             .await?
             .ok_or_else(|| {
-                WenlanError::Validation(format!(
-                    "Space '{normalized}' is not registered; create it first or choose Uncategorized"
+                WenlanError::Validation(wenlan_types::save_refusal::space_not_registered(
+                    normalized,
                 ))
             })?;
         if space.id == UNFILED_SPACE_ID {

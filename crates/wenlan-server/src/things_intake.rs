@@ -476,6 +476,18 @@ pub struct DaemonWriter(pub SharedState);
 impl PointWriter for DaemonWriter {
     fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
         Box::pin(async move {
+            // A person or their AI tool may save a forgotten memory again;
+            // Wenlan does not bring one back by itself.
+            let db = self.0.read().await.db.clone();
+            if let Some(db) = db {
+                if db
+                    .has_forgotten_memory_content(&request.content)
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
+                    return Err(wenlan_types::save_refusal::DUPLICATE.to_string());
+                }
+            }
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(
                 "x-agent-name",
@@ -613,10 +625,8 @@ async fn keep_memory(
         return match writer.write(request.clone(), is_open_question).await {
             Ok(id) => Kept::New(id),
             // The store's own duplicate check: another write got there
-            // first, or a memory that stands starts the way this one does.
-            // What it says is already in the store (a shorter restatement
-            // of a longer memory is not stored: a known limit), so the
-            // conversation counts as read.
+            // first, or the person forgot this very text. The conversation
+            // counts as read.
             Err(error) if error.contains("Duplicate:") => {
                 tracing::info!("[things] the store already has what a point says: {error}");
                 Kept::Already(None)

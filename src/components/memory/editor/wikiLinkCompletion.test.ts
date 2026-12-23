@@ -21,11 +21,13 @@ const notes: LinkCompletionNote[] = [
   { id: "p-zh", title: "產品路線", canUseAsSource: true },
 ];
 
-function make(source = "", position = source.length, initial = notes) {
+function make(source = "", position = source.length, initial: LinkCompletionNote[] | null = notes) {
   let blocked = false;
-  let current: readonly LinkCompletionNote[] = initial;
+  let current: readonly LinkCompletionNote[] | null = initial;
   const onPick = vi.fn();
-  const completion = createLinkCompletion({ notes: () => current, labels: () => labels, blocked: (view) => blocked || view.state.readOnly || view.compositionStarted, onPick });
+  const onOpenChange = vi.fn();
+  const onBracket = vi.fn();
+  const completion = createLinkCompletion({ notes: () => current, labels: () => labels, blocked: (view) => blocked || view.state.readOnly || view.compositionStarted, onPick, onOpenChange, onBracket });
   const onChange = vi.fn();
   const writable = new Compartment();
   const parent = document.body.appendChild(document.createElement("div"));
@@ -43,7 +45,7 @@ function make(source = "", position = source.length, initial = notes) {
     return id ? document.getElementById(id) : null;
   };
   return {
-    view, type, onChange, onPick, writable, menuElement,
+    view, type, onChange, onPick, onOpenChange, onBracket, writable, menuElement,
     menu: () => view.state.field(completion.state).menu,
     block: (value: boolean) => { blocked = value; },
     setNotes: (value: readonly LinkCompletionNote[]) => { current = value; view.dispatch({ effects: refreshLinkCompletion.of(null) }); },
@@ -275,6 +277,44 @@ describe("[[ link completion", () => {
     expect(pressKey(editor.view.contentDOM, "Enter").defaultPrevented).toBe(false);
     expect(editor.menu()).toBeNull();
     expect(editor.onPick).not.toHaveBeenCalled();
+  });
+
+  it("stays off screen while its notes are being read, and lets keys through", () => {
+    const editor = make("", 0, null);
+    editor.type("[[ro");
+    expect(editor.onOpenChange.mock.calls).toEqual([[true]]);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    editor.setNotes(notes);
+    expect(editor.menuElement()?.textContent).toContain("Roadmap");
+    const waiting = make("", 0, null); waiting.type("[[");
+    // Nothing is on screen to close, so the key is left to the rest of the editor.
+    expect(pressKey(waiting.view.contentDOM, "Escape").defaultPrevented).toBe(false);
+    expect(waiting.menu()).toBeNull();
+    expect(waiting.onOpenChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("says when the focused caret is right after a [, so the notes can be read ahead", async () => {
+    const editor = make("a [b] c", 0);
+    editor.type("x ");
+    expect(editor.onBracket).not.toHaveBeenCalled();
+    editor.view.dispatch({ selection: EditorSelection.cursor(5) });
+    expect(editor.onBracket).toHaveBeenCalledTimes(1);
+    // New notes are no reason to ask again, or a failed read would ask for ever.
+    editor.setNotes(notes);
+    expect(editor.onBracket).toHaveBeenCalledTimes(1);
+
+    editor.view.contentDOM.blur();
+    editor.view.dispatch({ selection: EditorSelection.cursor(0) });
+    editor.view.dispatch({ selection: EditorSelection.cursor(5) });
+    expect(editor.onBracket).toHaveBeenCalledTimes(1);
+    editor.view.focus();
+    await waitFor(() => expect(editor.onBracket).toHaveBeenCalledTimes(2));
+  });
+
+  it("does not read ahead for a selection that ends after a [", () => {
+    const editor = make("a [b] c", 0);
+    editor.view.dispatch({ selection: EditorSelection.range(0, 3) });
+    expect(editor.onBracket).not.toHaveBeenCalled();
   });
 
   it("closes on a closing bracket, a caret move, Escape, Tab, blocking and read-only, without touching history", () => {

@@ -4521,12 +4521,17 @@ mod receipt_tests {
             "Wenlan · page created\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
         assert_eq!(page_receipt(&Caller::default(), "page_1", "Plan", "renamed", Some("old\nvalue"), None),
             "Wenlan · page renamed\n\"Plan\"\n  before: old value\n  Open http://127.0.0.1:7878/#/page/page_1");
-        let stored = serde_json::from_value(serde_json::json!({
-            "source_id": "m1", "chunks_created": 1, "memory_type": "fact", "space": "Work"
-        }))
-        .unwrap();
+        let mut stored: wenlan_types::responses::StoreMemoryResponse =
+            serde_json::from_value(serde_json::json!({
+                "source_id": "m1", "chunks_created": 1, "memory_type": "fact", "space": "Work"
+            }))
+            .unwrap();
         assert_eq!(capture_receipt("A note", &stored, base),
             "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1");
+        let cut = wenlan_core::privacy::cut_out_notice("Call Ana on 415-555-0123").unwrap();
+        assert!(cut.contains("a phone number"), "{cut}");
+        stored.warnings = vec![cut.clone()];
+        assert!(capture_receipt("A note", &stored, base).ends_with(&format!("\n{cut}")));
     }
 
     #[test]
