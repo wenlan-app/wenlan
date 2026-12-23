@@ -31,6 +31,10 @@ const snapshot = (root: string) => [".", ...readdirSync(root, { recursive: true 
 const links = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
   e.isSymbolicLink() ? [join(dir, e.name)] : e.isDirectory() ? links(join(dir, e.name)) : []);
 
+// When a pid started, empty once it is gone. Cleanup signals a pid only while this is unchanged.
+const bornAt = (id: number) => (spawnSync("ps", ["-o", "lstart=", "-p", `${id}`], { env: { ...process.env, LC_ALL: "C", TZ: "UTC0" }, encoding: "utf8" }).stdout ?? "").trim().split(/\s+/).join(" ");
+const reap = (id: number, born: string) => { if (born && bornAt(id) === born) spawnSync("kill", [`${id}`]); };
+
 // Small files, and the folders they need.
 const write = (root: string, ...paths: string[]) => {
   for (const path of paths) {
@@ -316,9 +320,9 @@ describe("real-data-copy.sh", () => {
     expect(existsSync(join(run.copy(), ".sealed"))).toBe(true);
   }, 60_000);
 
-  it.skipIf(process.platform === "win32")("seals product-check.sh's fresh setups only after every copy, the embedding cache included", () => {
+  it.skipIf(process.platform === "win32")("seals product-check.sh's fresh setups only after every copy, in new folders it keeps", () => {
     const { home } = fixture();
-    // Stand-ins that start nothing: the setups are built, and kept, all the same.
+    // Stand-ins that start nothing: the setups are built all the same.
     const bin = join(home, "bin");
     mkdirSync(bin);
     for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
@@ -326,36 +330,31 @@ describe("real-data-copy.sh", () => {
     model(embed);
     write(embed, "token");
     const out = join(home, "out");
-    write(out, "setups/fresh/stale");
-    writeFileSync(join(out, "setups/fresh/IN-USE"), "product-check an earlier run\n");
-    const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--out", out, "--embed-cache", embed], { cwd: home, env: { ...process.env, HOME: home, PRODUCT_CHECK_KEEP: "1" }, encoding: "utf8", timeout: 60_000 });
-    for (const name of ["fresh", "teammate"]) {
+    const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--out", out, "--embed-cache", embed], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 60_000 });
+    const setups = readdirSync(join(out, "setups")).sort();
+    expect(setups, run.stderr).toEqual([expect.stringMatching(/^fresh\./), expect.stringMatching(/^teammate\./)]);
+    for (const name of setups) {
       const setup = join(out, "setups", name);
       expect(lstatSync(join(setup, ".sealed")).isFile(), run.stderr).toBe(true);
       expect(links(setup)).toEqual([]);
       expect(files(join(setup, "data/memorydb/fastembed_cache"))).toEqual(COPIED);
     }
-    expect(existsSync(join(out, "setups/fresh/stale"))).toBe(false);
   }, 60_000);
 
-  it.skipIf(process.platform === "win32")("product-check.sh deletes no fresh or teammate folder that it did not mark", () => {
+  it.skipIf(process.platform === "win32")("product-check.sh refuses an --out that exists, and leaves all of it", () => {
     const { home } = fixture();
     const bin = join(home, "bin");
     mkdirSync(bin);
     for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    for (const [name, marker] of [["fresh", undefined], ["fresh", "another run\n"], ["teammate", undefined]] as const) {
-      const out = mkdtempSync(join(home, "out-"));
-      const setup = join(out, "setups", name);
-      write(setup, "keep");
-      if (marker) writeFileSync(join(setup, "IN-USE"), marker);
-      const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--out", out], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 60_000 });
-      expect(existsSync(join(setup, "keep")), run.stderr).toBe(true);
-      expect(run.stderr).toMatch(/has no IN-USE file from this script, so it was not deleted/);
-      expect(run.status).not.toBe(0);
-    }
+    const out = join(home, "out");
+    write(out, "scorecard.json", "setups/fresh/keep");
+    const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--out", out], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 60_000 });
+    expect(run.stderr).toMatch(/--out must be a path that does not exist yet/);
+    expect(run.status).not.toBe(0);
+    expect(files(out)).toEqual(["scorecard.json", "setups/fresh/keep"]);
   }, 60_000);
 
-  it.skipIf(process.platform === "win32")("product-check.sh takes the copy it just made, not the last folder beside it", () => {
+  it.skipIf(process.platform === "win32")("product-check.sh keeps the copy it made of your setup", () => {
     const { home, dataDirs } = fixture();
     for (const dir of dataDirs) {
       mkdirSync(join(dir, "memorydb"));
@@ -366,12 +365,10 @@ describe("real-data-copy.sh", () => {
     for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const out = join(home, "out");
     const dest = join(out, "setups/your-setup");
-    const other = join(dest, "zzz"); // sorts after any dated copy
-    mkdirSync(other, { recursive: true });
-    writeFileSync(join(other, "IN-USE"), "another run\n");
     const run = spawnSync(TEST_BASH, [CHECK, "--your-setup", "--bin", bin, "--out", out], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
-    expect(readdirSync(dest), run.stderr).toEqual(["zzz"]); // its own copy was made, and removed
-    expect(readFileSync(join(other, "IN-USE"), "utf8")).toBe("another run\n");
+    const copies = readdirSync(dest);
+    expect(copies, run.stderr).toHaveLength(1);
+    expect(existsSync(join(dest, copies[0], ".sealed"))).toBe(true);
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed, or has changed since", () => {
@@ -450,6 +447,7 @@ describe("real-data-copy.sh", () => {
     const { outside, copy, start } = standIn();
     // Not the copy's daemon, and no child of this process, so a kill would show.
     const other = Number(spawnSync("sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }).stdout);
+    const born = bornAt(other);
     const stop = () => spawnSync(TEST_BASH, [DAEMON, copy, "--stop"], { encoding: "utf8", timeout: 20_000 });
     const pidfile = join(copy, "daemon/wenlan-server.pid");
     try {
@@ -466,54 +464,74 @@ describe("real-data-copy.sh", () => {
       expect(() => process.kill(other, 0)).not.toThrow();
       expect(existsSync(pidfile)).toBe(true);
     } finally {
-      spawnSync("kill", [`${other}`]);
+      reap(other, born);
     }
   }, 60_000);
 
   // A sandbox may refuse ps.
-  it.skipIf(process.platform === "win32" || spawnSync("ps", ["-p", "1"]).error !== undefined)("kills a pid only when its program and start time are the copy's daemon's", async () => {
+  const listing = it.skipIf(process.platform === "win32" || spawnSync("ps", ["-p", "1"]).error !== undefined);
+
+  listing("kills no pid whose command line only begins like the recorded one", () => {
+    const { copy } = standIn();
+    const server = join(realpathSync(copy), "bin/wenlan-server");
+    // Another program, listed under the daemon's path and then more; no child of this process, so a kill would show.
+    const other = Number(spawnSync(TEST_BASH, ["-c", '(exec -a "$0" /bin/sleep 30) >/dev/null 2>&1 & until ps -ww -o args= -p $! | grep -q " 30$"; do sleep 0.05; done; echo $!', server], { encoding: "utf8", timeout: 10_000 }).stdout);
+    const born = bornAt(other);
+    try {
+      mkdirSync(join(copy, "daemon"));
+      writeFileSync(join(copy, "daemon/wenlan-server.pid"), `${other} ${born}\n${server}\n`);
+      const stop = spawnSync(TEST_BASH, [DAEMON, copy, "--stop"], { encoding: "utf8", timeout: 20_000 });
+      expect(stop.stderr).toMatch(/is not the copy's daemon; nothing was stopped/);
+      expect(bornAt(other)).toBe(born);
+      // Cleanup, too, signals a pid only while it is the process the test saw.
+      reap(other, "Thu Jan 1 00:00:00 1970");
+      expect(bornAt(other)).toBe(born);
+    } finally {
+      reap(other, born);
+    }
+  }, 60_000);
+
+  listing("kills a pid only when its command line and start time are the recorded ones", async () => {
     const { home, outside, copy } = standIn();
     const pidfile = join(copy, "daemon/wenlan-server.pid");
     const pid = () => parseInt(readFileSync(pidfile, "utf8"), 10);
     const alive = (id: number) => spawnSync("kill", ["-0", `${id}`]).status === 0;
-    // Answers for a daemon once the recorded pid runs its stand-in, with its data under `root`.
+    // Answers for a daemon once one is recorded, with its data under `root`.
     let root = outside;
-    const up = () => existsSync(pidfile) && /(sleep|wenlan-server)\n$/.test(spawnSync("ps", ["-o", "comm=", "-p", `${pid()}`], { encoding: "utf8" }).stdout);
     const health = createServer((_request, response) => {
-      response.statusCode = up() ? 200 : 503;
+      response.statusCode = existsSync(pidfile) ? 200 : 503;
       response.end(JSON.stringify({ data_root: root, path: join(root, "pages") }));
     });
     await new Promise<void>((done) => health.listen(17975, "127.0.0.1", done));
-    const start = (program: string) => {
-      writeFileSync(join(home, "bin/wenlan-server"), program, { mode: 0o755 });
-      return new Promise<string>((done) => execFile(TEST_BASH, [DAEMON, copy, "--port", "17975"], { env: { ...process.env, HOME: home, WENLAN_BIN_DIR: join(home, "bin") }, timeout: 30_000 }, (_error, _out, err) => done(err)));
-    };
+    // As a daemon does, the stand-in keeps one command line while it runs.
+    writeFileSync(join(home, "bin/wenlan-server"), "#!/bin/bash\ni=0; while ((i++ < 150)); do sleep 0.2; done\n", { mode: 0o755 });
+    const start = () => new Promise<string>((done) => execFile(TEST_BASH, [DAEMON, copy, "--port", "17975"], { env: { ...process.env, HOME: home, WENLAN_BIN_DIR: join(home, "bin") }, timeout: 30_000 }, (_error, _out, err) => done(err)));
     const stop = () => spawnSync(TEST_BASH, [DAEMON, copy, "--stop"], { encoding: "utf8", timeout: 20_000 });
-    // As the copy's daemon, a program is listed under the path it was started by.
-    const own = '#!/bin/bash\nexec -a "$0" /bin/sleep 30\n';
-    const seen: number[] = [];
+    let daemon = 0;
+    let born = "";
     try {
-      // A failed start stops nothing that is listed as another program.
-      expect(await start("#!/bin/sh\nexec /bin/sleep 30\n")).toMatch(/is not the copy's daemon; nothing was stopped/);
-      seen.push(pid());
-      expect(alive(pid())).toBe(true);
-      rmSync(pidfile);
-      expect(await start(own)).toMatch(/REFUSING/);
+      // A failed start stops what it started.
+      expect(await start()).toMatch(/REFUSING/);
       expect(existsSync(pidfile)).toBe(false);
       root = join(copy, "data");
-      await start(own);
-      seen.push(pid());
+      await start();
+      daemon = pid();
+      born = bornAt(daemon);
       const recorded = readFileSync(pidfile, "utf8");
-      // The same pid and program, started at another time.
-      writeFileSync(pidfile, `${pid()} Thu Jan 1 00:00:00 1970\n`);
-      expect(stop().stderr).toMatch(/is not the copy's daemon; nothing was stopped/);
-      expect(alive(seen[1])).toBe(true);
+      const [first, line] = recorded.split("\n");
+      expect(line).toMatch(/\/a copy\/bin\/wenlan-server$/); // the daemon's own, not the launcher's
+      // The same pid started at another time, or recorded with only part of its command line.
+      for (const wrong of [`${daemon} Thu Jan 1 00:00:00 1970\n${line}\n`, `${first}\n${line.slice(0, -1)}\n`]) {
+        writeFileSync(pidfile, wrong);
+        expect(stop().stderr).toMatch(/is not the copy's daemon; nothing was stopped/);
+        expect(alive(daemon)).toBe(true);
+      }
       writeFileSync(pidfile, recorded);
       expect(stop().status).toBe(0);
-      expect(alive(seen[1])).toBe(false);
+      expect(alive(daemon)).toBe(false);
     } finally {
       health.close();
-      for (const id of seen) spawnSync("kill", [`${id}`]);
+      reap(daemon, born);
     }
   }, 60_000);
 

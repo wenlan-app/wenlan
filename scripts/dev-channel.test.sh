@@ -656,7 +656,7 @@ check "the product check does not start in the day" '[ ! -e "$root/state/product
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/[0-9-]*/result --embed-cache" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
 check "the product check runs from its own copy of main's scripts" \
   '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true

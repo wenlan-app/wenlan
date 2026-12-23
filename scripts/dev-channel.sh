@@ -76,8 +76,8 @@
 # your setup that never writes the real folders. The result goes to the Wenlan
 # page "Nightly product check" and to a status on main's commit; a daily cloud
 # workflow says so when a night was missed. Output stays in
-# ~/.wenlan-dev/product-check/<date>/. `touch ~/.wenlan-dev/product-check.off`
-# turns it off.
+# ~/.wenlan-dev/product-check/<date>/result/. `touch
+# ~/.wenlan-dev/product-check.off` turns it off.
 #
 # Disk: main and every preview build into ONE cargo target folder,
 # $DEV_ROOT/cargo-target (or WENLAN_DEV_CARGO_TARGET when set), so N previews do not
@@ -1329,7 +1329,7 @@ except OSError:
     pass
 open(sys.argv[1], "w").close()
 os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
-    --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
+    --bin "$bin" --out "$out/result" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     [[ -e $out/started ]] && break
     /bin/sleep 0.5

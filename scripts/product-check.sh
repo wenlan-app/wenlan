@@ -16,7 +16,8 @@
 #                  AI tool files (scripts/real-data-copy.sh); never writes the
 #                  real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
-#   --out DIR      where the per-setup results and scorecard.md go
+#   --out DIR      a new folder for the setups, the results and scorecard.md;
+#                  one that exists is refused
 #   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
 #   --publish      after the page is written: replace the Wenlan page
@@ -34,10 +35,10 @@
 #                  screenshots. Notes only; they never change a result
 #
 # Every setup this makes is a scratch copy with its own port, data root and
-# fake home, and is removed at the end, but only when its IN-USE file still
-# names this run. A fresh or teammate folder already there is remade only when
-# it has an IN-USE file from this script; otherwise the run stops. A setup that
-# could not be made or started is listed on the page as not run: never a pass.
+# fake home, in a new folder under --out, and its daemon is stopped at the end.
+# Nothing is deleted: remove old --out folders yourself (--your-setup's holds a
+# copy of your data). A setup that could not be made or started is listed on the
+# page as not run: never a pass.
 #
 # Every catch the maintainer makes becomes a journey here, or a line in
 # scripts/product_check_catches.json, the same day.
@@ -58,7 +59,7 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,38p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,41p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -68,50 +69,22 @@ for b in wenlan wenlan-server wenlan-mcp; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b" >&2; exit 1; }
 done
 BIN="$(cd "$BIN" && pwd -P)"
-mkdir -p "$OUT"
+# Made here, so nothing already on disk is read as tonight's or written over.
+mkdir -p "$(dirname "$OUT")"
+mkdir "$OUT" || { echo "refusing: --out must be a path that does not exist yet: $OUT" >&2; exit 1; }
 OUT="$(cd "$OUT" && pwd -P)"
-# Only tonight's results count: an earlier run's files in the same folder would
-# otherwise stand in for a setup that did not run.
-rm -f "$OUT"/*.json "$OUT/scorecard.md"
-RUN_ID="product-check $(date -u +%Y-%m-%dT%H:%M:%SZ) pid $$"
 SCRATCH="$OUT/setups"
-mkdir -p "$SCRATCH"
+mkdir "$SCRATCH"
 EXPECT=""
 LOGF="$OUT/run.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
 
-# Makes a setup folder. One already there is deleted only when it holds the
-# IN-USE file this script writes: anything else is someone's.
-new_setup() {
-  local dir="$1"
-  if [[ -e $dir || -L $dir ]]; then
-    if [[ ! -f $dir/IN-USE || "$(cat "$dir/IN-USE")" != "product-check "* ]]; then
-      log "refusing: $dir has no IN-USE file from this script, so it was not deleted"
-      exit 1
-    fi
-    chmod -R u+w "$dir" 2>>"$LOGF" || true
-    rm -rf "$dir"
-  fi
-  mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
-  printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
-}
+# The folders of a setup, inside the new folder made for it.
+new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
 
-# Removes a setup only when its IN-USE file names this run.
-remove_setup() {
-  local dir="$1"
-  [[ -d $dir ]] || return 0
-  if [[ -f $dir/IN-USE ]] && [[ "$(cat "$dir/IN-USE")" == "$RUN_ID" ]]; then
-    WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --stop >>"$LOGF" 2>&1 || true
-    # PRODUCT_CHECK_KEEP=1 keeps the setup for a closer look; the daemon is still stopped.
-    # A copy keeps the real files' modes, so some folders in it are read-only:
-    # make them writable first, and never let a failed cleanup stop the page.
-    if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
-      chmod -R u+w "$dir" 2>>"$LOGF" || true
-      rm -rf "$dir" 2>>"$LOGF" || log "could not remove all of $dir; see $LOGF"
-    fi
-  else
-    log "left $dir in place: its IN-USE file does not name this run"
-  fi
+# Stops a setup's daemon. The folder stays.
+stop_setup() {
+  WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$1" --stop >>"$LOGF" 2>&1 || true
 }
 
 # Runs the journeys against one prepared setup directory.
@@ -151,7 +124,7 @@ check_setup() (
 
 if ((FRESH)); then
   EXPECT="fresh"
-  dir="$SCRATCH/fresh"
+  dir="$(mktemp -d "$SCRATCH/fresh.XXXXXX")"
   new_setup "$dir"
   h="$dir/ai-tools/home"
   mkdir -p "$h/.claude/skills/explain-simply" "$h/.codex" "$h/.gemini" "$h/.cursor" "$h/.agents"
@@ -171,7 +144,7 @@ if ((FRESH)); then
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$dir" >>"$LOGF" 2>&1 \
     || log "fresh: the setup was not sealed; see $LOGF"
   # The teammate: the same two tools and rules, nothing else.
-  mate="$SCRATCH/teammate"
+  mate="$(mktemp -d "$SCRATCH/teammate.XXXXXX")"
   new_setup "$mate"
   mkdir -p "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex"
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
@@ -182,8 +155,8 @@ if ((FRESH)); then
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
   check_setup fresh "$dir" 17981 "$mate" || true
-  remove_setup "$mate"
-  remove_setup "$dir"
+  stop_setup "$mate"
+  stop_setup "$dir"
 fi
 
 if ((YOURS)); then
@@ -193,15 +166,12 @@ if ((YOURS)); then
   if copied="$(bash "$REPO/scripts/real-data-copy.sh" --dest "$dest" 2>>"$LOGF" | tee -a "$LOGF")"; then
     # Its last line is the copy it just made: never the folder's "last" one.
     dir="${copied##*$'\n'}"
-    printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
     check_setup your-setup "$dir" 17982 || true
-    remove_setup "$dir"
+    stop_setup "$dir"
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi
-  rmdir "$dest" 2>/dev/null || true
 fi
-rmdir "$SCRATCH" 2>/dev/null || true
 
 python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" \
   --catches "$REPO/scripts/product_check_catches.json" >/dev/null

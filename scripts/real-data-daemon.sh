@@ -2,8 +2,8 @@
 # Start (or stop) a scratch wenlan-server on a copy made by real-data-copy.sh.
 # Builds nothing: it takes the binaries already in this checkout's target dir, or
 # in WENLAN_BIN_DIR when set. The daemon runs from its own copy of wenlan-server
-# in <copy>/bin. A recorded pid is killed only while it is listed as that program
-# and as started when the pid file says.
+# in <copy>/bin. A recorded pid is killed only while its whole command line and
+# its start time are the ones the pid file holds.
 #
 #   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
 #   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
@@ -39,17 +39,18 @@ while (($#)); do
 done
 
 STATE="$COPY/daemon"
-PIDFILE="$STATE/wenlan-server.pid" # the pid, then when it started
+PIDFILE="$STATE/wenlan-server.pid" # the pid and when it started; then its command line
 SERVER="$COPY/bin/wenlan-server"
 FILES="$(dirname "$0")/real-data-copy-seal.py"
 
 pid_alive() { kill -0 "$1" 2>/dev/null; }
-# When $pid started, in one form whatever the shell's language and time zone.
+# When $pid started and its command line, each in one form whatever the shell's
+# language and time zone.
 started() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null | xargs || true; }
-# A dead daemon's pid goes to other programs. args= begins with the program's whole
-# path on macOS and Linux; comm= on Linux is only its name. The path may hold spaces.
+command_line() { LC_ALL=C ps -ww -o args= -p "$pid" 2>/dev/null || true; }
+# A dead daemon's pid goes to other programs.
 stop_own() {
-  if [[ -n $born && "$(ps -ww -o args= -p "$pid" 2>/dev/null) " == "$SERVER "* && "$(started)" == "$born" ]]; then
+  if [[ -n $born && "$(command_line)" == "$args" && "$(started)" == "$born" ]]; then
     kill "$pid"
   else
     echo "pid $pid is not the copy's daemon; nothing was stopped" >&2; return 1
@@ -63,7 +64,7 @@ if ((STOP)); then
   # still be stopped.
   python3 "$FILES" files "$COPY"
   [[ -f "$PIDFILE" ]] || { echo "no recorded daemon for $COPY"; exit 0; }
-  read -r pid born <"$PIDFILE" || true
+  { read -r pid born; IFS= read -r args; } <"$PIDFILE" || true
   if pid_alive "$pid"; then
     stop_own || exit 1
     for _ in $(seq 1 60); do pid_alive "$pid" || break; sleep 0.5; done
@@ -85,7 +86,7 @@ for bin in wenlan-server wenlan-mcp wenlan; do
   [[ -x "$TARGET/$bin" ]] || { echo "missing $TARGET/$bin: build first (cargo build -p wenlan-server -p wenlan-mcp -p wenlan)" >&2; exit 1; }
 done
 
-if [[ -f "$PIDFILE" ]] && pid="$(cut -d' ' -f1 "$PIDFILE")" && pid_alive "$pid"; then
+if [[ -f "$PIDFILE" ]] && pid="$(head -n 1 "$PIDFILE" | cut -d' ' -f1)" && pid_alive "$pid"; then
   echo "a daemon for this copy is already running (pid $pid)" >&2; exit 1
 fi
 if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
@@ -140,8 +141,11 @@ env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
 env.update(HF_HOME=os.path.join(data, "memorydb/fastembed_cache"),
            HF_HUB_OFFLINE="1", HF_ENDPOINT="http://127.0.0.1:0",
            WENLAN_RERANKER_MODE="off")
+execed, open_until_exec = os.pipe()  # Python closes both on exec
 if os.fork():
-    os.wait(); sys.exit(0)  # first child writes the pid file before exiting
+    os.close(open_until_exec)
+    os.wait()  # first child writes the pid file before exiting
+    os.read(execed, 1); sys.exit(0)  # until the daemon runs, ps shows this script
 os.setsid()
 pid = os.fork()
 if pid:
@@ -155,7 +159,8 @@ PY
 
 pid="$(cat "$PIDFILE")"
 born="$(started)"
-echo "$pid $born" >"$PIDFILE"
+args="$(command_line)"
+printf '%s %s\n%s\n' "$pid" "$born" "$args" >"$PIDFILE"
 echo "started wenlan-server pid $pid on $HOST (log: $LOG)"
 refuse() { echo "REFUSING: $1" >&2; stop_own && { rm -f "$PIDFILE"; echo "stopped pid $pid" >&2; }; exit 1; }
 ok=0
