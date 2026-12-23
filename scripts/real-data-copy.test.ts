@@ -1,7 +1,7 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveTestBash } from "./lib/test-bash";
@@ -89,5 +89,46 @@ describe("real-data-copy.sh", () => {
     const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest], { cwd: home, env: { ...process.env, HOME: posixHome, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
     expect(run.status, run.stderr).toBe(0);
     expect(`${run.stdout}${run.stderr}`).toMatch(/indexed file ids NOT rewritten.*vector index refused the update/);
+  });
+
+  // Windows needs a privilege to make links, and the script runs on the person's Mac or Linux.
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("leaves no link that reaches outside the copy: a real copy, or nothing", () => {
+    const home = mkdtempSync(join(tmpdir(), "real-copy-"));
+    const outside = mkdtempSync(join(tmpdir(), "real-copy-outside-"));
+    homes.push(home, outside);
+    for (const dir of [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")]) mkdirSync(dir, { recursive: true });
+    mkdirSync(join(home, "Library/Keychains"));
+    const skills = join(home, ".agents/skills");
+    mkdirSync(join(skills, "own"), { recursive: true });
+    mkdirSync(join(outside, "folder"));
+    writeFileSync(join(outside, "folder/SKILL.md"), "# Real skill\n");
+    writeFileSync(join(outside, "notes.md"), "real notes\n");
+    symlinkSync(join(outside, "notes.md"), join(outside, "folder/ref.md")); // a link inside a linked folder
+    symlinkSync(join(outside, "folder"), join(skills, "folder"));
+    symlinkSync(relative(skills, join(outside, "notes.md")), join(skills, "file.md")); // relative, as dotfile managers write them
+    symlinkSync(join(outside, "gone"), join(skills, "broken"));
+    symlinkSync(join(skills, "own"), join(skills, "inside"));
+    const dest = join(home, "copies");
+    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, "--with-tool-logins"], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+    expect(run.status, run.stderr).toBe(0);
+    const copy = realpathSync(join(dest, readdirSync(dest)[0]));
+    const copied = join(copy, "ai-tools/home/.agents/skills");
+    expect(lstatSync(join(copied, "folder")).isDirectory()).toBe(true);
+    expect(readFileSync(join(copied, "folder/SKILL.md"), "utf8")).toBe("# Real skill\n");
+    for (const file of ["file.md", "folder/ref.md"]) {
+      expect(lstatSync(join(copied, file)).isFile()).toBe(true);
+      expect(readFileSync(join(copied, file), "utf8")).toBe("real notes\n");
+    }
+    expect(readdirSync(copied).sort()).toEqual(["file.md", "folder", "inside", "own"]);
+    expect(lstatSync(join(copied, "inside")).isSymbolicLink()).toBe(true);
+    expect(realpathSync(join(copied, "inside"))).toBe(join(copied, "own"));
+    // The only link that may still lead out is the keychain one --with-tool-logins makes on macOS.
+    const links = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isSymbolicLink() ? [join(dir, e.name)] : e.isDirectory() ? links(join(dir, e.name)) : []);
+    expect(links(copy).filter((link) => !realpathSync(link).startsWith(copy + sep)))
+      .toEqual(process.platform === "darwin" ? [join(copy, "ai-tools/home/Library/Keychains")] : []);
+    const summary = readFileSync(join(copy, "copy-summary.txt"), "utf8");
+    expect(summary).toMatch(/links replaced by a real copy: 2\n {2}\.agents\/skills\/file\.md -> .*\n {2}\.agents\/skills\/folder -> /);
+    expect(summary).toMatch(/removed \(missing, unreadable or looping\): 1\n {2}\.agents\/skills\/broken -> /);
   });
 });

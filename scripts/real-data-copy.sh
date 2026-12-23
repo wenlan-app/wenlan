@@ -11,7 +11,7 @@
 #   ai-tools/config/ fake config dir for the same delivery code
 #   data/            WENLAN_DATA_DIR (library db, rules and skills store, config)
 #   data/pages/      the pages folder (copied from ~/.wenlan/pages)
-#   copy-summary.txt what was copied, sizes, links rewritten, what was skipped
+#   copy-summary.txt what was copied, sizes, links handled, what was skipped
 #
 # Skipped on purpose: model caches are cloned, not copied, where APFS allows
 # it; backups, logs, chat histories and sessions are left out; the team,
@@ -209,10 +209,11 @@ if ((WITH_LOGINS)); then
 fi
 
 # --- Rewrite links and paths that point into the real home ------------------
-# Only paths into folders this copy holds are moved; anything else (repos,
-# installed tools) stays as it was and is listed.
+# Only paths into folders this copy holds are moved. A link to anything else
+# (repos, installed tools) becomes a real copy of it, or is removed, so a write
+# in the copy never reaches the person's files.
 python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" <<'PY'
-import json, os, re, sqlite3, sys
+import json, os, re, shutil, sqlite3, stat, sys
 real_home, fake_home, data, real_data, summary = sys.argv[1:]
 copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor",
           ".config/opencode", ".config/zed", ".codeium/windsurf", ".kiro"]
@@ -233,24 +234,93 @@ def map_path(p):
             return os.path.join(fake_home, c) + p[len(root):]
     return None
 
-links_moved, links_outside = 0, []
+# The one link made on purpose (--with-tool-logins); it stays.
+keychain = os.path.join(fake_home, "Library/Keychains")
+
+links_moved = 0
 for dirpath, dirnames, filenames in os.walk(fake_home):
     for name in dirnames + filenames:
         full = os.path.join(dirpath, name)
-        if not os.path.islink(full):
+        if not os.path.islink(full) or full == keychain:
             continue
         target = os.readlink(full)
         if not os.path.isabs(target):
+            # A relative link means what it means in the real home, not what
+            # the same text reaches from inside the copy.
+            meant = os.path.normpath(os.path.join(real_home, os.path.relpath(dirpath, fake_home), target))
+            if map_path(meant) is None:
+                os.remove(full); os.symlink(meant, full)
             continue
         new = map_path(target)
         if new:
             os.remove(full); os.symlink(new, full); links_moved += 1
-        elif target.startswith(real_home + "/"):
-            links_outside.append((full[len(fake_home) + 1:], target.replace(real_home, "~")))
 note("")
 note(f"links rewritten into the copy: {links_moved}")
-for link, target in links_outside:
-    note(f"  link left pointing outside the copy: {link} -> {target}")
+if os.path.islink(keychain):
+    note(f"  link left pointing outside the copy: Library/Keychains -> {os.readlink(keychain).replace(real_home, '~')}")
+
+# Every other link that leads out of the copy becomes a real copy, or goes.
+copy = os.path.dirname(data)
+copy_real = os.path.realpath(copy)
+
+def under(p, root):
+    return p == root or p.startswith(root.rstrip(os.sep) + os.sep)
+
+def links():
+    for dirpath, dirnames, filenames in os.walk(copy):
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full) and full != keychain:
+                yield full
+
+def shown(p):
+    return os.path.relpath(p, fake_home if under(p, fake_home) else copy)
+
+removed = []
+def real_copy(src, dst, above=()):
+    """Copy what src leads to into dst, following the links inside it."""
+    real = os.path.realpath(src)
+    try:
+        mode = os.stat(real).st_mode
+        if stat.S_ISDIR(mode):
+            # A folder that holds the copy, or one being copied, never ends.
+            if any(under(p, real) for p in (copy_real, *above)):
+                raise OSError("loops")
+            names = os.listdir(real)
+            os.mkdir(dst)
+            for name in names:
+                real_copy(os.path.join(real, name), os.path.join(dst, name), (*above, real))
+        elif stat.S_ISREG(mode):
+            shutil.copy2(real, dst)
+        else:
+            raise OSError("not a file or folder")
+    except OSError:
+        if os.path.isfile(dst):
+            os.remove(dst)  # half written
+        removed.append(f"{shown(dst)} -> {src.replace(real_home, '~')}")
+
+brought_in = []
+for full in sorted(links()):
+    target = os.readlink(full)
+    source = os.path.join(os.path.dirname(full), target)
+    # Judged by where the link itself points: one aimed at another link inside
+    # the copy stays, and is right once that other link is a real copy.
+    aim = os.path.normpath(source)
+    if under(aim, os.path.normpath(copy)) or under(aim, copy_real):
+        continue
+    os.remove(full)
+    real_copy(source, full)
+    if os.path.lexists(full):
+        brought_in.append(f"{shown(full)} -> {target.replace(real_home, '~')}")
+note(f"links replaced by a real copy: {len(brought_in)}")
+for line in brought_in:
+    note(f"  {line}")
+note(f"removed (missing, unreadable or looping): {len(removed)}")
+for line in removed:
+    note(f"  {line}")
+escaping = [shown(p) for p in links() if not under(os.path.realpath(p), copy_real)]
+if escaping:
+    sys.exit("links still leading outside the copy: " + ", ".join(escaping))
 
 # Text configs: rewrite real paths into copied folders.
 pat = re.compile(re.escape(real_home) + r"(/[^\s\"'`,;)\]}]*)?")
