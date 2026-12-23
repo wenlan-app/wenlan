@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
+import { isTeammate, isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -580,13 +580,16 @@ export default function ActivityFeed({
   }, [actionFilter, actions]);
 
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
+  // One label can cover several teammates: only the same actor folds.
+  const sameActor = (a: string, b: string) =>
+    a === b || (!isTeammate(a) && !isTeammate(b) && toolKey(a) === toolKey(b));
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
-  const foldedActivities = foldReadEvents(visibleActivities, sameTool);
+  const foldedActivities = foldReadEvents(visibleActivities, sameActor);
 
   const pageTitle = (
     <h1

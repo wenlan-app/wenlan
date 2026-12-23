@@ -53,6 +53,10 @@ struct Entry {
     lines: Vec<String>,
     #[serde(skip)]
     action: String,
+    /// A teammate's own actor id (empty for anyone else), so two teammates
+    /// shown under one label are still two actors.
+    #[serde(skip)]
+    actor: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -300,14 +304,19 @@ fn gather(
             (std::cmp::Reverse(entry.at), made)
         });
     }
-    let mut last: HashMap<(Kind, String, String), i64> = HashMap::new();
+    let mut last: HashMap<(Kind, String, String, String), i64> = HashMap::new();
     found.read.retain(|entry| {
         let item = if entry.id.is_empty() {
             &entry.name
         } else {
             &entry.id
         };
-        let key = (entry.kind, item.clone(), entry.tool.clone());
+        let key = (
+            entry.kind,
+            item.clone(),
+            entry.tool.clone(),
+            entry.actor.clone(),
+        );
         let again = last
             .get(&key)
             .is_some_and(|newer| newer - entry.at <= SAME_READ_SECS);
@@ -339,6 +348,7 @@ fn looked_up(row: &AgentActivityRow, tools: &HashMap<String, String>) -> Vec<Ent
                 id: item.id.clone(),
                 lines: Vec::new(),
                 action: row.action.clone(),
+                actor: actor_id(Some(&row.agent_name)),
             }
         })
         .collect()
@@ -401,6 +411,7 @@ fn one_item(
         id: id.to_owned(),
         lines: Vec::new(),
         action: row.action.clone(),
+        actor: actor_id(Some(&row.agent_name)),
     };
     let reads = row.action.ends_with("_read") || row.action == "skill_reported";
     if let Some(item) = item.filter(|_| !reads) {
@@ -485,6 +496,7 @@ fn from_change(
         id: id.clone(),
         lines: Vec::new(),
         action: String::new(),
+        actor: actor_id(change.by.as_deref()),
     };
     // A page archived since has no address that shows it.
     let archived = change.closed == Some(super::undo::Closed::Archived) || archived.contains(id);
@@ -532,17 +544,34 @@ pub(super) const WENLAN_WORKERS: &[&str] = &[
     "refinery_merge",
 ];
 
+/// How a teammate's change reads, from `shared_person:<id>` or
+/// `shared-person:<id>` (and `shared_ai:` / `shared-ai:` for their AI tool);
+/// the id is not shown.
+fn teammate(agent: &str) -> Option<&'static str> {
+    let spelled = agent.trim().to_lowercase().replace('-', "_");
+    if spelled.starts_with("shared_person:") {
+        Some("a teammate")
+    } else if spelled.starts_with("shared_ai:") {
+        Some("a teammate's AI tool")
+    } else {
+        None
+    }
+}
+
+/// A teammate's own actor id, empty for anyone else. Two teammates share one
+/// label but not one id, so their rows are never folded together.
+fn actor_id(agent: Option<&str>) -> String {
+    agent
+        .filter(|agent| teammate(agent).is_some())
+        .map(|agent| agent.trim().to_owned())
+        .unwrap_or_default()
+}
+
 /// The tool as the person knows it.
 pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
     let agent = agent.unwrap_or_default().trim().to_lowercase();
-    // A teammate's change, spelled `shared_person:<id>` or `shared-person:<id>`
-    // (and `shared_ai:` for their AI tool); the id is not shown.
-    let spelled = agent.replace('-', "_");
-    if spelled.starts_with("shared_person:") {
-        return "a teammate".into();
-    }
-    if spelled.starts_with("shared_ai:") {
-        return "a teammate's AI tool".into();
+    if let Some(label) = teammate(&agent) {
+        return label.into();
     }
     let slug = without_session(&agent);
     match slug {
@@ -624,15 +653,19 @@ fn shown(
             continue;
         }
         let mut part = format!("{title}\n");
-        let mut above = String::new();
+        let mut above = (String::new(), String::new());
         for entry in entries {
             let mut head = format!("  {}  {}", clock(entry.at, days > 1), entry.what);
             if !entry.tool.is_empty() {
                 head.push_str(&format!(" · {}", one_line(&entry.tool)));
             }
             head.push('\n');
-            // What one lookup read stands under one line.
-            if head != above || !entry.lines.is_empty() || entry.name.is_empty() {
+            // What one lookup read stands under one line, but never across two actors.
+            if head != above.0
+                || entry.actor != above.1
+                || !entry.lines.is_empty()
+                || entry.name.is_empty()
+            {
                 part.push_str(&head);
             }
             if !entry.name.is_empty() {
@@ -642,9 +675,9 @@ fn shown(
                 part.push_str(&format!("      {}\n", one_line(line)));
             }
             above = if entry.lines.is_empty() {
-                head
+                (head, entry.actor.clone())
             } else {
-                String::new()
+                (String::new(), String::new())
             };
         }
         parts.push(part);
@@ -1048,6 +1081,29 @@ mod tests {
             None,
         );
         assert_eq!(out.matches("page read").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn two_teammates_reading_one_page_stay_two_lines() {
+        let read = |at, agent| row(at, agent, "page_read", "page_a", "Harbour lamp rota");
+        for (amy, bob) in [
+            ("shared_ai:m_amy", "shared_ai:m_bob"),
+            ("shared-ai:m-amy", "shared-ai:m-bob"),
+            ("shared_person:m_amy", "shared_person:m_bob"),
+        ] {
+            let out = text(
+                &[
+                    read(1_000, amy),
+                    read(1_020, amy),
+                    read(1_030, bob),
+                    read(1_040, bob),
+                ],
+                vec![],
+                None,
+            );
+            assert_eq!(out.matches("page read").count(), 2, "{amy} {bob}: {out}");
+            assert!(!out.contains("m_amy") && !out.contains("m-bob"), "{out}");
+        }
     }
 
     #[test]

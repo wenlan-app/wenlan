@@ -153,6 +153,23 @@ export function isThePerson(canonicalId: string | null | undefined): boolean {
 }
 
 /**
+ * A teammate's change, `shared_person:<id>` or `shared-person:<id>` (and
+ * `shared_ai:` / `shared-ai:` for their AI tool). The id is not shown, and it
+ * is read on the raw id before a registered name or a session-id strip could
+ * take it: a member id can look like either.
+ */
+const TEAMMATE_ID = /^shared[_-](person|ai)(?::|$)/;
+
+function teammateKind(canonicalId: string): "person" | "ai" | null {
+  return (TEAMMATE_ID.exec(canonicalId.trim().toLowerCase())?.[1] as "person" | "ai" | undefined) ?? null;
+}
+
+/** Whether `canonicalId` is a teammate's (or their AI tool's) change. */
+export function isTeammate(canonicalId: string): boolean {
+  return teammateKind(canonicalId) !== null;
+}
+
+/**
  * Resolve a canonical agent ID to a friendly display name.
  *
  * @param canonicalId The raw value from `x-agent-name` / `activity.agent_name` /
@@ -170,6 +187,9 @@ export function resolveAgentDisplayName(
   const normalized = trimmed.toLowerCase();
   if (!normalized) return "";
 
+  const teammate = teammateKind(normalized);
+  if (teammate) return i18n.t(teammate === "ai" ? "activity.teammateAi" : "activity.teammate");
+
   // 1. User override via registration.
   if (connections) {
     const match = connections.find((c) => c.name.trim().toLowerCase() === normalized);
@@ -181,11 +201,6 @@ export function resolveAgentDisplayName(
   if (isWenlanWorker(normalized)) {
     return i18n.t("team.changes.wenlan");
   }
-
-  // A teammate's change, `shared_person:<id>` or `shared-person:<id>` (and
-  // `shared_ai:` / `shared-ai:` for their AI tool): the id is not shown.
-  const teammate = /^shared[_-](person|ai):/.exec(normalized)?.[1];
-  if (teammate) return i18n.t(teammate === "ai" ? "activity.teammateAi" : "activity.teammate");
 
   // 2. Built-in registry.
   const known = KNOWN_CLIENT_NAMES[normalized];
@@ -288,6 +303,10 @@ function aliasFamily(key: string): string {
  * Never returns `""` for a non-empty name.
  */
 export function toolFamilyOf(agent: { name: string; agent_type: string }): string {
+  // A teammate's change is one family per kind, whatever its member id looks like.
+  const teammate = teammateKind(agent.name);
+  if (teammate) return `shared_${teammate}`;
+
   // (a) agent_type shares the client_type vocabulary — when it does, trust it.
   const fromType = clientTypeFamily(agent.agent_type);
   if (fromType) return fromType;
