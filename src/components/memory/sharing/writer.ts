@@ -47,9 +47,10 @@ function isSelf(id: string, context: WriterContext): boolean {
   return id === context.memberId || (context.shares?.some((share) => share.member_id === id) ?? false);
 }
 
-function personWriter(id: string, context: WriterContext, via: "app" | "file" | "unknown" = "unknown"): Writer {
+// `named: false` is for an id a version carries: it says a teammate wrote it, and reads as "a teammate".
+function personWriter(id: string, context: WriterContext, via: "app" | "file" | "unknown" = "unknown", named = true): Writer {
   if (isSelf(id, context)) return { kind: "you", via };
-  const person = members(context).get(id);
+  const person = named ? members(context).get(id) : undefined;
   // Before the member list loads a person is still a person, never a tool.
   return { kind: "teammate", id, name: person?.name ?? context.t("sharing.aTeammate") };
 }
@@ -72,29 +73,30 @@ function escapedToolWriter(rawName: string, context: WriterContext): Writer {
   return { kind: "tool", id: name, name: context.t("sharing.selfNamedAi", { name }) };
 }
 
-function memberAiWriter(id: string, context: WriterContext): Writer {
+function memberAiWriter(id: string, context: WriterContext, named = true): Writer {
   if (isSelf(id, context)) {
     return { kind: "tool", id: `shared_ai:${id}`, name: context.t("team.changes.yourAi") };
   }
+  if (!named) return { kind: "tool", id: `shared_ai:${id}`, name: context.t("sharing.aTeammatesAi") };
   const person = members(context).get(id);
   if (!person) return { kind: "unnamed" };
   return { kind: "tool", id: `shared_ai:${id}`, name: context.t("sharing.memberAi", { name: person.name }) };
 }
 
-function teamToolWriter(rawId: string, context: WriterContext): Writer | null {
+function teamToolWriter(rawId: string, context: WriterContext, named = true): Writer | null {
   const team = /@team\.([A-Za-z0-9_-]+)$/.exec(rawId.trim());
   if (!team) return null;
-  return memberAiWriter(team[1], context);
+  return memberAiWriter(team[1], context, named);
 }
 
 function ownerAiWriter(context: WriterContext): Writer | null {
   return context.ownerId ? memberAiWriter(context.ownerId, context) : null;
 }
 
-function aiToolWriter(rawId: string, context: WriterContext): Writer {
+function aiToolWriter(rawId: string, context: WriterContext, named = true): Writer {
   const id = rawId.trim();
   if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5), context);
-  const teamWriter = teamToolWriter(id, context);
+  const teamWriter = teamToolWriter(id, context, named);
   if (teamWriter) return teamWriter;
   const ownerWriter = ownerAiWriter(context);
   if (ownerWriter) return ownerWriter;
@@ -142,19 +144,9 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (context.ownerId) return personWriter(context.ownerId, context, via);
     return { kind: "you", via };
   }
-  const shared = /^(shared_person|shared_ai):([A-Za-z0-9_-]+)$/.exec(editedBy);
+  const shared = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/.exec(editedBy);
   if (shared) {
-    if (shared[1] === "shared_person") return personWriter(shared[2], context);
-    if (isSelf(shared[2], context)) {
-      return { kind: "tool", id: `shared_ai:${shared[2]}`, name: context.t("team.changes.yourAi") };
-    }
-    const person = members(context).get(shared[2]);
-    if (!person) return { kind: "unnamed" };
-    return {
-      kind: "tool",
-      id: `shared_ai:${person.id}`,
-      name: context.t("sharing.memberAi", { name: person.name }),
-    };
+    return shared[1] === "person" ? personWriter(shared[2], context, "unknown", false) : memberAiWriter(shared[2], context, false);
   }
   if (isWenlanWriter(editedBy)) {
     // A Wenlan job run for a tool that is named (re_distill by codex) reads as that tool.
@@ -162,14 +154,14 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     return forTool?.kind === "tool" ? forTool : { kind: "wenlan" };
   }
   if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context);
-  if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context);
+  if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context, false);
   if (editedBy === "rule_save" && agent === RULE_REMOVED_IN_APP) return { kind: "you", via: "app" };
   if (editedBy === "agent_refresh" || editedBy === "agent_create" || editedBy === "person_asked"
       || editedBy === "own_device_ai" || editedBy === "rule_save") {
     if (!agent) return { kind: "unnamed" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context);
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
-    const teamTool = teamToolWriter(agent, context);
+    const teamTool = teamToolWriter(agent, context, false);
     if (teamTool) return teamTool;
     const ownerTool = ownerAiWriter(context);
     if (ownerTool) return ownerTool;
