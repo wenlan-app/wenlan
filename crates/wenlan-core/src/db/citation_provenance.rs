@@ -656,8 +656,16 @@ pub(super) async fn follow_renamed_source_on(
     else {
         return Ok(());
     };
-    saved.impacts.pop();
-    saved.affected_locators = std::mem::take(&mut saved.affected_before);
+    // With no citations the capture saves nothing, and the last one saved is
+    // about another source: that one stays.
+    if saved
+        .impacts
+        .last()
+        .is_some_and(|impact| impact.source_ids.iter().any(|id| id == old_id))
+    {
+        saved.impacts.pop();
+        saved.affected_locators = std::mem::take(&mut saved.affected_before);
+    }
     for locators in [&mut saved.affected_locators, &mut saved.historical_locators] {
         if locators.remove(old_id) {
             locators.insert(new_id.to_string());
