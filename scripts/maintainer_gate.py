@@ -125,7 +125,7 @@ def evaluate(rules: list[Rule], files: list[str], changed: dict[str, list[str]],
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, errors="replace").stdout
 
 
 def main(argv: list[str]) -> int:
@@ -139,8 +139,8 @@ def main(argv: list[str]) -> int:
     try:
         rules = parse_rules(RULES.read_text())
         span = f"{args.base}...{args.head}"
-        files = [f for f in git("diff", "--name-only", span).splitlines() if f]
-        changed = changed_lines(git("diff", "--unified=0", span))
+        files = [f for f in git("diff", "--no-renames", "--name-only", span).splitlines() if f]
+        changed = changed_lines(git("diff", "--no-renames", "--text", "--unified=0", span))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"maintainer gate could not read the change: {error}", file=sys.stderr)
         return 2
