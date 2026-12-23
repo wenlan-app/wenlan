@@ -702,6 +702,14 @@ fn a_drive_copy_of_a_folder_is_read_as_the_folder() {
     let read = version::read_folder(folder.path());
     assert_eq!(read.pages["page_1"].len(), 1);
     assert_eq!(read.skipped, 0);
+
+    // What is read there is removed there, and nothing next to it.
+    let near = folder.path().join("members/m2/pages/page_1");
+    std::fs::create_dir_all(&near).unwrap();
+    std::fs::write(near.join(version::version_file_name(&sha)), &text).unwrap();
+    version::remove_versions(folder.path(), "m1", version::PAGES_DIR, "page_1", &[sha]).unwrap();
+    let left = |dir: &Path| std::fs::read_dir(dir).unwrap().count();
+    assert_eq!((left(&copy), left(&near)), (0, 1));
 }
 
 #[test]

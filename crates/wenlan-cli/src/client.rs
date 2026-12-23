@@ -744,6 +744,21 @@ impl WenlanClient {
         self.get_json("/api/sources", true).await
     }
 
+    /// GET /api/sources/{id}/unreadable-files — its files that were not read,
+    /// or have no page yet, with why.
+    pub async fn unreadable_files(
+        &self,
+        id: &str,
+    ) -> Result<Vec<wenlan_types::sources::UnreadableFile>> {
+        self.get_json(&format!("/api/sources/{id}/unreadable-files"), true)
+            .await
+    }
+
+    /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
+    pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        self.get_json("/api/linked-vaults", true).await
+    }
+
     /// POST /api/sources — register a source. Returns the created `Source`.
     pub async fn add_source(&self, source_type: &str, path: &str) -> Result<Source> {
         let req = serde_json::json!({ "source_type": source_type, "path": path });
@@ -903,6 +918,16 @@ impl WenlanClient {
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
     pub async fn delete_space(&self, name: &str) -> Result<()> {
         self.delete_segments(&["api", "spaces", name]).await
+    }
+
+    /// [`Self::delete_space`] for a Space this computer hosts for a team: its
+    /// members lose access, so only the person may.
+    pub async fn delete_team_space(&self, name: &str) -> Result<()> {
+        let url = self.team_url(&["api", "spaces", name], &[])?;
+        let _: serde_json::Value = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
+        Ok(())
     }
 
     /// DELETE /api/sources/{id} — stop reading a source. What it already
@@ -2302,14 +2327,15 @@ impl WenlanClient {
         req: &wenlan_types::team::TeamStartRequest,
     ) -> Result<wenlan_types::team::TeamStatus> {
         let url = self.team_url(&["api", "team", "start"], &[])?;
-        self.team_call(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
+        self.team_call_as_person(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
             .await
     }
 
     /// `POST /api/team/stop`: turn the team listener off.
     pub async fn team_stop(&self) -> Result<wenlan_types::team::TeamStatus> {
         let url = self.team_url(&["api", "team", "stop"], &[])?;
-        self.team_call(reqwest::Method::POST, url, None).await
+        self.team_call_as_person(reqwest::Method::POST, url, None)
+            .await
     }
 
     /// `GET /api/team/firewall`: on Windows, whether other computers get
@@ -2340,7 +2366,9 @@ impl WenlanClient {
     /// `DELETE /api/team/membership?url=`: this person left the team at `url`.
     pub async fn team_forget_membership(&self, server: &str) -> Result<()> {
         let url = self.team_url(&["api", "team", "membership"], &[("url", server)])?;
-        let _: serde_json::Value = self.team_call(reqwest::Method::DELETE, url, None).await?;
+        let _: serde_json::Value = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
         Ok(())
     }
 
@@ -2363,7 +2391,8 @@ impl WenlanClient {
     ) -> Result<wenlan_types::team::TeamToolsOnServer> {
         let query: Vec<(&str, &str)> = server.map(|url| ("url", url)).into_iter().collect();
         let url = self.team_url(&["api", "team", "my-tools", id], &query)?;
-        self.team_call(reqwest::Method::DELETE, url, None).await
+        self.team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await
     }
 
     /// `GET /api/shared`: everything this Wenlan shares or syncs.
@@ -2394,7 +2423,8 @@ impl WenlanClient {
         let body = serde_json::to_value(&wenlan_types::team::TeamRenameRequest {
             name: name.to_string(),
         })?;
-        self.team_call(reqwest::Method::PUT, url, Some(body)).await
+        self.team_call_as_person(reqwest::Method::PUT, url, Some(body))
+            .await
     }
 
     /// `POST /api/team/members`: add a member; the key is in the answer once.
@@ -2462,7 +2492,8 @@ impl WenlanClient {
             everyone,
             rename_to: None,
         })?;
-        self.team_call(reqwest::Method::POST, url, Some(body)).await
+        self.team_call_as_person(reqwest::Method::POST, url, Some(body))
+            .await
     }
 
     /// `POST /api/team/join`: read a join code and list the Spaces it opens.
@@ -2948,8 +2979,8 @@ const ONLY_YOU_JOIN_A_TEAM: &str = "Only you can join a team. Open the invite li
 
 /// The refusal of the owner's member management to a command that named
 /// an AI tool or runs in an AI session, before the daemon is asked.
-pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change who is on the team and \
-     what they can use. Run this from your own terminal outside an AI session.";
+pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change your team, who is on \
+     it and what they can use. Run this from your own terminal outside an AI session.";
 
 /// A response the daemon answered with a non-success status.
 ///

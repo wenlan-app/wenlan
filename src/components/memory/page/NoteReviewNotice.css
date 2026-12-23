@@ -49,6 +49,11 @@
   color: var(--mem-text-secondary, #666);
 }
 
+.note-review-notice__list {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
 .note-review-notice__actions {
   justify-content: flex-end;
   flex-shrink: 0;

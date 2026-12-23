@@ -49,9 +49,9 @@ python3 scripts/negative-controls/windows-probes-negative-controls.py
 
 ## Scratch runs
 
-For a helper or agent job (Codex included), linked from the root `AGENTS.md`.
+For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
 
-- The helper AI tool runs in its own session under its native login. Never copy its
+- The worker AI tool runs in its own session under its native login. Never copy its
   login files into a temporary home for that session.
 - Every Wenlan process the job starts for testing (daemon, CLI, MCP) is scratch: first
   unset the tool-folder variables as `scripts/product-check.sh` does, then start the
@@ -59,7 +59,7 @@ For a helper or agent job (Codex included), linked from the root `AGENTS.md`.
   out as `product-check.sh --fresh` builds it, source the `scratch.env` it writes, and
   start `wenlan-mcp --origin-url "$WENLAN_HOST"`. These never write the maintainer's
   real home or data folders.
-- The helper's own Wenlan tools stay on the real library, so it uses them only for what
+- The worker's own Wenlan tools stay on the real library, so it uses them only for what
   the brief asks (such as saving a handoff), never to test a change.
 
 ## Lock owner probe: four statuses

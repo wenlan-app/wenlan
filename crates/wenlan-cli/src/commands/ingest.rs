@@ -20,7 +20,7 @@ use wenlan_core::folder_check::plain_path;
 
 use crate::client::{SyncStats, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
-use wenlan_types::sources::Source;
+use wenlan_types::sources::{Source, PAGE_WAITS_FOR_MODEL};
 
 #[derive(clap::Subcommand)]
 pub enum SourcesCommand {
@@ -233,7 +233,12 @@ pub async fn run_sources(
                     text
                 }
             };
-            let req = save_request(url, title, label, content, create_only)?;
+            let mut req = save_request(url, title, label, content, create_only)?;
+            // Named in the request, not only in the header: the header alone
+            // says this terminal is limited to that Space (`WENLAN_SPACE`).
+            if let Some(space) = space {
+                req.space = wenlan_types::WriteSpaceTarget::Named(space.to_string());
+            }
             let resp = client.save_source(&req).await.map_err(|error| {
                 if create_only && is_conflict(&error) {
                     anyhow::anyhow!(
@@ -290,7 +295,6 @@ fn save_request(
         .map(|label| label.trim().to_ascii_lowercase())
         .filter(|label| !label.is_empty())
         .map(|label| std::collections::HashMap::from([("source_label".to_string(), label)]));
-    // The Space travels in the client's Space header, like `capture`.
     Ok(wenlan_types::requests::IngestWebpageRequest {
         url,
         title,
@@ -479,6 +483,7 @@ fn skip_reason_text(code: &str) -> &str {
         "unreadable" => "could not be opened, so nothing from it was changed; check its permissions and sync again",
         "too_large_kept" => "is now too large to read, so Wenlan keeps the text it read before; split the file to update it",
         "link_index" => "is a list of links; the notes it links to are read instead",
+        PAGE_WAITS_FOR_MODEL => "was read and can be searched, but has no page until an AI model is ready to make one; see `wenlan steep status`",
         "wenlan_page" => "is one of Wenlan's own pages",
         "empty" => "has no text",
         "too_short" => "has too little text",

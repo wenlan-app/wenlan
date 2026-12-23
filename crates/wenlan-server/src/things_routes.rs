@@ -260,8 +260,11 @@ pub async fn handle_get_thing(
     }
     // Only things this caller can see are offered to merge (UX-THING-3).
     for other in db.thing_merge_proposals(&id).await? {
-        if db.get_thing(&other.id, &scope).await?.is_some() {
-            detail.merge_proposals.push(other);
+        if let Some(seen) = db.get_thing(&other.id, &scope).await? {
+            detail.merge_proposals.push(wenlan_types::ThingRef {
+                title: seen.title,
+                ..other
+            });
         }
     }
     Ok(Json(detail))
@@ -271,15 +274,16 @@ pub async fn handle_get_thing(
 ///
 /// The thing's map of points, which its recap and mind map read, with the
 /// changes waiting for the person. A thing nothing wrote a map for answers an
-/// empty map at revision 0. 404 when the thing is unknown or out of scope.
+/// empty map at revision 0. Points from another Space than the caller's are
+/// left out. 404 when the thing is unknown or out of scope.
 pub async fn handle_get_thing_map(
     State(state): State<SharedState>,
     SpaceHeader(header_space): SpaceHeader,
     Path(id): Path<String>,
 ) -> Result<Json<ThingMapResponse>, ServerError> {
     let db = open_db(&state).await?;
-    visible_thing(&db, header_space.as_deref(), &id).await?;
-    Ok(Json(db.get_thing_map(&id).await?))
+    let scope = visible_thing(&db, header_space.as_deref(), &id).await?;
+    Ok(Json(db.get_thing_map_in(&id, &scope).await?))
 }
 
 /// POST /api/things/{id}/map/ops
@@ -303,9 +307,9 @@ pub async fn handle_thing_map_ops(
         ThingMapAuthor::Ai
     };
     let db = open_db(&state).await?;
-    visible_thing(&db, header_space.as_deref(), &id).await?;
+    let scope = visible_thing(&db, header_space.as_deref(), &id).await?;
     let (map, proposed) = db
-        .apply_thing_map_ops(&id, by, request.expected_revision, &request.ops)
+        .apply_thing_map_ops_in(&id, by, request.expected_revision, &request.ops, &scope)
         .await?;
     Ok(Json(ThingMapOpsResponse { map, proposed }))
 }
@@ -394,12 +398,17 @@ async fn thing_to_report(
     let Some(thing) = things.pop() else {
         return Ok(None);
     };
-    let Some(title) = thing.title.filter(|title| !title.trim().is_empty()) else {
+    // Named only when the caller's Space sees it, as that Space names it.
+    let Ok(scope) = visible_thing(db, header_space, &thing.id).await else {
         return Ok(None);
     };
-    if visible_thing(db, header_space, &thing.id).await.is_err() {
+    let seen = db.get_thing(&thing.id, &scope).await?;
+    let Some(title) = seen
+        .and_then(|seen| seen.title)
+        .filter(|title| !title.trim().is_empty())
+    else {
         return Ok(None);
-    }
+    };
     {
         let mut reported = reported
             .lock()

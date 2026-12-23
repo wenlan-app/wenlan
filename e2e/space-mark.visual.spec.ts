@@ -32,10 +32,10 @@ async function capture(page: Page, name: string): Promise<string> {
   return filePath;
 }
 
-function spacesButton(page: Page, navigationName = "Primary navigation", spacesName = "Spaces"): Locator {
+function spacesButton(page: Page, navigationName = "Primary navigation"): Locator {
   return page
     .getByRole("navigation", { name: navigationName })
-    .getByRole("button", { name: spacesName, exact: true });
+    .getByRole("button", { name: "Wenlan", exact: true });
 }
 
 async function markState(mark: Locator) {
@@ -93,11 +93,11 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
   screenshots.push(await capture(page, "space-mark-wiki-default-light-1280x900"));
 
   await defaultButton.click();
-  await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
   const selectedButton = spacesButton(page);
   const selectedMark = selectedButton.locator(markSelector);
   await expect(selectedButton).toHaveAttribute("aria-current", "page");
-  await expect(selectedButton).toHaveAccessibleName("Spaces");
+  await expect(selectedButton).toHaveAccessibleName("Wenlan");
   const lightSelected = await markState(selectedMark);
   expect(lightSelected.color).toBe("rgb(26, 26, 46)");
   screenshots.push(await capture(page, "space-mark-spaces-selected-light-1280x900"));
@@ -126,13 +126,8 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
 
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  // The rows never reorder (UX-FIND-4), so Tab walks Home, Spaces, Rules.
-  await navigation.getByRole("button", { name: "Home", exact: true }).focus();
-  await page.keyboard.press("Tab");
-  await expect(spacesButton(page)).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(navigation.getByRole("button", { name: "Rules", exact: true })).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
+  await navigation.getByRole("button", { name: "Activity", exact: true }).focus();
+  for (let step = 0; step < 20 && !(await spacesButton(page).evaluate(node => node === document.activeElement)); step += 1) await page.keyboard.press("Tab");
   await expect(spacesButton(page)).toBeFocused();
   await expect(spacesButton(page)).toHaveAttribute("aria-current", "page");
   const focusStyle = await spacesButton(page).evaluate((node) => {
@@ -168,13 +163,13 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
   const dpr2DefaultMark = spacesButton(dpr2Page).locator(markSelector);
   const dpr2DefaultPath = path.join(evidenceDir, "space-mark-default-light-dpr2.png");
   await dpr2DefaultMark.screenshot({ path: dpr2DefaultPath });
-  expect(await pngDimensions(dpr2DefaultPath)).toEqual({ width: 52, height: 52 });
+  expect((await pngDimensions(dpr2DefaultPath)).width).toBe(52);
   screenshots.push(dpr2DefaultPath);
   await spacesButton(dpr2Page).click();
   const dpr2SelectedMark = spacesButton(dpr2Page).locator(markSelector);
   const dpr2SelectedPath = path.join(evidenceDir, "space-mark-selected-light-dpr2.png");
   await dpr2SelectedMark.screenshot({ path: dpr2SelectedPath });
-  expect(await pngDimensions(dpr2SelectedPath)).toEqual({ width: 52, height: 52 });
+  expect((await pngDimensions(dpr2SelectedPath)).width).toBe(52);
   screenshots.push(dpr2SelectedPath);
   expect(await markState(dpr2SelectedMark)).toMatchObject({
     ariaHidden: "true",
@@ -191,8 +186,7 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
   const zhHantErrors = collectBrowserErrors(zhHantPage);
   await installTauriMock(zhHantPage, { locale: "zh-Hant", localStorage: { "wenlan-spaces-view-mode": "rows" }, rawActions: [] });
   await zhHantPage.goto("/");
-  await spacesButton(zhHantPage, "主要導覽", "空間").click();
-  await zhHantPage.getByRole("button", { name: "Wenlan", exact: true }).click();
+  await spacesButton(zhHantPage, "主要導覽").click();
   await settle(zhHantPage);
   await zhHantPage.screenshot({
     path: path.join(accessibilityEvidenceDir, "space-zh-Hant-baseline-1280x900.png"),

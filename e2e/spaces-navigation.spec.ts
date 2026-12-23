@@ -23,26 +23,24 @@ test("Wiki -> Spaces -> Space -> Page -> back and Space -> global Topics -> Topi
   const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
   await openPrimaryDestination(page, "Docs");
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
-  const wiki = primaryNavigation.getByRole("button", { name: "Docs", exact: true });
+  const wiki = primaryNavigation.getByRole("button", { name: "Pages", exact: true });
   await expect(wiki).toHaveAttribute("aria-current", "page");
-  await expect(primaryNavigation.getByRole("button", { name: "Home", exact: true })).not.toHaveAttribute("aria-current");
-  await expect(primaryNavigation.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
 
-  await primaryNavigation.getByRole("button", { name: "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
-  await expect(primaryNavigation.getByRole("button", { name: "Docs" })).toHaveAttribute("aria-current", "page");
+  await primaryNavigation.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(primaryNavigation.getByRole("button", { name: "Pages" })).toHaveAttribute("aria-current", "page");
   await openWikiNote(page, "Independent research");
   await expect(page.getByRole("heading", { level: 1, name: "Independent research" })).toBeVisible();
-  await expect(primaryNavigation.getByRole("button", { name: "Docs" })).toHaveAttribute("aria-current", "page");
+  await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveText(/Independent research/);
   await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
 
   await openWikiNote(page, "Fixture architecture");
   const wikiContent = page.locator(".wiki-workspace-content");
   await wikiContent.evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await expect.poll(() => wikiContent.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
 
-  await primaryNavigation.getByRole("button", { name: "Spaces", exact: true }).click();
+  await primaryNavigation.getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
   await expect.poll(() => page.locator("main").evaluate((node) => node.scrollTop)).toBe(0);
@@ -54,14 +52,13 @@ test("Wiki -> Spaces -> Space -> Page -> back and Space -> global Topics -> Topi
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Recent spaces" })).toHaveCount(0);
-  const spaces = primaryNavigation.getByRole("button", { name: "Spaces", exact: true });
+  const spaces = primaryNavigation.getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(spaces).toHaveAttribute("aria-current", "page");
   await expect(spaces).not.toHaveAttribute("aria-pressed");
   await wenlanRow.getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(spaces).toHaveAttribute("aria-current", "page");
 
   await page.getByRole("button", { name: /Fixture architecture/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Fixture architecture" })).toBeVisible();
@@ -73,14 +70,15 @@ test("Wiki -> Spaces -> Space -> Page -> back and Space -> global Topics -> Topi
   await page.keyboard.press("Escape");
 
   // Topic history returns to global Topics, then the graph it opens from,
-  // then the previous Space.
+  // the page list the graph opens from, then the previous Space.
   await expect(page.getByRole("heading", { level: 1, name: "Topics", exact: true })).toBeVisible();
   await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByTestId("atlas-view")).toBeVisible();
   await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(primaryNavigation.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "Recent spaces" })).toHaveCount(0);
   await expect(spaces).not.toHaveAttribute("aria-pressed");
   expect(browserErrors.pageErrors).toEqual([]);

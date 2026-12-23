@@ -44,12 +44,17 @@ const EMPTY: Record<string, unknown> = {
   get_pending_contradictions: [], list_decisions_cmd: [], list_decision_domains_cmd: [], list_activities: [],
   list_agent_activity: [], list_sources: [], read_source_dir: [], get_nurture_cards_cmd: [], get_chunks: [],
   list_working_on: [],
+  // The example is on no team; the sidebar waits for these before showing any page.
+  list_shares: { shares: [] }, team_status: { team: null, members: [], spaces: [] }, team_memberships: [], team_joined_library: { teams: [] },
   active_import_batches_cmd: { batches: [] },
   list_refinements: { proposals: [] },
   list_communities: { schema_version: "1", communities: [], next_cursor: null },
   list_all_tags: { tags: [], document_tags: {}, categories: [], document_categories: {} },
   list_orphan_links: { min_count: 2, orphan_labels: [] },
   list_new_material: { items: [], total: 0, kinds: {}, held: 0 },
+  get_space_folders: false, knowledge_folders_list: { folders: [], truncated: false }, get_space_brief: null,
+  list_set_aside_material: { groups: [] }, get_skills_from_library_enabled: false, suggest_repo_wiki: { candidates: [] },
+  distill_review: { pages_created: 0, scoped: false, created_ids: [], pending: [], stale_pages: [], stale_truncated: false, orphan_topics: [] },
   repair_recovery: null, get_pending_revision: null, get_repo_wiki: null,
 };
 

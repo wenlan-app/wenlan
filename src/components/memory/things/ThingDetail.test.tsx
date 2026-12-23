@@ -367,12 +367,12 @@ describe("ThingDetail", () => {
   it("UX-CHAT-5: conversations waiting for a model are said apart from ones it didn't get", async () => {
     vi.mocked(getThing).mockResolvedValue({ ...tagline, waiting: 1 });
     renderThing();
-    expect(await screen.findByText("One conversation will be read once AI is available.")).toBeTruthy();
+    expect(await screen.findByText("One conversation will be read once AI is available. Turn on background AI and add or update Claude Code, or choose Anthropic as the synthesis model in Settings.")).toBeTruthy();
     expect(screen.queryByText(/Didn't get/)).toBeNull();
     cleanup();
     vi.mocked(getThing).mockResolvedValue({ ...tagline, waiting: 3, unread: 1 });
     renderThing();
-    expect(await screen.findByText("3 conversations will be read once AI is available.")).toBeTruthy();
+    expect(await screen.findByText("3 conversations will be read once AI is available. Turn on background AI and add or update Claude Code, or choose Anthropic as the synthesis model in Settings.")).toBeTruthy();
     expect(screen.getByText("Didn't get one conversation.")).toBeTruthy();
     cleanup();
     vi.mocked(getThing).mockResolvedValue(tagline);
@@ -387,7 +387,7 @@ describe("ThingDetail", () => {
       vi.mocked(getThing).mockResolvedValue({ ...tagline, unread: 1, unread_tools: ["cursor"], waiting: 2 });
       renderThing();
       expect(await screen.findByText("沒拿到 Cursor 的 1 段對話。")).toBeTruthy();
-      expect(screen.getByText("有 2 段對話等 AI 可以用了再讀。")).toBeTruthy();
+      expect(screen.getByText("有 2 段對話等 AI 可以用了再讀。請打開背景 AI，並加入或更新 Claude Code，或在設定裡把整理模型選為 Anthropic。")).toBeTruthy();
       cleanup();
       vi.mocked(getThing).mockResolvedValue({ ...tagline, unread: 3 });
       renderThing();

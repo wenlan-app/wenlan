@@ -10,7 +10,9 @@ It does keep a local record of its own use, in two tables of the same database t
 
 Two of those descriptions carry your own words. A search stores the query you typed. Forgetting a memory stores its title, deliberately, because the memory itself is gone by then and the title could not be looked up later. The other table records which memory was read and when; results that are pages rather than memories are left out of both.
 
-Some of this is cleared as you go: deleting a memory removes its read records, and `wenlan cleanup-legacy-captures` clears both tables. Nothing expires rows with age, so otherwise this history grows for the life of the install. Deleting the database, as described under "Data deletion" below, deletes it too.
+Three more places can hold your words. A capture Wenlan turned away, or stored but flagged as a near copy, is listed with the start of its text for 30 days; one turned away because it looks like a key or password is listed without its text. The two notes that mark your first saved and first recalled memory quote the start of that memory. And `files-mirror/` in the data folder holds readable copies of your pages and memories and a log of every change.
+
+Some of this is cleared as you go: deleting a memory removes its read records, and `wenlan cleanup-legacy-captures` clears both tables. The words of a search are erased after 90 days, once a day while Wenlan runs, here and in the list of what a conversation looked up; that a search happened, when, by which agent and which memories it found stays. Nothing else in these two tables expires with age, so the rest of this history grows for the life of the install. A backup of the database that you or an update made earlier, and the older file copy Wenlan sets aside when it rebuilds a missing database, still hold the words they held then. Deleting the database, as described under "Data deletion" below, deletes it too.
 
 One thing is automatic, and you switch it on yourself. When you connect a folder as a source, Wenlan watches it and reads changed files without asking again for each one -- it syncs that folder once at startup and then whenever a file in it changes. Choosing the folder is the consent; each individual file is not a separate prompt.
 
@@ -95,7 +97,8 @@ client to retrieve. The profile is not a sensitive-content classifier.
 
 Query-only limits knowledge operations, not all side effects: `recall` records
 the query and accessed memory identifiers in the local activity history
-described above. That history does not expire by age. The profile does not
+described above. The query is erased after 90 days; the rest of that history does
+not expire by age. The profile does not
 expose tools to save, edit or delete knowledge, so local deletion controls
 remain separate from the query connector. Disconnecting a client does not
 delete content that the client or its provider has already received.
@@ -127,7 +130,9 @@ returned knowledge as part of the conversation.
 
 The public MCP endpoint is `https://relay.wenlan.app/mcp`. OAuth grants access
 only to what was approved during pairing: one existing Space, or the whole
-library. A one-Space grant does not include new Spaces. A whole-library grant
+library. A one-Space grant does not include new Spaces, not even one that later
+takes the same name: if the approved Space is renamed or deleted, the
+connection stops reading and saving until you connect it again. A whole-library grant
 reaches every Space, including Spaces created later, plus everything not in a
 Space. Normal desktop pairing does not require a separate
 Wenlan email/password account. A search-only grant (scope `wenlan:query`)
@@ -320,7 +325,13 @@ Wenlan's legacy relay, at `origin-relay.originmemory.workers.dev`, is run by thi
 
 ## Data deletion
 
-- Delete individual memories: `/wenlan forget <id>` in the plugin.
+- Forget a memory (`/wenlan forget <id>` in the plugin) or archive a page: it no longer shows up in search or in lists, and you can restore it. Its text is kept, in the database and in `files-mirror/`, and for a page also in `archive/` in the pages folder.
+- Delete a page or a memory permanently in the app: this cannot be undone, and only you can do it, not an AI tool. It removes the text and its earlier versions from the database, the copies Wenlan set aside in the pages folder, the file kept from an AI chat for that page, the readable copies, and a refused or flagged capture that belongs to that memory. The copies in `files-mirror/`, its change log included, and in a cloud folder you chose go within a few minutes, while Wenlan runs. What stays:
+  - A record that something was deleted, with its title.
+  - The searches you and your AI tools made, with the words searched for.
+  - Other pages and memories that quote it or were written from it. Deleting an imported chat's page does not delete the chat's memories, and importing a newer export of that chat brings back what is in it. The note about your first recall also keeps the opening words it quoted.
+  - In a folder you share with others, or a team server: Wenlan puts an empty delete marker there and removes the files your own computers wrote. Files other members wrote, change proposals, delete markers written by earlier versions of Wenlan, and copies other people already have stay. An edit you made on another of your computers before the delete, and synced only afterwards, leaves the folder when this computer syncs again; that computer keeps it, archived. A team server keeps its earlier versions. A member whose Wenlan is 0.24.0 or older is the exception: their copy becomes an empty archived page titled "Deleted page" (the text is only in its history), and restoring it brings an empty page back for everyone: update every member's Wenlan before you delete a shared page for good.
+  - The database copies Wenlan makes before an upgrade (`pre_migration_*_backup.db`, the newest three), fragments in the database file's unused space until something else is written there, single words in the search index until it is tidied, your own backups, and older versions your cloud service keeps.
 - Delete everything: remove `~/.wenlan/` and your platform data directory (`~/Library/Application Support/wenlan/` on macOS, `~/.local/share/wenlan/` on Linux, `%LOCALAPPDATA%\wenlan\` on Windows). An install upgraded from Origin still holds a full copy of its data in `~/.origin/` and in the sibling `origin` data folder (`~/Library/Application Support/origin/` on macOS, `~/.local/share/origin/` on Linux, `%LOCALAPPDATA%\origin\` on Windows); delete or copy those two as well. Three things sit outside all of those:
 
   - `~/.config/wenlan-mcp/` holds the Remote Access identifier, which doubles as that feature's shared secret, and the MCP bearer token if you generated one. Neither is removed with the folders above.
@@ -340,4 +351,4 @@ GitHub issues are public. Do not post memory content, access tokens, Remote
 Access identifiers or unredacted logs there. Ask for a private contact method
 before sharing information needed for an individual data request.
 
-Last updated: 2026-09-09.
+Last updated: 2026-12-23.

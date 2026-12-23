@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { expect, test } from "@playwright/test";
 import { installTauriMock } from "./tauriMock";
 
@@ -37,12 +38,11 @@ test("loads the whole app without a single request leaving the origin", async ({
 
   // A couple of surfaces beyond the first paint, so a lazily loaded chunk or an
   // image that only one view asks for is covered too.
-  const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
   for (const destination of ["Docs", "Spaces"]) {
-    await sidebar.getByRole("button", { name: destination, exact: true }).click();
+    await openPrimaryDestination(page, destination);
     if (destination === "Docs") {
       await expect(page.locator(".wiki-workspace")).toBeVisible();
-      await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
     } else {
       await expect(page.getByRole("heading", { level: 1, name: destination, exact: true })).toBeVisible();
     }

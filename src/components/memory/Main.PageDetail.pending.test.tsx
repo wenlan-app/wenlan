@@ -322,6 +322,8 @@ function renderMain(props: RenderMainProps = { initialPageId: "page-one" }, acce
 
 describe("Main published PageDetail navigation guards", () => {
   beforeEach(() => {
+    // Most of these walk the old sidebar; a test of the new one turns it on.
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
     vi.clearAllMocks();
     vi.mocked(listShares).mockResolvedValue([]);
     vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] } as never);

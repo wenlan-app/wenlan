@@ -6,8 +6,7 @@ async function enterSettings(page:Page) {
  await expect(page.locator(".memory-workspace-header")).toBeVisible();
  const show=page.getByRole("button",{name:"Show sidebar",exact:true});
  if(await show.isVisible()) await show.click();
- await page.locator(".identity-menu-trigger").click();
- await page.getByRole("menuitem",{name:"Settings",exact:true}).click();
+ await page.locator(".memory-sidebar").getByRole("button",{name:"Settings",exact:true}).click();
  await expect(page.locator("main h1")).toHaveText("General");
 }
 async function showSettingsSidebar(page:Page) {

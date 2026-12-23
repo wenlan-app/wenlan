@@ -38,8 +38,10 @@ pub async fn handle_list_pinned_memories(
 /// POST /api/memory/{id}/pin
 pub async fn handle_pin_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &id).await?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -53,8 +55,10 @@ pub async fn handle_pin_memory(
 /// POST /api/memory/{id}/unpin
 pub async fn handle_unpin_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &id).await?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?

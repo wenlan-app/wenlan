@@ -760,7 +760,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     "create space",
     post("/api/team/library/terminal", { action: "create_space", name: String(a.name), restricted: Boolean(a.restricted) }, AS_PERSON),
   ),
-  team_rename: (a) => put("/api/team", { name: String(a.name) }),
+  team_rename: (a) => http("PUT", "/api/team", { name: String(a.name) }, AS_PERSON),
   team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }, AS_PERSON),
   team_update_member: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }, AS_PERSON),
   team_remove_member: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}`, undefined, AS_PERSON),
@@ -772,20 +772,20 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_member_compromised: (a) => post(`/api/team/members/${enc(String(a.id))}/compromised${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}, AS_PERSON),
   team_member_tools: (a) => get(`/api/team/members/${enc(String(a.id))}/keys`),
   team_remove_member_tool: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}/keys/${enc(String(a.key))}`, undefined, AS_PERSON),
-  team_host_space: (a) => post("/api/team/spaces", { space: String(a.space), ...(a.everyone ? { everyone: a.everyone } : {}) }),
+  team_host_space: (a) => post("/api/team/spaces", { space: String(a.space), ...(a.everyone ? { everyone: a.everyone } : {}) }, AS_PERSON),
   team_joined_library: () => get("/api/team/joined/library", AS_PERSON),
   team_joined_page: (a) => get(`/api/team/joined/${enc(String(a.teamId))}/pages/${enc(String(a.pageId))}`, AS_PERSON),
   team_join: (a) => post("/api/team/join", { code: String(a.code), key: a.key ?? undefined }),
-  team_start: (a) => post("/api/team/start", { name: String(a.name), person: String(a.person), url: a.url ?? undefined }),
-  team_stop: () => post("/api/team/stop", {}),
+  team_start: (a) => post("/api/team/start", { name: String(a.name), person: String(a.person), url: a.url ?? undefined }, AS_PERSON),
+  team_stop: () => post("/api/team/stop", {}, AS_PERSON),
   team_firewall: () => get("/api/team/firewall"),
   // Windows' administrator prompt has no browser stand-in.
   team_firewall_allow: () => Promise.reject(new Error("declined")),
   team_remember_membership: (a) => post("/api/team/membership", { code: String(a.code) }, AS_PERSON),
-  team_forget_membership: (a) => del(`/api/team/membership?url=${encodeURIComponent(String(a.url))}`),
+  team_forget_membership: (a) => http("DELETE", `/api/team/membership?url=${encodeURIComponent(String(a.url))}`, undefined, AS_PERSON),
   join_team_space: (a) => post(`/api/spaces/${enc(String(a.localSpace))}/shared/sync`, { folder: "", member_name: null, member_id: null, host: { code: String(a.code), key: null, space: String(a.serverSpace) } }, AS_PERSON),
   share_page: (a) => post(`/api/pages/${enc(String(a.id))}/shared/sync`, { folder: String(a.folder) }),
-  stop_sharing_space: (a) => del(`/api/spaces/${enc(String(a.space))}/shared`),
+  stop_sharing_space: (a) => http("DELETE", `/api/spaces/${enc(String(a.space))}/shared`, undefined, AS_PERSON),
   share_library: (a) =>
     post("/api/library/shared/sync", {
       folder: String(a.folder),
@@ -1091,7 +1091,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   remove_page_look: (a) => del(`/api/pages/${enc(a.pageId)}/look`),
   restore_page_look: (a) => post(`/api/pages/${enc(a.pageId)}/look/restore`, { id: a.version ?? null }),
   report_page_look_error: (a) => post(`/api/pages/${enc(a.pageId)}/look/error`, { message: a.message }),
-  get_session_detail: (a) => get(`/api/sessions/${enc(a.sessionId)}`),
+  get_session_detail: (a) => get(`/api/sessions/${enc(a.sessionId)}`, AS_PERSON),
   set_page_review_required: (a) =>
     put(`/api/pages/${enc(a.pageId)}/review-required`, { required: a.required }),
   get_page_sentences: (a) => get(`/api/pages/${enc(a.pageId)}/sentences`),
@@ -1615,7 +1615,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     return daemonSentence(() => post("/api/skills/registry/remove/preview", { name: a.name, ...(a.tool ? { tool: a.tool } : {}) }, AS_PERSON));
   },
   create_space: (a) => { requireSourcePreview(); return post("/api/spaces", { name: a.name, description: a.description }); },
-  delete_space: (a) => del(`/api/spaces/${encodeURIComponent(a.name)}`).then(() => undefined),
+  delete_space: (a) => http("DELETE", `/api/spaces/${encodeURIComponent(a.name)}`, undefined, AS_PERSON).then(() => undefined),
   confirm_space: (a) => post(`/api/spaces/${encodeURIComponent(a.name)}/confirm`, {}).then(() => undefined),
   reorder_space: (a) => post("/api/spaces/reorder", { name: a.name, new_order: a.newOrder }).then(() => undefined),
   toggle_space_starred: async (a) => Boolean((await post(`/api/spaces/${encodeURIComponent(a.name)}/star`, {})).starred),
@@ -1637,14 +1637,14 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // falls back to Brief items.
   list_things: () => get("/api/things").then((r) => r?.things ?? []).catch(() => []),
   list_thing_night_points: () => get("/api/things/points").then((r) => r?.things ?? []).catch(() => []),
-  get_thing: (a) => get(`/api/things/${enc(String(a?.id ?? ""))}`),
+  get_thing: (a) => get(`/api/things/${enc(String(a?.id ?? ""))}`, AS_PERSON),
   get_thing_map: (a) => get(`/api/things/${enc(String(a?.id ?? ""))}/map`),
   // Conversation words (UX-FIND-1/2). An older daemon has no route: no hits.
   search_conversations: (a) =>
-    get(`/api/conversations/search?q=${enc(String(a?.query ?? ""))}&limit=${Number(a?.limit ?? 5)}`)
+    get(`/api/conversations/search?q=${enc(String(a?.query ?? ""))}&limit=${Number(a?.limit ?? 5)}`, AS_PERSON)
       .then((r) => r?.hits ?? []).catch(() => []),
-  get_conversation_lines: (a) => get(`/api/sessions/${enc(String(a?.sessionId ?? ""))}/lines`),
-  get_memory_said: (a) => get(`/api/memories/${enc(String(a?.sourceId ?? ""))}/said`),
+  get_conversation_lines: (a) => get(`/api/sessions/${enc(String(a?.sessionId ?? ""))}/lines`, AS_PERSON),
+  get_memory_said: (a) => get(`/api/memories/${enc(String(a?.sourceId ?? ""))}/said`, AS_PERSON),
   rename_thing: (a) =>
     patch(`/api/things/${enc(String(a?.id ?? ""))}`, { title: a?.title }, AS_PERSON),
   hide_thing: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/hide`, {}, AS_PERSON),
@@ -1697,10 +1697,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const newName = normalizedSpace(a?.newName);
     if (!name || !newName) throw new Error("A Space name is required");
     if (isWebBuild()) {
-      return put(`/api/spaces/${enc(name)}`, {
+      return http("PUT", `/api/spaces/${enc(name)}`, {
         new_name: newName,
         description: typeof a?.description === "string" ? a.description : null,
-      });
+      }, AS_PERSON);
     }
     const spaces = await listPreviewSpaces();
     const current = spaces.find((space) => space.name === name);
@@ -2249,10 +2249,8 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // app/src/search.rs `list_pending_imports`
   list_pending_imports: () => get("/api/import/state"),
   // app/src/search.rs `sync_registered_source`: every source syncs through the daemon.
-  // app/src/search.rs `list_unreadable_files`: the paths alone.
-  list_unreadable_files: (a) =>
-    get(`/api/sources/${enc(String(a?.id ?? ""))}/unreadable-files`).then((files) =>
-      Array.isArray(files) ? files.map((file) => file.path) : []),
+  // app/src/search.rs `list_unreadable_files`
+  list_unreadable_files: (a) => get(`/api/sources/${enc(String(a?.id ?? ""))}/unreadable-files`),
   sync_registered_source: (a) =>
     post(`/api/sources/${enc(String(a?.id ?? ""))}/sync`).then((stats) => ({
       files_found: stats?.files_found ?? 0,

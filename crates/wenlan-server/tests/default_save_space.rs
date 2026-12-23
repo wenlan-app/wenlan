@@ -442,6 +442,12 @@ async fn saved_webpage_source_follows_write_space_precedence() {
             header,
         )
         .await;
+        if header.is_some() {
+            // Limited to one Space, the caller is not told which other has it.
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+            assert!(!refused.to_string().contains("shared"), "{refused}");
+            continue;
+        }
         assert_eq!(status, StatusCode::CONFLICT, "{refused}");
         assert_eq!(
             refused["error"],

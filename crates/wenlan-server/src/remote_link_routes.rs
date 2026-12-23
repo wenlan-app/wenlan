@@ -36,6 +36,11 @@ use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::SharedState;
 
+#[cfg(windows)]
+const SIDECAR: &str = "wenlan-mcp.exe";
+#[cfg(not(windows))]
+const SIDECAR: &str = "wenlan-mcp";
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RemoteLinkInitError {
     #[error("remote link executable path is unavailable")]
@@ -75,11 +80,7 @@ pub fn supervisor_config(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or(RemoteLinkInitError::ExecutablePath)?;
-    #[cfg(windows)]
-    let sidecar_name = "wenlan-mcp.exe";
-    #[cfg(not(windows))]
-    let sidecar_name = "wenlan-mcp";
-    let mcp_binary = parent.join(sidecar_name);
+    let mcp_binary = parent.join(SIDECAR);
     if !mcp_binary.is_file() {
         return Err(RemoteLinkInitError::MissingSidecar);
     }
@@ -102,6 +103,34 @@ pub fn supervisor_config_from_environment(
         scratch_data_dir,
         store_override,
     )
+}
+
+/// Records which Space a one-Space web connection was allowed into, before the
+/// connection starts. From then on a different Space with the same name is
+/// refused (`space_header::guard_space_id`). A name no Space has now is
+/// recorded as such, so a Space made later under it is not let in either.
+pub async fn bind_web_access_space(
+    supervisor: &wenlan_remote_link::supervisor::RemoteLinkSupervisor,
+    db: Option<&wenlan_core::db::MemoryDB>,
+) {
+    let store = supervisor.store();
+    let Ok(Some(profile)) = store.load() else {
+        return;
+    };
+    if !profile.enabled() || profile.whole_library() || profile.space_id().is_some() {
+        return;
+    }
+    let Some(db) = db else { return };
+    let id = match db.get_space_without_private_counts(profile.space()).await {
+        Ok(space) => space.map_or_else(|| "no-such-space".to_string(), |space| space.id),
+        Err(error) => {
+            tracing::warn!("web access could not look up its Space: {error}");
+            return;
+        }
+    };
+    if let Err(error) = store.bind_space_id(profile.revision(), &id) {
+        tracing::warn!("web access could not record its Space: {error}");
+    }
 }
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
@@ -189,9 +218,13 @@ pub async fn reload(
     // Reloads serialize with stop and each other. Read the supervisor only
     // after acquiring the control lock so a reload queued behind another
     // reload sees the supervisor that was just installed.
-    let (supervisor, bound_port) = {
+    let (supervisor, bound_port, db) = {
         let state = state.read().await;
-        (state.remote_link.clone(), state.bound_port)
+        (
+            state.remote_link.clone(),
+            state.bound_port,
+            state.db.clone(),
+        )
     };
     if control.update_inhibited && !request.update_recovery {
         return Err(control_error(RemoteLinkError::ReloadFailed));
@@ -220,6 +253,7 @@ pub async fn reload(
             control.update_inhibited = false;
             return Ok(Json(status));
         }
+        bind_web_access_space(&supervisor, db.as_deref()).await;
         supervisor
             .reload()
             .await
@@ -252,6 +286,7 @@ pub async fn reload(
     let supervisor = std::sync::Arc::new(
         wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(config),
     );
+    bind_web_access_space(&supervisor, db.as_deref()).await;
     supervisor
         .start_from_saved_profile()
         .await
@@ -418,7 +453,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let executable = temp.path().join("wenlan-server");
         fs::write(&executable, b"").unwrap();
-        fs::write(temp.path().join("wenlan-mcp"), b"").unwrap();
+        fs::write(temp.path().join(SIDECAR), b"").unwrap();
         assert!(
             supervisor_config("http://127.0.0.1:7878".into(), &executable, true, None,)
                 .unwrap()
@@ -431,7 +466,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let executable = temp.path().join("wenlan-server");
         fs::write(&executable, b"").unwrap();
-        fs::write(temp.path().join("wenlan-mcp"), b"").unwrap();
+        fs::write(temp.path().join(SIDECAR), b"").unwrap();
         let store = temp.path().join("isolated-link");
         let config = supervisor_config(
             "http://127.0.0.1:7878".into(),
@@ -442,7 +477,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(config.store_dir, store);
-        assert_eq!(config.mcp_binary, temp.path().join("wenlan-mcp"));
+        assert_eq!(config.mcp_binary, temp.path().join(SIDECAR));
     }
 
     #[test]
@@ -677,7 +712,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let executable = temp.path().join("wenlan-server");
         fs::write(&executable, b"").unwrap();
-        fs::write(temp.path().join("wenlan-mcp"), b"").unwrap();
+        fs::write(temp.path().join(SIDECAR), b"").unwrap();
         let config = supervisor_config(
             "http://127.0.0.1:7878".into(),
             &executable,
@@ -687,6 +722,45 @@ mod tests {
         .unwrap()
         .expect("installed data roots allow profile resume");
         assert_eq!(config.store_dir, temp.path().join("separate-profile"));
+    }
+
+    #[tokio::test]
+    async fn web_access_is_bound_to_the_space_it_was_allowed_into() {
+        let temp = tempdir().unwrap();
+        let db = wenlan_core::db::MemoryDB::new(
+            &temp.path().join("db"),
+            std::sync::Arc::new(wenlan_core::events::NoopEmitter),
+        )
+        .await
+        .unwrap();
+        let supervisor = wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(
+            wenlan_remote_link::supervisor::RemoteLinkConfig {
+                store_dir: temp.path().join("profile"),
+                mcp_binary: temp.path().join("wenlan-mcp"),
+                daemon_origin_url: "http://127.0.0.1:7878".into(),
+            },
+        );
+        let store = supervisor.store();
+        let off = store.configure(None, "Trip").unwrap();
+        store.enable(off.revision()).unwrap();
+        let bound = || {
+            store
+                .load()
+                .unwrap()
+                .unwrap()
+                .space_id()
+                .map(str::to_string)
+        };
+
+        let first = db.create_space("Trip", None, false).await.unwrap().id;
+        bind_web_access_space(&supervisor, Some(&db)).await;
+        assert_eq!(bound().as_deref(), Some(first.as_str()));
+        // Another Space with the name does not take its place on a restart.
+        db.delete_space("Trip", "delete").await.unwrap();
+        let second = db.create_space("Trip", None, false).await.unwrap().id;
+        assert_ne!(first, second);
+        bind_web_access_space(&supervisor, Some(&db)).await;
+        assert_eq!(bound().as_deref(), Some(first.as_str()));
     }
 
     #[test]

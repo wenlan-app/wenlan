@@ -171,8 +171,8 @@ pub(crate) async fn waits_for(state: &SharedState) -> Option<MemoryTopicProblem>
     if !wenlan_core::config::load_config().background_ai_enabled() {
         return Some(MemoryTopicProblem::OnDemand);
     }
-    let model = crate::things_intake::group_model(state).await;
-    model.is_none().then_some(MemoryTopicProblem::NoModel)
+    let ready = crate::things_intake::group_model_ready(state).await;
+    (!ready).then_some(MemoryTopicProblem::NoModel)
 }
 
 async fn run(

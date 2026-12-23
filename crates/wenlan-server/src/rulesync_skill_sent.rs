@@ -485,7 +485,7 @@ pub(crate) fn send_tool_edits(
     let mut sent = crate::rulesync_routes::PlainEditsSent::default();
     for (card, by_ai_tool, twin) in cards {
         let taken = if by_ai_tool {
-            flow_agent_save(setup, &card, &render)
+            flow_waiting_save(setup, &card, &render)
                 .map(|result| result.map_or_else(Vec::new, |sent| sent.written))
         } else if twin {
             use_the_newest(setup, &card, &render).inspect_err(|error| {
@@ -589,7 +589,15 @@ fn send(
         prepared,
         tools,
         connected,
-    } = plan_for_holders(setup, &mut store, card, &name, Some(tool), &render)?;
+    } = plan_for_holders(
+        setup,
+        &mut store,
+        card,
+        &name,
+        Some(tool),
+        &BTreeSet::new(),
+        &render,
+    )?;
     // Each tool keeps its own blank lines after the front matter, so an edit
     // of only those in the tool's own copy is taken with nothing sent. So is
     // an edit every other tool that holds the skill already has: only
@@ -858,6 +866,7 @@ fn plan_for_holders(
     card: &str,
     name: &str,
     own: Option<SavedSkillTool>,
+    added: &BTreeSet<PathBuf>,
     render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Planned> {
     let enrolled = setup.enrolled_target_ids()?;
@@ -925,7 +934,8 @@ fn plan_for_holders(
     let plain_changes = if own.is_none() && !has_shared_source {
         only_creates_plain_files(&preview.files)
     } else {
-        only_replaces_plain_files(&preview.files)
+        let (new, rest) = split_added(&preview.files, name, added);
+        only_creates_plain_files(&new) && only_replaces_plain_files(&rest)
     };
     ensure!(
         plain_changes,
@@ -1113,6 +1123,40 @@ fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
     })
 }
 
+/// `files` apart from the ones that write or take away the skill's `added`
+/// files and the folders made for them.
+fn split_added(
+    files: &[SkillDeliveryChange],
+    name: &str,
+    added: &BTreeSet<PathBuf>,
+) -> (Vec<SkillDeliveryChange>, Vec<SkillDeliveryChange>) {
+    files.iter().cloned().partition(|file| {
+        let folder = file.before.is_none() && file.after.as_ref().is_some_and(|f| f.directory)
+            || file.after.is_none() && file.before.as_ref().is_some_and(|f| f.directory);
+        added.iter().any(|path| {
+            path.ancestors()
+                .filter(|part| !part.as_os_str().is_empty() && (*part == path || folder))
+                .any(|part| {
+                    let part = part.to_string_lossy().replace('\\', "/");
+                    file.path.ends_with(&format!("/{name}/{part}"))
+                })
+        })
+    })
+}
+
+/// The files a save added, taken away again with the folders made for them.
+fn only_removes_plain_files(files: &[SkillDeliveryChange]) -> bool {
+    let undone: Vec<_> = files
+        .iter()
+        .cloned()
+        .map(|mut file| {
+            std::mem::swap(&mut file.before, &mut file.after);
+            file
+        })
+        .collect();
+    only_creates_plain_files(&undone)
+}
+
 /// A brand-new shared skill may be written to tools that do not have it yet:
 /// only new plain files, never one that overwrites, renames or can run.
 fn only_creates_plain_files(files: &[SkillDeliveryChange]) -> bool {
@@ -1195,6 +1239,28 @@ impl FlowResult {
     }
 }
 
+/// [`flow_agent_save`] for a save that already waits.
+fn flow_waiting_save(
+    setup: &Setup,
+    card: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Option<FlowResult>> {
+    {
+        let _lock = setup.lock()?;
+        let state = SkillStore::open(&setup.data)?.state;
+        let draft = state
+            .proposals
+            .get(card)
+            .context("this skill proposal is no longer current")?;
+        if let Candidate::Agent { files, .. } = &draft.source {
+            if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
+                bail!("{}", hold.sentence());
+            }
+        }
+    }
+    flow_agent_save(setup, card, render)
+}
+
 /// `flow_agent_save` with whether the daemon listens only on this computer
 /// given, so that the refusal can be tested.
 pub(crate) fn flow_agent_save_where(
@@ -1260,7 +1326,15 @@ pub(crate) fn flow_agent_save_where(
         prepared,
         tools,
         connected,
-    } = plan_for_holders(setup, &mut store, card, &name, None, &render)?;
+    } = plan_for_holders(
+        setup,
+        &mut store,
+        card,
+        &name,
+        None,
+        &added_files(&before, &files),
+        &render,
+    )?;
     ensure!(!tools.is_empty(), "the save would reach no tool");
     if let Some(skill) = store.state.kept.get_mut(&name) {
         skill.shared_reviewed = connected.clone();
@@ -1374,7 +1448,11 @@ pub(super) fn save_hold(
                     return Ok(Some(hold));
                 }
             }
-            if !files.keys().eq(before.keys()) {
+            if before.keys().any(|path| !files.contains_key(path))
+                || !added_files(before, files)
+                    .iter()
+                    .all(|path| is_document(path))
+            {
                 return Ok(Some(SkillHold::FileAddedOrRemoved));
             }
         }
@@ -1481,6 +1559,47 @@ pub(super) fn save_hold(
         return Ok(Some(SkillHold::UnderReview));
     }
     Ok(None)
+}
+
+/// Why a save that already waits still waits: a check of [`save_hold`], or a
+/// file it adds. Such a save goes on only when it is made; one that has been
+/// shown to the person stays theirs to answer (UX-SKILL-50).
+pub(super) fn waiting_hold(
+    setup: &Setup,
+    state: &SkillState,
+    id: &str,
+    draft: &Draft,
+    files: &SkillFiles,
+) -> anyhow::Result<Option<SkillHold>> {
+    if let Some(hold) = save_hold(setup, state, id, draft, files)? {
+        return Ok(Some(hold));
+    }
+    if draft.scope != SavedSkillScope::Shared {
+        return Ok(None);
+    }
+    let before = match state.kept.get(&draft.name) {
+        Some(skill) => skill.shared.clone(),
+        None => setup.adopted_skill_source(&draft.name)?,
+    };
+    Ok(before
+        .is_some_and(|before| !added_files(&before, files).is_empty())
+        .then_some(SkillHold::FileAddedOrRemoved))
+}
+
+/// The files `after` has and `before` does not.
+fn added_files(before: &SkillFiles, after: &SkillFiles) -> BTreeSet<PathBuf> {
+    after
+        .keys()
+        .filter(|path| !before.contains_key(*path))
+        .cloned()
+        .collect()
+}
+
+/// A file people and AI tools only read, by its name.
+fn is_document(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "md" | "txt"))
 }
 
 /// Every connected tool that has the skill holds exactly `files`.
@@ -1635,6 +1754,7 @@ fn undo_flowed(
             waiting: Vec::new(),
         }));
     }
+    let added = added_files(&flowed.before, &flowed.after);
     store.state.keep(
         &flowed.name,
         SavedSkillScope::Shared,
@@ -1665,8 +1785,9 @@ fn undo_flowed(
         "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
         delivery.report.blocked.join("; ")
     );
+    let (taken, rest) = split_added(&delivery.changes(), &flowed.name, &added);
     ensure!(
-        only_replaces_plain_files(&delivery.changes()),
+        only_removes_plain_files(&taken) && only_replaces_plain_files(&rest),
         "A tool no longer has the skill, so {NOT_UNDOABLE}"
     );
     let at = now();

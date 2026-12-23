@@ -98,7 +98,7 @@ import AboutWenlanDialog from "./AboutWenlanDialog";
 import PairingApprovalDialog from "./PairingApprovalDialog";
 import RemoteAccessNotifier from "./RemoteAccessNotifier";
 import { searchResultTarget } from "../../lib/searchResultTarget";
-import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit } from "../../lib/recentPages";
+import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
 import { activeNavigationForView, navigationForSection, type View } from "./navigation/viewState";
@@ -132,6 +132,7 @@ import "./assets/collectionToolbar.css";
 import { folderScope, inventoryFolderPath, pageFolderPath } from "./pages/pageInventory";
 import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
+import { isTeamMemberMode } from "../../web/team";
 import { isWebBuild } from "../../web/runtime";
 import { useTeamAccess } from "../../web/teamAccess";
 
@@ -280,7 +281,9 @@ export default function Main({
     setSecondaryOpen(present);
     if (!present) { focusedGroup.current = "primary"; setActiveNoteGroupId("primary"); }
   }, []);
-  const [newSidebarOn] = useExperiment("new-sidebar");
+  // A team member's browser keeps the old sidebar, so nothing here may follow the new one.
+  const [newSidebarChoice] = useExperiment("new-sidebar");
+  const newSidebarOn = newSidebarChoice && !isTeamMemberMode();
   // The right group takes its whole strip with it when its last tab closes, so
   // focus it held falls to the page body: with the new sidebar it goes to the
   // group that stays. Off, it stays where it fell, as before.
@@ -1232,7 +1235,8 @@ export default function Main({
   const pageIdsOnSide = new Set((newSidebarOn ? pagesOnSide.filter((page) => scope.inScope(page.space)) : pagesOnSide).map((page) => page.id));
   const isRecentOnSide = (item: RecentSearchItem) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id);
   const recentOnSide = newSidebarOn ? recentSearchItems.filter(isRecentOnSide).slice(0, 6)
-    : scope.teams.length > 0 ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
+    // A team server's browser may be shared: only pages this member reads.
+    : scope.teams.length > 0 || isTeamMemberMode() ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
       : recentSearchItems.slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
@@ -1404,10 +1408,11 @@ export default function Main({
   }, [mobileSearchOpen, spaces]);
 
   const loadedPageStatusRef = useRef(new Map<string, Page["status"]>());
-  const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">) => {
+  const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">, notShown?: boolean) => {
     loadedPageStatusRef.current.set(page.id, page.status);
     if (page.status === "active") deletedPageIdsRef.current.delete(page.id);
-    recordRecentPageVisit(page);
+    if (notShown) renameRecentPage(page.id, page.title);
+    else recordRecentPageVisit(page);
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
   }, []);
@@ -1828,6 +1833,7 @@ export default function Main({
     <OrganizeActionsContext.Provider value={organizeActions}>
     <div
       className="memory-shell h-screen w-full"
+      data-new-sidebar={newSidebarOn || undefined}
       data-sidebar-layout={sidebarLayout}
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}
@@ -1942,7 +1948,7 @@ export default function Main({
             onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
             newSidebar={newSidebarOn}
-            onCreatePage={() => {
+            onCreatePage={newSidebarOn && exampleWiki ? undefined : () => {
               if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
               if (exampleWiki) { showExampleWikiReadOnly(); return; }
               const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;

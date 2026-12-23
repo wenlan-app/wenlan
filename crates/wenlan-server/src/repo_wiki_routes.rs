@@ -605,7 +605,7 @@ async fn handle_suggest(
     let space = registered_space(&db, &space).await?;
     let pages = exportable_pages(&db, &space).await?;
     let code_bases = db
-        .code_basis_locators_by_page()
+        .repository_code_bases()
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     let candidates = blocking(move || Ok(repo_wiki::candidates(&pages, &code_bases))).await?;
@@ -928,7 +928,7 @@ async fn gather(
     let mut pages = exportable_pages(db, space).await?;
     pages.retain(|page| !rulesync_team::is_master_page(&page.id));
     let code_bases = db
-        .code_basis_locators_by_page()
+        .repository_code_bases()
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     let concept_paths = wenlan_core::export::okf::concept_path_map(

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isTeamMemberMode } from "../../../web/team";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +29,7 @@ function tileRuleSum(store: HTMLElement): number {
 const { active, drafts } = vi.hoisted(() => ({ active: vi.fn(), drafts: vi.fn() }));
 vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: active, listAllDraftPages: drafts, listAllActivePagesExplicitBrowse: active, listAllDraftPagesExplicitBrowse: drafts, ARCHIVED_PAGES_QUERY_KEY: ["archived-pages"], listAllArchivedPagesExplicitBrowse: vi.fn().mockResolvedValue([]), isKnowledgePage: () => true }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
+vi.mock("../../../web/team", async (original) => ({ ...await original<typeof import("../../../web/team")>(), isTeamMemberMode: vi.fn(() => false) }));
 vi.mock("../../../lib/tauri", async (original) => ({
   ...await original<typeof import("../../../lib/tauri")>(),
   knowledgeFoldersList: vi.fn(),
@@ -458,7 +460,7 @@ describe("section list page", () => {
   it("UX-FIND-4: Docs shows folders as cards with their page counts, then the pages in no folder with when each last changed", async () => {
     const handlers = setup();
     const user = userEvent.setup();
-    expect(await screen.findByRole("heading", { level: 1, name: "Docs" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Pages" })).toBeInTheDocument();
     const folders = await screen.findByRole("list", { name: "Folders" });
     // Rules and Skills are sections of their own, never folders under Docs.
     expect(within(folders).getAllByRole("button").map((card) => card.textContent)).toEqual(["Work2", "Empty0"]);
@@ -471,6 +473,13 @@ describe("section list page", () => {
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "Pricing" }));
   });
 
+  it("keeps the name of the old sidebar's row in a team member's browser, which has no new sidebar", async () => {
+    vi.mocked(isTeamMemberMode).mockReturnValue(true);
+    setup();
+    expect(await screen.findByRole("heading", { level: 1, name: "Docs" })).toBeInTheDocument();
+    vi.mocked(isTeamMemberMode).mockReturnValue(false);
+  });
+
   it("UX-FIND-4: a folder lists its own folders and pages and leads back to Docs", async () => {
     const handlers = setup({ folderPath: "Work" });
     const user = userEvent.setup();
@@ -478,7 +487,7 @@ describe("section list page", () => {
     expect(await screen.findByRole("button", { name: "Research" })).toHaveTextContent("Research1");
     expect(screen.getByRole("button", { name: "Open Plan" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Deep" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Docs" }));
+    await user.click(screen.getByRole("button", { name: "Pages" }));
     expect(handlers.onBrowseFolder).toHaveBeenCalledWith(null);
   });
 
@@ -729,10 +738,10 @@ describe("section list page", () => {
     const user = userEvent.setup();
     const row = await screen.findByRole("button", { name: "Open Pricing" });
     await user.pointer({ keys: "[MouseRight]", target: row });
-    await user.click(screen.getByRole("menuitem", { name: "Pin" }));
+    await user.click(screen.getByRole("menuitem", { name: "Star" }));
     expect(readPinnedPages()).toEqual([{ id: "Pricing", title: "Pricing" }]);
     await user.pointer({ keys: "[MouseRight]", target: row });
-    await user.click(screen.getByRole("menuitem", { name: "Unpin" }));
+    await user.click(screen.getByRole("menuitem", { name: "Unstar" }));
     expect(readPinnedPages()).toEqual([]);
   });
 

@@ -19,8 +19,7 @@ for (const theme of ['light', 'dark']) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await installTauriMock(page, { locale: 'en', rawActions: [], agents: [], localStorage: { 'wenlan-theme': theme } });
     await page.goto('/');
-    await page.locator('.memory-sidebar').getByRole('button', { name: 'Account menu' }).click();
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    await page.locator('.memory-sidebar').getByRole('button', { name: 'Settings', exact: true }).click();
     const sidebar = page.locator('.settings-sidebar');
     const toggle = page.locator('[data-sidebar-toggle]');
     const main = page.locator('.memory-shell-content > main');

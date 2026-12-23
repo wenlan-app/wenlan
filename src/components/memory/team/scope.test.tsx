@@ -139,6 +139,7 @@ describe("the window's scope", () => {
   }
 
   it("shows a joined team's Spaces in a browser, which has no switch", async () => {
+    setExperiment("new-sidebar", false);
     vi.mocked(isWebBuild).mockReturnValue(true);
     vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
     wrap(<ShownProbe />);
@@ -146,6 +147,7 @@ describe("the window's scope", () => {
   });
 
   it("keeps the switch's Private side on the desktop", async () => {
+    setExperiment("new-sidebar", false);
     vi.mocked(isWebBuild).mockReturnValue(false);
     vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
     wrap(<ShownProbe />);
@@ -187,6 +189,7 @@ describe("the window's scope", () => {
   });
 
   it("does not wait on the desktop when the experiment is off", () => {
+    setExperiment("new-sidebar", false);
     vi.mocked(isWebBuild).mockReturnValue(false);
     vi.mocked(listShares).mockImplementation(() => new Promise(() => undefined));
     wrap(<ShownProbe />);
@@ -201,10 +204,10 @@ describe("the window's scope", () => {
     expect(screen.queryByText("Private")).not.toBeInTheDocument();
   });
 
-  it("shows the failed wording when team data fails", () => {
+  it("names no side when team data fails; the sidebar says it with Retry", () => {
     const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
     wrap(<ScopeProvider value={scope}><ScopeSwitcher onSwitched={() => undefined} onJoined={() => undefined} /></ScopeProvider>);
-    expect(screen.getByRole("button", { name: /Couldn't load your team's pages/ })).toBeDisabled();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByText("Loading your Spaces…")).not.toBeInTheDocument();
   });
 
@@ -267,6 +270,7 @@ describe("the window's scope", () => {
   });
 
   it("with the experiment off, a reset forgets the team answer, as before", async () => {
+    setExperiment("new-sidebar", false);
     vi.mocked(isWebBuild).mockReturnValue(false);
     vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
     vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });

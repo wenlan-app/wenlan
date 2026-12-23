@@ -56,6 +56,8 @@ path security crates/wenlan-mcp/src/plan_answer.rs
 path security crates/wenlan-mcp/src/serve.rs
 removed security crates/* \b(caller_is_person|authenticate|require_(pass|session|local_reader|memory_answer|undo_answer|ai_tool|project_review|the_person_at_a_terminal)|manager_person|joining_person|BindScope|bind_scope_from_env|PERSON_CALLER_VALUE|(post_json|team_call)_as_person)\b
 removed security app/src/* \b(post_json|team_call)_as_person\b
+# A command that newly takes a typed answer as the person's own yes.
+added security crates/wenlan-cli/src/* \bconfirm_is_the_persons\(
 # team_routes.rs changes often, so only adding, removing or re-declaring its access
 # functions waits. An edit inside one passes: the independent reviewer adds
 # `needs-maintainer` for that.

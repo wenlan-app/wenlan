@@ -3,8 +3,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { resources } from "../../src/i18n/resources";
 
 const SECTION_LABELS = {
-  docs: Object.values(resources).map(({ translation: t }) => t.sidebar.pages),
-  skills: Object.values(resources).map(({ translation: t }) => t.sections.plugins),
+  docs: Object.values(resources).map(({ translation: t }) => t.sidebar.notes),
+  skills: Object.values(resources).map(({ translation: t }) => t.sidebar.skills),
   rules: Object.values(resources).map(({ translation: t }) => t.sidebar.rules),
 } as const;
 

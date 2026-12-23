@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: maintainer-gate-${{ github.event.pull_request.number || github.ref }}
@@ -24,11 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Pass in the merge queue
-        if: github.event_name == 'merge_group'
-        run: echo "The gate is decided on the pull request, before it is queued."
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
       - name: Test the gate and the dev channel
@@ -43,5 +40,21 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
-          python3 scripts/maintainer_gate.py --base "$BASE" --head "$HEAD" \
+          python3 -I scripts/maintainer_gate.py --base "$BASE" --head "$HEAD" \
             --labels "$LABELS" --summary "$GITHUB_STEP_SUMMARY"
+      # The pull request's own check used the rules of its day, and a label can
+      # change after it. So decide again on what is about to land, with main's rules.
+      - name: Decide again in the merge queue
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          number="$(sed -nE 's#^(refs/heads/)?gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}$#\2#p' <<<"$QUEUE_REF")"
+          [ -n "$number" ] || { echo "::error::Cannot read the PR number from $QUEUE_REF"; exit 1; }
+          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/labels?per_page=100" --jq 'map(.name) | join(",")')"
+          git checkout --quiet "$BASE" -- scripts/maintainer_gate.py .github/maintainer-gate.txt
+          python3 -I scripts/maintainer_gate.py --base "$BASE" --head "$HEAD" \
+            --labels "$labels" --summary "$GITHUB_STEP_SUMMARY"

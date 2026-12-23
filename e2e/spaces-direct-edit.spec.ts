@@ -11,7 +11,7 @@ for (const cfg of configs) test(`Space direct edits ${cfg.locale} ${cfg.theme} $
  const errors=collectBrowserErrors(page);
  const controller=await installTauriMock(page,{fixture:createSpaceProjectFixture(),locale:cfg.locale,rawActions:[],localStorage:{'wenlan-theme':cfg.theme,'wenlan-spaces-view-mode':'rows','wenlan-navigation-v1':JSON.stringify({version:2,visible:['pages','spaces','sources','memories','entities','graph'],sidebar:{visible:true,mode:'labels',width:240}})}});
  await page.goto('/');
- await openPrimaryDestination(page,t.sidebar.spaces,t.sidebar.more);
+ await openPrimaryDestination(page,t.sidebar.spaces);
  await page.getByTestId('space-row-project-wenlan').getByRole('button',{name:'Wenlan',exact:true}).click();
  const title=page.getByRole('textbox',{name:t.spaces.overview.nameLabel,exact:true}), description=page.getByRole('textbox',{name:t.spaceDetail.editDescription,exact:true});
  await expect(title).toHaveValue('Wenlan');await expect(description).toHaveValue('Pages and references for a simpler writing experience.');
@@ -20,7 +20,7 @@ for (const cfg of configs) test(`Space direct edits ${cfg.locale} ${cfg.theme} $
  await expect(page.locator('[data-navigation-icon=wiki-stack]')).toHaveCount(1);
  // A stored Sources pin no longer shows: the list of added files opens from Settings.
  await expect(page.locator('[data-navigation-icon=sources-library]')).toHaveCount(0);
- const create=page.getByRole('button',{name:t.pages.overview.newPage,exact:true}), menu=page.locator('.space-dossier-overflow-trigger');
+ const create=page.getByRole('main').getByRole('button',{name:t.pages.overview.newPage,exact:true}), menu=page.locator('.space-dossier-overflow-trigger');
  const cb=(await create.boundingBox())!,mb=(await menu.boundingBox())!;
  expect(mb.x).toBeGreaterThan(cb.x+cb.width);
  const capture=async(name:string)=>{await page.mouse.move(0,0);await page.evaluate(()=>document.fonts.ready);await expect(page.locator('vite-error-overlay')).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await page.screenshot({path:info.outputPath(name)});};

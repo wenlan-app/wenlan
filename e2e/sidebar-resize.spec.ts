@@ -2,6 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { collectBrowserErrors, installTauriMock } from './tauriMock';
 import { openWikiNote } from './helpers/wikiWorkspace';
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 
 const key = 'wenlan-navigation-v1';
 const sidebar = (page: Page) => page.locator('.memory-sidebar, .settings-sidebar').first();
@@ -47,11 +48,10 @@ test('drag resize is shared by Wiki Spaces Graph Settings and persists only afte
   await page.mouse.up();
   await expect.poll(async () => (await stored(page)).sidebar.width).toBe(304);
   for (const name of ['Spaces', 'Graph', 'Docs']) {
-    await page.locator('.notes-rail-nav').getByRole('button', { name, exact: true }).click();
+    await openPrimaryDestination(page, name);
     await widthMatches(page, 304); await expect(seam(page)).toBeVisible();
   }
-  await page.locator('.memory-sidebar').getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  await page.locator('.memory-sidebar').getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'General', exact: true })).toBeVisible();
   await widthMatches(page, 304);
   await dragToWidth(page, 280); await widthMatches(page, 280);

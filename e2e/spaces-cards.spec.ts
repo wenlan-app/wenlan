@@ -20,7 +20,7 @@ async function openSpaces(page: Page): Promise<void> {
   }
   await page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Spaces", exact: true })
+    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();

@@ -81,9 +81,14 @@ pub async fn extract_entities_for_content(
                     source_agent: Some("post_ingest".to_string()),
                     confidence: None,
                 };
-                if let Err(e) =
-                    crate::post_write::add_observation(db, req, "post_ingest", &ReadScope::Global)
-                        .await
+                if let Err(e) = crate::post_write::add_observation_from(
+                    db,
+                    req,
+                    "post_ingest",
+                    &ReadScope::Global,
+                    source_id,
+                )
+                .await
                 {
                     log::warn!("[extract_entities_for_content] add_observation failed: {e}");
                 }
@@ -226,9 +231,14 @@ pub async fn commit_kg(
                     source_agent: Some("post_ingest".to_string()),
                     confidence: None,
                 };
-                if let Err(e) =
-                    crate::post_write::add_observation(db, req, "post_ingest", &ReadScope::Global)
-                        .await
+                if let Err(e) = crate::post_write::add_observation_from(
+                    db,
+                    req,
+                    "post_ingest",
+                    &ReadScope::Global,
+                    Some(source_id),
+                )
+                .await
                 {
                     log::warn!("[post_ingest] add_observation failed: {e}");
                 }
@@ -805,7 +815,7 @@ mod tests {
             .chars()
             .take(30)
             .collect::<String>();
-        let kg_json = r#"[{"entities":[{"name":"Alice","type":"person"},{"name":"Acme","type":"org"}],"observations":[],"relations":[{"from":"Alice","to":"Acme","type":"works_on","span":"Alice works at Acme Corp"}]}]"#;
+        let kg_json = r#"[{"entities":[{"name":"Alice","type":"person"},{"name":"Acme","type":"org"}],"observations":[{"entity":"Alice","content":"works at Acme Corp"}],"relations":[{"from":"Alice","to":"Acme","type":"works_on","span":"Alice works at Acme Corp"}]}]"#;
         let canned: Arc<dyn LlmProvider> =
             Arc::new(CannedLlmProvider::new("DEFAULT").with(key_fragment, kg_json));
 
@@ -839,5 +849,16 @@ mod tests {
             );
         let payload: serde_json::Value = serde_json::from_str(&payload_text).unwrap();
         assert_eq!(payload["source_memory_id"], serde_json::json!("mem_sweep"));
+        // The fact names its memory too: a caller limited to a Space reads a
+        // topic's facts by the Space of the memory they came from.
+        drop(rows);
+        drop(conn);
+        let entities = db.list_entities(None, None).await.unwrap();
+        let alice = entities.iter().find(|e| e.name == "Alice").unwrap();
+        let read = db
+            .get_entity_detail_scoped(&alice.id, &ReadScope::Uncategorized)
+            .await
+            .unwrap();
+        assert_eq!(read.observations.len(), 1);
     }
 }

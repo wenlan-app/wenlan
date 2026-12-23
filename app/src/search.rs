@@ -2860,7 +2860,22 @@ pub async fn import_chat_export(
     path: String,
 ) -> Result<wenlan_types::import::ImportChatExportResponse, String> {
     let client = daemon_client(&state).await;
-    client.import_chat_export(&path).await
+    let result = client.import_chat_export(&path).await;
+    // A dropped file was copied for this import only (`save_temp_file`). The
+    // daemon has read it by now, whether the import worked or not; a retry
+    // makes a new copy.
+    let copy = std::path::Path::new(&path);
+    if copy.parent() == Some(chat_import_temp_dir().as_path()) {
+        if let Err(e) = std::fs::remove_file(copy) {
+            log::warn!("[chat_import] temporary copy not removed: {e}");
+        }
+    }
+    result
+}
+
+/// Where a chat export dropped onto the window is copied for its import.
+fn chat_import_temp_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("origin-chat-import")
 }
 
 #[tauri::command]
@@ -2910,7 +2925,7 @@ pub async fn reset_onboarding_milestones(state: tauri::State<'_, State>) -> Resu
 
 #[tauri::command]
 pub async fn save_temp_file(bytes: Vec<u8>, filename: String) -> Result<String, String> {
-    let dir = std::env::temp_dir().join("origin-chat-import");
+    let dir = chat_import_temp_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir temp: {e}"))?;
     let safe: String = filename
         .chars()
@@ -2924,7 +2939,17 @@ pub async fn save_temp_file(bytes: Vec<u8>, filename: String) -> Result<String, 
     // Add UUID prefix to prevent overwrites between concurrent imports.
     let unique_name = format!("{}_{}", uuid::Uuid::new_v4(), safe);
     let path = dir.join(&unique_name);
-    std::fs::write(&path, &bytes).map_err(|e| format!("write temp: {e}"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            format!("write temp: {e}")
+        })?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -3756,7 +3781,7 @@ pub async fn stop_sharing_space(
 ) -> Result<responses::SuccessResponse, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/spaces/{}/shared",
             percent_encode_path_segment(&space)
         ))
@@ -3893,7 +3918,7 @@ pub async fn team_rename(
 ) -> Result<team::TeamInfo, String> {
     let client = daemon_client(&state).await;
     client
-        .put_json("/api/team", &team::TeamRenameRequest { name })
+        .put_json_as_person("/api/team", &team::TeamRenameRequest { name })
         .await
 }
 
@@ -3926,7 +3951,11 @@ pub async fn team_update_member(
     client
         .put_json_as_person(
             &format!("/api/team/members/{}", percent_encode_path_segment(&id)),
-            &team::TeamUpdateMemberRequest { name, spaces },
+            &team::TeamUpdateMemberRequest {
+                name,
+                spaces,
+                only_these: false,
+            },
         )
         .await
 }
@@ -4093,7 +4122,7 @@ pub async fn team_host_space(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/spaces",
             &team::TeamHostSpaceRequest {
                 space,
@@ -4440,7 +4469,7 @@ pub async fn team_start(
 ) -> Result<team::TeamStatus, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/start",
             &team::TeamStartRequest {
                 name,
@@ -4473,7 +4502,7 @@ pub async fn team_firewall_allow(program: String, public_network: bool) -> Resul
 #[tauri::command]
 pub async fn team_stop(state: tauri::State<'_, State>) -> Result<team::TeamStatus, String> {
     let client = daemon_client(&state).await;
-    client.post_empty("/api/team/stop").await
+    client.post_empty_as_person("/api/team/stop").await
 }
 
 /// Keeps the team an invite link is for, even before a Space is open.
@@ -4499,7 +4528,7 @@ pub async fn team_forget_membership(
 ) -> Result<serde_json::Value, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/team/membership?url={}",
             percent_encode_path_segment(&url)
         ))
@@ -5331,7 +5360,7 @@ async fn delete_space_response(
     name: &str,
 ) -> Result<DeleteSpaceResponse, String> {
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/spaces/{}",
             percent_encode_path_segment(name)
         ))
@@ -5374,7 +5403,7 @@ pub async fn update_space(
         description,
     };
     client
-        .put_json(
+        .put_json_as_person(
             &format!("/api/spaces/{}", percent_encode_path_segment(&name)),
             &req,
         )
@@ -8535,20 +8564,18 @@ pub async fn sync_registered_source(
     sync_registered_source_for_state(&state, &id).await
 }
 
-/// Paths in a source that Wenlan could not read, so the folder view says so
-/// instead of showing them as still being indexed. Only the paths go to the
-/// UI; the daemon's reason stays in the log.
+/// Files in a source that Wenlan could not read or make a page of, and why, so
+/// the folder view says so instead of showing them as still being indexed.
 #[tauri::command]
 pub async fn list_unreadable_files(
     state: tauri::State<'_, State>,
     id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<wenlan_types::sources::UnreadableFile>, String> {
     let client = {
         let s = state.read().await;
         s.client.clone()
     };
-    let files = client.list_unreadable_files(&id).await?;
-    Ok(files.into_iter().map(|file| file.path).collect())
+    client.list_unreadable_files(&id).await
 }
 
 /// The whole body of `sync_registered_source`, kept apart from the Tauri

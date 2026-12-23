@@ -51,6 +51,10 @@ function resolvedRouting(): unknown {
 export function baseResponse(command: string, args: unknown, context: BaseResponseContext): unknown {
   switch (command) {
     // The early-open path stays off here so specs keep the daemon-backed gate.
+    // On no team: the sidebar waits for these three before showing any page.
+    case "list_shares": return { shares: [] };
+    case "team_status": return { team: null, members: [], spaces: [] };
+    case "team_memberships": return [];
     case "should_show_wizard": case "local_setup_completed": case "get_clipboard_enabled": return false;
     // The fixture has no native startup service to repair; shared shell chrome
     // can proceed as if preflight succeeded.
