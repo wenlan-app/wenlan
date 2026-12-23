@@ -472,7 +472,9 @@ async fn handle_ingest_webpage_inner(
         crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     // A link is kept under the text sent as its url, which must not be the id
     // of a memory or page elsewhere.
-    let is_link = req.url.starts_with("https://") || req.url.starts_with("http://");
+    let is_link = req.url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    });
     if !is_link && !matches!(caller_scope, wenlan_core::read_scope::ReadScope::Global) {
         return Err(ServerError::ValidationError(
             "url must be the original's http(s) link. Nothing was saved.".into(),
