@@ -112,3 +112,35 @@ fn lines_round_trip_and_a_cut_tail_is_dropped() {
     assert_eq!(other.len(), 2);
     assert_eq!(last_committed(dir.path()).unwrap().unwrap().seq, second);
 }
+
+/// What the database forgot leaves the log too, also across a restart and
+/// however little is written.
+#[test]
+fn a_day_old_segment_is_closed_and_goes_once_the_files_hold_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let change = Change {
+        table: "agent_activity".into(),
+        op: RowOp::Insert,
+        key: vec![],
+        row: vec![("query".into(), Value::Text("zebra old words".into()))],
+    };
+    let log = WriteLog::open(dir.path()).unwrap();
+    log.append(std::slice::from_ref(&change)).unwrap();
+    drop(log);
+    let log = WriteLog::open(dir.path()).unwrap();
+    log.append(&[]).unwrap();
+    assert_eq!(segments(dir.path()).unwrap().len(), 1, "not a day old yet");
+
+    log.appender.lock().unwrap().segment_started -= SEGMENT_MILLIS;
+    let (_, last) = log.append(&[]).unwrap();
+    assert_eq!(segments(dir.path()).unwrap().len(), 2);
+    let held = LogPosition {
+        epoch: log.epoch().to_string(),
+        seq: last,
+    };
+    assert_eq!(log.prune_through(&held).unwrap(), 1);
+    let left = segments(dir.path()).unwrap();
+    assert_eq!(left.len(), 1);
+    let text = std::fs::read_to_string(&left[0].1).unwrap();
+    assert!(!text.contains("zebra old words"));
+}

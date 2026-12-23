@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What was searched for is forgotten after [`SEARCH_WORDS_KEPT_DAYS`]
 //! (docs/PRIVACY.md). That a search happened, by whom, when and what it
-//! found stays in `agent_activity`; the file copy follows the database.
+//! found stays in `agent_activity`. The file copy follows the database, and
+//! the write log starts a new segment every day.
 
 use super::MemoryDB;
 use crate::error::WenlanError;
@@ -24,7 +25,7 @@ impl MemoryDB {
         for statement in [
             "UPDATE agent_activity SET query = '' WHERE id IN (
                  SELECT id FROM agent_activity
-                  WHERE timestamp < ?1 AND query <> '' LIMIT ?2)",
+                  WHERE timestamp < ?1 AND action = 'search' AND query <> '' LIMIT ?2)",
             "DELETE FROM session_reads WHERE id IN (
                  SELECT id FROM session_reads
                   WHERE created_at < ?1 AND kind = 'recall' LIMIT ?2)",

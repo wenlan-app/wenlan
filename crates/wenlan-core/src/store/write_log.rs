@@ -58,6 +58,9 @@ const APPLIED_FILE: &str = "applied";
 const SEGMENT_SUFFIX: &str = ".jsonl";
 /// A new segment starts once the current one is this large.
 const SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
+/// Or once it is a day old, so that what was erased from the database leaves
+/// the log too, with the segment that held it.
+const SEGMENT_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 /// Where a file copy stands in the log. `epoch` names one log: a log folder
 /// that was deleted and started again has a new one, and a position from
@@ -175,6 +178,8 @@ impl Shape {
 struct Appender {
     file: Option<File>,
     segment_bytes: u64,
+    /// When its first transaction was written, in epoch milliseconds.
+    segment_started: i64,
     next_seq: u64,
     /// Seq of the last `commit` line written.
     last_commit: u64,
@@ -267,6 +272,7 @@ impl WriteLog {
         let mut appender = Appender {
             file: None,
             segment_bytes: 0,
+            segment_started: 0,
             next_seq: 1,
             last_commit: 0,
         };
@@ -289,6 +295,9 @@ impl WriteLog {
                     keep = offset;
                     if value["op"] == "commit" {
                         appender.last_commit = seq;
+                        if appender.segment_started == 0 {
+                            appender.segment_started = value["ts"].as_i64().unwrap_or(0);
+                        }
                     }
                 }
             }
@@ -394,7 +403,11 @@ impl WriteLog {
     /// line.
     pub fn append(&self, changes: &[Change]) -> Result<(u64, u64), WenlanError> {
         let mut appender = self.appender.lock().unwrap_or_else(|e| e.into_inner());
-        if appender.file.is_none() || appender.segment_bytes >= SEGMENT_BYTES {
+        let now = chrono::Utc::now().timestamp_millis();
+        if appender.file.is_none()
+            || appender.segment_bytes >= SEGMENT_BYTES
+            || now - appender.segment_started >= SEGMENT_MILLIS
+        {
             let path = self.dir.join(segment_name(appender.next_seq));
             std::fs::create_dir_all(&self.dir).map_err(|error| io("create folder", error))?;
             appender.file = Some(
@@ -405,6 +418,7 @@ impl WriteLog {
                     .map_err(|error| io("open segment", error))?,
             );
             appender.segment_bytes = 0;
+            appender.segment_started = now;
         }
         // The seq of its first line: never used twice, whatever a segment
         // that was cut or removed held.
@@ -434,7 +448,7 @@ impl WriteLog {
                 "tx": tx,
                 "op": "commit",
                 "schema": self.schema.load(Ordering::SeqCst),
-                "ts": chrono::Utc::now().timestamp_millis(),
+                "ts": now,
             })
             .to_string(),
         );
