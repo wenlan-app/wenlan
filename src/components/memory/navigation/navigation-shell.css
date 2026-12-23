@@ -141,6 +141,10 @@ html[data-theme="light"] .memory-shell {
   white-space: nowrap;
 }
 .notes-search-entry:focus-visible .notes-search-entry-shortcut { opacity: 1; }
+.notes-sidebar-search--new .notes-search-entry-shortcut { display: none; }
+@media (min-width: 900px) {
+  .notes-sidebar-search--new .notes-search-entry-shortcut { display: inline-flex; opacity: 1; }
+}
 @media (hover: hover) {
   .notes-search-entry:hover .notes-search-entry-shortcut { opacity: 1; }
 }

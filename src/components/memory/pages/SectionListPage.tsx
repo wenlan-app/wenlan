@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, CaretLeft } from "@phosphor-icons/react";
+import { Archive, CaretLeft, ShareNetwork } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -76,6 +76,7 @@ export interface SectionListPageProps {
   readonly onBrowseArchived?: () => void;
   /** Docs only: opens the Add source flow, the first step of an empty library. */
   readonly onAddSource?: () => void;
+  readonly onOpenGraph?: () => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -109,6 +110,7 @@ export function SectionListPage({
   onOpenRule,
   onBrowseArchived,
   onAddSource,
+  onOpenGraph,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -503,6 +505,7 @@ export function SectionListPage({
         {!ownSkills && showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
           label={t("rulesSetup.skillList.search")} />}
         {!directory && <div className="section-list-header-actions">
+        {section === "docs" && onOpenGraph && <button className="section-list-graph-button" onClick={onOpenGraph} type="button"><ShareNetwork aria-hidden="true" size={16} />{t("sidebar.graph")}</button>}
         {canWrite && (
           <div className="section-list-new" ref={newRef}>
             <button

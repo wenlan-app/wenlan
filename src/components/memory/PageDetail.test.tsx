@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
+import { setExperiment } from "../../lib/experiments";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -712,15 +713,23 @@ describe("PageDetail", () => {
 
   it("reports the loaded Page once so visit history records real opens", async () => {
     const onPageLoaded = vi.fn();
-    renderWithQuery(<PageDetail {...defaultProps} onPageLoaded={onPageLoaded} />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    setExperiment("new-sidebar", true);
+    try {
+      renderWithQuery(<PageDetail {...defaultProps} onPageLoaded={onPageLoaded} />, client);
 
-    await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
-    await waitFor(() => expect(onPageLoaded).toHaveBeenCalledWith({
-      id: "concept_abc",
-      status: "active",
-      title: "libSQL Architecture",
-    }));
-    expect(onPageLoaded).toHaveBeenCalledTimes(1);
+      await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
+      await waitFor(() => expect(onPageLoaded).toHaveBeenCalledWith({
+        id: "concept_abc",
+        status: "active",
+        title: "libSQL Architecture",
+      }));
+      expect(onPageLoaded).toHaveBeenCalledTimes(1);
+      act(() => { client.setQueryData(["page", "concept_abc"], (page: object) => ({ ...page, version: 4 })); });
+      await waitFor(() => expect(onPageLoaded).toHaveBeenCalledTimes(2));
+    } finally {
+      setExperiment("new-sidebar", false);
+    }
   });
 
   it("renders meta line with distilled time", async () => {

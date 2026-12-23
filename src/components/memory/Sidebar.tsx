@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forwardRef, useEffect, useMemo, useRef } from "react";
-import { GearSix, SidebarSimple } from "@phosphor-icons/react";
+import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
@@ -11,8 +12,9 @@ import { rulePreview, rulesStoreReadable, storeRuleTiles, useRulesOverview } fro
 import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
-import ActivityStatus from "./activity/ActivityStatus";
-import { listHeldSkills, listSpaces, type RegisteredSource } from "../../lib/tauri";
+import ActivityStatus, { brokenSources } from "./activity/ActivityStatus";
+import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
+import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
@@ -23,9 +25,13 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
+import { historyRows } from "./page/historyItems";
+import { sharedWriter } from "./sharing/sharing";
+import { WENLAN_WRITERS, writerAgentName } from "./sharing/teamPeople";
+import { useScope, scopeBlocked } from "./team/scope";
 
 interface SidebarProps {
-  readonly activeNavigation?: GlobalNavigation | null;
+  readonly activeNavigation?: GlobalNavigation | "activity" | null;
   readonly hidden: boolean;
   readonly mode: SidebarMode;
   readonly onEntityClick: (entityId: string) => void;
@@ -50,6 +56,8 @@ interface SidebarProps {
   readonly onNavigateSpaces?: (create: boolean) => void;
   /** The Private / team switch, above everything; only for someone on a team. */
   readonly switcher?: (compact: boolean) => React.ReactNode;
+  readonly newSidebar?: boolean;
+  readonly onCreatePage?: () => void;
   readonly onOpenAbout?: () => void;
   readonly onOpenSearch?: (trigger: HTMLButtonElement) => void;
   readonly searchOpen?: boolean;
@@ -62,6 +70,7 @@ interface SidebarProps {
   /** Opens a Space listed under Recent. */
   readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
   readonly activePageId?: string | null;
+  readonly activeSpaceId?: string | null;
   readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
 }
 
@@ -82,6 +91,65 @@ function closeAfterNavigation<Arguments extends readonly unknown[]>(
     navigate(...arguments_);
     close?.();
   };
+}
+
+const PERSON_EDITORS = new Set(["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]);
+
+export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boolean {
+  return enabled && !teamMember;
+}
+
+export function changedByAfterVisit(
+  visitedAt: number, revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
+  t: TFunction, shares?: readonly SharedStatus[],
+): string | undefined {
+  if (!revisions) return undefined;
+  for (const change of historyRows(revisions.history, revisions.entries)) {
+    if ((change.kind !== "person_edit" && change.kind !== "ai_edit") || change.at * 1000 <= visitedAt) continue;
+    const actor = change.edited_by ?? "";
+    if (shares?.some(share => actor === `shared_person:${share.member_id}`)) continue;
+    const member = sharedWriter(actor, shares, t);
+    if (member) return member;
+    if (actor.startsWith("shared_person:")) return undefined;
+    if (change.kind === "person_edit" || PERSON_EDITORS.has(actor)) continue;
+    if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
+    return writerAgentName(t, change.agent) ?? undefined;
+  }
+  return undefined;
+}
+
+function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
+  const { t } = useTranslation();
+  const { teamData } = useScope();
+  const client = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["page-revisions", id],
+    queryFn: () => getPageRevisions(id),
+    staleTime: 30_000,
+    retry: false,
+  });
+  useEffect(() => client.getQueryCache().subscribe((event) => {
+    if (event.type === "updated" && event.action.type === "invalidate" &&
+        event.query.queryKey[0] === "page" && event.query.queryKey[1] === id) {
+      void client.invalidateQueries({ queryKey: ["page-revisions", id] });
+    }
+  }), [client, id]);
+  const name = changedByAfterVisit(visitedAt, data, t, teamData?.shares);
+  if (!name) return null;
+  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name })}</span>;
+}
+
+/** The old sidebar's Activity row, shown only while a source cannot be
+ *  reached: the same warning, and the same way to the source. */
+function BrokenSourcesStatus(props: {
+  readonly compact: boolean;
+  readonly current: boolean;
+  readonly onOpenActivity: () => void;
+  readonly onOpenSource: (source: RegisteredSource | null) => void;
+}) {
+  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: () => listRegisteredSources(), refetchInterval: 60_000, retry: false });
+  if (brokenSources(sources.data).length === 0) return null;
+  return <ActivityStatus {...props} />;
 }
 
 export default function Sidebar({
@@ -105,6 +173,8 @@ export default function Sidebar({
   onNavigateSettings,
   onNavigateSpaces = () => {},
   switcher,
+  newSidebar = false,
+  onCreatePage,
   onOpenAbout,
   onOpenSearch,
   searchOpen = false,
@@ -115,20 +185,38 @@ export default function Sidebar({
   onOpenPinnedPage,
   onOpenSpace,
   activePageId = null,
+  activeSpaceId = null,
   activeRecentTile = null,
 }: SidebarProps) {
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
+  const useNewSidebar = shouldShowNewSidebar(newSidebar, teamMember);
+  const scope = useScope();
+  const { teamData } = scope;
+  const blocked = scopeBlocked(scope);
+  const showLists = !useNewSidebar || teamData?.ready !== false;
+  const [wideSearchHint, setWideSearchHint] = useState(false);
+  useEffect(() => {
+    if (!useNewSidebar || typeof window.matchMedia !== "function") { setWideSearchHint(false); return; }
+    const media = window.matchMedia("(min-width: 900px)");
+    const update = () => setWideSearchHint(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [useNewSidebar]);
+  const sections = useSectionPages();
   // A pinned "How I work" page reads as it does in Recent: with its Space.
   const storedPins = usePinnedPages();
-  const pinnedPages = useMemo(() => storedPins.map((pinned) => ({ ...pinned, title: howIWorkPageTitle(pinned, t) })), [storedPins, t]);
-  const sections = useSectionPages();
-  const rulesQuery = useRulesOverview(!teamMember);
-  const rulesSetup = useRulesSetup(!teamMember, { quiet: true });
+  const pinnedPages = useMemo(() => storedPins
+    .filter((pinned) => !useNewSidebar || sections.pages.some((page) => page.status === "active" && page.id === pinned.id))
+    .map((pinned) => ({ ...pinned, title: howIWorkPageTitle(pinned, t) })), [storedPins, t, useNewSidebar, sections.pages]);
+  const mixedRecent = !teamMember && !useNewSidebar;
+  const rulesQuery = useRulesOverview(mixedRecent);
+  const rulesSetup = useRulesSetup(mixedRecent, { quiet: true });
   const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
   const exampleWiki = useExampleWikiActive();
-  const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
+  const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: mixedRecent && !exampleWiki, retry: false });
   // Recent is what was opened lately anywhere: pages, Spaces, and the skills
   // and rules that live on their lists without a page of their own.
   const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
@@ -137,8 +225,11 @@ export default function Sidebar({
     : null, [rulesOverview, exampleWiki, t]);
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
   const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
-  const recentPageRows = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf);
-  const recentPages: RecentNavigationPage[] = [
+  const recentPageRows = useRecentSectionPages(sections.pages, useNewSidebar ? Math.max(3, sections.pages.length) : SIDEBAR_RECENT_LISTED, sections.sectionOf);
+  const visits = useMemo(() => new Map(recentPageRows.map(page => [page.id, page.visitedAt])), [recentPageRows]);
+  const sidebarRecentPages: RecentNavigationPage[] = useNewSidebar
+    ? recentPageRows.map(recent => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section }))
+    : [
     ...recentPageRows.map((recent) => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section, kind: "page" as const, visitedAt: recent.visitedAt })),
     ...recentPlaces,
   ].sort((left, right) => right.visitedAt - left.visitedAt).slice(0, SIDEBAR_RECENT_LISTED)
@@ -154,11 +245,16 @@ export default function Sidebar({
   const closeOverlay = overlay ? onRequestClose : undefined;
   const sidebarVisible = overlay ? open : !hidden;
 
+  // The new sidebar's drawer focuses its first control that can take focus.
+  // Off, it tries the first control, as before, and a disabled one keeps
+  // focus where it was.
   useEffect(() => {
     if (!overlay || !open) return;
-    const first = asideRef.current?.querySelector<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+    const first = asideRef.current?.querySelector<HTMLElement>(useNewSidebar
+      ? "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)"
+      : "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
     first?.focus();
-  }, [open, overlay]);
+  }, [open, overlay, useNewSidebar]);
 
   const trapFocus = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Tab" || !overlay) return;
@@ -211,33 +307,55 @@ export default function Sidebar({
           zIndex: overlay ? 40 : 2,
         }}
       >
-        {!web && switcher?.(compact)}
+        {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
+          {switcher?.(compact)}
+          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
+        </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
-          <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
-            <SearchEntry compact={compact} disabled={searchDisabled} expanded={searchOpen} onOpen={onOpenSearch} />
+          <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>
+            <SearchEntry compact={compact} showShortcut={!useNewSidebar || wideSearchHint} disabled={searchDisabled} expanded={searchOpen} onOpen={onOpenSearch} />
           </div>
         )}
         <div className="notes-icon-rail">
+          {useNewSidebar && teamData?.error && <div role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && blocked && !teamData?.error && <div role="status">{t("sidebar.loadingSpaces")}</div>}
           <PrimaryNavigation
             active={activeNavigation}
             compact={compact}
             labels={{
               entities: t("sidebar.entities"),
+              activity: t("sidebar.activity"),
               graph: t("sidebar.graph"),
               home: t("sidebar.home"),
               navigation: t("sidebar.navigation"),
-              pages: t("sidebar.pages"),
+              pages: useNewSidebar ? t("sidebar.notes") : t("sidebar.pages"),
               skills: t("sidebar.skills"),
               plugins: t("sections.plugins"),
               rules: t("sidebar.rules"),
               spaces: t("sidebar.spaces"),
-              pinned: t("sidebar.pinnedPages"),
+              pinned: useNewSidebar ? t("sidebar.starredPages") : t("sidebar.pinnedPages"),
               recent: t("sidebar.recentPages"),
               unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}
-            recentPages={recentPages}
+            newSidebar={useNewSidebar}
+            onNavigateActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+            activityNeedsYou={activityNeedsYou}
+            spacesSection={useNewSidebar && showLists && (
+              <NewSidebarSpaces
+                spaces={spaces ?? []}
+                activeSpaceId={activeSpaceId}
+                compact={compact}
+                onOpen={closeAfterNavigation(onOpenSpace, closeOverlay)}
+                onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}
+              />
+            )}
+            pageChange={useNewSidebar && sidebarVisible && !compact ? id => {
+              const visitedAt = visits.get(id);
+              return visitedAt === undefined ? null : <PageChange id={id} visitedAt={visitedAt} />;
+            } : undefined}
+            recentPages={showLists ? sidebarRecentPages : []}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
-            pinnedPages={pinnedPages}
+            pinnedPages={showLists ? pinnedPages : []}
             activePinnedPageId={activePageId}
             activeRecentTile={activeRecentTile}
             onOpenPinnedPage={closeAfterNavigation(onOpenPinnedPage, closeOverlay)}
@@ -253,8 +371,18 @@ export default function Sidebar({
           />
         </div>
         <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
+          {/* The new sidebar has Activity in its list, so a source that cannot be
+              reached is said here only then, where the old sidebar says it. */}
+          {sidebarVisible && useNewSidebar && (!web || !onNavigateHome) && onNavigateActivity && onOpenSource && (
+            <BrokenSourcesStatus
+              compact={compact}
+              current={false}
+              onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+              onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
+            />
+          )}
           {/* The service speaks in Activity's place, so the footer keeps its rows. */}
-          {sidebarVisible && !web && (
+          {sidebarVisible && !web && !useNewSidebar && (
             <ServiceStatus compact={compact}>
               {onNavigateActivity && (
                 <ActivityStatus
@@ -269,7 +397,7 @@ export default function Sidebar({
           )}
           {/* With no home (UX-HOME-8) what home held is on Activity, so the
               browser gets its row too; it has no service to speak for it. */}
-          {sidebarVisible && web && !onNavigateHome && onNavigateActivity && (
+          {sidebarVisible && web && !onNavigateHome && onNavigateActivity && !useNewSidebar && (
             <ActivityStatus
               compact={compact}
               current={activityCurrent}
@@ -279,7 +407,17 @@ export default function Sidebar({
             />
           )}
           <ReviewEnvironmentBadge compact />
-          {web && onNavigateSettings && (
+          {!web && <IdentityCard
+            compact={compact}
+            onOpenDetail={closeAfterNavigation(onEntityClick, closeOverlay)}
+            onOpenSettings={closeAfterNavigation(onNavigateSettings, closeOverlay)}
+            showSettings={!useNewSidebar}
+            onOpenAbout={closeAfterNavigation(onOpenAbout, closeOverlay)}
+            onConnectTool={closeAfterNavigation(onConnectTool, closeOverlay)}
+          />}
+          {useNewSidebar && <div className="notes-settings-divider" />}
+          {sidebarVisible && !web && useNewSidebar && <ServiceStatus compact={compact} />}
+          {(web || useNewSidebar) && onNavigateSettings && (
             <button
               aria-label={t("identityCard.settings")}
               className={compact ? "notes-rail-button" : "notes-primary-link"}
@@ -298,13 +436,6 @@ export default function Sidebar({
               glyphClassName="notes-navigation-glyph"
             />
           )}
-          {!web && <IdentityCard
-            compact={compact}
-            onOpenDetail={closeAfterNavigation(onEntityClick, closeOverlay)}
-            onOpenSettings={closeAfterNavigation(onNavigateSettings, closeOverlay)}
-            onOpenAbout={closeAfterNavigation(onOpenAbout, closeOverlay)}
-            onConnectTool={closeAfterNavigation(onConnectTool, closeOverlay)}
-          />}
         </div>
       </aside>
     </>

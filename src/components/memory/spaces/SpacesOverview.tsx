@@ -34,6 +34,8 @@ import "./spaces.css";
 import "./spacesInventory.css";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { isWebBuild } from "../../../web/runtime";
+import { isTeamMemberMode } from "../../../web/team";
+import { useExperiment } from "../../../lib/experiments";
 import { JoinedTeamLibraryGroups, useJoinedTeamLibrary } from "../team/joinedLibrary";
 import "../team/joinedLibrary.css";
 
@@ -100,6 +102,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const shares = useShares();
   const joinedLibrary = useJoinedTeamLibrary();
   const scope = useScope();
+  const [newSidebar] = useExperiment("new-sidebar");
   const teamLibraryQuery = useTeamLibrarySpaces({ enabled: Boolean(scope.team?.hosted) });
   const pagesQuery = useQuery({
     queryKey: ["spaces-page-counts"],
@@ -196,7 +199,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const { own: ownConfirmed, groups: teamGroups } = scope.teams.length > 0
     ? { own: confirmed, groups: [] }
     : groupTeamSpaces(confirmed, shares.data);
-  const hasJoinedTeams = (joinedLibrary.data?.teams.length ?? 0) > 0;
+  const scopedWeb = web && !isTeamMemberMode() && newSidebar;
+  const hasJoinedTeams = (joinedLibrary.data?.teams ?? []).some(({ team }) => !scopedWeb
+    || (!!scope.team && !scope.team.hosted && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id)));
   const hasFilter = filter.trim().length > 0;
   const noResults = hasFilter && suggested.length === 0 && confirmed.length === 0;
   const pendingCreate = pendingIds.includes("create");
