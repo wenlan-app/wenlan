@@ -21,6 +21,7 @@ fn cli() -> Command {
     let mut command = Command::cargo_bin("wenlan").unwrap();
     command.env("WENLAN_NO_AUTOSTART", "1");
     command.env_remove("WENLAN_SESSION");
+    command.env_remove("WENLAN_AGENT_NAME");
     command.env_remove("CODEX_THREAD_ID");
     command
 }
@@ -479,17 +480,25 @@ fn recall_uses_memory_search_instead_of_legacy_context() {
         "took_ms": 1.0
     })
     .to_string();
-    let (host, recorded) = spawn_stub(vec![response(&space_list()), response(&search)]);
+    let (host, recorded) = spawn_stub(vec![
+        response(&space_list()),
+        response("{}"),
+        response(&search),
+    ]);
 
+    let data = tempfile::tempdir().unwrap();
     cli()
         .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", data.path())
         .args(["--space", "work", "recall", "release gate"])
         .assert()
         .success();
 
     let recorded = recorded.lock().unwrap();
-    assert_eq!(recorded.len(), 2);
-    assert_eq!(recorded[1].path, "/api/memory/search");
+    // The health call asks where the person key is.
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[1].path, "/api/health");
+    assert_eq!(recorded[2].path, "/api/memory/search");
     assert!(recorded
         .iter()
         .all(|request| request.path != "/api/context"));

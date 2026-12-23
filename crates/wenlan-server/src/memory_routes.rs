@@ -1520,20 +1520,7 @@ async fn handle_search_memory_inner(
         };
         match db {
             Some(db) => {
-                // Resolve caller trust from the `x-agent-name` header
-                // (mirror routes.rs handle_context: unknown→"unknown", else
-                // db.get_agent(name) → trust_level, default "unknown").
-                let agent_name = extract_agent_name(&headers, None);
-                let trust_level = if agent_name == "unknown" {
-                    "unknown".to_string()
-                } else {
-                    db.get_agent(&agent_name)
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|a| a.trust_level)
-                        .unwrap_or_else(|| "unknown".to_string())
-                };
+                let trust_level = caller_trust_level(&db, &headers).await;
                 let raw = db
                     .search_pages_scoped(
                         &req.query,
@@ -1725,10 +1712,19 @@ async fn pages_citing_top_memories(
         .collect()
 }
 
-/// The caller's trust level from its `x-agent-name` header, "unknown" when it
-/// names no registered agent (fail closed, as the page gate expects).
+/// The caller's trust level: its `x-agent-name` header, else the AI tool its
+/// session names, "unknown" when neither is a registered agent (fail closed, as
+/// the page gate expects). The person's own lookup, as `wenlan recall` sends
+/// it, reads every page (UX-FIND-7).
 async fn caller_trust_level(db: &wenlan_core::db::MemoryDB, headers: &HeaderMap) -> String {
-    let agent_name = extract_agent_name(headers, None);
+    let mut agent_name = extract_agent_name(headers, None);
+    if agent_name == "unknown" {
+        if let Some(session) = crate::session_routes::extract_session_ref(headers) {
+            agent_name = session.tool;
+        } else if caller_is_person(headers) && !headers.contains_key(wenlan_types::SESSION_HEADER) {
+            return "full".to_string();
+        }
+    }
     if agent_name == "unknown" {
         return "unknown".to_string();
     }
@@ -2042,12 +2038,15 @@ pub async fn handle_list_memories(
         )
         .await
         .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let (mut folders_unread, mut held_folders) = (false, Vec::new());
     if let Some(project) = &req.project {
         let rows = db
             .ai_memory_ledger()
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let of = crate::memory_detail_routes::memory_projects(&db, rows).await?;
+        folders_unread = !of.looked;
+        held_folders = of.held_folders().to_vec();
         let homes = match req.topic {
             Some(_) => db.memory_topic_homes().await?.remove(project),
             None => None,
@@ -2066,7 +2065,11 @@ pub async fn handle_list_memories(
         });
         memories.truncate(req.limit);
     }
-    Ok(Json(ListMemoriesResponse { memories }))
+    Ok(Json(ListMemoriesResponse {
+        memories,
+        folders_unread,
+        held_folders,
+    }))
 }
 
 /// `?permanent=true` on `DELETE /api/memory/delete/{source_id}`.
@@ -5744,12 +5747,23 @@ mod search_quick_path_page_tests {
         app: AppRouter,
         agent: Option<&str>,
     ) -> wenlan_types::responses::SearchMemoryResponse {
+        let headers: Vec<_> = agent
+            .map(|name| ("x-agent-name", name))
+            .into_iter()
+            .collect();
+        search_with(app, &headers).await
+    }
+
+    async fn search_with(
+        app: AppRouter,
+        headers: &[(&str, &str)],
+    ) -> wenlan_types::responses::SearchMemoryResponse {
         let mut builder = Request::builder()
             .method("POST")
             .uri("/api/memory/search")
             .header("content-type", "application/json");
-        if let Some(a) = agent {
-            builder = builder.header("x-agent-name", a);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
         }
         let resp = app
             .oneshot(
@@ -5916,6 +5930,44 @@ mod search_quick_path_page_tests {
         let app = crate::router::build_router(state);
         let unknown = search(app, None).await;
         assert!(unknown.linked_pages.is_none(), "{:?}", unknown.linked_pages);
+    }
+
+    /// UX-FIND-7: the person's own lookup reads the pages of the Space it asks
+    /// for. The mark without the key reads none, and an AI tool named by its
+    /// header or its session keeps its own permission, key or not.
+    #[tokio::test]
+    async fn ux_find_7_the_persons_own_lookup_reads_pages() {
+        use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
+        let (state, _tmp, page_work_id, _page_cross_id) = build_state_with_pages().await;
+        let person = (CALLER_HEADER, PERSON_CALLER_VALUE);
+        let key = (PERSON_KEY_HEADER, crate::person_key::test_key());
+        let session = |value| (wenlan_types::SESSION_HEADER, value);
+        for (headers, reads) in [
+            (vec![person, key], true),
+            (vec![person], false),
+            (
+                vec![person, key, ("x-agent-name", "never-seen-tool")],
+                false,
+            ),
+            (vec![person, key, session("never-seen-tool:1")], false),
+            (vec![person, key, session("not a session")], false),
+            (vec![session("trusted-agent:1")], true),
+        ] {
+            let app = crate::router::build_router(state.clone());
+            let pages: Vec<String> = search_with(app, &headers)
+                .await
+                .supplemental_pages
+                .into_iter()
+                .flatten()
+                .map(|page| page.source_id)
+                .collect();
+            let expected = if reads {
+                vec![page_work_id.clone()]
+            } else {
+                vec![]
+            };
+            assert_eq!(pages, expected, "{headers:?}");
+        }
     }
 
     #[tokio::test]

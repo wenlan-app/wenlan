@@ -35,7 +35,7 @@ pub async fn run(
     let mut resp = match project {
         Some(name) => {
             let sources = client.memory_sources().await?;
-            let project = named_project(&sources.projects, &name)?;
+            let project = project_in(&sources, &name)?;
             let mut req = build_list_request(ask, memory_type, unconfirmed, held);
             req.topic = topic
                 .map(|topic| named_topic(project, &topic))
@@ -83,7 +83,7 @@ pub async fn run_topics(
     project: &str,
 ) -> Result<()> {
     let sources = client.memory_sources().await?;
-    let project = named_project(&sources.projects, project)?;
+    let project = project_in(&sources, project)?;
     if quiet {
         return Ok(());
     }
@@ -103,7 +103,7 @@ pub async fn run_sort_topics(
     project: &str,
 ) -> Result<()> {
     let sources = client.memory_sources().await?;
-    let project = named_project(&sources.projects, project)?;
+    let project = project_in(&sources, project)?;
     let name = project_label(&project.project).to_string();
     let sort = client.sort_topics(project.project.clone()).await?;
     if quiet {
@@ -278,23 +278,51 @@ fn projects_text(sources: &AiMemorySources) -> String {
     {
         out.push_str("A memory noted in two projects is listed under both.\n");
     }
-    if sources.folders_unread {
-        out.push_str(FOLDERS_UNREAD);
+    if let Some(note) = folders_note(sources.folders_unread, &sources.held_folders, NAMES) {
+        out.push_str(&note);
         out.push('\n');
     }
     out.push_str("See one with `wenlan memories --project <name>`.\n");
     out
 }
 
-/// Said where project names come from folders that did not answer in time.
-const FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so some project names may be wrong or out of date. Run this again in a minute.";
+const NAMES: &str = "some project names may be wrong or out of date";
+const LIST: &str = "this list may be incomplete";
+
+/// Said where a work folder gave no answer: what that means here (`so`) and
+/// what helps. Waiting does not help while the system holds a folder back.
+fn folders_note(unread: bool, held: &[String], so: &str) -> Option<String> {
+    if !held.is_empty() {
+        let held = held.join(", ");
+        return Some(format!(
+            "Wenlan got no answer from {held}, so {so}. On a Mac, look for a window asking whether Wenlan may open that folder, and answer it."
+        ));
+    }
+    unread.then(|| {
+        format!("Some work folders did not answer in time, so {so}. Run this again in a minute.")
+    })
+}
+
+/// The project called `name`, or why it may be missing.
+fn project_in<'a>(sources: &'a AiMemorySources, name: &str) -> Result<&'a AiMemoryProject> {
+    named_project(&sources.projects, name).map_err(|error| {
+        match folders_note(sources.folders_unread, &sources.held_folders, NAMES) {
+            Some(note) => anyhow::anyhow!("{error}\n{note}"),
+            None => error,
+        }
+    })
+}
 
 /// What the table prints; `more` says the daemon holds more than shown.
 fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
     use std::fmt::Write;
     let mut out = String::new();
+    if let Some(note) = folders_note(resp.folders_unread, &resp.held_folders, LIST) {
+        let _ = writeln!(out, "{note}");
+    }
     if resp.memories.is_empty() {
-        return "(no memories)\n".into();
+        out.push_str("(no memories)\n");
+        return out;
     }
     let _ = writeln!(
         out,
@@ -336,7 +364,9 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{named_project, named_topic, projects_text, run, table_text, topics_text};
+    use super::{
+        named_project, named_topic, project_in, projects_text, run, table_text, topics_text,
+    };
     use wenlan_types::ai_memory_import::{AiMemoryProject, MemoryTopicProblem};
     use wenlan_types::requests::{MemoryProject, MemoryTopic};
     use wenlan_types::responses::ListMemoriesResponse;
@@ -413,6 +443,33 @@ mod tests {
         let mut unread = sources.clone();
         unread.folders_unread = true;
         assert!(projects_text(&unread).contains("may be wrong or out of date"));
+        let missing = project_in(&unread, "x").unwrap_err().to_string();
+        assert!(missing.contains("may be wrong or out of date"), "{missing}");
+        let missing = project_in(&sources, "x").unwrap_err().to_string();
+        assert!(
+            !missing.contains("may be wrong or out of date"),
+            "{missing}"
+        );
+        let empty: ListMemoriesResponse =
+            serde_json::from_value(serde_json::json!({"memories": [], "folders_unread": true}))
+                .unwrap();
+        let empty = table_text(&empty, false);
+        assert!(empty.contains("may be incomplete"), "{empty}");
+        // A folder the system holds back is named, and waiting is no advice.
+        let mut held = sources.clone();
+        held.held_folders = vec!["Documents".into()];
+        let held = projects_text(&held);
+        assert!(held.contains("no answer from Documents"), "{held}");
+        assert!(!held.contains("in a minute"), "{held}");
+        let list: ListMemoriesResponse = serde_json::from_value(
+            serde_json::json!({"memories": [], "held_folders": ["Documents"]}),
+        )
+        .unwrap();
+        let list = table_text(&list, false);
+        assert!(
+            list.contains("Documents, so this list may be incomplete"),
+            "{list}"
+        );
         assert_eq!(found("no project").unwrap(), MemoryProject::NoProject);
         assert!(found("x").unwrap_err().to_string().contains("--by-project"));
     }

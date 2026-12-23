@@ -1121,7 +1121,11 @@ and wait for evidence that people need them.
   says which section of it matched best, so the AI tool can read that part
   first. When the lookup finds a memory that a page is built from, that page
   comes along too, after the real page hits and under the same Space and
-  permission rules.
+  permission rules. `wenlan recall` in the person's own terminal finds
+  pages too, with no tool name needed; an AI tool that names itself or its
+  session keeps its own permission. (Qi-Xuan's choice, 2026-12-23.) Tests
+  `ux_find_7_the_persons_own_lookup_reads_pages` and
+  `ux_find_7_recall_asks_as_the_person_unless_a_tool_is_named`.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
 - **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
@@ -1366,9 +1370,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   project is remembered after its folder is deleted. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
   in capitals ("Savoir", "savoir") are one project, spelled as its topics were
-  sorted under, else as its Space is, else as most of its memories were noted. When the look at the work folders runs
-  out of time, the tiles and the terminal say some names may be wrong or out of
-  date. The tool filters and the
+  sorted under, else as its Space is, else as most of its memories were noted.
+  When the look at the work folders runs out of time, the tiles and the terminal
+  say some names may be wrong or out of date. When the system holds one folder
+  back and a name is only a guess for it, they name the folder and say to look
+  for the system's own question about it; one project's list in the terminal says it may be incomplete, and
+  such a memory is shown but not sorted into topics until the folder answers. A
+  hand sort that would cost such a memory its topic is refused with the same
+  reason. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
   Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）；選擇卡「Yes, read it, read-only」（Let Wenlan read Codex's state file to group deleted work folders? 2026-12-20 08:53Z）。

@@ -5587,6 +5587,95 @@ mod tests {
         assert_eq!(fs::read_to_string(&claude).unwrap(), own, "nothing deleted");
     }
 
+    /// A tool Wenlan only keeps rule text for is not offered servers, one
+    /// file that cannot be written does not stop the others, and a server
+    /// the person removed from a tool is not called a conflict there.
+    #[test]
+    fn rulesync_mcp_sharing_reaches_every_set_up_tool_it_can_write() {
+        let f = Fixture::new();
+        let home = f.setup.home.clone();
+        let own = "{ \"mcpServers\": {\"mine\":{\"command\":\"mine\",\"env\":{\"API_TOKEN\":\"sk-otherFixture0123456789abcdef\"}}} }\n";
+        write(
+            &f,
+            &[
+                (
+                    ".codex/config.toml",
+                    "[mcp_servers.safe]\ncommand = 'safe-server'\n",
+                ),
+                (".claude.json", own),
+                (".cursor/mcp.json", "{ \"mcpServers\": {} }\n"),
+                (".gemini/settings.json", "{ \"mcpServers\": {} }\n"),
+            ],
+        );
+        adopt(&f);
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest
+            .master
+            .overlays
+            .insert("geminicli".into(), "Kept rule text".into());
+        manifest
+            .master
+            .unenrolled_overlays
+            .insert("geminicli".into());
+        manifest.master.kept_own_rule_files.remove("geminicli");
+        manifest
+            .personal_settings
+            .remove(Path::new(".gemini/settings.json"));
+        f.setup.save(&manifest).unwrap();
+
+        // Something in the way of the write to Claude Code's file.
+        let blocker =
+            home.join(super::super::key_shares::settings_temp(Path::new(".claude.json")).unwrap());
+        fs::create_dir(&blocker).unwrap();
+        fs::write(blocker.join("x"), "x").unwrap();
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let shared = f
+            .setup
+            .share_using(&plan.token, fixture_skill_renderer)
+            .unwrap();
+        assert!(
+            shared
+                .blocked
+                .iter()
+                .any(|line| line.contains(".claude.json could not be written")),
+            "{shared:?}"
+        );
+        assert_eq!(f.text(".claude.json"), own);
+        assert!(f.text(".cursor/mcp.json").contains("safe-server"));
+        assert!(!f.text(".gemini/settings.json").contains("safe-server"));
+
+        fs::remove_dir_all(&blocker).unwrap();
+        // How a sync begins.
+        let root = f.setup.home_files().unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let unresolved = f.setup.reconcile_key_intents(&root, &mut manifest).unwrap();
+        assert!(unresolved.is_empty(), "{unresolved:?}");
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(f.text(".claude.json").contains("safe-server"));
+
+        // Removed from Cursor on purpose, and kept that way.
+        write(&f, &[(".cursor/mcp.json", "{ \"mcpServers\": {} }\n")]);
+        let removal = f.sync_with("").proposals.remove(0);
+        f.setup
+            .review_using(
+                &PullbackDecision {
+                    id: removal.id,
+                    action: PullbackAction::ToolOnly,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let shown = format!("{plan:?}");
+        assert!(
+            shown.contains("was removed there earlier, so it stays removed"),
+            "{shown}"
+        );
+        assert!(!shown.contains("conflicts with"), "{shown}");
+    }
+
     #[test]
     fn rulesync_safe_server_shares_syncs_and_restores_in_a_file_with_a_key() {
         let f = Fixture::new();

@@ -7911,7 +7911,7 @@ async fn page_revisions(
     scratch: &Scratch,
     page_id: &str,
 ) -> wenlan_types::responses::ListPageRevisionsResponse {
-    crate::page_routes::handle_get_page_revisions(
+    let revisions = crate::page_routes::handle_get_page_revisions(
         axum::extract::State(scratch.shared.clone()),
         axum::http::HeaderMap::new(),
         crate::space_header::SpaceHeader(None),
@@ -7922,7 +7922,11 @@ async fn page_revisions(
     .await
     .unwrap()
     .into_test_json()
-    .0
+    .0;
+    let crate::page_routes::LocalRevisions::List(revisions) = revisions else {
+        panic!("list revisions request returned exact-version text")
+    };
+    revisions
 }
 
 /// UX-HIST-1: the nightly "How I work" write is listed in the page's history

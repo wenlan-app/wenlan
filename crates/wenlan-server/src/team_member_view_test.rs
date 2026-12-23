@@ -202,6 +202,140 @@ async fn seed_host_refresh(db: &MemoryDB, id: &str) {
 }
 
 #[tokio::test]
+async fn member_exact_version_matches_shared_history() {
+    let (f, db) = fixture_with_daemon().await;
+    let id = seed_moved_page(&db).await;
+    seed_host_refresh(&db, &id).await;
+    let path = format!("/api/pages/{id}/revisions?include=text");
+    let (status, body) = forwarded(&f, Method::GET, &path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let history: Value = serde_json::from_str(&body).unwrap();
+    let item = history["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["text"] == "Team prose after the move.")
+        .unwrap();
+    let version = item["version"].as_i64().unwrap();
+    let (status, body) = forwarded(
+        &f,
+        Method::GET,
+        &format!("{path}&version={version}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"version": version, "text": "Team prose after the move."})
+    );
+
+    let missing = forwarded(
+        &f,
+        Method::GET,
+        &format!("{path}&version=999999"),
+        Value::Null,
+    )
+    .await;
+    let private = forwarded(&f, Method::GET, &format!("{path}&version=2"), Value::Null).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert_eq!(missing, private, "private versions stay indistinguishable");
+}
+
+#[tokio::test]
+async fn member_exact_archived_version_matches_shared_history() {
+    let (f, db) = fixture_with_daemon().await;
+    let draft = db
+        .create_page_draft(
+            "Archive fixture",
+            "Shared archive text.",
+            Some("Design"),
+            None,
+        )
+        .await
+        .unwrap();
+    db.publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap();
+    db.archive_page(&draft.id).await.unwrap();
+    let archived = db.get_page(&draft.id).await.unwrap().unwrap();
+    db.restore_page(&draft.id, None, archived.version, &ReadScope::Global)
+        .await
+        .unwrap();
+    let path = format!("/api/pages/{}/revisions?include=text", draft.id);
+    let (status, body) = forwarded(&f, Method::GET, &path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let history: Value = serde_json::from_str(&body).unwrap();
+    let item = history["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "archived")
+        .unwrap();
+    let version = item["version"].as_i64().unwrap();
+    assert!(item.get("text").is_none());
+    let (status, body) = forwarded(
+        &f,
+        Method::GET,
+        &format!("{path}&version={version}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"version": version, "text": "Shared archive text."})
+    );
+}
+
+#[tokio::test]
+async fn member_exact_version_reads_folded_listed_entry() {
+    let (f, db) = fixture_with_daemon().await;
+    let id = seed_moved_page(&db).await;
+    db.update_page_content(&id, "First save.", &[], "manual_edit")
+        .await
+        .unwrap();
+    let first = db.get_page(&id).await.unwrap().unwrap().version;
+    db.update_page_content(&id, "Second save.", &[], "manual_edit")
+        .await
+        .unwrap();
+    let second = db.get_page(&id).await.unwrap().unwrap().version;
+    let changelog = json!([
+        {"version": first, "at": 123, "edited_by": "manual_edit"},
+        {"version": second, "at": 124, "edited_by": "manual_edit"}
+    ]);
+    db.set_page_citations_with_changelog(&id, None, &changelog.to_string())
+        .await
+        .unwrap();
+    let path = format!("/api/pages/{id}/revisions?include=text");
+    let (status, body) = forwarded(&f, Method::GET, &path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let history: Value = serde_json::from_str(&body).unwrap();
+    assert!(history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["version"] == first));
+    assert!(!history["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["version"] == first));
+    let (status, body) = forwarded(
+        &f,
+        Method::GET,
+        &format!("{path}&version={first}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"version": first, "text": "First save."})
+    );
+}
+
+#[tokio::test]
 async fn round4_history_recent_changes_and_snapshots_use_shared_attribution_and_diffs() {
     let (f, db) = fixture_with_daemon().await;
     let id = seed_moved_page(&db).await;
