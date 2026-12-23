@@ -69,10 +69,10 @@ describe("an archive or a restore says who did it, or reads whole without a name
 
   it("says a teammate, you, or an AI tool with the new sidebar on", () => {
     setExperiment("new-sidebar", true);
-    expect(historyItemLabel(tFor("en"), row("archived", "shared_person:amy"), shares)).toBe("a teammate archived this page");
+    expect(historyItemLabel(tFor("en"), row("archived", "shared_person:amy"), shares)).toBe("Amy archived this page");
     expect(historyItemLabel(tFor("en"), row("restored", "manual_edit"), shares)).toBe("You restored this page");
     expect(historyItemLabel(tFor("zh-Hant"), row("archived", "manual_edit"), shares)).toBe("你封存了這個頁面");
-    expect(historyItemLabel(tFor("zh-Hans"), row("restored", "shared_person:amy"), shares)).toBe("一位队友恢复了这个页面");
+    expect(historyItemLabel(tFor("zh-Hans"), row("restored", "shared-person:amy"), shares)).toBe("一位队友恢复了这个页面");
     expect(historyItemLabel(tFor("en"), row("archived", "ai:claude-code"))).toBe("Claude Code archived this page");
   });
 
@@ -115,14 +115,9 @@ describe("with the new sidebar on, a teammate's version in the history rows read
     members: [{ id: "me", name: "Lu" }, { id: "amy", name: "Amy" }],
   }] as unknown as SharedStatus[];
 
-  it("never names the member, in each spelling and each language", () => {
-    for (const edited_by of ["shared_person:amy", "shared-person:amy"]) {
-      const item = { kind: "person_edit" as const, at: 1, version: 3, edited_by };
-      expect(historyItemLabel(tFor("en"), item, shares), edited_by).toBe("a teammate");
-      expect(historyItemLabel(tFor("zh-Hans"), item, shares), edited_by).toBe("一位队友");
-      expect(historyItemLabel(tFor("zh-Hant"), item, shares), edited_by).toBe("一位隊友");
-    }
-    for (const edited_by of ["shared_ai:amy", "shared-ai:amy"]) {
+  it("names a listed member as main does, and a member's AI tool in another spelling as a teammate's", () => {
+    expect(historyItemLabel(tFor("en"), { kind: "person_edit", at: 1, version: 3, edited_by: "shared_person:amy" }, shares)).toBe("Amy");
+    for (const edited_by of ["shared-ai:amy"]) {
       const item = { kind: "ai_edit" as const, at: 1, version: 3, edited_by };
       expect(historyItemLabel(tFor("en"), item, shares), edited_by).toBe("a teammate's AI tool");
       expect(historyItemLabel(tFor("zh-Hans"), item, shares), edited_by).toBe("一位队友的 AI 工具");
@@ -155,8 +150,9 @@ describe("with the new sidebar on, a teammate's version in the history rows read
     }
   });
 
-  it("says a teammate archived or restored a page, and not who, in each spelling", () => {
-    for (const actor of ["shared_person:amy", "shared-person:amy"]) {
+  it("names a listed member who archived or restored a page, and says a teammate for an unlisted spelling", () => {
+    expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by: "shared_person:amy" }, shares)).toBe("Amy archived this page");
+    for (const actor of ["shared-person:amy"]) {
       expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by: actor }, shares), actor).toBe("a teammate archived this page");
       expect(historyItemLabel(tFor("en"), { kind: "restored", at: 1, version: 3, edited_by: actor }, shares), actor).toBe("a teammate restored this page");
     }

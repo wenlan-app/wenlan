@@ -137,10 +137,10 @@ describe("recent changes on a shared Space with the new sidebar on", () => {
   beforeEach(() => setExperiment("new-sidebar", true));
   afterEach(() => setExperiment("new-sidebar", false));
 
-  it("says a teammate, and not who, for a member's change", async () => {
+  it("names a member and their AI tool as with the new sidebar off", async () => {
     renderChanges();
-    expect(await screen.findByText("a teammate changed Roadmap")).toBeInTheDocument();
-    expect(screen.getByText("a teammate's AI tool added Pricing")).toBeInTheDocument();
+    expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("Bo's AI tool added Pricing")).toBeInTheDocument();
     expect(screen.getByText("You changed Notes")).toBeInTheDocument();
   });
 

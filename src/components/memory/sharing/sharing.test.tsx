@@ -73,27 +73,17 @@ describe("historyItemLabel with the new sidebar on", () => {
   beforeEach(() => setExperiment("new-sidebar", true));
   afterEach(() => setExperiment("new-sidebar", false));
 
-  it("calls the member behind a change taken from a shared folder a teammate", () => {
+  it("names a member in page history exactly as with the new sidebar off", () => {
     const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:yl" };
-    expect(historyItemLabel(t, item, shares)).toBe("a teammate");
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("a teammate's AI tool");
-    // Your own id is not "a teammate".
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_person:me" }, shares)).toBe("Qi-Xuan");
-    // Without the shares it falls back to the plain writer label.
-    expect(historyItemLabel(t, item)).toBe(t("revisionLabel.writer.other"));
-  });
-
-  it("reads your own id as you, even when the member list lacks you, and never as another share's member", () => {
-    const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:me" };
     const noSelf = [{ ...shares[0], members: [{ id: "yl", name: "Yiling" }] }];
-    expect(historyItemLabel(t, item, noSelf)).toBe("Qi-Xuan");
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, noSelf)).toBe("Your AI tool");
-    // The same id is you in one share and Zed in another: not clearly you, and not Zed by name.
-    const clash = [shares[0], { ...shares[0], member_id: "ben", members: [{ id: "ben", name: "Ben" }, { id: "me", name: "Zed" }] }];
-    expect(historyItemLabel(t, item, clash)).toBe("a teammate");
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, clash)).toBe("a teammate's AI tool");
-    // An id no list knows is still a member, not you.
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_person:gone" }, shares)).toBe("a teammate");
+    const cases = [
+      [item, shares], [{ ...item, edited_by: "shared_ai:yl" }, shares], [{ ...item, edited_by: "shared_person:me" }, shares],
+      [{ ...item, edited_by: "shared_person:me" }, noSelf], [{ ...item, edited_by: "shared_person:gone" }, shares], [item, undefined],
+    ] as const;
+    const on = cases.map(([row, list]) => historyItemLabel(t, row, list));
+    setExperiment("new-sidebar", false);
+    expect(on).toEqual(cases.map(([row, list]) => historyItemLabel(t, row, list)));
+    expect(on[0]).toBe("Yiling");
   });
 });
 

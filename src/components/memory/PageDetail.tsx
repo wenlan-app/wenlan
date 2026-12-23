@@ -2439,7 +2439,7 @@ export default function PageDetail({
   const concurrentEdit = pageSharedLine
     ? unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries)
     : undefined;
-  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t, true) : null;
+  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
   const closeConcurrentEdit = () => {
     if (concurrentEdit) markConcurrentEditSeen(page.id, concurrentEdit.version);
     setConcurrentSeen((count) => count + 1);

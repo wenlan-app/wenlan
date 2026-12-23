@@ -33,6 +33,8 @@ export function lifecycleActorName(
   shares?: readonly SharedStatus[],
 ): string | null {
   if (!actor) return null;
+  const named = sharedWriter(actor, shares, t);
+  if (named) return named;
   if (newSidebarShown()) {
     // A member's id waits for the member list: until then it could be you.
     if (SHARED_WRITER.test(actor) && !shares) return null;
@@ -80,13 +82,14 @@ export function historyItemLabel(
   if (item.restored_from != null) {
     return t("pageHistory.restored", { version: item.restored_from });
   }
+  const member = sharedWriter(item.edited_by, shares, t);
+  if (member) return member;
   // With the new sidebar shown, a member's AI tool is named by the page line's resolver, never by the id in its address.
   if (newSidebarShown()) {
     const writer = resolveWriter(item, { shares, t });
     if (writer.kind === "tool" && writer.id.startsWith("shared_ai:")) return writer.name;
   }
-  return sharedWriter(item.edited_by, shares, t)
-    ?? teamAiWriter(t, item.edited_by, item.agent)
+  return teamAiWriter(t, item.edited_by, item.agent)
     ?? revisionWriterLabel(t, item.edited_by ?? "", item.agent, entry?.char_delta ?? ruleDelta(item));
 }
 
