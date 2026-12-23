@@ -14,7 +14,7 @@ const SCHEDULER_TESTS: &str = "crates/wenlan-server/src/scheduler/scheduler_test
 
 const MAIN_BASELINE_ORDER: &[&str] = &[
     "install_termination_signals(",
-    "tokio::net::TcpListener::bind(",
+    "lifecycle::bind_listener(",
     "init_logging(",
     "wait_at_startup_signal_test_barrier(",
     "DaemonDataLock::acquire(",
@@ -60,7 +60,7 @@ const MAIN_BASELINE_ORDER: &[&str] = &[
 
 const MAIN_STARTUP_STATE_ORDER: &[&str] = &[
     "install_termination_signals(",
-    "tokio::net::TcpListener::bind(",
+    "lifecycle::bind_listener(",
     "init_logging(",
     "wait_at_startup_signal_test_barrier(",
     "DaemonDataLock::acquire(",
@@ -114,7 +114,7 @@ const STARTUP_CHILD_ORDER: &[&str] = &[
 
 const MAIN_RUNTIME_ORDER: &[&str] = &[
     "install_termination_signals(",
-    "tokio::net::TcpListener::bind(",
+    "lifecycle::bind_listener(",
     "init_logging(",
     "wait_at_startup_signal_test_barrier(",
     "DaemonDataLock::acquire(",

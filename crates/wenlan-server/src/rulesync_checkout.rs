@@ -381,7 +381,8 @@ pub(crate) fn open(
     generated: &crate::skill_grow::ToolFileLines,
 ) -> Result<CheckoutRulesReceipt> {
     ensure!(repo.is_absolute(), "use an absolute checkout path");
-    let repo = repo_wiki::repository_top_level(repo)?;
+    // The record is filed under the full path, so it keeps that spelling.
+    let repo = repo_wiki::repository_top_level(repo)?.canonicalize()?;
     let key = fingerprint(&repo)?;
     let state_path = PathBuf::from(format!("checkouts/{key}.json"));
     let root = setup.data_files()?;

@@ -757,7 +757,7 @@ async fn unchanged_save_recreates_missing_projection_without_new_history_or_vers
 }
 
 #[tokio::test]
-async fn external_markdown_edit_survives_manual_save_replay_and_startup_reconcile() {
+async fn a_save_takes_in_the_edit_waiting_in_the_page_file_first() {
     let (app, tmp, db) = common::test_app().await;
     let page_id = common::create_page_fixture(
         &db,
@@ -781,58 +781,143 @@ async fn external_markdown_edit_survives_manual_save_replay_and_startup_reconcil
     );
     assert_ne!(external, projected, "positive external edit control");
     std::fs::write(&path, &external).unwrap();
-    let history_before = db.list_page_history(&page_id, 10).await.unwrap();
-    let request = serde_json::json!({
-        "content": "A separately saved edit in the app.",
-        "expected_version": before.version,
-        "caller_id": "wenlan-app",
-        "operation_id": "preserve-external-projection",
-    });
+    let save = |expected_version: Option<i64>| {
+        post_page(
+            &page_id,
+            serde_json::json!({
+                "content": "A separately saved edit in the app.",
+                "expected_version": expected_version,
+            }),
+        )
+    };
 
-    for attempt in 0..2 {
-        let response = app
-            .clone()
-            .oneshot(post_page(&page_id, request.clone()))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let result = response_json(response).await;
-        assert_eq!(result["ok"], true);
-        assert_eq!(result["projection_status"], "pending", "attempt {attempt}");
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            external,
-            "unimported external prose must remain recoverable after save/replay"
-        );
-    }
+    // Made on the version before the file's edit: a conflict, as for any
+    // other change made meanwhile, and the file's words are the page.
+    let refused = app
+        .clone()
+        .oneshot(save(Some(before.version)))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let taken_in = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(
+        taken_in.content,
+        "Unimported prose edited directly in the vault."
+    );
+    assert_projection_matches_page(&root, &db, &taken_in);
+
+    // The same edit in the file again, and a save that names no version: it
+    // lands, and the file's words stay in the page's history.
+    let again = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Unimported prose", "More prose");
+    std::fs::write(&path, again).unwrap();
+    let response = app.oneshot(save(None)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response_json(response).await["projection_status"], "synced");
     let after = db.get_page(&page_id).await.unwrap().unwrap();
     assert_eq!(after.content, "A separately saved edit in the app.");
-    assert_eq!(after.version, before.version + 1);
-    assert_eq!(
-        db.list_page_history(&page_id, 10).await.unwrap().len(),
-        history_before.len() + 1
-    );
+    assert_projection_matches_page(&root, &db, &after);
     assert!(db
-        .get_operation_receipt("wenlan-app", "preserve-external-projection")
+        .list_page_history(&page_id, 10)
         .await
         .unwrap()
-        .is_some());
-    let (frontmatter, _) = extract_frontmatter(&external);
-    assert_eq!(
-        frontmatter
-            .fields
-            .get("origin_version")
-            .and_then(|value| value.as_i64()),
-        Some(before.version),
-        "external edit now carries a stale stamp relative to the saved DB page"
-    );
+        .iter()
+        .any(|version| version.content == "More prose edited directly in the vault."));
+}
 
-    // Exercise the same projection recovery entrypoint used at daemon startup.
-    KnowledgeProjectionWrite::new(root, &db)
-        .reconcile(std::slice::from_ref(&after))
+/// The client goes away during a save (a reload): the save finishes, and the
+/// page's file gets the text the page has.
+#[tokio::test]
+async fn a_save_finishes_when_the_client_goes_away() {
+    let (app, tmp, db) = common::test_app().await;
+    let page_id =
+        common::create_page_fixture(&db, "Going away", "Old text.", None, &[], "authored").await;
+    let before = db.get_page(&page_id).await.unwrap().unwrap();
+    let root = tmp.path().join("pages");
+    KnowledgeProjectionWrite::new(root.clone(), &db)
+        .write_page(&before)
         .unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
-    let reconciled = db.get_page(&page_id).await.unwrap().unwrap();
-    assert_eq!(reconciled.content, after.content);
-    assert_eq!(reconciled.version, after.version);
+
+    let save = app.oneshot(post_page(
+        &page_id,
+        serde_json::json!({ "content": "New text.", "expected_version": before.version }),
+    ));
+    // Asked for once, then dropped as a closed connection drops it.
+    assert!(tokio::time::timeout(std::time::Duration::ZERO, save)
+        .await
+        .is_err());
+
+    for _ in 0..200 {
+        let page = db.get_page(&page_id).await.unwrap().unwrap();
+        let file = std::fs::read_to_string(projected_page_path(&root, &db, &page_id)).unwrap();
+        if page.content == "New text." && file.contains("New text.") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the save stopped when its client went away");
+}
+
+/// A page's file names its Space. Renaming the Space writes it again, and
+/// the page can be renamed right after, before that is done.
+#[tokio::test]
+async fn a_renamed_space_reaches_its_page_files_and_the_page_can_be_renamed() {
+    let (app, tmp, db) = common::test_app().await;
+    db.create_space("Lisbon", None, false).await.unwrap();
+    let mut ids = Vec::new();
+    let root = tmp.path().join("pages");
+    for title in ["Tram lines", "Tile shops"] {
+        let id = common::create_page_fixture(&db, title, "Notes.", Some("Lisbon"), &[], "authored")
+            .await;
+        let page = db.get_page(&id).await.unwrap().unwrap();
+        KnowledgeProjectionWrite::new(root.clone(), &db)
+            .write_page(&page)
+            .unwrap();
+        ids.push(id);
+    }
+    let send = |method: &str, uri: String, body: serde_json::Value| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let renamed = app
+        .clone()
+        .oneshot(send(
+            "PUT",
+            "/api/spaces/Lisbon".into(),
+            serde_json::json!({ "new_name": "Porto" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let version = db.get_page(&ids[0]).await.unwrap().unwrap().version;
+    let page = app
+        .oneshot(send(
+            "POST",
+            format!("/api/pages/{}/rename", ids[0]),
+            serde_json::json!({ "title": "Tram routes", "expected_version": version }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    for _ in 0..200 {
+        // The index lists pages by Space, and is written after their files.
+        let mut files: Vec<_> = ids
+            .iter()
+            .map(|id| projected_page_path(&root, &db, id))
+            .collect();
+        files.push(root.join("index.md"));
+        if files.iter().all(|file| {
+            std::fs::read_to_string(file)
+                .is_ok_and(|raw| raw.contains("Porto") && !raw.contains("Lisbon"))
+        }) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the files still name the Space's old name");
 }

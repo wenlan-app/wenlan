@@ -11,12 +11,12 @@
 //! re-distill escalation branch fires instead of clobbering the user's
 //! prose.
 //!
-//! Conflict direction: if the md's `origin_version` is less than the DB's,
-//! the daemon wrote last and the md on disk is stale (probably from a
-//! refinery cycle that hasn't re-projected yet). We skip rather than
-//! roll the DB back. The reverse (md ahead, DB behind) doesn't happen in
-//! practice — the daemon is the only writer that bumps the version
-//! column.
+//! Conflict direction: a file stamped with an older version than the DB that
+//! still holds the bytes Wenlan wrote is only behind, and is skipped rather
+//! than rolling the DB back. One that differs from those bytes is a person's
+//! edit of an older version, and is put together with the page
+//! ([`take_in_older_edit`]). A file one version ahead that holds Wenlan's own
+//! bytes is a write that stopped before the DB had it; its text is taken in.
 //!
 //! v1 is poll-only, runs on the same cadence as the refinery scheduler
 //! tick. An event-driven `notify` watcher is a follow-up if 30-second
@@ -233,6 +233,22 @@ pub async fn sync_page_file_if_changed(
     SEEN.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, modified);
+    Ok(stats.applied > 0)
+}
+
+/// Takes in an edit of the page's file that a write to the page found
+/// waiting, whatever [`sync_page_file_if_changed`] has seen before. Returns
+/// whether the page changed.
+pub(crate) async fn take_in_waiting_edit(
+    db: &MemoryDB,
+    knowledge_path: &Path,
+    page_id: &str,
+) -> Result<bool, WenlanError> {
+    let writer = crate::export::knowledge::KnowledgeWriter::new(knowledge_path.to_path_buf(), db);
+    let Some(file) = writer.page_filename(page_id) else {
+        return Ok(false);
+    };
+    let stats = sync_filesystem_edits_in(db, knowledge_path, &[file]).await?;
     Ok(stats.applied > 0)
 }
 
@@ -611,10 +627,12 @@ async fn sync_one_file(
     knowledge_path: &Path,
     targets: &HashMap<String, String>,
     person: &HashMap<String, crate::export::knowledge::PersonPageFile>,
-    written: &HashMap<String, (String, String)>,
+    written: &HashMap<String, crate::export::knowledge::WrittenPageFile>,
 ) -> Result<Outcome, WenlanError> {
-    let (raw, _) = crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
+    let (raw, modified) =
+        crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
     let (fm, _) = obsidian::extract_frontmatter(&raw);
+    let mut broken_text = None;
     // Line by line too, for a note whose frontmatter YAML does not parse.
     let page_id = match fm
         .get_str("origin_id")
@@ -624,7 +642,20 @@ async fn sync_one_file(
         .or_else(|| crate::export::knowledge::origin_id_line(&raw))
     {
         Some(id) => id,
-        None => return Ok(Outcome::SkippedNoOriginId),
+        // The file Wenlan wrote for a page, saved with its front matter
+        // broken or gone: still that page, known by its place.
+        None => {
+            match (
+                written.iter().find(|(_, last)| last.file == relative),
+                text_past_broken_frontmatter(&raw),
+            ) {
+                (Some((id, _)), Some(text)) => {
+                    broken_text = Some(text);
+                    id.clone()
+                }
+                _ => return Ok(Outcome::SkippedNoOriginId),
+            }
+        }
     };
 
     // Wenlan is writing this page right now and put the file in place
@@ -665,22 +696,58 @@ async fn sync_one_file(
     if let Some(file) = person_file {
         if file.digest.as_deref()
             == Some(crate::sources::directory::sha256_hex(raw.as_bytes()).as_str())
+            && file.version != existing.version + 1
         {
             return Ok(Outcome::Unchanged);
         }
     } else {
-        let md_version = crate::export::knowledge::projected_origin_version(&fm);
-        if md_version < existing.version {
-            return Ok(Outcome::SkippedDaemonAhead { page_id });
-        }
+        let md_version = page_file_version(&fm, &raw);
+        let last = written.get(&page_id).filter(|last| last.file == relative);
         // The file holds exactly the bytes Wenlan last wrote for this page:
         // its own write, not the person's, even when today's render differs
         // (a newer build renders differently, or the page changed without a
         // new version). Decided by the stored checksum, never by history.
-        if written.get(&page_id).is_some_and(|(file, digest)| {
-            file == relative && *digest == crate::sources::directory::sha256_hex(raw.as_bytes())
-        }) {
+        let own_bytes = last.is_some_and(|last| {
+            last.digest == crate::sources::directory::sha256_hex(raw.as_bytes())
+        });
+        if own_bytes && md_version < existing.version {
+            return Ok(Outcome::SkippedDaemonAhead { page_id });
+        }
+        // One version ahead, with no write under way (checked above): the
+        // write stopped after its file and before the database. The file
+        // may be the only place that text is, so it is read like an edit.
+        if own_bytes && md_version != existing.version + 1 {
             return Ok(Outcome::Unchanged);
+        }
+        if !own_bytes && (md_version < existing.version || broken_text.is_some()) {
+            let Some(last) = last else {
+                if targets
+                    .get(&page_id)
+                    .is_some_and(|original| original != relative)
+                {
+                    return release_edited_copy(
+                        db,
+                        knowledge_path,
+                        relative,
+                        &raw,
+                        modified,
+                        &existing,
+                    )
+                    .await;
+                }
+                return Ok(Outcome::SkippedDaemonAhead { page_id });
+            };
+            let older = OlderEdit {
+                relative,
+                text: broken_text.unwrap_or_else(|| projected_content(&raw)),
+                raw: &raw,
+                version: if md_version > 0 {
+                    md_version
+                } else {
+                    last.version
+                },
+            };
+            return take_in_older_edit(db, knowledge_path, &existing, older).await;
         }
     }
 
@@ -804,9 +871,13 @@ async fn sync_one_file(
         return Ok(Outcome::Unchanged);
     }
 
-    // External moves and conflict copies are deliberately unsupported: the same
-    // Page must have exactly one claimant at its recorded path before an edit.
+    // Only the file recorded for the page edits it; an edited copy becomes a
+    // page of its own.
     if targets.get(&page_id).map(String::as_str) != Some(relative) {
+        if targets.contains_key(&page_id) {
+            return release_edited_copy(db, knowledge_path, relative, &raw, modified, &existing)
+                .await;
+        }
         return Err(WenlanError::Conflict(
             "page_projection_identity_ambiguous".into(),
         ));
@@ -847,8 +918,241 @@ async fn sync_one_file(
         },
     )
     .await?;
+    remember_edit(knowledge_path, &page_id, &raw, None);
 
     Ok(Outcome::Applied { page_id })
+}
+
+/// The version a page file is stamped with, read line by line too when its
+/// front matter does not parse. 0 when it names none.
+fn page_file_version(fm: &obsidian::NoteFrontmatter, raw: &str) -> i64 {
+    match crate::export::knowledge::projected_origin_version(fm) {
+        0 => raw
+            .lines()
+            .take_while(|line| !line.trim().is_empty())
+            .find_map(|line| {
+                line.strip_prefix("origin_version:")?
+                    .trim()
+                    .trim_matches(['"', '\''])
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0),
+        version => version,
+    }
+}
+
+/// The page text of a file Wenlan wrote whose front matter no longer names
+/// the page: all of it when the front matter is gone, what follows the first
+/// blank line when it is still there but broken. `None` when no text is left.
+fn text_past_broken_frontmatter(raw: &str) -> Option<String> {
+    let lf = raw
+        .strip_prefix('\u{feff}')
+        .unwrap_or(raw)
+        .replace("\r\n", "\n");
+    let text = if lf.starts_with("---") {
+        lf.split_once("\n\n")?.1
+    } else {
+        &lf
+    };
+    let text = projected_content(&format!("---\n---\n\n{text}"));
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// A person's edit of a page file made on an older version of the page.
+struct OlderEdit<'a> {
+    relative: &'a str,
+    raw: &'a str,
+    text: String,
+    version: i64,
+}
+
+/// The page text a file held at `version`, from the page's history.
+async fn file_text_at(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    version: i64,
+) -> Result<Option<String>, WenlanError> {
+    Ok(db
+        .get_page_history_at(&page.id, version)
+        .await?
+        .map(|at| file_text_of(page, at.content)))
+}
+
+/// The page text a file of `page` holds when the page's text is `content`.
+fn file_text_of(page: &crate::pages::Page, content: String) -> String {
+    let mut then = page.clone();
+    then.content = content;
+    projected_content(&crate::export::knowledge::render_markdown_for(&then))
+}
+
+/// The last edits taken in from each page's file, by pages folder and page
+/// id: one for each editor, here or on another computer, that goes on from its
+/// own copy without loading the page again.
+static LAST_EDITS: std::sync::LazyLock<std::sync::Mutex<EditsByFile>> =
+    std::sync::LazyLock::new(Default::default);
+
+type EditsByFile = std::collections::HashMap<(std::path::PathBuf, String), Vec<String>>;
+
+/// More copies than this are not open at once.
+const EDITS_REMEMBERED: usize = 8;
+
+fn last_edits(knowledge_path: &Path, page_id: &str) -> Vec<String> {
+    let file = (knowledge_path.to_path_buf(), page_id.to_owned());
+    LAST_EDITS
+        .lock()
+        .ok()
+        .and_then(|edits| edits.get(&file).cloned())
+        .unwrap_or_default()
+}
+
+/// `raw` takes the place of `goes_on_from`, the edit it was typed on.
+fn remember_edit(knowledge_path: &Path, page_id: &str, raw: &str, goes_on_from: Option<&str>) {
+    if let Ok(mut edits) = LAST_EDITS.lock() {
+        let file = (knowledge_path.to_path_buf(), page_id.to_owned());
+        let edits = edits.entry(file).or_default();
+        edits.retain(|edit| edit != raw && Some(edit.as_str()) != goes_on_from);
+        edits.push(raw.to_owned());
+        if edits.len() > EDITS_REMEMBERED {
+            edits.remove(0);
+        }
+    }
+}
+
+/// Puts an edit of an older version together with the page as it is now.
+/// Where both changed the same lines those lines are the file's, and the text
+/// they replace stays in the page's history. A file holding exactly what the
+/// page said at that version or a later one is only old. The file is then
+/// written again, so the two meet.
+async fn take_in_older_edit(
+    db: &MemoryDB,
+    knowledge_path: &Path,
+    page: &crate::pages::Page,
+    edit: OlderEdit<'_>,
+) -> Result<Outcome, WenlanError> {
+    use crate::shared_space::merge;
+    let page_id = page.id.clone();
+    let now = projected_content(&crate::export::knowledge::render_markdown_for(page));
+    let edits = last_edits(knowledge_path, &page_id);
+    let saved_again = edits.iter().any(|raw| raw == edit.raw);
+    let mut goes_on_from = None;
+    let merged = if saved_again || same_page_text_ignoring_save_noise(&edit.text, &now) {
+        now.clone()
+    } else {
+        // Without the version it was made on, an edit cannot be told from a
+        // file that is only old.
+        let Some(base) = file_text_at(db, page, edit.version).await? else {
+            return Ok(Outcome::SkippedDaemonAhead { page_id });
+        };
+        let since = db
+            .list_page_history(&page.id, page.version - edit.version)
+            .await?;
+        let mut only_old = same_page_text_ignoring_save_noise(&edit.text, &base);
+        for at in since.into_iter().filter(|at| at.version > edit.version) {
+            // What came from the file does not make the next edit of it old.
+            only_old |= at.edited_by != "fs_edit"
+                && same_page_text_ignoring_save_noise(&edit.text, &file_text_of(page, at.content));
+        }
+        if only_old {
+            now.clone()
+        } else {
+            // An editor that does not reload goes on from what it saved last,
+            // which the page already has.
+            let mut base = base;
+            for raw in &edits {
+                let (fm, _) = obsidian::extract_frontmatter(raw);
+                let saved = projected_content(raw);
+                if page_file_version(&fm, raw) == edit.version
+                    && merge::is_nearer(&edit.text, &saved, &base)
+                {
+                    (base, goes_on_from) = (saved, Some(raw.as_str()));
+                }
+            }
+            merge::merge3_or_theirs(&base, &now, &edit.text)
+        }
+    };
+    let changed = merged != now;
+    if changed {
+        let written = crate::post_write::page_write(
+            db,
+            crate::post_write::PageWrite::UpdatePreservingSources {
+                page_id: &page.id,
+                req: wenlan_types::requests::UpdatePageRequest {
+                    content: merged,
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                edited_by: "fs_edit",
+                // The file still holds the edit, so it is written below, once
+                // the page has that text.
+                knowledge_path: None,
+                basis: crate::db::BasisWrite::default(),
+            },
+        )
+        .await?;
+        if !written.wrote {
+            // The page moved meanwhile; the next pass starts from there.
+            return Ok(Outcome::SkippedDaemonAhead { page_id });
+        }
+    }
+    crate::export::knowledge::note_file_taken_in(
+        knowledge_path,
+        &page.id,
+        edit.relative,
+        edit.raw,
+    )?;
+    remember_edit(knowledge_path, &page.id, edit.raw, goes_on_from);
+    if let Some(latest) = db.get_page(&page.id).await? {
+        crate::export::knowledge::KnowledgeProjectionWrite::new(knowledge_path.to_path_buf(), db)
+            .write_page_gated(db, &latest)
+            .await?;
+    }
+    Ok(if changed {
+        Outcome::Applied { page_id }
+    } else {
+        Outcome::Unchanged
+    })
+}
+
+/// A copy of a page's file, still carrying the page's id, that the person
+/// wrote in: it loses Wenlan's front matter and becomes a page of its own on
+/// a later pass. A copy holding only text the page has or had stays as it is.
+async fn release_edited_copy(
+    db: &MemoryDB,
+    knowledge_path: &Path,
+    relative: &str,
+    raw: &str,
+    modified: std::time::SystemTime,
+    page: &crate::pages::Page,
+) -> Result<Outcome, WenlanError> {
+    let ambiguous = || WenlanError::Conflict("page_projection_identity_ambiguous".into());
+    // A copy of a note the person put in the folder has no version stamp, so
+    // what was typed since the copy cannot be told.
+    let (fm, _) = obsidian::extract_frontmatter(raw);
+    let Some(copied) = file_text_at(db, page, page_file_version(&fm, raw)).await? else {
+        return Err(ambiguous());
+    };
+    let text = projected_content(raw);
+    let now = projected_content(&crate::export::knowledge::render_markdown_for(page));
+    if same_page_text_ignoring_save_noise(&text, &now)
+        || same_page_text_ignoring_save_noise(&text, &copied)
+    {
+        return Ok(Outcome::Unchanged);
+    }
+    let settled = std::time::SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age >= ADOPT_AFTER_UNCHANGED);
+    if !settled || left_as_a_file(relative) || text.trim().is_empty() {
+        return Err(ambiguous());
+    }
+    crate::export::knowledge::release_page_copy(knowledge_path, relative, raw, &text, &page.id)?;
+    log::info!(
+        "[page-watcher] {relative} is an edited copy of page {}; it becomes its own page",
+        page.id
+    );
+    Ok(Outcome::Unchanged)
 }
 
 /// The file of an archived page is back in the folder (put back from the
@@ -1959,6 +2263,251 @@ mod tests {
     }
 
     /// Pretend every page file now gone went missing long ago.
+    /// An edited copy of a page's file becomes a page of its own, and the
+    /// page's own file still edits the page.
+    #[tokio::test]
+    async fn an_edited_copy_becomes_a_page_and_the_original_keeps_syncing() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let (page, _writer, source) = projected_external_page(&db, &dir).await;
+        let original = dir.path().join(&source);
+        let copy = dir.path().join("external copy.md");
+        std::fs::copy(&original, &copy).unwrap();
+        settle(&copy);
+        let raw = std::fs::read_to_string(&copy).unwrap();
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        // Nothing of the person's in it yet: left alone.
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), raw);
+
+        std::fs::write(&copy, raw.replace("original body", "words in the copy")).unwrap();
+        settle(&copy);
+        std::fs::write(&original, raw.replace("original body", "words in the page")).unwrap();
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        settle(&copy);
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+
+        assert_eq!(
+            db.get_page(&page.id).await.unwrap().unwrap().content,
+            "words in the page"
+        );
+        let made = origin_id_of(&copy);
+        assert_ne!(made, page.id);
+        let made = db.get_page(&made).await.unwrap().unwrap();
+        assert_eq!(made.title, "external copy");
+        assert!(made.content.contains("words in the copy"));
+    }
+
+    /// A hand edit of an older version of the page (a save in Wenlan landed
+    /// first, or an editor had an old copy open) meets the page: put
+    /// together, or, on the same lines, the replaced text is in its history.
+    #[tokio::test]
+    async fn a_hand_edit_of_an_older_version_is_taken_in() {
+        type Edit = fn(&str) -> String;
+        const SAVED: &[&str] = &["one\n\ntwo\n\nthree saved"];
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        let cases: [(&str, Edit, &[&str], &str); 7] = [
+            (
+                "page_merge",
+                |raw| raw.replace("one", "one by hand"),
+                SAVED,
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_overlap",
+                |raw| raw.replace("three", "three by hand"),
+                SAVED,
+                "one\n\ntwo\n\nthree by hand",
+            ),
+            (
+                "page_broken_yaml",
+                |raw| {
+                    raw.replace("one", "one by hand")
+                        .replace("title: \"", "title: a: \"")
+                },
+                SAVED,
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_unclosed",
+                |raw| {
+                    raw.replace("one", "one by hand")
+                        .replace("\n---\n\n", "\n\n")
+                },
+                SAVED,
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_no_frontmatter",
+                |_| "one by hand\n\ntwo\n\nthree\n".to_string(),
+                SAVED,
+                "one by hand\n\ntwo\n\nthree saved",
+            ),
+            (
+                "page_overlap_and_more",
+                |raw| {
+                    raw.replace("two", "two by hand")
+                        .replace("three", "three by hand")
+                },
+                &["one saved\n\ntwo\n\nthree saved"],
+                "one saved\n\ntwo by hand\n\nthree by hand",
+            ),
+            // The file holds a text the page had and has since left.
+            (
+                "page_later_version",
+                |raw| raw.replace("one", "one saved"),
+                &["one saved\n\ntwo\n\nthree", "one\n\ntwo\n\nthree saved"],
+                "one\n\ntwo\n\nthree saved",
+            ),
+        ];
+        for (id, edit, saves, expected) in cases {
+            let (_, file) =
+                insert_projected_page(&db, &writer, id, "one\n\ntwo\n\nthree", &["mem_seed"]).await;
+            let path = dir.path().join(&file);
+            let raw = std::fs::read_to_string(&path).unwrap();
+            let edited = edit(&raw);
+            assert_ne!(edited, raw);
+            std::fs::write(&path, edited).unwrap();
+            for save in saves {
+                db.update_page_content(id, save, &["mem_seed"], "manual_edit")
+                    .await
+                    .unwrap();
+            }
+            let last = *saves.last().unwrap();
+
+            let stats = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            assert_eq!(
+                stats.applied,
+                usize::from(expected != last),
+                "{id}: {stats:?}"
+            );
+            let page = db.get_page(id).await.unwrap().unwrap();
+            assert_eq!(page.content, expected, "{id}");
+            assert!(db
+                .list_page_history(id, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|at| at.content == last));
+            let now = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(origin_id_of(&path), id);
+            assert_eq!(projected_content(&now), expected, "{id}");
+            let again = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            assert_eq!((again.applied, again.errors), (0, 0), "{id}: {again:?}");
+        }
+    }
+
+    /// An editor that keeps its own copy goes on saving over the version it
+    /// opened: each save is the person's text, not one more copy of it.
+    #[tokio::test]
+    async fn an_editor_that_never_reloads_keeps_one_copy_of_what_is_typed() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        let (_, file) = insert_projected_page(&db, &writer, "page_vim", "one", &["mem_seed"]).await;
+        let path = dir.path().join(&file);
+        let opened = std::fs::read_to_string(&path).unwrap();
+        for typed in [
+            "one\n\nhe",
+            "one\n\nhello",
+            "one\n\nhello world",
+            "one\n\nhello world\n- buy mlik",
+            "one\n\nhello world\n- buy milk",
+            "one\n\nhello world\n- buy milk\n\nand more",
+            "one\n\nhello world\n- buy milk\n\nand\n\nmore",
+        ] {
+            std::fs::write(&path, opened.replace("one", typed)).unwrap();
+            sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            let page = db.get_page("page_vim").await.unwrap().unwrap();
+            assert_eq!(page.content, typed);
+        }
+    }
+
+    /// The file still carries the version first opened, while the page also
+    /// got text from Wenlan, or from the same file on another computer.
+    #[tokio::test]
+    async fn a_late_edit_of_an_old_file_keeps_what_others_wrote() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        let first = "one\n\ntwo\n\nthree";
+        let (_, file) =
+            insert_projected_page(&db, &writer, "page_late", first, &["mem_seed"]).await;
+        let path = dir.path().join(&file);
+        let opened = std::fs::read_to_string(&path).unwrap();
+        let page = db.get_page("page_late").await.unwrap().unwrap();
+        crate::post_write::page_write(
+            &db,
+            crate::post_write::PageWrite::UpdatePreservingSources {
+                page_id: "page_late",
+                req: wenlan_types::requests::UpdatePageRequest {
+                    content: format!("{first}\n\nfrom the app"),
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                edited_by: "manual_edit",
+                knowledge_path: Some(dir.path()),
+                basis: crate::db::BasisWrite::default(),
+            },
+        )
+        .await
+        .unwrap();
+        for (typed, page_is) in [
+            ("ONE\n\ntwo\n\nthree", "ONE\n\ntwo\n\nthree\n\nfrom the app"),
+            // Saved again with nothing new typed.
+            ("ONE\n\ntwo\n\nthree", "ONE\n\ntwo\n\nthree\n\nfrom the app"),
+            // Typed on, in and next to what was saved.
+            (
+                "ONE!\n\nnew\n\ntwo\n\nthree",
+                "ONE!\n\nnew\n\ntwo\n\nthree\n\nfrom the app",
+            ),
+            (
+                "ONE!\n\nnew one\n\ntwo\n\nthree",
+                "ONE!\n\nnew one\n\ntwo\n\nthree\n\nfrom the app",
+            ),
+            // Another computer's copy, which never had the first edit.
+            (
+                "one\n\ntwo\n\nTHREE",
+                "ONE!\n\nnew one\n\ntwo\n\nTHREE\n\nfrom the app",
+            ),
+            // The first editor again.
+            (
+                "ONE!\n\nnew one!\n\ntwo\n\nthree",
+                "ONE!\n\nnew one!\n\ntwo\n\nTHREE\n\nfrom the app",
+            ),
+        ] {
+            std::fs::write(&path, opened.replace(first, typed)).unwrap();
+            sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            let page = db.get_page("page_late").await.unwrap().unwrap();
+            assert_eq!(page.content, page_is);
+        }
+    }
+
+    /// Stopped after the file and before the database: the file may hold the
+    /// only copy of that text, so the page gets it.
+    #[tokio::test]
+    async fn a_write_stopped_before_the_database_is_taken_in() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let (page, writer, source) = projected_external_page(&db, &dir).await;
+        let mut next = page.clone();
+        next.content = "saved just before the stop".into();
+        next.version += 1;
+        project_page(&db, &writer, &next);
+
+        let stats = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        assert_eq!(stats.applied, 1);
+        let now = db.get_page(&page.id).await.unwrap().unwrap();
+        assert_eq!((now.content, now.version), (next.content, next.version));
+        let raw = std::fs::read_to_string(dir.path().join(source)).unwrap();
+        assert!(raw.contains("saved just before the stop"));
+        let again = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        assert_eq!((again.applied, again.errors), (0, 0));
+    }
+
     fn backdate_missing(dir: &Path) {
         let path = dir.join(".wenlan/state.json");
         let mut state: serde_json::Value =

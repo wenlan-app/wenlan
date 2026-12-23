@@ -1151,24 +1151,6 @@ impl WenlanClient {
         Ok(found.activities)
     }
 
-    /// Archive a page, as the person does in the app.
-    pub(crate) async fn archive_page_as_person(
-        &self,
-        id: &str,
-    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
-        let url = self.team_url(&["api", "pages", id], &[])?;
-        self.team_call_as_person(reqwest::Method::DELETE, url, None)
-            .await
-            .map_err(|error| {
-                // Said to an AI tool, so Wenlan did not take this for the person.
-                if error.to_string().starts_with("page_is_the_persons") {
-                    anyhow::anyhow!(NO_PERSON_KEY)
-                } else {
-                    error
-                }
-            })
-    }
-
     /// Put an archived page back, as the person does in the app.
     pub(crate) async fn restore_archived_page(
         &self,

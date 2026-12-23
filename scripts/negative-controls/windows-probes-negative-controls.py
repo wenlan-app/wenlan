@@ -412,8 +412,8 @@ function Get-ScheduledTask {
 function wenlan.exe {
     param([Parameter(ValueFromRemainingArguments = $true)]$Rest)
     $joined = ($Rest -join " ")
-    if ($joined -like "background on*") { $script:CliDroveTask = "on"; return "Installed and started Windows scheduled task" }
-    if ($joined -like "background off*") { $script:CliDroveTask = "off"; return "Background registration kept" }
+    if ($joined -like "background on*") { $script:CliDroveTask = "on"; return "Wenlan is running at http://127.0.0.1:7878" }
+    if ($joined -like "background off*") { $script:CliDroveTask = "off"; return "It starts again with" }
     # `recall` is what the one shipped -ExpectFail row runs. After `background
     # off` the CLI must REFUSE with the stopped marker instead of autostarting
     # the daemon, and the three things it can do instead are the three modes
@@ -1687,7 +1687,7 @@ CASE_ENV = {
 # is "wenlan.exe was never asked to touch the task". The stub records which verb
 # it was given -- none / on / off -- and the refusal cases require the verb they
 # refused to be ABSENT from the row. The positive direction needs no marker
-# because only the stub emits "Installed and started Windows scheduled task";
+# because only the stub emits "Wenlan is running at http://127.0.0.1:7878";
 # if that string is in the row, the stub produced it.
 # --------------------------------------------------------------------------
 ZIP_FUNCS = ["Invoke-Native", "Get-HealthTimeoutSec", "Get-HealthReachability",
@@ -1910,11 +1910,11 @@ CASES = [
 
     # --- D1: the CLI reaches the same task --------------------------------
     ("background-on-runs-when-the-name-is-free", "zip", (),
-     "background-on (wenlan.exe background on)", "PASS", "Installed and started Windows scheduled task"),
+     "background-on (wenlan.exe background on)", "PASS", "Wenlan is running at http://127.0.0.1:7878"),
     ("background-on-refused-when-task-preexists", "zip", ("task-already-registered",),
      "background-on (wenlan.exe background on)", "FAIL", "Refusing to run 'wenlan background on'", "CLI[on]"),
     ("background-off-runs-when-owned", "zip", (),
-     "background-off (wenlan.exe background off)", "PASS", "Background registration kept"),
+     "background-off (wenlan.exe background off)", "PASS", "It starts again with"),
     ("background-off-refused-when-not-owned", "zip", ("task-already-registered",),
      "background-off (wenlan.exe background off)", "FAIL", "would change the autostart state of a task belonging to someone else", "CLI[off]"),
     ("background-off-refused-when-registration-did-not-take", "zip", ("task-registration-did-not-take",),
@@ -4022,13 +4022,13 @@ REPLICA_CONTRACT_PROBES = (
      'Check -Name "probe" -Script { $obj }\n',
      "FAIL", 2, "the fault came from this harness's own output capture"),
     ("an -Expect block that produced the expected text",
-     'Check -Name "probe" -Expect "Background registration kept" '
+     'Check -Name "probe" -Expect "It starts again with" '
      '-Script { & wenlan.exe background off }\n',
-     "PASS", 0, "Background registration kept"),
+     "PASS", 0, "It starts again with"),
     ("an -Expect block that did not",
-     'Check -Name "probe" -Expect "Background registration kept" '
+     'Check -Name "probe" -Expect "It starts again with" '
      '-Script { & wenlan.exe background on }\n',
-     "FAIL", 0, "expected substring: Background registration kept"),
+     "FAIL", 0, "expected substring: It starts again with"),
     ("Reached called outside any Check block, where it witnesses nothing",
      'try { Reached "nothing"\n'
      '      Write-Host ("ROW`tprobe`tFAIL`tRC[0] Reached returned quietly") }\n'
