@@ -2285,6 +2285,25 @@ impl Member {
             .unwrap();
     }
 
+    async fn set_mode(&self, id: &str, mode: &str) {
+        self.db
+            .execute_batch_for_test(&format!(
+                "UPDATE memories SET supersede_mode = '{mode}' WHERE source_id = '{id}'"
+            ))
+            .await;
+    }
+
+    /// The memories a person sees in the list.
+    async fn listed_memories(&self) -> Vec<String> {
+        self.db
+            .list_memories(None, None, None, None, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|memory| memory.source_id)
+            .collect()
+    }
+
     async fn memory_text(&self, id: &str) -> Option<String> {
         self.db
             .get_memory_detail(id)
@@ -3399,6 +3418,29 @@ async fn the_later_memory_edit_wins_and_the_other_stays_in_its_history() {
         );
     }
 
+    // Forgetting and restoring it covers the earlier text, which is never
+    // shown on its own, also when the memory is a decision.
+    let earlier = a.db.get_version_chain(id).await.unwrap()[0]
+        .source_id
+        .clone();
+    for computer in [&a, &b] {
+        computer.set_mode(id, "archive").await;
+        assert_eq!(computer.listed_memories().await, [id]);
+        computer.set_mode(id, "hide").await;
+    }
+    a.db.forget_memory(id, "person", "test").await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert!(computer.listed_memories().await.is_empty());
+        assert_eq!(computer.memory_rows(&earlier).await, (1, true));
+    }
+    a.db.restore_forgotten_memory(id, "person").await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.listed_memories().await, [id]);
+        assert_eq!(computer.memory_rows(&earlier).await, (1, false));
+    }
+
     // A pin and an edit of the text made at the same time both stay.
     b.save_memory_ago(id, "The dentist is on SUNDAY.", None, 0)
         .await;
@@ -3512,5 +3554,103 @@ async fn a_version_file_lost_from_the_folder_is_written_again() {
             computer.memory_text("mem_tea").await.as_deref(),
             Some("Mara drinks black tea.")
         );
+    }
+    // The other computer writes them again with the time they were made.
+    let me = a.library_member_id();
+    let times = |folder: &Path| {
+        let mut lines: Vec<String> = folder_files(folder)
+            .into_iter()
+            .filter_map(|(path, _)| std::fs::read_to_string(path).ok())
+            .filter(|text| text.contains("black tea") || text.contains("Fish."))
+            .flat_map(|text| {
+                text.lines()
+                    .filter(|line| line.trim_start().starts_with("ts:"))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        lines.sort();
+        lines.dedup();
+        lines
+    };
+    let before = times(chosen.path());
+    remove_version_with(chosen.path(), "black tea");
+    remove_version_with(chosen.path(), "Fish.");
+    tick().await;
+    b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    assert_eq!(times(chosen.path()), before);
+}
+
+#[tokio::test]
+async fn an_archived_page_does_not_rename_the_page_in_use_with_its_title() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let on_a = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    let on_b = b.write("Menu", "Rice.", SPACE.to_string().into()).await;
+    // The page with the smaller id is the archived one.
+    let (archived, active) = if on_a < on_b {
+        a.archive(&on_a).await;
+        (on_a, on_b)
+    } else {
+        b.archive(&on_b).await;
+        (on_b, on_a)
+    };
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.page(&active).await.unwrap().title, "Menu");
+        assert_eq!(computer.page(&archived).await.unwrap().status, "archived");
+    }
+}
+
+#[tokio::test]
+async fn edits_on_three_computers_keep_one_page_and_every_memory_text() {
+    let chosen = tempfile::tempdir().unwrap();
+    let folder = chosen.path();
+    let (a, b) = library_pair(folder).await;
+    let me = a.library_member_id();
+    let c = Member::new("Third").await;
+    let settle = async || {
+        for _ in 0..6 {
+            a.lib_sync(folder, None).await.unwrap();
+            b.lib_sync(folder, Some(&me)).await.unwrap();
+            c.lib_sync(folder, Some(&me)).await.unwrap();
+        }
+    };
+    let page = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    a.save_memory_ago("mem_dentist", "MONDAY", None, 400).await;
+    settle().await;
+
+    // All three rename the page and edit the memory before any of them syncs.
+    for (computer, title, day, ago) in [
+        (&b, "Lunch", "TUESDAY", 300),
+        (&c, "Dinner", "WEDNESDAY", 200),
+        (&a, "Supper", "FRIDAY", 100),
+    ] {
+        computer.rename(&page, title).await;
+        computer
+            .save_memory_ago("mem_dentist", day, None, ago)
+            .await;
+        tick().await;
+    }
+    settle().await;
+    for computer in [&a, &b, &c] {
+        let pages = computer
+            .db
+            .list_pages_by_space("active", Some(SPACE), 100, 0)
+            .await
+            .unwrap();
+        assert_eq!(pages.len(), 1, "one page, not one per title");
+        assert_eq!(pages[0].title, "Supper");
+        let mut texts: Vec<String> = computer
+            .db
+            .get_version_chain("mem_dentist")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| item.content)
+            .collect();
+        assert_eq!(texts.pop().as_deref(), Some("FRIDAY"));
+        texts.sort();
+        assert_eq!(texts, ["TUESDAY", "WEDNESDAY"]);
     }
 }

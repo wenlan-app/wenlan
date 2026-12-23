@@ -382,6 +382,10 @@ fn legacy_read_scope(space: Option<&str>) -> ReadScope {
     }
 }
 
+/// How the id of a memory starts that library sync made to keep a text that
+/// lost to another edit (`shared_space::memories`).
+pub(crate) const EARLIER_MEMORY_PREFIX: &str = "mem_earlier_";
+
 /// The scope half of a superseder correlated subquery, shared by the negative
 /// (`superseder_not_exists`) and positive (`superseder_archives`) forms so a
 /// reader cannot answer "is this row hidden?" and "is this row archived?" over
@@ -397,6 +401,10 @@ fn superseder_scope_guard(scope: &ReadScope, target_alias: &str) -> String {
     }
 }
 
+///
+/// A text sync kept as an earlier version of a memory
+/// ([`EARLIER_MEMORY_PREFIX`]) is only ever history: it stays hidden whatever
+/// the mode of the memory that replaced it.
 fn superseder_not_exists(
     scope: &ReadScope,
     target_alias: &str,
@@ -404,9 +412,10 @@ fn superseder_not_exists(
 ) -> String {
     let scope_guard = superseder_scope_guard(scope, target_alias);
     format!(
-        "NOT EXISTS (SELECT 1 FROM memories superseder \
+        "({target_alias}.source_id NOT GLOB '{EARLIER_MEMORY_PREFIX}*' \
+         AND NOT EXISTS (SELECT 1 FROM memories superseder \
          WHERE superseder.supersedes = {target_alias}.source_id \
-         AND {superseder_conditions}{scope_guard})"
+         AND {superseder_conditions}{scope_guard}))"
     )
 }
 
@@ -34017,9 +34026,19 @@ impl MemoryDB {
                 }
             }
         }
-        let result = self
-            .delete_by_source_id_in_transaction(&conn, source, source_id, false)
-            .await;
+        let result = async {
+            let earlier = if source == "memory" {
+                Self::earlier_memory_ids(&conn, source_id).await?
+            } else {
+                Vec::new()
+            };
+            for id in std::iter::once(source_id).chain(earlier.iter().map(String::as_str)) {
+                self.delete_by_source_id_in_transaction(&conn, source, id, false)
+                    .await?;
+            }
+            Ok::<(), WenlanError>(())
+        }
+        .await;
         if let Err(error) = result {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);

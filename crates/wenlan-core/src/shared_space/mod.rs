@@ -1317,6 +1317,9 @@ struct Held {
     /// version; this tells that move from one still to be taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space: Option<String>,
+    /// When the version was made: kept if its file is lost and written again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ts: Option<String>,
 }
 
 /// Exact version hashes the host has published in the current page stay.
@@ -3114,7 +3117,8 @@ impl Pass<'_> {
             if hosted_versions.is_empty() && !versions.is_empty() {
                 // Legacy files and files from a prior stay have no edge to
                 // this stay. Share the live page as a new root.
-                let Some(sha) = self.export_page(page, &[], None, None, None).await? else {
+                let ts = edit_ts(&page.last_modified);
+                let Some(sha) = self.export_page(page, &[], None, None, None, &ts).await? else {
                     counts.skipped += 1;
                     return Ok(None);
                 };
@@ -3123,6 +3127,7 @@ impl Pass<'_> {
                     sha,
                     version: Some(page.version),
                     space: self.held_space_of(&page.id).await?,
+                    ts: None,
                 }));
             }
             &hosted_versions
@@ -3145,6 +3150,7 @@ impl Pass<'_> {
         // parent named all the same, so an edit made elsewhere since is a
         // second leaf (the conflict is kept), never written over.
         let mut parent_sha = None;
+        let mut lost_ts = None;
         // The version this page was last in step with, and whether it was
         // changed here since.
         let (base, changed) = match (held, recorded) {
@@ -3188,6 +3194,7 @@ impl Pass<'_> {
                     && self.settings.host.is_none()
                 {
                     parent_sha = Some(held.sha.as_str());
+                    lost_ts = held.ts.clone();
                     (None, true)
                 } else if behind && head.is_some() {
                     counts.skipped += 1;
@@ -3216,10 +3223,11 @@ impl Pass<'_> {
                 None => (None, true),
             },
         };
-        let at = |sha: &str| Held {
+        let at = |sha: &str, ts: &str| Held {
             sha: sha.to_string(),
             version: Some(page.version),
             space: here_space.clone(),
+            ts: Some(ts.to_string()),
         };
         if let Some(head) = head.as_ref().filter(|head| {
             let mut seen = self.version_state(head.winner);
@@ -3235,7 +3243,7 @@ impl Pass<'_> {
         }) {
             // Already the head (an edit made here and elsewhere alike, or a
             // version taken earlier).
-            return Ok(Some(at(&head.winner.sha)));
+            return Ok(Some(at(&head.winner.sha, &head.winner.meta.ts)));
         }
         let team_rules = rulesync_team::is_master_page(&page.id);
         if team_rules && changed {
@@ -3270,13 +3278,14 @@ impl Pass<'_> {
             }
         }
         if changed {
+            let ts = lost_ts.unwrap_or_else(|| edit_ts(&page.last_modified));
             return match self
-                .export_page(page, versions, head.as_ref(), base, parent_sha)
+                .export_page(page, versions, head.as_ref(), base, parent_sha, &ts)
                 .await?
             {
                 Some(sha) => {
                     counts.exported += 1;
-                    Ok(Some(at(&sha)))
+                    Ok(Some(at(&sha, &ts)))
                 }
                 None => {
                     counts.skipped += 1;
@@ -3393,6 +3402,7 @@ impl Pass<'_> {
                 Some(_) => Some(named_space(head.winner.space()).unwrap_or("").to_string()),
                 None => self.held_space_of(&page.id).await?,
             },
+            ts: Some(head.winner.meta.ts.clone()),
         }))
     }
 
@@ -3435,6 +3445,7 @@ impl Pass<'_> {
             sha: sha.to_string(),
             version: None,
             space: None,
+            ts: None,
         };
         // Deleted here over a version that is no longer the head: someone
         // edited it elsewhere since, never seen here. That edit is not
@@ -3492,6 +3503,7 @@ impl Pass<'_> {
                         sha: winner.sha.clone(),
                         version: Some(at),
                         space: self.held_space_of(id).await?,
+                        ts: Some(winner.meta.ts.clone()),
                     }))
                 }
                 None => {
@@ -3525,7 +3537,12 @@ impl Pass<'_> {
             .map(String::as_str)
             .unwrap_or("shared");
         let candidate = free_name(&taken, wanted, name);
-        if self.library && self.rename_holder(id, wanted, writer, &candidate).await? {
+        // An archived page needs no title of its own here: a page in use
+        // is not renamed for it.
+        if self.library
+            && !writer.meta.archived
+            && self.rename_holder(id, wanted, writer, &candidate).await?
+        {
             return Ok(wanted.to_string());
         }
         log::info!("[shared_space] {id}: the title {wanted:?} is taken here; it is {candidate:?}");
@@ -4166,6 +4183,7 @@ impl Pass<'_> {
         head: Option<&version::Head<'_>>,
         base: Option<&PageVersion>,
         parent_sha: Option<&str>,
+        ts: &str,
     ) -> Result<Option<String>, WenlanError> {
         let db = self.db;
         if !version::is_safe_id(&page.id) {
@@ -4298,7 +4316,7 @@ impl Pass<'_> {
                 },
                 None => self.author_of(page).await?,
             },
-            ts: edit_ts(&page.last_modified),
+            ts: ts.to_string(),
             archived: page.status == "archived",
             locked: page.review_required,
             proposal: false,
@@ -4745,6 +4763,8 @@ fn together(
     }
     let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
         Some(title) => title.to_string(),
+        // Only the titles differ: one page, with the head's.
+        None if mine.page.body == winner.page.body => winner.page.title.clone(),
         None => return Together::Both,
     };
     let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {

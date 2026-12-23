@@ -48,7 +48,7 @@ use super::version::{
     Author, AuthorKind, Head, Versioned, MEMBERS_DIR, MEMORIES_DIR,
 };
 use super::{named_space, now_ts, ShareSettings, LIBRARY_KEY};
-use crate::db::MemoryDB;
+use crate::db::{MemoryDB, EARLIER_MEMORY_PREFIX};
 use crate::error::WenlanError;
 use crate::store::export::memories::{is_memory_file, memory_file, one_row};
 use crate::store::export::Manifest;
@@ -423,6 +423,9 @@ pub(super) struct MHeld {
     /// the next version written here replaces them too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<String>,
+    /// When the version was made: kept if its file is lost and written again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts: Option<String>,
 }
 
 fn held_key() -> String {
@@ -603,6 +606,7 @@ impl MemPass<'_> {
         // The version this memory was last in step with, and whether it was
         // changed here since.
         let mut gone = None;
+        let mut lost_ts = None;
         let (base, changed) = match (held, recorded) {
             (Some(_), Some(version)) => (Some(version), !unchanged_since),
             // The version is not in the folder this pass, but the memory did
@@ -617,6 +621,7 @@ impl MemPass<'_> {
                 });
                 if behind && self.unread == 0 && !self.settings.read_only {
                     gone = Some(held.sha.clone());
+                    lost_ts = held.ts.clone();
                     (None, true)
                 } else if behind && head.is_some() {
                     counts.skipped += 1;
@@ -645,25 +650,30 @@ impl MemPass<'_> {
                 }
             },
         };
-        let mine = |sha: &str| MHeld {
+        let mine = |sha: &str, ts: &str| MHeld {
             sha: sha.to_string(),
             digest: here.digest.clone(),
             deleted: here.forgotten,
             merged: Vec::new(),
+            ts: Some(ts.to_string()),
         };
         if let Some(head) = head.as_ref().filter(|head| {
             head.winner.digest == here.digest && head.winner.meta.deleted == here.forgotten
         }) {
             // Already the head.
-            return Ok(Some(mine(&head.winner.sha)));
+            return Ok(Some(mine(&head.winner.sha, &head.winner.meta.ts)));
         }
         if changed && !self.settings.read_only {
             let parent = base.map(|base| base.sha.clone()).or(gone);
             let merged = held.map(|held| held.merged.clone()).unwrap_or_default();
-            return match self.export(id, here, base, parent, merged).await? {
+            let ts = match lost_ts {
+                Some(ts) => ts,
+                None => self.edited_at(id, here, base).await?,
+            };
+            return match self.export(id, here, &ts, parent, merged).await? {
                 Some(sha) => {
                     counts.memories_exported += 1;
-                    Ok(Some(mine(&sha)))
+                    Ok(Some(mine(&sha, &ts)))
                 }
                 None => {
                     counts.skipped += 1;
@@ -693,6 +703,15 @@ impl MemPass<'_> {
         let mut taken = head.winner.clone();
         if let Some(mine) = lost {
             let (mut file, text_lost) = with_edit_here(versions, mine, head.winner);
+            let base = super::common_base(versions, mine, head.winner)
+                .and_then(|base| base.file.supersedes.as_ref());
+            let changed =
+                |file: &'_ MemoryFile| file.supersedes.clone().filter(|id| Some(id) != base);
+            if let (Some(ours), Some(theirs)) = (changed(&mine.file), changed(&head.winner.file)) {
+                if self.chain_earlier(&ours, &theirs).await? {
+                    file.supersedes = Some(ours);
+                }
+            }
             if text_lost {
                 let mut earlier = mine.file.clone();
                 earlier.id = earlier_id(id, &mine.sha);
@@ -740,6 +759,7 @@ impl MemPass<'_> {
                     },
                     deleted: now.forgotten,
                     merged: lost.iter().map(|mine| mine.sha.clone()).collect(),
+                    ts: Some(head.winner.meta.ts.clone()),
                 }))
             }
             None => {
@@ -747,6 +767,42 @@ impl MemPass<'_> {
                 Ok(None)
             }
         }
+    }
+
+    /// Two edits that lost to the same head, each kept by the computer that
+    /// made it: puts the earlier versions `theirs` behind `ours`, so both
+    /// texts stay in the memory's history. `false` when they are already in
+    /// one line, or are not versions sync made.
+    async fn chain_earlier(&self, ours: &str, theirs: &str) -> Result<bool, WenlanError> {
+        let kept = |id: &&str| id.starts_with(EARLIER_MEMORY_PREFIX);
+        if ours == theirs || !kept(&ours) || !kept(&theirs) {
+            return Ok(false);
+        }
+        let mut behind_theirs = HashSet::new();
+        let mut next = Some(theirs.to_string());
+        while let Some(id) = next.filter(|id| behind_theirs.insert(id.clone())) {
+            next = local_memory(self.db, &id)
+                .await?
+                .and_then(|memory| memory.file.supersedes);
+        }
+        if behind_theirs.contains(ours) {
+            return Ok(false);
+        }
+        // The oldest of ours that theirs do not have.
+        let mut seen = HashSet::new();
+        let mut at = ours.to_string();
+        while let Some(mut last) = local_memory(self.db, &at).await? {
+            match last.file.supersedes.take().filter(|id| kept(&id.as_str())) {
+                Some(id) if id == theirs => return Ok(true),
+                Some(id) if !behind_theirs.contains(&id) && seen.insert(id.clone()) => at = id,
+                _ => {
+                    last.file.supersedes = Some(theirs.to_string());
+                    self.db.apply_shared_memory(&last.file).await?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// A memory in the folder that is not here at all.
@@ -772,6 +828,7 @@ impl MemPass<'_> {
             digest: digest.to_string(),
             deleted: true,
             merged: Vec::new(),
+            ts: None,
         };
         // Its text was edited elsewhere since, never seen here: that edit is
         // not forgotten by a delete made over an older copy.
@@ -815,6 +872,7 @@ impl MemPass<'_> {
                         digest: now.digest,
                         deleted: now.forgotten,
                         merged: Vec::new(),
+                        ts: Some(winner.meta.ts.clone()),
                     }))
                 }
                 None => {
@@ -935,7 +993,7 @@ impl MemPass<'_> {
         &self,
         id: &str,
         here: &Local,
-        base: Option<&Arc<MemVersion>>,
+        ts: &str,
         parent: Option<String>,
         merged: Vec<String>,
     ) -> Result<Option<String>, WenlanError> {
@@ -943,7 +1001,7 @@ impl MemPass<'_> {
             parent,
             merged,
             author: self.author_of(here),
-            ts: self.edited_at(id, here, base).await?,
+            ts: ts.to_string(),
             deleted: here.forgotten,
         };
         self.write(id, &here.file, &here.digest, meta).await
@@ -1011,7 +1069,7 @@ impl MemPass<'_> {
 /// `id` that lost: the same on every pass and every computer.
 fn earlier_id(id: &str, sha: &str) -> String {
     format!(
-        "mem_{}",
+        "{EARLIER_MEMORY_PREFIX}{}",
         &sha256_hex(format!("{id}\n{sha}").as_bytes())[..24]
     )
 }
