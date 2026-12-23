@@ -790,7 +790,20 @@ impl KnowledgeWriter {
             return Err(WenlanError::Conflict(PAGE_ARCHIVED_SINCE_READ.into()));
         }
         let mapped = state.pages.get(&page.id).map(|entry| entry.file.as_str());
-        let claimants = folders::origin_paths(&capabilities.root, &page.id)?;
+        // One write of many skips the scan of the whole folder when the page's
+        // own file still names it: no other file could change where it goes.
+        let own_file = mapped.filter(|file| {
+            !regenerate_index
+                && !is_reserved_okf_filename(file.rsplit('/').next().unwrap_or(file))
+                && folders::page_parent(&capabilities.root, file).is_ok_and(|(parent, name)| {
+                    Self::read_origin_id(&parent, &OsString::from(name)).as_deref()
+                        == Some(page.id.as_str())
+                })
+        });
+        let claimants = match own_file {
+            Some(file) => vec![file.to_string()],
+            None => folders::origin_paths(&capabilities.root, &page.id)?,
+        };
         // A copy the person made elsewhere does not take the page from the
         // file it is recorded at.
         let at_mapped =
@@ -1048,17 +1061,24 @@ impl KnowledgeWriter {
         // Regenerate unconditionally, not only when a page above was rewritten:
         // a fresh knowledge root reconciled for the first time has no index.md
         // at all yet, even though no page was individually behind.
-        if self.write_provenance {
-            if let Err(e) =
-                KnowledgeProjectionWrite::with_projection_capabilities(&self.path, |capabilities| {
-                    let state = folders::read_state_strict(&capabilities.wenlan)?;
-                    Self::regenerate_index_cap(capabilities, &state)
-                })
-            {
-                log::warn!("[reconcile] index.md regeneration failed: {e}");
-            }
-        }
+        self.regenerate_index_after_many();
         Ok(stats)
+    }
+
+    /// The one `index.md` regeneration after a pass of page writes that each
+    /// skipped it.
+    fn regenerate_index_after_many(&self) {
+        if !self.write_provenance {
+            return;
+        }
+        if let Err(e) =
+            KnowledgeProjectionWrite::with_projection_capabilities(&self.path, |capabilities| {
+                let state = folders::read_state_strict(&capabilities.wenlan)?;
+                Self::regenerate_index_cap(capabilities, &state)
+            })
+        {
+            log::warn!("[knowledge] index.md regeneration failed: {e}");
+        }
     }
 
     /// Pages whose `state.json` entry predates recorded file hashes and whose
@@ -6287,13 +6307,25 @@ impl KnowledgeProjectionWrite {
             let Some(page) = database.get_page(&page.id).await? else {
                 continue;
             };
-            if let Err(error) = self.write_page_gated(database, &page).await {
+            let written = match crate::truth_adapter::page_write_permit(database, &page.id).await {
+                Ok(Some(permit)) => check_permit(&permit, &page).and_then(|()| {
+                    skip_if_archived_since_read(
+                        &page,
+                        self.writer
+                            .write_page_with_regenerate_index(&self.guard, &page, false),
+                    )
+                }),
+                Ok(None) => continue,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = written {
                 log::warn!(
                     "[knowledge] the file of {} still names its Space's old name: {error}",
                     page.id
                 );
             }
         }
+        self.writer.regenerate_index_after_many();
         Ok(())
     }
 

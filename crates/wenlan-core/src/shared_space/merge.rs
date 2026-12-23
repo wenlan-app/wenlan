@@ -9,6 +9,38 @@ use std::collections::HashMap;
 /// region is taken from the side that changed it. `None` when both changed
 /// the same region differently.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    merge_with(base, ours, theirs, false)
+}
+
+/// [`merge3`], where a region both changed differently is taken from
+/// `theirs`; the rest is still merged.
+pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
+    merge_with(base, ours, theirs, true).unwrap_or_else(|| theirs.to_string())
+}
+
+/// `theirs`, except that lines one side only added before or after the base
+/// lines stand next to what the other side made of those lines.
+fn theirs_with_additions<'a>(
+    base: &[&'a str],
+    ours: &[&'a str],
+    theirs: &[&'a str],
+) -> Vec<&'a str> {
+    if let Some(added) = ours.strip_prefix(base) {
+        [theirs, added].concat()
+    } else if let Some(added) = ours.strip_suffix(base) {
+        [added, theirs].concat()
+    } else if let Some(added) = theirs.strip_prefix(base) {
+        [ours, added].concat()
+    } else if let Some(added) = theirs.strip_suffix(base) {
+        [added, ours].concat()
+    } else {
+        theirs.to_vec()
+    }
+}
+
+/// The merge; a region both changed differently ends it, or is settled by
+/// [`theirs_with_additions`].
+fn merge_with(base: &str, ours: &str, theirs: &str, settle: bool) -> Option<String> {
     if ours == theirs || theirs == base {
         return Some(ours.to_string());
     }
@@ -33,7 +65,11 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Option<String> {
             (ko >= o && kt >= t).then_some((k, ko, kt))
         });
         let (bk, ok, tk) = stable.unwrap_or((base.len(), ours.len(), theirs.len()));
-        out.extend(region(&base[b..bk], &ours[o..ok], &theirs[t..tk])?);
+        let (was, mine, other) = (&base[b..bk], &ours[o..ok], &theirs[t..tk]);
+        out.extend(
+            region(was, mine, other)
+                .or_else(|| settle.then(|| theirs_with_additions(was, mine, other)))?,
+        );
         let Some((k, ko, kt)) = stable else {
             break;
         };
@@ -56,7 +92,7 @@ fn region<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::merge3;
+    use super::{merge3, merge3_or_theirs};
 
     #[test]
     fn edits_of_different_lines_come_together() {
@@ -83,6 +119,23 @@ mod tests {
     #[test]
     fn the_same_line_changed_differently_does_not_merge() {
         assert_eq!(merge3("A\nB\nC", "A\nB1\nC", "A\nB2\nC"), None);
+    }
+
+    #[test]
+    fn an_overlap_takes_theirs_only_where_both_changed() {
+        assert_eq!(
+            merge3_or_theirs("A\n\nB\n\nC", "A1\n\nB1\n\nC", "A\n\nB2\n\nC2"),
+            "A1\n\nB2\n\nC2"
+        );
+        // Lines added next to a line the other side changed are not lost.
+        assert_eq!(
+            merge3_or_theirs("A\n\nB", "A\n\nB\n\nnew", "A\n\nB2"),
+            "A\n\nB2\n\nnew"
+        );
+        assert_eq!(
+            merge3_or_theirs("A\n\nB", "A\n\nB1", "A\n\nB\n\nnew"),
+            "A\n\nB1\n\nnew"
+        );
     }
 
     #[test]

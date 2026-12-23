@@ -972,16 +972,23 @@ async fn file_text_at(
     page: &crate::pages::Page,
     version: i64,
 ) -> Result<Option<String>, WenlanError> {
-    Ok(db.get_page_history_at(&page.id, version).await?.map(|at| {
-        let mut then = page.clone();
-        then.content = at.content;
-        projected_content(&crate::export::knowledge::render_markdown_for(&then))
-    }))
+    Ok(db
+        .get_page_history_at(&page.id, version)
+        .await?
+        .map(|at| file_text_of(page, at.content)))
+}
+
+/// The page text a file of `page` holds when the page's text is `content`.
+fn file_text_of(page: &crate::pages::Page, content: String) -> String {
+    let mut then = page.clone();
+    then.content = content;
+    projected_content(&crate::export::knowledge::render_markdown_for(&then))
 }
 
 /// Puts an edit of an older version together with the page as it is now.
-/// Where both changed the same lines the file's text becomes the page, and
-/// the text it replaces stays in the page's history. The file is then
+/// Where both changed the same lines those lines are the file's, and the text
+/// they replace stays in the page's history. A file holding exactly what the
+/// page said at that version or a later one is only old. The file is then
 /// written again, so the two meet.
 async fn take_in_older_edit(
     db: &MemoryDB,
@@ -999,10 +1006,21 @@ async fn take_in_older_edit(
         let Some(base) = file_text_at(db, page, edit.version).await? else {
             return Ok(Outcome::SkippedDaemonAhead { page_id });
         };
-        if same_page_text_ignoring_save_noise(&edit.text, &base) {
+        let since = db
+            .list_page_history(&page.id, page.version - edit.version)
+            .await?;
+        let only_old = same_page_text_ignoring_save_noise(&edit.text, &base)
+            || since.into_iter().any(|at| {
+                at.version > edit.version
+                    && same_page_text_ignoring_save_noise(
+                        &edit.text,
+                        &file_text_of(page, at.content),
+                    )
+            });
+        if only_old {
             now.clone()
         } else {
-            crate::shared_space::merge::merge3(&base, &now, &edit.text).unwrap_or(edit.text)
+            crate::shared_space::merge::merge3_or_theirs(&base, &now, &edit.text)
         }
     };
     let changed = merged != now;
@@ -2236,18 +2254,21 @@ mod tests {
     #[tokio::test]
     async fn a_hand_edit_of_an_older_version_is_taken_in() {
         type Edit = fn(&str) -> String;
+        const SAVED: &[&str] = &["one\n\ntwo\n\nthree saved"];
         let (db, _ddir) = fresh_db().await;
         let dir = TempDir::new().unwrap();
         let writer = tracked_writer(&db, dir.path());
-        let cases: [(&str, Edit, &str); 5] = [
+        let cases: [(&str, Edit, &[&str], &str); 7] = [
             (
                 "page_merge",
                 |raw| raw.replace("one", "one by hand"),
+                SAVED,
                 "one by hand\n\ntwo\n\nthree saved",
             ),
             (
                 "page_overlap",
                 |raw| raw.replace("three", "three by hand"),
+                SAVED,
                 "one\n\ntwo\n\nthree by hand",
             ),
             (
@@ -2256,6 +2277,7 @@ mod tests {
                     raw.replace("one", "one by hand")
                         .replace("title: \"", "title: a: \"")
                 },
+                SAVED,
                 "one by hand\n\ntwo\n\nthree saved",
             ),
             (
@@ -2264,15 +2286,33 @@ mod tests {
                     raw.replace("one", "one by hand")
                         .replace("\n---\n\n", "\n\n")
                 },
+                SAVED,
                 "one by hand\n\ntwo\n\nthree saved",
             ),
             (
                 "page_no_frontmatter",
                 |_| "one by hand\n\ntwo\n\nthree\n".to_string(),
+                SAVED,
                 "one by hand\n\ntwo\n\nthree saved",
             ),
+            (
+                "page_overlap_and_more",
+                |raw| {
+                    raw.replace("two", "two by hand")
+                        .replace("three", "three by hand")
+                },
+                &["one saved\n\ntwo\n\nthree saved"],
+                "one saved\n\ntwo by hand\n\nthree by hand",
+            ),
+            // The file holds a text the page had and has since left.
+            (
+                "page_later_version",
+                |raw| raw.replace("one", "one saved"),
+                &["one saved\n\ntwo\n\nthree", "one\n\ntwo\n\nthree saved"],
+                "one\n\ntwo\n\nthree saved",
+            ),
         ];
-        for (id, edit, expected) in cases {
+        for (id, edit, saves, expected) in cases {
             let (_, file) =
                 insert_projected_page(&db, &writer, id, "one\n\ntwo\n\nthree", &["mem_seed"]).await;
             let path = dir.path().join(&file);
@@ -2280,17 +2320,19 @@ mod tests {
             let edited = edit(&raw);
             assert_ne!(edited, raw);
             std::fs::write(&path, edited).unwrap();
-            db.update_page_content(
-                id,
-                "one\n\ntwo\n\nthree saved",
-                &["mem_seed"],
-                "manual_edit",
-            )
-            .await
-            .unwrap();
+            for save in saves {
+                db.update_page_content(id, save, &["mem_seed"], "manual_edit")
+                    .await
+                    .unwrap();
+            }
+            let last = *saves.last().unwrap();
 
             let stats = sync_filesystem_edits(&db, dir.path()).await.unwrap();
-            assert_eq!(stats.applied, 1, "{id}: {stats:?}");
+            assert_eq!(
+                stats.applied,
+                usize::from(expected != last),
+                "{id}: {stats:?}"
+            );
             let page = db.get_page(id).await.unwrap().unwrap();
             assert_eq!(page.content, expected, "{id}");
             assert!(db
@@ -2298,7 +2340,7 @@ mod tests {
                 .await
                 .unwrap()
                 .iter()
-                .any(|at| at.content == "one\n\ntwo\n\nthree saved"));
+                .any(|at| at.content == last));
             let now = std::fs::read_to_string(&path).unwrap();
             assert_eq!(origin_id_of(&path), id);
             assert_eq!(projected_content(&now), expected, "{id}");

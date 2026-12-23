@@ -905,8 +905,14 @@ async fn a_renamed_space_reaches_its_page_files_and_the_page_can_be_renamed() {
         .unwrap();
     assert_eq!(page.status(), StatusCode::OK);
     for _ in 0..200 {
-        if ids.iter().all(|id| {
-            std::fs::read_to_string(projected_page_path(&root, &db, id))
+        // The index lists pages by Space, and is written after their files.
+        let mut files: Vec<_> = ids
+            .iter()
+            .map(|id| projected_page_path(&root, &db, id))
+            .collect();
+        files.push(root.join("index.md"));
+        if files.iter().all(|file| {
+            std::fs::read_to_string(file)
                 .is_ok_and(|raw| raw.contains("Porto") && !raw.contains("Lisbon"))
         }) {
             return;
