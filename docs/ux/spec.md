@@ -171,6 +171,7 @@ and wait for evidence that people need them.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
 - **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
 - **UX-TEAM-MEMBER-7** `shipped` A view-only team member sees View only by the team name, readable Spaces without New, and no prompt to start writing; page info shows no broken time or sections the team cannot provide. Tests: `team.test.ts`, `TeamAccountMenu.test.tsx`, `SpacesOverview.creation.test.tsx`, `PagesOverview.test.tsx`, `PageDetail.team-member.test.tsx`.
+- **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`.
 
 ## Handoff between AI sessions
 
@@ -873,7 +874,9 @@ and wait for evidence that people need them.
   (a change that takes out the person's lines with nothing in their place:
   a line counts as reworded, and goes on, only when it sits in a diff hunk
   with exactly one line out and one in, so ten lines replaced by ten others
-  wait with "it would take out 10 of the person's lines"; a line with hidden
+  wait with "it would take out 10 of the person's lines"; lines Wenlan added
+  from pages wait too, because one can hold words the person told a tool, but
+  the reply calls them "lines Wenlan added from pages"; a line with hidden
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was
@@ -2910,8 +2913,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   where they wrote it. Copies sent only by Wenlan are removed. Bringing
   in the setup again reads the retained rules from the tool files.
   Restore leaves a file in place with a reason if it cannot separate the
-  original text and later edits safely, including a rewrite of an original
-  rule. The backup stays available for review.
+  original text and later edits safely, and then puts no other file back
+  either. The backup stays available for review.
+  A rule file where the person changed or removed a line from before Wenlan
+  stays as it is while every other file goes back. Restore names it, shows its
+  saved original and keeps a copy of that original. Bringing in the setup again
+  reads that tool's rules from the file. When Wenlan also holds newer rules for
+  that tool, Bring in is refused until the person settles the two, and the app
+  and the terminal show that reason.
   Restore keeps the backup when an unreviewed spelling differs at any point
   in the path or when a needed parent disappeared outside an approved change.
   On Windows, restore keeps the backup when it cannot verify its recorded owner
@@ -2920,8 +2929,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「我希望能把現有電腦上的一套改成用 wenlan 這套，目標就是減少摩擦和增加開發體驗，包含技能等等這些」（2026-11-20 08:11Z）。英譯待 Qi-Xuan 確認："I want to switch the setup on my current computer to Wenlan's system to reduce friction and improve the development experience, including skills."
   Tests `ux_skill_15_rulesync_adopt_and_restore_exact_bytes_and_links`, `codex_delivery_reports_its_link_and_managed_state`, `personal_rules_dry_run_labels_skill_sources`, `adopted_skill_updates_share_the_registry_check_without_applying`, `personal_rules_dry_run_previews_the_generated_codex_header_change`, `adoption_replaces_the_codex_header_and_restore_keeps_the_script`, `personal_rules_dry_run_leaves_an_oversized_skill_unmanaged`, `personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacement`, `rulesync_share_writes_codex_and_cursor_skills_at_their_native_paths`, `rulesync_more_personal_targets_round_trip_with_pinned_binary`, `rulesync_adds_cursor_to_the_existing_adoption_and_restores_every_tool`, `cursor_body_edits_are_promoted_but_header_edits_are_refused` and `cursor_legacy_file_migration_requires_receipt_equality`.
   Tests `rulesync_restore_keeps_accepted_tool_only_lines_in_byte_order`,
-  `rulesync_restore_blocks_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_leaves_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_leaves_a_rewritten_shared_rule_without_an_original`,
+  `rulesync_restore_leaves_a_file_and_bringing_in_takes_only_the_team_part`,
   `rulesync_restore_then_adopt_keeps_the_rule_tool_only`,
+  `a_rule_saved_after_restore_never_replaces_a_file_restore_left`,
   `rulesync_restore_rechecks_rule_additions_on_retry`, and
   `rulesync_restore_keeps_a_shared_addition_only_in_its_donor`.
 
@@ -3317,7 +3329,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skip applies to that release, and Update is UX-SKILL-41.
 - **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
   daemon’s plan with affected tools, counts, reasons for skipped items,
-  and settings changes. For each referenced rule file Wenlan finds, the preview
+  and settings changes. On the Rules page it is there from the start, also
+  while tool sync is still off: only the person’s yes to that plan turns tool
+  sync on, and a refused one leaves it off. A first one that stops partway keeps
+  it on, so Restore can put the files back. While its button is
+  grey, a line says what Wenlan is doing.
+  原文：選擇卡「Yes, show it straight away」（2026-12-22 17:08Z，問：規則頁一開始就放「搬進來」，按下預覽的確認才打開規則）。 For each referenced rule file Wenlan finds, the preview
   names the file and says it will stay in place after import. Approval binds
   the entire plan. Restore asks again and says later edits stay for review.
 - **UX-SKILL-23** `shipped` Rules setup renders daemon messages from

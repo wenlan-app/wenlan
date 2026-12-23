@@ -49,6 +49,15 @@ const TEAM_RULES_MOVED_SUMMARY: &str = "Team rules moved out of your global tool
 
 static PLANS_LOCK: Mutex<()> = Mutex::new(());
 const PLANS_FILE: &str = "personal-plans.json";
+/// What starts the signature of a plan made by this version of Wenlan.
+const SIGNED_BY: &str = concat!(env!("CARGO_PKG_VERSION"), ":");
+
+/// Whether two plans were made from the same rules, whichever versions of
+/// Wenlan signed them (one from before 0.25 names none).
+fn same_signature(one: &str, other: &str) -> bool {
+    let bare = |signature: &str| signature.rsplit(':').next().map(str::to_owned);
+    bare(one) == bare(other)
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1052,7 +1061,9 @@ impl Setup {
                 .collect(),
             unmanaged: &unmanaged,
         };
-        let signature = fingerprint(&binding)?;
+        // Named after the version that made it: another version may bind
+        // other things, so its fingerprints can't be compared.
+        let signature = format!("{SIGNED_BY}{}", fingerprint(&binding)?);
         Ok(Prepared {
             plan: PersonalRulePlan {
                 id: String::new(),
@@ -2495,7 +2506,7 @@ fn remember_plan(
     if let Some(held) = pages.as_ref().filter(|pages| is_offer(pages)) {
         let same = plans
             .iter()
-            .find(|(_, plan)| plan.signature == prepared.signature)
+            .find(|(_, plan)| same_signature(&plan.signature, &prepared.signature))
             .map(|(id, plan)| (id.clone(), plan.response.clone()));
         // Only the newest offer can still apply: an older one was made from
         // text that has since changed, so it must not linger.
@@ -2518,7 +2529,7 @@ fn remember_plan(
     if !confirmed && pages.is_none() {
         if let Some(plan) = plans.values().find(|plan| {
             plan.pages.is_none()
-                && plan.signature == prepared.signature
+                && same_signature(&plan.signature, &prepared.signature)
                 && same_restore(&plan.restore)
         }) {
             return Ok(plan.response.clone());
@@ -3856,7 +3867,12 @@ impl Setup {
             )
             .into());
         }
-        if prepared.signature != held.signature {
+        // A change an earlier version prepared is checked below against what
+        // the person saw, so an update alone never loses it.
+        let from_before_an_update = held.pages.is_none()
+            && held.restore.is_none()
+            && !held.signature.starts_with(SIGNED_BY);
+        if !same_signature(&prepared.signature, &held.signature) && !from_before_an_update {
             return Err(PlanOutOfDate(
                 "The rules or tool files changed after the preview. Propose the change again.",
             )

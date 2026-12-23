@@ -2394,7 +2394,8 @@ pub async fn handle_accept_revision(
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
-    let agent = extract_agent_name(&headers, None);
+    // Only the person gets here, so the accept is recorded as theirs.
+    let agent = "human".to_string();
     let knowledge_path = wenlan_core::config::load_config().knowledge_path_or_default();
     let rule_edit = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
         if let Some(card) = db
@@ -2463,6 +2464,15 @@ pub async fn handle_accept_revision(
     Ok(Json(result))
 }
 
+/// Whom Activity names for a dismissed card: the person, or the AI tool.
+fn who_dismissed(headers: &HeaderMap) -> String {
+    if caller_is_person(headers) {
+        "human".to_string()
+    } else {
+        extract_agent_name(headers, None)
+    }
+}
+
 pub async fn handle_dismiss_revision(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
@@ -2472,7 +2482,7 @@ pub async fn handle_dismiss_revision(
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
-    let agent = extract_agent_name(&headers, None);
+    let agent = who_dismissed(&headers);
     let result = wenlan_core::post_write::dismiss_pending_revision(&db, &id, &agent).await?;
     Ok(Json(result))
 }
@@ -2490,7 +2500,7 @@ pub async fn handle_dismiss_contradiction(
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
-    let agent = extract_agent_name(&headers, None);
+    let agent = who_dismissed(&headers);
     let result = wenlan_core::post_write::dismiss_contradiction(&db, &source_id, &agent).await?;
     Ok(Json(result))
 }

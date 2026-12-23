@@ -1409,7 +1409,8 @@ describe("Each item shows its layer and who set it", () => {
       if (command !== "rules_setup_held_skills") return answer;
       const held = answer as { skills: { name: string }[] };
       return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode" } }
-        : skill.name === "orchestration" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode", also: ["codexcli"] } } : skill) };
+        : skill.name === "orchestration" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode", also: ["codexcli"] } }
+        : skill.name === "orca-cli" ? { ...skill, setBy: { kind: "saved", by: "codex-mcp-client" } } : skill) };
     };
   }
 
@@ -1431,6 +1432,8 @@ describe("Each item shows its layer and who set it", () => {
     expect(within(skill).getByText("Added by you in Claude Code")).toBeVisible();
     const inBoth = (await waitFor(() => openSkill("orchestration"))).closest("li")!;
     expect(within(inBoth).getByText("Added by you in Claude Code and Codex")).toBeVisible();
+    const byTool = (await waitFor(() => openSkill("orca-cli"))).closest("li")!;
+    expect(within(byTool).getByText("Saved by Codex")).toBeVisible();
   });
 
   it("a tab names the layer in words with who set it on one line", async () => {

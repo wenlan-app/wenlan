@@ -13922,3 +13922,48 @@ fn personal_setup_guard_catches_product_lines_and_skips_tests() {
     )
     .is_empty());
 }
+
+/// Lines that join a vector index lookup with a plain `JOIN`. SQLite may then
+/// put the joined table first and repeat the whole lookup once per row (nine
+/// seconds a search at 2,000 pages). `CROSS JOIN` keeps the lookup first.
+fn reorderable_vector_lookups(source: &str) -> Vec<usize> {
+    let lookup = regex::Regex::new(r"(FROM|JOIN) vector_top_k\(").unwrap();
+    let clause_end = regex::Regex::new(r"\b(WHERE|ORDER BY)\b|;").unwrap();
+    let join = regex::Regex::new(r"(\S+)[\s\\]+JOIN\b").unwrap();
+    lookup
+        .find_iter(source)
+        .filter(|found| {
+            let rest = &source[found.end()..];
+            let from = &rest[..clause_end.find(rest).map_or(rest.len(), |end| end.start())];
+            found.as_str().starts_with("JOIN")
+                || join
+                    .captures_iter(from)
+                    .any(|joined| !matches!(&joined[1], "CROSS" | "LEFT" | "OUTER"))
+        })
+        .map(|found| source[..found.start()].matches('\n').count() + 1)
+        .collect()
+}
+
+#[test]
+fn vector_index_lookups_run_once_per_search() {
+    let plain = "\"SELECT 1 FROM vector_top_k('i', ?1, 5) AS vt \\\n JOIN t ON t.rowid = vt.id\"";
+    assert_eq!(reorderable_vector_lookups(plain), [1]);
+    assert!(reorderable_vector_lookups(&plain.replace("JOIN", "CROSS JOIN")).is_empty());
+
+    let root = repo_root();
+    let mut violations = Vec::new();
+    for path in git_ls_files(&root, "crates/*.rs") {
+        if path.ends_with("src/drift_guard.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
+        for line in reorderable_vector_lookups(&source) {
+            violations.push(format!("{path}:{line}"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "join a vector_top_k lookup with CROSS JOIN so it runs once, not once per row:\n{}",
+        violations.join("\n")
+    );
+}

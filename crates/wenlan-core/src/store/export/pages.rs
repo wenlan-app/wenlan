@@ -32,7 +32,7 @@ use crate::db::export_reads::ExportPageRow;
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::store::format::entity::{self, EntityFile};
-use crate::store::format::names::{collision_stem, file_stem, same_file_name};
+use crate::store::format::names::{collision_stem, file_name_key, file_stem};
 use crate::store::format::page::{self, Basis, Citation, Locator, PageFile, PageKind};
 
 /// Basis states that still point at a page; the rest are only in records.
@@ -316,7 +316,8 @@ fn placement_of(placement: &HashMap<String, String>, id: &str) -> Option<(String
 /// case-insensitive file system compares them.
 #[derive(Default)]
 pub(super) struct Paths {
-    taken: HashMap<String, Vec<String>>,
+    /// [`file_name_key`]s by folder.
+    taken: HashMap<String, HashSet<String>>,
     /// Names clash across folders too, as Obsidian's `[[Name]]` links see
     /// them.
     vault_wide: bool,
@@ -352,7 +353,7 @@ impl Paths {
             folder.to_lowercase()
         };
         let names = self.taken.entry(key).or_default();
-        let clash = |stem: &str| names.iter().any(|name| same_file_name(name, stem));
+        let clash = |stem: &str| names.contains(&file_name_key(stem));
         let mut chosen = stem.to_string();
         if clash(&chosen) {
             let base = collision_stem(stem, id);
@@ -363,7 +364,7 @@ impl Paths {
                 n += 1;
             }
         }
-        names.push(chosen.clone());
+        names.insert(file_name_key(&chosen));
         if folder.is_empty() {
             format!("{chosen}.{extension}")
         } else {

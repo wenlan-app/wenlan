@@ -95,4 +95,11 @@ describe("a joined team's pages on its Home and Docs", () => {
     expect(status).toHaveTextContent("Can't reach the team server right now.");
     expect(status).not.toHaveTextContent("100.70");
   });
+
+  it("UX-TEAM-MEMBER-8 says the link stopped working, not that the server is away", async () => {
+    api.teamJoinedLibrary.mockResolvedValue({ teams: [{ team: { id: "team-1", name: "Acme" }, library: { state: "unreachable", reason: "link_ended" } }] });
+    wrap(acme, <JoinedTeamPages variant="docs" onOpenPage={vi.fn()} />);
+    expect(await screen.findByRole("status")).toHaveTextContent("Your link to Acme stopped working. Ask the team's owner for a new one.");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
 });

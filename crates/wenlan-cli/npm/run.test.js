@@ -484,7 +484,9 @@ describe("a Linux system with no systemd user session", () => {
     });
     assert.deepEqual(spawned, [{ program: path.join(dir, "wenlan-server"), detached: true }]);
     assert.match(said.join(""), /After this computer restarts, start it again/);
-    assert.match(said.join(""), /wenlan-server &/);
+    // The folder is not on PATH here, so the command names it in full.
+    assert.ok(said.join("").includes(`${path.join(dir, "wenlan")} start\n`));
+    assert.doesNotMatch(said.join(""), /wenlan-server/);
   });
 
   test("a daemon that is already running is not started twice", async () => {
@@ -510,7 +512,7 @@ describe("a Linux system with no systemd user session", () => {
         waitMs: 600,
         log: () => {},
       }),
-      /did not start\. Its output is in .*wenlan-server\.log/
+      /did not start\. Its output is in .*wenlan-server\.log\. Try again with: .*wenlan start$/
     );
   });
 });
