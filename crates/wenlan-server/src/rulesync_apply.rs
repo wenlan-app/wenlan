@@ -16,7 +16,7 @@ use wenlan_core::rulesync_adopt::MAX_ADOPTED_SKILL_BYTES;
 use wenlan_core::rulesync_personal::case_alias_in;
 #[cfg(windows)]
 use wenlan_core::rulesync_personal::{
-    check_windows_replacement, copy_windows_dacl, open_windows_tool_dir,
+    check_windows_replacement, copy_windows_dacl, keep_windows_dacl, open_windows_tool_dir,
     prepare_windows_file_replacement, read_windows_owner, windows_access_error,
     windows_permissions_error,
 };
@@ -2106,6 +2106,13 @@ fn commit_windows_personal_file(
                 Err(error)
             };
         }
+        #[cfg(windows)]
+        {
+            let kept = open_windows_entry(&stage.dir, Path::new(STAGED))
+                .and_then(|old| keep_windows_dacl(&old, &open_windows_entry(stage.parent, name)?));
+            finish_windows_displacement(stage, name, displaced, false)?;
+            return kept.map(|()| ApplyOutcome::Applied);
+        }
     }
     finish_windows_displacement(stage, name, displaced, false)?;
     Ok(ApplyOutcome::Applied)
@@ -3330,6 +3337,8 @@ mod tests {
         let name = Path::new("skill");
         let path = scratch.path().join(name);
         fs::create_dir(&path).unwrap();
+        // The scratch folder's own entries are meant for folders only.
+        icacls(&path, &["/reset"]);
         icacls(&path, &["/grant", "*S-1-1-0:(R)"]);
         let seen = root.read(name, false).unwrap();
         let desired = Snapshot::file(b"Replacement\n".to_vec());

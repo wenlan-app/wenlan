@@ -151,6 +151,51 @@ describe("usePageDraftAutosave", () => {
     expect(result.current.status).toBe("saved");
   });
 
+  it("saves every five seconds while the person types without a pause", async () => {
+    let version = 0;
+    const save = async (input: PageDraftSnapshot & { clientDraftId?: string }) =>
+      page({ id: "draft-1", title: input.title, content: input.content, version: ++version });
+    vi.mocked(createPageDraft).mockImplementation(save);
+    vi.mocked(updatePageDraft).mockImplementation(save);
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => usePageDraftAutosave({ initial: EMPTY, snapshot }),
+      { initialProps: { snapshot: EMPTY }, wrapper },
+    );
+    let typed = EMPTY;
+    for (let key = 1; key <= 120; key += 1) {
+      typed = { ...EMPTY, content: "x".repeat(key) };
+      rerender({ snapshot: typed });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    }
+    expect(createPageDraft).toHaveBeenCalledTimes(1);
+    expect(updatePageDraft).toHaveBeenCalledTimes(1);
+    expect(result.current.hasUnsaved(typed)).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(result.current.hasUnsaved(typed)).toBe(false);
+  });
+
+  it("saves the last words when a slow save outlasts the typing", async () => {
+    let version = 0;
+    const save = async (input: PageDraftSnapshot) => {
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      return page({ id: "draft-1", title: input.title, content: input.content, version: ++version });
+    };
+    vi.mocked(createPageDraft).mockImplementation(save);
+    vi.mocked(updatePageDraft).mockImplementation(save);
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => usePageDraftAutosave({ initial: EMPTY, snapshot }),
+      { initialProps: { snapshot: EMPTY }, wrapper },
+    );
+    let typed = EMPTY;
+    for (let key = 1; key <= 105; key += 1) {
+      typed = { ...EMPTY, content: "x".repeat(key) };
+      rerender({ snapshot: typed });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(result.current.hasUnsaved(typed)).toBe(false);
+  });
+
   it("flushes text typed inside the debounce window without waiting 700ms", async () => {
     vi.mocked(createPageDraft).mockResolvedValue(page({
       id: "draft-quit",
@@ -269,6 +314,43 @@ describe("usePageDraftAutosave", () => {
       expectedVersion: 4,
     });
     expect(result.current.draftId).toBeNull();
+  });
+
+  it("stops saying a save failed once the refused text is undone", async () => {
+    vi.mocked(createPageDraft).mockResolvedValue(page({ id: "draft-1", title: "", content: "Saved", version: 1 }));
+    vi.mocked(updatePageDraft).mockRejectedValue(new Error("offline"));
+    const saved = { ...EMPTY, content: "Saved" };
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => usePageDraftAutosave({ initial: EMPTY, snapshot }),
+      { initialProps: { snapshot: saved }, wrapper },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    rerender({ snapshot: { ...EMPTY, content: "Saved and more" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(result.current.status).toBe("error");
+    rerender({ snapshot: saved });
+    expect(result.current.status).toBe("saved");
+
+    // Undone while the save is still failing.
+    let fail: (cause: Error) => void = () => {};
+    vi.mocked(updatePageDraft).mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    rerender({ snapshot: { ...EMPTY, content: "Saved and more" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    rerender({ snapshot: saved });
+    await act(async () => { fail(new Error("offline")); });
+    expect(result.current.status).toBe("saved");
+
+    // A draft deleted elsewhere is not saved, whatever the fields hold.
+    vi.mocked(updatePageDraft).mockRejectedValue(Object.assign(new Error("gone"), { code: "page_draft_not_found" }));
+    rerender({ snapshot: { ...EMPTY, content: "Saved and more" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    rerender({ snapshot: saved });
+    expect(result.current.status).toBe("error");
+    expect(result.current.hasUnsaved(saved)).toBe(true);
+    vi.mocked(updatePageDraft).mockRejectedValue(new Error("offline"));
+    await act(async () => { expect(await result.current.retry()).toBe(false); });
+    expect(result.current.status).toBe("error");
+    expect(result.current.hasUnsaved(saved)).toBe(true);
   });
 
   it("preserves fields after a network error and retries the latest snapshot", async () => {

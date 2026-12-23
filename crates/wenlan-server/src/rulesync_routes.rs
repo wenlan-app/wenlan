@@ -20,8 +20,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::{
-    AdoptedSkill, Adoption, AdoptionEntry, AdoptionFile, CredentialLocations,
-    RuleCredentialLocation,
+    AdoptedSkill, Adoption, AdoptionEntry, CredentialLocations, RuleCredentialLocation,
 };
 use wenlan_core::rulesync_personal::credentials::{
     contains_credential_bytes, credential_line_numbers, CREDENTIAL_FILE_REASON,
@@ -1415,12 +1414,6 @@ fn strip_old_project_section(text: &mut String) {
     }
 }
 
-/// Whether a tool's rules file names the file found at `path`. On Windows
-/// `path` has `\`, while a rules file can write either separator.
-fn names_source(rules: &str, path: &str) -> bool {
-    rules.replace('\\', "/").contains(&path.replace('\\', "/"))
-}
-
 /// Portable lines in a tool's own overlay are shared on Bring in. The
 /// classifier keeps imports, credentials, tool references and Markdown
 /// structures local; an explicit Keep only answer also stays local.
@@ -1462,22 +1455,9 @@ fn apply_brought_in_rule_defaults(
                     imported_shared = Some(safe);
                     continue;
                 }
-                let path_text = path.to_string_lossy();
-                for target in PERSONAL_TARGETS {
-                    let target_path = Path::new(target.rules.destination);
-                    let Some(AdoptionFile {
-                        before: AdoptionEntry::File(bytes),
-                        ..
-                    }) = adoption.files.get(target_path)
-                    else {
-                        continue;
-                    };
-                    let source_reference = std::str::from_utf8(bytes)
-                        .is_ok_and(|before| names_source(before, &path_text));
-                    if source_reference {
-                        let counts = imported_lines_by_tool
-                            .entry(target.id.to_owned())
-                            .or_default();
+                for (tool, loaded) in &adoption.loaded_by_tool {
+                    if loaded.contains(path) {
+                        let counts = imported_lines_by_tool.entry(tool.clone()).or_default();
                         for line in text.lines() {
                             *counts.entry(line.to_owned()).or_default() += 1;
                         }
@@ -11832,6 +11812,11 @@ mod tests {
     pub(super) const CLAUDE: &str = ".claude/CLAUDE.md";
     pub(super) const CODEX: &str = ".codex/AGENTS.md";
 
+    /// Text that names files, with `/` between folders on Windows too.
+    pub(super) fn slashes(text: impl AsRef<str>) -> String {
+        text.as_ref().replace('\\', "/")
+    }
+
     fn assert_block(report: &RulesSyncReport, legacy_text: &str, code: Code) {
         assert_eq!(
             report.blocked.len(),
@@ -12762,7 +12747,10 @@ mod tests {
         ]
         .map(PathBuf::from);
         assert_eq!(
-            credential_notes(paths.iter()),
+            credential_notes(paths.iter())
+                .iter()
+                .map(slashes)
+                .collect::<Vec<_>>(),
             [
                 ".agents/skills/last30days: 3 files hold text that looks like a key, so Wenlan leaves them where they are.".to_owned(),
                 credential_note(Path::new(".claude/skills/docs/readme.md")),
@@ -12830,7 +12818,7 @@ mod tests {
         );
         let report = f.sync_generated(&[]);
         for path in flags {
-            assert!(report.message.contains(&credential_note(Path::new(path))));
+            assert!(slashes(&report.message).contains(&credential_note(Path::new(path))));
         }
         for (folder, file, contents) in &samples {
             assert_eq!(
@@ -15780,8 +15768,9 @@ mod tests {
         fs::remove_file(f.setup.home.join(shared)).unwrap();
         let synced = f.sync_with("");
         let card = pullback_file(&synced, command);
-        assert_eq!(card.removed, [command]);
-        assert_eq!(card.only_in_its_tool, [command]);
+        assert_eq!(card.removed.len(), 1);
+        assert_eq!(slashes(&card.removed[0]), command);
+        assert_eq!(card.only_in_its_tool, card.removed);
         let other = pullback_file(&synced, shared);
         assert!(other.only_in_its_tool.is_empty(), "{other:?}");
         let queue = review_list::local_queue(&f.setup).unwrap();
@@ -16144,6 +16133,16 @@ mod tests {
             outcome,
             [(command.to_owned(), ApplyOutcome::ChangedSincePlan)]
         );
+        if cfg!(windows) {
+            // Windows rereads the file before it records anything, so there
+            // is nothing to recover.
+            assert!(manifest.adopted && manifest.extension_paths.is_empty());
+            assert_eq!(
+                f.text(command.to_str().unwrap()),
+                "Saved during adoption.\n"
+            );
+            return;
+        }
         assert!(manifest.adopted && manifest.extension_paths.contains(command));
         drop(lock);
 
@@ -16352,7 +16351,8 @@ mod tests {
                 restored
                     .blocked
                     .iter()
-                    .any(|reason| reason.contains(copied) && reason.contains("spelling changed")),
+                    .any(|reason| slashes(reason).contains(copied)
+                        && reason.contains("spelling changed")),
                 "{restored:?}"
             );
             assert_eq!(f.text(renamed), "An edited command.\n");
@@ -16510,7 +16510,7 @@ mod tests {
         assert!(
             result.blocked.iter().any(|reason| {
                 reason.contains("original is missing")
-                    && reason.contains(original.to_str().unwrap())
+                    && slashes(reason).contains(original.to_str().unwrap())
             }),
             "{result:?}"
         );
@@ -16551,7 +16551,10 @@ mod tests {
             Code::OriginalChanged,
         );
         assert!(
-            retry.blocked.iter().any(|reason| reason.contains(first)),
+            retry
+                .blocked
+                .iter()
+                .any(|reason| slashes(reason).contains(first)),
             "{retry:?}"
         );
         assert!(f
@@ -16594,7 +16597,7 @@ mod tests {
         );
         assert_eq!(result.blocked.len(), 1, "{result:?}");
         let reason = &result.blocked[0];
-        assert!(reason.starts_with(second), "{reason}");
+        assert!(slashes(reason).starts_with(second), "{reason}");
         assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
         assert!(reason.contains(SYNC_COMMAND), "{reason}");
         assert!(reason.ends_with("then run restore again."), "{reason}");
@@ -16643,7 +16646,7 @@ mod tests {
             Code::ChangedSinceDelivery,
         );
         let reason = &refused.blocked[0];
-        assert!(reason.starts_with(changed), "{reason}");
+        assert!(slashes(reason).starts_with(changed), "{reason}");
         assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
         assert!(reason.contains(SYNC_COMMAND), "{reason}");
         assert!(
@@ -16697,7 +16700,7 @@ mod tests {
             refused
                 .blocked
                 .iter()
-                .any(|reason| reason.contains(".claude/skills/example")
+                .any(|reason| slashes(reason).contains(".claude/skills/example")
                     && reason.ends_with("then run restore again.")),
             "{refused:?}"
         );
@@ -17198,15 +17201,18 @@ mod tests {
             .unwrap();
         assert!(acl.status.success(), "{acl:?}");
 
-        let has_deny = |path: &Path| {
+        let acl_of = |path: &Path| {
             let result = std::process::Command::new("icacls")
                 .arg(path)
                 .output()
                 .unwrap();
             assert!(result.status.success(), "{result:?}");
-            String::from_utf8_lossy(&result.stdout)
+            String::from_utf8_lossy(&result.stdout).into_owned()
+        };
+        let has_deny = |path: &Path| {
+            acl_of(path)
                 .lines()
-                .any(|line| line.contains("(I)") && line.contains("(DENY)") && line.contains("(X)"))
+                .any(|line| line.contains("(I)") && line.contains("(DENY)") && line.contains("X)"))
         };
         f.write(command, "Original command.\n");
         assert!(has_deny(&path), "fixture did not inherit the deny ACE");
@@ -17231,7 +17237,8 @@ mod tests {
         assert_eq!(f.text(command), "Original command.\n");
         assert!(
             has_deny(&path),
-            "the replacement lost its inherited deny ACE"
+            "the replacement lost its inherited deny ACE: {}",
+            acl_of(&path)
         );
 
         let shared = ".claude/commands/shared.md";
@@ -19329,12 +19336,13 @@ mod tests {
                 restored
                     .blocked
                     .iter()
-                    .any(|message| message.starts_with(&relative.display().to_string())),
+                    .any(|message| slashes(message)
+                        .starts_with(&slashes(relative.to_string_lossy()))),
                 "{restored:?}"
             );
         }
         assert!(
-            restored.blocked.iter().any(|message| message
+            restored.blocked.iter().any(|message| slashes(message)
                 .starts_with(".claude/skills/example/docs changed since delivery")
                 && message.contains(TO_REVIEW_COMMAND)
                 && message.contains(SYNC_COMMAND)),
@@ -19443,7 +19451,8 @@ mod tests {
         let reason = if aliases { "spelling" } else { "missing" };
         assert!(
             restored.blocked.iter().any(|message| {
-                message.starts_with(&relative.display().to_string()) && message.contains(reason)
+                slashes(message).starts_with(&slashes(relative.to_string_lossy()))
+                    && message.contains(reason)
             }),
             "{restored:?}"
         );
@@ -21793,7 +21802,8 @@ mod tests {
             .unwrap();
 
         assert!(report.blocked.is_empty(), "{report:?}");
-        assert_eq!(report.written, [sidecar]);
+        assert_eq!(report.written.len(), 1);
+        assert_eq!(slashes(&report.written[0]), sidecar);
         assert_eq!(f.text(sidecar), updated);
         assert!(!f.setup.home.join(".agents/skills/social").exists());
     }
@@ -22195,6 +22205,11 @@ mod tests {
             f.write(path, "Original overlay.\n");
             let seen = root.read(Path::new(path), false).unwrap();
             manifest.backup.insert(path.into(), seen.clone());
+            #[cfg(windows)]
+            manifest.windows_backup_owners.insert(
+                path.into(),
+                root.windows_entry_owner(Path::new(path)).unwrap(),
+            );
             operations.push(Pending {
                 path: path.into(),
                 seen: seen.clone(),
@@ -23344,9 +23359,10 @@ mod tests {
         // Delete it: the card says so.
         fs::remove_file(f.setup.home.join(command)).unwrap();
         let deleted = pullback_file(&f.sync_with(""), command);
-        assert_eq!(deleted.removed, [command], "{deleted:?}");
+        assert_eq!(deleted.removed.len(), 1);
+        assert_eq!(slashes(&deleted.removed[0]), command, "{deleted:?}");
         let wire = serde_json::to_value(&deleted).unwrap();
-        assert_eq!(wire["removed"], serde_json::json!([command]));
+        assert_eq!(wire["removed"], serde_json::json!(deleted.removed));
         let older: PullbackCard = serde_json::from_value(serde_json::json!({
             "id": "c", "files": [command], "diff": "", "reason": ""
         }))

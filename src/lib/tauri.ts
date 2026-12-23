@@ -269,7 +269,10 @@ export interface SyncStats {
   errors: number;
   error_detail?: SyncErrorDetail | null;
   skipped_files?: Array<{ path: string; reason: string }>;
-  /** okf sources only: queued files not yet prepared after this sync. */
+  /** Folder sources only: files left out for their kind or size. */
+  left_out?: number;
+  /** Queued files not yet prepared after this sync. For a folder, set only
+   *  when the sync ran out of time to read them all. */
   queued_files?: number;
   /** okf sources only: files not yet handed to the queue after this sync. */
   waiting_files?: number;
@@ -6236,6 +6239,8 @@ export async function listPinnedMemories(): Promise<MemoryItem[]> {
 export interface ImportResult {
   imported: number;
   skipped: number;
+  /** Every line counted in `skipped`, with why. */
+  skipped_lines?: { text: string; reason: "too_short" | "heading" | "repeated" | "already_saved" | "empty" }[];
   breakdown: Record<string, number>;
   entities_created: number;
   observations_added: number;
@@ -6324,6 +6329,9 @@ export interface ImportChatExportResponse {
   vendor: string;
   conversations_total: number;
   conversations_new: number;
+  /** Chats imported before that went on since and got their new messages. */
+  conversations_updated?: number;
+  conversations_unreadable?: number;
   conversations_skipped_existing: number;
   memories_stored: number;
 }

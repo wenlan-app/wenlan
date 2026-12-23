@@ -35,36 +35,109 @@ const SKIP_DIRS: &[&str] = &[
     "venv",
 ];
 
-/// Scan a directory tree and return all indexable files (md, txt, pdf).
+/// One walk of a folder: the files to read, and what kept others from being
+/// read. A path in `unreadable` or `too_large` is still there, so what it gave
+/// before must never be removed as if it had been deleted.
+#[derive(Debug, Default, PartialEq)]
+pub struct FolderScan {
+    /// Every file to read, sorted.
+    pub files: Vec<PathBuf>,
+    /// Folders (or entries) the computer would not let us look into.
+    pub unreadable: Vec<PathBuf>,
+    /// Files of a supported kind over its size limit.
+    pub too_large: Vec<PathBuf>,
+    /// Files of a kind Wenlan does not read.
+    pub unsupported: Vec<PathBuf>,
+}
+
+impl FolderScan {
+    /// Whether a file missing from `files` may still exist, because it sits
+    /// at or below a path that could not be read.
+    pub fn may_still_exist(&self, path: &Path) -> bool {
+        self.unreadable
+            .iter()
+            .any(|blocked| path.starts_with(blocked))
+    }
+}
+
+/// The entries of one folder with their file types. A folder or an entry that
+/// cannot be read is added to `unreadable` instead of passing for an empty
+/// or missing one.
+pub(crate) fn read_folder(
+    dir: &Path,
+    unreadable: &mut Vec<PathBuf>,
+) -> Vec<(PathBuf, fs::FileType)> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            // Removed while the scan ran: really gone.
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("[scan] cannot read folder {}: {error}", dir.display());
+                unreadable.push(dir.to_path_buf());
+            }
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            unreadable.push(dir.to_path_buf());
+            break;
+        };
+        let path = entry.path();
+        // Follows links, as each caller's own link rule expects; a link that
+        // leads nowhere comes back as the link it is.
+        let metadata = fs::metadata(&path).or_else(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => fs::symlink_metadata(&path),
+            _ => Err(error),
+        });
+        match metadata {
+            Ok(metadata) => out.push((path, metadata.file_type())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => unreadable.push(path),
+        }
+    }
+    out
+}
+
+/// Scan a directory tree and return all indexable files (md, txt, pdf, docx).
 ///
 /// # Behavior
 /// - Walks recursively, following directory structure
 /// - Does NOT follow symlinks (prevents cycles)
 /// - Skips hidden directories and files (leading '.')
 /// - Skips known non-indexable directories (`.git`, `.obsidian`, etc.)
-/// - Filters to extensions: `.md`, `.txt`, `.pdf` only
+/// - Filters to supported extensions only
 /// - Applies per-file size caps (1MB for text/md, 10MB for pdf)
 /// - Single-file root: if root is a file, yields exactly it (no validation)
 ///
 /// # Returns
 /// A vector of `PathBuf` to all indexable files found, sorted.
 pub fn scan_directory(root: &Path) -> Vec<PathBuf> {
-    let mut results = Vec::new();
+    scan_folder(root).files
+}
+
+/// [`scan_directory`], also saying what it could not read or left out for
+/// its size.
+pub fn scan_folder(root: &Path) -> FolderScan {
+    let mut scan = FolderScan::default();
 
     // If root is a file, yield it as-is.
     if root.is_file() {
-        results.push(root.to_path_buf());
-        return results;
+        scan.files.push(root.to_path_buf());
+        return scan;
     }
 
     // If root is not a directory, return empty.
     if !root.is_dir() {
-        return results;
+        return scan;
     }
 
-    walk_recursive(root, root, &mut results);
-    results.sort();
-    results
+    walk_recursive(root, root, &mut scan);
+    scan.files.sort();
+    scan.too_large.sort();
+    scan.unsupported.sort();
+    scan
 }
 
 /// Whether `candidate` is a file the directory walker would admit under a
@@ -149,54 +222,63 @@ fn directory_path_is_allowed(root: &Path, candidate: &Path, is_directory: bool) 
 }
 
 /// Recursively walk a directory, collecting indexable files.
-fn walk_recursive(root: &Path, dir: &Path, results: &mut Vec<PathBuf>) {
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-
-        // If it's a directory, recurse (but skip known non-indexable dirs).
-        if path.is_dir() {
-            if !directory_path_is_allowed(root, &path, true) {
-                continue;
+fn walk_recursive(root: &Path, dir: &Path, scan: &mut FolderScan) {
+    for (path, file_type) in read_folder(dir, &mut scan.unreadable) {
+        // Recurse into a directory (but skip known non-indexable dirs).
+        if file_type.is_dir() {
+            if directory_path_is_allowed(root, &path, true) {
+                walk_recursive(root, &path, scan);
             }
-            walk_recursive(root, &path, results);
-        }
-
-        // If it's a file, check if it's indexable.
-        if path.is_file() && is_directory_file_indexable(root, &path) {
-            results.push(path);
+        } else if file_type.is_file() && directory_path_is_allowed(root, &path, false) {
+            if is_indexable(&path) {
+                scan.files.push(path);
+            } else if is_directory_format_supported(&path) {
+                scan.too_large.push(path);
+            } else {
+                scan.unsupported.push(path);
+            }
         }
     }
 }
 
+/// The largest file of this kind that is read, or `None` for a kind that is
+/// not supported.
+fn size_limit(path: &Path) -> Option<u64> {
+    match file_extension(path)?.as_str() {
+        "md" | "txt" => Some(MAX_TEXT_SIZE),
+        "pdf" => Some(MAX_PDF_SIZE),
+        "docx" => Some(super::docx::MAX_DOCX_SIZE),
+        _ => None,
+    }
+}
+
+/// Why a file someone picked by itself will not be read, and what to do about
+/// it. `None` when it is a supported kind within its size limit.
+pub fn refusal_for_file(path: &Path) -> Option<String> {
+    let Some(limit) = size_limit(path) else {
+        return Some(
+            "Wenlan cannot read this kind of file. It reads .md, .txt, .pdf and .docx. \
+             Save it as one of those and add that file."
+                .to_string(),
+        );
+    };
+    let size = fs::metadata(path).ok()?.len();
+    (size > limit).then(|| {
+        format!(
+            "This file is too large to read: {:.1} MB, and the limit for this kind is {} MB. \
+             Split it into smaller files and add those.",
+            size as f64 / (1024.0 * 1024.0),
+            limit / (1024 * 1024)
+        )
+    })
+}
+
 /// Check if a file is indexable: right extension and within size limits.
 fn is_indexable(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    if !is_directory_format_supported(path) {
+    let Some(limit) = size_limit(path) else {
         return false;
-    }
-
-    let size_limit = match ext.as_str() {
-        "md" | "txt" => MAX_TEXT_SIZE,
-        "pdf" => MAX_PDF_SIZE,
-        "docx" => super::docx::MAX_DOCX_SIZE,
-        _ => return false,
     };
-
-    // Check file size.
-    match fs::metadata(path) {
-        Ok(m) => m.len() <= size_limit,
-        Err(_) => false,
-    }
+    fs::metadata(path).is_ok_and(|metadata| metadata.len() <= limit)
 }
 
 /// Guard against scanning the reserved pages directory.
@@ -219,7 +301,10 @@ pub fn is_reserved_ingest_root(path: &Path, knowledge_path: &Path) -> bool {
 pub enum FileOutcome {
     /// File parsed into one or more provenance-stamped documents.
     Ingested(Vec<RawDocument>),
-    /// File was in-scope but produced nothing worth ingesting (image-only PDF,
+    /// File was not opened: an unsupported kind, or over its size limit.
+    /// Carries a human reason. Says nothing about the text it holds.
+    NotRead(String),
+    /// File was read but holds nothing worth ingesting (empty, image-only PDF,
     /// too-short text, quality-gate rejection). Carries a human reason.
     Skipped(String),
     /// File could not be parsed (read failure, malformed PDF). Carries detail.
@@ -248,14 +333,11 @@ pub fn file_to_documents(
 ) -> FileOutcome {
     let ext = match file_extension(path) {
         Some(ext) => ext,
-        None => return FileOutcome::Skipped("unsupported file (no extension)".to_string()),
+        None => return FileOutcome::NotRead("unsupported file (no extension)".to_string()),
     };
 
-    let size_limit = match ext.as_str() {
-        "md" | "txt" => MAX_TEXT_SIZE,
-        "pdf" => MAX_PDF_SIZE,
-        "docx" => super::docx::MAX_DOCX_SIZE,
-        _ => return FileOutcome::Skipped(format!("unsupported file extension: .{ext}")),
+    let Some(size_limit) = size_limit(path) else {
+        return FileOutcome::NotRead(format!("unsupported file extension: .{ext}"));
     };
 
     let metadata = match fs::metadata(path) {
@@ -263,10 +345,10 @@ pub fn file_to_documents(
         Err(err) => return FileOutcome::Error(format!("metadata read failed: {err}")),
     };
     if !metadata.is_file() {
-        return FileOutcome::Skipped("path is not a regular file".to_string());
+        return FileOutcome::NotRead("path is not a regular file".to_string());
     }
     if metadata.len() > size_limit {
-        return FileOutcome::Skipped(format!(
+        return FileOutcome::NotRead(format!(
             "oversized .{ext} file: {} bytes exceeds {size_limit} bytes",
             metadata.len()
         ));
@@ -1040,7 +1122,7 @@ pub(crate) mod tests {
             .to_string()
             .contains("10 MiB"));
         assert!(
-            matches!(file_to_documents("folder", &path, None), FileOutcome::Skipped(reason) if reason.contains("oversized"))
+            matches!(file_to_documents("folder", &path, None), FileOutcome::NotRead(reason) if reason.contains("oversized"))
         );
     }
 
@@ -1173,6 +1255,27 @@ pub(crate) mod tests {
         let results = scan_directory(tmp.path());
         assert_eq!(results.len(), 1);
         assert!(results[0].file_name().unwrap().to_str().unwrap() == "file.md");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_locked_folder_is_unreadable_and_a_dead_link_is_not() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = TempDir::new().unwrap();
+        let locked = TempDir::new().unwrap();
+        create_file(locked.path(), "notes.md", b"# Notes");
+        let link = tmp.path().join("notes.md");
+        symlink(locked.path().join("notes.md"), &link).unwrap();
+        symlink(locked.path().join("gone.md"), tmp.path().join("gone.md")).unwrap();
+
+        assert_eq!(scan_folder(tmp.path()).unreadable, Vec::<PathBuf>::new());
+
+        fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o000)).unwrap();
+        // The superuser opens every folder, so nothing is locked for it.
+        let is_locked = fs::metadata(&link).is_err();
+        let scan = scan_folder(tmp.path());
+        fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(scan.unreadable.contains(&link), is_locked);
     }
 
     #[test]

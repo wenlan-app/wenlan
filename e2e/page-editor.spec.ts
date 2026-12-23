@@ -456,7 +456,7 @@ test("keeps the local draft and stops autosaving when a remote write wins the CA
 
   const conflict = page.getByRole("alert");
   await expect(conflict).toContainText("This page changed elsewhere.", AUTOSAVE_TIMEOUT);
-  await expect(conflict).toContainText("Your local draft is still here.");
+  await expect(conflict).toContainText("Your text here is not being saved.");
   await expect(page.getByText("Latest source (version 8)")).toBeVisible();
   await expect.poll(() => editorSource(editor)).toBe(localDraft);
   expect(updateCalls(controller)).toHaveLength(1);

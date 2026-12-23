@@ -109,7 +109,8 @@ pub struct SharedSyncCounts {
     pub applied: u32,
     /// Pages where this Wenlan's own edit and another member's edit were
     /// made at the same time and the other one was taken; this Wenlan's
-    /// version stays in the page's history.
+    /// version stays in the page's history. Memories (the library only)
+    /// whose text lost the same way count too.
     pub conflicts: u32,
     /// Files that could not be read yet (still syncing, only in the cloud,
     /// damaged) and pages that could not be written this time.

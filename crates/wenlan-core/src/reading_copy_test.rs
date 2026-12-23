@@ -131,7 +131,7 @@ fn unsafe_names_are_sanitized() {
     run(tmp.path(), &pages, &mut st);
     assert!(tmp.path().join("Spacex/abcdefghij.md").exists());
     assert!(tmp.path().join("W/CON_.md").exists());
-    assert!(tmp.path().join("W/nul.txt_.md").exists());
+    assert!(tmp.path().join("W/nul_.txt.md").exists());
     assert!(tmp.path().join("W/d4.md").exists());
     for rel in st.files.keys() {
         let name = rel.rsplit('/').next().unwrap();

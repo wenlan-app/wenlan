@@ -1518,7 +1518,8 @@ fn preference_names_absolute_path(text: &str) -> bool {
             matches!(c, '`' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | '.')
         });
         let bytes = word.as_bytes();
-        Path::new(word).is_absolute()
+        // Not `Path::is_absolute`: a Unix path is one on Windows too.
+        word.starts_with('/')
             || word.starts_with("\\\\")
             || (bytes.len() >= 3
                 && bytes[0].is_ascii_alphabetic()

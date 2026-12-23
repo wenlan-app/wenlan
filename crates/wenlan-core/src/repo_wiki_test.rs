@@ -630,6 +630,16 @@ fn publish_with_no_selected_pages_does_nothing() {
 }
 
 #[test]
+fn one_repository_folder_is_the_same_however_it_is_written() {
+    assert!(same_root("/src/repo", "/src/repo/"));
+    assert!(!same_root("/src/repo", "/src/other"));
+    #[cfg(windows)]
+    for spelled in [r"\\?\C:\src\repo", "C:/src/repo/", r"c:\src\repo"] {
+        assert!(same_root(r"C:\src\repo", spelled), "{spelled}");
+    }
+}
+
+#[test]
 fn daily_is_due_once_a_day_after_its_hour() {
     use chrono::TimeZone;
     let mut binding = RepoWikiBinding {
@@ -1346,7 +1356,8 @@ fn a_merged_refresh_is_told_apart_from_a_persons_edit() {
             .find(|file| {
                 std::fs::read_to_string(clone.join(file))
                     .unwrap()
-                    .contains(&format!("origin_id: {id}\n"))
+                    .lines()
+                    .any(|line| line == format!("origin_id: {id}"))
             })
             .unwrap()
             .to_owned()

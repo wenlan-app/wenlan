@@ -118,6 +118,25 @@ describe("PageDraftEditor", () => {
     expect(onPublished).not.toHaveBeenCalled();
   });
 
+  it("warns before the browser closes a page with unsaved text", async () => {
+    const closing = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    vi.mocked(createPageDraft).mockImplementation(async (input) =>
+      page({ version: 1, title: input.title, content: input.content }));
+    vi.mocked(publishPageDraft).mockResolvedValue(page({ title: "Quick page", status: "active", version: 2 }));
+    const ref = createRef<PageDraftEditorHandle>();
+    renderEditor({ ref });
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    expect(closing()).toBe(false);
+    await userEvent.type(title, "Quick page");
+    expect(closing()).toBe(true);
+    await act(async () => expect(await ref.current!.flush()).toBe(true));
+    expect(closing()).toBe(false);
+  });
+
   it("puts the new page in Recently used as soon as it is saved as a page", async () => {
     localStorage.removeItem(RECENT_PAGES_STORAGE_KEY);
     const changed = vi.fn();

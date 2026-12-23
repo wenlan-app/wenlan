@@ -701,11 +701,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 action: Some(commands::pages::PagesAction::Tool(action)),
                 ..
             } => {
-                let session =
-                    wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
-                let has_ai_identity = caller.agent_name.is_some() || session.session.is_some();
-                commands::page_tools::run_pages(action, &caller, has_ai_identity, format, quiet)
-                    .await?;
+                commands::page_tools::run_pages(action, &caller, format, quiet)?;
                 true
             }
             Commands::Memories {

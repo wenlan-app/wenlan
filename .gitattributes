@@ -1,13 +1,15 @@
+# Every text file is checked out with LF, on Windows too. Rules, skills and
+# other files are built into the binaries with include_str!, and a checkout
+# with CRLF built them in that way: the built-in skill lost its description on
+# Windows. Bash also fails on a CRLF script, and the git and agent hooks then
+# block every commit, push or tool call.
+* text=auto eol=lf
+
 crates/wenlan-types/testdata/repair/v1/*.json text eol=lf
 crates/wenlan-core/tests/fixtures/m5_page_size_dist.json text eol=lf
 crates/wenlan-core/tests/fixtures/m5_judge_accuracy.jsonl text eol=lf
 crates/wenlan-core/tests/fixtures/m5_bench_corpus.sha256 text eol=lf
 
-# POSIX scripts must be checked in with LF. A Windows editor that writes CRLF
-# turns `set -euo pipefail` into `pipefail\r`, and bash then fails on the
-# carriage return. These files are all executed by bash on macOS and Linux -- the
-# git hooks and agent hooks fail closed, so a CRLF one blocks every commit,
-# push, or tool call on those platforms.
 *.sh text eol=lf
 *.bash text eol=lf
 .githooks/* text eol=lf

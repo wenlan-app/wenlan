@@ -15,7 +15,10 @@
 //! memory here; the version keeps its last text, so a restore brings it
 //! back). Versions are written once, named by the sha256 of their bytes, and
 //! the head is picked the way a page's is (`version::head_of`): later `ts`
-//! wins, the larger sha when they tie, the loser stays as an older version.
+//! wins, the larger sha when they tie. `ts` is when the memory was edited
+//! (older Wenlans wrote the time of the sync). Text that lost is kept by the
+//! computer that wrote it as an earlier version of the memory: a memory of
+//! its own that the winner `supersedes`, which the others get too.
 //!
 //! What is compared is what someone stated ([`state_digest`]): the text and
 //! the facts about it (kind when stated, Space, who saved it, pinned,
@@ -45,7 +48,7 @@ use super::version::{
     Author, AuthorKind, Head, Versioned, MEMBERS_DIR, MEMORIES_DIR,
 };
 use super::{named_space, now_ts, ShareSettings, LIBRARY_KEY};
-use crate::db::MemoryDB;
+use crate::db::{MemoryDB, EARLIER_MEMORY_PREFIX};
 use crate::error::WenlanError;
 use crate::store::export::memories::{is_memory_file, memory_file, one_row};
 use crate::store::export::Manifest;
@@ -304,6 +307,8 @@ pub(super) struct Local {
     pub digest: String,
     /// Forgotten here (retired, restorable): the library's tombstone.
     pub forgotten: bool,
+    /// When the memory was last changed here, in seconds.
+    pub modified: Option<i64>,
 }
 
 fn forgotten(head: &crate::db::export_reads::ExportMemoryRow) -> bool {
@@ -350,6 +355,7 @@ fn shaped(
         file,
         digest,
         forgotten: gone,
+        modified: head.last_modified,
     })
 }
 
@@ -413,6 +419,13 @@ pub(super) struct MHeld {
     /// The memory was forgotten (or gone) here then.
     #[serde(default)]
     pub deleted: bool,
+    /// Versions that lost to `sha` and whose edits are in the memory here:
+    /// the next version written here replaces them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<String>,
+    /// When the version was made: kept if its file is lost and written again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts: Option<String>,
 }
 
 fn held_key() -> String {
@@ -564,7 +577,7 @@ impl MemPass<'_> {
         let head = head_of(versions);
         match here {
             Some(here) => self.sync_here(id, here, versions, head, held, counts).await,
-            None => self.sync_missing(id, head, held, counts).await,
+            None => self.sync_missing(id, versions, head, held, counts).await,
         }
     }
 
@@ -578,8 +591,13 @@ impl MemPass<'_> {
         held: Option<&MHeld>,
         counts: &mut SharedSyncCounts,
     ) -> Result<Option<MHeld>, WenlanError> {
-        // Forgotten before it was ever shared: it stays here only.
-        if here.forgotten && held.is_none() {
+        // Forgotten before it was ever shared: it stays here only. One the
+        // folder still has alive (forgotten here while the library was shared
+        // through another folder) is forgotten for the others too.
+        if here.forgotten
+            && held.is_none()
+            && head.as_ref().is_none_or(|head| head.winner.meta.deleted)
+        {
             return Ok(None);
         }
         let recorded = held.and_then(|held| versions.iter().find(|v| v.sha == held.sha));
@@ -587,11 +605,31 @@ impl MemPass<'_> {
             held.is_some_and(|held| held.digest == here.digest && held.deleted == here.forgotten);
         // The version this memory was last in step with, and whether it was
         // changed here since.
+        let mut gone = None;
+        let mut lost_ts = None;
         let (base, changed) = match (held, recorded) {
             (Some(_), Some(version)) => (Some(version), !unchanged_since),
-            // The version cannot be read this pass, but the memory did not
-            // change here since: not an edit made here.
-            (Some(_), None) if unchanged_since => (self.newest_with(versions, here), false),
+            // The version is not in the folder this pass, but the memory did
+            // not change here since. Only a head that comes after that version
+            // is taken. When nothing is still to be read the file is lost,
+            // and the memory here is written again.
+            (Some(held), None) if unchanged_since => {
+                let behind = head.as_ref().is_none_or(|head| {
+                    (head.winner.digest != here.digest
+                        || head.winner.meta.deleted != here.forgotten)
+                        && !super::comes_after(versions, head.winner, &held.sha)
+                });
+                if behind && self.unread == 0 && !self.settings.read_only {
+                    gone = Some(held.sha.clone());
+                    lost_ts = held.ts.clone();
+                    (None, true)
+                } else if behind && head.is_some() {
+                    counts.skipped += 1;
+                    return Ok(None);
+                } else {
+                    (self.newest_with(versions, here), false)
+                }
+            }
             // Changed here over a version that cannot be read: wait for the
             // folder to be whole.
             (Some(_), None) if self.unread > 0 => {
@@ -600,25 +638,42 @@ impl MemPass<'_> {
             }
             _ => match self.newest_with(versions, here) {
                 Some(version) => (Some(version), false),
-                None => (None, true),
+                None => {
+                    gone = held.map(|held| held.sha.clone());
+                    // Forgotten or restored here: made over the version with
+                    // the same text.
+                    let same = versions
+                        .iter()
+                        .filter(|v| v.digest == here.digest)
+                        .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)));
+                    (same, true)
+                }
             },
         };
-        let mine = |sha: &str| MHeld {
+        let mine = |sha: &str, ts: &str| MHeld {
             sha: sha.to_string(),
             digest: here.digest.clone(),
             deleted: here.forgotten,
+            merged: Vec::new(),
+            ts: Some(ts.to_string()),
         };
         if let Some(head) = head.as_ref().filter(|head| {
             head.winner.digest == here.digest && head.winner.meta.deleted == here.forgotten
         }) {
             // Already the head.
-            return Ok(Some(mine(&head.winner.sha)));
+            return Ok(Some(mine(&head.winner.sha, &head.winner.meta.ts)));
         }
         if changed && !self.settings.read_only {
-            return match self.export(id, here, head.as_ref(), base).await? {
+            let parent = base.map(|base| base.sha.clone()).or(gone);
+            let merged = held.map(|held| held.merged.clone()).unwrap_or_default();
+            let ts = match lost_ts {
+                Some(ts) => ts,
+                None => self.edited_at(id, here, base).await?,
+            };
+            return match self.export(id, here, &ts, parent, merged).await? {
                 Some(sha) => {
                     counts.memories_exported += 1;
-                    Ok(Some(mine(&sha)))
+                    Ok(Some(mine(&sha, &ts)))
                 }
                 None => {
                     counts.skipped += 1;
@@ -636,13 +691,75 @@ impl MemPass<'_> {
         if self.leaves_to_own_share(head.winner) {
             return Ok(None);
         }
-        match self.apply(id, Some(here), head.winner).await? {
+        // An edit made at the same time as the head, which lost to it: what
+        // it changed and the head did not goes in with the head, and text
+        // that lost stays as an earlier version of the memory.
+        let lost = head.leaves.iter().copied().find(|leaf| {
+            leaf.sha != head.winner.sha
+                && leaf.digest == here.digest
+                && !leaf.meta.deleted
+                && !head.winner.meta.deleted
+        });
+        let mut taken = head.winner.clone();
+        if let Some(mine) = lost {
+            let (mut file, text_lost) = with_edit_here(versions, mine, head.winner);
+            let base = super::common_base(versions, mine, head.winner)
+                .and_then(|base| base.file.supersedes.as_ref());
+            let changed =
+                |file: &'_ MemoryFile| file.supersedes.clone().filter(|id| Some(id) != base);
+            if let (Some(ours), Some(theirs)) = (changed(&mine.file), changed(&head.winner.file)) {
+                if self.chain_earlier(&ours, &theirs).await? {
+                    file.supersedes = Some(ours);
+                }
+            }
+            if text_lost {
+                let mut earlier = mine.file.clone();
+                earlier.id = earlier_id(id, &mine.sha);
+                earlier.space = file.space.clone();
+                earlier.confirmed = false;
+                earlier.pinned = false;
+                if file.supersedes.is_some() {
+                    earlier.supersedes = file.supersedes.take();
+                }
+                file.supersedes = Some(earlier.id.clone());
+                if local_memory(self.db, &earlier.id).await?.is_none() {
+                    let earlier = MemVersion {
+                        digest: state_digest(&earlier),
+                        file: earlier,
+                        ..MemVersion::clone(mine)
+                    };
+                    if self
+                        .apply(&earlier.file.id, None, &earlier)
+                        .await?
+                        .is_none()
+                    {
+                        counts.skipped += 1;
+                        return Ok(None);
+                    }
+                }
+                counts.conflicts += 1;
+            }
+            taken = Arc::new(MemVersion {
+                digest: state_digest(&file),
+                file,
+                ..MemVersion::clone(head.winner)
+            });
+        }
+        match self.apply(id, Some(here), &taken).await? {
             Some(now) => {
                 counts.memories_applied += 1;
                 Ok(Some(MHeld {
                     sha: head.winner.sha.clone(),
-                    digest: now.digest,
+                    // With more than the head has, the memory is shared as
+                    // changed here next pass.
+                    digest: if taken.digest == head.winner.digest {
+                        now.digest
+                    } else {
+                        head.winner.digest.clone()
+                    },
                     deleted: now.forgotten,
+                    merged: lost.iter().map(|mine| mine.sha.clone()).collect(),
+                    ts: Some(head.winner.meta.ts.clone()),
                 }))
             }
             None => {
@@ -652,10 +769,47 @@ impl MemPass<'_> {
         }
     }
 
+    /// Two edits that lost to the same head, each kept by the computer that
+    /// made it: puts the earlier versions `theirs` behind `ours`, so both
+    /// texts stay in the memory's history. `false` when they are already in
+    /// one line, or are not versions sync made.
+    async fn chain_earlier(&self, ours: &str, theirs: &str) -> Result<bool, WenlanError> {
+        let kept = |id: &&str| id.starts_with(EARLIER_MEMORY_PREFIX);
+        if ours == theirs || !kept(&ours) || !kept(&theirs) {
+            return Ok(false);
+        }
+        let mut behind_theirs = HashSet::new();
+        let mut next = Some(theirs.to_string());
+        while let Some(id) = next.filter(|id| behind_theirs.insert(id.clone())) {
+            next = local_memory(self.db, &id)
+                .await?
+                .and_then(|memory| memory.file.supersedes);
+        }
+        if behind_theirs.contains(ours) {
+            return Ok(false);
+        }
+        // The oldest of ours that theirs do not have.
+        let mut seen = HashSet::new();
+        let mut at = ours.to_string();
+        while let Some(mut last) = local_memory(self.db, &at).await? {
+            match last.file.supersedes.take().filter(|id| kept(&id.as_str())) {
+                Some(id) if id == theirs => return Ok(true),
+                Some(id) if !behind_theirs.contains(&id) && seen.insert(id.clone()) => at = id,
+                _ => {
+                    last.file.supersedes = Some(theirs.to_string());
+                    self.db.apply_shared_memory(&last.file).await?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// A memory in the folder that is not here at all.
     async fn sync_missing(
         &self,
         id: &str,
+        versions: &Versions,
         head: Option<Head<'_, Arc<MemVersion>>>,
         held: Option<&MHeld>,
         counts: &mut SharedSyncCounts,
@@ -673,11 +827,21 @@ impl MemPass<'_> {
             sha: sha.to_string(),
             digest: digest.to_string(),
             deleted: true,
+            merged: Vec::new(),
+            ts: None,
+        };
+        // Its text was edited elsewhere since, never seen here: that edit is
+        // not forgotten by a delete made over an older copy.
+        let edited_since = |before: &MHeld| {
+            !winner.meta.deleted
+                && versions
+                    .iter()
+                    .any(|v| v.sha == before.sha && v.file.text != winner.file.text)
         };
         match held {
             // The person deleted it here for good. It is not made again: the
             // others get a version that forgets it.
-            Some(before) if !before.deleted => {
+            Some(before) if !before.deleted && !edited_since(before) => {
                 if winner.meta.deleted || self.settings.read_only {
                     return Ok(Some(deleted(&winner.sha, &before.digest)));
                 }
@@ -707,6 +871,8 @@ impl MemPass<'_> {
                         sha: winner.sha.clone(),
                         digest: now.digest,
                         deleted: now.forgotten,
+                        merged: Vec::new(),
+                        ts: Some(winner.meta.ts.clone()),
                     }))
                 }
                 None => {
@@ -782,22 +948,60 @@ impl MemPass<'_> {
         }
     }
 
-    /// Writes the memory here as a new version over `base` (the one it was
-    /// last in step with), else over the head. `None` when it could not be
+    /// When the memory here was changed since `base`, for a version's `ts`:
+    /// of two edits made apart the later one wins, whenever each computer
+    /// synced. A change that leaves the text alone (a pin, a restore, a move)
+    /// comes right after `base`, so it never wins over an edit of the text.
+    async fn edited_at(
+        &self,
+        id: &str,
+        here: &Local,
+        base: Option<&Arc<MemVersion>>,
+    ) -> Result<String, WenlanError> {
+        let next = base
+            .and_then(|base| version::ts_key(&base.meta.ts))
+            .map(|at| at + chrono::Duration::milliseconds(1));
+        let rfc = |at: chrono::DateTime<chrono::Utc>| {
+            at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        };
+        let at = if here.forgotten {
+            self.db.forgotten_at(id).await?
+        } else if let (Some(base), Some(next)) = (base, next) {
+            if base.file.text == here.file.text {
+                return Ok(rfc(next));
+            }
+            here.modified
+        } else {
+            here.modified
+        };
+        let at = at
+            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+            .map(rfc)
+            .unwrap_or_default();
+        let at = super::edit_ts(&at);
+        Ok(match next {
+            Some(next) if version::ts_key(&at) < Some(next) => rfc(next),
+            _ => at,
+        })
+    }
+
+    /// Writes the memory here as a new version over `parent` (the one it was
+    /// last in step with). With none it is a version of its own, made at the
+    /// same time as whatever the folder has. `None` when it could not be
     /// written as a whole version.
     async fn export(
         &self,
         id: &str,
         here: &Local,
-        head: Option<&Head<'_, Arc<MemVersion>>>,
-        base: Option<&Arc<MemVersion>>,
+        ts: &str,
+        parent: Option<String>,
+        merged: Vec<String>,
     ) -> Result<Option<String>, WenlanError> {
-        let parent = base.or(head.map(|head| head.winner));
         let meta = MemMeta {
-            parent: parent.map(|parent| parent.sha.clone()),
-            merged: Vec::new(),
+            parent,
+            merged,
             author: self.author_of(here),
-            ts: now_ts(),
+            ts: ts.to_string(),
             deleted: here.forgotten,
         };
         self.write(id, &here.file, &here.digest, meta).await
@@ -859,6 +1063,47 @@ impl MemPass<'_> {
         .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??;
         Ok(Some(sha))
     }
+}
+
+/// The id of the memory that keeps the text of `sha`, a version of memory
+/// `id` that lost: the same on every pass and every computer.
+fn earlier_id(id: &str, sha: &str) -> String {
+    format!(
+        "{EARLIER_MEMORY_PREFIX}{}",
+        &sha256_hex(format!("{id}\n{sha}").as_bytes())[..24]
+    )
+}
+
+/// `winner` with what `mine`, made at the same time, changed and it did not,
+/// and whether the text of `mine` is not in it.
+fn with_edit_here(
+    versions: &Versions,
+    mine: &Arc<MemVersion>,
+    winner: &Arc<MemVersion>,
+) -> (MemoryFile, bool) {
+    fn take<T: PartialEq + Clone>(base: &T, into: &mut T, from: &T) {
+        if into == base {
+            into.clone_from(from);
+        }
+    }
+    let (mine_file, winner_file) = (&mine.file, &winner.file);
+    let Some(base) = super::common_base(versions, mine, winner) else {
+        return (winner_file.clone(), mine_file.text != winner_file.text);
+    };
+    let base = &base.file;
+    let only_mine = winner_file.text == base.text && mine_file.text != base.text;
+    let (mut file, other) = if only_mine {
+        (mine_file.clone(), winner_file)
+    } else {
+        (winner_file.clone(), mine_file)
+    };
+    take(&base.kind, &mut file.kind, &other.kind);
+    take(&base.space, &mut file.space, &other.space);
+    take(&base.pinned, &mut file.pinned, &other.pinned);
+    take(&base.confirmed, &mut file.confirmed, &other.confirmed);
+    take(&base.supersedes, &mut file.supersedes, &other.supersedes);
+    let text_lost = mine_file.text != base.text && mine_file.text != file.text;
+    (file, text_lost)
 }
 
 #[cfg(test)]
