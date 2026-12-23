@@ -222,8 +222,25 @@ pub enum JoinedTeamLibraryState {
         truncated: bool,
     },
     Unreachable {
+        /// [`LINK_ENDED`], or words for the log.
         reason: String,
     },
+}
+
+/// The [`JoinedTeamLibraryState::Unreachable`] reason when the server
+/// answered but no longer accepts this person's link: only a new one from the
+/// team's owner helps. A reason, not a state, so an older app still reads the
+/// answer.
+pub const LINK_ENDED: &str = "link_ended";
+
+/// `GET /api/team/library/reach`: the Spaces kept only in the team library
+/// this computer hosts, and who can use them. For the person here only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamLibraryReach {
+    /// By name.
+    pub spaces: Vec<String>,
+    /// What each member who is still on the team can use, by member id.
+    pub members: std::collections::BTreeMap<String, Vec<crate::team::TeamSpaceAccess>>,
 }
 
 /// One joined team as seen by the member app. A cached team identity is kept

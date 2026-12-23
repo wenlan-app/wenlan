@@ -1942,6 +1942,8 @@ export interface TeamMembershipInfo {
   /** The team's owner made this person an admin, as the server last said. */
   admin?: boolean;
   library_spaces?: TeamSpaceAccess[];
+  /** The server no longer accepts this person's link. */
+  link_ended?: boolean;
 }
 
 /** A member and the key shown this once: show only `join_code`. */
@@ -2122,6 +2124,7 @@ export interface TeamLibrarySpace {
 
 export type JoinedTeamLibraryState =
   | { state: "ready"; spaces: TeamLibrarySpace[]; team_pages?: TeamPageSummary[]; truncated?: boolean }
+  /** Reason "link_ended": the server no longer accepts this person's link; only a new one helps. */
   | { state: "unreachable"; reason: string };
 
 export interface JoinedTeamLibrary {

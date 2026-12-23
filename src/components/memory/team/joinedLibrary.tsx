@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Stack } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { teamJoinedLibrary, type JoinedTeamLibraries, type JoinedTeamLibrary, type TeamLibrarySpace, type TeamPageSummary } from "../../../lib/tauri";
+import { teamJoinedLibrary, type JoinedTeamLibraries, type JoinedTeamLibraryState, type JoinedTeamLibrary, type TeamLibrarySpace, type TeamPageSummary } from "../../../lib/tauri";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { PageIcon } from "../assets/PageIcon";
 import { HOME_RECENT_LISTED } from "../pages/NewPagesList";
@@ -49,7 +49,9 @@ export function JoinedTeamLibraryGroups({
         return (
           <section className="spaces-team-group team-library-group" data-testid="team-joined-library" key={teamId}>
             <h2 className="spaces-group-title team-library-group-title">{t("team.joinedGroup", { team: name })}</h2>
-            {joined.library.state === "unreachable" ? (
+            {linkEnded(joined.library) ? (
+              <p className="team-library-unreachable" role="status">{t("team.joinedLinkEnded", { team: name })}</p>
+            ) : joined.library.state === "unreachable" ? (
               <div className="team-library-unreachable" role="status">
                 <span>{t("team.joinedUnreachable")}</span>
                 <button type="button" className="spaces-quiet-action" onClick={() => void query.refetch()}>{t("team.joinedRetry")}</button>
@@ -166,11 +168,20 @@ export function shownJoinedTeamPages(
     .sort((a, b) => (Date.parse(b.page.published_at ?? "") || 0) - (Date.parse(a.page.published_at ?? "") || 0));
 }
 
-/** Whether the shown team is one this computer joined, and its server is out of reach. */
-function shownTeamUnreachable(libraries: JoinedTeamLibraries | undefined, team: TeamGroup | "every" | null): boolean {
-  if (!team || (team !== "every" && team.hosted)) return false;
-  return (libraries?.teams ?? []).some(({ team: info, library }) =>
-    Boolean(info?.id) && library.state === "unreachable"
+/** The team's server answered that this person's link no longer works. */
+function linkEnded(library: JoinedTeamLibraryState): boolean {
+  return library.state === "unreachable" && library.reason === "link_ended";
+}
+
+/** The shown teams this computer joined whose pages cannot be read, and why. */
+function shownTeamsDown(
+  why: "away" | "link_ended",
+  libraries: JoinedTeamLibraries | undefined,
+  team: TeamGroup | "every" | null,
+): JoinedTeamLibraries["teams"] {
+  if (!team || (team !== "every" && team.hosted)) return [];
+  return (libraries?.teams ?? []).filter(({ team: info, library }) =>
+    Boolean(info?.id) && library.state === "unreachable" && linkEnded(library) === (why === "link_ended")
       && (team === "every" || team.key === `team:${info?.id}` || team.team?.id === info?.id));
 }
 
@@ -184,13 +195,16 @@ export function useShownJoinedSide(): TeamGroup | "every" | null {
 }
 
 /** Whether Docs should wait or not say "No pages yet": the shown joined team
- *  is loading, unreachable, or has pages. */
+ *  is loading, cannot be read, or has pages. */
 export function joinedTeamHoldsDocs(
   query: { readonly isPending: boolean; readonly data?: JoinedTeamLibraries },
   side: TeamGroup | "every" | null,
 ): boolean {
   if (side === null) return false;
-  return query.isPending || shownTeamUnreachable(query.data, side) || shownJoinedTeamPages(query.data, side).length > 0;
+  return query.isPending
+    || shownTeamsDown("away", query.data, side).length > 0
+    || shownTeamsDown("link_ended", query.data, side).length > 0
+    || shownJoinedTeamPages(query.data, side).length > 0;
 }
 
 /**
@@ -199,7 +213,26 @@ export function joinedTeamHoldsDocs(
  * them; without this the team's side read empty everywhere but Spaces.
  * Read-only rows: opening one shows the team's copy.
  */
-export function JoinedTeamPages({
+export function JoinedTeamPages(props: {
+  readonly variant: "home" | "docs";
+  readonly onOpenPage?: (teamId: string, pageId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const side = useShownJoinedSide();
+  const query = useJoinedTeamLibrary({ enabled: side !== null });
+  return (
+    <>
+      {shownTeamsDown("link_ended", query.data, side).map(({ team }) => (
+        <p className="team-library-unreachable" role="status" key={team?.id}>
+          {t("team.joinedLinkEnded", { team: teamName(team, t("team.unnamed")) })}
+        </p>
+      ))}
+      <JoinedTeamPageRows {...props} />
+    </>
+  );
+}
+
+function JoinedTeamPageRows({
   variant,
   onOpenPage,
 }: {
@@ -211,7 +244,7 @@ export function JoinedTeamPages({
   const side = useShownJoinedSide();
   const query = useJoinedTeamLibrary({ enabled: side !== null });
   if (side === null) return null;
-  if (shownTeamUnreachable(query.data, side)) {
+  if (shownTeamsDown("away", query.data, side).length > 0) {
     return (
       <div className="team-library-unreachable" role="status">
         <span>{t("team.joinedUnreachable")}</span>

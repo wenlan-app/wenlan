@@ -14117,6 +14117,8 @@ const joinedTeamCopy = {
   en: {
     joinedGroup: "Team · {{team}}",
     joinedUnreachable: "Can't reach the team server right now.",
+    joinedLinkEnded: "Your link to {{team}} stopped working. Ask the team's owner for a new one.",
+    joinedPlain: "Joined",
     joinedNotShared: "This page is no longer shared with you.",
     joinedRetry: "Retry",
     joinedLoading: "Loading…",
@@ -14141,6 +14143,8 @@ const joinedTeamCopy = {
   "zh-Hans": {
     joinedGroup: "团队 · {{team}}",
     joinedUnreachable: "现在暂时连不到团队服务器。",
+    joinedLinkEnded: "你加入 {{team}} 的链接已失效。请向团队管理员要一个新链接。",
+    joinedPlain: "已加入",
     joinedNotShared: "这个页面已不再与你共享。",
     joinedRetry: "重试",
     joinedLoading: "正在加载…",
@@ -14165,6 +14169,8 @@ const joinedTeamCopy = {
   "zh-Hant": {
     joinedGroup: "團隊 · {{team}}",
     joinedUnreachable: "現在暫時連不到團隊伺服器。",
+    joinedLinkEnded: "你加入 {{team}} 的連結已失效。請向團隊管理員要一個新連結。",
+    joinedPlain: "已加入",
     joinedNotShared: "這個頁面已不再與你共享。",
     joinedRetry: "重試",
     joinedLoading: "載入中…",

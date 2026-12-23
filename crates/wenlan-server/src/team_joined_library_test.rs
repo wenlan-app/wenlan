@@ -234,10 +234,14 @@ async fn fake_server() -> (String, FakeTeam, tokio::task::JoinHandle<()>) {
 }
 
 fn remember(url: &str, team: TeamInfo) {
+    remember_with(MEMBER_KEY, url, team);
+}
+
+fn remember_with(key: &str, url: &str, team: TeamInfo) {
     shared_space::remember_membership(
         &shared_space::settings_path(),
         url,
-        MEMBER_KEY,
+        key,
         &TeamMe {
             member_id: "member-local".into(),
             name: "Member".into(),
@@ -425,6 +429,53 @@ async fn joined_team_library_marks_an_unreachable_team_without_waiting_for_the_l
     assert!(body["teams"].as_array().unwrap().iter().any(|team| {
         team["team"]["id"] == "team-offline" && team["library"]["state"] == "unreachable"
     }));
+}
+
+/// A removed member's team answers, and refuses their link: told apart from a
+/// server that is away, in the library and in the list of joined teams.
+#[tokio::test]
+async fn a_refused_link_is_not_an_unreachable_server() {
+    let _lock = test_lock().await;
+    let _env = DataDirGuard::new();
+    let (url, _fake, task) = fake_server().await;
+    let team = TeamInfo {
+        id: "team-removed".into(),
+        name: Some("Removed team".into()),
+    };
+    remember_with("wlt_removed", &url, team.clone());
+    let (status, _, body) = daemon_get("/api/team/joined/library", person_headers()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let library = &body["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|joined| joined["team"]["id"] == "team-removed")
+        .unwrap()["library"];
+    assert_eq!(library["state"], "unreachable");
+    assert_eq!(library["reason"], "link_ended");
+
+    let settings = shared_space::settings_path();
+    let scratch = tempfile::tempdir().unwrap();
+    let db = wenlan_core::db::MemoryDB::new(
+        &scratch.path().join("db"),
+        Arc::new(wenlan_core::events::NoopEmitter),
+    )
+    .await
+    .unwrap();
+    let ended = || {
+        shared_space::membership_infos_at(&settings)
+            .unwrap()
+            .into_iter()
+            .find(|joined| joined.url == url)
+            .unwrap()
+            .link_ended
+    };
+    shared_space::refresh_team_rules_now(&db, &settings).await;
+    assert!(ended());
+    // The new link works: said no more.
+    remember(&url, team);
+    assert!(!ended());
+    task.abort();
 }
 
 #[tokio::test]

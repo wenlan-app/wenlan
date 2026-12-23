@@ -113,6 +113,7 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Get,"/api/team/joined/{team_id}/pages/{page_id}","joined_team_page",NoSelector,AuthenticatedPerson,Global,SingleId404,NotApplicable,GlobalRead),
     row!(Get,"/api/team/library/draft","team_library_draft",NoSelector,AuthenticatedPerson,Global,SingleId404,NotApplicable,GlobalRead),
     row!(Get,"/api/team/library/sent","team_library_sent",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Get,"/api/team/library/reach","team_library_reach",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/team/library/spaces","team_library_spaces",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/team/rules/shared","team_host_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/team/rules/received","team_received_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
