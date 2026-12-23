@@ -32,8 +32,8 @@ impl MemoryDB {
         ] {
             loop {
                 let conn = self.conn.lock().await;
-                // Without this SQLite leaves the old words in the file's
-                // freed space.
+                // Without this SQLite leaves the words of these rows in the
+                // file's freed space.
                 conn.execute_batch("PRAGMA secure_delete = ON")
                     .await
                     .map_err(failed)?;

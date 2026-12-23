@@ -406,7 +406,7 @@ impl WriteLog {
         let now = chrono::Utc::now().timestamp_millis();
         if appender.file.is_none()
             || appender.segment_bytes >= SEGMENT_BYTES
-            || now - appender.segment_started >= SEGMENT_MILLIS
+            || (now - appender.segment_started).abs() >= SEGMENT_MILLIS
         {
             let path = self.dir.join(segment_name(appender.next_seq));
             std::fs::create_dir_all(&self.dir).map_err(|error| io("create folder", error))?;

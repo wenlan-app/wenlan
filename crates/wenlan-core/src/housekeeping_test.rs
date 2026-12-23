@@ -105,10 +105,21 @@ async fn old_search_words_are_erased_and_the_search_stays() {
     db.record_session_read(&session, wenlan_types::SessionReadKind::Brief, "Work", None)
         .await
         .unwrap();
+    // A repair keeps its own id in the same column.
+    db.log_agent_activity(
+        "source-repair",
+        "relation_create",
+        &[],
+        Some("repair_1"),
+        "",
+    )
+    .await
+    .unwrap();
     let day = 24 * 60 * 60;
     let now = chrono::Utc::now().timestamp();
     db.export_fixture_sql(
-        "UPDATE agent_activity SET timestamp = timestamp - 91 * 86400 WHERE query = ?1",
+        "UPDATE agent_activity SET timestamp = timestamp - 91 * 86400
+          WHERE query IN (?1, 'repair_1')",
         "zebra pregnancy test",
     )
     .await;
@@ -123,7 +134,13 @@ async fn old_search_words_are_erased_and_the_search_stays() {
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(report.search_words_erased, 2);
 
-    let searches = db.list_agent_activity(10, None, None).await.unwrap();
+    let (searches, repairs): (Vec<_>, Vec<_>) = db
+        .list_agent_activity(10, None, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .partition(|row| row.action == "search");
+    assert_eq!(repairs[0].query.as_deref(), Some("repair_1"));
     assert_eq!(searches.len(), 2);
     let words = |row: &wenlan_types::AgentActivityRow| row.query.clone().unwrap_or_default();
     assert_eq!(words(&searches[0]), "zebra salary talk");
