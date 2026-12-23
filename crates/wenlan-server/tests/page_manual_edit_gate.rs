@@ -858,3 +858,60 @@ async fn a_save_finishes_when_the_client_goes_away() {
     }
     panic!("the save stopped when its client went away");
 }
+
+/// A page's file names its Space. Renaming the Space writes it again, and
+/// the page can be renamed right after, before that is done.
+#[tokio::test]
+async fn a_renamed_space_reaches_its_page_files_and_the_page_can_be_renamed() {
+    let (app, tmp, db) = common::test_app().await;
+    db.create_space("Lisbon", None, false).await.unwrap();
+    let mut ids = Vec::new();
+    let root = tmp.path().join("pages");
+    for title in ["Tram lines", "Tile shops"] {
+        let id = common::create_page_fixture(&db, title, "Notes.", Some("Lisbon"), &[], "authored")
+            .await;
+        let page = db.get_page(&id).await.unwrap().unwrap();
+        KnowledgeProjectionWrite::new(root.clone(), &db)
+            .write_page(&page)
+            .unwrap();
+        ids.push(id);
+    }
+    let send = |method: &str, uri: String, body: serde_json::Value| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let renamed = app
+        .clone()
+        .oneshot(send(
+            "PUT",
+            "/api/spaces/Lisbon".into(),
+            serde_json::json!({ "new_name": "Porto" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let version = db.get_page(&ids[0]).await.unwrap().unwrap().version;
+    let page = app
+        .oneshot(send(
+            "POST",
+            format!("/api/pages/{}/rename", ids[0]),
+            serde_json::json!({ "title": "Tram routes", "expected_version": version }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    for _ in 0..200 {
+        if ids.iter().all(|id| {
+            std::fs::read_to_string(projected_page_path(&root, &db, id))
+                .is_ok_and(|raw| raw.contains("Porto") && !raw.contains("Lisbon"))
+        }) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the files still name the Space's old name");
+}

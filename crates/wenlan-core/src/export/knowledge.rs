@@ -5509,14 +5509,20 @@ fn projection_from_earlier_build(
     target_bytes: &[u8],
     page: &Page,
 ) -> bool {
-    let without_hash = |state: &serde_json::Value| {
+    // A renamed Space reaches its pages' files after its pages, without a new
+    // page version; the recorded bytes below still prove the file untouched.
+    let hashed = stored.get("content_sha256").is_some();
+    let comparable = |state: &serde_json::Value| {
         let mut state = state.clone();
         if let Some(fields) = state.as_object_mut() {
             fields.remove("content_sha256");
+            if hashed {
+                fields.remove("space");
+            }
         }
         state
     };
-    if without_hash(stored) != without_hash(expected_state) {
+    if comparable(stored) != comparable(expected_state) {
         return false;
     }
     let Ok(raw) = std::str::from_utf8(target_bytes) else {
@@ -6260,6 +6266,35 @@ impl KnowledgeProjectionWrite {
     ) -> Result<String, WenlanError> {
         check_permit(permit, page)?;
         self.write_page(page)
+    }
+
+    /// Writes the files of a renamed Space's pages again, since they name
+    /// their Space. Only files already there; one holding an edit keeps it.
+    pub async fn rewrite_space_files(
+        &self,
+        database: &crate::db::MemoryDB,
+        space: &str,
+    ) -> Result<(), WenlanError> {
+        let files = self.writer.page_files();
+        for page in database
+            .list_pages_by_space("active", Some(space), 1_000_000, 0)
+            .await?
+        {
+            if !files.contains_key(&page.id) {
+                continue;
+            }
+            // Read again: an edit may have landed since the list was read.
+            let Some(page) = database.get_page(&page.id).await? else {
+                continue;
+            };
+            if let Err(error) = self.write_page_gated(database, &page).await {
+                log::warn!(
+                    "[knowledge] the file of {} still names its Space's old name: {error}",
+                    page.id
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn remove_page(&self, page_id: &str) -> Result<(), WenlanError> {
