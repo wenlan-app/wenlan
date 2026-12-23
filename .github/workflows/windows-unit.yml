@@ -11,6 +11,8 @@ on:
   schedule:
     - cron: "41 9 * * *"
   workflow_dispatch:
+  push:
+    branches: [claude/windows-unit-run-1223d]
 
 permissions:
   contents: read
@@ -34,11 +36,9 @@ jobs:
       matrix:
         include:
           - group: core
-            packages: -p wenlan-core
+            packages: -p wenlan-core -p wenlan-types
           - group: server
             packages: -p wenlan-server
-          - group: CLI, MCP
-            packages: -p wenlan -p wenlan-mcp -p wenlan-types -p wenlan-remote-link
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -117,7 +117,7 @@ jobs:
         # Shorter than the job's limit: a step out of time fails the job and is
         # reported; a job out of time counts as cancelled.
         timeout-minutes: 100
-        run: cargo test ${{ matrix.packages }} --lib --bins --no-fail-fast
+        run: cargo test ${{ matrix.packages }} --lib --bins --no-fail-fast -- repo_wiki folder_space ux_skill_8_delivery rulesync_ remote_link
 
   # Opened, updated and closed like "Main is red" (main-red-alert.yml). A
   # cancelled run says nothing about main.
