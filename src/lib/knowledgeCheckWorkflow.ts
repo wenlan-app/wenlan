@@ -406,9 +406,11 @@ export class KnowledgeCheckController {
         let statusValue: RepairOperationStatus;
         try { statusValue = await this.deps.repairOperationStatus(approval); }
         catch (error) {
-          if (!errorText(error).includes(UNSUPPORTED_PLATFORM)) throw error;
-          // This daemon refuses apply before it touches anything, so the saved
-          // repair was never written. Drop it so a fresh check can run.
+          // A daemon that cannot repair here refuses apply before it touches
+          // anything, so the saved repair was never written. On Windows any
+          // status failure frees the batch: the daemon loads the manifest before
+          // its platform check, so a missing manifest hides the refusal code.
+          if (repairRunsHere() && !errorText(error).includes(UNSUPPORTED_PLATFORM)) throw error;
           batch.stage = "abandoned"; batch.results[key] = "failed"; batch.currentKey = null; this.persist(batch);
           this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "Automatic repair is not available on this computer; run a fresh check to continue" });
           return;

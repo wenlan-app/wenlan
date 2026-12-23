@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RepairApplyReceipt, RepairLintReport, RepairManifest, RepairPlanEntry, RepairPlanSummary, RepairVerificationReceipt } from "./repairTypes";
 import { isAutomaticRepair, knowledgeEntryKey, KnowledgeCheckController } from "./knowledgeCheckWorkflow";
 
@@ -55,6 +55,8 @@ function harness(overrides: Record<string, unknown> = {}) {
 const PAGE = 100;
 
 describe("knowledge check workflow", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   it("checks general only, validates complete pagination, and never applies during check", async () => {
     const h = harness();
     await h.controller.check();
@@ -239,6 +241,23 @@ describe("knowledge check workflow", () => {
     await again.check();
     expect(again.getSnapshot().phase).toBe("ready");
     expect(h.deps.repairApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("on Windows frees a stuck batch whatever the status refusal, since apply never wrote there", async () => {
+    const userAgent = vi.spyOn(navigator, "userAgent", "get");
+    const missing = "HTTP POST /api/repairs/status returned 404 Not Found: repair manifest not found";
+    const h = harness({ repairApply: vi.fn(async () => { throw "lint_repair_unsupported_platform"; }), repairOperationStatus: vi.fn().mockRejectedValue(missing) });
+    await h.controller.check();
+    const key = knowledgeEntryKey(h.entries[0]);
+    await h.controller.repair([key]);
+    userAgent.mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+    await h.controller.recover();
+    expect(h.controller.getSnapshot().recoveryRequired).toBe(true);
+    userAgent.mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
+    await h.controller.recover();
+    expect(h.controller.getSnapshot().recoveryRequired).toBe(false);
+    await h.controller.check();
+    expect(h.controller.getSnapshot().phase).toBe("ready");
   });
 
   it("cancels a prepared preflight failure during explicit recovery, then allows a fresh check", async () => {

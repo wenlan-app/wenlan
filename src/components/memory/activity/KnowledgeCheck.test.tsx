@@ -126,7 +126,7 @@ describe("KnowledgeCheck", () => {
     fireEvent.click(await screen.findByRole("button", { name: /A page link needs reconnecting.*Manual step/ }));
     const drawer = await screen.findByRole("dialog", { name: "Issue details" });
     expect(within(drawer).queryByRole("button", { name: "Repair this item" })).not.toBeInTheDocument();
-    expect(within(drawer).getByText("This change needs a manual step. Open the affected item to continue.")).toBeInTheDocument();
+    expect(within(drawer).getByText("This change needs a manual step.")).toBeInTheDocument();
     expect(harness.controller.repair).not.toHaveBeenCalled();
   });
 
