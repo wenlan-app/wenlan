@@ -188,11 +188,17 @@ function automaticRepairShape(entry: RepairPlanEntry): boolean {
  * in crates/wenlan-core/src/repair.rs), so the app must not offer one there. The app
  * and its daemon run on the same computer, so the webview's user agent names the
  * daemon's platform. An unknown user agent still offers repair: the daemon refuses it
- * safely, and `recover` frees a batch it refused. */
+ * safely, and `recover` frees a batch it refused. Used only to hide the button. */
 export function repairRunsHere(ua: string | undefined = globalThis.navigator?.userAgent): boolean {
   return !(ua && /\bWindows\b/.test(ua));
 }
-const UNSUPPORTED_PLATFORM = "lint_repair_unsupported_platform";
+/** The two daemon answers that free a saved repair: this daemon cannot repair at all
+ * (it refuses apply before writing, repair.rs `ensure_repair_artifacts_supported`), or
+ * it has no such manifest. The second has no code of its own: the manifest read's
+ * NotFound becomes a 500 `"IO error: ... (os error 2)"` (os error 3, path not found,
+ * on Windows) through `validate_manifest_scope_binding`. A timeout or a connection
+ * error never matches, so it keeps the batch locked. */
+const DAEMON_NO_REPAIR = /"error":"lint_repair_unsupported_platform"|\/api\/repairs\/status returned 500 Internal Server Error: \{"error":"IO error: [^"]*\(os error [23]\)"\}/;
 
 function browserStorage(): Storage {
   if (typeof window === "undefined" || !window.localStorage) throw new Error("knowledge check progress storage is unavailable");
@@ -406,13 +412,9 @@ export class KnowledgeCheckController {
         let statusValue: RepairOperationStatus;
         try { statusValue = await this.deps.repairOperationStatus(approval); }
         catch (error) {
-          // A daemon that cannot repair here refuses apply before it touches
-          // anything, so the saved repair was never written. On Windows any
-          // status failure frees the batch: the daemon loads the manifest before
-          // its platform check, so a missing manifest hides the refusal code.
-          if (repairRunsHere() && !errorText(error).includes(UNSUPPORTED_PLATFORM)) throw error;
+          if (!DAEMON_NO_REPAIR.test(errorText(error))) throw error;
           batch.stage = "abandoned"; batch.results[key] = "failed"; batch.currentKey = null; this.persist(batch);
-          this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "Automatic repair is not available on this computer; run a fresh check to continue" });
+          this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "The daemon cannot finish this repair; run a fresh check to continue" });
           return;
         }
         if (!validateRepairOperationStatus(statusValue, manifest)) throw new Error("repair operation status is not bound to the saved manifest");

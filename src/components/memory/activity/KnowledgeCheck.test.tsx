@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepairMutation, RepairPlanEntry, RepairLintReport, RepairPlanSummary } from "../../../lib/repairTypes";
 import type { KnowledgeCheckState } from "../../../lib/knowledgeCheckWorkflow";
@@ -128,6 +128,12 @@ describe("KnowledgeCheck", () => {
     expect(within(drawer).queryByRole("button", { name: "Repair this item" })).not.toBeInTheDocument();
     expect(within(drawer).getByText("This change needs a manual step.")).toBeInTheDocument();
     expect(harness.controller.repair).not.toHaveBeenCalled();
+    cleanup();
+    await renderCheck(state({ phase: "paused", report: null, plan: null, entries: [readyEntry("eligible-link", true)], results: { "eligible-link": "applied_unverified" }, recoveryRequired: true }));
+    expect(screen.queryByText(/needs? a manual step/)).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /Applied, not yet verified/ }));
+    await screen.findByRole("dialog", { name: "Issue details" });
+    expect(screen.queryByText(/needs? a manual step/)).not.toBeInTheDocument();
   });
 
   it("waits for the user's click before checking and has no AI/deep-check action", async () => {

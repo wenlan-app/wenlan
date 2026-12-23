@@ -221,7 +221,7 @@ describe("knowledge check workflow", () => {
   });
 
   it("frees a batch the daemon refused as unsupported on this platform, and only that refusal", async () => {
-    const refusal = "HTTP POST /api/repairs/status returned 422 Unprocessable Entity: lint_repair_unsupported_platform";
+    const refusal = 'HTTP POST /api/repairs/status returned 422 Unprocessable Entity: {"error":"lint_repair_unsupported_platform"}';
     const repairOperationStatus = vi.fn().mockRejectedValueOnce(new Error("daemon unreachable")).mockRejectedValue(refusal);
     const h = harness({ repairApply: vi.fn(async () => { throw refusal.replace("status", "apply"); }), repairOperationStatus });
     await h.controller.check();
@@ -243,17 +243,21 @@ describe("knowledge check workflow", () => {
     expect(h.deps.repairApply).toHaveBeenCalledTimes(1);
   });
 
-  it("on Windows frees a stuck batch whatever the status refusal, since apply never wrote there", async () => {
-    const userAgent = vi.spyOn(navigator, "userAgent", "get");
-    const missing = "HTTP POST /api/repairs/status returned 404 Not Found: repair manifest not found";
-    const h = harness({ repairApply: vi.fn(async () => { throw "lint_repair_unsupported_platform"; }), repairOperationStatus: vi.fn().mockRejectedValue(missing) });
+  it("frees a stuck batch only on a clear daemon answer, never on a timeout or connection error", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
+    const repairOperationStatus = vi.fn()
+      .mockRejectedValueOnce("HTTP POST /api/repairs/status: error sending request for url (http://127.0.0.1:7878/api/repairs/status): operation timed out")
+      .mockRejectedValueOnce("HTTP POST /api/repairs/status: error sending request for url (http://127.0.0.1:7878/api/repairs/status): client error (Connect)")
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: Permission denied (os error 13)"}')
+      .mockRejectedValue('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: No such file or directory (os error 2)"}');
+    const h = harness({ repairApply: vi.fn(async () => { throw "HTTP POST /api/repairs/apply: error sending request: operation timed out"; }), repairOperationStatus });
     await h.controller.check();
     const key = knowledgeEntryKey(h.entries[0]);
     await h.controller.repair([key]);
-    userAgent.mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)");
-    await h.controller.recover();
-    expect(h.controller.getSnapshot().recoveryRequired).toBe(true);
-    userAgent.mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await h.controller.recover();
+      expect(h.controller.getSnapshot().recoveryRequired).toBe(true);
+    }
     await h.controller.recover();
     expect(h.controller.getSnapshot().recoveryRequired).toBe(false);
     await h.controller.check();

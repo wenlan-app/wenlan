@@ -365,7 +365,7 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
         </>
       )}
 
-      {!repairHere && !busy && outstandingEntries.some(isAutomaticRepair) && <p className="knowledge-check-notice">{t("knowledgeCheck.repairUnavailableHere")}</p>}
+      {!repairHere && !busy && !state.recoveryRequired && outstandingEntries.some(isAutomaticRepair) && <p className="knowledge-check-notice">{t("knowledgeCheck.repairUnavailableHere")}</p>}
 
       {!state.report && state.entries.length > 0 && !busy && <p className="knowledge-check-summary" role="status">
         {t("knowledgeCheck.restoredSummary", { count: outstandingEntries.length })}
@@ -448,7 +448,7 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
                 <Wrench aria-hidden="true" size={16} />{t("knowledgeCheck.repairItem")}
               </Button>
             )}
-            {selected.resolution.disposition === "ready" && !automaticHere(selected) && <p>{t("knowledgeCheck.unsupportedReady")}</p>}
+            {selected.resolution.disposition === "ready" && !automaticHere(selected) && !state.recoveryRequired && <p>{t("knowledgeCheck.unsupportedReady")}</p>}
             {selected.resolution.disposition === "review" && <Button type="button" variant="secondary" onClick={() => onOpenReview?.(`refinement:${selected.resolution.disposition === "review" ? selected.resolution.review_item.review_id : ""}`)} disabled={!onOpenReview}>
               {t("knowledgeCheck.reviewItem")}
             </Button>}
