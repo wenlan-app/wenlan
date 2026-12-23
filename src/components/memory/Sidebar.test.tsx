@@ -168,7 +168,7 @@ describe("Sidebar workspace", () => {
     }));
     markPageShown("private", "p1", 1);
     vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions"
-      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "ai:claude-code", changed_sentences: 1 }] }
+      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "ai:claude-code", changed_sentences: 1 }, { kind: "ai_edit", at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] }
       : undefined);
     renderSidebar({ newSidebar: true, onOpenPinnedPage: vi.fn() });
     expect(await within(await screen.findByRole("group", { name: "Recent" })).findByText("Changed by Claude Code")).toBeVisible();
@@ -182,7 +182,7 @@ describe("Sidebar workspace", () => {
     }));
     let agent = "claude-code";
     vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions"
-      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent, changed_sentences: 1 }] }
+      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent, changed_sentences: 1 }, { kind: "ai_edit", at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] }
       : undefined);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = () => (
@@ -198,7 +198,7 @@ describe("Sidebar workspace", () => {
     act(() => markPageShown("private", "p1", 1));
     expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
     // The same version by a writer nobody can be sure of is not announced.
-    agent = "you";
+    agent = "";
     await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
     await waitFor(() => expect(within(recent).queryByText(/Changed/)).toBeNull());
     // A teammate's tool or an id nothing names never prints the id.
@@ -237,7 +237,7 @@ describe("Sidebar workspace", () => {
     markPageShown("private", "p1", 1);
     markPageShown("private", "p2", 1);
     let agent = "cursor";
-    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent, changed_sentences: 1 }] }));
+    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent, changed_sentences: 1 }, { kind: "ai_edit", at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] }));
     vi.mocked(invoke).mockImplementation(async command => {
       if (command === "get_page_revisions") return revisions();
       if (command === "rules_setup_status") return { enabled: false };

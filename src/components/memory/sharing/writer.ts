@@ -66,15 +66,18 @@ function personWriter(id: string, context: WriterContext, via: "app" | "file" | 
   return { kind: "teammate", id, name: person?.name ?? context.t("sharing.aTeammate") };
 }
 
-function toolWriter(rawId: string, context: WriterContext): Writer {
+// `unknown: false` leaves a tool Wenlan doesn't know unnamed, for a Wenlan job run for it and for Activity's names.
+function toolWriter(rawId: string, context: WriterContext, unknown = true): Writer {
   const id = rawId.trim();
-  if (isUnnamedAgent(id)) return { kind: "unnamed" };
-  // Only a tool Wenlan knows, or one the person connected, is named: "you", "terminal" or a made-up slug is not a name to print.
+  if (!id || isUnnamedAgent(id)) return { kind: "unnamed" };
   const key = id.toLowerCase();
   const known = Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_NAMES, key)
     || (context.connectedTools ?? []).some((tool) => tool.name.trim().toLowerCase() === key);
-  if (!known && id !== TERMINAL_ID) return { kind: "unnamed" };
-  return { kind: "tool", id, name: resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) };
+  if (known || id === TERMINAL_ID) return { kind: "tool", id, name: resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) };
+  if (!unknown) return { kind: "unnamed" };
+  // An AI tool Wenlan doesn't know is named as page history names it; "you", "terminal", a person's id or a bare id is not a name to print.
+  const printable = !/^(you|terminal)$/i.test(id) && !PERSON_ID.test(id) && !isThePerson(id) && !isToolId(id);
+  return { kind: "tool", id, name: printable ? resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) : context.t("sharing.anAiTool") };
 }
 
 function escapedToolWriter(rawName: string, context: WriterContext, named = true): Writer {
@@ -140,7 +143,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context);
     if (agent.startsWith("ai:")) return aiToolWriter(agent.slice(3), context);
-    return teamToolWriter(agent, context) ?? storedTeamToolWriter(agent, context) ?? toolWriter(agent, context);
+    return teamToolWriter(agent, context) ?? storedTeamToolWriter(agent, context) ?? toolWriter(agent, context, false);
   }
 
   const editedBy = raw.edited_by?.trim() ?? "";
@@ -161,7 +164,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   }
   if (isWenlanWriter(editedBy)) {
     // A Wenlan job run for a tool that is named (re_distill by codex) reads as that tool.
-    const forTool = agent && agent !== TERMINAL_ID && !isWenlanWriter(agent) ? toolWriter(agent, context) : null;
+    const forTool = agent && agent !== TERMINAL_ID && !isWenlanWriter(agent) ? toolWriter(agent, context, false) : null;
     return forTool?.kind === "tool" ? forTool : { kind: "wenlan" };
   }
   if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context, false);

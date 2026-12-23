@@ -16,7 +16,10 @@ export function latestPageChange(
   t: TFunction, shares?: readonly SharedStatus[], version?: number,
 ): { item: PageHistoryItem & { version: number }; name: string } | null {
   if (!revisions || (version !== undefined && revisions.current_version < version)) return null;
-  const rows = historyRows(revisions.history, revisions.entries)
+  const all = historyRows(revisions.history, revisions.entries);
+  // The page's first recorded version, a migration seed included, has nothing before it: it is not a change.
+  const oldest = Math.min(...all.flatMap((row) => (row.version == null ? [] : [row.first_version ?? row.version])));
+  const rows = all
     .filter((row): row is PageHistoryItem & { version: number } =>
       (row.kind === "person_edit" || row.kind === "ai_edit") && row.version != null
       // A history ahead of the page on screen is not on screen yet: the latest change is the latest one it shows.
@@ -32,6 +35,7 @@ export function latestPageChange(
       return entry ? { ...row, edited_by: entry.edited_by, agent: entry.agent ?? null } : row;
     });
   for (const item of rows) {
+    if ((item.first_version ?? item.version) <= oldest) return null;
     // An edit of the page's file, made outside Wenlan, is not a look: it hides no change before it.
     if (item.edited_by === "fs_edit") continue;
     // A person's save ends the search whatever it changed: an undo changes no sentence and is still the latest change.

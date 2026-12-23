@@ -9,11 +9,21 @@ const edit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistory
   kind: "ai_edit", at: 1000 + version * 10, version, edited_by: "agent_refresh", agent: "claude-code", changed_sentences: 2, ...over,
 });
 const own = (version: number, over: Partial<PageHistoryItem> = {}) => edit(version, { kind: "person_edit", edited_by: "manual_edit", agent: null, ...over });
+// Each history starts with the page's first version, which is never a change.
+const created = edit(0, { edited_by: "create", agent: null });
 const revisions = (history: PageHistoryItem[], entries: PageChangelogEntry[] = [], current_version = 9) => (
-  { page_id: "p", current_version, user_edited: false, entries, history }
+  { page_id: "p", current_version, user_edited: false, entries, history: [...history, created] }
 );
 
 describe("latestPageChange", () => {
+  it("is nothing on a page whose only text change is its first version, a migration seed's included", () => {
+    const page = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: 1, user_edited: false, entries: [], history });
+    expect(latestPageChange(page([edit(1, { edited_by: "create", agent: null })]), t)).toBeNull();
+    expect(latestPageChange(page([edit(1)]), t)).toBeNull();
+    expect(latestPageChange(page([edit(1, { edited_by: "migration_87", agent: null })]), t)).toBeNull();
+    expect(latestPageChange(page([edit(2), edit(1, { edited_by: "create", agent: null })]), t)).toMatchObject({ item: { version: 2 }, name: "Claude Code" });
+  });
+
   it("is the latest version that changed the text, and nothing once your own edit is the latest", () => {
     expect(latestPageChange(revisions([edit(3), own(2), edit(1)]), t)).toMatchObject({ item: { version: 3 }, name: "Claude Code" });
     expect(latestPageChange(revisions([own(3), edit(2)]), t)).toBeNull();
@@ -61,7 +71,7 @@ describe("latestPageChange", () => {
   });
 
   it("names nobody it cannot be sure of, and then shows nothing", () => {
-    for (const over of [{ edited_by: "agent_refresh", agent: "you" }, { edited_by: "restore", agent: null }, { edited_by: "agent_refresh", agent: null }]) {
+    for (const over of [{ edited_by: "restore", agent: null }, { edited_by: "agent_refresh", agent: null }]) {
       expect(latestPageChange(revisions([edit(3, over)]), t), JSON.stringify(over)).toBeNull();
     }
   });

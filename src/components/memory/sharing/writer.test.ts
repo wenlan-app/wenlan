@@ -157,10 +157,17 @@ describe("resolveWriter", () => {
     // Not a known or connected tool, not the person's own act: nobody is named.
     for (const raw of [
       { edited_by: "title_rename" }, { edited_by: "you" }, { edited_by: "terminal" },
-      { edited_by: "agent_refresh", agent: "you" }, { edited_by: "agent_refresh", agent: "terminal" },
-      { edited_by: "agent_refresh", agent: "my-made-up-bot" }, { edited_by: "ai:you" }, { edited_by: "rule_save", agent: "terminal" },
-      { agent_name: "you" }, { agent_name: "api:x" }, { agent_name: "constructor" },
+      { agent_name: "you" }, { agent_name: "api:x" }, { agent_name: "constructor" }, { agent_name: "my-made-up-bot" },
     ]) expect(resolveWriter(raw, context), JSON.stringify(raw)).toEqual({ kind: "unnamed" });
+  });
+
+  it("names an AI tool Wenlan doesn't know as page history does, or as an AI tool when its name is not one to print", () => {
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "web-ai" }, context)).toMatchObject({ kind: "tool", name: "Web AI" });
+    expect(resolveWriter({ edited_by: "agent_create", agent: "my-made-up-bot" }, context)).toMatchObject({ kind: "tool", name: "My Made Up Bot" });
+    for (const raw of [
+      { edited_by: "agent_refresh", agent: "you" }, { edited_by: "agent_refresh", agent: "terminal" }, { edited_by: "ai:you" },
+      { edited_by: "rule_save", agent: "terminal" }, { edited_by: "agent_refresh", agent: "person:amy" }, { edited_by: "agent_refresh", agent: "123456" },
+    ]) expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: "an AI tool" });
   });
 
   it("reads Wenlan's own jobs as Wenlan, or as the named tool one was run for", () => {

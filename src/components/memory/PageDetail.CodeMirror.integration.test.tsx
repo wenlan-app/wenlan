@@ -427,7 +427,7 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     tauriMocks.getPage.mockResolvedValue({ ...PAGE, content: `# ${PAGE.title}\n\nBody copy.\n` });
     tauriMocks.getPageRevisions.mockResolvedValue({
       page_id: PAGE.id, current_version: PAGE.version, user_edited: false, stale_reason: null, entries: [],
-      history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000) - 60, version: PAGE.version, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1 }],
+      history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000) - 60, version: PAGE.version, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1 }, { kind: "ai_edit", at: 1, version: 0, edited_by: "create", changed_sentences: 1 }],
     });
     setExperiment("new-sidebar", true);
     try {
