@@ -2375,7 +2375,9 @@ const en = {
       cancel: "Cancel",
       empty: "A page cannot be empty.",
       conflictTitle: "This page changed elsewhere.",
-      conflictBody: "Your text here is not being saved. If you save yours, the other version stays in the page's history.",
+      conflictBody: "Your text here is not being saved.",
+      conflictSaveMine: "If you save yours, the other version stays in the page's history.",
+      conflictArchived: "It was archived, so your text here is not being saved.",
       latestLoading: "Loading latest source…",
       latestLoadFailed: "Could not load the latest source.",
       latestSource: "Latest source (version {{version}})",
@@ -2397,13 +2399,13 @@ const en = {
       failure: {
         notFound: "This page no longer exists. Copy your draft before closing.",
         authRequired:
-          "The daemon did not authorize this save. Resolve access, then retry or copy your draft.",
+          "Not saved yet: Wenlan did not accept this browser. Open Wenlan again with `wenlan open`, or copy your draft.",
         payloadTooLarge:
           "This draft is too large to save. Shorten it or copy it before closing.",
         validation:
-          "The daemon rejected this draft. Return to editing and review the source.",
-        rateLimited: "The daemon is busy. Wait a moment, then retry.",
-        server: "The daemon could not save this draft. Retry when it recovers.",
+          "Wenlan did not accept this text. Change it and it saves again by itself.",
+        rateLimited: "Not saved yet: Wenlan is busy. It tries again by itself.",
+        server: "Not saved yet: something went wrong in Wenlan. It tries again by itself.",
         transport:
           "Not saved yet: Wenlan is not answering. Your text stays here and saves by itself once Wenlan is back.",
         other:
@@ -7100,7 +7102,9 @@ const zhHans = {
       cancel: "取消",
       empty: "页面内容不能为空。",
       conflictTitle: "此页面已在其他位置更改。",
-      conflictBody: "你在这里的文字目前没有保存。保存你的版本后，另一个版本仍保留在页面历史中。",
+      conflictBody: "你在这里的文字目前没有保存。",
+      conflictSaveMine: "保存你的版本后，另一个版本仍保留在页面历史中。",
+      conflictArchived: "它已被归档，所以你在这里的文字没有保存。",
       latestLoading: "正在载入最新源码…",
       latestLoadFailed: "无法载入最新源码。",
       latestSource: "最新源码（版本 {{version}}）",
@@ -7120,11 +7124,11 @@ const zhHans = {
       failure: {
         notFound: "此页面已不存在。关闭前请复制草稿。",
         authRequired:
-          "Daemon 未授权此次保存。请先解决访问问题，再重试或复制草稿。",
+          "尚未保存：文澜没有接受这个浏览器。请用 `wenlan open` 重新打开文澜，或复制草稿。",
         payloadTooLarge: "草稿过大，无法保存。请缩短内容或在关闭前复制。",
-        validation: "Daemon 拒绝了此草稿。请返回编辑并检查源码。",
-        rateLimited: "Daemon 正忙。请稍候再重试。",
-        server: "Daemon 暂时无法保存页面。恢复后请重试。",
+        validation: "文澜没有接受这段文字。修改后会自动再次保存。",
+        rateLimited: "尚未保存：文澜正忙，会自动重试。",
+        server: "尚未保存：文澜出了点问题，会自动重试。",
         transport: "尚未保存：文澜没有响应。你的文字留在这里，文澜恢复后会自动保存。",
         other: "草稿无法保存。请继续编辑，或在关闭前复制。",
       },
@@ -11783,7 +11787,9 @@ const zhHant = {
       cancel: "取消",
       empty: "頁面內容不能為空。",
       conflictTitle: "此頁面已在其他位置變更。",
-      conflictBody: "你在這裡的文字目前沒有儲存。儲存你的版本後，另一個版本仍保留在頁面歷史中。",
+      conflictBody: "你在這裡的文字目前沒有儲存。",
+      conflictSaveMine: "儲存你的版本後，另一個版本仍保留在頁面歷史中。",
+      conflictArchived: "它已被封存，所以你在這裡的文字沒有儲存。",
       latestLoading: "正在載入最新原始碼…",
       latestLoadFailed: "無法載入最新原始碼。",
       latestSource: "最新原始碼（版本 {{version}}）",
@@ -11803,11 +11809,11 @@ const zhHant = {
       failure: {
         notFound: "此頁面已不存在。關閉前請複製草稿。",
         authRequired:
-          "Daemon 未授權這次儲存。請先解決存取問題，再重試或複製草稿。",
+          "尚未儲存：文瀾沒有接受這個瀏覽器。請用 `wenlan open` 重新開啟文瀾，或複製草稿。",
         payloadTooLarge: "草稿過大，無法儲存。請縮短內容或在關閉前複製。",
-        validation: "Daemon 拒絕了此草稿。請返回編輯並檢查原始碼。",
-        rateLimited: "Daemon 正忙。請稍候再重試。",
-        server: "Daemon 暫時無法儲存頁面。恢復後請重試。",
+        validation: "文瀾沒有接受這段文字。修改後會自動再次儲存。",
+        rateLimited: "尚未儲存：文瀾正忙，會自動重試。",
+        server: "尚未儲存：文瀾出了點問題，會自動重試。",
         transport: "尚未儲存：文瀾沒有回應。你的文字留在這裡，文瀾恢復後會自動儲存。",
         other: "草稿無法儲存。請繼續編輯，或在關閉前複製。",
       },

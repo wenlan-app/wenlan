@@ -174,6 +174,28 @@ describe("usePageDraftAutosave", () => {
     expect(result.current.hasUnsaved(typed)).toBe(false);
   });
 
+  it("saves the last words when a slow save outlasts the typing", async () => {
+    let version = 0;
+    const save = async (input: PageDraftSnapshot) => {
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      return page({ id: "draft-1", title: input.title, content: input.content, version: ++version });
+    };
+    vi.mocked(createPageDraft).mockImplementation(save);
+    vi.mocked(updatePageDraft).mockImplementation(save);
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => usePageDraftAutosave({ initial: EMPTY, snapshot }),
+      { initialProps: { snapshot: EMPTY }, wrapper },
+    );
+    let typed = EMPTY;
+    for (let key = 1; key <= 105; key += 1) {
+      typed = { ...EMPTY, content: "x".repeat(key) };
+      rerender({ snapshot: typed });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(result.current.hasUnsaved(typed)).toBe(false);
+  });
+
   it("flushes text typed inside the debounce window without waiting 700ms", async () => {
     vi.mocked(createPageDraft).mockResolvedValue(page({
       id: "draft-quit",

@@ -394,6 +394,12 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             dropCursor(),
             highlightSpecialChars(),
             EditorView.lineWrapping,
+            // The caret never scrolls to under a save notice pinned above the text.
+            EditorView.scrollMargins.of((view) => {
+              const notices = view.dom.closest(".page-editor-stack, .page-draft-editor-axis")
+                ?.querySelector<HTMLElement>(".page-editor-notices, .page-draft-notices");
+              return notices?.offsetHeight ? { top: notices.offsetHeight + 16 } : null;
+            }),
             markdown({
               base: markdownLanguage,
               pasteURLAsLink: false,

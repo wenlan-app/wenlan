@@ -159,7 +159,8 @@ export function usePageDraftAutosave({
   const saveLatest = useCallback(async (oneSnapshot = false): Promise<boolean> => {
     if (conflictRef.current || composingRef.current) return false;
     if (loopRef.current) {
-      if (!oneSnapshot) oneSnapshotRef.current = false;
+      // Whoever joins a running save waits for text newer than its snapshot.
+      oneSnapshotRef.current = false;
       return loopRef.current;
     }
     oneSnapshotRef.current = oneSnapshot;

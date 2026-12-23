@@ -118,6 +118,10 @@
   z-index: 5;
 }
 
+.page-draft-editor-axis:has(.cm-panels-top) .page-draft-notices {
+  position: static;
+}
+
 .page-draft-notices:not(:empty) ~ .page-draft-title {
   margin-top: 18px;
 }

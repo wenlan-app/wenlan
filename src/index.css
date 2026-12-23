@@ -2528,6 +2528,11 @@ html[data-theme="light"] {
   z-index: 5;
 }
 
+/* The find bar pins to the same edge; while it is open it comes first. */
+.page-editor-stack:has(.cm-panels-top) .page-editor-notices {
+  position: static;
+}
+
 .page-editor-notices:empty {
   display: none;
 }

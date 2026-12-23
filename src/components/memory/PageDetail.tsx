@@ -2656,6 +2656,7 @@ export default function PageDetail({
   const canRenamePage = !howIWorkPage && !exampleWiki && !teamAccess.member && page.status === "active" &&
     page.creation_kind !== "entity" && page.creation_kind !== "source" &&
     page.creation_kind !== "imported";
+  const canSaveMine = canonicalPage !== null && conflictLatest.kind === "loaded" && conflictLatest.page.status === "active";
   const renameDisabled = storedActionPending || canvasSwitchPending || editing || editDirty || saveState.phase !== "idle" ||
     !!editorStatus?.compositionActive || renameMutation.isPending;
   const titleRenameDisabled = storedActionPending || canvasSwitchPending ||
@@ -3321,7 +3322,14 @@ export default function PageDetail({
                 {saveState.phase === "conflict" && (
                   <div role="alert" className="page-editor-notice">
                     <strong>{t("pageDetail.editor.conflictTitle")}</strong>
-                    <div>{t(canonicalPage === null ? "pageDetail.editor.failure.notFound" : "pageDetail.editor.conflictBody")}</div>
+                    <div>
+                      {t(canonicalPage === null
+                        ? "pageDetail.editor.failure.notFound"
+                        : conflictLatest.kind === "loaded" && conflictLatest.page.status !== "active"
+                          ? "pageDetail.editor.conflictArchived"
+                          : "pageDetail.editor.conflictBody")}
+                      {canSaveMine && ` ${t("pageDetail.editor.conflictSaveMine")}`}
+                    </div>
                     {conflictLatest.kind === "loading" && (
                       <div role="status">
                         {t("pageDetail.editor.latestLoading")}
@@ -3381,7 +3389,7 @@ export default function PageDetail({
                           {t("pageDetail.editor.discard")}
                         </button>
                       )}
-                      {conflictLatest.kind === "loaded" && conflictLatest.page.status === "active" && (
+                      {canSaveMine && (
                         <button
                           type="button"
                           className="page-editor-action"
