@@ -77,6 +77,13 @@ impl AgentCliProvider {
                 "apps".into(),
                 "--disable".into(),
                 "view_image".into(),
+                // No helper agents: they take pictures, sound and skills of
+                // their own. The newer helper feature, when on, would win
+                // over `agents.enabled`.
+                "--disable".into(),
+                "multi_agent_v2".into(),
+                "-c".into(),
+                "agents.enabled=false".into(),
                 // Its model list with no patch tool on any model (see
                 // `codex_models_without_patching`).
                 "-c".into(),
@@ -161,7 +168,12 @@ async fn run_agent_within(
     request: &LlmRequest,
     timeout: Duration,
 ) -> Result<String, LlmError> {
-    let dir = tempfile::tempdir()
+    let mut folder = tempfile::Builder::new();
+    // Only the person can open the call's folder.
+    #[cfg(unix)]
+    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let dir = folder
+        .tempdir()
         .map_err(|e| LlmError::InferenceFailed(format!("agent temp dir: {e}")))?;
     let work = dir.path().join("work");
     std::fs::create_dir(&work)
@@ -261,7 +273,11 @@ async fn codex_models_without_patching(
             .as_object_mut()?
             .insert("apply_patch_tool_type".into(), serde_json::Value::Null);
     }
-    std::fs::write(to, serde_json::to_vec(&list).ok()?).ok()
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+    std::io::Write::write_all(&mut file.open(to).ok()?, &serde_json::to_vec(&list).ok()?).ok()
 }
 
 /// Run `command` in a process group of its own, `input` on its standard
@@ -367,9 +383,10 @@ const CODEX_SIGNS: [(char, [char; 2]); 2] = [
     ('@', ['\u{FF20}', '\u{FE6B}']),
 ];
 
-/// `text` with every sign swapped for its first look-alike the text does
-/// not hold already, and the swaps made; `None` when the text holds a sign
-/// and every look-alike for it.
+/// `text` with every sign swapped for its first look-alike the text holds
+/// in no form (neither the character nor its `\uXXXX` escape, any case),
+/// and the swaps made; `None` when the text holds a sign and every
+/// look-alike for it.
 fn mask_signs(text: &str) -> Option<(String, Vec<(char, char)>)> {
     let mut text = text.to_owned();
     let mut swaps = Vec::new();
@@ -377,15 +394,19 @@ fn mask_signs(text: &str) -> Option<(String, Vec<(char, char)>)> {
         if !text.contains(sign) {
             continue;
         }
-        let stand_in = stand_ins.into_iter().find(|c| !text.contains(*c))?;
+        let lower = text.to_ascii_lowercase();
+        let unused =
+            |c: &char| !text.contains(*c) && !lower.contains(&format!("\\u{:04x}", *c as u32));
+        let stand_in = stand_ins.into_iter().find(unused)?;
         text = text.replace(sign, &stand_in.to_string());
         swaps.push((sign, stand_in));
     }
     Some((text, swaps))
 }
 
-/// `answer` with the swaps of [`mask_signs`] undone, also where the model
-/// wrote a look-alike as a JSON escape (`\uFF04`, any case); nothing else
+/// `answer` with the swaps of [`mask_signs`] undone: a look-alike, or its
+/// `\uXXXX` escape (any case) unless that backslash is itself escaped by an
+/// odd run of backslashes before it, becomes its sign again. Nothing else
 /// changes.
 fn unmask_signs(answer: String, swaps: &[(char, char)]) -> String {
     if swaps.is_empty() {
@@ -393,33 +414,32 @@ fn unmask_signs(answer: String, swaps: &[(char, char)]) -> String {
     }
     let sign_for = |c: char| swaps.iter().find(|(_, s)| *s == c).map(|(sign, _)| *sign);
     let mut out = String::with_capacity(answer.len());
+    // Backslashes just before the current character.
+    let mut slashes = 0;
     let mut rest = answer.as_str();
     while let Some(c) = rest.chars().next() {
         let mut taken = c.len_utf8();
+        let escape = (c == '\\' && slashes % 2 == 0)
+            .then(|| rest.get(1..6))
+            .flatten()
+            .and_then(|e| e.strip_prefix('u'))
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32)
+            .and_then(sign_for);
         if let Some(sign) = sign_for(c) {
             out.push(sign);
-        } else if c == '\\' {
-            let escaped = rest
-                .get(1..6)
-                .and_then(|e| e.strip_prefix('u'))
-                .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                .and_then(char::from_u32)
-                .and_then(sign_for);
-            match escaped {
-                Some(sign) => {
-                    out.push(sign);
-                    taken = 6;
-                }
-                // `\\` stays whole, so its second `\` starts no escape.
-                None => {
-                    taken += rest[1..].chars().next().map_or(0, char::len_utf8);
-                    out.push_str(&rest[..taken]);
-                }
-            }
+        } else if let Some(sign) = escape {
+            out.push(sign);
+            taken = 6;
         } else {
             out.push(c);
         }
+        slashes = if c == '\\' && taken == 1 {
+            slashes + 1
+        } else {
+            0
+        };
         rest = &rest[taken..];
     }
     out
@@ -493,6 +513,28 @@ mod tests {
     }
 
     #[test]
+    fn a_look_alike_the_text_holds_in_any_form_is_not_used() {
+        for text in [
+            "costs $5, written \\uFF04 or \\uff04",
+            "cd \\$HOME and \\\\$x",
+            "mail a@b.com, see \\uFF20",
+        ] {
+            let (masked, swaps) = mask_signs(text).unwrap();
+            assert!(!masked.contains(['$', '@']), "{masked}");
+            assert!(
+                swaps
+                    .iter()
+                    .all(|(_, s)| *s == '\u{FE69}' || *s == '\u{FE6B}')
+                    || !text.contains("\\u"),
+                "{text}: {swaps:?}"
+            );
+            assert_eq!(unmask_signs(masked, &swaps), text);
+        }
+        assert_eq!(mask_signs("$ \\uFF04 \\ufe69"), None);
+        assert_eq!(mask_signs("$ \u{FF04} \\uFE69"), None);
+    }
+
+    #[test]
     fn a_look_alike_the_text_already_holds_is_kept_as_it_was() {
         let text = "wide \u{FF04} and \u{FF20}, then $skill @x";
         let (masked, swaps) = mask_signs(text).unwrap();
@@ -516,12 +558,16 @@ mod tests {
         assert_eq!(claude[at + 1], "Read(//**)");
         assert!(claude.iter().any(|a| a == "--disable-slash-commands"));
         let codex = AgentCliProvider::args(RepoWikiAgent::Codex, dir);
-        let at = codex.iter().position(|a| a == "-c").unwrap();
-        let models = dir.join("models.json");
-        assert_eq!(
-            codex[at + 1],
-            format!("model_catalog_json=\"{}\"", models.display())
-        );
+        let set: Vec<&str> = codex
+            .windows(2)
+            .filter(|w| w[0] == "-c")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(set[0], "agents.enabled=false");
+        // The path goes as a quoted string, so a Windows `\` comes escaped.
+        let models: String =
+            serde_json::from_str(set[1].strip_prefix("model_catalog_json=").unwrap()).unwrap();
+        assert_eq!(models, dir.join("models.json").to_string_lossy());
         assert!(codex.iter().any(|a| a == "--ignore-user-config"));
         assert!(codex.iter().any(|a| a == "--ephemeral"));
         let off: Vec<&str> = codex
@@ -529,7 +575,16 @@ mod tests {
             .filter(|w| w[0] == "--disable")
             .map(|w| w[1].as_str())
             .collect();
-        assert_eq!(off, ["shell_tool", "unified_exec", "apps", "view_image"]);
+        assert_eq!(
+            off,
+            [
+                "shell_tool",
+                "unified_exec",
+                "apps",
+                "view_image",
+                "multi_agent_v2"
+            ]
+        );
     }
 
     fn request(user: &str) -> LlmRequest {
@@ -567,7 +622,8 @@ mod tests {
                 "out=''\nc=''\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=\"$2\"; \
                  [ \"$1\" = -c ] && c=\"$2\"; shift; done\n\
                  r='{}'\ncat > \"$r.stdin\"\npwd > \"$r.pwd\"\nls -A > \"$r.ls\"\n\
-                 c=\"${{c#model_catalog_json=\\\"}}\"\n[ -n \"$c\" ] && cp \"${{c%\\\"}}\" \"$r.models\"\n\
+                 c=\"${{c#model_catalog_json=\\\"}}\"\nc=\"${{c%\\\"}}\"\n\
+                 [ -n \"$c\" ] && {{ cp \"$c\" \"$r.models\"; ls -ld \"$(dirname \"$c\")\" \"$c\" > \"$r.modes\"; }}\n\
                  printf %s \"$CLAUDE_CODE_DISABLE_FILE_MENTIONS\" > \"$r.env\"\n\
                  if [ -n \"$out\" ]; then cp \"$r.stdin\" \"$out\"; else cat \"$r.stdin\"; fi",
                 report.display()
@@ -589,6 +645,13 @@ mod tests {
                 "{agent:?}: {folder}"
             );
             if agent == RepoWikiAgent::Codex {
+                let modes = read("modes");
+                let modes: Vec<&str> = modes.lines().map(|l| &l[..10]).collect();
+                assert_eq!(
+                    modes,
+                    ["drwx------", "-rw-------"],
+                    "only the person can open them"
+                );
                 let models: serde_json::Value = serde_json::from_str(&read("models")).unwrap();
                 assert_eq!(
                     models,
