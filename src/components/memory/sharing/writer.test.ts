@@ -174,6 +174,13 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "re_distill", agent: "codex" }, context)).toMatchObject({ kind: "tool", name: "ChatGPT / Codex" });
   });
 
+  it("reads the wenlan command with no tool name as a nameless tool, never as Wenlan", () => {
+    const terminal = { kind: "unnamed" };
+    expect(resolveWriter({ agent_name: "wenlan-cli" }, context)).toEqual(terminal);
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "wenlan-cli" }, context)).toEqual(terminal);
+    expect(resolveWriter({ edited_by: "ai:wenlan-cli" }, context)).toEqual(terminal);
+  });
+
   it("reads any wenlan-* job as Wenlan, however it is recorded", () => {
     for (const agent of ["wenlan-skills", "wenlan-setup", "wenlan-anything"]) {
       for (const edited_by of ["agent_create", "agent_refresh", "person_asked", "own_device_ai"]) {

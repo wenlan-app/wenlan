@@ -25,8 +25,8 @@ export function PageChangedLine({ pageId, revisions, version, since, shares }: {
   const { item, name } = change;
   const today = new Date(item.at * 1000).toDateString() === new Date().toDateString();
   return <>
-    <p className="text-sm text-[var(--mem-text-tertiary)]">
-      {today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", { name, when: relativeTime(item.at, t, i18n.language) })} · <button type="button" style={{ textDecoration: "underline" }} onClick={() => {
+    <p className="flex flex-wrap gap-x-2 text-sm text-[var(--mem-text-tertiary)]">
+      <span>{today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", { name, when: relativeTime(item.at, t, i18n.language) })}</span><button type="button" style={{ textDecoration: "underline" }} onClick={() => {
         // The texts are cached apart from the history: fetch them again so a change newer than that cache is found.
         queryClient.removeQueries({ queryKey: ["page-revisions-text", pageId] });
         setOpened(item.version);
