@@ -988,8 +988,10 @@ fn file_text_of(page: &crate::pages::Page, content: String) -> String {
 /// Puts an edit of an older version together with the page as it is now.
 /// Where both changed the same lines those lines are the file's, and the text
 /// they replace stays in the page's history. A file holding exactly what the
-/// page said at that version or a later one is only old. The file is then
-/// written again, so the two meet.
+/// page said at that version or a later one is only old. An editor that keeps
+/// its own copy saves again with the version it first opened, so an edit taken
+/// from the file since then is what the next one was typed on. The file is
+/// then written again, so the two meet.
 async fn take_in_older_edit(
     db: &MemoryDB,
     knowledge_path: &Path,
@@ -1009,14 +1011,17 @@ async fn take_in_older_edit(
         let since = db
             .list_page_history(&page.id, page.version - edit.version)
             .await?;
-        let only_old = same_page_text_ignoring_save_noise(&edit.text, &base)
-            || since.into_iter().any(|at| {
-                at.version > edit.version
-                    && same_page_text_ignoring_save_noise(
-                        &edit.text,
-                        &file_text_of(page, at.content),
-                    )
-            });
+        let mut only_old = same_page_text_ignoring_save_noise(&edit.text, &base);
+        let mut typed_on = (edit.version, base);
+        for at in since.into_iter().filter(|at| at.version > edit.version) {
+            let text = file_text_of(page, at.content);
+            if at.edited_by != "fs_edit" {
+                only_old |= same_page_text_ignoring_save_noise(&edit.text, &text);
+            } else if at.version > typed_on.0 {
+                typed_on = (at.version, text);
+            }
+        }
+        let base = typed_on.1;
         if only_old {
             now.clone()
         } else {
@@ -2346,6 +2351,24 @@ mod tests {
             assert_eq!(projected_content(&now), expected, "{id}");
             let again = sync_filesystem_edits(&db, dir.path()).await.unwrap();
             assert_eq!((again.applied, again.errors), (0, 0), "{id}: {again:?}");
+        }
+    }
+
+    /// An editor that keeps its own copy goes on saving over the version it
+    /// opened: each save is the person's text, not one more copy of it.
+    #[tokio::test]
+    async fn an_editor_that_never_reloads_keeps_one_copy_of_what_is_typed() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        let (_, file) = insert_projected_page(&db, &writer, "page_vim", "one", &["mem_seed"]).await;
+        let path = dir.path().join(&file);
+        let opened = std::fs::read_to_string(&path).unwrap();
+        for typed in ["one\n\nhello", "one\n\nhello world", "one\n\nhello"] {
+            std::fs::write(&path, opened.replace("one", typed)).unwrap();
+            sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            let page = db.get_page("page_vim").await.unwrap().unwrap();
+            assert_eq!(page.content, typed);
         }
     }
 

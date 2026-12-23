@@ -19,13 +19,17 @@ pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
 }
 
 /// `theirs`, except that lines one side only added before or after the base
-/// lines stand next to what the other side made of those lines.
+/// lines stand next to what the other side made of those lines. Lines both
+/// began their addition with are there once.
 fn theirs_with_additions<'a>(
     base: &[&'a str],
     ours: &[&'a str],
     theirs: &[&'a str],
 ) -> Vec<&'a str> {
-    if let Some(added) = ours.strip_prefix(base) {
+    if let (Some(mine), Some(other)) = (ours.strip_prefix(base), theirs.strip_prefix(base)) {
+        let same = mine.iter().zip(other).take_while(|(a, b)| a == b).count();
+        [theirs, &mine[same..]].concat()
+    } else if let Some(added) = ours.strip_prefix(base) {
         [theirs, added].concat()
     } else if let Some(added) = ours.strip_suffix(base) {
         [added, theirs].concat()
@@ -135,6 +139,10 @@ mod tests {
         assert_eq!(
             merge3_or_theirs("A\n\nB", "A\n\nB1", "A\n\nB\n\nnew"),
             "A\n\nB1\n\nnew"
+        );
+        assert_eq!(
+            merge3_or_theirs("A", "A\nmilk\neggs", "A\nmilk\nbread"),
+            "A\nmilk\nbread\neggs"
         );
     }
 
