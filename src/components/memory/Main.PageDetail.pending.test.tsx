@@ -221,6 +221,7 @@ vi.mock("./pages/PageDraftEditor", async () => {
   const React = await import("react");
   return { PageDraftEditor: React.forwardRef((props: {
     draftId?: string;
+    space?: string | null;
     onBack?: () => void;
     onDraftIdentity?: (draftId: string) => void;
   }, ref) => {
@@ -230,7 +231,7 @@ vi.mock("./pages/PageDraftEditor", async () => {
       requestBack: async () => {},
     }));
     return (
-      <div data-testid="draft-editor">
+      <div data-testid="draft-editor" data-space={props.space ?? ""}>
         {props.draftId && <p>Unhydrated draft</p>}
         <button type="button" onClick={() => {
           flushHarness.draftIdentity = { draftId: "draft-x", version: 1 };
@@ -337,7 +338,7 @@ describe("Main published PageDetail navigation guards", () => {
   it("keeps a page in the right group and waits to start a new page while the teams load", async () => {
     const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
     const group = createRef<SecondaryNoteGroupHandle>();
-    render(<ScopeProvider value={scope}><SecondaryNoteGroup ref={group} host={document.body} readingPositions={new Map()} selections={new Map()} onPresenceChange={vi.fn()} onFocus={vi.fn()} onNavigationIntent={vi.fn()} onNavigate={vi.fn()} onOpenNote={vi.fn()} onMove={vi.fn()} allocateDraftSession={() => 1} /></ScopeProvider>);
+    render(<ScopeProvider value={scope}><SecondaryNoteGroup ref={group} host={document.body} readingPositions={new Map()} selections={new Map()} onPresenceChange={vi.fn()} onFocus={vi.fn()} onNavigationIntent={vi.fn()} onNavigate={vi.fn()} onNewPage={vi.fn()} onOpenNote={vi.fn()} onMove={vi.fn()} allocateDraftSession={() => 1} /></ScopeProvider>);
     await act(async () => { await group.current!.open({ kind: "page", pageId: "page-one" }); });
     const right = screen.getByRole("region", { name: "Right pages" });
     expect(within(right).getByTestId("page-detail")).toBeInTheDocument();
@@ -601,6 +602,25 @@ describe("Main published PageDetail navigation guards", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
     expect(document.body).not.toHaveFocus();
     expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["opens in the team's writable Space", false, "Team Space"],
+    ["is refused when the team has no Space to write in", true, ""],
+  ])("on a team's side, the right group's New page %s", async (_name, readOnly, space) => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Team Space", host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only: readOnly } as never]);
+    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.pointer({ keys: "[MouseRight]", target: document.querySelector<HTMLElement>('[data-note-tab-group="primary"] [role="tab"][aria-selected="true"]')! });
+      await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
+      const right = await screen.findByRole("region", { name: "Right pages" });
+      await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      if (space) expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", space);
+      else { await waitFor(() => expect(refused).toHaveBeenCalledWith("You can’t create pages in this team.")); expect(within(right).queryByTestId("draft-editor")).toBeNull(); }
+    } finally { localStorage.removeItem("wenlan-scope"); }
   });
 
   it("moves focus into the central group's content when its Home is gone and New page waits for the teams", async () => {

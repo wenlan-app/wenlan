@@ -828,6 +828,14 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
+  const refuseTeamCreate = () => toast.error(t(teamSide?.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam"));
+  // The right group's New page starts in the Space the central group's would, or is refused the same way.
+  const newSecondaryDraft = (): NoteView | null => {
+    const next = onSide({ kind: "page-draft", space: null });
+    if (next.kind === "page-draft" && (next.space || !teamSide)) return next;
+    refuseTeamCreate();
+    return null;
+  };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
     let next = onSide(requested);
     // Until the teams load, a new page has no side to go to; a draft already
@@ -1921,7 +1929,7 @@ export default function Main({
                 : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
               // The owner writes in every Space of the team, so an empty list
               // means the team has none yet, not that this person may not write.
-              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam")); return; }
+              if (teamSide && createSpace === null) { refuseTeamCreate(); return; }
               navigateTo({
                 kind: "page-draft",
                 space: createSpace,
@@ -2427,7 +2435,7 @@ export default function Main({
         onPageDeleted={handlePageDeleted}
         onPresenceChange={setSecondaryPresence} onFocus={focusSecondaryGroup}
         onNavigationIntent={() => { groupNavigationCancelRef.current?.(); }}
-        onNavigate={navigateTo} onOpenNote={next => {
+        onNavigate={navigateTo} onNewPage={newSecondaryDraft} onOpenNote={next => {
           if (findPrimaryNoteTab(next)) {
             setOwnershipNotice({ side: "primary", note: next });
           }
