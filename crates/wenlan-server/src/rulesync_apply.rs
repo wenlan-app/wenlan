@@ -1042,7 +1042,6 @@ impl FileRoot {
             }
         })();
         if !staged.preserve {
-            staged.preserve = true;
             let cleanup = staged.clean();
             return result.and_then(|outcome| cleanup.map(|()| outcome));
         }
@@ -1115,7 +1114,7 @@ impl FileRoot {
         match dir.symlink_metadata(HELD) {
             Ok(_) => {
                 return recover_windows_entry(
-                    &stage,
+                    stage,
                     leaf,
                     seen,
                     desired,
@@ -1757,7 +1756,13 @@ impl<'a> Stage<'a> {
         }
     }
 
-    fn clean(&self) -> io::Result<()> {
+    fn clean(mut self) -> io::Result<()> {
+        self.preserve = true;
+        self.remove()
+    }
+
+    /// The stage cannot be used afterwards.
+    fn remove(&mut self) -> io::Result<()> {
         self.remove_incoming_sibling()?;
         #[cfg(windows)]
         let leaves = [MERGED, REPLACEMENT, HELD, STAGED, INCOMING];
@@ -1771,14 +1776,17 @@ impl<'a> Stage<'a> {
                 Err(error) => return Err(error),
             }
         }
-        self.dir.try_clone()?.remove_open_dir()
+        // Windows removes a folder only once every handle to it is closed, so
+        // a clone would leave this one in the way.
+        let closed = self.parent.try_clone()?;
+        std::mem::replace(&mut self.dir, closed).remove_open_dir()
     }
 }
 
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
         if !self.preserve {
-            let _ = self.clean();
+            let _ = self.remove();
         }
     }
 }
@@ -2209,7 +2217,7 @@ fn replace_windows_entry(
 
 #[cfg(windows)]
 fn recover_windows_entry(
-    stage: &Stage<'_>,
+    stage: Stage<'_>,
     name: &Path,
     seen: &Snapshot,
     desired: &Snapshot,
@@ -2765,6 +2773,8 @@ fn remove_entry(parent: &Dir, name: &Path, open_folders: bool) -> io::Result<()>
                 return Err(io::Error::other("injected partial tree deletion failure"));
             }
         }
+        // Windows removes a folder only once it is closed.
+        drop(directory);
         return parent.remove_dir(name);
     }
     #[cfg(windows)]
