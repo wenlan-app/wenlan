@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -447,20 +447,28 @@ describe("real-data-copy.sh", () => {
     expect(snapshot(copy)).toEqual(before);
   });
 
-  it.skipIf(process.platform === "win32")("product-check.sh keeps the copy it made of your setup", () => {
+  it.skipIf(process.platform === "win32")("product-check.sh removes the copy it made of your setup when it ends, and keeps the rest", () => {
     const { home, dataDirs } = fixture();
     for (const dir of dataDirs) {
       mkdirSync(join(dir, "memorydb"));
       sql("c.execute('create table memories (source text, url text)')", join(dir, "memorydb/origin_memory.db"));
+      write(dir, "pages/locked/a.md");
+      chmodSync(join(dir, "pages/locked"), 0o555); // the copy keeps this, which must not stop the removal
     }
+    const older = join(home, "wenlan-real-copy/product-check/20200101-000000-1/setups/your-setup");
+    write(older, "kept");
     const bin = join(home, "bin");
     mkdirSync(bin);
-    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    for (const name of ["wenlan", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    // Notes that it was started on a copy that holds the database.
+    writeFileSync(join(bin, "wenlan-server"), `#!/bin/sh\n[ -f "$WENLAN_DATA_DIR/memorydb/origin_memory.db" ] && : >"${home}/saw"\nexit 1\n`, { mode: 0o755 });
     const run = spawnSync(TEST_BASH, [CHECK, "--your-setup", "--bin", bin], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
-    const dest = join(results(run.stdout), "setups/your-setup");
-    const copies = readdirSync(dest);
-    expect(copies, run.stderr).toHaveLength(1);
-    expect(existsSync(join(dest, copies[0], ".sealed"))).toBe(true);
+    for (const dir of dataDirs) chmodSync(join(dir, "pages/locked"), 0o755); // for the cleanup after the test
+    const out = results(run.stdout);
+    expect(existsSync(join(home, "saw")), run.stderr).toBe(true);
+    expect(existsSync(join(out, "setups/your-setup")), run.stderr).toBe(false);
+    expect(readdirSync(out)).toEqual(expect.arrayContaining(["run.log", "scorecard.json", "scorecard.md"]));
+    expect(files(older)).toEqual(["kept"]);
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed, or has changed since", () => {

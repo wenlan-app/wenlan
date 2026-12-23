@@ -36,9 +36,9 @@
 # ~/wenlan-real-copy/product-check/<time>-<number>, and prints "results: <folder>".
 # Every setup this makes is a scratch copy with its own port, data root and
 # fake home, in a new folder under it, and its daemon is stopped at the end.
-# Nothing is deleted: remove old folders yourself (--your-setup's holds a copy
-# of your data). A setup that could not be made or started is listed on the
-# page as not run: never a pass.
+# --your-setup's copy of your data is removed when the run ends; the rest stays,
+# so remove old folders yourself. A setup that could not be made or started is
+# listed on the page as not run: never a pass.
 #
 # Every catch the maintainer makes becomes a journey here, or a line in
 # scripts/product_check_catches.json, the same day.
@@ -90,6 +90,18 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
 
 # The folders of a setup, inside the new folder made for it.
 new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
+
+# The copy of the person's data goes when the run ends or is interrupted: only
+# this run's own, and only as a real folder inside this run's folder. Some folders
+# in it are read-only, as the real ones are.
+remove_copy() {
+  if [[ -d $copy && ! -L $copy && "$(cd "$copy" && pwd -P)" == "$OUT"/* ]]; then
+    chmod -R u+w "${copy:?}" 2>>"$LOGF" || true
+    rm -rf -- "${copy:?}" 2>>"$LOGF" || log "could not remove all of $copy; see $LOGF"
+  else
+    log "left $copy in place: it is not a real folder inside $OUT"
+  fi
+}
 
 # Starts a setup's daemon script as a child of this shell; save $! right after.
 # Killing it stops the daemon.
@@ -183,9 +195,10 @@ fi
 
 if ((YOURS)); then
   EXPECT="${EXPECT:+$EXPECT,}your-setup"
-  dest="$SCRATCH/your-setup"
-  mkdir -p "$dest"
-  if copied="$(bash "$REPO/scripts/real-data-copy.sh" --dest "$dest" 2>>"$LOGF" | tee -a "$LOGF")"; then
+  copy="$SCRATCH/your-setup"
+  mkdir -p "$copy"
+  trap remove_copy EXIT
+  if copied="$(bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" 2>>"$LOGF" | tee -a "$LOGF")"; then
     # Its last line is the copy it just made: never the folder's "last" one.
     dir="${copied##*$'\n'}"
     check_setup your-setup "$dir" 17982 || true

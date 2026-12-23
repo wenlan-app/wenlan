@@ -75,7 +75,8 @@
 # checks) on main's live build: once on a fresh setup and once on a copy of
 # your setup that never writes the real folders. The result goes to the Wenlan
 # page "Nightly product check" and to a status on main's commit; a daily cloud
-# workflow says so when a night was missed. Output stays in
+# workflow says so when a night was missed. Each night's results are in
+# ~/wenlan-real-copy/product-check/<time>-<number>/, its log in
 # ~/.wenlan-dev/product-check/<date>/. `touch ~/.wenlan-dev/product-check.off`
 # turns it off.
 #
