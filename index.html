@@ -118,6 +118,8 @@
         new RegExp("(?<=a)b");
       } catch (e) {
         document.addEventListener("DOMContentLoaded", function () {
+          // Marked by the script above; the overlay windows stay transparent.
+          if (document.documentElement.getAttribute("data-window") !== "main") return;
           var light = document.documentElement.getAttribute("data-theme") === "light";
           document.body.textContent =
             "Wenlan needs a newer macOS WebKit. Update Safari (Software Update), then open Wenlan again.";

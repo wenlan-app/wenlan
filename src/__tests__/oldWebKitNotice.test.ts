@@ -19,11 +19,17 @@ const MESSAGE =
 
 const parse = () => new DOMParser().parseFromString(INDEX_HTML, "text/html");
 
-/** Run the guard on a fresh copy of the page, then finish loading it. */
-function load(globals: { RegExp?: (source: string) => void } = {}): Document {
+/** Run the page's inline scripts in the named window, then finish loading it. */
+function load(label: string, globals: { RegExp?: (source: string) => void } = {}): Document {
   const document = parse();
-  const guard = document.getElementById("webkit-guard");
-  vm.runInNewContext(guard!.textContent!, { document, ...globals });
+  const window = {
+    __TAURI_INTERNALS__: { metadata: { currentWindow: { label } } },
+    location: { hash: "" },
+  };
+  const context = vm.createContext({ document, window, ...globals });
+  for (const script of document.querySelectorAll("script:not([src])")) {
+    vm.runInContext(script.textContent!, context);
+  }
   document.dispatchEvent(new Event("DOMContentLoaded"));
   return document;
 }
@@ -45,13 +51,19 @@ describe("the old-WebKit notice", () => {
   });
 
   it("says what to update when lookbehind throws", () => {
-    const page = load({ RegExp: OldRegExp });
+    const page = load("main", { RegExp: OldRegExp });
     expect(page.body.textContent).toBe(MESSAGE);
     expect(page.getElementById("root")).toBeNull();
   });
 
+  it.each(["toast", "quick-capture"])("leaves the %s window transparent", (label) => {
+    const page = load(label, { RegExp: OldRegExp });
+    expect(page.body.textContent).not.toContain(MESSAGE);
+    expect(page.body.getAttribute("style")).toBeNull();
+  });
+
   it("leaves the page alone where lookbehind works", () => {
-    const page = load();
+    const page = load("main");
     expect(page.body.textContent).not.toContain(MESSAGE);
     expect(page.getElementById("root")).not.toBeNull();
   });
