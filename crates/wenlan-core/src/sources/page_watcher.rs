@@ -918,7 +918,7 @@ async fn sync_one_file(
         },
     )
     .await?;
-    remember_edit(knowledge_path, &page_id, &raw);
+    remember_edit(knowledge_path, &page_id, &raw, None);
 
     Ok(Outcome::Applied { page_id })
 }
@@ -986,19 +986,36 @@ fn file_text_of(page: &crate::pages::Page, content: String) -> String {
     projected_content(&crate::export::knowledge::render_markdown_for(&then))
 }
 
-/// The last edit taken in from each page's file, by pages folder and
-/// page id. An editor that never reloads saves the same text again, and what
-/// it holds is in the page already.
-static LAST_EDIT: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf, String), String>>,
-> = std::sync::LazyLock::new(Default::default);
+/// The last edits taken in from each page's file, by pages folder and page
+/// id: one for each editor, here or on another computer, that goes on from its
+/// own copy without loading the page again.
+static LAST_EDITS: std::sync::LazyLock<std::sync::Mutex<EditsByFile>> =
+    std::sync::LazyLock::new(Default::default);
 
-fn remember_edit(knowledge_path: &Path, page_id: &str, raw: &str) {
-    if let Ok(mut last) = LAST_EDIT.lock() {
-        last.insert(
-            (knowledge_path.to_path_buf(), page_id.to_owned()),
-            raw.to_owned(),
-        );
+type EditsByFile = std::collections::HashMap<(std::path::PathBuf, String), Vec<String>>;
+
+/// More copies than this are not open at once.
+const EDITS_REMEMBERED: usize = 8;
+
+fn last_edits(knowledge_path: &Path, page_id: &str) -> Vec<String> {
+    let file = (knowledge_path.to_path_buf(), page_id.to_owned());
+    LAST_EDITS
+        .lock()
+        .ok()
+        .and_then(|edits| edits.get(&file).cloned())
+        .unwrap_or_default()
+}
+
+/// `raw` takes the place of `goes_on_from`, the edit it was typed on.
+fn remember_edit(knowledge_path: &Path, page_id: &str, raw: &str, goes_on_from: Option<&str>) {
+    if let Ok(mut edits) = LAST_EDITS.lock() {
+        let file = (knowledge_path.to_path_buf(), page_id.to_owned());
+        let edits = edits.entry(file).or_default();
+        edits.retain(|edit| edit != raw && Some(edit.as_str()) != goes_on_from);
+        edits.push(raw.to_owned());
+        if edits.len() > EDITS_REMEMBERED {
+            edits.remove(0);
+        }
     }
 }
 
@@ -1013,12 +1030,12 @@ async fn take_in_older_edit(
     page: &crate::pages::Page,
     edit: OlderEdit<'_>,
 ) -> Result<Outcome, WenlanError> {
+    use crate::shared_space::merge;
     let page_id = page.id.clone();
     let now = projected_content(&crate::export::knowledge::render_markdown_for(page));
-    let file = (knowledge_path.to_path_buf(), page_id.clone());
-    let saved_again = LAST_EDIT
-        .lock()
-        .is_ok_and(|last| last.get(&file).is_some_and(|raw| raw == edit.raw));
+    let edits = last_edits(knowledge_path, &page_id);
+    let saved_again = edits.iter().any(|raw| raw == edit.raw);
+    let mut goes_on_from = None;
     let merged = if saved_again || same_page_text_ignoring_save_noise(&edit.text, &now) {
         now.clone()
     } else {
@@ -1039,7 +1056,19 @@ async fn take_in_older_edit(
         if only_old {
             now.clone()
         } else {
-            crate::shared_space::merge::merge3_or_theirs(&base, &now, &edit.text)
+            // An editor that does not reload goes on from what it saved last,
+            // which the page already has.
+            let mut base = base;
+            for raw in &edits {
+                let (fm, _) = obsidian::extract_frontmatter(raw);
+                let saved = projected_content(raw);
+                if page_file_version(&fm, raw) == edit.version
+                    && merge::is_nearer(&edit.text, &saved, &base)
+                {
+                    (base, goes_on_from) = (saved, Some(raw.as_str()));
+                }
+            }
+            merge::merge3_or_theirs(&base, &now, &edit.text)
         }
     };
     let changed = merged != now;
@@ -1074,7 +1103,7 @@ async fn take_in_older_edit(
         edit.relative,
         edit.raw,
     )?;
-    remember_edit(knowledge_path, &page.id, edit.raw);
+    remember_edit(knowledge_path, &page.id, edit.raw, goes_on_from);
     if let Some(latest) = db.get_page(&page.id).await? {
         crate::export::knowledge::KnowledgeProjectionWrite::new(knowledge_path.to_path_buf(), db)
             .write_page_gated(db, &latest)
@@ -2379,7 +2408,15 @@ mod tests {
         let (_, file) = insert_projected_page(&db, &writer, "page_vim", "one", &["mem_seed"]).await;
         let path = dir.path().join(&file);
         let opened = std::fs::read_to_string(&path).unwrap();
-        for typed in ["one\n\nhe", "one\n\nhello", "one\n\nhello world"] {
+        for typed in [
+            "one\n\nhe",
+            "one\n\nhello",
+            "one\n\nhello world",
+            "one\n\nhello world\n- buy mlik",
+            "one\n\nhello world\n- buy milk",
+            "one\n\nhello world\n- buy milk\n\nand more",
+            "one\n\nhello world\n- buy milk\n\nand\n\nmore",
+        ] {
             std::fs::write(&path, opened.replace("one", typed)).unwrap();
             sync_filesystem_edits(&db, dir.path()).await.unwrap();
             let page = db.get_page("page_vim").await.unwrap().unwrap();
@@ -2422,8 +2459,25 @@ mod tests {
             ("ONE\n\ntwo\n\nthree", "ONE\n\ntwo\n\nthree\n\nfrom the app"),
             // Saved again with nothing new typed.
             ("ONE\n\ntwo\n\nthree", "ONE\n\ntwo\n\nthree\n\nfrom the app"),
+            // Typed on, in and next to what was saved.
+            (
+                "ONE!\n\nnew\n\ntwo\n\nthree",
+                "ONE!\n\nnew\n\ntwo\n\nthree\n\nfrom the app",
+            ),
+            (
+                "ONE!\n\nnew one\n\ntwo\n\nthree",
+                "ONE!\n\nnew one\n\ntwo\n\nthree\n\nfrom the app",
+            ),
             // Another computer's copy, which never had the first edit.
-            ("one\n\ntwo\n\nTHREE", "ONE\n\ntwo\n\nTHREE\n\nfrom the app"),
+            (
+                "one\n\ntwo\n\nTHREE",
+                "ONE!\n\nnew one\n\ntwo\n\nTHREE\n\nfrom the app",
+            ),
+            // The first editor again.
+            (
+                "ONE!\n\nnew one!\n\ntwo\n\nthree",
+                "ONE!\n\nnew one!\n\ntwo\n\nTHREE\n\nfrom the app",
+            ),
         ] {
             std::fs::write(&path, opened.replace(first, typed)).unwrap();
             sync_filesystem_edits(&db, dir.path()).await.unwrap();

@@ -71,6 +71,41 @@ pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
     line_by_line(&lines, &mine, &other)
 }
 
+/// `text` was typed on `a` sooner than on `b`: what differs from `a` is the
+/// shorter stretch, or no more lines. Where a line of `a` became another line
+/// altogether, as when two editors each added one, it takes fewer lines.
+pub(crate) fn is_nearer(text: &str, a: &str, b: &str) -> bool {
+    let stretch = |other: &str| text.len() + other.len() - 2 * in_common(text, other);
+    let changed = |other: &str| {
+        let other = units(other, false);
+        let side = Side::of(&other, units(text, false))?;
+        let mut lines = side.added.iter().map(Vec::len).sum::<usize>();
+        let mut typed_on = true;
+        for (was, now) in other.iter().zip(&side.lines) {
+            match now {
+                Some(now) if now == was => {}
+                Some(now) => {
+                    lines += 2;
+                    let (was, now) = (without_marker(was), without_marker(now));
+                    typed_on &= 2 * in_common(was, now) >= was.len().min(now.len());
+                }
+                None => lines += 1,
+            }
+        }
+        Some((lines, typed_on))
+    };
+    let Some((lines, typed_on)) = changed(a) else {
+        return false;
+    };
+    let other = changed(b).map_or(usize::MAX, |(lines, _)| lines);
+    lines < other || typed_on && (lines == other || stretch(a) < stretch(b))
+}
+
+/// `line` without its list and checkbox marks.
+fn without_marker(line: &str) -> &str {
+    line.trim_start_matches([' ', '-', '*', '+', '[', ']', 'x'])
+}
+
 fn line_by_line(base: &[&str], ours: &Side<'_>, theirs: &Side<'_>) -> String {
     // A line one side deleted and the other rewrote is kept.
     let rescued = |at: usize| {
@@ -123,48 +158,10 @@ impl<'a> Side<'a> {
             lines: vec![None; base.len()],
             added: vec![Vec::new(); base.len() + 1],
         };
-        let head = base.iter().zip(&text).take_while(|(was, now)| was == now);
-        let head = head.count();
-        let (was, now) = (&base[head..], &text[head..]);
-        let tail = was.iter().rev().zip(now.iter().rev());
-        let tail = tail.take_while(|(was, now)| was == now).count();
-        let (was, now) = (&was[..was.len() - tail], &now[..now.len() - tail]);
-        let kept = (0..head)
-            .map(|at| (at, at))
-            .chain(
-                same_lines(was, now)?
-                    .into_iter()
-                    .map(|(b, t)| (b + head, t + head)),
-            )
-            .chain(
-                (1..=tail)
-                    .rev()
-                    .map(|at| (base.len() - at, text.len() - at)),
-            )
-            .chain([(base.len(), text.len())]);
+        let paired = pairs(base, &text)?;
         let (mut b, mut t) = (0, 0);
-        for (kb, kt) in kept {
-            // Between two kept lines: rewritten one for one where they are
-            // most alike, the rest added.
-            let (was, now) = (&base[b..kb], &text[t..kt]);
-            let rewritten = was.len().min(now.len());
-            let spare = now.len() - rewritten;
-            let mut from = 0;
-            // A very long rewrite is not worth the search.
-            if spare.saturating_mul(rewritten) <= 100_000 {
-                let mut most = alike(was, now);
-                for at in 1..=spare {
-                    let score = alike(was, &now[at..]);
-                    if score > most {
-                        (from, most) = (at, score);
-                    }
-                }
-            }
-            for at in 0..rewritten {
-                side.lines[b + at] = Some(now[from + at]);
-            }
-            side.added[b].extend(&now[..from]);
-            side.added[b + rewritten].extend(&now[from + rewritten..]);
+        for (kb, kt) in paired.into_iter().chain([(base.len(), text.len())]) {
+            side.added[b].extend(&text[t..kt]);
             if kb < base.len() {
                 side.lines[kb] = Some(text[kt]);
             }
@@ -174,38 +171,103 @@ impl<'a> Side<'a> {
     }
 }
 
-/// The lines `was` and `now` share, in order: first those with text, then the
-/// blank ones between them, so that a blank line never costs a paragraph its
-/// match. `None` when they are too long to compare.
-fn same_lines(was: &[&str], now: &[&str]) -> Option<Vec<(usize, usize)>> {
+/// Which line of `was` each line of `now` is, in order: first the lines with
+/// text that both have, then between those the ones most alike. `None` when
+/// they are too long to compare.
+fn pairs(was: &[&str], now: &[&str]) -> Option<Vec<(usize, usize)>> {
     let with_text = |lines: &[&str]| -> Vec<usize> {
         (0..lines.len())
             .filter(|at| !is_blank(&lines[*at]))
             .collect()
     };
     let (was_at, now_at) = (with_text(was), with_text(now));
-    if was_at.len().saturating_mul(now_at.len()) > crate::authorship::LCS_CELL_LIMIT {
+    let same = |(b, t): &(&usize, &usize)| was[**b] == now[**t];
+    let head = was_at.iter().zip(&now_at).take_while(same).count();
+    let (was_mid, now_mid) = (&was_at[head..], &now_at[head..]);
+    let ends = was_mid.iter().rev().zip(now_mid.iter().rev());
+    let tail = ends.take_while(same).count();
+    let was_mid = &was_mid[..was_mid.len() - tail];
+    let now_mid = &now_mid[..now_mid.len() - tail];
+    if was_mid.len().saturating_mul(now_mid.len()) > crate::authorship::LCS_CELL_LIMIT {
         return None;
     }
-    let was_text: Vec<&str> = was_at.iter().map(|at| was[*at]).collect();
-    let now_text: Vec<&str> = now_at.iter().map(|at| now[*at]).collect();
+    let was_text: Vec<&str> = was_mid.iter().map(|at| was[*at]).collect();
+    let now_text: Vec<&str> = now_mid.iter().map(|at| now[*at]).collect();
     let mut out = Vec::new();
     let (mut b, mut t) = (0, 0);
-    let text = crate::authorship::lcs_pairs(&was_text, &now_text)
-        .into_iter()
-        .map(|(b, t)| (was_at[b], now_at[t]))
+    let text = (0..head)
+        .map(|at| (was_at[at], now_at[at]))
+        .chain(
+            crate::authorship::lcs_pairs(&was_text, &now_text)
+                .into_iter()
+                .map(|(b, t)| (was_mid[b], now_mid[t])),
+        )
+        .chain(
+            (1..=tail)
+                .rev()
+                .map(|at| (was_at[was_at.len() - at], now_at[now_at.len() - at])),
+        )
         .chain([(was.len(), now.len())]);
     for (kb, kt) in text {
-        let blanks = |lines: &[&str], from: usize, to: usize| -> Vec<usize> {
-            (from..to).filter(|at| is_blank(&lines[*at])).collect()
-        };
-        out.extend(blanks(was, b, kb).into_iter().zip(blanks(now, t, kt)));
+        let between = most_alike(&was[b..kb], &now[t..kt]);
+        out.extend(between.into_iter().map(|(at, to)| (b + at, t + to)));
         if kb < was.len() {
             out.push((kb, kt));
         }
         (b, t) = (kb + 1, kt + 1);
     }
     Some(out)
+}
+
+/// Pairs the lines of `was` and `now`, in order, so that the pairs are as much
+/// alike as can be. A blank line only pairs with a blank one.
+fn most_alike(was: &[&str], now: &[&str]) -> Vec<(usize, usize)> {
+    let score = |b: usize, t: usize| match (is_blank(&was[b]), is_blank(&now[t])) {
+        (true, true) => 10,
+        (false, false) => {
+            20 + 160 * in_common(was[b], now[t]) / (was[b].len() + now[t].len()).max(1)
+        }
+        _ => 0,
+    };
+    let (n, m) = (was.len(), now.len());
+    // A very long rewrite is not worth the search.
+    if n.saturating_mul(m) > 1_000_000 {
+        return (0..n.min(m))
+            .filter(|at| score(*at, *at) > 0)
+            .map(|at| (at, at))
+            .collect();
+    }
+    let mut best = vec![0; (n + 1) * (m + 1)];
+    let cell = |b: usize, t: usize| b * (m + 1) + t;
+    for b in (0..n).rev() {
+        for t in (0..m).rev() {
+            let paired = score(b, t) + best[cell(b + 1, t + 1)];
+            best[cell(b, t)] = paired.max(best[cell(b + 1, t)]).max(best[cell(b, t + 1)]);
+        }
+    }
+    let mut out = Vec::new();
+    let (mut b, mut t) = (0, 0);
+    while b < n && t < m {
+        let here = score(b, t);
+        if here > 0 && best[cell(b, t)] == here + best[cell(b + 1, t + 1)] {
+            out.push((b, t));
+            (b, t) = (b + 1, t + 1);
+        } else if best[cell(b, t)] == best[cell(b, t + 1)] {
+            t += 1;
+        } else {
+            b += 1;
+        }
+    }
+    out
+}
+
+/// How many bytes `a` and `b` start and end with in common.
+fn in_common(a: &str, b: &str) -> usize {
+    let same = |(a, b): &(u8, u8)| a == b;
+    let start = a.bytes().zip(b.bytes()).take_while(same).count();
+    let (a, b) = (&a.as_bytes()[start..], &b.as_bytes()[start..]);
+    let ends = a.iter().rev().zip(b.iter().rev());
+    start + ends.take_while(|(a, b)| a == b).count()
 }
 
 /// The lines of `text`, a table, and with `whole_code` a code block, counting
@@ -262,14 +324,6 @@ fn in_code(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
         None if long >= 3 && (mark == '~' || !info.contains('`')) => Some((mark, long)),
         _ => open,
     }
-}
-
-/// How many letters the lines of `a` and `b` start with in common.
-fn alike(a: &[&str], b: &[&str]) -> usize {
-    a.iter()
-        .zip(b)
-        .map(|(a, b)| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count())
-        .sum()
 }
 
 /// What `ours` and `theirs` added in one place. Lines both began with are
@@ -369,7 +423,7 @@ fn joined<'a>(first: &[&'a str], second: &[&'a str]) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge3, merge3_or_theirs};
+    use super::{is_nearer, merge3, merge3_or_theirs};
 
     #[test]
     fn edits_of_different_lines_come_together() {
@@ -466,6 +520,20 @@ mod tests {
                 "T//new//A//C",
                 "T//new//A one//C",
             ),
+            // A paragraph rewritten below a new one is still the same one.
+            (
+                "Intro.//Plan.//End",
+                "New.//Intro. mine//Plan. mine//End",
+                "Intro.//Plan. theirs//End",
+                "New.//Intro. mine//Plan. theirs//End",
+            ),
+            // Typing on, after what both have was already taken in.
+            (
+                "A//B//C",
+                "A me//x//B//C two",
+                "A me, more//x//B//C",
+                "A me, more//x//B//C two",
+            ),
             // A code block or a table is one thing.
             (
                 "|h|/|-|",
@@ -493,6 +561,21 @@ mod tests {
                 merge3_or_theirs(&lines(base), &lines(ours), &lines(theirs)),
                 lines(merged)
             );
+        }
+    }
+
+    #[test]
+    fn a_save_goes_on_from_the_one_it_was_typed_on() {
+        for (text, a, b, nearer) in [
+            ("a/- buy milk", "a/- buy mlik", "a", true),
+            ("a/- [x] c", "a/- [ ] c", "a", true),
+            ("a//b more", "a//b", "a", true),
+            // Added by another editor, which never had the line in `a`.
+            ("a/- [ ] call mom", "a/- [ ] milk", "a", false),
+            ("a//World", "a//Hello", "a", false),
+        ] {
+            let [text, a, b] = [text, a, b].map(|text| text.replace('/', "\n"));
+            assert_eq!(is_nearer(&text, &a, &b), nearer, "{text}");
         }
     }
 
