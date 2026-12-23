@@ -220,11 +220,41 @@ async fn claude_version(program: &std::path::Path) -> Option<Version> {
 }
 
 /// Whether the Claude Code at `program` is one a call asks (see
-/// [`CLAUDE_PLAIN_MENTIONS_SINCE`]).
+/// [`CLAUDE_PLAIN_MENTIONS_SINCE`]). Status checks ask this every few
+/// seconds, so the version is kept per tool file and its modified time, and
+/// a check that hangs gives up soon; it is asked again next time.
 async fn new_enough(program: &std::path::Path) -> bool {
-    claude_version(program)
-        .await
-        .is_some_and(|version| version >= CLAUDE_PLAIN_MENTIONS_SINCE)
+    static KNOWN: std::sync::Mutex<
+        Option<std::collections::HashMap<PathBuf, (std::time::SystemTime, Version)>>,
+    > = std::sync::Mutex::new(None);
+    let Ok(file) = std::fs::canonicalize(program) else {
+        return false;
+    };
+    let Ok(modified) = std::fs::metadata(&file).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    let known = KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Default::default)
+        .get(&file)
+        .filter(|(at, _)| *at == modified)
+        .map(|(_, version)| *version);
+    let version = match known {
+        Some(version) => version,
+        None => {
+            let Some(version) = claude_version_within(program, Duration::from_secs(3)).await else {
+                return false;
+            };
+            KNOWN
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(Default::default)
+                .insert(file, (modified, version));
+            version
+        }
+    };
+    version >= CLAUDE_PLAIN_MENTIONS_SINCE
 }
 
 /// [`claude_version`], given up after `timeout`.
@@ -433,6 +463,72 @@ mod tests {
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(new_enough(&tool).await, offered, "{version}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_version_is_asked_again_only_once_the_tool_changes() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let asked = scratch.path().join("asked");
+        let tool = scratch.path().join("tool");
+        let write = |version: &str| {
+            std::fs::write(
+                &tool,
+                format!(
+                    "#!/bin/sh\necho x >> '{}'\necho '{version} (Claude Code)'\n",
+                    asked.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let times = || {
+            std::fs::read_to_string(&asked)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        write("2.1.332");
+        assert!(new_enough(&tool).await);
+        assert!(new_enough(&tool).await);
+        assert_eq!(times(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        write("2.1.298");
+        assert!(!new_enough(&tool).await);
+        assert_eq!(times(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_status_check_gives_up_soon_on_a_hung_tool_and_asks_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let asked = scratch.path().join("asked");
+        let tool = scratch.path().join("tool");
+        std::fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\necho x >> '{}'\nexec sleep 30\n",
+                asked.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            assert!(!new_enough(&tool).await);
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{:?}",
+                started.elapsed()
+            );
+        }
+        let times = std::fs::read_to_string(&asked)
+            .unwrap_or_default()
+            .lines()
+            .count();
+        assert_eq!(times, 2);
     }
 
     #[cfg(unix)]

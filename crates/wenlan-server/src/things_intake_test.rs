@@ -4296,3 +4296,53 @@ fn space_facts_answer_when_a_shared_folder_never_answers() {
         .write(true)
         .open(folder.join("space.json"));
 }
+
+/// Background AI turned off while Claude Code's version is read starts no
+/// background work: both ways of getting the models look at it again.
+#[cfg(unix)]
+#[tokio::test]
+async fn background_ai_turned_off_while_claude_code_is_found_starts_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    scratch.shared.write().await.external_llm = Some(Scripted::new(&[]));
+    let config = wenlan_core::config::Config {
+        everyday_source: Some("external".into()),
+        ..Default::default()
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut found = Vec::new();
+    for at in ["models", "group"] {
+        // Each check gets its own tool, so the version read is not reused.
+        let bin = scratch.home.join(at);
+        std::fs::create_dir_all(&bin).unwrap();
+        let tool = bin.join("claude");
+        std::fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\nprintf '{{\"background_ai_enabled\":false}}' > '{}'\necho '2.1.332 (Claude Code)'\n",
+                scratch.data.join("config.json").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wenlan_core::config::save_config_with_background_ai(&config, true).unwrap();
+        std::env::set_var(
+            "PATH",
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap(),
+        );
+        found.push(match at {
+            "models" => models(&scratch.shared).await.is_some(),
+            _ => group_model(&scratch.shared).await.is_some(),
+        });
+        std::env::set_var("PATH", &path);
+        assert!(
+            !wenlan_core::config::load_config().background_ai_enabled(),
+            "{at}: not asked"
+        );
+    }
+    assert_eq!(found, [false, false]);
+}

@@ -248,17 +248,26 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
     };
     let label = label?;
     let group = group_or_claude_code(cloud).await?;
-    Some(IntakeModels { label, group })
+    // Reading the tool's version takes a while: background AI may have been
+    // turned off meanwhile.
+    background_ai_on().then_some(IntakeModels { label, group })
+}
+
+fn background_ai_on() -> bool {
+    wenlan_core::config::load_config().background_ai_enabled()
 }
 
 /// The model that groups, alone: work that never labels (the skills night
 /// pass and its "Update now") must not wait for the everyday model, which on
 /// an on-device setup loads only once the computer is idle.
 pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
-    if !wenlan_core::config::load_config().background_ai_enabled() {
+    if !background_ai_on() {
         return None;
     }
-    asked_group_model(shared).await
+    let group = asked_group_model(shared).await?;
+    // As in [`models`]: background AI may have been turned off while the
+    // tool's version was read.
+    background_ai_on().then_some(group)
 }
 
 /// The model that groups, for work the person starts by hand: theirs to use

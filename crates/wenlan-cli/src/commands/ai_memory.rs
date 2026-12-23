@@ -203,7 +203,7 @@ fn show(
 
 /// What reads the tools' memories, and how to set it up: only Claude Code or
 /// Anthropic group them, so a local model is not offered.
-const NO_MODEL_NEXT: &str = "Reading them needs Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `wenlan steep configure --everyday <source> --synthesis anthropic`); a local model cannot read them. `wenlan steep status` shows whether background AI is on.";
+const NO_MODEL_NEXT: &str = "Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on.";
 
 /// What `wenlan sources ai-memory` prints: what each tool keeps, whether it
 /// is followed, and what came in from each tool with how to take it back.
@@ -301,13 +301,15 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
                 "The last read left {} waiting for background AI.",
                 memories(counts.waiting)
             );
-            if !status.ready {
-                let _ = writeln!(out, "No AI is set up to read them yet. {NO_MODEL_NEXT}");
-            }
         }
         if counts.added == 0 && counts.waiting == 0 {
             let _ = writeln!(out, "The last read found nothing new.");
         }
+    }
+    // `wenlan status` points here whenever no AI can read, so say the way on
+    // then too, whatever is waiting.
+    if !status.ready {
+        let _ = writeln!(out, "No AI is set up to read them yet. {NO_MODEL_NEXT}");
     }
     for tool in &import.stopped {
         let _ = writeln!(
@@ -585,7 +587,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("No AI is set up to read them yet. Reading them needs Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `wenlan steep configure --everyday <source> --synthesis anthropic`); a local model cannot read them. `wenlan steep status` shows whether background AI is on."),
+            text.contains("No AI is set up to read them yet. Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on."),
             "{text}"
         );
         // With a model set up they still wait for the next read; no setup step.
@@ -596,6 +598,14 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("steep configure"), "{text}");
+        // Read with nothing waiting, then the AI went away: `wenlan status`
+        // points here, so the way on is still said.
+        status.ready = false;
+        let import = status.import.as_mut().unwrap();
+        import.counts.waiting = 0;
+        import.waiting_by_tool.clear();
+        let text = status_text(&status);
+        assert!(text.contains("No AI is set up to read them yet. Reading them needs background AI on (`wenlan steep configure"), "{text}");
     }
 
     /// A tool with some memories brought in and some still waiting for a
@@ -706,7 +716,7 @@ mod tests {
         };
         assert!(status_text(&status).starts_with("No AI tool keeps memories on this computer.\nWhat your AI tools remember: off. `wenlan sources ai-memory start` turns it on."));
         status.ready = false;
-        assert!(status_text(&status).contains("Reading them needs Claude Code 2.1.299 or later"));
+        assert!(status_text(&status).contains("Reading them needs background AI on"));
 
         // Nobody decided: no Start step anywhere.
         status.off = false;
@@ -720,7 +730,7 @@ mod tests {
         assert!(!text.contains("start` turns"), "{text}");
         status.ready = false;
         let text = status_text(&status);
-        assert!(text.contains("What your AI tools remember: waiting for background AI. Reading them needs Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `wenlan steep configure --everyday <source> --synthesis anthropic`); a local model cannot read them. `wenlan steep status` shows whether background AI is on. `wenlan sources ai-memory stop` turns it off."), "{text}");
+        assert!(text.contains("What your AI tools remember: waiting for background AI. Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on. `wenlan sources ai-memory stop` turns it off."), "{text}");
 
         // On: how to turn it off is on the first line.
         status.import = Some(AiMemoryImportSummary::default());
