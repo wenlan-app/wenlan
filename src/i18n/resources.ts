@@ -2399,7 +2399,7 @@ const en = {
       failure: {
         notFound: "This page no longer exists. Copy your draft before closing.",
         authRequired:
-          "Not saved yet: Wenlan did not accept this browser. Open Wenlan again with `wenlan open`, or copy your draft.",
+          "Not saved yet: Wenlan did not accept this window. Copy your draft, then open Wenlan again.",
         payloadTooLarge:
           "This draft is too large to save. Shorten it or copy it before closing.",
         validation:
@@ -7124,7 +7124,7 @@ const zhHans = {
       failure: {
         notFound: "此页面已不存在。关闭前请复制草稿。",
         authRequired:
-          "尚未保存：文澜没有接受这个浏览器。请用 `wenlan open` 重新打开文澜，或复制草稿。",
+          "尚未保存：文澜没有接受这个窗口。请先复制草稿，再重新打开文澜。",
         payloadTooLarge: "草稿过大，无法保存。请缩短内容或在关闭前复制。",
         validation: "文澜没有接受这段文字。修改后会自动再次保存。",
         rateLimited: "尚未保存：文澜正忙，会自动重试。",
@@ -11809,7 +11809,7 @@ const zhHant = {
       failure: {
         notFound: "此頁面已不存在。關閉前請複製草稿。",
         authRequired:
-          "尚未儲存：文瀾沒有接受這個瀏覽器。請用 `wenlan open` 重新開啟文瀾，或複製草稿。",
+          "尚未儲存：文瀾沒有接受這個視窗。請先複製草稿，再重新開啟文瀾。",
         payloadTooLarge: "草稿過大，無法儲存。請縮短內容或在關閉前複製。",
         validation: "文瀾沒有接受這段文字。修改後會自動再次儲存。",
         rateLimited: "尚未儲存：文瀾正忙，會自動重試。",

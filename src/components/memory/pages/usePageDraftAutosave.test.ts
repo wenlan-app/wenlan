@@ -316,6 +316,22 @@ describe("usePageDraftAutosave", () => {
     expect(result.current.draftId).toBeNull();
   });
 
+  it("stops saying a save failed once the refused text is undone", async () => {
+    vi.mocked(createPageDraft).mockResolvedValue(page({ id: "draft-1", title: "", content: "Saved", version: 1 }));
+    vi.mocked(updatePageDraft).mockRejectedValue(new Error("offline"));
+    const saved = { ...EMPTY, content: "Saved" };
+    const { result, rerender } = renderHook(
+      ({ snapshot }) => usePageDraftAutosave({ initial: EMPTY, snapshot }),
+      { initialProps: { snapshot: saved }, wrapper },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    rerender({ snapshot: { ...EMPTY, content: "Saved and more" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(result.current.status).toBe("error");
+    rerender({ snapshot: saved });
+    expect(result.current.status).toBe("saved");
+  });
+
   it("preserves fields after a network error and retries the latest snapshot", async () => {
     vi.mocked(createPageDraft)
       .mockRejectedValueOnce(new Error("offline"))

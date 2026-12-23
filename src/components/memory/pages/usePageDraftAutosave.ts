@@ -128,7 +128,7 @@ export function usePageDraftAutosave({
   const conflictRef = useRef(false);
   /** When the oldest text not yet sent was typed. */
   const dirtySinceRef = useRef<number | null>(null);
-  /** The running save stops after one snapshot, so nonstop typing cannot chain saves. */
+  /** The running save stops after one snapshot: the five-second save during nonstop typing. */
   const oneSnapshotRef = useRef(false);
 
   latestRef.current = snapshot;
@@ -388,16 +388,16 @@ export function usePageDraftAutosave({
   }), []);
 
   useEffect(() => {
+    if (!enabled || composing || conflictRef.current) return;
     if (
-      !enabled
-      || composing
-      || conflictRef.current
-      || (
-        sameSnapshot(snapshot, persistedRef.current)
-        && !pendingCreateRef.current
-        && !pendingDiscardRef.current
-      )
-    ) return;
+      sameSnapshot(snapshot, persistedRef.current)
+      && !pendingCreateRef.current
+      && !pendingDiscardRef.current
+    ) {
+      // The text that could not be saved was undone: nothing is unsaved.
+      if (draftIdRef.current && !loopRef.current) updateState("saved");
+      return;
+    }
     if (timerRef.current) clearTimeout(timerRef.current);
     dirtySinceRef.current ??= Date.now();
     const left = dirtySinceRef.current + MAX_WAIT_MS - Date.now();
