@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it, vi } from "vitest";
-import * as markdownDiff from "./markdownDiff";
+import { describe, expect, it } from "vitest";
 import { pageChangeSegments, type PageChangeSegment } from "./pageChangeBlocks";
-
-// Pass-through, so a test can see how big a table the full matcher builds.
-vi.mock("./markdownDiff", async (original) => {
-  const actual = await original<typeof import("./markdownDiff")>();
-  return { ...actual, lcsPairs: vi.fn(actual.lcsPairs) };
-});
 
 /** One line per segment: `= n` for an unchanged run, `- ` / `+ ` with the
  * display flag and source for a removed or added block. */
@@ -181,10 +174,24 @@ describe("pageChangeSegments", () => {
     ]);
   });
 
+  it("shows both pages whole when only one side can't be split", () => {
+    expect(outline(pageChangeSegments("[a]: x\nAA\n---", "[a]: x\n\nAA\n---"))).toEqual([
+      "- fallback: [a]: x\nAA\n---",
+      "+ fallback: [a]: x\n\nAA\n---",
+    ]);
+  });
+
+  it("keeps many repeated paragraphs unchanged when only the ends change", () => {
+    const middle = Array.from({ length: 499 }, () => "Same.");
+    const segments = pageChangeSegments(page("First.", ...middle, "Last."), page("First!", ...middle, "Last!"));
+    expect(segments.filter((s) => s.kind !== "unchanged")).toHaveLength(4);
+    expect(segments.find((s) => s.kind === "unchanged")).toMatchObject({ count: 499 });
+  });
+
   it("falls back to the whole page when nesting is too deep to parse", () => {
     expect(outline(pageChangeSegments(">".repeat(6000) + "a", "b"))).toEqual([
       "- fallback: " + ">".repeat(6000) + "a",
-      "+ rendered: b",
+      "+ fallback: b",
     ]);
   });
 
@@ -210,15 +217,13 @@ describe("pageChangeSegments", () => {
     expect(outline(pageChangeSegments(text.replace(/\n/g, "\r\n"), text))).toEqual(["= 3"]);
   });
 
-  it("matches a long page without building a table past the limit", () => {
+  it("matches a long page and rebuilds both versions", () => {
     const paragraphs = Array.from({ length: 6000 }, (_, k) => `Paragraph ${k} says something.`);
     const changed = [...paragraphs];
     changed[0] = "A new first paragraph.";
     changed[3000] = "A new middle paragraph.";
     changed[5999] = "A new last paragraph.";
     changed.splice(700, 0, "Paragraph 10 says something.");
-    const lcsPairs = vi.mocked(markdownDiff.lcsPairs);
-    lcsPairs.mockClear();
     const segments = pageChangeSegments(page(...paragraphs), page(...changed));
     expect(outline(segments)).toEqual([
       "- rendered: Paragraph 0 says something.",
@@ -232,9 +237,7 @@ describe("pageChangeSegments", () => {
       "- rendered: Paragraph 5999 says something.",
       "+ rendered: A new last paragraph.",
     ]);
-    expect(lcsPairs).toHaveBeenCalled();
-    // FULL_MATCH_LIMIT in pageChangeBlocks.ts; the whole page would be 36 million.
-    for (const [a, b] of lcsPairs.mock.calls) expect(a.length * b.length).toBeLessThanOrEqual(250_000);
+    expect(versions(segments)).toEqual({ before: paragraphs, after: changed });
   });
 
   it("survives a very long page whose repeats only come apart one at a time", () => {
@@ -248,5 +251,17 @@ describe("pageChangeSegments", () => {
     expect(versions(segments)).toEqual({ before, after });
     expect(segments[0]).toEqual({ kind: "removed", block: { source: "left", display: "rendered" } });
     expect(segments.filter((segment) => segment.kind === "unchanged").length).toBeGreaterThan(0);
+  });
+
+  it("shows the whole page past 2000 removed and added blocks, and blocks up to it", () => {
+    const side = (prefix: string, count: number) => Array.from({ length: count }, (_, k) => `${prefix} ${k}`);
+    const past = pageChangeSegments(page(...side("Old", 1001)), page(...side("New", 1000)));
+    expect(outline(past)).toEqual([
+      `- fallback: ${page(...side("Old", 1001))}`,
+      `+ fallback: ${page(...side("New", 1000))}`,
+    ]);
+    const at = pageChangeSegments(page(...side("Old", 1000)), page(...side("New", 1000)));
+    expect(at).toHaveLength(2000);
+    expect(versions(at)).toEqual({ before: side("Old", 1000), after: side("New", 1000) });
   });
 });

@@ -3,7 +3,6 @@ import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { lcsPairs } from "./markdownDiff";
 
 /**
  * A page change cut into the page's own top-level blocks, in reading order.
@@ -18,14 +17,9 @@ import { lcsPairs } from "./markdownDiff";
 /** An unchanged run this long or longer is worth folding behind a click. */
 export const MIN_FOLDED_UNCHANGED_BLOCKS = 3;
 
-/** Past this many before-by-after block pairs, match only the blocks that
- * occur once on each side, so a long page does not build a huge table. */
-const FULL_MATCH_LIMIT = 250_000;
-
-/** How many times a gap between unique matches is matched again on its own.
- * Each round can uncover only a few new unique blocks on a crafted page, so
- * past this the gap stays removed and added instead of recursing on. */
-const MAX_GAP_DEPTH = 32;
+/** Past this many removed plus added blocks, the change shows as the whole
+ * page, which keeps the search bounded on a page rewritten end to end. */
+const MAX_EDITS = 2000;
 
 export type BlockDisplay = "rendered" | "fallback";
 
@@ -73,125 +67,92 @@ function normalize(markdown: string): string {
   return markdown.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
 }
 
-function splitPage(markdown: string): ChangedBlock[] {
+/** The page's top-level blocks, or null when it can't be split cleanly. */
+function splitPage(markdown: string): ChangedBlock[] | null {
   const text = normalize(markdown);
-  const whole: ChangedBlock[] = text.trim() ? [{ source: text, display: "fallback" }] : [];
   const blocks: ChangedBlock[] = [];
   let previousEnd = 0;
   try {
     for (const node of parser.parse(text).children) {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      if (start == null || end == null) return whole;
+      if (start == null || end == null) return null;
       // From the start of its line, so a change to its indentation still counts.
+      // Blank lines between blocks belong to none: they render the same however many there are.
       const from = text.lastIndexOf("\n", start - 1) + 1;
       // Blocks that overlap can't be told apart cleanly.
-      if (from < previousEnd) return whole;
+      if (from < previousEnd) return null;
       previousEnd = end;
       blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback" });
     }
   } catch {
     // Very deep nesting can overflow the parser; show the whole page as text.
-    return whole;
+    return null;
   }
   return blocks;
 }
 
-/** Blocks found exactly once on each side, kept to the longest run that is in
- * order on both sides. */
-function uniqueOrderedMatches(a: string[], b: string[]): [number, number][] {
-  const seen = new Map<string, { inA: number; inB: number; at: number }>();
-  for (const x of a) {
-    const entry = seen.get(x) ?? { inA: 0, inB: 0, at: -1 };
-    entry.inA++;
-    seen.set(x, entry);
+/** Matched block pairs of a shortest edit script (Myers' O(ND) diff), or null
+ * when it needs more than MAX_EDITS removed and added blocks. */
+function matchBlocks(a: string[], b: string[]): [number, number][] | null {
+  const n = a.length;
+  const m = b.length;
+  const max = Math.min(n + m, MAX_EDITS);
+  const offset = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  // trace[d] holds diagonals -d..d as they stood before round d.
+  const trace: Int32Array[] = [];
+  for (let d = 0; d <= max; d++) {
+    trace.push(v.slice(offset - d, offset + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) {
+        x++;
+        y++;
+      }
+      v[offset + k] = x;
+      if (x >= n && y >= m) return backtrack(trace, n, m);
+    }
   }
-  b.forEach((y, j) => {
-    const entry = seen.get(y);
-    if (entry) {
-      entry.inB++;
-      entry.at = j;
-    }
-  });
-  const candidates: [number, number][] = [];
-  a.forEach((x, i) => {
-    const entry = seen.get(x)!;
-    if (entry.inA === 1 && entry.inB === 1) candidates.push([i, entry.at]);
-  });
-  // Longest increasing run of `b` positions (patience sorting).
-  const tails: number[] = [];
-  const previous: number[] = [];
-  candidates.forEach(([, j], k) => {
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (candidates[tails[mid]][1] < j) lo = mid + 1;
-      else hi = mid;
-    }
-    previous[k] = lo > 0 ? tails[lo - 1] : -1;
-    tails[lo] = k;
-  });
-  const out: [number, number][] = [];
-  for (let k = tails.length ? tails[tails.length - 1] : -1; k >= 0; k = previous[k]) out.push(candidates[k]);
-  return out.reverse();
+  return null;
 }
 
-function matchBlocks(a: string[], b: string[], depth = 0): [number, number][] {
-  if (a.length * b.length <= FULL_MATCH_LIMIT) return lcsPairs(a, b, (x, y) => x === y);
-  if (depth >= MAX_GAP_DEPTH) return [];
-  const anchors = uniqueOrderedMatches(a, b);
-  if (!anchors.length) return [];
+function backtrack(trace: Int32Array[], n: number, m: number): [number, number][] {
   const pairs: [number, number][] = [];
-  let i = 0;
-  let j = 0;
-  const gap = (iEnd: number, jEnd: number) => {
-    for (const [x, y] of matchBlocks(a.slice(i, iEnd), b.slice(j, jEnd), depth + 1)) pairs.push([i + x, j + y]);
-  };
-  for (const [ai, bj] of anchors) {
-    gap(ai, bj);
-    pairs.push([ai, bj]);
-    i = ai + 1;
-    j = bj + 1;
+  let x = n;
+  let y = m;
+  for (let d = trace.length - 1; d >= 0; d--) {
+    const v = (k: number) => trace[d][k + d];
+    const k = x - y;
+    const prevK = k === -d || (k !== d && v(k - 1) < v(k + 1)) ? k + 1 : k - 1;
+    const prevX = d > 0 ? v(prevK) : 0;
+    const prevY = d > 0 ? prevX - prevK : 0;
+    while (x > prevX && y > prevY) pairs.push([--x, --y]);
+    x = prevX;
+    y = prevY;
   }
-  gap(a.length, b.length);
-  return pairs;
+  return pairs.reverse();
 }
 
 /** The change from `before` to `after`, as unchanged runs, removed blocks and
  * added blocks in reading order. */
 export function pageChangeSegments(before: string, after: string): PageChangeSegment[] {
-  const segments = blockSegments(before, after);
-  // Any edit the blocks missed, such as an extra blank line, shows as the whole page.
-  if (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged")) {
-    const whole = (text: string): ChangedBlock => ({ source: normalize(text), display: "fallback" });
-    return [
-      { kind: "removed", block: whole(before) },
-      { kind: "added", block: whole(after) },
-    ];
+  const a = splitPage(before);
+  const b = splitPage(after);
+  const pairs = a && b ? matchBlocks(a.map((block) => block.source), b.map((block) => block.source)) : null;
+  const segments = a && b && pairs ? blockSegments(a, b, pairs) : null;
+  // A page that can't be split, a change past MAX_EDITS, or an edit the blocks
+  // missed (such as an extra blank line) shows as the whole page on both sides.
+  if (!segments || (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged"))) {
+    const whole = (kind: "removed" | "added", text: string): PageChangeSegment[] =>
+      normalize(text).trim() ? [{ kind, block: { source: normalize(text), display: "fallback" } }] : [];
+    return [...whole("removed", before), ...whole("added", after)];
   }
   return segments;
 }
 
-function blockSegments(before: string, after: string): PageChangeSegment[] {
-  const a = splitPage(before);
-  const b = splitPage(after);
-  let head = 0;
-  while (head < a.length && head < b.length && a[head].source === b[head].source) head++;
-  let tail = 0;
-  while (
-    tail < a.length - head &&
-    tail < b.length - head &&
-    a[a.length - 1 - tail].source === b[b.length - 1 - tail].source
-  )
-    tail++;
-  const source = (block: ChangedBlock) => block.source;
-  const middle = matchBlocks(a.slice(head, a.length - tail).map(source), b.slice(head, b.length - tail).map(source));
-  const pairs: [number, number][] = [];
-  for (let k = 0; k < head; k++) pairs.push([k, k]);
-  for (const [x, y] of middle) pairs.push([head + x, head + y]);
-  for (let k = tail; k > 0; k--) pairs.push([a.length - k, b.length - k]);
-
+function blockSegments(a: ChangedBlock[], b: ChangedBlock[], pairs: [number, number][]): PageChangeSegment[] {
   const segments: PageChangeSegment[] = [];
   let i = 0;
   let j = 0;

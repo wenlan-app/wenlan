@@ -163,7 +163,7 @@ export function diffMarkdownWords(before: string, after: string): DiffSegment[] 
   return diffWords(before, after, markdownTokens);
 }
 
-export function lcsPairs<T>(a: T[], b: T[], same: (x: T, y: T) => boolean): [number, number][] {
+function lcsPairs<T>(a: T[], b: T[], same: (x: T, y: T) => boolean): [number, number][] {
   const n = a.length;
   const m = b.length;
   const table: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
