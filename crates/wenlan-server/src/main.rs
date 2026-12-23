@@ -170,7 +170,7 @@ fn resolve_brief_status_root(wenlan_root: &std::path::Path) -> std::path::PathBu
         .unwrap_or_else(|| wenlan_root.join("sessions/_status"))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn preflight_rotating_log_path(path: &std::path::Path) -> std::io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "log path has no parent")
@@ -186,7 +186,7 @@ fn preflight_rotating_log_path(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn new_server_log_writer(
     wenlan_root: &std::path::Path,
     max_bytes: usize,
@@ -203,7 +203,7 @@ fn new_server_log_writer(
     ))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn new_bootstrap_log_writer(
     wenlan_root: &std::path::Path,
     max_bytes: usize,
@@ -220,7 +220,7 @@ fn new_bootstrap_log_writer(
     ))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn write_bootstrap_message(
     wenlan_root: &std::path::Path,
     fallback_root: &std::path::Path,
@@ -253,14 +253,15 @@ fn write_bootstrap_message(
 }
 
 fn report_bootstrap_error(wenlan_root: &std::path::Path, message: &str) {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = wenlan_root;
 
     eprintln!("{message}");
     tracing::error!("{message}");
 
-    #[cfg(target_os = "macos")]
-    if std::env::var_os("XPC_SERVICE_NAME").is_some() {
+    // Task Scheduler, like launchd, keeps nothing a daemon prints.
+    #[cfg(any(target_os = "macos", windows))]
+    if cfg!(windows) || std::env::var_os("XPC_SERVICE_NAME").is_some() {
         let fallback_root = fallback_log_root();
         let write_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             write_bootstrap_message(wenlan_root, &fallback_root, message)
@@ -288,6 +289,11 @@ fn new_server_log_rate_limit() -> tracing_throttle::TracingRateLimitLayer {
     tracing_throttle::TracingRateLimitLayer::new()
 }
 
+#[cfg(windows)]
+fn fallback_log_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("wenlan-server-fallback")
+}
+
 #[cfg(target_os = "macos")]
 fn fallback_log_root() -> std::path::PathBuf {
     dirs::home_dir()
@@ -298,13 +304,13 @@ fn fallback_log_root() -> std::path::PathBuf {
 fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
     use tracing_subscriber::prelude::*;
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = wenlan_root;
 
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "info,wenlan_core=info,wenlan_server=info".into());
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let writer = match new_server_log_writer(
             wenlan_root,
@@ -335,6 +341,10 @@ fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
         let fmt = tracing_subscriber::fmt::layer()
             .with_writer(writer)
             .with_filter(new_server_log_rate_limit());
+        // A daemon started in a Windows terminal also prints there.
+        #[cfg(windows)]
+        let fmt =
+            fmt.and_then(tracing_subscriber::fmt::layer().with_filter(new_server_log_rate_limit()));
         tracing_subscriber::registry()
             .with(filter)
             .with(wenlan_remote_link::remote_relay::reverse_socket::transport_log_filter())
@@ -343,7 +353,7 @@ fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
             .map_err(|error| anyhow::anyhow!("initialize rotating file logging: {error}"))
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let fmt = tracing_subscriber::fmt::layer().with_filter(new_server_log_rate_limit());
         tracing_subscriber::registry()
@@ -825,7 +835,7 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     // file every ~10s — enough lock/CPU pressure to wedge the daemon that
     // actually owns the port.
     let addr = resolve_startup_bind_addr(port, startup_repair_claimed);
-    let listener = match tokio::net::TcpListener::bind(&addr).await {
+    let listener = match lifecycle::bind_listener(&addr).await {
         Ok(l) => l,
         Err(e) => {
             if !existing_daemon_may_satisfy_startup(startup_repair_claimed) {

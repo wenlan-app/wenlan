@@ -1205,7 +1205,7 @@ try {
     # A refusal here is recorded as a FAIL, never skipped. A skipped row is a
     # row that is simply not there, and this file's entire argument is that a
     # measurement which did not happen must not look like one that did.
-    Check -Name "background-on (wenlan.exe background on)" -Expect "Installed and started Windows scheduled task" -Script {
+    Check -Name "background-on (wenlan.exe background on)" -Expect "Wenlan is running at http" -Script {
         if (-not $MayDriveTask) {
             throw ("$TaskName was '$($preTask.State)' before this run, so registering at that name would take over a task this run did not create. " +
                    "Refusing to run 'wenlan background on'; the documented flow is UNTESTED here, which is not the same as broken.")
@@ -1357,7 +1357,7 @@ try {
     # door as `background on`, same licence required, and here the stricter one:
     # switching off is a destructive edit to a live registration, so it needs
     # the ownership that was MEASURED after registering, not merely a free name.
-    Check -Name "background-off (wenlan.exe background off)" -Expect "Background registration kept" -Script {
+    Check -Name "background-off (wenlan.exe background off)" -Expect "It starts again with" -Script {
         if (-not $TaskOwned) {
             throw ("this run does not own $TaskName (free before: $MayDriveTask, present after registering: '$($postTask.State)'), " +
                    "so switching it off would change the autostart state of a task belonging to someone else. Refusing.")
@@ -1376,7 +1376,7 @@ try {
     }
     Check -Name "autostart-marker" -Script { $marker = Join-Path $DataDir "autostart.off"; if (-not (Test-Path $marker)) { throw "missing $marker" }; Write-Output $marker }
     Check -Name "stopped-marker-error (wenlan.exe recall x)" -ExpectFail "switched off with" -Script { & wenlan.exe recall x }
-    Check -Name "background-on-again" -Expect "Installed and started Windows scheduled task" -Script {
+    Check -Name "background-on-again" -Expect "Wenlan is running at http" -Script {
         if (-not $TaskOwned) { throw "not attempted: this run does not own $TaskName, so it may not re-register at that name" }
         & wenlan.exe background on
     }
