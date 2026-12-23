@@ -725,9 +725,15 @@ describe("Main search", () => {
     await waitFor(() => expect(sortMemoryTopics).toHaveBeenCalledTimes(1));
     // Refused for a folder the system holds back: "Try again" would not help.
     await show({ topics: [{ topic: { named: "Tills" }, ...group(30, 24) }] }, { held_folders: ["Documents"] });
-    vi.mocked(sortMemoryTopics).mockRejectedValueOnce(new Error("409"));
-    fireEvent.click(await screen.findByRole("button", { name: "Sort again" }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sort again" }));
+    const refuse = async (reason: string) => {
+      vi.mocked(sortMemoryTopics).mockRejectedValueOnce(new Error(reason));
+      fireEvent.click(await screen.findByRole("button", { name: "Sort again" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sort again" }));
+    };
+    // Another reason is not the folder's.
+    await refuse("This project has 15 memories; topics need at least 20");
+    expect(await screen.findByText("Sorting did not start. Try again.")).toBeInTheDocument();
+    await refuse('{"error":"Wenlan got no answer from Documents, so nothing was sorted."}');
     expect(await screen.findByText(/no answer from Documents, so nothing was sorted/)).toBeInTheDocument();
     expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });

@@ -57,6 +57,9 @@ export function MemoryProjectHeading({ project, topic, topicsWait, heldFolders, 
 
 const PROBLEMS = { no_model: "NoModel", no_answer: "NoAnswer", not_saved: "NotSaved", on_demand: "OnDemand", too_few: "TooFew" } as const;
 
+/** How the daemon's refusal for a held-back folder begins (`handle_sort_topics`). */
+const FOLDER_REFUSAL = "Wenlan got no answer from ";
+
 /** Where a project's topics stand: on their way, being sorted, or why not. */
 function ProjectTopics({ project, wait, heldFolders = [], onOpenSettings }: { project: AiMemoryProject; wait?: MemoryTopicProblem | null; heldFolders?: string[]; onOpenSettings: () => void }) {
   const { t, i18n } = useTranslation();
@@ -81,7 +84,8 @@ function ProjectTopics({ project, wait, heldFolders = [], onOpenSettings }: { pr
   // Only On demand leaves a first sort to the person.
   const byHand = !sorted && wait === "on_demand" && stopped !== "too_few";
   // Trying again does not help while the system holds a folder back.
-  const note = start.isError ? heldFolders.length > 0 ? "FolderHeld" : "NotStarted" : reason ? PROBLEMS[reason] : sorted ? null : "OnTheWay";
+  const refusedForFolder = start.isError && heldFolders.length > 0 && String(start.error).includes(FOLDER_REFUSAL);
+  const note = start.isError ? refusedForFolder ? "FolderHeld" : "NotStarted" : reason ? PROBLEMS[reason] : sorted ? null : "OnTheWay";
   const then = !failed || start.isError ? null : sorted || byHand ? "TryAgain" : wait ? null : "TriesAgain";
   return <>
     {(sorted || byHand) && <button type="button" className="collection-control memory-topics-sort" disabled={start.isPending} onClick={() => sorted ? setAsking(true) : start.mutate()}>{t(sorted ? "sourceAccess.aiMemoryTopicsAgain" : "sourceAccess.aiMemoryTopicsSort")}</button>}

@@ -121,8 +121,10 @@ pub async fn handle_sort_topics(
     let here: BTreeSet<_> = memories.iter().map(|found| &found.memory.id).collect();
     if unsure.iter().any(|(id, project)| {
         (*project == req.project && memories.len() < MIN_MEMORIES_TO_SORT)
-            || (filed.is_some_and(|homes| homes.contains_key(id)) && !here.contains(id))
+            || (filed.is_some_and(|homes| homes.get(id).is_some_and(Option::is_some))
+                && !here.contains(id))
     }) {
+        // The web knows this refusal by its first words (`FOLDER_REFUSAL`).
         return Err(ServerError::Conflict(format!(
             "Wenlan got no answer from {}, so nothing was sorted. On a Mac, look for a window asking whether Wenlan may open that folder, and answer it",
             held.join(", ")
