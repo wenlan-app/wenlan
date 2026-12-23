@@ -664,13 +664,13 @@ describe("Main search", () => {
     expect(within(dialog).queryByText("Recently opened")).not.toBeInTheDocument();
     useSearchMock.mockReturnValue({
       query: "private page", setQuery: setSearchQueryMock, debouncedQuery: "private page",
-      results: [{ id: "private-search", content: "Private leak", source: "local_files", source_id: "private-source", title: "private.md", url: "/private.md", chunk_index: 0, last_modified: 0, score: 1 }],
+      results: [{ id: "private-search", content: "Private only note", source: "local_files", source_id: "private-source", title: "private.md", url: "/private.md", chunk_index: 0, last_modified: 0, score: 1 }],
     });
     rerenderMain();
     expect(input).toHaveValue("private page");
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
     expect(within(dialog).queryByText("Recently opened")).not.toBeInTheDocument();
-    expect(within(dialog).queryByText("Private leak")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Private only note")).not.toBeInTheDocument();
   });
 
   it.each([
