@@ -139,8 +139,6 @@ if ((FRESH)); then
   mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
   ln -s ai-tools/home "$dir/home"
-  # Built here with no link to anything real, so it gets the mark the daemon asks for.
-  : >"$dir/.sealed"
   h="$dir/ai-tools/home"
   mkdir -p "$h/.claude/skills/explain-simply" "$h/.codex" "$h/.gemini" "$h/.cursor" "$h/.agents"
   printf '# My rules\n- Reply in English.\n- Keep answers short.\n' >"$h/.claude/CLAUDE.md"
@@ -156,6 +154,9 @@ if ((FRESH)); then
     mkdir -p "$dir/data/memorydb"
     cp -cR "$EMBED" "$dir/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$dir/data/memorydb/fastembed_cache"
   fi
+  # Sealed after every copy (the cache holds links), or the daemon refuses the setup.
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$dir" ${EMBED:+data/memorydb/fastembed_cache "$EMBED"} >>"$LOGF" 2>&1 \
+    || log "fresh: the setup was not sealed; see $LOGF"
   # The teammate: the same two tools and rules, nothing else.
   mate="$SCRATCH/teammate"
   [[ -d $mate ]] && { chmod -R u+w "$mate" 2>>"$LOGF" || true; }
@@ -163,13 +164,14 @@ if ((FRESH)); then
   mkdir -p "$mate/data" "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex" "$mate/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$mate/IN-USE"
   ln -s ai-tools/home "$mate/home"
-  : >"$mate/.sealed"
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
   cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
   if [[ -n $EMBED ]]; then
     mkdir -p "$mate/data/memorydb"
     cp -cR "$EMBED" "$mate/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$mate/data/memorydb/fastembed_cache"
   fi
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" ${EMBED:+data/memorydb/fastembed_cache "$EMBED"} >>"$LOGF" 2>&1 \
+    || log "fresh: the teammate was not sealed; see $LOGF"
   check_setup fresh "$dir" 17981 "$mate" || true
   remove_setup "$mate"
   remove_setup "$dir"

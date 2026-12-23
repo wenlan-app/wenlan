@@ -647,7 +647,7 @@ check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 # main's own copy of the script, on main's build, in the background.
 rm -f "$(dev "$root")/previews.off"
 mkdir -p "$(dev "$root")/src/scripts"
-for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
   echo "# $f" >"$(dev "$root")/src/scripts/$f"
 done
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"

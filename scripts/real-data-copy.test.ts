@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -9,8 +10,21 @@ import { resolveTestBash } from "./lib/test-bash";
 const TEST_BASH = resolveTestBash();
 const SCRIPT = resolve(__dirname, "real-data-copy.sh");
 const DAEMON = resolve(__dirname, "real-data-daemon.sh");
+const CHECK = resolve(__dirname, "product-check.sh");
 const homes: string[] = [];
 afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }); });
+
+// A tree as it stands: every path with its mode, and its content's hash or its link.
+const snapshot = (root: string) => [".", ...readdirSync(root, { recursive: true }).map(String)].sort().map((path) => {
+  const full = join(root, path);
+  const info = lstatSync(full);
+  const content = info.isSymbolicLink() ? readlinkSync(full) : info.isFile() ? createHash("sha256").update(readFileSync(full)).digest("hex") : "";
+  return `${path} ${info.mode.toString(8)} ${content}`;
+});
+
+// Every link under a folder.
+const links = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+  e.isSymbolicLink() ? [join(dir, e.name)] : e.isDirectory() ? links(join(dir, e.name)) : []);
 
 // A fake home with an empty data folder, a folder beside it, and one run of the script.
 function fixture() {
@@ -151,8 +165,6 @@ describe("real-data-copy.sh", () => {
       expect(realpathSync(join(copy, file))).toBe(join(copy, file));
     }
     // The only link that may still lead out is the keychain one --with-tool-logins makes on macOS.
-    const links = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-      e.isSymbolicLink() ? [join(dir, e.name)] : e.isDirectory() ? links(join(dir, e.name)) : []);
     expect(links(copy).filter((link) => !realpathSync(link).startsWith(copy + sep)))
       .toEqual(asked && process.platform === "darwin" ? [join(copy, "ai-tools/home/Library/Keychains")] : []);
     const summary = readFileSync(join(copy, "copy-summary.txt"), "utf8");
@@ -215,10 +227,10 @@ describe("real-data-copy.sh", () => {
     writeFileSync(join(home, ".wenlan/pages/page.md"), "# Page\n");
     mkdirSync(join(home, ".config"));
     symlinkSync(join(outside, "muse"), join(home, ".config/muse"));
-    const before = readdirSync(outside, { recursive: true }).map(String).sort();
+    const before = snapshot(outside);
     const dest = join(home, "copies");
     const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, "--with-tool-logins"], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
-    expect(readdirSync(outside, { recursive: true }).map(String).sort()).toEqual(before);
+    expect(snapshot(outside)).toEqual(before);
     expect(run.status, run.stderr).toBe(0);
     const copy = join(dest, readdirSync(dest)[0]);
     for (const dir of ["data/memorydb", "data/pages", "ai-tools/home/.config/muse"]) expect(lstatSync(join(copy, dir)).isDirectory()).toBe(true);
@@ -232,8 +244,9 @@ describe("real-data-copy.sh", () => {
     writeFileSync(join(outside, "log"), "kept\n");
     mkdirSync(join(home, ".wenlan/pages"), { recursive: true });
     symlinkSync(join(outside, "log"), join(home, ".wenlan/pages/copy-summary.txt"));
+    const before = snapshot(outside);
     const run = make();
-    expect(readFileSync(join(outside, "log"), "utf8")).toBe("kept\n");
+    expect(snapshot(outside)).toEqual(before);
     expect(run.status, run.stderr).toBe(0);
     expect(lstatSync(join(run.copy(), "copy-summary.txt")).isFile()).toBe(true);
     expect(existsSync(join(run.copy(), ".sealed"))).toBe(true);
@@ -274,6 +287,95 @@ describe("real-data-copy.sh", () => {
     expect(readFileSync(join(run.copy(), "ai-tools/home/.agents/skills/z-alias"), "utf8")).toBe("right\n");
   }, 60_000);
 
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("keeps a name that ends in a newline apart from the name without it", () => {
+    const { outside, dataDirs, make } = fixture();
+    writeFileSync(join(outside, "kept"), "kept\n");
+    mkdirSync(join(outside, "folder"));
+    for (const dir of dataDirs) {
+      mkdirSync(join(dir, "memorydb"));
+      for (const at of [dir, join(dir, "memorydb")]) {
+        symlinkSync(join(outside, "kept"), join(at, "a"));
+        writeFileSync(join(at, "a\n"), "new\n");
+        // A folder under the shorter name's link: copying onto the link would write inside it.
+        symlinkSync(join(outside, "folder"), join(at, "b"));
+        mkdirSync(join(at, "b\n"));
+        writeFileSync(join(at, "b\n/inner"), "new\n");
+      }
+    }
+    const before = snapshot(outside);
+    const run = make();
+    expect(snapshot(outside)).toEqual(before);
+    expect(run.status, run.stderr).toBe(0);
+    expect(readFileSync(join(run.copy(), "data/a"), "utf8")).toBe("kept\n");
+    expect(readFileSync(join(run.copy(), "data/a\n"), "utf8")).toBe("new\n");
+    expect(readFileSync(join(run.copy(), "data/b\n/inner"), "utf8")).toBe("new\n");
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("leaves out logins and .git whatever their letter case", () => {
+    const { home, outside, dataDirs, make } = fixture();
+    const folder = join(outside, "folder");
+    mkdirSync(join(folder, ".GIT"), { recursive: true });
+    for (const file of ["AUTH.JSON", "Credentials", ".Env", ".GIT/config", "SKILL.md"]) writeFileSync(join(folder, file), "x\n");
+    mkdirSync(join(home, ".agents/skills"), { recursive: true });
+    symlinkSync(folder, join(home, ".agents/skills/folder"));
+    // The same names where they are copied straight, not through a link.
+    mkdirSync(join(home, ".agents/.GIT"));
+    mkdirSync(join(home, ".config/muse"), { recursive: true });
+    writeFileSync(join(home, ".config/muse/Auth.json"), "x\n");
+    for (const dir of dataDirs) writeFileSync(join(dir, "Team.JSON"), "{}\n");
+    const run = make();
+    expect(run.status, run.stderr).toBe(0);
+    const brought = readdirSync(run.copy(), { recursive: true }).map(String);
+    expect(brought.filter((path) => /auth\.json|credentials|\.env$|\.git|team\.json/i.test(path))).toEqual([]);
+    expect(brought).toContain("ai-tools/home/.agents/skills/folder/SKILL.md");
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("removes a link the disk cannot follow, though a shorter spelling reaches a file", () => {
+    const { home, outside, make } = fixture();
+    writeFileSync(join(outside, "notes.md"), "real notes\n");
+    mkdirSync(join(outside, "folder"));
+    writeFileSync(join(outside, "folder/SKILL.md"), "# Real skill\n");
+    symlinkSync("missing/../SKILL.md", join(outside, "folder/ghost.md"));
+    const skills = join(home, ".agents/skills");
+    mkdirSync(skills, { recursive: true });
+    symlinkSync(join(outside, "folder"), join(skills, "folder"));
+    symlinkSync(`${outside}/missing/../notes.md`, join(skills, "notes.md")); // join() would drop the ".."
+    const run = make();
+    expect(run.status, run.stderr).toBe(0);
+    expect(readdirSync(join(run.copy(), "ai-tools/home/.agents/skills"), { recursive: true }).map(String).sort()).toEqual(["folder", "folder/SKILL.md"]);
+    expect(readFileSync(join(run.copy(), "copy-summary.txt"), "utf8")).toContain("removed (missing, unreadable or looping): 2\n");
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("seals product-check.sh's fresh setups only after every copy, the embedding cache included", () => {
+    const { home, outside } = fixture();
+    // Stand-ins that start nothing: the setups are built, and kept, all the same.
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(outside, "weights"), "real\n");
+    const embed = join(home, "embed");
+    mkdirSync(join(embed, "blobs"), { recursive: true });
+    mkdirSync(join(embed, "snapshots"));
+    writeFileSync(join(embed, "blobs/abc"), "model\n");
+    symlinkSync("../blobs/abc", join(embed, "snapshots/model.onnx")); // as the model cache links its files
+    symlinkSync(join(outside, "weights"), join(embed, "weights"));
+    symlinkSync(`${outside}/missing/../weights`, join(embed, "gone"));
+    const before = snapshot(outside);
+    const out = join(home, "out");
+    const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--out", out, "--embed-cache", embed], { cwd: home, env: { ...process.env, HOME: home, PRODUCT_CHECK_KEEP: "1" }, encoding: "utf8", timeout: 60_000 });
+    for (const name of ["fresh", "teammate"]) {
+      const setup = realpathSync(join(out, "setups", name));
+      expect(lstatSync(join(setup, ".sealed")).isFile(), run.stderr).toBe(true);
+      expect(links(setup).filter((link) => !realpathSync(link).startsWith(setup + sep))).toEqual([]);
+      const cache = join(setup, "data/memorydb/fastembed_cache");
+      expect(readdirSync(cache).sort()).toEqual(["blobs", "snapshots", "weights"]);
+      expect(lstatSync(join(cache, "weights")).isFile()).toBe(true);
+      expect(readFileSync(join(cache, "snapshots/model.onnx"), "utf8")).toBe("model\n");
+      expect(lstatSync(join(cache, "snapshots/model.onnx")).isSymbolicLink()).toBe(true);
+    }
+    expect(snapshot(outside)).toEqual(before);
+  }, 60_000);
+
   it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed", () => {
     const { home } = fixture();
     const copy = join(home, "copy");
@@ -284,6 +386,10 @@ describe("real-data-copy.sh", () => {
     const unsealed = start();
     expect(unsealed.status).not.toBe(0);
     expect(unsealed.stderr).toMatch(/has no \.sealed/);
+    writeFileSync(join(home, "mark"), "");
+    symlinkSync(join(home, "mark"), join(copy, ".sealed"));
+    expect(start().stderr).toMatch(/has no \.sealed/);
+    rmSync(join(copy, ".sealed"));
     writeFileSync(join(copy, ".sealed"), "");
     expect(start().stderr).toMatch(/missing \S*wenlan-server/);
   });
