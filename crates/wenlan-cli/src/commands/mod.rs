@@ -11,6 +11,7 @@ pub mod entities;
 pub mod export;
 pub mod follow;
 pub mod handoff;
+pub mod held;
 pub mod home_bin;
 pub mod icon;
 pub mod ingest;

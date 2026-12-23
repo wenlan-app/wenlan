@@ -2248,10 +2248,8 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // app/src/search.rs `list_pending_imports`
   list_pending_imports: () => get("/api/import/state"),
   // app/src/search.rs `sync_registered_source`: every source syncs through the daemon.
-  // app/src/search.rs `list_unreadable_files`: the paths alone.
-  list_unreadable_files: (a) =>
-    get(`/api/sources/${enc(String(a?.id ?? ""))}/unreadable-files`).then((files) =>
-      Array.isArray(files) ? files.map((file) => file.path) : []),
+  // app/src/search.rs `list_unreadable_files`
+  list_unreadable_files: (a) => get(`/api/sources/${enc(String(a?.id ?? ""))}/unreadable-files`),
   sync_registered_source: (a) =>
     post(`/api/sources/${enc(String(a?.id ?? ""))}/sync`).then((stats) => ({
       files_found: stats?.files_found ?? 0,

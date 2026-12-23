@@ -317,8 +317,16 @@ export async function syncRegisteredSource(id: string): Promise<SyncStats> {
   return invoke("sync_registered_source", { id });
 }
 
-/** Files in a source that Wenlan could not read (no text, corrupt), by full path. */
-export async function listUnreadableFiles(id: string): Promise<string[]> {
+/** `reason` of a file that was read, but has no page until an AI model makes one. */
+export const PAGE_WAITS_FOR_MODEL = "page_waits_for_model";
+
+export interface UnreadableFile {
+  path: string;
+  reason: string;
+}
+
+/** Files in a source that Wenlan could not read (no text, corrupt), or has no page for yet, by full path. */
+export async function listUnreadableFiles(id: string): Promise<UnreadableFile[]> {
   return invoke("list_unreadable_files", { id });
 }
 
@@ -6027,6 +6035,13 @@ export async function setKnowledgePath(path: string): Promise<KnowledgePathInfo>
   return invoke("set_knowledge_path", { path });
 }
 
+/** Notes a linked vault keeps on one side after many went from the other. */
+export interface KeptNotes {
+  notes: string[];
+  /** When the latest of them went, in seconds since the epoch. */
+  since: number;
+}
+
 export interface LinkedVault {
   path: string;
   folder: string;
@@ -6034,6 +6049,10 @@ export interface LinkedVault {
   ai_edits?: boolean;
   /** When it was linked, in seconds since the epoch. */
   linked_at?: number;
+  /** Notes gone from the vault whose pages were kept, because many went at once. */
+  kept_pages?: KeptNotes;
+  /** Notes whose pages are gone, kept in the vault for the same reason. */
+  kept_notes?: KeptNotes;
 }
 
 export interface LinkedVaults {
