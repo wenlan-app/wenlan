@@ -605,9 +605,26 @@ impl MemPass<'_> {
         let mut gone = None;
         let (base, changed) = match (held, recorded) {
             (Some(_), Some(version)) => (Some(version), !unchanged_since),
-            // The version cannot be read this pass, but the memory did not
-            // change here since: not an edit made here.
-            (Some(_), None) if unchanged_since => (self.newest_with(versions, here), false),
+            // The version is not in the folder this pass, but the memory did
+            // not change here since. Only a head that comes after that version
+            // is taken. When nothing is still to be read the file is lost,
+            // and the memory here is written again.
+            (Some(held), None) if unchanged_since => {
+                let behind = head.as_ref().is_none_or(|head| {
+                    (head.winner.digest != here.digest
+                        || head.winner.meta.deleted != here.forgotten)
+                        && !super::comes_after(versions, head.winner, &held.sha)
+                });
+                if behind && self.unread == 0 && !self.settings.read_only {
+                    gone = Some(held.sha.clone());
+                    (None, true)
+                } else if behind && head.is_some() {
+                    counts.skipped += 1;
+                    return Ok(None);
+                } else {
+                    (self.newest_with(versions, here), false)
+                }
+            }
             // Changed here over a version that cannot be read: wait for the
             // folder to be whole.
             (Some(_), None) if self.unread > 0 => {

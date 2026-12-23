@@ -3127,16 +3127,27 @@ impl Pass<'_> {
             // gone), but the page did not change here since: it is not an
             // edit made here. Only a head known to come after that version
             // is taken; an older one never is, and the page waits.
+            // When nothing in the folder is still to be read, the file is
+            // lost, and the page here is written again.
             (Some(held), None) if untouched(held) => {
-                if let Some(head) = head.as_ref() {
-                    if self.version_state(head.winner) != state
+                let behind = head.as_ref().is_none_or(|head| {
+                    self.version_state(head.winner) != state
                         && !comes_after(versions, head.winner, &held.sha)
-                    {
-                        counts.skipped += 1;
-                        return Ok(None);
-                    }
+                });
+                if behind
+                    && self.unread == 0
+                    && !self.settings.read_only
+                    && !self.settings.hosted
+                    && self.settings.host.is_none()
+                {
+                    parent_sha = Some(held.sha.as_str());
+                    (None, true)
+                } else if behind && head.is_some() {
+                    counts.skipped += 1;
+                    return Ok(None);
+                } else {
+                    (self.newest_with(versions, &state), false)
                 }
-                (self.newest_with(versions, &state), false)
             }
             // Changed here, over a version that cannot be read this pass:
             // writing it now would be written over whatever the others did
@@ -4126,7 +4137,17 @@ impl Pass<'_> {
         // An edit of a version that is not in the folder names that version
         // as its parent, whatever else the folder holds.
         let (mut parent, mut merged) = match parent_sha {
-            Some(_) => (None, Vec::new()),
+            // The older versions this page had are behind it too, so one of
+            // them never stands beside it as an edit made at the same time.
+            Some(gone) => (
+                None,
+                head.iter()
+                    .flat_map(|head| head.leaves.iter())
+                    .filter(|leaf| history.contains(&leaf.meta.body_digest))
+                    .filter(|leaf| !comes_after(versions, **leaf, gone))
+                    .map(|leaf| leaf.sha.clone())
+                    .collect(),
+            ),
             None => base_of(&history, versions, head, base),
         };
         if self.library {

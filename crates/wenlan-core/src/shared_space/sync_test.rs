@@ -3485,3 +3485,32 @@ async fn a_memory_forgotten_while_syncing_to_another_folder_is_forgotten_on_both
     assert_eq!(b.memory_rows("mem_tea").await, (1, true));
     assert_eq!(a.memory_rows("mem_tea").await, (1, true));
 }
+
+#[tokio::test]
+async fn a_version_file_lost_from_the_folder_is_written_again() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    a.save_memory_ago("mem_tea", "Mara drinks green tea.", None, 100)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    remove_version_with(chosen.path(), "Fish.");
+    remove_version_with(chosen.path(), "green tea");
+
+    lib_settle(&a, &b, chosen.path()).await;
+    assert_eq!(b.content(&id).await, "Fish.");
+    assert!(b.memory_text("mem_tea").await.is_some());
+
+    // An older version still there is not taken over the lost one.
+    a.save_memory_ago("mem_tea", "Mara drinks black tea.", None, 50)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    remove_version_with(chosen.path(), "black tea");
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(
+            computer.memory_text("mem_tea").await.as_deref(),
+            Some("Mara drinks black tea.")
+        );
+    }
+}
