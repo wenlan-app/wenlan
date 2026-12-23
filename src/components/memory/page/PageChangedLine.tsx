@@ -7,16 +7,18 @@ import { relativeTime } from "../../../lib/relativeTime";
 import { unseenPageChange } from "./unseenPageChange";
 import { HistoryChangeDialog } from "./HistoryChangeDialog";
 
-export function PageChangedLine({ pageId, lastShown, revisions, shares }: {
+export function PageChangedLine({ pageId, lastShown, revisions, version, shares }: {
   pageId: string;
   lastShown: number | undefined;
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined;
+  /** The version on screen: the line names the writer of that version. */
+  version?: number;
   shares?: readonly SharedStatus[];
 }) {
   const { t, i18n } = useTranslation();
   const [openItem, setOpenItem] = useState<PageHistoryItem | null>(null);
   const queryClient = useQueryClient();
-  const change = unseenPageChange(lastShown, revisions, t, shares);
+  const change = unseenPageChange(lastShown, revisions, t, shares, version);
   if (!change) {
     // A dialog left open for an older change must not come back with the next one.
     if (openItem) setOpenItem(null);

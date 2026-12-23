@@ -103,9 +103,12 @@ describe("the page line and its dialog name the same writer", () => {
   }] as unknown as SharedStatus[];
   const edit = (agent: string) => ({ kind: "ai_edit" as const, at: 1_700_000_000, version: 4, edited_by: "agent_refresh", agent });
 
-  it("names a member's AI tool, and a tool with no name, as the line does", () => {
+  it("names a member's AI tool and a tool with no name as the page line does", () => {
     expect(historyItemLabel(tFor("en"), edit("cursor@team.amy"), shares)).toBe("Updated by Amy's AI tool");
-    expect(historyItemLabel(tFor("en"), edit("api"), shares)).toBe("Updated by an agent");
+    expect(historyItemLabel(tFor("en"), edit("api"), shares)).toBe("Updated by a tool with no name");
     expect(historyItemLabel(tFor("en"), edit("claude-code"), shares)).toBe("Updated by Claude Code");
+    // A saved rule keeps its own wording.
+    const saved = { kind: "ai_edit" as const, at: 1_700_000_000, version: 4, edited_by: "rule_save", agent: "api" };
+    expect(historyItemLabel(tFor("en"), saved, shares)).toBe("Rule saved from API");
   });
 });

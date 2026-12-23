@@ -593,6 +593,7 @@ export default function PageDetail({
 
   const {
     data: canonicalPage,
+    dataUpdatedAt: pageUpdatedAt,
     isLoading,
     isLoadingError: pageLoadFailed,
     isFetching: pageIsFetching,
@@ -718,6 +719,24 @@ export default function PageDetail({
       ? t("pageDetail.reviewUnsupportedPlatform")
       : t("pageDetail.reviewUnsupported");
 
+  const { data: pageRevisions, isFetching: revisionsLoading, isError: revisionsError, refetch: refetchRevisions } = useQuery({
+    queryKey: ["page-revisions", pageId],
+    queryFn: () => getPageRevisions(pageId),
+    enabled: !!pageId && !teamAccess.teamLibrary,
+    staleTime: 30_000,
+    retry: false,
+  });
+  // A version taken from a shared folder lands without this view writing
+  // it: catch the history up so who changed it, and any concurrent edit it
+  // replaced, show with it. Each page poll tries again if a catch-up failed.
+  const canonicalVersion = canonicalPage?.version;
+  const revisionsVersion = pageRevisions?.current_version;
+  useEffect(() => {
+    if (canonicalVersion != null && revisionsVersion != null && revisionsVersion < canonicalVersion) {
+      void refetchRevisions();
+    }
+  }, [canonicalVersion, revisionsVersion, pageUpdatedAt, refetchRevisions]);
+
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   const [newSidebar] = useExperiment("new-sidebar");
   const side = teamScope.team?.key ?? SCOPE_PRIVATE;
@@ -727,7 +746,11 @@ export default function PageDetail({
   if (previousShown.current?.id !== pageId || previousShown.current.side !== side) {
     previousShown.current = { id: pageId, side, version: pageLastShown(side, pageId) };
   }
-  const reportedVersion = newSidebar && !isTeamMemberMode() && !hidden ? page?.version : undefined;
+  // A team page restored before its team is known would be marked on Private: wait for the side.
+  const sideKnown = !teamScope.teamData || teamScope.teamData.ready || teamScope.teamData.error;
+  // The line can be decided, and the page marked shown, once the history reaches the version on screen.
+  const historyReady = page != null && pageRevisions != null && pageRevisions.current_version >= page.version;
+  const reportedVersion = newSidebar && !isTeamMemberMode() && !hidden && sideKnown && historyReady ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
     if (page == null) return;
@@ -795,24 +818,6 @@ export default function PageDetail({
       .filter((proposal) => proposal.status === "pending"),
     [pageSentences, pageId],
   );
-
-  const { data: pageRevisions, isFetching: revisionsLoading, isError: revisionsError, refetch: refetchRevisions } = useQuery({
-    queryKey: ["page-revisions", pageId],
-    queryFn: () => getPageRevisions(pageId),
-    enabled: !!pageId && !teamAccess.teamLibrary,
-    staleTime: 30_000,
-    retry: false,
-  });
-  // A version taken from a shared folder lands without this view writing
-  // it: catch the history up so who changed it, and any concurrent edit it
-  // replaced, show with it.
-  const canonicalVersion = canonicalPage?.version;
-  const revisionsVersion = pageRevisions?.current_version;
-  useEffect(() => {
-    if (canonicalVersion != null && revisionsVersion != null && revisionsVersion < canonicalVersion) {
-      void refetchRevisions();
-    }
-  }, [canonicalVersion, revisionsVersion, refetchRevisions]);
 
   const outboundTargetByLabel = useMemo(() => {
     const map = new Map<string, { id: string; title?: string | null }>();
@@ -3098,10 +3103,10 @@ export default function PageDetail({
         )}
 
         {/* Only under the app's own title: a design or the editor draws the title elsewhere. */}
-        {/* Only once the history reaches the version on screen: an older one names the wrong writer. */}
+        {/* Once its side is known. The line names the writer of the version on screen, and nobody while the history lacks that version. */}
         {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError
-          && page != null && pageRevisions != null && pageRevisions.current_version >= page.version && (
-          <PageChangedLine key={`changed:${pageId}`} pageId={pageId} lastShown={previousShown.current.version} revisions={pageRevisions} shares={shares.data} />
+          && sideKnown && page != null && (
+          <PageChangedLine key={`changed:${pageId}`} pageId={pageId} lastShown={previousShown.current.version} revisions={pageRevisions} version={page.version} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

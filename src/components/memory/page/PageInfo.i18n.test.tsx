@@ -260,7 +260,7 @@ describe("PageInfo i18n", () => {
     const rows = screen.getAllByRole("listitem").filter((li) => li.className.includes("note-revision-entry"));
     expect(rows.map((row) => row.querySelector(".note-revision-meta")?.textContent)).toEqual([
       expect.stringContaining("Updated by Claude Code"),
-      expect.stringContaining("Updated by an agent"),
+      expect.stringContaining("Updated by a tool with no name"),
       expect.stringContaining("Wenlan compiled it from sources"),
       expect.stringContaining("Updated"),
     ]);
