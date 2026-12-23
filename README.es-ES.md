@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=61f9e6230a0d5029024e8a913b3af0b888be030c6e11b14c37ef76074be5167e -->
+<!-- README_SYNC: source=README.md sha256=7f0801147099bedb12f3ab3c7d82d5a38bdaea3e26f9551890a7946212f6fe2f -->
 
 <p align="center">
   <picture>
@@ -30,17 +30,22 @@
   <a href="#license"><img alt="Licencia: Apache-2.0 y AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
+<p align="center">
+  <img src="./docs/assets/readme-demo.png" alt="Se añade una regla al archivo de reglas de Claude Code. Uno o dos minutos después, la misma línea está en los archivos de Codex y Gemini CLI, y la página Rules de Wenlan indica quién la añadió, qué herramientas la recibieron y ofrece Undo." width="100%">
+</p>
+<p align="center">Pantalla y salida del terminal reales de Wenlan 0.24.1, con reglas de ejemplo.</p>
+
 <a id="why-wenlan"></a>
 
 ## Por qué Wenlan
 
 Wenlan es una alternativa gratuita y de código abierto a Notion para documentos y wikis. Funciona en tu ordenador. El navegador, la aplicación de escritorio, el terminal y tus agentes comparten la misma base de conocimiento.
 
-- **Detecta respuestas desactualizadas.** Si cambias la fecha de lanzamiento en una memoria, Wenlan te avisa en la página de preguntas frecuentes que la cita. Pasa el cursor sobre la cita para comprobar la nueva fecha.
-- **Cambia una regla una sola vez.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md`. En la siguiente sincronización, Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Puedes deshacerlo desde **Rules**.
-- **Reutiliza una skill.** Una skill nueva de texto y un solo archivo puede llegar automáticamente a tus otras herramientas. Si una propuesta incluye scripts o archivos adicionales, puedes revisar los cambios antes de decidir.
-- **Conserva también el motivo.** Pregunta por qué tomaste una decisión y sigue la respuesta hasta la nota original. Si las notas de dos herramientas se contradicen, Wenlan puede dejar la memoria en espera hasta que lo resuelvas.
-- **Retoma un trabajo anterior.** Pide a tu agente que guarde un diagrama SVG como página de Wenlan. Cuando cambie el diseño, pídele que guarde la revisión como una nueva versión para poder consultar el original.
+- **Enseña a una herramienta y las demás también lo saben.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md` y Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Una skill nueva de texto y un solo archivo se comparte igual. Puedes deshacer ambas cosas. Las skills con scripts o archivos adicionales esperan tu aprobación.
+- **Las decisiones se conservan.** Guarda una decisión y su motivo desde Claude Code, y Codex podrá consultar ambos después.
+- **Detecta respuestas desactualizadas.** Cambia la fecha de lanzamiento en una memoria y Wenlan marca la página de preguntas frecuentes que la cita.
+- **Retoma un trabajo anterior.** Guarda un diagrama SVG como página y pide más adelante una revisión a tu agente. La versión anterior sigue disponible.
+- **Mira quién cambió qué.** Activity muestra qué cambió y qué herramienta lo hizo. En el terminal, `wenlan activity` también muestra qué leyeron tus herramientas y cómo deshacer los cambios que se pueden revertir.
 - **Comparte con el equipo.** Publica páginas, reglas y skills seleccionadas en un servidor que tú gestionas. Tus memorias personales quedan fuera de la biblioteca del equipo.
 
 **Ver las demos**
@@ -50,11 +55,13 @@ Wenlan es una alternativa gratuita y de código abierto a Notion para documentos
 
 <a id="how-it-compares"></a>
 
-### ¿Wenlan o un archivo de reglas por herramienta?
+### ¿Por qué no usar Notion, Obsidian o un archivo de reglas?
 
-Un archivo de reglas basta para una herramienta en un repositorio. Wenlan sincroniza las instrucciones personales entre herramientas y mantiene las del proyecto en el proyecto. Por ejemplo, lee el `AGENTS.md` de un repositorio como reglas de ese proyecto sin copiarlas a tu configuración global.
+- **Notion** encaja en empresas que quieren una edición muy cuidada y bases de datos en un espacio alojado en la nube. Elige Wenlan si quieres tus páginas como archivos en tu ordenador, y tus reglas y skills escritas en los archivos propios de cada herramienta de IA.
+- **Obsidian** encaja con las notas que escribes y enlazas tú. Sigue usándolo: Wenlan puede seguir tu bóveda, citar tus notas y no modificarlas salvo que lo permitas.
+- **Un archivo de reglas** basta para una herramienta en un repositorio. Wenlan ayuda cuando usas varias. El `AGENTS.md` de un repositorio se queda en ese proyecto.
 
-Más comparaciones, con Obsidian, Notion AI y herramientas de memoria: [wenlan.app/learn](https://wenlan.app/learn).
+Más comparaciones, incluidas las herramientas de memoria: [wenlan.app/learn](https://wenlan.app/learn).
 
 <a id="quickstart"></a>
 <a id="start-in-30-seconds"></a>
@@ -90,9 +97,9 @@ Más comparaciones, con Obsidian, Notion AI y herramientas de memoria: [wenlan.a
 
    Con el [plugin](docs/setup-with-ai.md) son `/capture` y `/recall`. [Comandos](plugin/skills/README.md).
 
-3. Ejecuta `wenlan open` para explorar tu biblioteca. **Rules** muestra qué herramientas recibieron tus instrucciones. **Skills** permite filtrar plugins, skills y conectores por herramienta. Abre un plugin para ver qué incluye.
+3. Ejecuta `wenlan open` para explorar tu biblioteca. **Rules** muestra qué herramientas recibieron tus instrucciones y **Plugins** reúne tus skills y conectores.
 
-   Los cambios sencillos en reglas y skills personales se sincronizan por defecto, con **Undo**. Si un cambio requiere una decisión, revisa las líneas propuestas en tu herramienta de IA o en Wenlan. También puedes ejecutar `wenlan rules review`.
+   Los cambios sencillos en reglas y skills personales se sincronizan por defecto, con **Undo**. Si un cambio requiere una decisión, revísalo en Wenlan, en tu herramienta de IA o con `wenlan rules review`.
 
 Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/latest) para macOS, Windows y Linux añade importaciones y conexión con un clic.
 
@@ -102,17 +109,20 @@ Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/l
 - El propietario puede compartir reglas y skills de texto con las herramientas del equipo. Los miembros pueden proponer cambios. Un propietario o administrador revisa los cambios de reglas, y el propietario revisa los de skills.
 - Los propietarios y administradores pueden bloquear reglas de seguridad o permisos para que Wenlan las entregue al final. Una herramienta de IA puede ignorar una regla escrita. Usa los permisos del repositorio para controlar el acceso.
 
+**Comparte una página con tu equipo (23 s)**
+
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md). `wenlan connect` no tiene opción para GitHub Copilot CLI; la app lo configura. Para Copilot en VS Code, usa `wenlan connect vscode`.
 
 ### Lo que recuerdan tus herramientas de IA
 
-En una carpeta vinculada a un Space, Claude Code y Codex pueden recibir hasta dos memorias que coincidan claramente con tu mensaje. Otras herramientas conectadas pueden buscarlas cuando las necesiten.
+- **Se usan mientras trabajas.** En una carpeta vinculada a un Space, Claude Code y Codex pueden recibir hasta dos memorias que coincidan claramente con tu mensaje. Las demás herramientas conectadas las buscan cuando las necesitan.
+- **Se comparten entre herramientas.** Con un modelo en segundo plano, Wenlan también lee por defecto las notas de memoria propias de Claude Code y Codex. `wenlan sources ai-memory` muestra qué se importó y cómo revertirlo; añade `stop` para desactivarlo.
+- **Los conflictos te esperan.** Cuando Wenlan detecta que la nota de una herramienta contradice una memoria guardada, deja esa memoria en espera. Consúltalas con `wenlan memories --held` y resuélvelas con `wenlan memories decide`.
+- **Ordenadas por proyecto.** Cada memoria muestra de qué herramienta viene. Con un modelo en segundo plano, los proyectos con al menos 20 memorias se organizan solos en temas.
 
-Con un modelo en segundo plano configurado, Wenlan también lee por defecto las notas de memoria de Claude Code y Codex. Ejecuta `wenlan sources ai-memory` para ver qué se importó y cómo revertirlo. Usa `wenlan sources ai-memory stop` para desactivarlo. Usa `wenlan memories --held` para ver conflictos y `wenlan memories decide` para resolverlos. [Cómo se comparten las memorias](docs/release-notes/0.23.3.md).
-
-**Desde la versión 0.24.0**, puedes explorar memorias por proyecto y ver qué herramienta aportó cada una. Con un modelo en segundo plano, un proyecto con al menos 20 memorias se organiza solo en temas. Ejecuta `wenlan activity` para ver qué cambió y qué leyeron tus herramientas.
+[Cómo se comparten las memorias](docs/release-notes/0.23.3.md).
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -189,9 +199,15 @@ Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las m
 - **En tu herramienta de IA:** nombra Wenlan y pide. El plugin añade `/wenlan`. [Comandos](plugin/skills/README.md).
 - **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA. En el navegador, añade carpetas y archivos desde la app o con `wenlan sources add`.
 
+**Una página al día con su fuente (17 s)**
+
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
+**Comprueba una cita (13 s)**
+
 https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+
+**Edita una skill una vez y deshazlo en las demás herramientas (22 s)**
 
 https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
 
@@ -252,6 +268,8 @@ Estas mediciones de LongMemEval (LME) evalúan la recuperación de conocimiento 
 | LME_Oracle (500 Q) | 93.6% | 0.857 | 0.883 |
 | LME_S (deep, 90 Q) | 87.7% | 0.815 | 0.822 |
 <!-- EVAL_SNAPSHOT_END -->
+
+En una biblioteca de prueba con 6.000 memorias y 2.100 páginas, la búsqueda tardó 0,15 s en 0.24.1, frente a 9,8 s en 0.24.0. [Notas de la versión](docs/release-notes/0.24.1.md).
 
 En una prueba con 10.000 páginas (páginas generadas, M2 Pro con 16 GB, v0.20.0), la búsqueda en la App respondió en 11 a 50 ms, el reinicio tardó menos de 0,3 s y la memoria llegó a un máximo de unos 1,2 GB. Con la corrección de búsqueda de 0.20.1, la búsqueda de las herramientas de IA encontró las 30 palabras raras de prueba en esa biblioteca.
 

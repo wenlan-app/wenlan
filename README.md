@@ -28,17 +28,22 @@
   <a href="#license"><img alt="License: Apache-2.0 and AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
+<p align="center">
+  <img src="./docs/assets/readme-demo.png" alt="A rule added to Claude Code's rules file. A minute or two later the same line is in the Codex and Gemini CLI rules files, and Wenlan's Rules page says who added it, which tools got it, and offers Undo." width="100%">
+</p>
+<p align="center">Real screen and real terminal output from Wenlan 0.24.1, with sample rules.</p>
+
 <a id="why-wenlan"></a>
 
 ## Why Wenlan
 
 Wenlan is a free, open-source alternative to Notion for docs and wikis. It runs on your computer. Use the same knowledge base in your browser, desktop app, terminal and AI agents.
 
-- **Spot outdated answers.** Update the launch date in a saved memory and Wenlan flags the FAQ that cites it. Hover over the citation to check the new date.
-- **Change a rule once.** Add a line like `- List risks first in code reviews.` to the end of your personal `~/.claude/CLAUDE.md`. On the next sync, Wenlan writes it to your other connected tools’ rules files. You can undo it from **Rules**.
-- **Reuse a skill.** A new, single-file text skill can reach your other tools automatically. If a suggested skill includes scripts or extra files, you can inspect the changes before deciding.
-- **Keep the reason, too.** Ask why you made a decision and follow the answer back to the original note. When two tools’ notes disagree, Wenlan can put the memory on hold until you settle it.
-- **Build on a past draft.** Ask your agent to save an SVG diagram as a Wenlan page. When the design changes, ask it to save the revision as a new version so you can still open the original.
+- **Teach one tool, and the others know it.** Add a line such as `- List risks first in code reviews.` to the end of your personal `~/.claude/CLAUDE.md`, and Wenlan writes it to your other connected tools’ rules files. A new single-file text skill travels the same way. You can undo both. Skills with scripts or extra files wait for your OK.
+- **Decisions carry over.** Save a decision and its reason from Claude Code, and Codex can look both up later.
+- **Spot outdated answers.** Change the launch date in a saved memory, and Wenlan flags the FAQ that cites it.
+- **Build on a past draft.** Save an SVG diagram as a page, then ask your agent for a revision later. The earlier version stays available.
+- **See who changed what.** Activity lists what changed and which tool did it. In the terminal, `wenlan activity` also shows what your tools read, and how to undo a change that can be taken back.
 - **Share with a team.** Publish selected pages, rules and skills to a server you run. Your personal memories stay out of the team library.
 
 **Watch the demos**
@@ -48,11 +53,13 @@ Wenlan is a free, open-source alternative to Notion for docs and wikis. It runs 
 
 <a id="how-it-compares"></a>
 
-### Wenlan or a rules file per tool?
+### Why not just Notion, Obsidian or a rules file?
 
-A single rules file works well for one tool in one repository. Wenlan keeps personal instructions in sync across tools while leaving project instructions in the project. For example, it reads a repository’s `AGENTS.md` as rules for that project without copying them into your global settings.
+- **Notion** suits a whole company that wants polished editing and databases in a hosted workspace. Pick Wenlan if you want pages as files on your computer, and your rules and skills written into each AI tool’s own files.
+- **Obsidian** suits notes you write and link yourself. Keep it: Wenlan can follow your vault, cite your notes, and leave them unedited unless you allow it.
+- **One rules file** is enough for one tool in one repository. Wenlan helps when you use several tools. A repository’s own `AGENTS.md` stays with that project.
 
-More comparisons, with Obsidian, Notion AI, and memory tools: [wenlan.app/learn](https://wenlan.app/learn).
+More comparisons, including memory tools: [wenlan.app/learn](https://wenlan.app/learn).
 
 <a id="quickstart"></a>
 <a id="start-in-30-seconds"></a>
@@ -88,9 +95,9 @@ More comparisons, with Obsidian, Notion AI, and memory tools: [wenlan.app/learn]
 
    With the [plugin](docs/setup-with-ai.md) these are `/capture` and `/recall`. [All commands](plugin/skills/README.md).
 
-3. Run `wenlan open` to browse your library. **Rules** shows which tools received your instructions. **Skills** lets you filter plugins, skills and connectors by tool. Open a plugin to see what it includes.
+3. Run `wenlan open` to browse your library. **Rules** shows which tools received your instructions, and **Plugins** holds your skills and connectors.
 
-   Simple changes to personal rules and skills sync by default, with **Undo**. For changes that need a decision, review the proposed lines in your AI tool or in Wenlan. You can also run `wenlan rules review`.
+   Simple changes to personal rules and skills sync by default, with **Undo**. When a change needs a decision, review it in Wenlan, in your AI tool, or with `wenlan rules review`.
 
 Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest) for macOS, Windows and Linux adds imports and one-press connections.
 
@@ -100,17 +107,20 @@ Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest
 - The owner can share rules and text skills with teammates’ tools. Members can propose changes. An owner or admin reviews rule changes, and the owner reviews skill changes.
 - Owners and admins can lock safety or permission rules so Wenlan delivers them last. An AI tool can still ignore a written rule. Use repository permissions to enforce access.
 
+**Share a page with a teammate (23s)**
+
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md). `wenlan connect` has no GitHub Copilot CLI option; the app sets it up. For Copilot in VS Code, use `wenlan connect vscode`.
 
 ### What your AI tools remember
 
-In a folder linked to a Space, Claude Code and Codex can receive up to two memories that clearly match your message. Other connected tools can look them up when needed.
+- **Used while you work.** In a folder linked to a Space, Claude Code and Codex can receive up to two memories that clearly match your message. Other connected tools look them up when needed.
+- **Shared between tools.** With a background model, Wenlan also reads Claude Code’s and Codex’s own memory notes by default. `wenlan sources ai-memory` shows what came in and how to take it back; add `stop` to turn it off.
+- **Conflicts wait for you.** When Wenlan finds that a tool’s note contradicts a saved memory, it puts that memory on hold. See them with `wenlan memories --held` and settle them with `wenlan memories decide`.
+- **Sorted by project.** Each memory shows which tool it came from. With a background model, projects with at least 20 memories sort themselves into topics.
 
-With a background model configured, Wenlan also reads Claude Code and Codex memory notes by default. Run `wenlan sources ai-memory` to see what came in and how to take it back. Use `wenlan sources ai-memory stop` to turn it off. Use `wenlan memories --held` to see conflicts and `wenlan memories decide` to resolve them. [How memory sharing works](docs/release-notes/0.23.3.md).
-
-**Since 0.24.0**, you can browse memories by project, and see which tool contributed each one. With a background model, a project with at least 20 memories sorts itself into topics. Run `wenlan activity` to see what changed and what your tools read.
+[How memory sharing works](docs/release-notes/0.23.3.md).
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -176,9 +186,15 @@ Your AI tool turns what you bring in into linked, cited Markdown pages and keeps
 - **In your AI tool:** name Wenlan and ask in plain words. The plugin adds `/wenlan`. [Commands](plugin/skills/README.md).
 - **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI. In the browser, add folders and files from the app or `wenlan sources add`.
 
+**A page keeps up with its source (17s)**
+
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
+**Check a citation (13s)**
+
 https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+
+**Edit a skill once, undo it for the other tools (22s)**
 
 https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
 
@@ -239,6 +255,8 @@ These LongMemEval (LME) snapshots measure retrieval of saved knowledge, not AI a
 | LME_Oracle (500 Q) | 93.6% | 0.857 | 0.883 |
 | LME_S (deep, 90 Q) | 87.7% | 0.815 | 0.822 |
 <!-- EVAL_SNAPSHOT_END -->
+
+On a test library with 6,000 memories and 2,100 pages, search took 0.15 s in 0.24.1, down from 9.8 s in 0.24.0. [Release notes](docs/release-notes/0.24.1.md).
 
 On a 10,000-page test (generated pages, M2 Pro with 16 GB, v0.20.0), App search answered in 11 to 50 ms, restart took under 0.3 s, and memory peaked at about 1.2 GB. With the search fix in 0.20.1, AI-tool search found all 30 rare test words in that library.
 

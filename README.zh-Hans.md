@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=61f9e6230a0d5029024e8a913b3af0b888be030c6e11b14c37ef76074be5167e -->
+<!-- README_SYNC: source=README.md sha256=7f0801147099bedb12f3ab3c7d82d5a38bdaea3e26f9551890a7946212f6fe2f -->
 
 <p align="center">
   <picture>
@@ -30,17 +30,22 @@
   <a href="#license"><img alt="许可证：Apache-2.0 与 AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
+<p align="center">
+  <img src="./docs/assets/readme-demo-zh-Hans.png" alt="在 Claude Code 的规则文件里加上一条规则。一两分钟后，Codex 和 Gemini CLI 的规则文件也出现同一行。文澜的“规则”页面显示是谁加的、哪些工具收到了，并提供“撤销”。" width="100%">
+</p>
+<p align="center">画面和终端输出都来自文澜 0.24.1，规则为示例。</p>
+
 <a id="why-wenlan"></a>
 
 ## 为什么用文澜
 
 文澜是 Notion 文档与 Wiki 的免费开源替代方案，在你的电脑上运行。浏览器、桌面版、终端和智能体共用同一个知识库。
 
-- **找出过期的答案。** 更新记忆里的发布日期后，文澜会在引用这条记忆的 FAQ 上提醒你。把光标移到引用处，就能核对新日期。
-- **规则改一次就好。** 在个人 `~/.claude/CLAUDE.md` 的末尾加上一行，例如 `- List risks first in code reviews.`。下次同步时，文澜会把它写入其他已连接工具的规则文件。你可以在 **规则** 撤销。
-- **复用技能。** 新增的单一文本文件技能可以自动同步到其他工具。如果建议的技能包含脚本或额外文件，你可以先查看变更再决定。
-- **也留下原因。** 问某个决定为何做出，可以一路追溯到原始笔记。两个工具的笔记有冲突时，文澜可以暂缓采用该记忆，等你决定。
-- **接着修改上次的成果。** 请智能体把一张 SVG 图存成文澜页面。设计变了，再请它把修改后的图存成新版本，原图也能随时打开。
+- **教一个工具，其他工具也会。** 在个人 `~/.claude/CLAUDE.md` 的末尾加上一行，例如 `- List risks first in code reviews.`，文澜会把它写入其他已连接工具的规则文件。新增的单一文本文件技能也会这样同步。两者都能撤销。包含脚本或额外文件的技能，会等你同意。
+- **决定可以接着用。** 在 Claude Code 存下决定和原因，之后 Codex 两者都查得到。
+- **找出过期的答案。** 更改记忆里的发布日期后，文澜会标出引用它的 FAQ。
+- **接着修改上次的成果。** 把一张 SVG 图存成页面，之后再请智能体修改。先前的版本仍会保留。
+- **看得到谁改了什么。** “活动”列出改了什么、是哪个工具改的。在终端运行 `wenlan activity`，还能看到工具读取了什么，以及可撤回的变更要怎么撤销。
 - **与团队分享。** 把选定的页面、规则和技能发布到你自己搭建的服务器。个人记忆不会进入团队图书馆。
 
 **观看演示**
@@ -50,11 +55,13 @@
 
 <a id="how-it-compares"></a>
 
-### 文澜，还是每个工具各放一份规则文件？
+### 为什么不用 Notion、Obsidian 或一份规则文件就好？
 
-一个工具、一个仓库，用一份规则文件就够了。文澜让个人指示在各工具间同步，项目指示则留在项目里。例如，它会把仓库的 `AGENTS.md` 当成该项目的规则读取，不会复制到你的全局设置。
+- **Notion** 适合全公司使用，编辑体验和数据库都很成熟，内容放在它的云端。如果你想把页面存成自己电脑上的文件，并把规则和技能写进每个 AI 工具自己的文件，就选文澜。
+- **Obsidian** 适合自己写、自己链接的笔记。继续用就好：文澜可以跟着你的 Obsidian 仓库更新、引用你的笔记，没有你的允许不会修改。
+- **一份规则文件** 对一个工具、一个代码仓库就够了。同时用好几个工具时，文澜才派得上用场。代码仓库自己的 `AGENTS.md` 会留在那个项目里。
 
-跟 Obsidian、Notion AI 和各种记忆工具的比较：[wenlan.app/learn](https://wenlan.app/learn)。
+更多比较，包括各种记忆工具：[wenlan.app/learn](https://wenlan.app/learn)。
 
 <a id="quickstart"></a>
 <a id="start-in-30-seconds"></a>
@@ -90,9 +97,9 @@
 
    装了[插件](docs/setup-with-ai.md)，这两句就是 `/capture` 和 `/recall`。[全部指令](plugin/skills/README.md)。
 
-3. 运行 `wenlan open` 浏览图书馆。**规则** 会显示哪些工具收到了你的指示。**技能** 可按工具筛选插件、技能和连接器。打开插件即可查看内容。
+3. 运行 `wenlan open` 浏览图书馆。**规则** 会显示哪些工具收到了你的指示，**插件** 则放着你的技能和连接器。
 
-   简单的个人规则和技能变更默认会同步，可用 **撤销**。需要你决定的变更，可以在 AI 工具里或文澜中查看提议的文字。也可以运行 `wenlan rules review`。
+   简单的个人规则和技能变更默认会同步，可用 **撤销**。需要你决定的变更，可以在文澜、AI 工具里查看，或运行 `wenlan rules review`。
 
 想要的话再装：[桌面 App](https://github.com/wenlan-app/wenlan/releases/latest)（macOS、Windows、Linux）多了导入和一键连接 AI 工具。
 
@@ -102,17 +109,20 @@
 - 所有者可以把规则和文本技能分享给队友的工具。成员可以提出变更。规则变更由所有者或管理员审核，技能变更由所有者审核。
 - 所有者和管理员可以锁定安全或权限规则，让文澜最后发送。AI 工具仍可能忽略这些规则。请用仓库权限落实访问控制。
 
+**与队友分享页面（23 秒）**
+
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。`wenlan connect` 没有 GitHub Copilot CLI 的选项，由 App 设置。VS Code 里的 Copilot 用 `wenlan connect vscode`。
 
 ### AI 工具记得什么
 
-在链接到空间的文件夹里，Claude Code 和 Codex 最多可以收到两条与消息明确相关的记忆。其他已连接的工具可在需要时查找。
+- **工作时用得到。** 在链接到空间的文件夹里，Claude Code 和 Codex 最多可以收到两条与你的消息明确相关的记忆。其他已连接的工具可在需要时查找。
+- **工具之间共用。** 设置后台模型后，文澜默认也会读取 Claude Code 和 Codex 自己的记忆笔记。`wenlan sources ai-memory` 会显示导入了什么、如何撤回；加上 `stop` 即可关闭。
+- **有冲突会等你决定。** 文澜发现工具的笔记与已存的记忆矛盾时，会先搁置该记忆。用 `wenlan memories --held` 查看，再用 `wenlan memories decide` 解决。
+- **按项目整理。** 每条记忆都会显示来自哪个工具。设置后台模型后，至少有 20 条记忆的项目会自动整理成主题。
 
-设置后台模型后，文澜默认也会读取 Claude Code 和 Codex 的记忆笔记。运行 `wenlan sources ai-memory` 可查看导入内容及撤回方式。运行 `wenlan sources ai-memory stop` 即可关闭。用 `wenlan memories --held` 查看冲突，再用 `wenlan memories decide` 解决。[记忆分享方式](docs/release-notes/0.23.3.md)。
-
-**从 0.24.0 开始**，你可以按项目浏览记忆，并查看每条记忆来自哪个工具。设置了后台模型时，至少有 20 条记忆的项目会自动整理成主题。运行 `wenlan activity` 查看变更及工具读取了什么。
+[记忆分享方式](docs/release-notes/0.23.3.md)。
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -190,9 +200,15 @@ OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](do
 - **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
 - **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。在浏览器里，文件夹和文件要从 App 或 `wenlan sources add` 添加。
 
+**页面跟着来源更新（17 秒）**
+
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
+**核对引用（13 秒）**
+
 https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+
+**技能改一次，再为其他工具撤销（22 秒）**
 
 https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
 
@@ -253,6 +269,8 @@ wenlan init
 | LME_Oracle (500 Q) | 93.6% | 0.857 | 0.883 |
 | LME_S (deep, 90 Q) | 87.7% | 0.815 | 0.822 |
 <!-- EVAL_SNAPSHOT_END -->
+
+在有 6,000 条记忆和 2,100 个页面的测试图书馆里，0.24.1 的搜索花 0.15 秒，0.24.0 则要 9.8 秒。[版本说明](docs/release-notes/0.24.1.md)。
 
 一万个页面的测试（生成的测试页面，M2 Pro 16 GB，v0.20.0）：App 搜索 11 到 50 毫秒，重启不到 0.3 秒，内存峰值约 1.2 GB。0.20.1 修好搜索后，AI 工具在同一个资料库里找到了全部 30 个罕见测试字词。
 
