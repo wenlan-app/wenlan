@@ -859,7 +859,7 @@ impl MemPass<'_> {
             if !self.settings.read_only
                 && versions.iter().any(|version| {
                     version.meta.author.member == self.settings.member_id
-                        && version.sha != winner.sha
+                        && !version.is_delete_marker()
                         && !named.contains(&version.sha.as_str())
                 })
             {
@@ -1103,7 +1103,12 @@ impl MemPass<'_> {
                 kind: AuthorKind::Person,
                 agent: None,
             },
-            ts: now_ts(),
+            // A marker made again is no later delete: a restore since wins.
+            ts: if winner.is_delete_marker() {
+                winner.meta.ts.clone()
+            } else {
+                now_ts()
+            },
             deleted: true,
         };
         match &marker {

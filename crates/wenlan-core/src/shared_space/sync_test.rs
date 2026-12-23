@@ -3769,6 +3769,36 @@ async fn text_written_after_a_delete_for_good_leaves_the_folder_again() {
     }
 }
 
+/// Naming a late edit in a new marker is no later delete: a page the person
+/// restored in between stays restored.
+#[tokio::test]
+async fn a_restore_wins_over_a_marker_made_again_for_a_late_edit() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let me = a.library_member_id();
+    let id = a.write("Pay", "KUDU one.", SPACE.to_string().into()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+    b.edit(&id, "KUDU two, typed offline.").await;
+    tick().await;
+    a.delete_for_good(&id).await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    for _ in 0..2 {
+        b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    }
+    assert_eq!(b.page(&id).await.unwrap().status, "archived");
+    tick().await;
+    b.restore(&id).await;
+    // The cloud drive has not delivered the restore to A yet.
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    tick().await;
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        let page = computer.page(&id).await.unwrap();
+        assert_eq!(page.status, "active");
+        assert_eq!(page.content, "KUDU two, typed offline.");
+    }
+}
+
 #[tokio::test]
 async fn text_typed_offline_stays_when_the_other_computer_moves_or_deletes_the_page() {
     let chosen = tempfile::tempdir().unwrap();
