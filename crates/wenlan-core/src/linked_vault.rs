@@ -30,8 +30,13 @@
 //!   page (restorable). A page deleted in Wenlan moves the note to `.trash/`.
 //! - Changes that differ only in blank lines between the frontmatter and the
 //!   text, or at the end, are not copied to the vault.
-//! - Many notes gone at once (a vault on a disconnected drive, a sync app
-//!   halfway through) deletes nothing until most are back.
+//! - A note that is there but cannot be read, such as one iCloud keeps only
+//!   online, is left alone on both sides until it can be read again.
+//! - Many notes gone at once, or every note of a small vault (a disconnected
+//!   drive, a sync app halfway through), deletes none of them. Each stays held
+//!   until it is back on both sides or is edited or deleted on the other one.
+//! - A note gone while a new note cannot be read yet may be that note renamed:
+//!   nothing is deleted for it until the new one can be read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -50,6 +55,11 @@ const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 /// [`MASS_GONE_SHARE`] of the recorded ones, deletes nothing that pass.
 const MASS_GONE_FLOOR: usize = 20;
 const MASS_GONE_SHARE: f64 = 0.25;
+
+/// Notes gone this soon after others were held count as part of the same
+/// loss. Later ones are judged on their own, so a big delete the person meant
+/// does not hold every delete after it.
+const MASS_GONE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The most Markdown files a vault may hold. Past it the pass stops.
 const FILE_LIMIT: usize = 50_000;
@@ -98,7 +108,8 @@ pub struct BridgeStats {
     pub moved_to_trash: usize,
     /// Notes both sides changed; the vault's version was kept.
     pub vault_won: usize,
-    /// Set when so many notes were gone at once that nothing was deleted.
+    /// How many notes are gone from one side and were not deleted, because
+    /// too many went at once.
     pub held_gone: Option<usize>,
     pub errors: usize,
     /// Pages this pass learned belong to a note, for the caller to lock
@@ -117,12 +128,27 @@ struct Recorded {
     /// even when it also changes the file's `title:` line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    /// When it was gone from one side together with too many others, in
+    /// seconds since the epoch: the copy on the other side stays, also once
+    /// fewer are gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held: Option<u64>,
+    /// Gone from one side in the last pass.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gone: bool,
+    /// The names that could not be read yet and were new when it went: one of
+    /// them may be this note renamed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    maybe_now: BTreeSet<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct BridgeState {
     #[serde(default)]
     notes: BTreeMap<String, Recorded>,
+    /// The names never copied that could not be read in the last pass.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unread: BTreeSet<String>,
 }
 
 /// The file the copy state of the vault at `vault` is kept in, under
@@ -277,8 +303,10 @@ pub(crate) fn bridge_pass_at(
     let state_path = state_file(state_dir, vault);
     let mut state = read_state(&state_path)?;
 
-    let vault_files = markdown_files(vault)?;
-    let wiki_files = markdown_files(&wiki)?;
+    // There, but not readable now: neither copied nor taken as deleted.
+    let mut unreadable: BTreeSet<String> = BTreeSet::new();
+    let vault_files = markdown_files(vault, &mut unreadable)?;
+    let wiki_files = markdown_files(&wiki, &mut unreadable)?;
 
     // Read both sides once.
     let mut vault_seen: HashMap<String, Seen> = HashMap::new();
@@ -287,10 +315,14 @@ pub(crate) fn bridge_pass_at(
             Ok(Some(seen)) => {
                 vault_seen.insert(rel.clone(), seen);
             }
-            Ok(None) => {}
+            // Listed a moment ago: the next pass tells whether it is gone.
+            Ok(None) => {
+                unreadable.insert(rel.clone());
+            }
             Err(error) => {
                 stats.errors += 1;
                 log::warn!("[linked-vault] could not read {rel}: {error}");
+                unreadable.insert(rel.clone());
             }
         }
     }
@@ -300,10 +332,13 @@ pub(crate) fn bridge_pass_at(
             Ok(Some(seen)) => {
                 wiki_seen.insert(rel.clone(), seen);
             }
-            Ok(None) => {}
+            Ok(None) => {
+                unreadable.insert(rel.clone());
+            }
             Err(error) => {
                 stats.errors += 1;
                 log::warn!("[linked-vault] could not read wiki copy {rel}: {error}");
+                unreadable.insert(rel.clone());
             }
         }
     }
@@ -319,32 +354,45 @@ pub(crate) fn bridge_pass_at(
         &mut state,
         &mut vault_seen,
         &mut wiki_seen,
+        &unreadable,
         &mut stats,
     );
 
-    // Deletions are held when too many notes are gone from one side at once.
+    // Deletions are held when too many notes went from one side at about the
+    // same time, or when a side has none of its notes left.
+    let now_secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
     let recorded = state.notes.len();
-    let gone_from = |seen: &HashMap<String, Seen>| {
-        state
+    let too_many_gone = |seen: &HashMap<String, Seen>| {
+        let gone: Vec<&Recorded> = state
             .notes
-            .keys()
-            .filter(|rel| !seen.contains_key(*rel))
-            .count()
+            .iter()
+            .filter(|(rel, _)| !unreadable.contains(*rel) && !seen.contains_key(*rel))
+            .map(|(_, rec)| rec)
+            .collect();
+        let together = gone
+            .iter()
+            .filter(|rec| {
+                rec.held
+                    .is_none_or(|at| now_secs.saturating_sub(at) < MASS_GONE_WINDOW.as_secs())
+            })
+            .count();
+        (together > MASS_GONE_FLOOR && (together as f64) >= (recorded as f64) * MASS_GONE_SHARE)
+            || (gone.len() == recorded && recorded > 1)
     };
-    let too_many = |gone: usize| {
-        gone > MASS_GONE_FLOOR && (gone as f64) >= (recorded as f64) * MASS_GONE_SHARE
-    };
-    let vault_gone = gone_from(&vault_seen);
-    let wiki_gone = gone_from(&wiki_seen);
-    let hold_deletes = too_many(vault_gone) || too_many(wiki_gone);
-    if hold_deletes {
-        stats.held_gone = Some(vault_gone.max(wiki_gone));
-        log::warn!(
-            "[linked-vault] {} notes of {} are gone from one side at once; deleting none of them",
-            vault_gone.max(wiki_gone),
-            vault.display()
-        );
-    }
+    let hold_deletes =
+        (too_many_gone(&vault_seen) || too_many_gone(&wiki_seen)).then_some(now_secs);
+
+    // Names never copied that cannot be read. One that is new may be a note
+    // that went at the same time, renamed.
+    let unread: BTreeSet<String> = unreadable
+        .iter()
+        .filter(|rel| !state.notes.contains_key(*rel))
+        .cloned()
+        .collect();
+    let new_unread: BTreeSet<String> = unread.difference(&state.unread).cloned().collect();
+    let mut waiting = 0;
 
     let ids_before: BTreeSet<String> = state.notes.values().filter_map(|n| n.id.clone()).collect();
     let all: BTreeSet<String> = vault_seen
@@ -354,8 +402,44 @@ pub(crate) fn bridge_pass_at(
         .cloned()
         .collect();
     for rel in all {
+        if unreadable.contains(&rel) {
+            continue;
+        }
         let v = vault_seen.get(&rel);
         let w = wiki_seen.get(&rel);
+        if v.is_some() != w.is_some() {
+            if let Some(entry) = state.notes.get_mut(&rel) {
+                if !entry.gone {
+                    entry.gone = true;
+                    entry.maybe_now.clone_from(&new_unread);
+                    // Or its new name is one whose other copy is not readable.
+                    entry.maybe_now.extend(
+                        unread
+                            .iter()
+                            .filter(|name| match v {
+                                Some(_) => wiki_seen.get(*name).is_some_and(|w| {
+                                    w.page_id()
+                                        .filter(|id| Some(id) == entry.id.as_ref())
+                                        .is_some()
+                                        || w.wiki_digest() == entry.wiki
+                                }),
+                                None => vault_seen
+                                    .get(*name)
+                                    .is_some_and(|v| v.vault_digest() == entry.vault),
+                            })
+                            .cloned(),
+                    );
+                }
+                entry.maybe_now.retain(|name| unread.contains(name));
+                if !entry.maybe_now.is_empty() {
+                    waiting += 1;
+                    if let Some(at) = hold_deletes {
+                        hold(&mut state, &rel, at, &mut stats);
+                    }
+                    continue;
+                }
+            }
+        }
         let result = sync_note(
             vault,
             &wiki,
@@ -372,6 +456,19 @@ pub(crate) fn bridge_pass_at(
             log::warn!("[linked-vault] {rel}: {error}");
         }
     }
+    if let Some(held) = stats.held_gone {
+        log::warn!(
+            "[linked-vault] {held} notes of {} are gone from one side after many went at once; deleting none of them",
+            vault.display()
+        );
+    }
+    if waiting > 0 {
+        log::info!(
+            "[linked-vault] {waiting} notes of {} are gone, but a new note that cannot be read yet may be one of them; deleting none of these",
+            vault.display()
+        );
+    }
+    state.unread = unread;
     write_state(&state_path, &state)?;
     stats.new_pages = state
         .notes
@@ -423,7 +520,7 @@ fn sync_note(
     v: Option<&Seen>,
     w: Option<&Seen>,
     state: &mut BridgeState,
-    hold_deletes: bool,
+    hold_deletes: Option<u64>,
     settled: &dyn Fn(&Seen) -> bool,
     stats: &mut BridgeStats,
 ) -> Result<(), WenlanError> {
@@ -465,6 +562,11 @@ fn sync_note(
             record_bytes(state, rel, &v.bytes, &wiki_bytes);
         }
         (Some(v), Some(w), Some(rec)) => {
+            if let Some(entry) = state.notes.get_mut(rel) {
+                entry.held = None;
+                entry.gone = false;
+                entry.maybe_now.clear();
+            }
             let vault_changed = v.vault_digest() != rec.vault;
             let wiki_changed = w.wiki_digest() != rec.wiki;
             match (vault_changed, wiki_changed) {
@@ -502,7 +604,16 @@ fn sync_note(
                         record_bytes(state, rel, &v.bytes, &w.bytes);
                         return Ok(());
                     }
-                    write_atomic(&vault.join(rel), text.as_bytes(), Some(&v.bytes))?;
+                    let other_page = matches!((&rec.id, w.page_id()),
+                        (Some(before), Some(now)) if *before != now);
+                    if other_page {
+                        // The note's page was deleted and another page took
+                        // its name: the note goes to the trash like any other.
+                        move_to_trash(vault, rel, &v.bytes)?;
+                        write_atomic(&vault.join(rel), text.as_bytes(), None)?;
+                    } else {
+                        write_atomic(&vault.join(rel), text.as_bytes(), Some(&v.bytes))?;
+                    }
                     record_bytes(state, rel, text.as_bytes(), &w.bytes);
                     stats.to_vault += 1;
                 }
@@ -520,7 +631,8 @@ fn sync_note(
                 stats.to_vault += 1;
                 return Ok(());
             }
-            if hold_deletes {
+            if let Some(at) = rec.held.or(hold_deletes) {
+                hold(state, rel, at, stats);
                 return Ok(());
             }
             remove_if_unchanged(&wiki.join(rel), &w.bytes)?;
@@ -539,7 +651,8 @@ fn sync_note(
                 stats.to_wiki += 1;
                 return Ok(());
             }
-            if hold_deletes {
+            if let Some(at) = rec.held.or(hold_deletes) {
+                hold(state, rel, at, stats);
                 return Ok(());
             }
             move_to_trash(vault, rel, &v.bytes)?;
@@ -548,6 +661,14 @@ fn sync_note(
         }
     }
     Ok(())
+}
+
+/// Keeps the remaining copy of a note that is gone from the other side.
+fn hold(state: &mut BridgeState, rel: &str, at: u64, stats: &mut BridgeStats) {
+    if let Some(entry) = state.notes.get_mut(rel) {
+        entry.held.get_or_insert(at);
+    }
+    stats.held_gone = Some(stats.held_gone.unwrap_or(0) + 1);
 }
 
 /// Renames on one side carried to the other: a recorded note gone from one
@@ -559,6 +680,7 @@ fn follow_renames(
     state: &mut BridgeState,
     vault_seen: &mut HashMap<String, Seen>,
     wiki_seen: &mut HashMap<String, Seen>,
+    unreadable: &BTreeSet<String>,
     stats: &mut BridgeStats,
 ) {
     // Renamed in the vault: rename the Wiki copy, so the page follows it.
@@ -567,6 +689,7 @@ fn follow_renames(
         .iter()
         .filter(|(rel, rec)| {
             !vault_seen.contains_key(*rel)
+                && !unreadable.contains(*rel)
                 && wiki_seen
                     .get(*rel)
                     .is_some_and(|w| w.wiki_digest() == rec.wiki)
@@ -578,6 +701,7 @@ fn follow_renames(
             .iter()
             .filter(|(rel, seen)| {
                 !state.notes.contains_key(*rel)
+                    && !unreadable.contains(*rel)
                     && !wiki_seen.contains_key(*rel)
                     && seen.vault_digest() == rec.vault
             })
@@ -609,6 +733,7 @@ fn follow_renames(
         .iter()
         .filter(|(rel, rec)| {
             !wiki_seen.contains_key(*rel)
+                && !unreadable.contains(*rel)
                 && vault_seen
                     .get(*rel)
                     .is_some_and(|v| v.vault_digest() == rec.vault)
@@ -620,6 +745,7 @@ fn follow_renames(
             .iter()
             .filter(|(rel, seen)| {
                 !state.notes.contains_key(*rel)
+                    && !unreadable.contains(*rel)
                     && !vault_seen.contains_key(*rel)
                     && match (&rec.id, seen.page_id()) {
                         (Some(old), Some(new)) => *old == new,
@@ -668,6 +794,9 @@ fn record_bytes(state: &mut BridgeState, rel: &str, vault_bytes: &[u8], wiki_byt
             vault: digest(vault_bytes),
             wiki,
             id,
+            held: None,
+            gone: false,
+            maybe_now: BTreeSet::new(),
         },
     );
 }
@@ -863,7 +992,7 @@ fn move_to_trash(vault: &Path, rel: &str, expected: &[u8]) -> Result<(), WenlanE
     let stem = name.strip_suffix(".md").unwrap_or(&name).to_string();
     let mut to = trash.join(&name);
     let mut n = 1;
-    while to.exists() {
+    while taken(&to) {
         to = trash.join(format!("{stem} {n}.md"));
         n += 1;
     }
@@ -871,9 +1000,17 @@ fn move_to_trash(vault: &Path, rel: &str, expected: &[u8]) -> Result<(), WenlanE
     Ok(())
 }
 
+/// Whether a file has this name, here or kept only online by iCloud.
+fn taken(path: &Path) -> bool {
+    let online = path
+        .file_name()
+        .map(|name| path.with_file_name(format!(".{}.icloud", name.to_string_lossy())));
+    path.exists() || online.is_some_and(|online| online.exists())
+}
+
 fn rename_within(root: &Path, old: &str, new: &str) -> Result<(), WenlanError> {
     let to = root.join(new);
-    if to.exists() {
+    if taken(&to) {
         return Err(WenlanError::Conflict(
             "linked_vault_rename_target_exists".into(),
         ));
@@ -894,6 +1031,10 @@ fn read_seen(path: &Path) -> Result<Option<Seen>, WenlanError> {
     if !meta.is_file() {
         return Ok(None);
     }
+    #[cfg(test)]
+    if tests::UNREADABLE.with(|name| name.borrow().as_deref() == Some(path)) {
+        return Err(std::io::Error::other("cannot be read").into());
+    }
     let bytes = std::fs::read(path)?;
     Ok(Some(Seen {
         bytes,
@@ -903,13 +1044,18 @@ fn read_seen(path: &Path) -> Result<Option<Seen>, WenlanError> {
 
 /// Every `.md` file under `root`, relative with `/`, leaving out folders
 /// whose name starts with a dot (`.obsidian/`, `.trash/`, `.git/`), temporary
-/// files and symbolic links.
-fn markdown_files(root: &Path) -> Result<Vec<String>, WenlanError> {
+/// files and symbolic links. A note iCloud keeps only online is there as
+/// `.note.md.icloud`; its own name goes to `online_only`.
+fn markdown_files(
+    root: &Path,
+    online_only: &mut BTreeSet<String>,
+) -> Result<Vec<String>, WenlanError> {
     fn walk(
         dir: &Path,
         prefix: &str,
         depth: usize,
         out: &mut Vec<String>,
+        online_only: &mut BTreeSet<String>,
     ) -> Result<(), WenlanError> {
         if depth > DEPTH_LIMIT {
             return Ok(());
@@ -918,20 +1064,27 @@ fn markdown_files(root: &Path) -> Result<Vec<String>, WenlanError> {
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+            let at = |name: &str| {
+                if prefix.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{prefix}/{name}")
+                }
+            };
+            if let Some(hidden) = name.strip_prefix('.') {
+                let online = hidden.strip_suffix(".icloud");
+                if let Some(note) = online.filter(|note| note.to_lowercase().ends_with(".md")) {
+                    online_only.insert(at(note));
+                }
                 continue;
             }
             let file_type = entry.file_type()?;
             if file_type.is_symlink() {
                 continue;
             }
-            let rel = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
+            let rel = at(&name);
             if file_type.is_dir() {
-                walk(&entry.path(), &rel, depth + 1, out)?;
+                walk(&entry.path(), &rel, depth + 1, out, online_only)?;
             } else if file_type.is_file() && name.to_lowercase().ends_with(".md") {
                 out.push(rel);
                 if out.len() > FILE_LIMIT {
@@ -942,7 +1095,7 @@ fn markdown_files(root: &Path) -> Result<Vec<String>, WenlanError> {
         Ok(())
     }
     let mut out = Vec::new();
-    walk(root, "", 0, &mut out)?;
+    walk(root, "", 0, &mut out, online_only)?;
     Ok(out)
 }
 

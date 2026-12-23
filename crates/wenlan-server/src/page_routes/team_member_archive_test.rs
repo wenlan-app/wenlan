@@ -170,6 +170,9 @@ async fn a_members_archive_and_restore_are_recorded_as_that_member() {
     .await
     .unwrap()
     .into_test_json();
+    let crate::page_routes::LocalRevisions::List(revisions) = revisions else {
+        panic!("list revisions request returned exact-version text")
+    };
     let history = revisions.history;
     let kinds: Vec<_> = history
         .iter()

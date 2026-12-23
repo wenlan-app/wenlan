@@ -266,6 +266,45 @@ describe("GettingStarted", () => {
     expect(screen.queryByTestId("getting-started")).toBeNull();
   });
 
+  it("UX-HOME-9 asks for the restart until the tool has reached Wenlan, as Settings does", async () => {
+    const waiting = agent("codex", { last_seen_at: null });
+    vi.mocked(listAgents).mockResolvedValue([waiting]);
+    renderCard([]);
+    const line = await screen.findByTestId("getting-started-restart-line");
+    expect(line.textContent).toBe("Restart ChatGPT or Codex to finish");
+    expect(screen.queryByTestId("getting-started-done-line")).toBeNull();
+    // The next step stays open meanwhile.
+    expect(screen.getByTestId("getting-started").getAttribute("data-step")).toBe("pages");
+  });
+
+  it("asks for no restart while the tool is writing pages", async () => {
+    vi.mocked(listAgents).mockResolvedValue([agent("codex", { last_seen_at: null })]);
+    const working = { kind: "working", written: [], writing: true, stuck: false };
+    const state = {
+      view: working, stepView: working, cardView: working, waitingTotal: 3, onDemand: true, loaded: true, run: null,
+      tool: { family: "codex", name: "Codex" }, tools: [{ family: "codex", name: "Codex" }], chooseTool: vi.fn(),
+      toolName: "Codex", opensTool: true, command: "$wenlan steep", copied: false, waiting: null,
+      start: vi.fn(), copyCommand: vi.fn(), close: vi.fn(),
+    } as unknown as WritePagesState;
+    renderCard([], {}, state);
+    expect(await screen.findByTestId("getting-started-done-line")).toBeTruthy();
+    expect(screen.queryByTestId("getting-started-restart-line")).toBeNull();
+  });
+
+  it("asks for the restart on the asking step too", async () => {
+    vi.mocked(listAgents).mockResolvedValue([agent("codex", { last_seen_at: null })]);
+    renderCard([written]);
+    expect(await screen.findByTestId("getting-started-restart-line")).toBeTruthy();
+    expect(screen.getByTestId("getting-started").getAttribute("data-step")).toBe("recall");
+  });
+
+  it("says the tool is connected once it has reached Wenlan", async () => {
+    vi.mocked(listAgents).mockResolvedValue([agent("codex")]);
+    renderCard([]);
+    expect((await screen.findByTestId("getting-started-done-line")).textContent).toContain("is connected");
+    expect(screen.queryByTestId("getting-started-restart-line")).toBeNull();
+  });
+
   it("asks about a page the user wrote once a tool is connected", async () => {
     vi.mocked(listAgents).mockResolvedValue([agent("codex")]);
     renderCard([page({ title: "Garden plan" })]);

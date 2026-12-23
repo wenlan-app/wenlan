@@ -6,13 +6,6 @@ use crate::read_scope::ReadScope;
 use crate::WenlanError;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScopedPageVersion {
-    pub workspace: String,
-    pub version: i64,
-    pub incarnation: String,
-}
-
 /// Read the owner and its active edges together so a move, recreation or
 /// changed link set can be detected before presenting navigation targets.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,6 +17,13 @@ pub struct PageSourceSet {
 }
 
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedPageVersion {
+    pub workspace: Option<String>,
+    pub version: i64,
+    pub incarnation: String,
+}
 
 fn numbered_conditions(conditions: &[String], start: usize) -> String {
     let mut parameter = start;
@@ -176,7 +176,7 @@ pub struct OrphanLinkRow {
 }
 
 impl MemoryDB {
-    /// Snapshot page identity and version for the IDs exposed by a scoped read.
+    /// Snapshot page identity and version for IDs visible in the requested scope.
     pub async fn scoped_page_versions(
         &self,
         page_ids: &[String],
@@ -190,7 +190,7 @@ impl MemoryDB {
         for chunk in page_ids.chunks(400) {
             let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", chunk.len() + 1);
             let ids = (1..=chunk.len())
-                .map(|i| format!("?{i}"))
+                .map(|index| format!("?{index}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             let sql = format!(
@@ -198,29 +198,76 @@ impl MemoryDB {
             );
             let mut params = chunk
                 .iter()
-                .map(|id| libsql::Value::Text(id.clone()))
+                .map(|id| libsql::Value::from(id.as_str()))
                 .collect::<Vec<_>>();
-            params.extend(scope_value);
+            if let Some(value) = scope_value {
+                params.push(value);
+            }
             let mut rows = conn
                 .query(&sql, params)
                 .await
-                .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-            while let Some(row) = rows
-                .next()
-                .await
-                .map_err(|e| WenlanError::VectorDb(e.to_string()))?
-            {
+                .map_err(|error| WenlanError::VectorDb(format!("scoped_page_versions: {error}")))?;
+            while let Some(row) = rows.next().await.map_err(|error| {
+                WenlanError::VectorDb(format!("scoped_page_versions next: {error}"))
+            })? {
                 out.insert(
                     row.get::<String>(0).unwrap_or_default(),
                     ScopedPageVersion {
-                        workspace: row.get(1).unwrap_or_default(),
+                        workspace: row
+                            .get::<Option<String>>(1)
+                            .unwrap_or(None)
+                            .filter(|workspace| workspace != super::UNFILED_SPACE_ID),
                         version: row.get(2).unwrap_or_default(),
-                        incarnation: row.get(3).unwrap_or_default(),
+                        incarnation: row.get(3).map_err(|error| {
+                            WenlanError::VectorDb(format!(
+                                "scoped_page_versions incarnation: {error}"
+                            ))
+                        })?,
                     },
                 );
             }
         }
         Ok(out)
+    }
+    /// Read one page-history snapshot only while the page remains in scope.
+    pub async fn get_page_history_at_scoped(
+        &self,
+        page_id: &str,
+        version: i64,
+        scope: &ReadScope,
+    ) -> Result<Option<super::PageHistoryEntry>, WenlanError> {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 3);
+        let sql = format!(
+            "SELECT h.version, h.title, h.content, h.source_memory_ids, h.edited_by, h.created_at \
+             FROM page_history h JOIN pages p ON p.id = h.page_id \
+             WHERE h.page_id = ?1 AND h.version = ?2 AND h.version <= p.version{scope_sql}"
+        );
+        let mut params = vec![
+            libsql::Value::Text(page_id.to_string()),
+            libsql::Value::Integer(version),
+        ];
+        params.extend(scope_value);
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, params)
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let source_ids_json: String = row.get(3).unwrap_or_else(|_| "[]".to_string());
+        Ok(Some(super::PageHistoryEntry {
+            version: row.get(0).unwrap_or(0),
+            title: row.get(1).unwrap_or(None),
+            content: row.get(2).unwrap_or_default(),
+            source_memory_ids: serde_json::from_str(&source_ids_json).unwrap_or_default(),
+            edited_by: row.get(4).unwrap_or_default(),
+            created_at: row.get(5).unwrap_or(0),
+        }))
     }
 
     /// Pages in the caller's scope that have stored versions: the candidates a
@@ -296,7 +343,10 @@ impl MemoryDB {
             snapshot
                 .entry(page_id.clone())
                 .or_insert_with(|| ScopedPageVersion {
-                    workspace: row.get(5).unwrap_or_default(),
+                    workspace: row
+                        .get::<Option<String>>(5)
+                        .unwrap_or(None)
+                        .filter(|workspace| workspace != super::UNFILED_SPACE_ID),
                     version: row.get(6).unwrap_or_default(),
                     incarnation: row.get(7).unwrap_or_default(),
                 });

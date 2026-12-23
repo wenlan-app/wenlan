@@ -1546,7 +1546,7 @@ mod recent_endpoints_tests {
             (
                 "moved".to_string(),
                 wenlan_core::db::ScopedPageVersion {
-                    workspace: "a".into(),
+                    workspace: Some("a".into()),
                     incarnation: "same".into(),
                     version: 1,
                 },
@@ -1554,7 +1554,7 @@ mod recent_endpoints_tests {
             (
                 "changed".to_string(),
                 wenlan_core::db::ScopedPageVersion {
-                    workspace: "a".into(),
+                    workspace: Some("a".into()),
                     incarnation: "same".into(),
                     version: 1,
                 },
@@ -1562,7 +1562,7 @@ mod recent_endpoints_tests {
             (
                 "stable".to_string(),
                 wenlan_core::db::ScopedPageVersion {
-                    workspace: "a".into(),
+                    workspace: Some("a".into()),
                     incarnation: "same".into(),
                     version: 1,
                 },
@@ -1572,7 +1572,7 @@ mod recent_endpoints_tests {
             (
                 "changed".to_string(),
                 wenlan_core::db::ScopedPageVersion {
-                    workspace: "a".into(),
+                    workspace: Some("a".into()),
                     incarnation: "same".into(),
                     version: 2,
                 },
@@ -1580,7 +1580,7 @@ mod recent_endpoints_tests {
             (
                 "stable".to_string(),
                 wenlan_core::db::ScopedPageVersion {
-                    workspace: "a".into(),
+                    workspace: Some("a".into()),
                     incarnation: "same".into(),
                     version: 1,
                 },

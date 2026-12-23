@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowClockwise,
   Check,
   CheckCircle,
   MagicWand,
@@ -13,6 +14,7 @@ import { clipboardWrite, openToolWithPrompt, PROMPT_LINK_FAMILIES } from "../../
 import type { WritePagesState } from "../memory/askAi/WritePages";
 import { frontDoorFor } from "../memory/askAi/askInTool";
 import { resolveAgentActionName } from "../../lib/agents";
+import { restartNameForClient, seenFamiliesOf } from "../connect/connectionState";
 import {
   askablePages,
   connectedToolFamilies,
@@ -152,6 +154,14 @@ export function GettingStarted({
   const current = order.find((id) => !progress[id]) ?? order[order.length - 1]!;
   const stepNumber = order.indexOf(current) + 1;
   const toolName = promptFamily != null ? resolveAgentActionName(promptFamily, agents) : null;
+  // Added is not connected: until the tool these steps hand over to has reached
+  // Wenlan, Home says to restart it, as Settings does. A tool that holds
+  // material to write has reached Wenlan, whatever the roster says.
+  const writingNow = writePages?.stepView.kind === "working" && writePages.stepView.writing;
+  const restartLine = current !== "tool" && promptFamily != null && toolName && !writingNow
+    && !seenFamiliesOf(agents).has(promptFamily)
+    ? t("connectMatrix.restartToFinish", { name: restartNameForClient(promptFamily, toolName, t) })
+    : null;
   const doneLine = current === "tool"
     ? writePages && writePages.waitingTotal > 0 && writePages.waiting
       ? t("firstUse.checklist.doneLine.material", { what: writePages.waiting })
@@ -181,7 +191,12 @@ export function GettingStarted({
           <X aria-hidden="true" weight="regular" />
         </button>
       </header>
-      {doneLine ? (
+      {restartLine ? (
+        <p className="getting-started-done-line getting-started-restart-line" data-testid="getting-started-restart-line">
+          <ArrowClockwise aria-hidden="true" weight="bold" />
+          {restartLine}
+        </p>
+      ) : doneLine ? (
         <p className="getting-started-done-line" data-testid="getting-started-done-line">
           <Check aria-hidden="true" weight="bold" />
           {doneLine}

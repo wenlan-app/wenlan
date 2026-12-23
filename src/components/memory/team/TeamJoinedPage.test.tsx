@@ -61,4 +61,11 @@ describe("TeamJoinedPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(teamJoinedPage).toHaveBeenCalledTimes(2);
   });
+
+  it("UX-TEAM-MEMBER-3: a page that was withdrawn says so, without Retry", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({ state: "not_shared" });
+    renderPage();
+    expect(await screen.findByText("This page is no longer shared with you.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
 });

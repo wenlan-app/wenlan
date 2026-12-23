@@ -177,8 +177,9 @@ pub async fn build_member_page_history(
     visible_bases: &HashSet<String>,
     include_text: bool,
     scope: &ReadScope,
+    include_snapshots: bool,
 ) -> Result<crate::member_view::MemberRevisions, WenlanError> {
-    let (items, witnessed) = build_page_history_inner(
+    let (items, own) = build_page_history_inner(
         db,
         page,
         &mut entries,
@@ -187,8 +188,16 @@ pub async fn build_member_page_history(
         Some(scope),
     )
     .await?;
+    let witnessed = own.iter().map(|row| row.version).collect();
+    let snapshots = if include_snapshots {
+        own.into_iter()
+            .map(|row| (row.version, row.content))
+            .collect()
+    } else {
+        HashMap::new()
+    };
     Ok(crate::member_view::MemberRevisions::new(
-        page, entries, items, &witnessed,
+        page, entries, items, &witnessed, snapshots,
     ))
 }
 
@@ -199,7 +208,7 @@ async fn build_page_history_inner(
     visible_bases: &HashSet<String>,
     include_text: bool,
     shared_scope: Option<&ReadScope>,
-) -> Result<(Vec<PageHistoryItem>, HashSet<i64>), WenlanError> {
+) -> Result<(Vec<PageHistoryItem>, Vec<PageHistoryEntry>), WenlanError> {
     let page_id = page.id.as_str();
     let own = match shared_scope {
         Some(scope) => {
@@ -413,7 +422,7 @@ async fn build_page_history_inner(
         b.at.cmp(&a.at)
             .then_with(|| b.version.unwrap_or(0).cmp(&a.version.unwrap_or(0)))
     });
-    Ok((items, texts.keys().copied().collect()))
+    Ok((items, own))
 }
 
 #[cfg(test)]

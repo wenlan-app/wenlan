@@ -49,6 +49,8 @@ export function TeamJoinedPage({
           <span>{t("team.joinedUnreachable")}</span>
           <button type="button" className="spaces-quiet-action" onClick={() => void query.refetch()}>{t("team.joinedRetry")}</button>
         </div>
+      ) : joinedPage?.state === "not_shared" ? (
+        <p role="status">{t("team.joinedNotShared")}</p>
       ) : result ? (
         <>
           <div className="page-document-title-row team-joined-page-title-row">

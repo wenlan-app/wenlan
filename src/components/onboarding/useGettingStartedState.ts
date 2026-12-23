@@ -69,8 +69,8 @@ const COPIED_OR_ENTITY = new Set(["source", "imported", "entity"]);
 /** The AI tools the daemon knows, Wenlan's own identities excluded.
  *  Connecting a tool from the app registers it (`POST /api/agents`), so a row
  *  is the user's own act of connecting; the step does not also wait for the
- *  tool's first call, which happens outside the app and reads as "I did it,
- *  why isn't it done". */
+ *  tool's first call, which happens outside the app. Until that call the card
+ *  says to restart the tool instead of calling it connected. */
 export function connectedToolFamilies(agents: readonly AgentConnection[]): string[] {
   const families = new Set<string>();
   for (const agent of agents) {

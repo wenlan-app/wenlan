@@ -94,7 +94,7 @@ impl View {
             Self::Changes => project::<Vec<view::MemberChange>>(value),
             Self::Search => project::<view::MemberPages<view::MemberPage>>(value),
             Self::Page => project::<view::MemberPageRead>(value),
-            Self::Revisions => project::<view::MemberRevisions>(value),
+            Self::Revisions => project::<member_view::MemberRevisionsResponse>(value),
             Self::Sources => project::<member_view::MemberSources>(value),
             Self::Graph => project::<view::MemberGraph>(value),
             Self::ManualWrite => project::<view::MemberManualWrite>(value),
@@ -233,7 +233,7 @@ pub(crate) const CALLS: &[Call] = &[
         space: SpaceFrom::Page,
         need: Need::Read,
         output: View::Revisions,
-        query: &["include"],
+        query: &["include", "version"],
         rows: Rows::One,
     },
     Call {

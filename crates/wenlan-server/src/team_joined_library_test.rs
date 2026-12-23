@@ -394,6 +394,15 @@ async fn joined_team_page_reads_shared_source_and_redacts_private_source_text() 
     assert_eq!(json["sources"][0]["memory"]["body"], "Shared source text.");
     assert_eq!(json["sources"][1]["kind"], "private_source");
     assert!(json["sources"][1].get("memory").is_none());
+
+    // The server answers, but the page was withdrawn.
+    let (status, _, body) = daemon_get(
+        &format!("/api/team/joined/{TEAM_ID}/pages/withdrawn"),
+        person_headers(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"state": "not_shared"}));
     task.abort();
 }
 
