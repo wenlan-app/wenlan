@@ -1571,6 +1571,8 @@ export interface RulesSyncReport {
   proposals: PullbackCard[];
   message: string;
   bring_in_undo_id?: string;
+  /** Rule files restore left as they are, with their text before Wenlan. */
+  left_as_edited?: { tool: string; original?: string }[];
 }
 
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
@@ -1621,7 +1623,7 @@ export interface HeldSkill {
    *  all tools puts it in all of them. */
   leftOut?: string[];
   /** Who put it in the person's set; absent when that is not known. */
-  setBy?: { kind: "person_in_tool"; tool: string; also?: string[] } | { kind: "saved" } | { kind: "installed"; source: string } | { kind: "wenlan" };
+  setBy?: { kind: "person_in_tool"; tool: string; also?: string[] } | { kind: "saved"; by?: string } | { kind: "installed"; source: string } | { kind: "wenlan" };
   /** The managed tools whose skills folder holds it on disk now; absent for
    *  a Space's skill and without a setup. */
   delivered?: string[];
@@ -1940,6 +1942,8 @@ export interface TeamMembershipInfo {
   /** The team's owner made this person an admin, as the server last said. */
   admin?: boolean;
   library_spaces?: TeamSpaceAccess[];
+  /** The server no longer accepts this person's link. */
+  link_ended?: boolean;
 }
 
 /** A member and the key shown this once: show only `join_code`. */
@@ -2120,6 +2124,7 @@ export interface TeamLibrarySpace {
 
 export type JoinedTeamLibraryState =
   | { state: "ready"; spaces: TeamLibrarySpace[]; team_pages?: TeamPageSummary[]; truncated?: boolean }
+  /** Reason "link_ended": the server no longer accepts this person's link; only a new one helps. */
   | { state: "unreachable"; reason: string };
 
 export interface JoinedTeamLibrary {

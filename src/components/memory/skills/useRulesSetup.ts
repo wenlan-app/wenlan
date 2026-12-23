@@ -105,6 +105,13 @@ export function useRulesSetup(enabled = true, options?: StatusReadOptions): Rule
   return status.data.enabled ? status.data : undefined;
 }
 
+/** The setup as it stands before the first Bring in with tool sync still off:
+ *  nothing to show but the way to start. Approving the preview turns it on. */
+export function useRulesSetupOffer(enabled = true): RulesSetupStatus | undefined {
+  const { on, status, refused } = useStatusQuery(enabled);
+  return on && !refused && status.data && !status.data.enabled && status.data.can_adopt ? status.data : undefined;
+}
+
 /** Where the setup status read stands ({@link ReadHealth}), whether any answer
  *  is on screen, and Try again. */
 export function useRulesSetupRead(enabled = true, options?: StatusReadOptions): { health: ReadHealth; refused: boolean; hasData: boolean; loading: boolean; retry: () => void } {
@@ -161,10 +168,12 @@ export const FIRST_READ_CAP_MS = 120_000;
  *  and Try again, which starts the wait over. A first read that stopped
  *  without an answer (cancelled, never restarted) is started again, so the
  *  list never shows an endless spinner. */
-export function useReviewReadCap(review: ReturnType<typeof useRulesSetupReview>): { over: boolean; retry: () => void } {
+export function useReviewReadCap(review: ReturnType<typeof useRulesSetupReview>, reads = true): { over: boolean; retry: () => void } {
   const [started, setStarted] = useState(0);
   const [over, setOver] = useState(false);
-  const { isPending, fetchStatus, refetch } = review;
+  const { fetchStatus, refetch } = review;
+  // A list that is not read (tool sync is off) is not waited for either.
+  const isPending = reads && review.isPending;
   useEffect(() => {
     if (isPending && fetchStatus === "idle") void refetch();
   }, [isPending, fetchStatus, refetch]);

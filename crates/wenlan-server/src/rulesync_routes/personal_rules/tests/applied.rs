@@ -1787,6 +1787,27 @@ fn ux_chat_19_what_needs_the_person_waits_and_says_why() {
     assert!(change.lines.iter().all(|line| !line.text.contains("was:")));
 }
 
+/// UX-CHAT-19: lines Wenlan added from a page wait too, but the reply never
+/// calls them the person's.
+#[test]
+fn ux_chat_19_lines_wenlan_added_from_pages_are_not_called_the_persons() {
+    let (f, line) = super::merged_with_old_heading();
+    let before = shared(&f);
+    let outcome = ai_apply(&f, &ai_edit(&f, before.replace(&line, "")));
+    assert_eq!(
+        waits_because(&outcome),
+        "it would take out a line Wenlan added from a page."
+    );
+    let theirs = before.lines().find(|line| !line.trim().is_empty()).unwrap();
+    let without_both = before.replace(&line, "").replacen(theirs, "", 1);
+    let outcome = ai_apply(&f, &ai_edit(&f, without_both));
+    assert_eq!(
+        waits_because(&outcome),
+        "it would take out 1 of the person's lines and 1 Wenlan added from pages."
+    );
+    assert_eq!(shared(&f), before);
+}
+
 /// Undo puts back only the layers the change rewrote, and a later change to
 /// another layer survives it; one to the same layer refuses it.
 #[test]

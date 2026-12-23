@@ -74,6 +74,28 @@ class MaintainerGate(unittest.TestCase):
         path = "crates/wenlan-server/src/pages.rs"
         self.assertIn("security", check([path], gate.changed_lines(diff))[0])
 
+    def test_saved_key_and_team_join_changes_wait(self):
+        # The lines of #1789 that passed the gate before these rules.
+        config = "crates/wenlan-server/src/config_routes.rs"
+        self.assertIn("security", check([config], {config: ["+                cfg.external_llm_api_key = None;"]})[0])
+        self.assertEqual(check([config], {config: ["+            cfg.synthesis_model = Some(v);"]}), [])
+        team = "crates/wenlan-server/src/team_routes.rs"
+        self.assertIn("security", check([team], {team: ["+pub(crate) fn joining_person(headers: &HeaderMap)"]})[0])
+        self.assertEqual(check([team], {team: ["+    let name = space_label(&space);"]}), [])
+        library = "crates/wenlan-server/src/team_library_routes.rs"
+        self.assertIn("security", check([library], {library: ["-    human(&state, &member)?;"]})[0])
+
+    def test_removed_person_guard_waits(self):
+        path = "crates/wenlan-server/src/notes.rs"
+        for line in ("-    if !caller_is_person(headers) {", "-    require_local_reader(&headers)?;"):
+            self.assertIn("security", check([path], {path: [line]})[0])
+
+    def test_exact_path_rules_name_files_that_exist(self):
+        # A renamed file would otherwise drop out of the gate unseen.
+        for rule in RULES:
+            if rule.kind == "path" and "*" not in rule.glob:
+                self.assertTrue((ROOT / rule.glob).exists(), rule.glob)
+
     def test_bad_rule_is_refused(self):
         with self.assertRaises(ValueError):
             gate.parse_rules("path nope foo\n")

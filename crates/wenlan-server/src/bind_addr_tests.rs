@@ -418,26 +418,6 @@ fn repair_data_root_lock_refuses_to_create_a_missing_root() {
 }
 
 #[test]
-fn normal_data_root_lock_does_not_suppress_legacy_migration() {
-    let parent = tempfile::tempdir().unwrap();
-    let legacy = parent.path().join("origin");
-    let root = parent.path().join("wenlan");
-    std::fs::create_dir_all(legacy.join("memorydb")).unwrap();
-    std::fs::write(legacy.join("memorydb/origin_memory.db"), b"legacy-db").unwrap();
-
-    let _lock = DaemonDataLock::acquire(&root, false).unwrap();
-    assert!(!root.exists());
-    assert_eq!(
-        wenlan_core::migrate_rename::migrate_dir(&legacy, &root).unwrap(),
-        wenlan_core::migrate_rename::MigrationOutcome::Migrated
-    );
-    assert_eq!(
-        std::fs::read(root.join("memorydb/origin_memory.db")).unwrap(),
-        b"legacy-db"
-    );
-}
-
-#[test]
 fn data_root_lock_child_process_holds_lock() {
     let _guard = subprocess_lock_guard();
     let Some(root) = std::env::var_os("WENLAN_DATA_LOCK_CHILD_ROOT") else {

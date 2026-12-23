@@ -125,6 +125,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/team/spaces", post(handle_host_space))
         .route("/api/team/library/draft", get(library::draft))
         .route("/api/team/library/spaces", get(library::spaces))
+        .route("/api/team/library/reach", get(library::reach))
         .route("/api/team/library/sent", get(library::sent))
         .route("/api/team/library/terminal", post(library::terminal))
         .route("/api/team/rules/shared", get(rules::shared))
@@ -1135,6 +1136,12 @@ async fn joined_library_for_team(
                 Some(info.team),
                 wenlan_types::team_library::JoinedTeamLibraryState::Unreachable {
                     reason: unreachable_library_reason(&error),
+                },
+            ),
+            (Err(error), _) if error == remote::LINK_ENDED => (
+                fallback_team.clone(),
+                wenlan_types::team_library::JoinedTeamLibraryState::Unreachable {
+                    reason: wenlan_types::team_library::LINK_ENDED.into(),
                 },
             ),
             (Err(error), _) => (
