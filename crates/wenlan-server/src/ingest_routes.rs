@@ -460,9 +460,36 @@ async fn handle_ingest_webpage_inner(
     };
     // Same Space precedence as /api/memory/store: body, then header, then
     // the default Space.
-    let resolved_write_space = db
+    let mut resolved_write_space = db
         .resolve_write_space(&req.space, header_space.as_deref())
         .await?;
+    // One copy of a link is kept. A save that names another Space would take
+    // the copy away from the Space it is in; one that names none updates the
+    // copy where it is. `create_only` never replaces a copy, so it goes on to
+    // its own refusal.
+    if !create_only {
+        if let Some(saved_in) = db.saved_link_space(&req.url).await? {
+            if saved_in != resolved_write_space.space_name {
+                let names_none = req.space == wenlan_types::WriteSpaceTarget::Inherit
+                    && header_space.as_deref().is_none_or(|h| h.trim().is_empty());
+                if !names_none {
+                    return Err(ServerError::Conflict(
+                        wenlan_types::save_refusal::link_saved_elsewhere(
+                            &req.url,
+                            saved_in.as_deref(),
+                        ),
+                    ));
+                }
+                resolved_write_space = match saved_in {
+                    Some(space) => {
+                        db.resolve_write_space(&wenlan_types::WriteSpaceTarget::Named(space), None)
+                            .await?
+                    }
+                    None => wenlan_core::space_context::ResolvedWriteSpace::uncategorized(),
+                };
+            }
+        }
+    }
     // An agent saving a source it read elsewhere is a write like capture: a
     // disabled agent is refused, and the source records who saved it.
     let agent = crate::memory_routes::extract_agent_name(headers, None);

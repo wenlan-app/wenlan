@@ -28048,6 +28048,30 @@ impl MemoryDB {
         Ok(rest == Some(""))
     }
 
+    /// The Space the saved copy of a link is in (`Some(None)`: no Space), or
+    /// `None` when the link is not saved.
+    pub async fn saved_link_space(&self, url: &str) -> Result<Option<Option<String>>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT space FROM memories WHERE source = 'webpage' AND source_id = ?1 LIMIT 1",
+                libsql::params![url],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space: {e}")))?;
+        let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space row: {e}")))?
+        else {
+            return Ok(None);
+        };
+        let space = row
+            .get::<Option<String>>(0)
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space value: {e}")))?;
+        Ok(Some(crate::space_context::normalize_unfiled_space(space)))
+    }
+
     /// Check if similar content already exists in the memory store.
     /// Returns Some((source_id, cosine_similarity)) if a match is found,
     /// None otherwise. The caller compares similarity against their threshold.
