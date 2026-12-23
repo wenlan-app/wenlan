@@ -232,9 +232,9 @@ describe("owner web settings mappings", () => {
   });
 
   it("syncs a registered source for real instead of the preview simulation", async () => {
-    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0 });
+    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0, left_out: 4, queued_files: 5 });
     await expect(liveInvoke("sync_registered_source", { id: "src/1" })).resolves.toEqual({
-      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [],
+      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [], left_out: 4, queued_files: 5,
     });
     expect(last()).toMatchObject({ url: "/api/sources/src%2F1/sync", method: "POST" });
   });

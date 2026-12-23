@@ -138,7 +138,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
     doneAtRef.current = Date.now();
     setLocalAction({ kind: "done", result });
     onImportAccepted?.(result);
-    const msg = result.conversations_new > 0
+    const outcome = result.conversations_new > 0
       ? t("chatImport.importFlow.notificationImported", {
           conversations: result.conversations_new,
           memories: result.memories_stored,
@@ -148,7 +148,8 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
       : t("chatImport.importFlow.notificationAlreadyImported", {
           count: result.conversations_total,
         });
-    maybeNotify("Wenlan", msg);
+    const unreadable = unreadableChats(t, result);
+    maybeNotify("Wenlan", unreadable ? `${outcome} · ${unreadable}` : outcome);
   }, [onImportAccepted, t]);
 
   const beginImport = useCallback(async (operation: () => Promise<void>) => {
@@ -267,7 +268,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
             color: errored ? "var(--mem-status-danger-text)" : "var(--mem-text-secondary)",
           }}>
             {localAction?.kind === "reading" && t("chatImport.importFlow.importing")}
-            {localAction?.kind === "done" && formatDoneMessage(t, localAction.result, isRefining, pending)}
+            {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result)].filter(Boolean).join(" · ")}
             {localAction?.kind === "error" && (
               <>
                 <span style={{ display: "block" }}>{t("importView.importFailedTitle")}</span>
@@ -384,6 +385,13 @@ function importStageText(t: TFunction, stage: string): string {
     default:
       return stage;
   }
+}
+
+/** Chats of the export Wenlan had to leave out, if any. */
+function unreadableChats(t: TFunction, r: ImportChatExportResponse): string {
+  return r.conversations_unreadable
+    ? t("chatImport.importFlow.conversationsUnreadable", { count: r.conversations_unreadable })
+    : "";
 }
 
 function formatDoneMessage(

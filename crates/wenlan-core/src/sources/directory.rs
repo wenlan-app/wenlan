@@ -46,6 +46,8 @@ pub struct FolderScan {
     pub unreadable: Vec<PathBuf>,
     /// Files of a supported kind over its size limit.
     pub too_large: Vec<PathBuf>,
+    /// Files of a kind Wenlan does not read.
+    pub unsupported: Vec<PathBuf>,
 }
 
 impl FolderScan {
@@ -133,6 +135,8 @@ pub fn scan_folder(root: &Path) -> FolderScan {
 
     walk_recursive(root, root, &mut scan);
     scan.files.sort();
+    scan.too_large.sort();
+    scan.unsupported.sort();
     scan
 }
 
@@ -230,6 +234,8 @@ fn walk_recursive(root: &Path, dir: &Path, scan: &mut FolderScan) {
                 scan.files.push(path);
             } else if is_directory_format_supported(&path) {
                 scan.too_large.push(path);
+            } else {
+                scan.unsupported.push(path);
             }
         }
     }
@@ -244,6 +250,27 @@ fn size_limit(path: &Path) -> Option<u64> {
         "docx" => Some(super::docx::MAX_DOCX_SIZE),
         _ => None,
     }
+}
+
+/// Why a file someone picked by itself will not be read, and what to do about
+/// it. `None` when it is a supported kind within its size limit.
+pub fn refusal_for_file(path: &Path) -> Option<String> {
+    let Some(limit) = size_limit(path) else {
+        return Some(
+            "Wenlan cannot read this kind of file. It reads .md, .txt, .pdf and .docx. \
+             Save it as one of those and add that file."
+                .to_string(),
+        );
+    };
+    let size = fs::metadata(path).ok()?.len();
+    (size > limit).then(|| {
+        format!(
+            "This file is too large to read: {:.1} MB, and the limit for this kind is {} MB. \
+             Split it into smaller files and add those.",
+            size as f64 / (1024.0 * 1024.0),
+            limit / (1024 * 1024)
+        )
+    })
 }
 
 /// Check if a file is indexable: right extension and within size limits.
@@ -274,7 +301,10 @@ pub fn is_reserved_ingest_root(path: &Path, knowledge_path: &Path) -> bool {
 pub enum FileOutcome {
     /// File parsed into one or more provenance-stamped documents.
     Ingested(Vec<RawDocument>),
-    /// File was in-scope but produced nothing worth ingesting (image-only PDF,
+    /// File was not opened: an unsupported kind, or over its size limit.
+    /// Carries a human reason. Says nothing about the text it holds.
+    NotRead(String),
+    /// File was read but holds nothing worth ingesting (empty, image-only PDF,
     /// too-short text, quality-gate rejection). Carries a human reason.
     Skipped(String),
     /// File could not be parsed (read failure, malformed PDF). Carries detail.
@@ -303,11 +333,11 @@ pub fn file_to_documents(
 ) -> FileOutcome {
     let ext = match file_extension(path) {
         Some(ext) => ext,
-        None => return FileOutcome::Skipped("unsupported file (no extension)".to_string()),
+        None => return FileOutcome::NotRead("unsupported file (no extension)".to_string()),
     };
 
     let Some(size_limit) = size_limit(path) else {
-        return FileOutcome::Skipped(format!("unsupported file extension: .{ext}"));
+        return FileOutcome::NotRead(format!("unsupported file extension: .{ext}"));
     };
 
     let metadata = match fs::metadata(path) {
@@ -315,10 +345,10 @@ pub fn file_to_documents(
         Err(err) => return FileOutcome::Error(format!("metadata read failed: {err}")),
     };
     if !metadata.is_file() {
-        return FileOutcome::Skipped("path is not a regular file".to_string());
+        return FileOutcome::NotRead("path is not a regular file".to_string());
     }
     if metadata.len() > size_limit {
-        return FileOutcome::Skipped(format!(
+        return FileOutcome::NotRead(format!(
             "oversized .{ext} file: {} bytes exceeds {size_limit} bytes",
             metadata.len()
         ));
@@ -1092,7 +1122,7 @@ pub(crate) mod tests {
             .to_string()
             .contains("10 MiB"));
         assert!(
-            matches!(file_to_documents("folder", &path, None), FileOutcome::Skipped(reason) if reason.contains("oversized"))
+            matches!(file_to_documents("folder", &path, None), FileOutcome::NotRead(reason) if reason.contains("oversized"))
         );
     }
 
