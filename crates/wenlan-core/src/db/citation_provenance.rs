@@ -631,6 +631,53 @@ pub(super) async fn capture_sources_on(
     .await
 }
 
+/// A renamed document holds the same text, so the references just captured
+/// for `page_id` follow it to its new id and keep the trust they had: the
+/// capture that marked them affected is taken back.
+pub(super) async fn follow_renamed_source_on(
+    conn: &libsql::Connection,
+    page_id: &str,
+    old_id: &str,
+    new_id: &str,
+) -> Result<(), WenlanError> {
+    let key = key("page", &page_id)?;
+    let Some(page) = page_on(conn, page_id).await? else {
+        return Ok(());
+    };
+    let Some(mut saved) = load::<CitationProvenance>(conn, &key)
+        .await?
+        .filter(|saved| matches_page(saved, &page))
+    else {
+        return Ok(());
+    };
+    saved.impacts.pop();
+    // What an earlier change of this page version affected stays affected.
+    saved.affected_locators = saved
+        .impacts
+        .iter()
+        .filter(|impact| impact.page_version == saved.version)
+        .flat_map(|impact| impact.source_ids.iter().cloned())
+        .collect();
+    for locators in [&mut saved.affected_locators, &mut saved.historical_locators] {
+        if locators.remove(old_id) {
+            locators.insert(new_id.to_string());
+        }
+    }
+    for impact in &mut saved.impacts {
+        for id in &mut impact.source_ids {
+            if id == old_id {
+                *id = new_id.to_string();
+            }
+        }
+    }
+    for citation in &mut saved.citations {
+        if citation.locator == old_id {
+            citation.locator = new_id.to_string();
+        }
+    }
+    save(conn, &key, &saved).await
+}
+
 async fn exact_space_source(
     conn: &libsql::Connection,
     space_id: &str,

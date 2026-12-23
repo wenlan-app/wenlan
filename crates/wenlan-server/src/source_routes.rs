@@ -2815,7 +2815,7 @@ mod tests {
             wenlan_core::post_write::PageWrite::Create {
                 page_id: Some(&old_source_page_id),
                 req: wenlan_types::requests::CreateConceptRequest {
-                    title: "Original Source Page".to_string(),
+                    title: "document".to_string(),
                     content: "Source Page body survives an identical-content rename.".to_string(),
                     summary: None,
                     entity_id: None,
@@ -2900,6 +2900,8 @@ mod tests {
             .unwrap()
             .expect("SOURCE Page identity should move with the file");
         assert_eq!(renamed_page.version, 1);
+        assert_eq!(renamed_page.title, "document_renamed");
+        assert_eq!(new_chunks[0].title, "document_renamed");
 
         // New sync_state exists with the new path.
         assert!(
