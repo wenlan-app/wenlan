@@ -49,7 +49,8 @@ function isSelf(id: string, context: WriterContext): boolean {
 function personWriter(id: string, context: WriterContext, via: "app" | "file" | "unknown" = "unknown"): Writer {
   if (isSelf(id, context)) return { kind: "you", via };
   const person = members(context).get(id);
-  return person ? { kind: "teammate", id: person.id, name: person.name } : { kind: "unnamed" };
+  // Before the member list loads a person is still a person, never a tool.
+  return { kind: "teammate", id, name: person?.name ?? context.t("sharing.aTeammate") };
 }
 
 function toolWriter(rawId: string, context: WriterContext): Writer {
@@ -59,12 +60,11 @@ function toolWriter(rawId: string, context: WriterContext): Writer {
   return { kind: "tool", id, name };
 }
 
-function escapedToolWriter(rawName: string): Writer {
+function escapedToolWriter(rawName: string, context: WriterContext): Writer {
   const name = rawName.trim();
   if (!name) return { kind: "unnamed" };
-  // A tool that calls itself the person is an AI tool with that name in quotes, never "you" (UX-SKILL-14).
-  const called = isThePerson(name) || /^(you|你)$/iu.test(name) ? `“${name}”` : name;
-  return { kind: "tool", id: name, name: called };
+  // `tool:<name>` is a tool that called itself that, even "you" or "the terminal": an AI tool, name in quotes (UX-SKILL-14).
+  return { kind: "tool", id: name, name: context.t("sharing.selfNamedAi", { name }) };
 }
 
 function memberAiWriter(id: string, context: WriterContext): Writer {
@@ -88,7 +88,7 @@ function ownerAiWriter(context: WriterContext): Writer | null {
 
 function aiToolWriter(rawId: string, context: WriterContext): Writer {
   const id = rawId.trim();
-  if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5));
+  if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5), context);
   const teamWriter = teamToolWriter(id, context);
   if (teamWriter) return teamWriter;
   const ownerWriter = ownerAiWriter(context);
@@ -123,7 +123,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (isThePerson(agent)) return { kind: "you", via: "unknown" };
     if (isUnnamedAgent(agent) || PERSON_ID.test(agent)) return { kind: "unnamed" };
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
-    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
+    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context);
     if (agent.startsWith("ai:")) return aiToolWriter(agent.slice(3), context);
     return teamToolWriter(agent, context) ?? storedTeamToolWriter(agent, context) ?? toolWriter(agent, context);
   }
@@ -152,14 +152,14 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     };
   }
   if (isWenlanWriter(editedBy)) return { kind: "wenlan" };
-  if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5));
+  if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context);
   if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context);
   if (editedBy === "terminal") return toolWriter("terminal", context);
   if (editedBy === "rule_save" && agent === RULE_REMOVED_IN_APP) return { kind: "you", via: "app" };
   if (editedBy === "agent_refresh" || editedBy === "agent_create" || editedBy === "person_asked"
       || editedBy === "own_device_ai" || editedBy === "rule_save") {
     if (!agent) return { kind: "unnamed" };
-    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
+    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context);
     const teamTool = teamToolWriter(agent, context);
     if (teamTool) return teamTool;
     const ownerTool = ownerAiWriter(context);
