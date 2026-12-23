@@ -385,6 +385,7 @@ async fn ingest_chat_export(
         vendor: vendor_str,
         conversations_total: batch.conversations.len(),
         conversations_new: result.conversations_ingested,
+        conversations_updated: result.conversations_updated,
         conversations_skipped_existing: result.conversations_skipped_existing,
         memories_stored: result.memories_stored,
         originals_kept: result.originals_kept,

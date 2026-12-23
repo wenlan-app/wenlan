@@ -65186,6 +65186,36 @@ impl MemoryDB {
         Ok(count)
     }
 
+    /// Replace one imported chat turn with the longer text a newer export
+    /// holds for it, keeping its row and so every citation of it.
+    pub async fn extend_raw_import_memory(
+        &self,
+        row_id: &str,
+        content: &str,
+    ) -> Result<(), WenlanError> {
+        let embedding = self
+            .generate_embeddings_blocking(vec![content.to_string()])
+            .await?
+            .pop()
+            .ok_or_else(|| WenlanError::Embedding("extend import: no embedding".into()))?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories
+             SET content = ?2, embedding = vector32(?3), word_count = ?4, last_modified = ?5
+             WHERE id = ?1",
+            libsql::params![
+                row_id,
+                content,
+                Self::vec_to_sql(&embedding),
+                content.split_whitespace().count() as i64,
+                chrono::Utc::now().timestamp(),
+            ],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("extend import memory: {e}")))?;
+        Ok(())
+    }
+
     // ===== ImportState CRUD =====
 
     /// Create a new import-state row in the `parsing` stage.

@@ -6319,6 +6319,7 @@ export interface ImportChatExportResponse {
   vendor: string;
   conversations_total: number;
   conversations_new: number;
+  conversations_updated?: number;
   conversations_skipped_existing: number;
   memories_stored: number;
 }

@@ -4272,6 +4272,8 @@ const en = {
         "Imported {{conversations}} conversations ({{memories}} memories) from {{vendor}}",
       notificationAlreadyImported:
         "All {{count}} conversations already imported",
+      conversationsUpdated_one: "{{count}} conversation went on since the last import; its new messages were added",
+      conversationsUpdated_other: "{{count}} conversations went on since the last import; their new messages were added",
       stageInBackground: " · {{stage}} in background",
       conversationsImported:
         "{{count}} conversations imported from {{vendor}}{{stageSuffix}}",
@@ -8950,6 +8952,8 @@ const zhHans = {
         "已从 {{vendor}} 导入 {{conversations}} 个对话（{{memories}} 条记忆）",
       notificationAlreadyImported:
         "全部 {{count}} 个对话都已导入过",
+      conversationsUpdated_one: "{{count}} 个对话在上次导入后有新消息，已补上",
+      conversationsUpdated_other: "{{count}} 个对话在上次导入后有新消息，已补上",
       stageInBackground: " · {{stage}} 在后台进行",
       conversationsImported:
         "已从 {{vendor}} 导入 {{count}} 个对话{{stageSuffix}}",
@@ -13620,6 +13624,8 @@ const zhHant = {
         "已從 {{vendor}} 匯入 {{conversations}} 個對話（{{memories}} 則記憶）",
       notificationAlreadyImported:
         "全部 {{count}} 個對話都已匯入過",
+      conversationsUpdated_one: "{{count}} 個對話在上次匯入後有新訊息，已補上",
+      conversationsUpdated_other: "{{count}} 個對話在上次匯入後有新訊息，已補上",
       stageInBackground: " · {{stage}} 在背景進行",
       conversationsImported:
         "已從 {{vendor}} 匯入 {{count}} 個對話{{stageSuffix}}",
