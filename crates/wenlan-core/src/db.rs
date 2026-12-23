@@ -65163,8 +65163,11 @@ impl MemoryDB {
                 // `url` is where the conversation opens in the vendor's app
                 // ("open in the original AI tool"); the vendor and its
                 // conversation id are in `source_id` and the session row.
-                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit)
-                 VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13)",
+                // A chat already stored may have been moved: its new messages go
+                // to the Space it is in now.
+                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit, space)
+                 VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13,
+                         COALESCE((SELECT space FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), ?14))",
                 libsql::params![
                     memory_id,
                     content.clone(),
@@ -65180,6 +65183,7 @@ impl MemoryDB {
                     crate::chat_import::Vendor::from_source_id(source_id)
                         .map(|(vendor, id)| vendor.conversation_url(id)),
                     semantic_unit,
+                    UNFILED_SPACE_ID,
                 ],
             ).await {
                 let _ = conn.execute("ROLLBACK", ()).await;

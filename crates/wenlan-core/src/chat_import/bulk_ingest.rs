@@ -109,7 +109,8 @@ struct PendingConversation<'a> {
 
 /// Compare an already imported conversation with a newer export of it. A
 /// message is matched by its text, so one that is stored is never stored
-/// again.
+/// again. A chat none of whose stored text is in the export was rewritten in
+/// Wenlan: it gets nothing, or the original would come back beside it.
 fn pending_for_existing<'a>(
     conv: &'a ParsedConversation,
     stored: Vec<(String, i64, String)>,
@@ -149,11 +150,11 @@ fn pending_for_existing<'a>(
             *matched = true;
         }
     }
-    // Only what follows the last stored message is new. A gap before it is a
-    // message the person deleted or edited since, which must not come back.
-    let went_on_at = matched.iter().rposition(|matched| *matched);
-    let first_new = went_on_at.map_or(0, |last| last + 1);
-    pending.new = (next_index..).zip(&conv.messages[first_new..]).collect();
+    // `next_index` is 0 only when nothing is stored.
+    if next_index == 0 || matched.contains(&true) {
+        let unmatched = conv.messages.iter().zip(&matched).filter(|(_, m)| !**m);
+        pending.new = (next_index..).zip(unmatched.map(|(msg, _)| msg)).collect();
+    }
     pending
 }
 
@@ -779,19 +780,47 @@ mod tests {
         );
         assert_eq!(unembedded(&db_arc, "c1").await, 0);
 
-        // A message the person deleted does not come back.
+        // The person moved the chat, then edited an earlier message in the
+        // vendor's app: the edited message joins the chat where it is now.
+        let source_id = Vendor::Claude.build_source_id("c1");
+        db_arc.create_space("Travel", None, false).await.unwrap();
         db_arc
-            .execute_batch_for_test("DELETE FROM memories WHERE chunk_index = 1")
-            .await;
-        let result = bulk_import_conversations(
-            db_arc.clone(),
-            &[make_convo("c1", &later)],
-            noop_emitter(),
-            "imp_test",
-        )
-        .await
-        .unwrap();
-        assert_eq!(result.memories_stored, 0);
+            .update_memory_space(&source_id, "Travel")
+            .await
+            .unwrap();
+        let mut edited = later;
+        edited[2] = "User: and back on Sunday?\nAssistant: At 17:10.";
+        let import_edited = || async {
+            bulk_import_conversations(
+                db_arc.clone(),
+                &[make_convo("c1", &edited)],
+                noop_emitter(),
+                "imp_test",
+            )
+            .await
+            .unwrap()
+            .memories_stored
+        };
+        assert_eq!(import_edited().await, 1);
+        let rows = db_arc
+            .get_memories_by_source_id("memory", &source_id)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[5].content, edited[2]);
+        assert_eq!(
+            db_arc
+                .scalar_for_test("SELECT COUNT(*) FROM memories WHERE space = 'Travel'")
+                .await,
+            6
+        );
+
+        // A chat the person rewrote in Wenlan does not get its original back.
+        db_arc
+            .update_memory(&source_id, "Ferry booked for Sunday.")
+            .await
+            .unwrap();
+        assert_eq!(import_edited().await, 0);
     }
 
     #[tokio::test]
