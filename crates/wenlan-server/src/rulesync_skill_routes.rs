@@ -217,6 +217,7 @@ pub(crate) fn save_skill_on(
                                 kept_in_place: Vec::new(),
                                 proposals: Vec::new(),
                                 bring_in_undo_id: None,
+                                left_as_edited: Vec::new(),
                                 message,
                             },
                         ),
@@ -1113,6 +1114,7 @@ fn saved(name: String, unchanged: bool) -> SaveSkillResult {
             kept_in_place: Vec::new(),
             proposals: Vec::new(),
             bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
             message: format!(
                 "{} Run `wenlan rules status --sync` to retry delivery. {error:#}",
                 if unchanged {
@@ -1434,6 +1436,9 @@ struct Variants<Content = Vec<u8>> {
     /// The tool folder the person wrote this skill in and shared it from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written_in: Option<PathBuf>,
+    /// The AI tool whose save this text is; `None` when it is the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_by: Option<String>,
     installed_at: i64,
     updated_at: i64,
 }
@@ -1448,6 +1453,7 @@ impl<Content> Default for Variants<Content> {
             shared_reviewed: BTreeSet::new(),
             reviewed_tools: BTreeSet::new(),
             written_in: None,
+            saved_by: None,
             installed_at: 0,
             updated_at: 0,
         }
@@ -1738,6 +1744,11 @@ impl SkillState<Vec<u8>> {
                 ..Default::default()
             });
         variants.updated_at = now;
+        // The text every tool gets is the one the lists show; one tool's own
+        // copy says nothing about who wrote that.
+        if scope == SavedSkillScope::Shared || variants.shared.is_none() {
+            variants.saved_by = None;
+        }
         match scope {
             SavedSkillScope::Shared => {
                 variants.shared = Some(files);
@@ -1756,6 +1767,17 @@ impl SkillState<Vec<u8>> {
                     variants.tool_modes.insert(tool, modes);
                 }
             }
+        }
+    }
+
+    /// The AI tool whose save the kept text of `name` is.
+    fn saved_by(&self, name: &str) -> Option<String> {
+        self.kept.get(name)?.saved_by.clone()
+    }
+
+    fn credit(&mut self, name: &str, saved_by: Option<String>) {
+        if let Some(skill) = self.kept.get_mut(name) {
+            skill.saved_by = saved_by;
         }
     }
 
@@ -1964,6 +1986,7 @@ impl SkillState<Vec<u8>> {
                 kept_in_place: Vec::new(),
                 proposals: Vec::new(),
                 bring_in_undo_id: None,
+                left_as_edited: Vec::new(),
                 message,
             },
         ))
@@ -2604,7 +2627,19 @@ impl SkillState<Vec<u8>> {
         if let (Some(folder), Some(skill)) = (written_in, self.kept.get_mut(&name)) {
             skill.written_in = Some(folder);
         }
-        self.proposals.remove(&id);
+        let draft = self.proposals.remove(&id);
+        let listed = scope == SavedSkillScope::Shared
+            || self
+                .kept
+                .get(&name)
+                .is_some_and(|skill| skill.shared.is_none());
+        if let (Some(Candidate::Agent { agent, .. }), true) =
+            (draft.map(|draft| draft.source), listed)
+        {
+            // The terminal's own name says neither which tool it was nor that
+            // it was the person.
+            self.credit(&name, Some(agent).filter(|agent| agent != "wenlan-cli"));
+        }
         // Other versions were drafted on the skill as it was: they go.
         self.parked.retain(|_, draft| draft.name != name);
         let parked = &self.parked;
@@ -2806,6 +2841,7 @@ fn map_variants<From, To>(
         shared_reviewed: variants.shared_reviewed,
         reviewed_tools: variants.reviewed_tools,
         written_in: variants.written_in,
+        saved_by: variants.saved_by,
         installed_at: variants.installed_at,
         updated_at: variants.updated_at,
     })
@@ -2839,6 +2875,7 @@ fn map_skill_state<From, To>(
                 tools: sent.tools,
                 before: map_skill_files(sent.before, map)?,
                 before_modes: sent.before_modes,
+                before_by: sent.before_by,
                 reviewed: sent.reviewed,
                 after: map_skill_files(sent.after, map)?,
                 after_modes: sent.after_modes,
@@ -2859,6 +2896,7 @@ fn map_skill_state<From, To>(
                 tools: flowed.tools,
                 before: map_skill_files(flowed.before, map)?,
                 before_modes: flowed.before_modes,
+                before_by: flowed.before_by,
                 reviewed: flowed.reviewed,
                 after: map_skill_files(flowed.after, map)?,
                 after_modes: flowed.after_modes,
@@ -3399,6 +3437,19 @@ pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
         return Ok(BTreeSet::new());
     }
     Ok(SkillStore::open(data)?.state.kept.into_keys().collect())
+}
+
+/// The AI tool that saved each kept skill, for the skills one did.
+pub(crate) fn kept_skill_savers(data: &Path) -> Result<BTreeMap<String, String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeMap::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .kept
+        .into_iter()
+        .filter_map(|(name, variants)| Some((name, variants.saved_by?)))
+        .collect())
 }
 
 /// The tool folders the person chose to leave out of Wenlan (removed from

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::names::{collision_stem, file_stem, same_file_name, MAX_STEM_BYTES};
+use super::names::{collision_stem, file_name_key, file_stem, MAX_STEM_BYTES};
 use super::page::{self, Basis, Citation, Locator, PageFile, PageKind};
 
 #[test]
@@ -36,9 +36,9 @@ fn a_taken_name_gets_the_end_of_the_id() {
     let long = collision_stem(&"a".repeat(MAX_STEM_BYTES), "page_123456");
     assert!(long.len() <= MAX_STEM_BYTES);
     assert!(long.ends_with("-123456"));
-    assert!(same_file_name("Trip Plan", "trip plan"));
-    assert!(same_file_name("Café", "CAFE\u{301}"));
-    assert!(!same_file_name("Trip", "Trips"));
+    assert_eq!(file_name_key("Trip Plan"), file_name_key("trip plan"));
+    assert_eq!(file_name_key("Café"), file_name_key("CAFE\u{301}"));
+    assert_ne!(file_name_key("Trip"), file_name_key("Trips"));
 }
 
 fn sample() -> PageFile {

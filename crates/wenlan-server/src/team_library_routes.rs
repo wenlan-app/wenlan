@@ -1513,6 +1513,22 @@ pub(super) async fn spaces(
     .await
 }
 
+/// The Spaces kept only in this computer's team library and who can use
+/// them, for `wenlan team status`. The person's own: `GET /api/team` answers
+/// AI tools too and leaves these out.
+pub(super) async fn reach(
+    State(shared): State<crate::state::SharedState>,
+    headers: HeaderMap,
+) -> Response {
+    person_read(
+        &shared,
+        &headers,
+        "Use the team host's own terminal to read its Spaces.",
+        |_, _, reader| Ok(Json(reader.reach()).into_response()),
+    )
+    .await
+}
+
 /// Where this computer's owner has sent one personal page or memory: each
 /// live team copy with its destination and the time that version was sent.
 pub(super) async fn sent(

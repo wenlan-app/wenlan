@@ -65,6 +65,20 @@ export function normalizeContent(text: string): string {
   return normalizeLine(text);
 }
 
+/** The items as list lines, or null unless the markers count 1, 2, 3…: text
+ *  like "(Dec 11) … (v 12)" is prose, and splitting it cuts its preview. */
+function splitNumbered(text: string, marker: RegExp): string | null {
+  const [prefix, ...rest] = text.split(marker);
+  if (rest.length < 4) return null;
+  const lines = prefix.trim() ? [prefix.replace(/,\s*$/, "").trim()] : [];
+  for (let i = 0; i < rest.length; i += 2) {
+    if (Number(rest[i]) !== i / 2 + 1) return null;
+    const item = rest[i + 1].replace(/,\s*$/, "").trim();
+    if (item) lines.push("- " + item);
+  }
+  return lines.join("\n");
+}
+
 function normalizeLine(text: string): string {
   if (!text.trim()) return text;
 
@@ -75,40 +89,12 @@ function normalizeLine(text: string): string {
     return text.split("|").map((s) => s.trim()).join("\n");
   }
 
-  // Inline numbering: "(1) item, (2) item" or "1) item, 2) item"
-  const parenNumMatches = text.match(/\(\d+\)/g);
-  if (parenNumMatches && parenNumMatches.length >= 2) {
-    const parts = text.split(/\(\d+\)\s*/);
-    const lines: string[] = [];
-    if (parts[0].trim()) {
-      // Keep the prefix as-is (preserve trailing colon for labels like "Origin needs:")
-      lines.push(parts[0].replace(/,\s*$/, "").trim());
-    }
-    for (let i = 1; i < parts.length; i++) {
-      if (parts[i].trim()) {
-        lines.push("- " + parts[i].replace(/,\s*$/, "").trim());
-      }
-    }
-    return lines.join("\n");
-  }
-
-  // Bare numbered items: "1) item, 2) item, 3) item"
-  // Excludes rewritten citation links, e.g. "[1](#citation:1)" — the ")" there
-  // closes a markdown link destination, not a list marker.
-  const bareNumMatches = text.match(/(?<!#citation:)\b\d+\)/g);
-  if (bareNumMatches && bareNumMatches.length >= 2) {
-    const parts = text.split(/(?<!#citation:)\b\d+\)\s*/);
-    const lines: string[] = [];
-    if (parts[0].trim()) {
-      lines.push(parts[0].replace(/,\s*$/, "").trim());
-    }
-    for (let i = 1; i < parts.length; i++) {
-      if (parts[i].trim()) {
-        lines.push("- " + parts[i].replace(/,\s*$/, "").trim());
-      }
-    }
-    return lines.join("\n");
-  }
+  // Inline numbering: "(1) item, (2) item", then "1) item, 2) item".
+  // The bare form excludes a ")" that closes an open "(": "(was Dec 1)", or a
+  // rewritten citation link such as "[1](#citation:1)".
+  const numbered = splitNumbered(text, /\((\d+)\)\s*/)
+    ?? splitNumbered(text, /\b(\d+)\)(?<!\([^()]*\))\s*/);
+  if (numbered) return numbered;
 
   // Long prose: >200 chars with no structure — insert paragraph breaks
   if (text.length > 200) {
@@ -243,7 +229,7 @@ export function extractPreview(
         return trimmed.slice(0, sentenceEnd + 1);
       }
       if (trimmed.length <= 120) return trimmed;
-      return trimmed.slice(0, 120) + "...";
+      return trimmed.slice(0, 120) + " …";
     }
 
     case "mixed": {

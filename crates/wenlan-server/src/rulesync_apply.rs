@@ -756,57 +756,56 @@ impl FileRoot {
         #[cfg(not(windows))]
         let mut incoming_file = None;
         if let Snapshot::File { bytes, .. } = desired {
-            let mut options = OpenOptions::new();
-            options
-                .write(true)
-                .create_new(true)
-                .follow(FollowSymlinks::No);
-            #[cfg(unix)]
-            options.mode(0o600);
-            let mut incoming = parent.open_with(temp_name, &options)?;
-            #[cfg(unix)]
-            wenlan_core::rulesync_personal_files::require_plain_unix_acl(&incoming)?;
-            #[cfg(windows)]
-            copy_windows_dacl(
-                &open_windows_entry(&parent, name)?,
-                &open_windows_entry(&parent, temp_name)?,
-            )?;
-            incoming.write_all(bytes)?;
-            incoming.sync_all()?;
+            let written = write_key_temp(&parent, name, temp_name, bytes);
+            if written.is_err() {
+                // A half-written temp must never be taken for the settings.
+                self.remove_key_temp_in(&parent, temp_name)?;
+            }
             #[cfg(not(windows))]
             {
-                incoming_file = Some(incoming);
+                incoming_file = Some(written?);
+            }
+            #[cfg(windows)]
+            drop(written?);
+        }
+
+        // Until the replacement itself, nothing needs the temp: a check that
+        // refuses or fails takes it away, so it can never bring back a
+        // settings file the person deletes later.
+        let unchanged = (|| {
+            let current_parent = self
+                .open_parent_checked(relative_parent, false, true)?
+                .ok_or_else(invalid_path)?;
+            if !same_directory(&parent, &current_parent)?
+                || !matches_leaf_with(&parent, name, seen, read_single_link_leaf)?
+            {
+                return Ok(false);
             }
             #[cfg(windows)]
             {
-                drop(incoming);
+                let old = open_windows_entry(&parent, name)?;
+                check_windows_replacement(&old)?;
+                if matches!(desired, Snapshot::File { .. }) {
+                    let incoming = open_windows_entry(&parent, temp_name)?;
+                    prepare_windows_file_replacement(&old, &incoming)?;
+                }
             }
-        }
-
-        let current_parent = self
-            .open_parent_checked(relative_parent, false, true)?
-            .ok_or_else(invalid_path)?;
-        if !same_directory(&parent, &current_parent)?
-            || !matches_leaf_with(&parent, name, seen, read_single_link_leaf)?
-        {
+            Ok::<bool, io::Error>(true)
+        })();
+        if !matches!(unchanged, Ok(true)) {
             self.remove_key_temp_in(&parent, temp_name)?;
+            unchanged?;
             return Ok(ApplyOutcome::ChangedSincePlan);
         }
         #[cfg(windows)]
         {
-            let old = open_windows_entry(&parent, name)?;
-            check_windows_replacement(&old)?;
             if matches!(desired, Snapshot::File { .. }) {
-                let incoming = open_windows_entry(&parent, temp_name)?;
-                prepare_windows_file_replacement(&old, &incoming)?;
-                drop(incoming);
-                drop(old);
                 // ReplaceFileW's backup argument is null: no displaced copy
                 // of the key-bearing file is created.
-                windows_paths::replace_file(&parent, name, &parent, temp_name)
-                    .map_err(windows_permissions_error)?;
+                if let Err(error) = windows_paths::replace_file(&parent, name, &parent, temp_name) {
+                    settle_failed_key_replace(&parent, name, temp_name, error)?;
+                }
             } else {
-                drop(old);
                 parent.remove_file(name)?;
             }
         }
@@ -826,8 +825,16 @@ impl FileRoot {
         }
         #[cfg(windows)]
         if let Snapshot::File { mode, .. } = desired {
-            let replaced = open_windows_entry(&parent, name)?;
-            mode.set(&replaced)?;
+            use cap_std::fs::OpenOptionsExt as _;
+            // Windows changes a file's read-only mark only through a handle
+            // opened for it.
+            const FILE_READ_ATTRIBUTES: u32 = 0x80;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+            let mut options = OpenOptions::new();
+            options
+                .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+                .follow(FollowSymlinks::No);
+            mode.set(&parent.open_with(name, &options)?)?;
         }
         #[cfg(test)]
         crash_at("key-renamed", name);
@@ -849,6 +856,71 @@ impl FileRoot {
             return Ok(());
         };
         self.remove_key_temp_in(&parent, name)
+    }
+
+    /// [`Self::cleanup_key_temp`] for a write that recorded the SHA-256 of
+    /// what it was writing. On Windows an interrupted replacement can leave
+    /// that temp as the only copy of the settings; complete, it takes the
+    /// missing file's place instead of being removed. `lost` says the last
+    /// write ended with no settings file there: when one is back, its tool
+    /// made it new, and the temp still holds the person's earlier settings.
+    /// A stop before that was saved shows as a file that is neither `seen`,
+    /// the SHA-256 of the replaced file, nor `wanted`.
+    pub(crate) fn recover_key_temp(
+        &self,
+        destination: &Path,
+        temp: &Path,
+        wanted: Option<&str>,
+        seen: Option<&str>,
+        lost: bool,
+    ) -> io::Result<()> {
+        #[cfg(windows)]
+        if let Some(wanted) = wanted {
+            let (relative_parent, name) = entry_path(destination)?;
+            let (temp_parent, temp_name) = entry_path(temp)?;
+            if temp_parent != relative_parent {
+                return Err(invalid_path());
+            }
+            if let Some(parent) = self.open_parent_checked(relative_parent, false, true)? {
+                let missing = match parent.symlink_metadata(name) {
+                    Ok(_) => false,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                    Err(error) => return Err(error),
+                };
+                let digest = |path| -> io::Result<Option<String>> {
+                    Ok(match self.read(path, false)? {
+                        Snapshot::File { bytes, .. } => Some(key_digest(&bytes)),
+                        _ => None,
+                    })
+                };
+                if missing {
+                    if digest(temp)?.as_deref() == Some(wanted) {
+                        return rename_vacant(&parent, temp_name, &parent, name);
+                    }
+                } else if (lost || seen.is_some()) && digest(temp)?.as_deref() == Some(wanted) {
+                    let live = digest(destination)?;
+                    if live.as_deref() != seen && live.as_deref() != Some(wanted) {
+                        if lost {
+                            return Err(io::Error::new(
+                                io::ErrorKind::AlreadyExists,
+                                new_file_since(destination, temp),
+                            ));
+                        }
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            format!(
+                                "Wenlan stopped while writing {}, and that file changed since. The settings Wenlan was writing are in {}. Copy what you need from it, then delete it",
+                                destination.display(),
+                                temp.display()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (wanted, seen, lost);
+        self.cleanup_key_temp(destination, temp)
     }
 
     fn remove_key_temp_in(&self, parent: &Dir, name: &Path) -> io::Result<()> {
@@ -1042,7 +1114,6 @@ impl FileRoot {
             }
         })();
         if !staged.preserve {
-            staged.preserve = true;
             let cleanup = staged.clean();
             return result.and_then(|outcome| cleanup.map(|()| outcome));
         }
@@ -1115,7 +1186,7 @@ impl FileRoot {
         match dir.symlink_metadata(HELD) {
             Ok(_) => {
                 return recover_windows_entry(
-                    &stage,
+                    stage,
                     leaf,
                     seen,
                     desired,
@@ -1757,7 +1828,13 @@ impl<'a> Stage<'a> {
         }
     }
 
-    fn clean(&self) -> io::Result<()> {
+    fn clean(mut self) -> io::Result<()> {
+        self.preserve = true;
+        self.remove()
+    }
+
+    /// The stage cannot be used afterwards.
+    fn remove(&mut self) -> io::Result<()> {
         self.remove_incoming_sibling()?;
         #[cfg(windows)]
         let leaves = [MERGED, REPLACEMENT, HELD, STAGED, INCOMING];
@@ -1771,14 +1848,17 @@ impl<'a> Stage<'a> {
                 Err(error) => return Err(error),
             }
         }
-        self.dir.try_clone()?.remove_open_dir()
+        // Windows removes a folder only once every handle to it is closed, so
+        // a clone would leave this one in the way.
+        let closed = self.parent.try_clone()?;
+        std::mem::replace(&mut self.dir, closed).remove_open_dir()
     }
 }
 
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
         if !self.preserve {
-            let _ = self.clean();
+            let _ = self.remove();
         }
     }
 }
@@ -2086,6 +2166,161 @@ fn open_windows_entry(directory: &Dir, name: &Path) -> io::Result<cap_std::fs::F
     Ok(file)
 }
 
+/// Identifies a complete settings temp in its write record.
+pub(crate) fn key_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Write the new settings privately beside the live file.
+fn write_key_temp(
+    parent: &Dir,
+    _name: &Path,
+    temp: &Path,
+    bytes: &[u8],
+) -> io::Result<cap_std::fs::File> {
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut incoming = parent.open_with(temp, &options)?;
+    #[cfg(unix)]
+    wenlan_core::rulesync_personal_files::require_plain_unix_acl(&incoming)?;
+    #[cfg(windows)]
+    copy_windows_dacl(
+        &open_windows_entry(parent, _name)?,
+        &open_windows_entry(parent, temp)?,
+    )?;
+    incoming.write_all(bytes)?;
+    incoming.sync_all()?;
+    Ok(incoming)
+}
+
+/// Windows took the settings file away, and the temp holds its only copy.
+#[derive(Debug)]
+struct KeyFileLost(String);
+
+impl std::fmt::Display for KeyFileLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for KeyFileLost {}
+
+/// Whether a settings write ended with its only copy at the temp, even if
+/// the tool has made a new settings file since.
+pub(crate) fn key_file_lost(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|error| error.is::<KeyFileLost>())
+}
+
+#[cfg(windows)]
+fn gone_for_now(name: &Path, temp: &Path, error: &io::Error) -> String {
+    format!(
+        "Windows removed {} while Wenlan was writing it. Its settings are in {}, next to it, and Wenlan will put them back: {error}",
+        name.display(),
+        temp.display()
+    )
+}
+
+/// Put the only copy of a settings file, at `temp`, in the place Windows took
+/// the old one from. A virus scanner can hold a new file for a moment. When
+/// the tool makes a new file first, both stay.
+#[cfg(windows)]
+fn rename_missing_back(parent: &Dir, temp: &Path, name: &Path) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match rename_vacant(parent, temp, parent, name) {
+            Err(_) if parent.symlink_metadata(name).is_ok() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    KeyFileLost(new_file_since(name, temp)),
+                ))
+            }
+            Err(_) if tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    KeyFileLost(gone_for_now(name, temp, &error)),
+                ))
+            }
+            Ok(()) => return Ok(()),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn new_file_since(name: &Path, temp: &Path) -> String {
+    format!(
+        "Windows removed {} while Wenlan was writing it, and a new one was made since. The earlier settings are in {}. Copy what you need from it, then delete it",
+        name.display(),
+        temp.display()
+    )
+}
+
+/// Finish or explain a `ReplaceFileW` that failed on a settings file.
+#[cfg(windows)]
+fn settle_failed_key_replace(
+    parent: &Dir,
+    name: &Path,
+    temp: &Path,
+    error: io::Error,
+) -> io::Result<()> {
+    // ERROR_UNABLE_TO_MOVE_REPLACEMENT and _2: with no backup asked for,
+    // Windows took the old file away, which leaves the new settings only at
+    // the temp name. Any file at the settings name now was made since.
+    if matches!(error.raw_os_error(), Some(1176 | 1177)) {
+        return rename_missing_back(parent, temp, name);
+    }
+    let missing = match parent.symlink_metadata(name) {
+        Ok(_) => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error),
+    };
+    if missing {
+        return match error.raw_os_error() {
+            // ERROR_FILE_NOT_FOUND: someone deleted the settings file.
+            Some(2) => {
+                parent.remove_file(temp)?;
+                Err(error)
+            }
+            // Unclear what happened to it: the next rules step recovers from
+            // the temp, which stays.
+            _ => Err(io::Error::new(
+                error.kind(),
+                KeyFileLost(gone_for_now(name, temp, &error)),
+            )),
+        };
+    }
+    // Nothing was applied, so the temp is not needed. Left behind, it could
+    // bring back a settings file the person deletes later.
+    match parent.remove_file(temp) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and
+    // ERROR_UNABLE_TO_REMOVE_REPLACED: the settings file is unchanged.
+    if matches!(error.raw_os_error(), Some(32 | 33 | 1175)) {
+        return Err(io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            format!(
+                "another program has {} open; close it and try again",
+                name.display()
+            ),
+        ));
+    }
+    Err(windows_permissions_error(error))
+}
+
 #[cfg(windows)]
 fn prepare_held_windows_file(stage: &Stage<'_>, replacing: bool) -> io::Result<()> {
     let held = open_windows_entry(&stage.dir, Path::new(STAGED))?;
@@ -2209,7 +2444,7 @@ fn replace_windows_entry(
 
 #[cfg(windows)]
 fn recover_windows_entry(
-    stage: &Stage<'_>,
+    stage: Stage<'_>,
     name: &Path,
     seen: &Snapshot,
     desired: &Snapshot,
@@ -2765,6 +3000,8 @@ fn remove_entry(parent: &Dir, name: &Path, open_folders: bool) -> io::Result<()>
                 return Err(io::Error::other("injected partial tree deletion failure"));
             }
         }
+        // Windows removes a folder only once it is closed.
+        drop(directory);
         return parent.remove_dir(name);
     }
     #[cfg(windows)]
@@ -2918,6 +3155,82 @@ mod tests {
             1,
             "the settings replacement must not leave a displaced key-bearing copy"
         );
+
+        let live = scratch.path().join(path);
+        let left = scratch.path().join(temp);
+        let complete = key_digest(b"only copy");
+        // Windows removed the settings file and then failed: the temp is the
+        // only copy. The failed write and a later cleanup both put it back.
+        for code in [Some(1176), Some(1177), None] {
+            fs::remove_file(&live).unwrap();
+            fs::write(&left, b"only copy").unwrap();
+            if let Some(code) = code {
+                let failed = io::Error::from_raw_os_error(code);
+                settle_failed_key_replace(&root.dir, path, temp, failed).unwrap();
+            } else {
+                root.recover_key_temp(path, temp, Some(&complete), None, true)
+                    .unwrap();
+            }
+            assert_eq!(fs::read(&live).unwrap(), b"only copy");
+            assert!(!left.exists());
+        }
+
+        // With the settings file still there, it stays, the reason is named
+        // and no temp is left to bring it back later.
+        for code in [32, 33, 1175] {
+            fs::write(&left, b"not applied").unwrap();
+            let failed = io::Error::from_raw_os_error(code);
+            let error = settle_failed_key_replace(&root.dir, path, temp, failed).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("another program has settings.json open"));
+            assert_eq!(fs::read(&live).unwrap(), b"only copy");
+            assert!(!left.exists());
+        }
+
+        // The tool made a new file before the settings could be put back:
+        // the only copy of the earlier ones stays, and the write says so.
+        fs::write(&left, b"only copy").unwrap();
+        fs::write(&live, b"fresh").unwrap();
+        for code in [1176, 1177] {
+            let failed = io::Error::from_raw_os_error(code);
+            let error = settle_failed_key_replace(&root.dir, path, temp, failed).unwrap_err();
+            assert!(key_file_lost(&error), "{error}");
+            assert_eq!(fs::read(&left).unwrap(), b"only copy");
+            assert_eq!(fs::read(&live).unwrap(), b"fresh");
+        }
+        let error = root
+            .recover_key_temp(path, temp, Some(&complete), None, true)
+            .unwrap_err();
+        assert!(error.to_string().contains("The earlier settings are in"));
+        assert_eq!(fs::read(&left).unwrap(), b"only copy");
+        assert_eq!(fs::read(&live).unwrap(), b"fresh");
+        // Wenlan stopped before it could save that the file was lost.
+        let seen = key_digest(b"after");
+        let recover = || root.recover_key_temp(path, temp, Some(&complete), Some(&seen), false);
+        recover().unwrap_err();
+        assert_eq!(fs::read(&left).unwrap(), b"only copy");
+        // The replaced file is still there: the unused temp goes.
+        fs::write(&live, b"after").unwrap();
+        recover().unwrap();
+        assert_eq!(fs::read(&live).unwrap(), b"after");
+        fs::write(&left, b"only copy").unwrap();
+        fs::remove_file(&left).unwrap();
+
+        // Deleted by someone else just before: it is not brought back.
+        fs::remove_file(&live).unwrap();
+        fs::write(&left, b"not applied").unwrap();
+        let failed = io::Error::from_raw_os_error(2);
+        settle_failed_key_replace(&root.dir, path, temp, failed).unwrap_err();
+        assert!(!live.exists() && !left.exists());
+
+        // A temp that is not the complete recorded file is never published.
+        for wanted in [Some(complete.as_str()), None] {
+            fs::write(&left, b"only").unwrap();
+            root.recover_key_temp(path, temp, wanted, None, false)
+                .unwrap();
+            assert!(!live.exists() && !left.exists());
+        }
     }
 
     #[test]

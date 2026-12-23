@@ -729,12 +729,17 @@ export function skillVersionMaker(t: TFunction, version: RulesSkillProposal, too
   const { origin } = version;
   if (origin.kind === "tool") return t("rulesSetup.need.versionOwnCopy", { tool: toolName(origin.tool) });
   if (origin.kind === "agent" && !version.from_web) {
-    const known = SAVED_TOOL_AGENTS.includes(origin.agent);
-    return known ? t("rulesSetup.need.versionSavedBy", { tool: toolDisplayName(origin.agent) }) : t("rulesSetup.need.versionSavedByAi");
+    const known = knownSaver(origin.agent);
+    return known ? t("rulesSetup.need.versionSavedBy", { tool: known }) : t("rulesSetup.need.versionSavedByAi");
   }
   return t(version.from_web ? "rulesSetup.need.versionSavedByWeb" : "rulesSetup.need.versionSavedByAi");
 }
 const SAVED_TOOL_AGENTS = ["claude-code", "codex", "gemini-cli", "antigravity", "copilot-cli", "cursor", "opencode", "muse-code"];
+/** The name of the AI tool that saved something; nothing for an id a person would not know. */
+export function knownSaver(agent: string): string | undefined {
+  const id = agent === "codex-mcp-client" ? "codex" : agent;
+  return SAVED_TOOL_AGENTS.includes(id) ? toolDisplayName(id) : undefined;
+}
 
 /** Where an AI tool's waiting skill came from, in plain words with no tool ids; more when two tools saved different versions. */
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {

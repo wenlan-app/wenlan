@@ -109,6 +109,39 @@ pub(in crate::rulesync_routes) fn made_by_wenlan(origins: &mut [Option<PersonalR
     }
 }
 
+/// How many of the lines `plan` takes out Wenlan added from a page, with no
+/// sign the person wrote them (D37). A line of unknown origin, or one whose
+/// text also stands as the person's, is not counted.
+fn page_lines_taken_out(manifest: &Manifest, plan: &PersonalRulePlan) -> Result<usize> {
+    let mut count = 0;
+    for change in &plan.changes {
+        let origins = super::origin_lines(manifest, &change.layer, &change.before)?;
+        let from_page = |line: &str| {
+            change
+                .before
+                .lines()
+                .zip(&origins)
+                .filter(|(text, _)| *text == line)
+                .all(|(_, origin)| {
+                    origin.as_ref().is_some_and(|origin| {
+                        origin.author.is_none()
+                            && !origin.kept_shared
+                            && !origin.pages.is_empty()
+                            && origin.pages.iter().all(|page| {
+                                page.author.is_none() && page.location.page_id.is_some()
+                            })
+                    })
+                })
+        };
+        count += wenlan_types::personal_rules::line_diff(&change.before, &change.after)
+            .removed
+            .iter()
+            .filter(|line| from_page(line))
+            .count();
+    }
+    Ok(count)
+}
+
 /// Put `auto` on the plan held under `plan_id`, so its commit records it.
 pub(in crate::rulesync_routes) fn attach(
     setup: &Setup,
@@ -1093,9 +1126,19 @@ impl Setup {
         // allow; adding a line or rewording one in place is not.
         let taken_out = plan.lines_taken_out();
         if taken_out > 0 {
-            return Ok(AiPlanOutcome::Waits(format!(
-                "it would take out {taken_out} of the person's lines."
-            )));
+            let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+            let from_pages = page_lines_taken_out(&manifest, plan)?;
+            return Ok(AiPlanOutcome::Waits(match taken_out - from_pages {
+                0 if from_pages == 1 => "it would take out a line Wenlan added from a page.".into(),
+                0 => format!("it would take out {from_pages} lines Wenlan added from pages."),
+                theirs if from_pages == 0 => {
+                    format!("it would take out {theirs} of the person's lines.")
+                }
+                theirs => format!(
+                    "it would take out {theirs} of the person's lines and {from_pages} Wenlan \
+                     added from pages."
+                ),
+            }));
         }
         if put_in_lines(plan)
             .iter()
