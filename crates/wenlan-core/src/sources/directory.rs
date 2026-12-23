@@ -992,14 +992,17 @@ fn decode_east_asian(bytes: &[u8]) -> Option<String> {
 
 /// Why decoded content is not text a person wrote, or `None` when it is.
 /// Binary data under a text name decodes to control and replacement
-/// characters; real text has almost none. Escape and backspace count as text:
-/// logs carry them for color.
+/// characters; real text has almost none. Escape, backspace and
+/// the field separators count as text: logs carry them.
 pub(crate) fn binary_content_detail(content: &str) -> Option<String> {
     let mut total = 0usize;
     let mut unreadable = 0usize;
     for c in content.chars() {
         total += 1;
-        let layout = matches!(c, '\t' | '\n' | '\r' | '\u{08}' | '\u{0C}' | '\u{1B}');
+        let layout = matches!(
+            c,
+            '\u{01}' | '\t' | '\n' | '\r' | '\u{08}' | '\u{0C}' | '\u{1B}'..='\u{1F}'
+        );
         if c == '\u{FFFD}' || (c.is_control() && !layout) {
             unreadable += 1;
         }
@@ -1021,7 +1024,8 @@ fn looks_like_utf16_be(bytes: &[u8]) -> bool {
 
 /// Heuristic: BOM-less UTF-16 text has a null byte in most code-unit halves
 /// (the high byte of Latin/ASCII characters). `zero_offset` selects the half
-/// (0 = big-endian high byte first, 1 = little-endian).
+/// (0 = big-endian high byte first, 1 = little-endian); the other half must hold
+/// the letters, so a log that starts with a run of NULs is not taken for UTF-16.
 fn looks_like_utf16(bytes: &[u8], zero_offset: usize) -> bool {
     let sample_len = bytes.len().min(64);
     if sample_len < 4 {
@@ -1029,7 +1033,7 @@ fn looks_like_utf16(bytes: &[u8], zero_offset: usize) -> bool {
     }
     let pairs = sample_len / 2;
     let zero_count = (0..pairs)
-        .filter(|i| bytes[i * 2 + zero_offset] == 0)
+        .filter(|i| bytes[i * 2 + zero_offset] == 0 && bytes[i * 2 + 1 - zero_offset] != 0)
         .count();
     zero_count * 2 >= pairs
 }
@@ -1502,12 +1506,26 @@ pub(crate) mod tests {
             other => panic!("expected utf-16 text, got {other:?}"),
         }
 
-        let log = "\u{1B}[32mINFO\u{1B}[0m started the server on this computer\n".repeat(20);
-        let path = create_file(tmp.path(), "colored.txt", log.as_bytes());
-        assert!(matches!(
-            file_to_documents("src1", &path, None),
-            FileOutcome::Ingested(_)
-        ));
+        let line = "INFO started the server on this computer\n";
+        for (name, log) in [
+            (
+                "colored.txt",
+                format!("\u{1B}[32m{line}\u{1B}[0m").repeat(20),
+            ),
+            (
+                "fields.txt",
+                format!("8=FIX.4.4\u{01}35=A\u{01}58={line}").repeat(20),
+            ),
+            ("padded.txt", "\0".repeat(64) + &line.repeat(100)),
+        ] {
+            let path = create_file(tmp.path(), name, log.as_bytes());
+            match file_to_documents("src1", &path, None) {
+                FileOutcome::Ingested(docs) => {
+                    assert!(docs[0].content.contains(line.trim()), "{name}")
+                }
+                other => panic!("expected {name} to be read, got {other:?}"),
+            }
+        }
 
         // A fixed pseudo-random run, like a compressed file, and a sparse one.
         let mut state = 0x2545_F491u32;
