@@ -338,8 +338,8 @@ export function createLinkCompletion(options: {
         if (open !== (update.startState.field(state).menu !== null)) options.onOpenChange?.(open);
         // Not on every update: the host answers with new notes, which is an update too.
         if (!(update.docChanged || update.selectionSet || update.focusChanged) || !update.view.hasFocus) return;
-        const { head } = update.state.selection.main;
-        if (update.state.sliceDoc(head - 1, head) === "[") options.onBracket?.();
+        const { empty, head } = update.state.selection.main;
+        if (empty && update.state.sliceDoc(head - 1, head) === "[") options.onBracket?.();
       }),
       EditorView.theme({
         ".cm-link-menu": { padding: "4px", border: "1px solid var(--mem-border)", borderRadius: "var(--mem-radius-md)", backgroundColor: "var(--mem-detail-surface)", color: "var(--mem-text)", boxShadow: "0 6px 24px rgba(0,0,0,0.12)", width: "320px", maxWidth: "calc(100vw - 16px)", maxHeight: "min(320px, calc(100vh - 76px))", overflowY: "auto", fontFamily: "var(--mem-font-body, system-ui, sans-serif)", fontSize: "var(--mem-text-sm)", zIndex: "1200" },

@@ -814,27 +814,29 @@ export default function PageDetail({
   // `[[Title]]` names a note in the page's own Space and `[[Space/Title]]` one
   // in another, so the `[[` menu reads every Space: one read per Space, so only
   // once a `[` is typed with no list cached, or that menu is open (which also
-  // refreshes a stale one). This holds the editor session that opened the menu.
-  const [linkMenuSession, setLinkMenuSession] = useState<string | null>(null);
-  const linkMenuOpen = linkMenuSession !== null && linkMenuSession === editorSessionId;
+  // refreshes a stale one). The open menu is tied to the page and editor session
+  // it opened in, so it never reads for the page switched to.
+  const [linkMenuOpenedIn, setLinkMenuOpenedIn] = useState<string | null>(null);
+  const linkMenuPlace = `${page?.id}:${editorSessionEpoch}`;
+  const linkMenuOpen = linkMenuOpenedIn === linkMenuPlace;
   const linkSpace = page?.space ?? null;
   const linkList = {
     // Under ["pages"] so every rename and delete that refreshes the library refreshes this too.
     queryKey: ["pages", "link-notes", linkSpace],
     queryFn: () => loadAllLinkCandidates(linkSpace),
     staleTime: 30_000,
-    retry: false,
+    // One more try, also for a read the menu is already waiting on.
+    retry: 1,
   };
-  const { data: linkCandidates, isError: linkListFailed } = useQuery({
+  const { data: linkCandidates } = useQuery({
     ...linkList,
     enabled: editing && !!page && linkMenuOpen,
   });
   const linkNotes = useMemo((): LinkCompletionNote[] | null => {
-    // Not read yet: the menu waits rather than say that nothing matches. A read
-    // ahead that failed is tried again when the menu opens.
-    if (!linkCandidates && !(linkListFailed && linkMenuOpen)) return null;
-    return page ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates ?? [] }) : [];
-  }, [linkCandidates, linkListFailed, linkMenuOpen, linkSpace, page]);
+    // No menu until it is open and read, rather than say that nothing matches.
+    if (!linkMenuOpen || !linkCandidates || !page) return null;
+    return linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates });
+  }, [linkCandidates, linkMenuOpen, linkSpace, page]);
 
   const showWikiLinkPreview = useCallback((targetId: string, anchor: HTMLAnchorElement, keyboard: boolean) => {
     if (wikiLinkPreviewLeaveTimerRef.current !== null) {
@@ -3504,7 +3506,13 @@ export default function PageDetail({
                   describedBy="page-markdown-editor-description"
                   wikiLinkTargets={editorWikiLinkTargets}
                   linkNotes={linkNotes}
-                  onLinkMenuChange={(open) => setLinkMenuSession(open ? editorSessionId : null)}
+                  onLinkMenuChange={(open) => {
+                    // A list a rename or save has marked stale is dropped, so the menu waits for a fresh one.
+                    // A save marks the entry even before any read, so only a list that is there counts.
+                    const cached = queryClient.getQueryState(linkList.queryKey);
+                    if (open && cached?.data && cached.isInvalidated) void queryClient.resetQueries({ queryKey: linkList.queryKey, exact: true });
+                    setLinkMenuOpenedIn(open ? linkMenuPlace : null);
+                  }}
                   onLinkBracket={() => void queryClient.ensureQueryData(linkList).catch(() => {})}
                   onLinkPick={pickLink}
                   sourceLinks={sourceLinks}

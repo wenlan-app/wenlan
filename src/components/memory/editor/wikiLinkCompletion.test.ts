@@ -311,6 +311,12 @@ describe("[[ link completion", () => {
     await waitFor(() => expect(editor.onBracket).toHaveBeenCalledTimes(2));
   });
 
+  it("does not read ahead for a selection that ends after a [", () => {
+    const editor = make("a [b] c", 0);
+    editor.view.dispatch({ selection: EditorSelection.range(0, 3) });
+    expect(editor.onBracket).not.toHaveBeenCalled();
+  });
+
   it("closes on a closing bracket, a caret move, Escape, Tab, blocking and read-only, without touching history", () => {
     const bracket = make(); bracket.type("[[ro]"); expect(bracket.menu()).toBeNull();
     const caret = make(); caret.type("[[ro"); caret.view.dispatch({ selection: EditorSelection.cursor(1) }); expect(caret.menu()).toBeNull();
