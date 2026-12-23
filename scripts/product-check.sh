@@ -16,7 +16,7 @@
 #                  (scripts/real-data-copy.sh); never writes the real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
 #   --out DIR      where the per-setup results and scorecard.md go
-#   --embed-cache  a fastembed_cache folder to clone into the fresh setup, so
+#   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
 #   --publish      after the page is written: replace the Wenlan page
 #                  "Nightly product check" in the wenlan-app Space (the real
@@ -138,7 +138,6 @@ if ((FRESH)); then
   rm -rf "$dir"
   mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
-  ln -s ai-tools/home "$dir/home"
   h="$dir/ai-tools/home"
   mkdir -p "$h/.claude/skills/explain-simply" "$h/.codex" "$h/.gemini" "$h/.cursor" "$h/.agents"
   printf '# My rules\n- Reply in English.\n- Keep answers short.\n' >"$h/.claude/CLAUDE.md"
@@ -151,11 +150,10 @@ if ((FRESH)); then
     printf -- '---\nname: cite-sources\ndescription: Name the source of each fact. Use when stating facts.\n---\nSay which file or page each fact came from.\n' >"$d/SKILL.md"
   done
   if [[ -n $EMBED ]]; then
-    mkdir -p "$dir/data/memorydb"
-    cp -cR "$EMBED" "$dir/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$dir/data/memorydb/fastembed_cache"
+    python3 "$REPO/scripts/real-data-copy-seal.py" add "$dir" data/memorydb/fastembed_cache "$EMBED" >>"$LOGF" 2>&1
   fi
-  # Sealed after every copy (the cache holds links), or the daemon refuses the setup.
-  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$dir" ${EMBED:+data/memorydb/fastembed_cache "$EMBED"} >>"$LOGF" 2>&1 \
+  # Sealed after every copy, or the daemon refuses the setup.
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$dir" >>"$LOGF" 2>&1 \
     || log "fresh: the setup was not sealed; see $LOGF"
   # The teammate: the same two tools and rules, nothing else.
   mate="$SCRATCH/teammate"
@@ -163,14 +161,12 @@ if ((FRESH)); then
   rm -rf "$mate"
   mkdir -p "$mate/data" "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex" "$mate/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$mate/IN-USE"
-  ln -s ai-tools/home "$mate/home"
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
   cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
   if [[ -n $EMBED ]]; then
-    mkdir -p "$mate/data/memorydb"
-    cp -cR "$EMBED" "$mate/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$mate/data/memorydb/fastembed_cache"
+    python3 "$REPO/scripts/real-data-copy-seal.py" add "$mate" data/memorydb/fastembed_cache "$EMBED" >>"$LOGF" 2>&1
   fi
-  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" ${EMBED:+data/memorydb/fastembed_cache "$EMBED"} >>"$LOGF" 2>&1 \
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
   check_setup fresh "$dir" 17981 "$mate" || true
   remove_setup "$mate"
