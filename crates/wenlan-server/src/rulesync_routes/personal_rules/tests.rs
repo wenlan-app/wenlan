@@ -2614,11 +2614,9 @@ fn a_rule_saved_after_restore_never_replaces_a_file_restore_left() {
     let plan = propose(&fixture, vec![edit("Saved later.\n")]);
     apply(&fixture, &plan).unwrap();
     let existing = fixture.setup.adoptable_manifest().unwrap();
-    let refused = fixture
-        .setup
-        .discover_for_adoption(existing.as_ref())
-        .err()
-        .expect("Bring in must not choose between the two");
+    let Err(refused) = fixture.setup.discover_for_adoption(existing.as_ref()) else {
+        panic!("Bring in must not choose between the two");
+    };
     let refused = refused.to_string();
     assert!(refused.starts_with("Codex: "), "{refused}");
     assert!(refused.contains("Reconcile them"), "{refused}");

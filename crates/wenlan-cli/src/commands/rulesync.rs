@@ -1345,7 +1345,7 @@ async fn run_inner(
         } => match share_with_person(&client, *details, keep_rule, confirmed.as_deref(), false)
             .await?
         {
-            ShareResult::Applied(report) => report,
+            ShareResult::Applied(report) => *report,
             ShareResult::Cancelled | ShareResult::Nothing => return Ok(()),
         },
         RulesSetupCmd::Restore => {
@@ -2532,7 +2532,7 @@ fn share_request(keep_rule: &[usize]) -> Result<SharePreviewRequest> {
 }
 
 enum ShareResult {
-    Applied(RulesSyncReport),
+    Applied(Box<RulesSyncReport>),
     Cancelled,
     Nothing,
 }
@@ -2595,7 +2595,7 @@ async fn share_with_person(
             .collect::<Vec<_>>()
             .join("\n");
     }
-    Ok(ShareResult::Applied(report))
+    Ok(ShareResult::Applied(Box::new(report)))
 }
 
 fn has_share(plan: &SharingPlan) -> bool {
