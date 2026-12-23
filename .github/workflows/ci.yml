@@ -588,6 +588,8 @@ jobs:
               - 'crates/wenlan-tray/**'
               # The daemon runs the icon helper in its own process group and asks launchctl for the desktop session (`cfg(unix)`, `cfg(target_os)`).
               - 'crates/wenlan-server/src/icon_supervisor.rs'
+              # An AI tool asked for an answer runs in its own process group, and its tests drive a shell-script stand-in (`cfg(unix)`).
+              - 'crates/wenlan-core/src/agent_cli_llm.rs'
               # The icon rules choose the desktop-session check and helper lock handling per platform (`cfg(target_os)`).
               - 'crates/wenlan-core/src/menubar.rs'
               - 'crates/wenlan-cli/src/commands/service.rs'
@@ -801,6 +803,8 @@ jobs:
               - 'crates/wenlan-tray/**'
               # The daemon starts the icon helper detached from the console on Windows (`cfg(windows)`).
               - 'crates/wenlan-server/src/icon_supervisor.rs'
+              # An AI tool asked for an answer is stopped by process group on Unix only (`cfg(unix)`).
+              - 'crates/wenlan-core/src/agent_cli_llm.rs'
               # The icon rules choose the desktop-session check and helper lock handling per platform (`cfg(target_os)`).
               - 'crates/wenlan-core/src/menubar.rs'
               - 'crates/wenlan-cli/src/commands/windows_task.rs'

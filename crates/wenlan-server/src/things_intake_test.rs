@@ -1181,7 +1181,11 @@ async fn tidy_dry_run() {
     let db = MemoryDB::new(std::path::Path::new(&dir), Arc::new(NoopEmitter))
         .await
         .unwrap();
-    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find().expect("an AI tool CLI");
+    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find(
+        wenlan_core::agent_cli_llm::VERSION_WAIT,
+    )
+    .await
+    .expect("Claude Code 2.1.299 or later");
     let now = chrono::Utc::now().timestamp();
     let since = now - days * 86_400;
     let things = db.list_things(&ReadScope::Global, None).await.unwrap();
@@ -4293,4 +4297,140 @@ fn space_facts_answer_when_a_shared_folder_never_answers() {
     let _ = std::fs::OpenOptions::new()
         .write(true)
         .open(folder.join("space.json"));
+}
+
+/// Background AI turned off while Claude Code is found hands out no model.
+#[tokio::test]
+async fn background_ai_turned_off_while_the_tool_is_found_hands_out_nothing() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    let config = wenlan_core::config::Config::default();
+    for turned_off in [false, true] {
+        wenlan_core::config::save_config_with_background_ai(&config, true).unwrap();
+        let found = while_on(async {
+            if turned_off {
+                wenlan_core::config::save_config_with_background_ai(&config, false).unwrap();
+            }
+            Some(())
+        })
+        .await;
+        assert_eq!(found.is_some(), !turned_off);
+    }
+}
+
+/// Background AI turned off during a long look: none of the steps that
+/// follow it (the night notes, the Brief plain lines, the AI memory read and
+/// the skills night pass) starts with the model the look picked.
+#[tokio::test]
+async fn background_ai_turned_off_during_a_look_starts_no_next_step() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    // A thing whose conversation went quiet, so a night would read it.
+    scratch
+        .db
+        .create_space("wenlan", None, false)
+        .await
+        .unwrap();
+    let label = Scripted::new(&[
+        r#"{"work": true, "title": "Site redesign", "space": "wenlan", "about": "a", "status": "s"}"#,
+        r#"{"work": true, "title": "Site redesign", "space": "wenlan", "about": "b", "status": "s"}"#,
+    ]);
+    let group = Scripted::new(&[
+        r#"{"new": [{"title": "Site redesign", "conversations": ["C0", "C1"], "now": "Tagline done"}]}"#,
+    ]);
+    let models = IntakeModels {
+        label: label.clone(),
+        group: group.clone(),
+    };
+    let found = vec![
+        conv("a", &["Tagline: go with You do the thinking"], 90),
+        conv("b", &["make the hero image smaller", "ok ship it"], 60),
+    ];
+    look_with(
+        &scratch.db,
+        found,
+        &models,
+        "English",
+        &mut Backoff::default(),
+    )
+    .await
+    .unwrap();
+    let thing = scratch
+        .db
+        .list_things(&ReadScope::Global, None)
+        .await
+        .unwrap()[0]
+        .clone();
+    let now = chrono::Utc::now().timestamp();
+    let due = scratch.db.things_to_dream(dream_quiet_since(now, 3), 10);
+    assert_eq!(due.await.unwrap().len(), 1);
+    // A Space with a Brief and no plain lines yet.
+    scratch
+        .db
+        .apply_brief_update(&wenlan_types::BriefUpdateRequest {
+            space: "wenlan".into(),
+            caller_id: "test".into(),
+            operation_id: "test".into(),
+            summary: None,
+            mutations: vec![wenlan_types::BriefMutation::Add {
+                text: "Ship the site".into(),
+                details: None,
+                state: wenlan_types::BriefItemState::Active,
+                added_at: None,
+                gate: None,
+            }],
+        })
+        .await
+        .unwrap();
+    // A tool keeps a memory here, so a read would start by itself.
+    let memories = scratch.home.join(".codex/memories");
+    std::fs::create_dir_all(&memories).unwrap();
+    std::fs::write(
+        memories.join("notes.md"),
+        "Release builds are signed before the tag is pushed.\n",
+    )
+    .unwrap();
+    wenlan_core::config::save_config_with_background_ai(
+        &wenlan_core::config::Config::default(),
+        false,
+    )
+    .unwrap();
+    let quiet = Scripted::new(&[]);
+    let model: Arc<dyn LlmProvider> = quiet.clone();
+    let night = IntakeModels {
+        label: model.clone(),
+        group: model.clone(),
+    };
+    let keep = Keep(&scratch.db, Default::default());
+    let mut backoff = Backoff::default();
+    let read = dream_once(
+        &scratch.db,
+        &night,
+        "English",
+        now,
+        3,
+        &mut backoff,
+        &keep,
+        &scratch.pages,
+    );
+    assert_eq!(read.await, Ok((0, 0)));
+    // A night that started would have marked the conversation it could not
+    // find as unread.
+    let unread = scratch.db.thing_unread_tools(&thing.id, &ReadScope::Global);
+    assert!(unread.await.unwrap().is_empty());
+    let plain = crate::brief_plain_night::plain_once(&scratch.db, &model, "English", now);
+    assert_eq!(plain.await, Ok((0, 0)));
+    follow_ai_memory(&scratch.db, &model, &scratch.shared).await;
+    assert_eq!(scratch.db.ai_memory_import().await.unwrap(), None);
+    assert!(quiet.prompts.lock().unwrap().is_empty());
+    assert!(!crate::skill_grow::spawn_nightly_if_idle(
+        scratch.shared.clone(),
+        model
+    ));
 }

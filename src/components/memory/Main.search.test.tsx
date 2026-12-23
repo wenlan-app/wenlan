@@ -839,6 +839,8 @@ describe("Main search", () => {
     expect(await screen.findByText(/Nothing was changed\. Wenlan will try again by itself/)).toBeInTheDocument();
     await show({ sort: { done: 0, total: 30, problem: "no_answer" } }, { topics_wait: "no_model" });
     expect(await screen.findByRole("button", { name: "Open Settings" })).toBeInTheDocument();
+    // It names what works: Claude Code or Anthropic, not any AI tool.
+    expect(screen.getByRole("status")).toHaveTextContent(/^To sort into topics, add or update Claude Code, or choose Anthropic as the synthesis model in Settings\./);
     expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
     // On demand nothing starts by itself, so the person can.
     await show({}, { topics_wait: "on_demand" });
