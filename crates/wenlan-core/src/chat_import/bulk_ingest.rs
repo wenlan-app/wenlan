@@ -5,7 +5,7 @@
 //! Does NOT run classification, extraction, or distillation itself — that work
 //! happens via post_ingest.rs on ingest and the refinery steep that runs after.
 
-use crate::chat_import::types::{ParsedConversation, Vendor};
+use crate::chat_import::types::{ParsedConversation, ParsedMessage, Vendor};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::events::EventEmitter;
@@ -65,7 +65,11 @@ impl ImportStage {
 pub struct BulkImportResult {
     /// Number of conversations actually ingested (after dedup).
     pub conversations_ingested: usize,
-    /// Number of conversations skipped because they already existed.
+    /// Number of already imported conversations that went on since and got
+    /// their new messages.
+    pub conversations_updated: usize,
+    /// Number of conversations skipped because all their messages were
+    /// already stored.
     pub conversations_skipped_existing: usize,
     /// Number of individual memories stored.
     pub memories_stored: usize,
@@ -93,8 +97,70 @@ pub struct OriginalsTarget<'a> {
 /// as one slice, rather than split.
 const RAW_IMPORT_FLUSH_ENTRIES: usize = 128;
 
-/// Store all memories from a batch of parsed conversations, skipping any
-/// conversation whose `external_id` is already in the database.
+/// The messages of one conversation an import still has to store.
+struct PendingConversation<'a> {
+    conv: &'a ParsedConversation,
+    /// `chunk_index` and message, for each message not stored yet.
+    new: Vec<(i64, &'a ParsedMessage)>,
+    /// Row id and message, for each stored turn the export now holds more of:
+    /// its reply arrived, or went on, after the last import.
+    grown: Vec<(String, &'a ParsedMessage)>,
+}
+
+/// Compare an already imported conversation with a newer export of it. A
+/// message is matched by its text, so one that is stored is never stored
+/// again. A chat none of whose stored text is in the export was rewritten in
+/// Wenlan: it gets nothing, or the original would come back beside it.
+fn pending_for_existing<'a>(
+    conv: &'a ParsedConversation,
+    stored: Vec<(String, i64, String)>,
+) -> PendingConversation<'a> {
+    let next_index = stored.iter().map(|row| row.1 + 1).max().unwrap_or(0);
+    let mut stored: Vec<Option<(String, String)>> = stored
+        .into_iter()
+        .map(|(id, _, content)| Some((id, content)))
+        .collect();
+    let mut take = |matches: &dyn Fn(&str) -> bool| {
+        stored
+            .iter_mut()
+            .find(|row| row.as_ref().is_some_and(|(_, content)| matches(content)))
+            .and_then(Option::take)
+    };
+    let mut matched: Vec<bool> = conv
+        .messages
+        .iter()
+        .map(|msg| take(&|content| content == msg.content).is_some())
+        .collect();
+    let mut pending = PendingConversation {
+        conv,
+        new: Vec::new(),
+        grown: Vec::new(),
+    };
+    for (msg, matched) in conv.messages.iter().zip(&mut matched) {
+        if *matched {
+            continue;
+        }
+        let shorter = take(&|content| {
+            msg.content
+                .strip_prefix(content)
+                .is_some_and(|rest| rest.starts_with('\n'))
+        });
+        if let Some((id, _)) = shorter {
+            pending.grown.push((id, msg));
+            *matched = true;
+        }
+    }
+    // `next_index` is 0 only when nothing is stored.
+    if next_index == 0 || matched.contains(&true) {
+        let unmatched = conv.messages.iter().zip(&matched).filter(|(_, m)| !**m);
+        pending.new = (next_index..).zip(unmatched.map(|(msg, _)| msg)).collect();
+    }
+    pending
+}
+
+/// Store all memories from a batch of parsed conversations. A conversation
+/// whose `external_id` is already in the database gets only the messages it
+/// does not hold yet.
 ///
 /// Each memory is stored with `source = 'memory'`, `source_id` set to the
 /// conversation-level import key (e.g. `import_claude_{conv_external_id}`),
@@ -196,6 +262,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     if batch.is_empty() {
         return Ok(BulkImportResult {
             conversations_ingested: 0,
+            conversations_updated: 0,
             conversations_skipped_existing: 0,
             memories_stored: 0,
             originals_kept: 0,
@@ -210,23 +277,41 @@ pub(crate) async fn bulk_import_conversations_with_flush(
         .collect();
     let existing = db.check_existing_import_source_ids(&candidates).await?;
 
-    // 2. Filter to new conversations only.
-    let new_conversations: Vec<&ParsedConversation> = batch
-        .iter()
-        .filter(|c| {
-            let sid = c.vendor.build_source_id(&c.external_id);
-            !existing.contains(&sid)
-        })
-        .collect();
-
-    let skipped = batch.len() - new_conversations.len();
+    // 2. Keep new conversations whole, and of the others what they lack.
+    let mut pending: Vec<PendingConversation<'_>> = Vec::new();
+    let mut conversations_ingested = 0usize;
+    let mut conversations_updated = 0usize;
+    for conv in batch {
+        let source_id = conv.vendor.build_source_id(&conv.external_id);
+        if !existing.contains(&source_id) {
+            conversations_ingested += 1;
+            pending.push(PendingConversation {
+                conv,
+                new: (0..).zip(&conv.messages).collect(),
+                grown: Vec::new(),
+            });
+            continue;
+        }
+        let stored = db
+            .get_memories_by_source_id("memory", &source_id)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, i64::from(row.chunk_index), row.content))
+            .collect();
+        let missing = pending_for_existing(conv, stored);
+        if !missing.new.is_empty() || !missing.grown.is_empty() {
+            conversations_updated += 1;
+            pending.push(missing);
+        }
+    }
+    let skipped = batch.len() - pending.len();
 
     // 3. Store memories in slices of whole conversations, each one embedded and
     //    committed as a unit. A slice is stored before the next conversation
     //    would push it past `flush_entries`. It never splits a conversation:
     //    dedup would then skip a half-stored conversation on every retry.
     //    Emit progress events every 10 memories accumulated (conversation boundary).
-    let total_estimate: usize = new_conversations.iter().map(|c| c.messages.len()).sum();
+    let total_estimate: usize = pending.iter().map(|c| c.new.len()).sum();
     #[allow(clippy::type_complexity)]
     let mut entries: Vec<(
         String,
@@ -241,8 +326,8 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     let mut originals_kept = 0usize;
     let mut originals_failed = 0usize;
 
-    for conv in &new_conversations {
-        if !entries.is_empty() && entries.len() + conv.messages.len() > flush_entries {
+    for PendingConversation { conv, new, grown } in &pending {
+        if !entries.is_empty() && entries.len() + new.len() > flush_entries {
             memories_stored += db.store_raw_import_memories_batch(&entries).await?;
             entries.clear();
             keep_slice_originals(
@@ -256,14 +341,17 @@ pub(crate) async fn bulk_import_conversations_with_flush(
             slice.clear();
         }
         slice.push(*conv);
+        for (row_id, msg) in grown {
+            db.extend_raw_import_memory(row_id, &msg.content).await?;
+        }
         let source_id = conv.vendor.build_source_id(&conv.external_id);
-        for (ordinal, msg) in conv.messages.iter().enumerate() {
+        for (chunk_index, msg) in new {
             entries.push((
                 source_id.clone(),
                 msg.content.clone(),
                 conv.title.clone(),
                 msg.created_at,
-                ordinal as i64,
+                *chunk_index,
             ));
         }
 
@@ -315,7 +403,8 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     }
 
     Ok(BulkImportResult {
-        conversations_ingested: new_conversations.len(),
+        conversations_ingested,
+        conversations_updated,
         conversations_skipped_existing: skipped,
         memories_stored,
         originals_kept,
@@ -326,7 +415,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_import::types::{MessageRole, ParsedMessage, Vendor};
+    use crate::chat_import::types::{MessageRole, Vendor};
     use crate::events::NoopEmitter;
 
     fn make_convo(external_id: &str, contents: &[&str]) -> ParsedConversation {
@@ -643,6 +732,108 @@ mod tests {
         assert_eq!(result.conversations_ingested, 1);
         assert_eq!(result.conversations_skipped_existing, 1);
         assert_eq!(result.memories_stored, 1);
+    }
+
+    /// A newer export of a chat that went on: the last question got its reply,
+    /// a reply got the rest of its text, and a repeated message was sent again.
+    #[tokio::test]
+    async fn bulk_import_adds_the_new_messages_of_a_chat_that_went_on() {
+        let (db, _tmp) = crate::db::tests::test_db().await;
+        let db_arc = Arc::new(db);
+        let earlier = [
+            "User: ferry?\nAssistant: Let me look.",
+            "User: go on\nAssistant: ok",
+            "User: and back?",
+        ];
+        let later = [
+            "User: ferry?\nAssistant: Let me look.\n\nIt leaves at 11:25.",
+            "User: go on\nAssistant: ok",
+            "User: and back?\nAssistant: At 18:40.",
+            "User: go on\nAssistant: ok",
+            "User: book it\nAssistant: Done.",
+        ];
+        for (messages, updated, stored) in
+            [(&earlier[..], 0, 3), (&later[..], 1, 2), (&later, 0, 0)]
+        {
+            let result = bulk_import_conversations(
+                db_arc.clone(),
+                &[make_convo("c1", messages)],
+                noop_emitter(),
+                "imp_test",
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.conversations_updated, updated);
+            assert_eq!(result.memories_stored, stored);
+        }
+        let contents: Vec<String> = db_arc
+            .get_memories_by_source_id("memory", &Vendor::Claude.build_source_id("c1"))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.content)
+            .collect();
+        assert_eq!(contents, later);
+        assert_eq!(
+            stored_chunk_indexes(&db_arc, "c1").await,
+            vec![0, 1, 2, 3, 4]
+        );
+        assert_eq!(unembedded(&db_arc, "c1").await, 0);
+
+        // The person moved the chat, then edited an earlier message in the
+        // vendor's app: the edited message joins the chat where it is now.
+        let source_id = Vendor::Claude.build_source_id("c1");
+        for space in ["Travel", "Work"] {
+            db_arc.create_space(space, None, false).await.unwrap();
+        }
+        db_arc
+            .update_memory_space(&source_id, "Travel")
+            .await
+            .unwrap();
+        let mut edited = later;
+        edited[2] = "User: and back on Sunday?\nAssistant: At 17:10.";
+        let import_edited = || async {
+            bulk_import_conversations(
+                db_arc.clone(),
+                &[make_convo("c1", &edited)],
+                noop_emitter(),
+                "imp_test",
+            )
+            .await
+            .unwrap()
+            .memories_stored
+        };
+        assert_eq!(import_edited().await, 1);
+        let rows = db_arc
+            .get_memories_by_source_id("memory", &source_id)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[5].content, edited[2]);
+        assert_eq!(
+            db_arc
+                .scalar_for_test("SELECT COUNT(*) FROM memories WHERE space = 'Travel'")
+                .await,
+            6
+        );
+        // With its new messages it can still be moved.
+        db_arc
+            .update_memory_space(&source_id, "Work")
+            .await
+            .unwrap();
+        assert_eq!(
+            db_arc
+                .scalar_for_test("SELECT COUNT(*) FROM memories WHERE space = 'Work'")
+                .await,
+            6
+        );
+
+        // A chat the person rewrote in Wenlan does not get its original back.
+        db_arc
+            .update_memory(&source_id, "Ferry booked for Sunday.")
+            .await
+            .unwrap();
+        assert_eq!(import_edited().await, 0);
     }
 
     #[tokio::test]

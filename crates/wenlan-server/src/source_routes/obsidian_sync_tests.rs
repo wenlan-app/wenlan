@@ -388,7 +388,7 @@ async fn a_pages_folder_inside_the_vault_is_not_read_as_notes() {
     .unwrap();
 
     assert_eq!(
-        super::scan_notes(&SourceType::Obsidian, vault.path()),
+        super::scan_notes(&SourceType::Obsidian, vault.path()).files,
         vec![mine]
     );
 }

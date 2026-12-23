@@ -434,7 +434,28 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
             queued, waiting
         ));
     }
+    for file in &stats.skipped_files {
+        out.push_str(&format!(
+            "  {}: {}\n",
+            file.path,
+            skip_reason_text(&file.reason)
+        ));
+    }
     out
+}
+
+/// Why a sync stored nothing from a file, in words. The daemon sends a code;
+/// a reason it already wrote out is shown as it is.
+fn skip_reason_text(code: &str) -> &str {
+    match code {
+        "unreadable" => "could not be opened, so nothing from it was changed; check its permissions and sync again",
+        "too_large_kept" => "is now too large to read, so Wenlan keeps the text it read before; split the file to update it",
+        "link_index" => "is a list of links; the notes it links to are read instead",
+        "wenlan_page" => "is one of Wenlan's own pages",
+        "empty" => "has no text",
+        "too_short" => "has too little text",
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -468,6 +489,7 @@ mod tests {
             paused: None,
             queued_files: None,
             waiting_files: None,
+            skipped_files: Vec::new(),
         }
     }
 
@@ -547,6 +569,22 @@ mod tests {
         assert!(out.contains("file_read_errors"));
         assert!(out.contains("llm backoff"));
         assert!(!out.contains("queued"), "no batch line for a folder: {out}");
+    }
+
+    #[test]
+    fn format_stats_says_why_a_file_was_not_read() {
+        let s = SyncStats {
+            skipped_files: vec![wenlan_types::responses::SkippedSourceFile {
+                path: "/notes/journal.md".to_string(),
+                reason: "too_large_kept".to_string(),
+            }],
+            ..stats(1, 0, 1, 0)
+        };
+        let out = format_stats("directory-notes", &s);
+        assert!(
+            out.contains("/notes/journal.md: is now too large to read"),
+            "{out}"
+        );
     }
 
     #[test]

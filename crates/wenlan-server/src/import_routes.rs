@@ -119,6 +119,7 @@ pub async fn handle_import_memories(
     Ok(Json(ImportMemoriesResponse {
         imported: result.imported,
         skipped: result.skipped,
+        skipped_lines: result.skipped_lines,
         breakdown: result.breakdown,
         entities_created: result.entities_created,
         observations_added: result.observations_added,
@@ -385,6 +386,7 @@ async fn ingest_chat_export(
         vendor: vendor_str,
         conversations_total: batch.conversations.len(),
         conversations_new: result.conversations_ingested,
+        conversations_updated: result.conversations_updated,
         conversations_skipped_existing: result.conversations_skipped_existing,
         memories_stored: result.memories_stored,
         originals_kept: result.originals_kept,

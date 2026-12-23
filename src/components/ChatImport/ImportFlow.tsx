@@ -144,6 +144,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
           memories: result.memories_stored,
           vendor: result.vendor,
         })
+      : result.conversations_updated ? t("chatImport.importFlow.conversationsUpdated", { count: result.conversations_updated })
       : t("chatImport.importFlow.notificationAlreadyImported", {
           count: result.conversations_total,
         });
@@ -396,13 +397,18 @@ function formatDoneMessage(
         stage: importStageText(t, pending.stage),
       })
     : "";
+  const updated = r.conversations_updated
+    ? t("chatImport.importFlow.conversationsUpdated", { count: r.conversations_updated })
+    : null;
   if (r.conversations_new > 0) {
-    return t("chatImport.importFlow.conversationsImported", {
+    const imported = t("chatImport.importFlow.conversationsImported", {
       count: r.conversations_new,
       vendor: r.vendor,
       stageSuffix,
     });
+    return updated ? `${imported} · ${updated}` : imported;
   }
+  if (updated) return updated + stageSuffix;
   return t("chatImport.importFlow.allAlreadyImported", {
     count: r.conversations_total,
     stageSuffix,

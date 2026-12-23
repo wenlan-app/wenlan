@@ -66,6 +66,9 @@ pub struct SyncStats {
     /// OKF sources only: files not yet handed to the queue after this sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_files: Option<u64>,
+    /// Files and folders this sync stored nothing from, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<wenlan_types::responses::SkippedSourceFile>,
 }
 
 /// Local mirror of the daemon's `AmbientSweepReport`/`AmbientJobSweepResult`

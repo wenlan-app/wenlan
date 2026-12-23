@@ -29,6 +29,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use super::directory::{read_folder, FolderScan};
 use super::obsidian::{
     extract_frontmatter, has_projection_marker_line, note_chunks_to_documents, NoteChunks,
     PROJECTED_PAGE_FRONTMATTER_KEY,
@@ -75,38 +76,42 @@ pub fn is_logseq_graph(path: &Path) -> bool {
 
 /// Every `.md` page of the graph under `pages/` and `journals/`.
 pub fn scan_graph(root: &Path) -> Vec<PathBuf> {
-    let mut results = Vec::new();
+    scan_graph_folder(root).files
+}
+
+/// [`scan_graph`], also saying which folders could not be read.
+pub fn scan_graph_folder(root: &Path) -> FolderScan {
+    let mut scan = FolderScan::default();
     for dir in PAGE_DIRS {
-        scan_dir(&root.join(dir), &mut results, false);
+        scan_dir(&root.join(dir), &mut scan, false);
     }
-    results
+    scan
 }
 
 /// Whether the graph holds at least one page. Stops at the first one.
 pub fn has_any_page(root: &Path) -> bool {
-    let mut found = Vec::new();
+    let mut scan = FolderScan::default();
     PAGE_DIRS.iter().any(|dir| {
-        scan_dir(&root.join(dir), &mut found, true);
-        !found.is_empty()
+        scan_dir(&root.join(dir), &mut scan, true);
+        !scan.files.is_empty()
     })
 }
 
-fn scan_dir(dir: &Path, results: &mut Vec<PathBuf>, first_only: bool) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if first_only && !results.is_empty() {
+fn scan_dir(dir: &Path, scan: &mut FolderScan, first_only: bool) {
+    for (path, file_type) in read_folder(dir, &mut scan.unreadable) {
+        if first_only && !scan.files.is_empty() {
             return;
         }
-        let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        {
             continue;
         }
-        if path.is_dir() {
-            scan_dir(&path, results, first_only);
+        if file_type.is_dir() {
+            scan_dir(&path, scan, first_only);
         } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
-            results.push(path);
+            scan.files.push(path);
         }
     }
 }
