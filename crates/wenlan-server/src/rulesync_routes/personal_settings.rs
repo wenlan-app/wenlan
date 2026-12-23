@@ -1350,15 +1350,22 @@ impl Setup {
         }
         for (path, seen, bytes, updates) in direct {
             let desired = with_bytes(&seen, bytes);
-            let temp = super::key_shares::begin_write(self, manifest, &path, updates.clone())?;
-            let outcome = match root.apply_key_file(&path, &temp, &seen, &desired) {
+            let temp =
+                super::key_shares::begin_write(self, manifest, &path, updates.clone(), &desired)?;
+            let applied =
+                super::key_shares::apply_write(self, root, manifest, &temp, &seen, &desired);
+            let outcome = match applied {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     // One file that cannot be written does not hold back the
                     // others. The error can also come after the replacement:
                     // then the write is settled. If neither can be told, its
                     // record stays for the next sync.
-                    let _ = self.reconcile_key_intents(root, manifest);
+                    let settled = self.reconcile_key_intents(root, manifest).is_ok();
+                    if settled && root.read(&path, false).is_ok_and(|live| live == desired) {
+                        result.written.push(path.display().to_string());
+                        continue;
+                    }
                     result.block(
                         Code::ReviewNeeded,
                         format!(
