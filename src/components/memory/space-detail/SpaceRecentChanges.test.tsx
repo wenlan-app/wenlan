@@ -78,6 +78,19 @@ describe("recent changes on a shared Space", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("opens the newest version and puts back the one before it, though the list's time order differs", async () => {
+    const row = (version: number, at: number, text: string) => ({ kind: "person_edit" as const, at, version, edited_by: "manual_edit", text });
+    // A clock was ahead when version 3 was saved, so it lists above version 4.
+    vi.mocked(getPageRevisions).mockResolvedValue({
+      page_id: "p1", current_version: 4, user_edited: false, entries: [],
+      history: [row(3, 1_700_000_200, "Ship in June."), row(4, 1_700_000_100, "Ship in May. Hire two."), row(2, 1_700_000_000, "Ship in July.")],
+    });
+    renderChanges();
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
+    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Ship in June.", expectedVersion: 4 })));
+  });
+
   it("says so when the page changed again before the text could go back", async () => {
     vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "version moved" });
     renderChanges();

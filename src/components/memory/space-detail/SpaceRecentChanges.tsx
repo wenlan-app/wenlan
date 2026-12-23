@@ -131,7 +131,10 @@ function ChangeDialog({ change, space, shares, onClose }: { readonly change: Pag
     retry: false,
   });
   const history = revisions.data?.history ?? [];
-  const item: PageHistoryItem | undefined = history.find((candidate) => candidate.kind !== "source_update");
+  // The newest version, not the first listed: the list is in time order, and computers' clocks can disagree.
+  const item: PageHistoryItem | undefined = history
+    .filter((candidate) => candidate.kind !== "source_update")
+    .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0];
 
   const missing = !revisions.isPending && !item;
   useEffect(() => {

@@ -40,8 +40,11 @@ export function historyTexts(
 ): { before: string | null; after: string | null } {
   const index = history.findIndex((candidate) => sameItem(candidate, item));
   const found = index >= 0 ? history[index] : item;
-  // Newest first, so what came before sits later in the list.
-  const older = index >= 0 ? history.slice(index + 1) : [];
+  // What came before goes by version, highest first: the list is in time order, and computers' clocks can disagree.
+  const versionOf = (entry: PageHistoryItem) => (entry.kind === "source_update" ? entry.source?.version : entry.version) ?? 0;
+  const older = index >= 0
+    ? history.filter((entry) => versionOf(entry) < versionOf(found)).sort((a, b) => versionOf(b) - versionOf(a))
+    : [];
   if (found.kind === "source_update") {
     const previous = older.find((candidate) =>
       candidate.kind === "source_update" && candidate.source?.page_id === found.source?.page_id);

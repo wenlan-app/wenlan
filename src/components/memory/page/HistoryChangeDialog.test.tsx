@@ -73,6 +73,21 @@ describe("page history", () => {
     expect(historyTexts(rows, rows[0])).toEqual({ before: "See [[New]].", after: "See [[New]]. One more sentence." });
   });
 
+  it("what came before goes by version, not by the list's time order: clocks can disagree", () => {
+    const row = (version: number, text: string): PageHistoryItem => ({ kind: "ai_edit", at: NOW, version, edited_by: "agent_refresh", text });
+    // Version 1 lists between 3 and 2: a clock was ahead when it was saved.
+    const rows = [row(3, "One. Two. Three."), row(1, "One."), row(2, "One. Two.")];
+    expect(historyTexts(rows, rows[0]).before).toBe("One. Two.");
+    expect(historyTexts(rows, rows[2]).before).toBe("One.");
+    expect(historyTexts(rows, rows[1]).before).toBeNull();
+    const from = (version: number, text: string): PageHistoryItem => ({
+      kind: "source_update", at: NOW, version: 1,
+      source: { page_id: "page-src", title: "Lisbon trams", version, relied_on_version: 1, pending: true, text },
+    });
+    const sources = [from(6, "Until midnight."), from(4, "Until 10 pm."), from(5, "Until 11 pm.")];
+    expect(historyTexts(sources, sources[0]).before).toBe("Until 11 pm.");
+  });
+
   it("UX-HIST-1: a source's new version is in the same list as the edits", () => {
     renderInfo();
     const list = screen.getByRole("list", { name: "Revision history" });
