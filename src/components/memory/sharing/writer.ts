@@ -38,8 +38,11 @@ const PERSON_ID = /^person:.+$/;
 function isWenlanWriter(id: string): boolean {
   if (/@team[.-][A-Za-z0-9_-]+$/.test(id)) return false;
   return WENLAN_WRITERS.has(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(id)
-    || id.startsWith("origin-") || id.startsWith("wenlan-");
+    || id.startsWith("origin-") || (id.startsWith("wenlan-") && id !== TERMINAL_ID);
 }
+
+// The `wenlan` command run with no tool name: a person, a hook or a script alike, so never Wenlan.
+const TERMINAL_ID = "wenlan-cli";
 
 function members(context: WriterContext) {
   const result = new Map<string, { id: string; name: string }>();
@@ -66,6 +69,7 @@ function personWriter(id: string, context: WriterContext, via: "app" | "file" | 
 function toolWriter(rawId: string, context: WriterContext): Writer {
   const id = rawId.trim();
   if (isUnnamedAgent(id)) return { kind: "unnamed" };
+  if (id === TERMINAL_ID) return { kind: "unnamed" };
   // Only a tool Wenlan knows, or one the person connected, is named: "you", "terminal" or a made-up slug is not a name to print.
   const key = id.toLowerCase();
   const known = Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_NAMES, key)

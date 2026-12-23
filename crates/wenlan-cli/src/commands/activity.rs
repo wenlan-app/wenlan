@@ -589,7 +589,7 @@ pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) ->
         // No tool name: the bare `wenlan` command, a hook or a script alike;
         // the daemon cannot tell them apart.
         "" | "unknown" | "api" | "system" | "test-agent" | "smoke-test" | "agent_refresh"
-        | "agent-refresh" => return "a tool with no name".into(),
+        | "agent-refresh" | "wenlan-cli" => return "a tool with no name".into(),
         // Page history spells these with underscores, activity with hyphens.
         "person" | "human" | "manual_edit" | "manual-edit" | "fs_edit" | "fs-edit"
         | "own_device" | "own-device" => return "you".into(),
@@ -762,10 +762,13 @@ mod tests {
         }
         // The daemon's name for a request that named no tool: not only the
         // bare `wenlan` command, so no actor is guessed.
-        assert_eq!(
-            super::tool_name(Some("unknown"), &tools),
-            "a tool with no name"
-        );
+        for nameless in ["unknown", "wenlan-cli"] {
+            assert_eq!(
+                super::tool_name(Some(nameless), &tools),
+                "a tool with no name",
+                "{nameless}"
+            );
+        }
         for person in ["person", "own_device", "own-device", "manual-edit"] {
             assert_eq!(super::tool_name(Some(person), &tools), "you", "{person}");
         }
