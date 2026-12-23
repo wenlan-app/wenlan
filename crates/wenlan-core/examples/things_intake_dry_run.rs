@@ -53,7 +53,7 @@ async fn main() {
         env("LABEL_MODEL"),
         None,
     ));
-    let Some(group) = AgentCliProvider::find().await else {
+    let Some(group) = AgentCliProvider::find(wenlan_core::agent_cli_llm::VERSION_WAIT).await else {
         eprintln!(
             "Grouping needs Claude Code 2.1.299 or later. Add or update it, then run this again."
         );

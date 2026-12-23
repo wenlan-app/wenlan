@@ -1181,9 +1181,11 @@ async fn tidy_dry_run() {
     let db = MemoryDB::new(std::path::Path::new(&dir), Arc::new(NoopEmitter))
         .await
         .unwrap();
-    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find()
-        .await
-        .expect("Claude Code 2.1.299 or later");
+    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find(
+        wenlan_core::agent_cli_llm::VERSION_WAIT,
+    )
+    .await
+    .expect("Claude Code 2.1.299 or later");
     let now = chrono::Utc::now().timestamp();
     let since = now - days * 86_400;
     let things = db.list_things(&ReadScope::Global, None).await.unwrap();
@@ -4297,52 +4299,56 @@ fn space_facts_answer_when_a_shared_folder_never_answers() {
         .open(folder.join("space.json"));
 }
 
-/// Background AI turned off while Claude Code's version is read starts no
-/// background work: both ways of getting the models look at it again.
-#[cfg(unix)]
+/// Background AI turned off while Claude Code is found hands out no model.
 #[tokio::test]
-async fn background_ai_turned_off_while_claude_code_is_found_starts_nothing() {
-    use std::os::unix::fs::PermissionsExt;
+async fn background_ai_turned_off_while_the_tool_is_found_hands_out_nothing() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    let config = wenlan_core::config::Config::default();
+    for turned_off in [false, true] {
+        wenlan_core::config::save_config_with_background_ai(&config, true).unwrap();
+        let found = while_on(async {
+            if turned_off {
+                wenlan_core::config::save_config_with_background_ai(&config, false).unwrap();
+            }
+            Some(())
+        })
+        .await;
+        assert_eq!(found.is_some(), !turned_off);
+    }
+}
+
+/// Background AI turned off during a long look: neither the AI memory read
+/// nor the skills night pass that follow it starts with the model the look
+/// picked.
+#[tokio::test]
+async fn background_ai_turned_off_during_a_look_starts_neither_next_step() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
     let scratch = crate::skill_grow::tests::Scratch::new(true).await;
-    scratch.shared.write().await.external_llm = Some(Scripted::new(&[]));
-    let config = wenlan_core::config::Config {
-        everyday_source: Some("external".into()),
-        ..Default::default()
-    };
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut found = Vec::new();
-    for at in ["models", "group"] {
-        // Each check gets its own tool, so the version read is not reused.
-        let bin = scratch.home.join(at);
-        std::fs::create_dir_all(&bin).unwrap();
-        let tool = bin.join("claude");
-        std::fs::write(
-            &tool,
-            format!(
-                "#!/bin/sh\nprintf '{{\"background_ai_enabled\":false}}' > '{}'\necho '2.1.332 (Claude Code)'\n",
-                scratch.data.join("config.json").display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        wenlan_core::config::save_config_with_background_ai(&config, true).unwrap();
-        std::env::set_var(
-            "PATH",
-            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap(),
-        );
-        found.push(match at {
-            "models" => models(&scratch.shared).await.is_some(),
-            _ => group_model(&scratch.shared).await.is_some(),
-        });
-        std::env::set_var("PATH", &path);
-        assert!(
-            !wenlan_core::config::load_config().background_ai_enabled(),
-            "{at}: not asked"
-        );
-    }
-    assert_eq!(found, [false, false]);
+    // A tool keeps a memory here, so a read would start by itself.
+    let memories = scratch.home.join(".codex/memories");
+    std::fs::create_dir_all(&memories).unwrap();
+    std::fs::write(
+        memories.join("notes.md"),
+        "Release builds are signed before the tag is pushed.\n",
+    )
+    .unwrap();
+    wenlan_core::config::save_config_with_background_ai(
+        &wenlan_core::config::Config::default(),
+        false,
+    )
+    .unwrap();
+    let model: Arc<dyn LlmProvider> = Scripted::new(&[]);
+    follow_ai_memory(&scratch.db, &model, &scratch.shared).await;
+    assert_eq!(scratch.db.ai_memory_import().await.unwrap(), None);
+    assert!(!crate::skill_grow::spawn_nightly_if_idle(
+        scratch.shared.clone(),
+        model
+    ));
 }

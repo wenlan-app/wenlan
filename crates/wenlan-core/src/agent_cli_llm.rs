@@ -20,6 +20,13 @@ use wenlan_types::repo_wiki::RepoWikiAgent;
 /// Longest one answer may take before the tool is stopped.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// Longest the tool may take to say its version before work starts.
+pub const VERSION_WAIT: Duration = Duration::from_secs(30);
+
+/// [`VERSION_WAIT`] for a status check, which runs every few seconds: a
+/// tool that takes longer reads as not ready.
+pub const STATUS_VERSION_WAIT: Duration = Duration::from_secs(3);
+
 /// The first Claude Code that keeps `@path` in the prompt as plain text when
 /// `CLAUDE_CODE_DISABLE_FILE_MENTIONS` is set; an older one is not asked.
 const CLAUDE_PLAIN_MENTIONS_SINCE: Version = (2, 1, 299, true);
@@ -36,10 +43,14 @@ pub struct AgentCliProvider {
 impl AgentCliProvider {
     /// Claude Code, when one new enough to be asked is installed on this
     /// computer: an older one counts as missing, as every call would refuse
-    /// it. Codex is not offered (see the module notes).
-    pub async fn find() -> Option<Self> {
+    /// it. Codex is not offered (see the module notes). Its version is read
+    /// within `version_wait`: [`VERSION_WAIT`] before work,
+    /// [`STATUS_VERSION_WAIT`] for a status check.
+    pub async fn find(version_wait: Duration) -> Option<Self> {
         let program = crate::repo_wiki::find_agent(RepoWikiAgent::Claude)?;
-        new_enough(&program).await.then_some(Self { program })
+        new_enough(&program, version_wait)
+            .await
+            .then_some(Self { program })
     }
 
     /// The program's arguments; the prompt goes on standard input.
@@ -216,45 +227,15 @@ async fn run_in_group(
 /// The version `program --version` prints, read on every call: the tool
 /// can be updated while Wenlan runs.
 async fn claude_version(program: &std::path::Path) -> Option<Version> {
-    claude_version_within(program, Duration::from_secs(30)).await
+    claude_version_within(program, VERSION_WAIT).await
 }
 
 /// Whether the Claude Code at `program` is one a call asks (see
-/// [`CLAUDE_PLAIN_MENTIONS_SINCE`]). Status checks ask this every few
-/// seconds, so the version is kept per tool file and its modified time, and
-/// a check that hangs gives up soon; it is asked again next time.
-async fn new_enough(program: &std::path::Path) -> bool {
-    static KNOWN: std::sync::Mutex<
-        Option<std::collections::HashMap<PathBuf, (std::time::SystemTime, Version)>>,
-    > = std::sync::Mutex::new(None);
-    let Ok(file) = std::fs::canonicalize(program) else {
-        return false;
-    };
-    let Ok(modified) = std::fs::metadata(&file).and_then(|meta| meta.modified()) else {
-        return false;
-    };
-    let known = KNOWN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .get(&file)
-        .filter(|(at, _)| *at == modified)
-        .map(|(_, version)| *version);
-    let version = match known {
-        Some(version) => version,
-        None => {
-            let Some(version) = claude_version_within(program, Duration::from_secs(3)).await else {
-                return false;
-            };
-            KNOWN
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(Default::default)
-                .insert(file, (modified, version));
-            version
-        }
-    };
-    version >= CLAUDE_PLAIN_MENTIONS_SINCE
+/// [`CLAUDE_PLAIN_MENTIONS_SINCE`]), its version read within `version_wait`.
+async fn new_enough(program: &std::path::Path, version_wait: Duration) -> bool {
+    claude_version_within(program, version_wait)
+        .await
+        .is_some_and(|version| version >= CLAUDE_PLAIN_MENTIONS_SINCE)
 }
 
 /// [`claude_version`], given up after `timeout`.
@@ -461,74 +442,25 @@ mod tests {
             )
             .unwrap();
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert_eq!(new_enough(&tool).await, offered, "{version}");
+            assert_eq!(new_enough(&tool, VERSION_WAIT).await, offered, "{version}");
         }
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn the_version_is_asked_again_only_once_the_tool_changes() {
+    async fn a_status_check_gives_up_soon_on_a_hung_tool() {
         use std::os::unix::fs::PermissionsExt;
         let scratch = tempfile::tempdir().unwrap();
-        let asked = scratch.path().join("asked");
         let tool = scratch.path().join("tool");
-        let write = |version: &str| {
-            std::fs::write(
-                &tool,
-                format!(
-                    "#!/bin/sh\necho x >> '{}'\necho '{version} (Claude Code)'\n",
-                    asked.display()
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let times = || {
-            std::fs::read_to_string(&asked)
-                .unwrap_or_default()
-                .lines()
-                .count()
-        };
-        write("2.1.332");
-        assert!(new_enough(&tool).await);
-        assert!(new_enough(&tool).await);
-        assert_eq!(times(), 1);
-        std::thread::sleep(Duration::from_millis(20));
-        write("2.1.298");
-        assert!(!new_enough(&tool).await);
-        assert_eq!(times(), 2);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_status_check_gives_up_soon_on_a_hung_tool_and_asks_again() {
-        use std::os::unix::fs::PermissionsExt;
-        let scratch = tempfile::tempdir().unwrap();
-        let asked = scratch.path().join("asked");
-        let tool = scratch.path().join("tool");
-        std::fs::write(
-            &tool,
-            format!(
-                "#!/bin/sh\necho x >> '{}'\nexec sleep 30\n",
-                asked.display()
-            ),
-        )
-        .unwrap();
+        std::fs::write(&tool, "#!/bin/sh\nexec sleep 30\n").unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        for _ in 0..2 {
-            let started = std::time::Instant::now();
-            assert!(!new_enough(&tool).await);
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "{:?}",
-                started.elapsed()
-            );
-        }
-        let times = std::fs::read_to_string(&asked)
-            .unwrap_or_default()
-            .lines()
-            .count();
-        assert_eq!(times, 2);
+        let started = std::time::Instant::now();
+        assert!(!new_enough(&tool, STATUS_VERSION_WAIT).await);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[cfg(unix)]

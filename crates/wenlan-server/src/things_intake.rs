@@ -21,6 +21,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use wenlan_core::agent_cli_llm::{STATUS_VERSION_WAIT, VERSION_WAIT};
+
 use crate::state::SharedState;
 use chrono::Timelike;
 use wenlan_core::conversation_intake::{self as intake, FoundConversation};
@@ -173,6 +175,11 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
 }
 
 async fn follow_ai_memory(db: &Arc<MemoryDB>, group: &Arc<dyn LlmProvider>, shared: &SharedState) {
+    // The model may have been picked before a long look at conversations,
+    // and background AI turned off since.
+    if !background_ai_on() {
+        return;
+    }
     if let Err(error) = crate::ai_memory_import::follow_in_background(
         db,
         group.as_ref(),
@@ -247,14 +254,19 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
         (label, cloud_group(&state, synthesis))
     };
     let label = label?;
-    let group = group_or_claude_code(cloud).await?;
-    // Reading the tool's version takes a while: background AI may have been
-    // turned off meanwhile.
-    background_ai_on().then_some(IntakeModels { label, group })
+    let group = while_on(group_or_claude_code(cloud, VERSION_WAIT)).await?;
+    Some(IntakeModels { label, group })
 }
 
 fn background_ai_on() -> bool {
     wenlan_core::config::load_config().background_ai_enabled()
+}
+
+/// What `found` finds, if background AI is still on once it is in: finding
+/// Claude Code reads its version, which takes a while.
+async fn while_on<T>(found: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    let found = found.await?;
+    background_ai_on().then_some(found)
 }
 
 /// The model that groups, alone: work that never labels (the skills night
@@ -264,20 +276,29 @@ pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvi
     if !background_ai_on() {
         return None;
     }
-    let group = asked_group_model(shared).await?;
-    // As in [`models`]: background AI may have been turned off while the
-    // tool's version was read.
-    background_ai_on().then_some(group)
+    while_on(grouping(shared, VERSION_WAIT)).await
+}
+
+/// Whether [`group_model`] has a model, for status checks that run every few
+/// seconds: Claude Code gets [`STATUS_VERSION_WAIT`] to say its version.
+pub(crate) async fn group_model_ready(shared: &SharedState) -> bool {
+    background_ai_on() && grouping(shared, STATUS_VERSION_WAIT).await.is_some()
 }
 
 /// The model that groups, for work the person starts by hand: theirs to use
 /// with background AI off too.
 pub(crate) async fn asked_group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
+    grouping(shared, VERSION_WAIT).await
+}
+
+/// The cloud model that groups, else Claude Code, its version read within
+/// `version_wait`.
+async fn grouping(shared: &SharedState, version_wait: Duration) -> Option<Arc<dyn LlmProvider>> {
     let config = wenlan_core::config::load_config();
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
     let cloud = cloud_group(&*shared.read().await, synthesis);
-    group_or_claude_code(cloud).await
+    group_or_claude_code(cloud, version_wait).await
 }
 
 /// The cloud model that groups, when Anthropic writes pages. Only a cloud
@@ -301,10 +322,13 @@ fn cloud_group(
 }
 
 /// `cloud`, else the person's Claude Code when one new enough is installed.
-async fn group_or_claude_code(cloud: Option<Arc<dyn LlmProvider>>) -> Option<Arc<dyn LlmProvider>> {
+async fn group_or_claude_code(
+    cloud: Option<Arc<dyn LlmProvider>>,
+    version_wait: Duration,
+) -> Option<Arc<dyn LlmProvider>> {
     match cloud {
         Some(model) => Some(model),
-        None => wenlan_core::agent_cli_llm::AgentCliProvider::find()
+        None => wenlan_core::agent_cli_llm::AgentCliProvider::find(version_wait)
             .await
             .map(|p| Arc::new(p) as Arc<dyn LlmProvider>),
     }
@@ -396,7 +420,7 @@ pub async fn look_once(
         // wait for AI to be set up: only a missing grouping model, or
         // background AI turned off, is (UX-CHAT-5).
         track_waiting_for_model(
-            group_model(shared).await.is_some(),
+            group_model_ready(shared).await,
             now,
             chrono::Local::now().hour(),
         );
