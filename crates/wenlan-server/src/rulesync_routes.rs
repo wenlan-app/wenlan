@@ -17221,13 +17221,16 @@ mod tests {
             .unwrap();
         assert!(acl.status.success(), "{acl:?}");
 
-        let has_deny = |path: &Path| {
+        let acl_of = |path: &Path| {
             let result = std::process::Command::new("icacls")
                 .arg(path)
                 .output()
                 .unwrap();
             assert!(result.status.success(), "{result:?}");
-            String::from_utf8_lossy(&result.stdout)
+            String::from_utf8_lossy(&result.stdout).into_owned()
+        };
+        let has_deny = |path: &Path| {
+            acl_of(path)
                 .lines()
                 .any(|line| line.contains("(I)") && line.contains("(DENY)") && line.contains("X)"))
         };
@@ -17254,7 +17257,8 @@ mod tests {
         assert_eq!(f.text(command), "Original command.\n");
         assert!(
             has_deny(&path),
-            "the replacement lost its inherited deny ACE"
+            "the replacement lost its inherited deny ACE: {}",
+            acl_of(&path)
         );
 
         let shared = ".claude/commands/shared.md";
@@ -19358,7 +19362,7 @@ mod tests {
             );
         }
         assert!(
-            restored.blocked.iter().any(|message| message
+            restored.blocked.iter().any(|message| slashes(message)
                 .starts_with(".claude/skills/example/docs changed since delivery")
                 && message.contains(TO_REVIEW_COMMAND)
                 && message.contains(SYNC_COMMAND)),

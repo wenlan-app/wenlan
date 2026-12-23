@@ -3478,7 +3478,7 @@ async fn ux_skill_8_gemini_and_antigravity_use_distinct_rules_files() {
     for (tool, path) in [("gemini-cli", &file), ("antigravity", &antigravity)] {
         let row = row(&tools, tool);
         assert_eq!(row.state, RulesDeliveryState::Delivered, "{tool}");
-        assert_eq!(row.path.as_deref(), Some(path.to_string_lossy().as_ref()));
+        assert_eq!(row.path.as_deref().map(Path::new), Some(path.as_path()));
     }
 
     turn_off(&scratch, "gemini-cli").await;
@@ -3973,8 +3973,8 @@ async fn ux_skill_8_delivery_reports_each_tool_from_the_files_as_they_are() {
     assert!(delivered.connected);
     assert_eq!(delivered.method, RulesDeliveryMethod::File);
     assert_eq!(
-        delivered.path.as_deref(),
-        Some(codex.to_string_lossy().as_ref())
+        delivered.path.as_deref().map(Path::new),
+        Some(codex.as_path())
     );
     assert_eq!(delivered.state, RulesDeliveryState::Delivered);
     assert_eq!(delivered.rule_count, 1);
@@ -4670,8 +4670,8 @@ async fn ux_skill_8_opencode_and_zed_follow_the_xdg_config_folder_and_never_from
     assert_eq!(read(&default_opencode), "# Old place\n");
     let tools = delivery_in(&scratch, &dirs).await;
     assert_eq!(
-        row(&tools, "opencode").path.as_deref(),
-        Some(opencode.to_string_lossy().as_ref())
+        row(&tools, "opencode").path.as_deref().map(Path::new),
+        Some(opencode.as_path())
     );
     assert_eq!(state_of(&tools, "opencode"), RulesDeliveryState::Delivered);
 

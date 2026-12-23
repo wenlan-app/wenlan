@@ -187,7 +187,7 @@ async fn vault_sync_follows_edits_new_notes_renames_and_deletions() {
     assert!(stored_ids(&db).await.contains(&chunk_id(&gamma, 0)));
 
     // Rename: stored once, at the new path only.
-    let renamed = vault.path().join("notes/beta-renamed.md");
+    let renamed = vault.path().join("notes").join("beta-renamed.md");
     std::fs::rename(&beta, &renamed).unwrap();
     sync(&db).await;
     let ids = stored_ids(&db).await;

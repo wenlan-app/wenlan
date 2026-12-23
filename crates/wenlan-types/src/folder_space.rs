@@ -108,7 +108,8 @@ fn parse_toml_string(line: &str, key: &str) -> Option<String> {
     let rest = line.strip_prefix(key)?.trim_start();
     let rest = rest.strip_prefix('=')?.trim();
     let value = rest.strip_prefix('"')?.strip_suffix('"')?.trim();
-    (!value.is_empty()).then(|| value.to_string())
+    // A Windows path in a TOML string: `C:\\Users` with each `\` doubled.
+    (!value.is_empty()).then(|| value.replace(r"\\", r"\"))
 }
 
 /// Run `git` in `cwd`, without a console window flashing on Windows.
@@ -183,6 +184,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mapped_space(tmp.path(), &config, None), None);
+    }
+
+    #[test]
+    fn a_windows_folder_written_as_a_toml_string_is_read_as_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("spaces.toml");
+        std::fs::write(
+            &config,
+            "[[mapping]]\nprefix = \"C:\\\\Users\\\\ana\"\nspace = \"x\"\n",
+        )
+        .unwrap();
+        let folder = PathBuf::from(r"C:\Users\ana");
+        assert_eq!(mappings(&config, None), [(folder, "x".to_string())]);
     }
 
     #[test]
