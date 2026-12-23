@@ -16,6 +16,7 @@ use crate::{
     skill_grow, snapshot_routes, source_annotation_routes, source_routes, spaces_routes,
     steep_new_routes, steep_routes, telemetry_routes, things_routes, truth_guard, websocket,
 };
+use axum::response::IntoResponse;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use wenlan_core::truth_manifest::Builder;
 
@@ -144,11 +145,34 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
         // The person marker counts only next to the person key; the key
         // itself never reaches a handler.
         .layer(axum::middleware::from_fn(crate::person_key::gate))
+        .layer(axum::middleware::from_fn(finish_page_writes))
         .layer(cors)
         // Outermost: reject cross-origin browser traffic before CORS/handlers.
         .layer(axum::middleware::from_fn(security::guard_local_only))
         .layer(axum::Extension(shutdown))
         .with_state(state)
+}
+
+/// Runs a page write in its own task, so it finishes when the client goes
+/// away (a reload during a save). Stopped halfway, the database could hold
+/// the new text while the page's file was put back to the old.
+async fn finish_page_writes(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let writes_page = !req.method().is_safe()
+        && (path.starts_with("/api/pages")
+            || path.ends_with("/update-page")
+            || path.starts_with("/api/memory/revision/"));
+    if !writes_page {
+        return next.run(req).await;
+    }
+    match tokio::spawn(next.run(req)).await {
+        Ok(response) => response,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// Build the fail-closed router used while one exact repair owns the writer

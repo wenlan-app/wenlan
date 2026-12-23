@@ -108,19 +108,17 @@ fn keys_and_paths_stay_inside_the_vault() {
     ] {
         assert!(normalize_key(bad).is_err(), "{bad}");
     }
-    let root = Path::new("/v/My notes");
+    let drive = if cfg!(windows) { "C:" } else { "" };
+    let full = |path: &str| PathBuf::from(format!("{drive}{path}"));
+    let root = &full("/v/My notes");
     assert_eq!(
-        vault_relative(root, Path::new("/v/My notes/Work/plan.md")).unwrap(),
+        vault_relative(root, &full("/v/My notes/Work/plan.md")).unwrap(),
         "Work/plan.md"
     );
-    for bad in [
-        "/v/other/x.md",
-        "/v/My notes",
-        "/v/My notes/../x.md",
-        "x.md",
-    ] {
-        assert!(vault_relative(root, Path::new(bad)).is_err(), "{bad}");
+    for bad in ["/v/other/x.md", "/v/My notes", "/v/My notes/../x.md"] {
+        assert!(vault_relative(root, &full(bad)).is_err(), "{bad}");
     }
+    assert!(vault_relative(root, Path::new("x.md")).is_err());
 }
 
 #[test]

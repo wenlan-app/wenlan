@@ -37,7 +37,9 @@ fn concept(title: &str, extra_frontmatter: &str, links: &str) -> String {
 }
 
 fn write(root: &Path, rel: &str, text: &str) -> PathBuf {
-    let path = root.join(rel);
+    let path = rel
+        .split('/')
+        .fold(root.to_owned(), |path, part| path.join(part));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, text).unwrap();
     path
@@ -605,7 +607,7 @@ async fn okf_same_bytes_rename_rekeys_the_concept_and_its_linkers_re_resolve() {
     let alpha_page = source_page_id(SOURCE_ID, &key(&alpha));
     let beta_page = source_page_id(SOURCE_ID, &key(&beta));
 
-    let gamma = root.join("concepts/gamma.md");
+    let gamma = root.join("concepts").join("gamma.md");
     std::fs::rename(&beta, &gamma).unwrap();
     let stats = sync(&db).await;
 

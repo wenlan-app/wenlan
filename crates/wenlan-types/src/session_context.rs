@@ -393,7 +393,11 @@ mod tests {
         let sess = session(&format!("claude-code:{CLAUDE_ID}"));
         assert_eq!(find_transcript(&sess, &context, &roots), None);
 
-        let dir = home.path().join(".claude/projects/-work-my-repo");
+        let dir = home
+            .path()
+            .join(".claude")
+            .join("projects")
+            .join("-work-my-repo");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(format!("{CLAUDE_ID}.jsonl"));
         std::fs::write(&file, "{}").unwrap();
@@ -411,7 +415,11 @@ mod tests {
             codex_dir: None,
         };
         let sess = session(&format!("claude-code:{CLAUDE_ID}"));
-        let elsewhere = home.path().join(".claude/projects/-somewhere-else");
+        let elsewhere = home
+            .path()
+            .join(".claude")
+            .join("projects")
+            .join("-somewhere-else");
         std::fs::create_dir_all(&elsewhere).unwrap();
         let file = elsewhere.join(format!("{CLAUDE_ID}.jsonl"));
         std::fs::write(&file, "{}").unwrap();
@@ -443,7 +451,9 @@ mod tests {
         let context = WorkContext::default();
         assert_eq!(find_transcript(&sess, &context, &roots), None);
 
-        let day = home.path().join(".codex/sessions/2026/10/20");
+        let day = [".codex", "sessions", "2026", "10", "20"]
+            .iter()
+            .fold(home.path().to_owned(), |dir, part| dir.join(part));
         std::fs::create_dir_all(&day).unwrap();
         std::fs::write(day.join("rollout-2026-10-20T01-00-00-other.jsonl"), "{}").unwrap();
         let file = day.join(format!("rollout-2026-10-20T02-00-00-{id}.jsonl"));
