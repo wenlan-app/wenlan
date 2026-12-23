@@ -475,6 +475,8 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - 'scripts/release_files_check.py'
+              - 'scripts/release_files_check.test.py'
               - 'scripts/product_check.py'
               - 'scripts/bump-version.sh'
               - 'scripts/bump-version.test.sh'
@@ -3343,6 +3345,8 @@ jobs:
           python3 scripts/check-agents-budget.py
       - name: PR description check
         run: python3 scripts/pr_body_check.test.py
+      - name: Release-please files check
+        run: python3 scripts/release_files_check.test.py
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
@@ -3560,6 +3564,16 @@ jobs:
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
           python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md"
+      # Cloud project threads do not run .claude/settings.json hooks, so the
+      # local release-please guard never fires for them; this is its CI half.
+      - name: PR leaves release-please files alone
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/pr-files.json"
+          python3 scripts/release_files_check.py "$RUNNER_TEMP/pr-files.json"
       - name: Aggregate expected CI results
         if: ${{ !cancelled() }}
         run: |

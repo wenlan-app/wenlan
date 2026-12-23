@@ -353,7 +353,7 @@
 .rules-need-keep { display: grid; gap: 2px; min-width: 0; }
 .rules-need-parts { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .rules-need-parts > li { overflow-wrap: anywhere; }
-.rules-need-parts > li::before { content: "+ "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }
+.rules-need-parts > li::before { content: "· "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }
 .rules-need-also > li::before { content: "↺ "; color: var(--mem-accent-amber); }
 .rules-need-sub { margin: 0; overflow-wrap: anywhere; }
 .rules-need-body { display: grid; gap: 8px; padding: 4px 0 2px; min-width: 0; }
