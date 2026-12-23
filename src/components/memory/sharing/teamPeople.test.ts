@@ -91,11 +91,15 @@ describe("an AI tool's name outside a member's browser with the new sidebar on",
     expect(writerAgentName(t, "claude-code")).toBe("Claude Code");
   });
 
-  it("never names a change by a bare number", () => {
-    for (const editedBy of ["agent_refresh", "agent_create", "person_asked"]) {
-      expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: editedBy, agent: "123456" } as PageHistoryItem), editedBy).not.toContain("123456");
+  it("never names a change by an id: a bare number, a uuid or a hex run", () => {
+    for (const id of ["123456", "3f2b9c1e-8a4d-4f0e-9b7a-2c6d5e4f3a21", "9f8e7d6c5b4a"]) {
+      for (const agent of [id, `tool:${id}`]) {
+        for (const editedBy of ["agent_refresh", "agent_create", "person_asked", "rule_save"]) {
+          expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: editedBy, agent } as PageHistoryItem), `${editedBy} ${agent}`).not.toContain(id.slice(0, 6));
+        }
+        expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: "agent_refresh", agent } as PageHistoryItem), agent).toBe("Updated by an agent");
+      }
     }
-    expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: "agent_refresh", agent: "123456" } as PageHistoryItem)).toBe("Updated by an agent");
   });
 
   it("never shows the id in a team address, in recent changes or a change's title", () => {

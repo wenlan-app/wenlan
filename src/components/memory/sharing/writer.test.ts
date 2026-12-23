@@ -139,6 +139,18 @@ describe("resolveWriter", () => {
     }
   });
 
+  it("reads a tool name that is only an id as an AI tool, never printing the id", () => {
+    for (const id of ["123456", "3f2b9c1e-8a4d-4f0e-9b7a-2c6d5e4f3a21", "9F8E7D6C5B4A"]) {
+      for (const raw of [{ edited_by: `tool:${id}` }, { edited_by: "rule_save", agent: `tool:${id}` }, { edited_by: `ai:tool:${id}` }, { agent_name: `tool:${id}` }]) {
+        expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: "an AI tool" });
+      }
+    }
+    // A word spelled in hex letters, or a name with a number in it, is still a name.
+    for (const name of ["deadbeef", "gpt4"]) {
+      expect(resolveWriter({ edited_by: `tool:${name}` }, context)).toMatchObject({ name: `an AI tool that calls itself “${name}”` });
+    }
+  });
+
   it("names a writer only when it is clear who it was", () => {
     expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", name: "Claude Code" });
     expect(resolveWriter({ agent_name: "Claude-Code" }, context)).toMatchObject({ kind: "tool", name: "Claude Code" });

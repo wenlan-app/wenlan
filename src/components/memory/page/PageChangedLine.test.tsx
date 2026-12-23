@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { markPageShown, readLastLooked } from "../../../lib/lastLooked";
+import { markPageShown, pageLastShown } from "../../../lib/lastLooked";
 import type { PageHistoryItem } from "../../../lib/tauri";
 import { PageChangedLine } from "./PageChangedLine";
 
@@ -42,7 +42,7 @@ describe("PageChangedLine", () => {
     markPageShown("private", "p", 1);
     const { unmount } = render(line([aiEdit(2)], 2, 1));
     expect(screen.getByText(/^Changed today by/)).toBeVisible();
-    expect(readLastLooked("private").pages).toEqual([["p", 1]]);
+    expect(pageLastShown("private", "p")).toBe(1);
     unmount();
     render(line([aiEdit(2)], 2, 2));
     expect(screen.queryByText(/^Changed/)).toBeNull();

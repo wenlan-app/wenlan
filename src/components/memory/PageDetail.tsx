@@ -740,6 +740,8 @@ export default function PageDetail({
     ? visitKey : null;
   // What the last visit showed, read before this one is recorded: the changed line is about what came after.
   const [lastVisit, setLastVisit] = useState<{ key: string; version?: number }>();
+  // Leaving a page ends its visit, whether or not the next one loads: coming back reads the mark again.
+  if (lastVisit && lastVisit.key !== visitKey) setLastVisit(undefined);
   useEffect(() => {
     if (openKey === null || page == null) return;
     const version = pageLastShown(side, pageId);

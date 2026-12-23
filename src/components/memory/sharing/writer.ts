@@ -2,7 +2,7 @@
 import type { TFunction } from "i18next";
 import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_NAMES, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
 import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
-import { SHARED_WRITER } from "./teamPeople";
+import { isToolId, SHARED_WRITER } from "./teamPeople";
 
 export type Writer =
   | { kind: "you"; via: "app" | "file" | "unknown" }
@@ -80,6 +80,7 @@ function escapedToolWriter(rawName: string, context: WriterContext, named = true
   // A team ending wins over the name, so a member's id is never printed as a tool's name.
   const teamTool = teamToolWriter(name, context, named);
   if (teamTool) return teamTool;
+  if (isToolId(name)) return { kind: "tool", id: name, name: context.t("sharing.anAiTool") };
   // `tool:<name>` is a tool that called itself that, even "you" or "the terminal": an AI tool, name in quotes (UX-SKILL-14).
   return { kind: "tool", id: name, name: context.t("sharing.selfNamedAi", { name }) };
 }

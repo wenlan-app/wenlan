@@ -83,6 +83,9 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
   return person ? personAi(t, person) : null;
 }
 
+/** A number, a uuid or a run of hex, as a tool's whole name or after `tool:`, is an id: no name to print. */
+export const isToolId = (name: string) => /^(tool:)?(\d+|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-f]*\d)[0-9a-f]{8,})$/i.test(name);
+
 /**
  * An AI tool's name as a change shows it. A member's AI tool connected
  * through the team server is recorded as `<tool>@team.<member>`: it reads as
@@ -92,8 +95,9 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
 export function writerAgentName(t: TFunction, agent: string | null | undefined): string | null {
   const name = agent?.trim();
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
-  // With the new sidebar shown, an AI change is never "You", nor a bare number, which is an id: neither is a name to print.
-  if (newSidebarShown() && /^(you|\d+)$/i.test(team?.[1] ?? name ?? "")) return null;
+  // With the new sidebar shown, an AI change is never "You", nor an id: neither is a name to print.
+  const tool = team?.[1] ?? name ?? "";
+  if (newSidebarShown() && (/^you$/i.test(tool) || isToolId(tool))) return null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
   return person ? personAi(t, person) : agentDisplayName(team[1]);

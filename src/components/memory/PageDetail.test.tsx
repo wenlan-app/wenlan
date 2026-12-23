@@ -9,7 +9,7 @@ import { isPagePinned, pinPage } from "./navigation/pinnedPages";
 import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
 import { setExperiment } from "../../lib/experiments";
-import { LAST_LOOKED_STORAGE_PREFIX, markPageShown, readLastLooked } from "../../lib/lastLooked";
+import { markPageShown, pageLastShown } from "../../lib/lastLooked";
 import { WorkspaceNoteGroupContext } from "./navigation/WorkspacePaneHost";
 import { ScopeProvider, type ScopeState } from "./team/scope";
 import type { TeamGroup } from "./team/TeamPage";
@@ -1836,14 +1836,12 @@ describe("new sidebar page change line", () => {
     return renderWithQuery(<PageDetail {...props} />, client);
   };
   beforeEach(async () => {
-    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}private`);
-    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}team-a`);
+    localStorage.clear();
     setExperiment("new-sidebar", true);
     await i18n.changeLanguage("en");
   });
   afterEach(() => {
-    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}private`);
-    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}team-a`);
+    localStorage.clear();
     setExperiment("new-sidebar", false);
   });
 
@@ -1866,11 +1864,36 @@ describe("new sidebar page change line", () => {
     opened();
     const { rerender } = setup();
     expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
-    expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
+    expect(pageLastShown("private", "concept_abc")).toBe(3);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(REVISIONS_KEY, revisions);
     rerender(<QueryClientProvider client={client}><PageDetail {...props} /></QueryClientProvider>);
     expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+  });
+
+  it("reads the mark again after another page that failed to load", async () => {
+    opened();
+    const { getPage } = await import("../../lib/tauri");
+    const base = await vi.mocked(getPage)("concept_abc");
+    vi.mocked(getPage).mockImplementation(async (id) => {
+      if (id === "concept_gone") throw new Error("offline");
+      return base;
+    });
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(REVISIONS_KEY, revisions);
+      const view = (pageId: string) => <QueryClientProvider client={client}><PageDetail {...props} pageId={pageId} /></QueryClientProvider>;
+      const { rerender } = render(view("concept_abc"));
+      expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+      rerender(view("concept_gone"));
+      await waitFor(() => expect(client.getQueryState(["page", "concept_gone"])?.status).toBe("error"));
+      rerender(view("concept_abc"));
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(await screen.findByText("libSQL Architecture")).toBeVisible();
+      expect(screen.queryByText(/Changed .*by/)).toBeNull();
+    } finally {
+      vi.mocked(getPage).mockResolvedValue(base);
+    }
   });
 
   it("keeps stating it when a reload fails and is tried again: still the same visit", async () => {
@@ -1892,7 +1915,7 @@ describe("new sidebar page change line", () => {
   it("says nothing on a later visit with no change since the one before", async () => {
     const first = setup();
     expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    await waitFor(() => expect(pageLastShown("private", "concept_abc")).toBe(3));
     first.unmount();
     setup();
     await screen.findByRole("heading", { name: "libSQL Architecture" });
@@ -1923,7 +1946,7 @@ describe("new sidebar page change line", () => {
     setup();
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
-    expect(readLastLooked("private").pages).toEqual([]);
+    expect(pageLastShown("private", "concept_abc")).toBeUndefined();
   });
 
   it("hides while the page title is being renamed", async () => {
@@ -1951,12 +1974,12 @@ describe("new sidebar page change line", () => {
     const secondary = render(inGroup("secondary"));
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
-    expect(readLastLooked("private").pages).toEqual([["concept_abc", 2]]);
+    expect(pageLastShown("private", "concept_abc")).toBe(2);
     secondary.unmount();
     render(inGroup("primary"));
     expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
     // The copy kept from the pane is on screen at once; the open is recorded when the page has loaded.
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    await waitFor(() => expect(pageLastShown("private", "concept_abc")).toBe(3));
   });
 
   it("records the version shown once, at open: a later change moves the line, not the record", async () => {
@@ -1968,14 +1991,14 @@ describe("new sidebar page change line", () => {
       client.setQueryData(REVISIONS_KEY, revisions);
       render(<QueryClientProvider client={client}><PageDetail {...props} /></QueryClientProvider>);
       expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
-      expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
+      expect(pageLastShown("private", "concept_abc")).toBe(3);
       // Another tool changes the page while it is open.
       const newer = { kind: "ai_edit" as const, at: editedAt + 5, version: 4, edited_by: "agent_refresh", agent: "cursor", changed_sentences: 1 };
       vi.mocked(getPage).mockResolvedValue({ ...base!, version: 4 });
       client.setQueryData(REVISIONS_KEY, { ...revisions, current_version: 4, history: [newer, ...revisions.history] });
       await act(async () => { await client.refetchQueries({ queryKey: ["page", "concept_abc"] }); });
       expect(await screen.findByText(/Changed .*by Cursor/)).toBeVisible();
-      expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
+      expect(pageLastShown("private", "concept_abc")).toBe(3);
     } finally {
       vi.mocked(getPage).mockResolvedValue(base);
     }
@@ -1990,11 +2013,11 @@ describe("new sidebar page change line", () => {
     const { rerender } = render(view(null, "loading"));
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     rerender(view(null, "failed"));
-    expect(readLastLooked("private").pages).toEqual([]);
-    expect(readLastLooked("team-a").pages).toEqual([]);
+    expect(pageLastShown("private", "concept_abc")).toBeUndefined();
+    expect(pageLastShown("team-a", "concept_abc")).toBeUndefined();
     rerender(view({ key: "team-a" } as TeamGroup, "ready"));
-    await waitFor(() => expect(readLastLooked("team-a").pages).toEqual([["concept_abc", 3]]));
-    expect(readLastLooked("private").pages).toEqual([]);
+    await waitFor(() => expect(pageLastShown("team-a", "concept_abc")).toBe(3));
+    expect(pageLastShown("private", "concept_abc")).toBeUndefined();
   });
 
   it("records the open even when the history fails, and then states nothing", async () => {
@@ -2004,7 +2027,7 @@ describe("new sidebar page change line", () => {
     renderWithQuery(<PageDetail {...props} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     await waitFor(() => expect(getPageRevisions).toHaveBeenCalled());
     await screen.findByRole("heading", { name: "libSQL Architecture" });
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    await waitFor(() => expect(pageLastShown("private", "concept_abc")).toBe(3));
     expect(screen.queryByText(/Changed /)).toBeNull();
   });
 
@@ -2036,7 +2059,7 @@ describe("new sidebar page change line", () => {
     client.setQueryData(["page", "concept_abc"], { ...(await getPage("concept_abc", "explicit")), version: 1 });
     client.setQueryData(REVISIONS_KEY, revisions);
     renderWithQuery(<PageDetail {...props} />, client);
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    await waitFor(() => expect(pageLastShown("private", "concept_abc")).toBe(3));
   });
 
   it("records nothing for a load that failed, and the version it loads when it is tried again", async () => {
@@ -2047,8 +2070,8 @@ describe("new sidebar page change line", () => {
     vi.mocked(getPage).mockRejectedValueOnce(new Error("offline"));
     renderWithQuery(<PageDetail {...props} />, client);
     await waitFor(() => expect(client.getQueryState(["page", "concept_abc"])?.status).toBe("error"));
-    expect(readLastLooked("private").pages).toEqual([]);
+    expect(pageLastShown("private", "concept_abc")).toBeUndefined();
     await act(async () => { await client.refetchQueries({ queryKey: ["page", "concept_abc"] }); });
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    await waitFor(() => expect(pageLastShown("private", "concept_abc")).toBe(3));
   });
 });
