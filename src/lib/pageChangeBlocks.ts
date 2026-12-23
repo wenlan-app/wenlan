@@ -78,7 +78,7 @@ function splitPage(markdown: string): ChangedBlock[] | null {
       const end = node.position?.end.offset;
       if (start == null || end == null) return null;
       // From the start of its line, so a change to its indentation still counts.
-      // Blank lines between blocks belong to none: they render the same however many there are.
+      // Blank lines between blocks belong to none; an edit to only them still shows, as the whole page.
       const from = text.lastIndexOf("\n", start - 1) + 1;
       // Blocks that overlap can't be told apart cleanly.
       if (from < previousEnd) return null;
