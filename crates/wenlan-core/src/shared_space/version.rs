@@ -654,6 +654,17 @@ pub(super) fn write_version_under(
     write_file(folder, member, kind, id, text)
 }
 
+/// `dir`, which exists, spelled so that a temp file in it can be renamed.
+/// A team's version files pass the 260 characters Windows allows in a plain
+/// path; std's own calls lift that limit, and `tempfile`'s rename does not.
+pub(super) fn long_path_folder(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+    } else {
+        dir.to_path_buf()
+    }
+}
+
 /// [`write_version`] into `kind` (one of [`KIND_DIRS`], or the library's
 /// [`MEMORIES_DIR`]).
 pub fn write_file(
@@ -675,6 +686,7 @@ pub fn write_file(
     let sha = sha256_hex(text.as_bytes());
     let dir = folder.join(MEMBERS_DIR).join(member).join(kind).join(id);
     std::fs::create_dir_all(&dir)?;
+    let dir = long_path_folder(&dir);
     let path = dir.join(version_file_name(&sha));
     if version_file_exists(&path) {
         return Ok((sha, false));
