@@ -64,10 +64,11 @@ fn read_page(path: &Path) -> std::io::Result<String> {
     Ok(std::fs::read_to_string(path)?.replace("\r\n", "\n"))
 }
 
-/// SHA-256 of a page file's text, as [`ManifestPage::written`] records it.
+/// SHA-256 of a page file's text with LF line endings, as
+/// [`ManifestPage::written`] records it: a page committed with CRLF matches.
 pub fn file_digest(text: &str) -> String {
     use sha2::Digest as _;
-    format!("{:x}", sha2::Sha256::digest(text.as_bytes()))
+    format!("{:x}", sha2::Sha256::digest(text.replace("\r\n", "\n")))
 }
 
 /// Whether the page file `file` (relative to the wiki folder), reading

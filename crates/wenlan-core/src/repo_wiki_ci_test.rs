@@ -61,6 +61,11 @@ fn moved_code_gets_new_line_numbers_without_a_model() {
     assert!(!page.contains("L3-L5") && !page.contains('\r'), "{page}");
     assert!(page.contains("`b` returns one."));
     assert!(check(repo.path(), "wiki").unwrap().pages.is_empty());
+
+    // The same page committed with CRLF is still the refresh's own.
+    let manifest = std::fs::read_to_string(repo.path().join("wiki").join(CODE_FILE)).unwrap();
+    let crlf = page.replace('\n', "\r\n");
+    assert!(written_by_refresh(&manifest, "pages/b.md", &crlf));
 }
 
 #[test]
