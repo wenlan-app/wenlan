@@ -214,6 +214,46 @@ describe("ActivityFeed teammate wording", () => {
     expect(screen.queryByText("by My Tool")).not.toBeInTheDocument();
   });
 
+  it("shows your own rows again when a refresh leaves the teammate filter with no choice", async () => {
+    const byAmy = activity({ id: 1, agent_name: "shared_person:m_amy", memory_titles: ["Amy 1"] });
+    const byBob = activity({ id: 2, agent_name: "shared_person:m_bob", memory_titles: ["Bob 2"] });
+    const mine = activity({ id: 3, agent_name: "person", memory_titles: ["Mine 3"] });
+    const other = activity({ id: 4, agent_name: "my-tool", memory_titles: ["Other 4"] });
+    activityMock.mockResolvedValue([byAmy, byBob, mine, other]);
+
+    const queryClient = renderActivityFeed();
+
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Agent" }), "a teammate");
+    expect(screen.queryByText("Mine 3")).not.toBeInTheDocument();
+
+    activityMock.mockResolvedValue([byBob, mine]);
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByText("Mine 3")).toBeInTheDocument();
+    expect(screen.getByText("Bob 2")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Agent" })).not.toBeInTheDocument();
+  });
+
+  it("shows your own rows again when a refresh drops the tool the filter was on", async () => {
+    const byBob = activity({ id: 1, agent_name: "shared_person:m_bob", memory_titles: ["Bob 1"] });
+    const mine = activity({ id: 2, agent_name: "person", memory_titles: ["Mine 2"] });
+    const gone = activity({ id: 3, agent_name: "my-tool", memory_titles: ["Gone 3"] });
+    const stays = activity({ id: 4, agent_name: "other-tool", memory_titles: ["Stays 4"] });
+    activityMock.mockResolvedValue([byBob, mine, gone, stays]);
+
+    const queryClient = renderActivityFeed();
+
+    const filter = await screen.findByRole("combobox", { name: "Agent" });
+    await userEvent.selectOptions(filter, "my-tool");
+    expect(screen.queryByText("Mine 2")).not.toBeInTheDocument();
+
+    activityMock.mockResolvedValue([byBob, mine, stays]);
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByText("Mine 2")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue("");
+  });
+
   it("keeps two teammates' reads of one page apart, and folds one teammate's own", async () => {
     const read = (id: number, agent_name: string) =>
       activity({ id, agent_name, action: "page_read", detail: JSON.stringify({ page_title: "Harbour lamp rota" }) });

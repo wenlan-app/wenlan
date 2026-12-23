@@ -574,9 +574,10 @@ export default function ActivityFeed({
   }, [activities, t]);
 
   // Reset filters if their selected value no longer appears in the feed
-  // (e.g., paginated out after a refetch).
+  // (e.g., paginated out after a refetch). The agent filter also clears once
+  // its dropdown is hidden for want of a second choice: it could not be undone.
   useEffect(() => {
-    if (agentFilter !== null && !agents.includes(agentFilter)) {
+    if (agentFilter !== null && (agents.length < 2 || !agents.includes(agentFilter))) {
       setAgentFilter(null);
     }
   }, [agentFilter, agents]);
