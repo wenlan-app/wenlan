@@ -10,8 +10,8 @@
 //! cargo run -p wenlan-core --example things_intake_dry_run
 //! ```
 //!
-//! Grouping uses the first of Claude Code and Codex installed, as the daemon
-//! does when no cloud model is set. `COMPARE=1` also groups the same labels
+//! Grouping uses Claude Code (2.1.299 or later), as the daemon does when no
+//! cloud model is set; Codex is not used. `COMPARE=1` also groups the same labels
 //! a second time with what each conversation worked on hidden, into
 //! `things-titles-only.json`, to compare with titles alone.
 
@@ -53,8 +53,13 @@ async fn main() {
         env("LABEL_MODEL"),
         None,
     ));
-    let group: Arc<dyn LlmProvider> =
-        Arc::new(AgentCliProvider::find().expect("Claude Code or Codex is not installed"));
+    let Some(group) = AgentCliProvider::find(wenlan_core::agent_cli_llm::VERSION_WAIT).await else {
+        eprintln!(
+            "Grouping needs Claude Code 2.1.299 or later. Add or update it, then run this again."
+        );
+        std::process::exit(1);
+    };
+    let group: Arc<dyn LlmProvider> = Arc::new(group);
 
     let roots = wenlan_types::session_context::TranscriptRoots::from_env(dirs::home_dir());
     let now = chrono::Utc::now().timestamp();

@@ -1130,7 +1130,7 @@ async fn ux_graph_7_a_tidy_keeps_what_it_hid_hidden_and_checks_again_when_it_rec
         "pinned since the offer"
     );
     assert_ne!(mode(&db, "mem_k").await, "evicted", "its keep was gone");
-    let tidies = db.thing_tidies(&site).await.unwrap();
+    let tidies = db.thing_tidies(&site, &ReadScope::Global).await.unwrap();
     assert_eq!(tidies.len(), 1, "{tidies:?}");
     assert_eq!(tidies[0].memory_id, "mem_k");
     assert_eq!(tidies[0].replaced[0].source_id, "mem_n");
@@ -1147,7 +1147,7 @@ async fn ux_graph_7_a_tidy_keeps_what_it_hid_hidden_and_checks_again_when_it_rec
     )
     .await
     .unwrap();
-    let tidies = db.thing_tidies(&site).await.unwrap();
+    let tidies = db.thing_tidies(&site, &ReadScope::Global).await.unwrap();
     assert_eq!(
         tidies
             .iter()

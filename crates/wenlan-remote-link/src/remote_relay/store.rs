@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 const MAX_BYTES: usize = 16 * 1024;
 const MAX_ENCODED_BYTES: usize = 64 * 1024;
 const FILE_NAME: &str = "connection.dat";
+/// Beside the profile, because an app of 0.24.0 or older refuses a profile
+/// with a field it does not know.
+const SPACE_ID_FILE: &str = "space-id";
 const BUSY_RETRIES: u32 = 20;
 const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(25);
 
@@ -51,6 +54,11 @@ pub struct Profile {
     /// not written while false, so an older build can still read the file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     write_enabled: bool,
+    /// The Space's id when one Space was allowed, so another Space that later
+    /// takes the same name is not let in. The daemon fills it in when it
+    /// starts the connection. Kept in [`SPACE_ID_FILE`], not in the profile.
+    #[serde(skip)]
+    space_id: Option<String>,
 }
 
 impl std::fmt::Debug for Profile {
@@ -101,6 +109,10 @@ impl Profile {
     }
     pub(crate) fn pending_enrollment_until(&self) -> Option<u64> {
         self.pending_enrollment_until
+    }
+    /// The id of the one Space the person allowed, once the daemon recorded it.
+    pub fn space_id(&self) -> Option<&str> {
+        self.space_id.as_deref()
     }
     /// Whether the local web-write process should run for this profile.
     pub fn write_enabled(&self) -> bool {
@@ -208,6 +220,7 @@ impl Store {
                 device: None,
                 pending_enrollment_until: None,
                 write_enabled: false,
+                space_id: None,
             };
             write_profile(path, &profile)?;
             Ok(profile)
@@ -222,6 +235,8 @@ impl Store {
             profile.backend_token = secret()?;
             profile.enabled = true;
             profile.write_enabled = false;
+            // The person is allowing the Space that has this name now.
+            profile.space_id = None;
             Ok(())
         })
     }
@@ -334,6 +349,24 @@ impl Store {
             if !profile.write_enabled {
                 profile.write_enabled = true;
                 write_profile(path, &profile)?;
+            }
+            Ok(profile)
+        })
+    }
+
+    /// Record which Space the allowed name means. It is written once per
+    /// approval and keeps the revision: it narrows the connection, never
+    /// widens it.
+    pub fn bind_space_id(&self, expected: &str, space_id: &str) -> Result<Profile, StoreError> {
+        self.with_lock(|path| {
+            let mut profile = read_profile(path)?.ok_or(StoreError::NotConfigured)?;
+            if profile.revision != expected || !profile.enabled || profile.whole_library() {
+                return Err(StoreError::Stale);
+            }
+            if profile.space_id.is_none() {
+                let line = format!("{} {space_id}", approval(&profile));
+                write_private(&path.with_file_name(SPACE_ID_FILE), line.as_bytes())?;
+                profile.space_id = Some(space_id.into());
             }
             Ok(profile)
         })
@@ -513,14 +546,35 @@ fn read_profile(path: &Path) -> Result<Option<Profile>, StoreError> {
     if plaintext.len() > MAX_BYTES {
         return Err(StoreError::Invalid);
     }
-    let profile: Profile = serde_json::from_slice(&plaintext).map_err(|_| StoreError::Invalid)?;
+    let mut profile: Profile =
+        serde_json::from_slice(&plaintext).map_err(|_| StoreError::Invalid)?;
     profile.validate()?;
+    let beside = path.with_file_name(SPACE_ID_FILE);
+    regular_or_missing(&beside)?;
+    profile.space_id = match std::fs::read_to_string(&beside) {
+        // One recorded for an earlier approval is not this one's.
+        Ok(line) => line
+            .split_once(' ')
+            .filter(|(of, _)| *of == approval(&profile))
+            .map(|(_, id)| id.to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(StoreError::Storage),
+    };
     Ok(Some(profile))
+}
+
+/// Names one approval of a Space without giving its token away: each approval
+/// makes a new token.
+fn approval(profile: &Profile) -> String {
+    use sha2::Digest as _;
+    format!(
+        "{:x}",
+        sha2::Sha256::digest(profile.backend_token.as_bytes())
+    )
 }
 
 fn write_profile(path: &Path, profile: &Profile) -> Result<(), StoreError> {
     profile.validate()?;
-    regular_or_missing(path)?;
     let plaintext = serde_json::to_vec(profile).map_err(|_| StoreError::Invalid)?;
     if plaintext.len() > MAX_BYTES {
         return Err(StoreError::Invalid);
@@ -529,12 +583,15 @@ fn write_profile(path: &Path, profile: &Profile) -> Result<(), StoreError> {
     if encoded.len() > MAX_ENCODED_BYTES {
         return Err(StoreError::Protection);
     }
+    write_private(path, &encoded)
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    regular_or_missing(path)?;
     let parent = path.parent().ok_or(StoreError::Storage)?;
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|_| StoreError::Storage)?;
     private_file(staged.as_file())?;
-    staged
-        .write_all(&encoded)
-        .map_err(|_| StoreError::Storage)?;
+    staged.write_all(bytes).map_err(|_| StoreError::Storage)?;
     staged
         .as_file()
         .sync_all()

@@ -271,6 +271,8 @@ impl WriteLog {
             last_commit: 0,
         };
         if let Some((start, path)) = segments(dir)?.pop() {
+            // What came before a segment that holds no commit yet.
+            appender.last_commit = start.saturating_sub(1);
             let bytes = std::fs::read(&path).map_err(|error| io("read segment", error))?;
             let mut keep = 0usize;
             let mut offset = 0usize;
@@ -456,6 +458,26 @@ impl WriteLog {
         Ok((tx, commit))
     }
 
+    /// Closes the current segment, so [`Self::prune_through`] can drop it
+    /// once a file copy holds its lines. The empty one that follows is on
+    /// disk at once: a restart goes on with it, not with the closed one.
+    pub fn close_segment(&self) -> Result<(), WenlanError> {
+        let mut appender = self.appender.lock().unwrap_or_else(|e| e.into_inner());
+        if appender.segment_bytes == 0 {
+            return Ok(());
+        }
+        let path = self.dir.join(segment_name(appender.next_seq));
+        appender.file = Some(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .map_err(|error| io("open segment", error))?,
+        );
+        appender.segment_bytes = 0;
+        Ok(())
+    }
+
     /// Removes the segments whose every line is at or before `position`
     /// (a file copy holds them now). The current segment is kept.
     pub fn prune_through(&self, position: &LogPosition) -> Result<usize, WenlanError> {
@@ -559,10 +581,14 @@ pub fn read_after(
 
 /// The last committed transaction in the log at `dir`.
 pub fn last_committed(dir: &Path) -> Result<Option<Tx>, WenlanError> {
-    let Some((_, path)) = segments(dir)?.pop() else {
-        return Ok(None);
-    };
-    let text = std::fs::read_to_string(&path).map_err(|error| io("read segment", error))?;
+    // An empty last segment follows a closed one, which has the lines.
+    let mut text = String::new();
+    for (_, path) in segments(dir)?.into_iter().rev() {
+        text = std::fs::read_to_string(&path).map_err(|error| io("read segment", error))?;
+        if !text.is_empty() {
+            break;
+        }
+    }
     let mut last: Option<Tx> = None;
     let mut open: HashMap<u64, Vec<Change>> = HashMap::new();
     for line in text.lines() {
@@ -759,7 +785,7 @@ pub fn unregister(db_file: &Path) {
     }
 }
 
-fn registered(path: &Path) -> Option<Arc<WriteLog>> {
+pub(crate) fn registered(path: &Path) -> Option<Arc<WriteLog>> {
     let key = same_file(path)?;
     REGISTRY
         .lock()

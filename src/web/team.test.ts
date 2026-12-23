@@ -175,7 +175,9 @@ describe("team-member mode", () => {
     window.localStorage.setItem(TEAM_KEY_STORAGE, "key-123");
     const assign = vi.fn();
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign } as Location);
+    window.localStorage.setItem("wenlan:recent-pages:v1", "[]");
     forgetTeamKey();
+    expect(window.localStorage.getItem("wenlan:recent-pages:v1")).toBeNull();
     expect(window.localStorage.getItem(TEAM_KEY_STORAGE)).toBeNull();
     expect(readTeamKey()).toBeNull();
     expect(assign).toHaveBeenCalledWith("/app");
@@ -312,7 +314,13 @@ describe("who this browser is", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     const assign = vi.fn();
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign } as Location);
+    const opened = ["wenlan:recent-pages:v1", "wenlan:recent-places:v1", "wenlan:recent-spaces:v1"];
+    for (const key of opened) window.localStorage.setItem(key, "[]");
+    window.localStorage.setItem("wenlan-theme", "dark");
     await signOutBrowser();
+    // The next person here does not see what this one opened; settings stay.
+    expect(opened.map((key) => window.localStorage.getItem(key))).toEqual([null, null, null]);
+    expect(window.localStorage.getItem("wenlan-theme")).toBe("dark");
     expect(asked(fetch)[asked(fetch).length - 1]).toMatchObject({ url: "/auth/logout", init: { method: "POST", credentials: "same-origin" } });
     expect(assign).toHaveBeenCalledWith("/app");
     await teamMe();

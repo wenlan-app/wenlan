@@ -406,12 +406,22 @@ async fn write_copy(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Resul
         .await
         .map_err(|e| e.to_string())?;
     pages.retain(|page| !own_pages.contains(&page.id));
+    let deleted = db
+        .permanently_deleted_pages()
+        .await
+        .map_err(|e| e.to_string())?;
     let dir = read_folder(chosen);
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let (state, result) = tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir)?;
-        let result =
-            reading_copy::write_reading_copy(&dir, &pages, &mut state, &now, UNFILED_LABEL)?;
+        let result = reading_copy::write_reading_copy(
+            &dir,
+            &pages,
+            &deleted,
+            &mut state,
+            &now,
+            UNFILED_LABEL,
+        )?;
         Ok::<_, WenlanError>((state, result))
     })
     .await

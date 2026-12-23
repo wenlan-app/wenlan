@@ -853,3 +853,122 @@ async fn ux_home_6_a_handoff_summary_never_becomes_a_things_line() {
         "the Space's handoff summary is not this thing's line"
     );
 }
+
+/// A thing may span Spaces. A caller limited to one reads its line, its name,
+/// its map and the map's reply from that Space's conversations alone; a
+/// caller with no limit reads all of it.
+#[tokio::test]
+async fn a_limited_caller_reads_a_thing_from_its_own_space_only() {
+    let (db, _temp) = test_db().await;
+    let ours = conversation(&db, "codex:a", Some("Launch page"), None, Some("site"), 10).await;
+    let private = conversation(&db, "codex:b", Some("Doctor visit"), None, Some("me"), 20).await;
+    db.sort_sessions_into_things().await.unwrap();
+    let id = things_of(&db, &private).await.remove(0);
+    let from = things_of(&db, &ours).await.remove(0);
+    if from != id {
+        db.move_session_thing(&ours, &from, &MoveTarget::Thing(id.clone()))
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE things SET title = 'Doctor visit', title_by = 'ai' WHERE id = ?1",
+            libsql::params![id.as_str()],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO thing_lines (thing_id, status, written_at)
+             VALUES (?1, 'Doctor on Friday', 1)",
+            libsql::params![id.as_str()],
+        )
+        .await
+        .unwrap();
+        for (session, name, at, status) in [
+            (&ours, "a", 10, "Page is live"),
+            (&private, "b", 20, "Doctor on Friday"),
+        ] {
+            conn.execute(
+                "INSERT INTO conversation_labels
+                     (session_id, tool, external_id, last_at, work, status, labeled_at)
+                 VALUES (?1, 'codex', ?2, ?3, 1, ?4, 1)",
+                libsql::params![session.as_str(), name, at, status],
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let add = |id: &str, parent: Option<&str>, label: &str, session: Option<&str>| {
+        wenlan_types::ThingMapOp::Add {
+            id: Some(id.into()),
+            parent_id: parent.map(str::to_string),
+            rank: None,
+            kind: "point".into(),
+            state: None,
+            label: label.into(),
+            sources: session
+                .map(|session| wenlan_types::ThingMapSource {
+                    session_id: session.into(),
+                    from: None,
+                    to: None,
+                    memory_id: None,
+                })
+                .into_iter()
+                .collect(),
+        }
+    };
+    let ai = wenlan_types::ThingMapAuthor::Ai;
+    let person = wenlan_types::ThingMapAuthor::You;
+    let ops = [
+        add("root", None, "Doctor and launch", None),
+        add("dr", Some("root"), "Blood test", Some(&private)),
+        // An AI tool names its conversation by its ref, not the row id.
+        add("page", Some("dr"), "Page copy", Some("codex:a")),
+    ];
+    db.apply_thing_map_ops(&id, ai, 0, &ops).await.unwrap();
+
+    let site = ReadScope::Space("site".into());
+    let labels = |map: &wenlan_types::ThingMapResponse| {
+        map.nodes
+            .iter()
+            .map(|n| n.label.clone())
+            .collect::<Vec<_>>()
+    };
+    let seen = db.get_thing(&id, &site).await.unwrap().unwrap();
+    assert_eq!(seen.title.as_deref(), Some("Launch page"));
+    assert_eq!(seen.status_line.as_deref(), Some("Page is live"));
+    assert_eq!(
+        db.session_things_in(&ours, &site).await.unwrap()[0]
+            .title
+            .as_deref(),
+        Some("Launch page")
+    );
+    let map = db.get_thing_map_in(&id, &site).await.unwrap();
+    assert_eq!(labels(&map), ["Page copy"]);
+    assert_eq!(map.nodes[0].parent_id, None);
+
+    // A change answers with the same view, and a point it does not see is
+    // unknown to it.
+    let more = add("next", Some("page"), "Publish it", Some(&ours));
+    let (reply, _) = db
+        .apply_thing_map_ops_in(&id, person, 1, &[more], &site)
+        .await
+        .unwrap();
+    assert_eq!(labels(&reply), ["Page copy", "Publish it"]);
+    let hidden = wenlan_types::ThingMapOp::Remove { id: "dr".into() };
+    let refused = db
+        .apply_thing_map_ops_in(&id, person, 2, &[hidden], &site)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("no point dr"), "{refused}");
+
+    let all = db
+        .get_thing(&id, &ReadScope::Global)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(all.title.as_deref(), Some("Doctor visit"));
+    assert_eq!(all.status_line.as_deref(), Some("Doctor on Friday"));
+    assert_eq!(db.get_thing_map(&id).await.unwrap().nodes.len(), 4);
+}

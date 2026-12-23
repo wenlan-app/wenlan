@@ -261,6 +261,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_the_first_memory_for_good_drops_its_words_from_the_milestone() {
+        let (db, _tmp) = crate::db::tests::test_db().await;
+        let payload = serde_json::json!({
+            "memory_id": "m1", "source": "claude", "preview": "a quoted secret"
+        });
+        db.record_milestone(MilestoneId::FirstMemory, Some(payload))
+            .await
+            .unwrap();
+        for (deleted, quoted) in [("m2", true), ("m1", false)] {
+            db.delete_memory_permanently(deleted).await.unwrap();
+            let first = db.list_milestones().await.unwrap().remove(0);
+            let payload = first.payload.unwrap();
+            assert_eq!(payload["source"], "claude");
+            assert_eq!(payload.get("preview").is_some(), quoted, "{deleted}");
+        }
+    }
+
+    #[tokio::test]
     async fn test_check_after_ingest_skips_manual_source() {
         let (db, _tmp) = crate::db::tests::test_db().await;
         let emitter = Arc::new(CapturingEmitter::new());

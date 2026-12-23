@@ -71,17 +71,12 @@ pub async fn handle_list_refinements(
     let scope =
         crate::read_scope::effective_read_scope(&db, q.space.as_deref(), header_space.as_deref())
             .await?;
-    let registered = db
-        .list_spaces()
-        .await?
-        .into_iter()
-        .filter(|space| scope.matches(Some(&space.name)))
-        .map(|space| (space.id, space.name))
-        .collect::<std::collections::HashMap<_, _>>();
-    let pending = db
+    let registered = registered_spaces(&db, &scope).await?;
+    let mut pending = db
         .get_pending_refinements()
         .await
         .map_err(ServerError::from)?;
+    keep_cards_in_scope(&db, &scope, &mut pending).await?;
     let bound_repair_reviews = if q.action.is_none() && !q.include_found {
         bound_repair_review_ids(&state).await
     } else {
@@ -159,6 +154,40 @@ pub async fn handle_list_refinements(
     Ok(Json(ListRefinementsResponse { proposals }))
 }
 
+/// For a caller limited to one Space, drop every card that is not wholly about
+/// that Space: each item it is about and each Space it names must be in it. A
+/// card with no item to check (a word for the shared vocabulary) or one about
+/// something with no Space of its own (a relation) is dropped too. Research
+/// cards carry their Space and are checked by `scope_research_payload`.
+async fn keep_cards_in_scope(
+    db: &wenlan_core::db::MemoryDB,
+    scope: &wenlan_core::read_scope::ReadScope,
+    cards: &mut Vec<wenlan_core::db::RefinementProposal>,
+) -> Result<(), ServerError> {
+    if *scope == wenlan_core::read_scope::ReadScope::Global {
+        return Ok(());
+    }
+    let ids: Vec<String> = cards.iter().flat_map(|c| c.source_ids.clone()).collect();
+    let inside = db.ids_in_scope(&ids, scope).await?;
+    cards.retain(|card| {
+        if matches!(
+            card.action.as_str(),
+            "research_dispute" | "source_classification"
+        ) {
+            return true;
+        }
+        let names_only_this_space = !matches!(
+            parse_payload(card.payload.as_deref(), &card.action),
+            Some(RefinementPayload::CrossSpaceDiscovery { spaces, .. })
+                if !spaces.iter().all(|space| scope.matches(Some(space)))
+        );
+        names_only_this_space
+            && !card.source_ids.is_empty()
+            && card.source_ids.iter().all(|id| inside.contains(id))
+    });
+    Ok(())
+}
+
 #[derive(Default, Deserialize)]
 pub struct ReviewMutationQuery {
     pub space: Option<String>,
@@ -180,6 +209,48 @@ async fn classification_mutation_scope(
     }
     let scope = crate::read_scope::effective_read_scope(db, query, header).await?;
     Ok(Some(scope))
+}
+
+/// Refuse to dismiss a card the caller's own review list would not show, as if
+/// there were no such card.
+async fn refuse_card_outside_space(
+    db: &wenlan_core::db::MemoryDB,
+    header_space: Option<&str>,
+    id: &str,
+) -> Result<(), ServerError> {
+    let scope = crate::read_scope::effective_read_scope(db, None, header_space).await?;
+    if scope == wenlan_core::read_scope::ReadScope::Global {
+        return Ok(());
+    }
+    let mut cards: Vec<_> = db.get_refinement_proposal(id).await?.into_iter().collect();
+    keep_cards_in_scope(db, &scope, &mut cards).await?;
+    let registered = registered_spaces(db, &scope).await?;
+    let visible = cards.iter().any(|card| {
+        crate::research_dispute_routes::scope_research_payload(
+            &card.action,
+            &mut parse_payload(card.payload.as_deref(), &card.action),
+            &registered,
+        )
+    });
+    if visible {
+        Ok(())
+    } else {
+        Err(ServerError::NotFound(format!("review card {id} not found")))
+    }
+}
+
+/// The registered Spaces `scope` covers, id to name.
+async fn registered_spaces(
+    db: &wenlan_core::db::MemoryDB,
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> Result<std::collections::HashMap<String, String>, ServerError> {
+    Ok(db
+        .list_spaces()
+        .await?
+        .into_iter()
+        .filter(|space| scope.matches(Some(&space.name)))
+        .map(|space| (space.id, space.name))
+        .collect())
 }
 
 pub async fn handle_reject_refinement(
@@ -212,6 +283,7 @@ pub async fn handle_reject_refinement(
         db.reject_research_classification(&id, &scope).await?;
         return Ok(Json(RejectRefinementResponse { id }));
     }
+    refuse_card_outside_space(&db, header_space.as_deref(), &id).await?;
     let result = resolve_proposal(&db, &id, ResolveStatus::Dismissed, &agent)
         .await
         .map_err(ServerError::from)?;

@@ -233,7 +233,12 @@ pub async fn run_sources(
                     text
                 }
             };
-            let req = save_request(url, title, label, content, create_only)?;
+            let mut req = save_request(url, title, label, content, create_only)?;
+            // Named in the request, not only in the header: the header alone
+            // says this terminal is limited to that Space (`WENLAN_SPACE`).
+            if let Some(space) = space {
+                req.space = wenlan_types::WriteSpaceTarget::Named(space.to_string());
+            }
             let resp = client.save_source(&req).await.map_err(|error| {
                 if create_only && is_conflict(&error) {
                     anyhow::anyhow!(
@@ -290,7 +295,6 @@ fn save_request(
         .map(|label| label.trim().to_ascii_lowercase())
         .filter(|label| !label.is_empty())
         .map(|label| std::collections::HashMap::from([("source_label".to_string(), label)]));
-    // The Space travels in the client's Space header, like `capture`.
     Ok(wenlan_types::requests::IngestWebpageRequest {
         url,
         title,

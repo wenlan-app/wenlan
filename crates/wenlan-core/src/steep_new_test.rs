@@ -704,6 +704,24 @@ async fn vault_links_lead_the_link_targets() {
     let without = link_targets(&db, &ReadScope::Global, None, &sources, Some("vl_kiln")).await;
     assert!(!without.contains(&"Kiln care".to_string()), "{without:?}");
     release_new(&claim.token).unwrap();
+
+    // A note in a Space shared with other people is offered no title from
+    // another Space; one in a Space only the person reads still is.
+    let root = tempfile::tempdir().unwrap();
+    crate::shared_space::join_at(
+        &root.path().join("shared-spaces.json"),
+        &crate::shared_space::Scope::Space("team".into()),
+        &root.path().join("team"),
+        "me",
+    )
+    .unwrap();
+    temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
+        for (space, offered) in [("team", 0), ("solo", 3), ("test", 3)] {
+            let targets = link_targets(&db, &ReadScope::Global, Some(space), &sources, None).await;
+            assert_eq!(targets.len(), offered, "{space}: {targets:?}");
+        }
+    })
+    .await;
 }
 
 #[test]

@@ -155,7 +155,7 @@ pub async fn handle_get_session(
         |note| note.id.as_str(),
     )
     .await?;
-    detail.things = db.session_things(&detail.session.id).await?;
+    detail.things = db.session_things_in(&detail.session.id, &scope).await?;
     detail.transcript_available = transcript_exists(detail.session.transcript_path.as_deref());
     fill_title_from_transcript(&mut detail.session).await;
     if detail.session.title.is_none()

@@ -218,7 +218,7 @@ describe("SpaceDetail context header", () => {
     renderWithQuery(<SpaceDetail spaceName="Origin" onBack={() => {}} onSelectPage={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Actions for Origin" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete space" }));
-    expect(await screen.findByText("Delete “Origin”? The pages in it stay. Your teammates lose access to the Space.")).toBeInTheDocument();
+    expect(await screen.findByText("Delete “Origin”? Your own pages in it stay. Pages sent to it leave the team, and your teammates lose access.")).toBeInTheDocument();
   });
 
   it("discards a suggested space without unsupported memoryAction arguments", async () => {

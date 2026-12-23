@@ -17,6 +17,7 @@
 //! written back in one transaction.
 
 use super::{commit_or_rollback, MemoryDB};
+use crate::read_scope::ReadScope;
 use crate::WenlanError;
 use std::collections::HashSet;
 use wenlan_types::{
@@ -141,6 +142,92 @@ impl Stored {
             edges,
             proposals: self.proposals.clone(),
         }
+    }
+
+    /// The map as `seen` allows: points, links and proposals that rest on
+    /// another Space are left out, and a point whose parent is left out hangs
+    /// under the nearest one above it that is not.
+    fn seen_by(&self, seen: &MapScope) -> Self {
+        let visible: HashSet<&str> = self
+            .nodes
+            .iter()
+            .filter(|(node, _, _)| seen.allows(&node.sources))
+            .map(|(node, _, _)| node.id.as_str())
+            .collect();
+        let parent_of = |id: &str| {
+            self.index(id)
+                .and_then(|i| self.nodes[i].0.parent_id.as_deref())
+        };
+        let nodes = self
+            .nodes
+            .iter()
+            .filter(|(node, _, _)| visible.contains(node.id.as_str()))
+            .map(|(node, created, updated)| {
+                let mut parent = node.parent_id.as_deref();
+                while let Some(id) = parent.filter(|id| !visible.contains(id)) {
+                    parent = parent_of(id);
+                }
+                let node = ThingMapNode {
+                    parent_id: parent.map(str::to_string),
+                    ..node.clone()
+                };
+                (node, *created, *updated)
+            })
+            .collect();
+        let edges = self
+            .edges
+            .iter()
+            .filter(|e| visible.contains(e.from.as_str()) && visible.contains(e.to.as_str()))
+            .cloned()
+            .collect();
+        let proposals = self
+            .proposals
+            .iter()
+            .filter(|proposal| match &proposal.change {
+                ThingMapOp::Add {
+                    parent_id, sources, ..
+                } => {
+                    seen.allows(sources)
+                        && parent_id
+                            .as_deref()
+                            .is_none_or(|parent| visible.contains(parent))
+                }
+                ThingMapOp::Edit {
+                    id, label, sources, ..
+                } => {
+                    visible.contains(id.as_str())
+                        && (label.is_none() || seen.allows(sources.as_deref().unwrap_or_default()))
+                }
+                change => proposal_points(change)
+                    .iter()
+                    .all(|id| visible.contains(id)),
+            })
+            .cloned()
+            .collect();
+        Self {
+            revision: self.revision,
+            nodes,
+            edges,
+            proposals,
+        }
+    }
+
+    /// Refuse `op` from a caller that sees only the points in `visible` when
+    /// it names, or would remove, one it does not see.
+    fn check_seen(&self, op: &ThingMapOp, visible: &HashSet<String>) -> Result<(), WenlanError> {
+        let hidden = |id: &str| self.index(id).is_some() && !visible.contains(id);
+        if let Some(id) = proposal_points(op).into_iter().find(|id| hidden(id)) {
+            return Err(invalid(format!("no point {id}")));
+        }
+        if let ThingMapOp::Remove { id } = op {
+            if self.subtree(id).iter().any(|id| hidden(id)) {
+                return Err(invalid(format!(
+                    "{id} has points from another Space under it; remove it from a session that \
+                     is not limited to one Space"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn index(&self, id: &str) -> Option<usize> {
@@ -348,6 +435,110 @@ impl Stored {
     }
 }
 
+/// Which sources on one thing's map a limited caller may see.
+struct MapScope {
+    /// The whole thing is in the caller's Space, so a point that names no
+    /// source is too.
+    whole: bool,
+    memories: HashSet<String>,
+    sessions: HashSet<String>,
+}
+
+impl MapScope {
+    /// A point is as private as what it came from: a cited memory by its own
+    /// Space, else the conversation by the Space it ran in.
+    fn allows(&self, sources: &[ThingMapSource]) -> bool {
+        if sources.is_empty() {
+            return self.whole;
+        }
+        sources.iter().all(|source| match &source.memory_id {
+            Some(memory) => self.memories.contains(memory),
+            None => self.sessions.contains(&source.session_id),
+        })
+    }
+
+    /// `None` for a caller with no limit, who sees every point.
+    async fn read(
+        conn: &libsql::Connection,
+        thing_id: &str,
+        map: &Stored,
+        scope: &ReadScope,
+    ) -> Result<Option<Self>, WenlanError> {
+        if matches!(scope, ReadScope::Global) {
+            return Ok(None);
+        }
+        let mut memories = Vec::new();
+        let mut sessions = Vec::new();
+        let proposed = map.proposals.iter().filter_map(|p| match &p.change {
+            ThingMapOp::Add { sources, .. } => Some(sources),
+            ThingMapOp::Edit { sources, .. } => sources.as_ref(),
+            _ => None,
+        });
+        for source in map
+            .nodes
+            .iter()
+            .map(|(node, _, _)| &node.sources)
+            .chain(proposed)
+            .flatten()
+        {
+            match &source.memory_id {
+                Some(memory) => memories.push(memory.clone()),
+                None => sessions.push(source.session_id.clone()),
+            }
+        }
+        let memories = super::thing_dream::memory_spaces(conn, &memories)
+            .await?
+            .into_iter()
+            .filter(|(_, space)| scope.matches(space.as_deref()))
+            .map(|(id, _)| id)
+            .collect();
+        let mut in_scope = HashSet::new();
+        for session in sessions {
+            // An AI tool names its conversation by its ref, the daemon by the
+            // row id.
+            let row_id = match wenlan_types::SessionRef::parse(&session) {
+                Ok(reference) if !session.starts_with("ses_") => {
+                    super::sessions::session_row_id(&reference)
+                }
+                _ => session.clone(),
+            };
+            let mut rows = conn
+                .query(
+                    "SELECT space FROM agent_sessions WHERE id = ?1",
+                    libsql::params![row_id],
+                )
+                .await
+                .map_err(db_err("thing map session"))?;
+            if let Some(row) = rows.next().await.map_err(db_err("thing map session row"))? {
+                if scope.matches(row.get::<Option<String>>(0).unwrap_or(None).as_deref()) {
+                    in_scope.insert(session);
+                }
+            }
+        }
+        let mut rows = conn
+            .query(
+                "SELECT a.space FROM thing_sessions ts JOIN agent_sessions a ON a.id = ts.session_id
+                  WHERE ts.thing_id = ?1
+                 UNION
+                 SELECT s.name FROM things t JOIN brief_items b ON b.id = t.brief_item_id
+                   LEFT JOIN spaces s ON s.id = b.space_id
+                  WHERE t.id = ?1",
+                libsql::params![thing_id],
+            )
+            .await
+            .map_err(db_err("thing map spaces"))?;
+        let mut whole = true;
+        while let Some(row) = rows.next().await.map_err(db_err("thing map spaces row"))? {
+            whole &= scope.matches(row.get::<Option<String>>(0).unwrap_or(None).as_deref());
+        }
+        Ok(Some(Self {
+            whole,
+            memories,
+            sessions: in_scope,
+        }))
+    }
+}
+
 fn new_node_id() -> String {
     format!("tmn_{}", &uuid::Uuid::new_v4().simple().to_string()[..16])
 }
@@ -445,8 +636,23 @@ impl MemoryDB {
     /// The thing's map. A thing nothing wrote a map for answers an empty one
     /// at revision 0. The caller checks the thing exists and is in scope.
     pub async fn get_thing_map(&self, thing_id: &str) -> Result<ThingMapResponse, WenlanError> {
+        self.get_thing_map_in(thing_id, &ReadScope::Global).await
+    }
+
+    /// [`Self::get_thing_map`] for a caller that sees only `scope`: a thing
+    /// may span Spaces, and points that came from another one are left out.
+    /// So is a point with no source, unless the whole thing is in scope.
+    pub async fn get_thing_map_in(
+        &self,
+        thing_id: &str,
+        scope: &ReadScope,
+    ) -> Result<ThingMapResponse, WenlanError> {
         let conn = self.conn.lock().await;
-        Ok(read_map(&conn, thing_id).await?.response(thing_id))
+        let map = read_map(&conn, thing_id).await?;
+        Ok(match MapScope::read(&conn, thing_id, &map, scope).await? {
+            Some(seen) => map.seen_by(&seen).response(thing_id),
+            None => map.response(thing_id),
+        })
     }
 
     /// Apply `ops` in order, all or none, as `by`. A change by the AI or
@@ -460,6 +666,22 @@ impl MemoryDB {
         by: ThingMapAuthor,
         expected_revision: i64,
         ops: &[ThingMapOp],
+    ) -> Result<(ThingMapResponse, usize), WenlanError> {
+        self.apply_thing_map_ops_in(thing_id, by, expected_revision, ops, &ReadScope::Global)
+            .await
+    }
+
+    /// [`Self::apply_thing_map_ops`] for a caller that sees only `scope`: it
+    /// changes and gets back only the points [`Self::get_thing_map_in`] shows
+    /// it. Its first point goes under the map's own top point when that one is
+    /// out of its sight.
+    pub async fn apply_thing_map_ops_in(
+        &self,
+        thing_id: &str,
+        by: ThingMapAuthor,
+        expected_revision: i64,
+        ops: &[ThingMapOp],
+        scope: &ReadScope,
     ) -> Result<(ThingMapResponse, usize), WenlanError> {
         if ops.is_empty() {
             return Err(invalid("no ops"));
@@ -476,8 +698,33 @@ impl MemoryDB {
                 map.revision
             )));
         }
+        // The points a limited caller sees, and those it adds as it goes.
+        let mut visible = MapScope::read(&conn, thing_id, &map, scope)
+            .await?
+            .map(|seen| {
+                map.seen_by(&seen)
+                    .nodes
+                    .into_iter()
+                    .map(|(node, _, _)| node.id)
+                    .collect::<HashSet<String>>()
+            });
         let mut proposed = 0;
         for op in ops {
+            let mut op = op.clone();
+            if let Some(visible) = &mut visible {
+                map.check_seen(&op, visible)?;
+                if let ThingMapOp::Add { id, parent_id, .. } = &mut op {
+                    if parent_id.is_none() && visible.is_empty() {
+                        *parent_id = map
+                            .nodes
+                            .iter()
+                            .find(|(n, _, _)| n.parent_id.is_none())
+                            .map(|(n, _, _)| n.id.clone());
+                    }
+                    visible.insert(id.get_or_insert_with(new_node_id).clone());
+                }
+            }
+            let op = &op;
             match op {
                 ThingMapOp::Accept { proposal_id } | ThingMapOp::Reject { proposal_id } => {
                     if by != ThingMapAuthor::You {
@@ -511,7 +758,12 @@ impl MemoryDB {
         }
         map.revision += 1;
         write_map(&conn, thing_id, &map, now).await?;
-        Ok((map.response(thing_id), proposed))
+        let seen = MapScope::read(&conn, thing_id, &map, scope).await?;
+        let shown = match &seen {
+            Some(seen) => map.seen_by(seen).response(thing_id),
+            None => map.response(thing_id),
+        };
+        Ok((shown, proposed))
     }
 }
 
