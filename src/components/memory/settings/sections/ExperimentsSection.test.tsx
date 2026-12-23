@@ -14,7 +14,7 @@ function SidebarProbe() {
 }
 
 describe("Experiments settings", () => {
-  afterEach(() => act(() => { setExperiment("things", false); setExperiment("new-sidebar", false); }));
+  afterEach(() => act(() => { setExperiment("things", false); setExperiment("new-sidebar", true); }));
 
   it("UX-HOME-1 is its own last Settings tab, says what an experiment is, and turns what you're working on on and off", () => {
     expect(SETTINGS_GROUPS[SETTINGS_GROUPS.length - 1]?.id).toBe("experiments");
@@ -25,30 +25,30 @@ describe("Experiments settings", () => {
     expect(screen.getByTestId("probe")).toHaveTextContent("on");
   });
 
-  it("keeps the new sidebar off by default, saves the switch, and shows the change after a reload", () => {
+  it("has the new sidebar on by default, saves turning it off, and shows the change after a reload", () => {
     const view = render(<><ExperimentsSection /><SidebarProbe /></>);
-    const toggle = () => screen.getByRole("button", { name: "Try the new sidebar" });
+    const toggle = () => screen.getByRole("button", { name: "New sidebar" });
     expect(screen.getByText(/A change applies after a reload/)).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("off");
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("on");
     expect(screen.queryByText("Reload Wenlan to see it.")).not.toBeInTheDocument();
     fireEvent.click(toggle());
-    expect(toggle()).toHaveAttribute("aria-pressed", "true");
-    expect(localStorage.getItem("wenlan-experiment-new-sidebar")).toBe("on");
-    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("off");
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("on");
     expect(screen.getByText("Reload Wenlan to see it.")).toBeInTheDocument();
     fireEvent.click(toggle());
     expect(screen.queryByText("Reload Wenlan to see it.")).not.toBeInTheDocument();
-    // Another tab turns it on: this one still shows what it loaded with.
+    // Another tab turns it off: this one still shows what it loaded with.
     act(() => {
-      localStorage.setItem("wenlan-experiment-new-sidebar", "on");
-      window.dispatchEvent(new StorageEvent("storage", { key: "wenlan-experiment-new-sidebar", newValue: "on" }));
+      localStorage.setItem("wenlan-experiment-new-sidebar", "off");
+      window.dispatchEvent(new StorageEvent("storage", { key: "wenlan-experiment-new-sidebar", newValue: "off" }));
     });
-    expect(toggle()).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("off");
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("on");
     // A reload reads the stored choice.
     view.unmount();
     forgetLoadedExperiments();
     render(<SidebarProbe />);
-    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("on");
+    expect(screen.getByTestId("sidebar-probe")).toHaveTextContent("off");
   });
 });

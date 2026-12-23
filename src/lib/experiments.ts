@@ -2,21 +2,24 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 /**
- * Experiments: screens still being tried, off until the person turns them on
- * in Settings. Only the screen is switched; what Wenlan does in the
+ * Experiments: screens still being tried, switched in Settings. Off until the
+ * person turns one on, unless it is listed in ON_BY_DEFAULT. Only the screen is switched; what Wenlan does in the
  * background keeps running, so turning one on shows everything at once.
  * The choice is this app's, kept in this window's storage.
  */
 export type Experiment = "things" | "new-sidebar";
 
 const KEY_PREFIX = "wenlan-experiment-";
+/** Screens already on for everyone; the person can still turn one off. */
+const ON_BY_DEFAULT: readonly Experiment[] = ["new-sidebar"];
 const CHANGED = "wenlan-experiment-changed";
 
 function read(name: Experiment): boolean {
   try {
-    return window.localStorage.getItem(KEY_PREFIX + name) === "on";
+    const kept = window.localStorage.getItem(KEY_PREFIX + name);
+    return kept === null ? ON_BY_DEFAULT.includes(name) : kept === "on";
   } catch {
-    return false;
+    return ON_BY_DEFAULT.includes(name);
   }
 }
 
@@ -32,8 +35,8 @@ export function forgetLoadedExperiments(): void {
 
 export function setExperiment(name: Experiment, on: boolean): void {
   try {
-    if (on) window.localStorage.setItem(KEY_PREFIX + name, "on");
-    else window.localStorage.removeItem(KEY_PREFIX + name);
+    if (on === ON_BY_DEFAULT.includes(name)) window.localStorage.removeItem(KEY_PREFIX + name);
+    else window.localStorage.setItem(KEY_PREFIX + name, on ? "on" : "off");
   } catch {
     // Storage refused: the switch keeps its old value.
   }
@@ -60,7 +63,7 @@ export function experimentShown(name: Experiment): boolean {
   return shown(name);
 }
 
-/** Whether an experiment is on in this running app, and a way to switch it. Off by default. */
+/** Whether an experiment is on in this running app, and a way to switch it. */
 export function useExperiment(name: Experiment): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribe, () => shown(name), () => false);
   const set = useCallback((next: boolean) => setExperiment(name, next), [name]);

@@ -124,8 +124,7 @@ test("modal shows loading and failure states plus typed groups and source naviga
 
 
 test("Settings keeps keyboard search and slash stays inside the page editor",async({page})=>{
- await start(page);await page.locator(".identity-menu-trigger").click();
- await page.getByRole("menuitem",{name:"Settings",exact:true}).click();
+ await start(page);await page.locator(".memory-sidebar").getByRole("button",{name:"Settings",exact:true}).click();
  const settings=page.locator(".settings-sidebar"),trigger=settings.getByRole("button",{name:"Back to home",exact:true});
  await expect(trigger).toBeVisible();await trigger.focus();await emitSearch(page);await expect(input(page)).toBeFocused();
  await page.keyboard.press("Escape");await expect(trigger).toBeFocused();await expect(page.locator(".memory-workspace-header input")).toHaveCount(0);
@@ -139,7 +138,7 @@ test("empty search offers actual recently opened pages and Spaces, and clearing 
  await start(page);await emitSearch(page);await expect(dialog(page).getByText("Recently opened",{exact:true})).toHaveCount(0);await page.keyboard.press("Escape");
  await openWikiNote(page,"Fixture architecture");
  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('wenlan:recent-pages:v1')??'{"entries":[]}').entries.length)).toBe(1);
- await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:'Spaces',exact:true}).click();
+ await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:/^(All Spaces|More \(\d+\))$/}).click();
  await page.getByRole('button',{name:'Open Research',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Research',exact:true})).toBeVisible();
  await emitSearch(page);await expect(dialog(page).getByText("Recently opened",{exact:true})).toBeVisible();

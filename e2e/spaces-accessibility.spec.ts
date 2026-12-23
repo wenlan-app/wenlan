@@ -121,9 +121,9 @@ async function openSidebar(page: Page, title = "Show sidebar"): Promise<void> {
   await expect(aside).toHaveAttribute("aria-hidden", "false");
 }
 
-async function openSpaces(page: Page, labels = { navigation: "Primary navigation", spaces: "Spaces", show: "Show sidebar" }): Promise<void> {
+async function openSpaces(page: Page, labels = { spaces: "Spaces", show: "Show sidebar" }): Promise<void> {
   await openSidebar(page, labels.show);
-  await page.getByRole("navigation", { name: labels.navigation }).getByRole("button", { name: labels.spaces, exact: true }).click();
+  await openPrimaryDestination(page, labels.spaces);
   await expect(page.locator(".spaces-overview")).toBeVisible();
 }
 
@@ -279,11 +279,11 @@ test("switches exactly at the management and dossier breakpoints", async ({ page
   await page.setViewportSize({ width: 899, height: 900 });
   await openSidebar(page);
   const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
-  for (const name of ["Home", "Docs", "Spaces", "Graph"]) {
+  for (const name of ["Activity", "Pages", "Rules", "Skills"]) {
     await expect(primaryNavigation.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(primaryNavigation.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(primaryNavigation.locator(".notes-new-sidebar-spaces").locator('[aria-current="page"]')).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Recent spaces" })).toHaveCount(0);
   await expect(dossierGrid).toHaveCSS("flex-direction", "column");
   await assertNoPageOverflow(page);
@@ -349,10 +349,10 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await page.keyboard.press("Enter");
   const aside = page.locator('aside[aria-label="Primary navigation"]');
   await expect(aside).toHaveAttribute("aria-hidden", "false");
-  await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(primaryNavigation.getByRole("button", { name: "Pages", exact: true })).toBeVisible();
   const search = aside.getByRole("button", { name: "Search", exact: true });
   const rules = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Rules", exact: true });
-  await expect(search).toBeFocused();
+  await expect(aside.locator("button:focus")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(aside).toHaveAttribute("aria-hidden", "true");
   await expect(page.getByTitle("Show sidebar")).toBeFocused();
@@ -363,17 +363,13 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await expect(page.getByTitle("Show sidebar")).toBeFocused();
 
   await page.keyboard.press("Enter");
-  const spaces = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true });
-  await expect(search).toBeFocused();
+  const spaces = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
+  // The drawer opens on its first control; Search is next, then the rows.
+  await tabTo(page, search);
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Home", exact: true })).toBeFocused();
-  // The rows keep one order at every width: Home, Spaces, Rules (UX-FIND-4).
-  await page.keyboard.press("Tab");
-  await expect(spaces).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(rules).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(spaces).toBeFocused();
+  await expect(primaryNavigation.getByRole("button", { name: "Activity", exact: true })).toBeFocused();
+  await tabTo(page, rules);
+  await tabTo(page, spaces);
   await assertFocusOutline(page);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
@@ -384,6 +380,8 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await assertFocusOutline(page);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
+  // The window's own Escape follows the new screen a frame after it paints.
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 50))));
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
@@ -473,6 +471,9 @@ test("reaches management, dossier, graph, ledger, observation, and linked-memory
   await expect(page.getByTestId("atlas-view")).toBeVisible();
   await tabTo(page, back);
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await tabTo(page, back);
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
 });
 
@@ -483,7 +484,7 @@ test("records the durable keyboard focus sequence and representative captures", 
   await page.goto("/");
   const sequence = [];
 
-  const primarySpaces = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true });
+  const primarySpaces = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
   await tabTo(page, primarySpaces);
   sequence.push(await focusedElementEvidence(page, "primary navigation Spaces"));
   await page.screenshot({ path: path.join(screenshotEvidenceDir, "focus-primary-navigation-spaces.png"), fullPage: false });
@@ -537,7 +538,7 @@ test("preserves the Entity signature and CJK dossiers at 200 percent zoom", asyn
   await page.setViewportSize({ width: 1280, height: 900 });
   await installTauriMock(page, { locale: "zh-Hant", localStorage: { "wenlan-spaces-view-mode": "rows" }, rawActions: [] });
   await page.goto("/");
-  await openSpaces(page, { navigation: "主要導覽", spaces: "空間", show: "顯示側邊欄" });
+  await openSpaces(page, { spaces: "空間", show: "顯示側邊欄" });
   await spaceOverviewButton(page).click();
   await settleZoomLayout(page);
   const spaceHeading = page.getByRole("heading", { level: 1, name: "Wenlan" });
@@ -556,6 +557,8 @@ test("preserves the Entity signature and CJK dossiers at 200 percent zoom", asyn
   await historyBack.click();
   await expect(page.getByTestId("atlas-view")).toBeVisible();
   await historyBack.click();
+  await expect(page.getByRole("heading", { level: 1, name: "頁面", exact: true })).toBeVisible();
+  await historyBack.click();
   await expect(spaceHeading).toBeVisible();
 
   const zoomContext = await browser.newContext({
@@ -567,7 +570,7 @@ test("preserves the Entity signature and CJK dossiers at 200 percent zoom", asyn
   await installTauriMock(zoomPage, { locale: "zh-Hant", localStorage: { "wenlan-spaces-view-mode": "rows" }, rawActions: [] });
   await zoomPage.goto("/");
   await openSidebar(zoomPage, "顯示側邊欄");
-  await zoomPage.getByRole("navigation", { name: "主要導覽" }).getByRole("button", { name: "文件", exact: true }).click();
+  await openPrimaryDestination(zoomPage, "文件");
   const pagesHeading = zoomPage.getByRole("heading", { level: 1, name: "Independent research" });
   await openWikiNote(zoomPage, "Independent research");
   await expect(pagesHeading).toBeVisible();
@@ -585,7 +588,7 @@ test("preserves the Entity signature and CJK dossiers at 200 percent zoom", asyn
   await expect(visibleTitleLine).toBeVisible();
   await assertNotClipped(visibleTitleLine);
   await assertNoPageOverflow(zoomPage);
-  await openSpaces(zoomPage, { navigation: "主要導覽", spaces: "空間", show: "顯示側邊欄" });
+  await openSpaces(zoomPage, { spaces: "空間", show: "顯示側邊欄" });
   await spaceOverviewButton(zoomPage).click();
   await expect(zoomPage.locator("aside.memory-sidebar")).toHaveAttribute("aria-hidden", "true");
   await settleZoomLayout(zoomPage);

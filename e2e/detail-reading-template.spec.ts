@@ -37,18 +37,16 @@ test("Memory, Topic and Wiki consume the same reading and Info template", async 
     },
   });
   await page.goto("/");
-  const nav = page.getByRole("navigation", { name: t.sidebar.navigation });
   for (const kind of ["memory", "topic", "wiki"] as const) {
     if (kind === "memory") {
       // Memories have no place in the navigation: one opens from a page's sources.
       await openMemoryFromPage(page, "Fixture architecture", /Fixture architecture$/,
-        { wiki: t.sidebar.pages, more: t.sidebar.more, info: t.pageInspector.info });
+        { wiki: t.sidebar.pages, info: t.pageInspector.info });
     } else if (kind === "topic") {
       // Topics open from the graph (UX-FIND-4).
-      await openPrimaryDestination(page, t.sidebar.entities, t.sidebar.more);
+      await openPrimaryDestination(page, t.sidebar.entities);
       await page.locator(".entities-view").getByRole("button", { name: topic.name, exact: true }).click();
     } else {
-      await nav.getByRole("button", { name: t.sidebar.pages, exact: true }).click();
       await openWikiNote(page, "Fixture architecture");
     }
     const frame = page.locator("[data-detail-reading]");

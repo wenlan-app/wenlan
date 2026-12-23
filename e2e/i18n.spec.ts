@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { openActivity } from "./helpers/primaryNavigation";
 import { expect, test } from "@playwright/test";
 import { installTauriMock } from "./tauriMock";
 import type { AppLocale } from "../src/i18n/locales";
@@ -11,23 +12,17 @@ const rawActions = [
 ] as const;
 
 const localeCases: Record<Exclude<AppLocale, "en">, {
-  home: string;
-  wiki: string;
-  graph: string;
-  more: string;
+  pages: string;
   navigation: string;
   activity: string;
-  seeAllActivity: string;
   action: string;
   spaces: string;
   actionLabels: string[];
 }> = {
   "zh-Hans": {
-    home: "首页",
-    wiki: "文档", graph: "图谱", more: "更多",
+    pages: "页面",
     navigation: "主导航",
     activity: "活动",
-    seeAllActivity: "查看全部活动",
     action: "动作",
     spaces: "空间",
     actionLabels: [
@@ -38,11 +33,9 @@ const localeCases: Record<Exclude<AppLocale, "en">, {
     ],
   },
   "zh-Hant": {
-    home: "首頁",
-    wiki: "文件", graph: "圖譜", more: "更多",
+    pages: "頁面",
     navigation: "主要導覽",
     activity: "活動",
-    seeAllActivity: "查看全部活動",
     action: "動作",
     spaces: "空間",
     actionLabels: [
@@ -71,24 +64,16 @@ test.describe("Chinese interface localization", () => {
 
       const header = page.getByRole("banner");
       const primaryNavigation = page.getByRole("navigation", { name: labels.navigation });
-      await expect(primaryNavigation.getByRole("button", { name: labels.home, exact: true })).toBeVisible();
-      await expect(primaryNavigation.getByRole("button", { name: labels.more, exact: true })).toHaveCount(0);
-      await expect(primaryNavigation.getByRole("button", { name: labels.graph, exact: true })).toBeVisible();
-      await expect(primaryNavigation.getByRole("button", { name: labels.wiki, exact: true })).toBeVisible();
+      await expect(primaryNavigation.getByRole("button", { name: labels.activity, exact: true })).toBeVisible();
+      await expect(primaryNavigation.getByRole("button", { name: labels.pages, exact: true })).toBeVisible();
+      await expect(primaryNavigation.getByRole("region", { name: labels.spaces, exact: true })).toBeVisible();
       await expect(header.getByRole("button", { name: labels.activity })).toHaveCount(0);
-      await expect(page.getByRole("complementary", { name: labels.navigation }).getByRole("button", { name: labels.activity, exact: true })).toBeVisible();
-      await expect(primaryNavigation.getByRole("button", { name: labels.spaces, exact: true })).toBeVisible();
       await expect(page.getByText("Wenlan 文瀾", { exact: true })).toHaveCount(0);
       await expect(page.getByText("SPACES", { exact: true })).toHaveCount(0);
       await expect(page.getByText("Home", { exact: true })).toHaveCount(0);
       await expect(page.getByText("Activity", { exact: true })).toHaveCount(0);
 
-      // The global sidebar Activity entry opens its summary; the summary's own
-      // action goes to the Activity page.
-      const activityButton = page.getByTestId("activity-status");
-      await expect(activityButton).toHaveAttribute("aria-haspopup", "dialog");
-      await activityButton.click();
-      await page.getByRole("button", { name: labels.seeAllActivity }).click();
+      await openActivity(page);
 
       const actionFilter = page.getByLabel(labels.action);
       await expect(actionFilter).toBeVisible();

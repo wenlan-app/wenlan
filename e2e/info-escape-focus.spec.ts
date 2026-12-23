@@ -30,7 +30,7 @@ async function setup(page: Page) {
 test("topic Info opened by default returns Escape focus to its toggle", async ({ page }) => {
   const errors = await setup(page);
   await page.goto("/");
-  await openPrimaryDestination(page, "Topics", "More");
+  await openPrimaryDestination(page, "Topics");
   await page.getByRole("button", { name: "Ada Lovelace", exact: true }).click();
   const pane = page.getByRole("complementary", { name: "Info", exact: true });
   // A nested overlay hands focus back into the pane first, as a reader would.

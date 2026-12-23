@@ -52,6 +52,7 @@
 }
 
 .note-tab-create:hover { background: var(--mem-hover); color: var(--mem-text); }
+.note-tab-create:disabled { opacity: .55; cursor: default; background: transparent; }
 .note-tab-create:focus-visible { outline: 2px solid var(--mem-text-secondary); outline-offset: 1px; }
 
 /* The Wiki home has no tab, so it keeps a fixed place at the start of the strip. */
@@ -80,9 +81,10 @@
 .note-tab-home:focus-visible { outline: 2px solid var(--mem-text-secondary); outline-offset: 1px; }
 
 /* One Home at a time: while the sidebar shows its own Home, the strip has
-   none; with the sidebar hidden, the strip's Home is the way back. */
-.memory-shell[data-sidebar-layout="labels"] .note-tab-home,
-.memory-shell[data-sidebar-layout="icons"] .note-tab-home { display: none; }
+   none; with the sidebar hidden, the strip's Home is the way back. The new
+   sidebar has no Home row, so there the strip always keeps its own. */
+.memory-shell[data-sidebar-layout="labels"]:not([data-new-sidebar]) .note-tab-home,
+.memory-shell[data-sidebar-layout="icons"]:not([data-new-sidebar]) .note-tab-home { display: none; }
 
 /* In a very narrow group the open note outranks the shortcut; the sidebar's
    Wiki entry still leads home. */

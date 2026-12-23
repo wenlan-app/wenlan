@@ -7,7 +7,7 @@ import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 async function openSpaces(page: Page): Promise<void> {
   await page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Spaces", exact: true })
+    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
@@ -15,7 +15,7 @@ async function openSpaces(page: Page): Promise<void> {
 
 async function openWenlan(page: Page): Promise<void> {
   await openSpaces(page);
-  await page.getByRole("button", { name: "Wenlan", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
 }
 
@@ -29,12 +29,12 @@ test("closes the 899px drawer before history and moves focus safely at the 900px
   });
   await page.goto("/");
   await page.getByTitle("Show sidebar").click();
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true }).click();
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
   await page.getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
 
   await page.getByTitle("Show sidebar").click();
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true }).focus();
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).focus();
   await page.keyboard.press("Escape");
   const primarySidebar = page.locator('aside[aria-label="Primary navigation"]');
   await expect(primarySidebar).toHaveAttribute("aria-hidden", "true");
@@ -46,7 +46,7 @@ test("closes the 899px drawer before history and moves focus safely at the 900px
 
   await page.getByRole("button", { name: "Wenlan", exact: true }).click();
   await page.getByTitle("Show sidebar").click();
-  const drawerDestination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true });
+  const drawerDestination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
   await drawerDestination.focus();
   await page.setViewportSize({ width: 900, height: 900 });
   // A legacy collapsed preference migrates to a hidden labels sidebar.
@@ -70,7 +70,7 @@ test("an explicitly visible icon sidebar preserves destination focus at 900px", 
   const sidebar = page.locator('aside[aria-label="Primary navigation"]');
   const toggle = page.getByTitle("Show sidebar");
   await toggle.click();
-  const destination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true });
+  const destination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
   await destination.focus();
   await expect(destination).toBeFocused();
   await page.setViewportSize({ width: 900, height: 900 });
@@ -111,7 +111,7 @@ test("turns a non-Error Spaces rejection into a recoverable inline failure", asy
   await expect(page.getByRole("alert")).not.toContainText("plain string rejection");
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Archive Retry");
   await page.getByRole("textbox", { name: "Name", exact: true }).press("Enter");
-  await expect(page.getByRole("button", { name: "Archive Retry", exact: true })).toBeVisible();
+  await expect(archiveRow.getByRole("button", { name: "Archive Retry", exact: true })).toBeVisible();
   expect(errors.pageErrors).toEqual([]);
   expect(errors.consoleErrors).toEqual([]);
 });

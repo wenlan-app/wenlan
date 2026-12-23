@@ -11,7 +11,7 @@ async function setup(page: Page, delay = 0) {
     await page.goto('/');
     if (page.viewportSize()!.width < 700)
         await page.locator('[data-sidebar-toggle]').click();
-    await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Spaces', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: /^(All Spaces|More \(\d+\))$/ }).click();
     await expect(page.getByTestId('space-row-alpha')).toBeVisible();
     return { controller, errors };
 }
