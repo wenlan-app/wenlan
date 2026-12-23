@@ -335,10 +335,9 @@ describe("translation resources", () => {
     ]);
   });
 
-  it("keeps the setup check memory findable and inside the daemon's duplicate window in every locale", () => {
-    // The daemon rejects a store whose first 200 characters prefix-match an
-    // existing memory, so the per-run nonce must land inside that window or
-    // a second setup run fails as a duplicate.
+  it("keeps the setup check memory findable and unique per run in every locale", () => {
+    // The daemon rejects a store whose whole text it already has, so without
+    // the per-run nonce a second setup run fails as a duplicate.
     const nonce = "00000000-0000-4000-8000-000000000000";
     for (const locale of supportedAppLocales) {
       const copy = resources[locale].translation;

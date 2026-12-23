@@ -1893,10 +1893,15 @@ pub(crate) const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001"
 /// Space name, so a one-Space grant can never be read as the whole library.
 pub(crate) const WHOLE_LIBRARY_SCOPE: &str = "*";
 
-/// Rejects the names a user may not give a Space: the uncategorized sentinel
-/// and the whole-library scope value.
+/// Rejects the names a user may not give a Space: a blank one, the
+/// uncategorized sentinel and the whole-library scope value.
 fn reject_reserved_space_name(name: &str) -> Result<(), WenlanError> {
     let name = name.trim();
+    if name.is_empty() {
+        return Err(WenlanError::Validation(
+            "A Space name cannot be blank, so nothing was changed. Give it a name.".to_string(),
+        ));
+    }
     if name == UNFILED_SPACE_ID {
         return Err(WenlanError::Validation(format!(
             "space name {UNFILED_SPACE_ID:?} is reserved for the uncategorized sentinel"
@@ -27972,32 +27977,128 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Falls back gracefully if the index has no data yet.
-    /// Check if a memory with this content already exists.
-    /// Uses prefix matching (first 200 chars) so long memories that were
-    /// chunked by `upsert_documents` can still be detected as duplicates.
-    /// A memory a live superseder hides does not count: a replaced decision
-    /// may be stated again (Friday, then Monday, then Friday). Forgotten and
-    /// pending ones still do.
+    /// Whether any Space holds a memory with this whole text. A memory a live
+    /// superseder hides does not count; forgotten and pending ones do.
     pub async fn has_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
-        let prefix: String = content.chars().take(200).collect();
-        let pattern = format!("{}%", prefix.replace('%', "\\%").replace('_', "\\_"));
-        let sql = format!(
-            "SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.chunk_index = 0
-             AND (m.content LIKE ?1 ESCAPE '\\' OR m.source_text LIKE ?1 ESCAPE '\\')
-             AND {} LIMIT 1",
+        let counts = not_hidden_by_superseder(&ReadScope::Global, "m");
+        self.has_whole_text(content, &ReadScope::Global, &counts)
+            .await
+    }
+
+    /// Whether `scope` holds a memory with this whole text that has not been
+    /// forgotten or replaced, so a decision can be changed back and a
+    /// forgotten memory saved again. A pending one still counts.
+    pub async fn has_standing_memory_content(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+    ) -> Result<bool, WenlanError> {
+        let counts = format!(
+            "{} AND {} AND NOT {}",
+            not_self_archived("m"),
             not_hidden_by_superseder(&ReadScope::Global, "m"),
+            superseder_archives(&ReadScope::Global, "m"),
         );
+        self.has_whole_text(content, scope, &counts).await
+    }
+
+    /// Whether a memory with this whole text was forgotten, in any Space.
+    pub async fn has_forgotten_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
+        self.has_whole_text(content, &ReadScope::Global, "m.supersede_mode = 'evicted'")
+            .await
+    }
+
+    /// Looks for `content` as given and as a save keeps it (redacted).
+    async fn has_whole_text(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+        counts: &str,
+    ) -> Result<bool, WenlanError> {
+        let content = content.trim();
+        if self.has_exact_text(content, scope, counts).await? {
+            return Ok(true);
+        }
+        let redacted = redact_pii(content);
+        Ok(redacted != content && self.has_exact_text(&redacted, scope, counts).await?)
+    }
+
+    /// Compares trimmed `content` with every chunk of each memory in `scope`
+    /// that `counts` (SQL over `m`) lets through and that begins the same way.
+    async fn has_exact_text(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+        counts: &str,
+    ) -> Result<bool, WenlanError> {
+        let mut conditions = vec!["m.source = 'memory' AND m.chunk_index = 0 AND (\
+             substr(?, 1, length(trim(m.content, char(9,10,13,32)))) \
+                 = trim(m.content, char(9,10,13,32)) \
+             OR trim(m.source_text, char(9,10,13,32)) = ?)"
+            .to_string()];
+        let mut values = vec![libsql::Value::Text(content.to_string()); 2];
+        push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
+        let sql = format!(
+            "SELECT c.source_id, c.content, c.source_text FROM memories c \
+             WHERE c.source = 'memory' AND c.source_id IN \
+                 (SELECT m.source_id FROM memories m WHERE {} AND {counts}) \
+             ORDER BY c.source_id, c.chunk_index",
+            conditions.join(" AND "),
+        );
+        let db_err = |e: libsql::Error| WenlanError::VectorDb(format!("whole text match: {e}"));
         let conn = self.conn.lock().await;
         let mut rows = conn
-            .query(&sql, libsql::params![pattern])
+            .query(&sql, libsql::params_from_iter(values))
             .await
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-        Ok(rows
+            .map_err(db_err)?;
+        // What is left of `content` after the chunks read so far of one
+        // memory; `None` once a chunk differs. The chunker drops only the
+        // whitespace between chunks.
+        let mut current = String::new();
+        let mut rest: Option<&str> = None;
+        while let Some(row) = rows.next().await.map_err(db_err)? {
+            let source_id: String = row.get(0).map_err(db_err)?;
+            let chunk: String = row.get(1).map_err(db_err)?;
+            let original: Option<String> = row.get(2).map_err(db_err)?;
+            if original.is_some_and(|text| text.trim() == content) {
+                return Ok(true);
+            }
+            if source_id != current {
+                if rest == Some("") {
+                    return Ok(true);
+                }
+                current = source_id;
+                rest = Some(content);
+            }
+            rest = rest
+                .and_then(|text| text.strip_prefix(chunk.trim()))
+                .map(str::trim_start);
+        }
+        Ok(rest == Some(""))
+    }
+
+    /// The Space the saved copy of a link is in (`Some(None)`: no Space), or
+    /// `None` when the link is not saved.
+    pub async fn saved_link_space(&self, url: &str) -> Result<Option<Option<String>>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT space FROM memories WHERE source = 'webpage' AND source_id = ?1 LIMIT 1",
+                libsql::params![url],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space: {e}")))?;
+        let Some(row) = rows
             .next()
             .await
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
-            .is_some())
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space row: {e}")))?
+        else {
+            return Ok(None);
+        };
+        let space = row
+            .get::<Option<String>>(0)
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space value: {e}")))?;
+        Ok(Some(crate::space_context::normalize_unfiled_space(space)))
     }
 
     /// Check if similar content already exists in the memory store.

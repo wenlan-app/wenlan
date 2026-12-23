@@ -111,5 +111,14 @@ pub(super) fn capture_receipt(
         "Terminal",
         &super::receipt::opener(base),
     );
-    super::receipt::text(vec![item])
+    let mut receipt = super::receipt::text(vec![item]);
+    for notice in resp
+        .warnings
+        .iter()
+        .filter(|w| w.starts_with(wenlan_types::save_refusal::CUT_OUT))
+    {
+        receipt.push('\n');
+        receipt.push_str(notice);
+    }
+    receipt
 }

@@ -510,9 +510,11 @@ async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
-    Json(req): Json<StoreMemoryRequest>,
+    Json(mut req): Json<StoreMemoryRequest>,
     is_open_question: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
+    // Some AI tools fill in every field: a blank id counts as left out.
+    req.supersedes = req.supersedes.filter(|id| !id.trim().is_empty());
     let db = {
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -523,16 +525,24 @@ async fn handle_store_memory_inner(
     let trimmed_content = req.content.trim();
     if trimmed_content.chars().count() < 10 {
         return Err(ServerError::ValidationError(
-            "Memory content must be at least 10 characters".into(),
+            wenlan_types::save_refusal::TOO_SHORT.into(),
         ));
     }
 
     // Dedup check
     #[cfg(test)]
     wait_at_store_lock_test_hook(StoreLockTestStage::Dedup).await;
-    if db.has_memory_content(&req.content).await.unwrap_or(false) {
+    let write_scope = match resolved_write_space.space_name.clone() {
+        Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
+        None => wenlan_core::read_scope::ReadScope::Uncategorized,
+    };
+    if db
+        .has_standing_memory_content(&req.content, &write_scope)
+        .await
+        .unwrap_or(false)
+    {
         return Err(ServerError::ValidationError(
-            "Duplicate: a memory with this content already exists".into(),
+            wenlan_types::save_refusal::DUPLICATE.into(),
         ));
     }
 
@@ -551,8 +561,7 @@ async fn handle_store_memory_inner(
         None | Some("") => None,
         Some(mt) if MemoryType::is_knowledge_alias(mt) => {
             return Err(ServerError::ValidationError(
-                "memory_type \"knowledge\" is too broad to store; pass fact, lesson, or gotcha"
-                    .into(),
+                wenlan_types::save_refusal::KNOWLEDGE_TOO_BROAD.into(),
             ));
         }
         Some(mt) if MemoryType::is_profile_alias(mt) => {
@@ -724,6 +733,11 @@ async fn handle_store_memory_inner(
         crate::note_routes::refuse_ai_change_to_note(&headers, target)?;
         // Replacing a held memory would decide it: that is the person's.
         refuse_ai_deciding_hold(&db, &headers, target).await?;
+        if !db.source_id_exists(target).await? {
+            return Err(ServerError::NotFound(
+                wenlan_types::save_refusal::SUPERSEDES_UNKNOWN.into(),
+            ));
+        }
     }
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
@@ -1067,6 +1081,8 @@ async fn handle_store_memory_inner(
     if let Some((_, warning)) = &near_duplicate_response {
         warnings.push(warning.clone());
     }
+
+    warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
 
     if pending_revision {
         warnings.push(format!(
@@ -4228,36 +4244,121 @@ mod novelty_store_tests {
         }
     }
 
-    /// The store's copy check does not count a memory a live superseder
-    /// hides: going back to an earlier decision (Friday, Monday, Friday) is
-    /// written. The same text while one stands is still refused, and so is a
-    /// shorter restatement of what stands (a known limit).
+    /// Only the same whole text, standing in the Space the memory goes to, is
+    /// a copy. One that merely starts the same way, one in another Space, a
+    /// replaced decision and a forgotten memory are not.
     #[tokio::test]
-    async fn a_copy_check_does_not_count_a_replaced_memory() {
-        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
-        let store = |text: &'static str, supersedes: Option<String>| {
+    async fn only_the_same_standing_text_in_the_same_space_is_a_duplicate() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        db.create_space("one", None, false).await.unwrap();
+        db.create_space("two", None, false).await.unwrap();
+        let store = |text: &str, space: &str, supersedes: Option<&str>| {
+            let mut request = store_request(text, supersedes);
+            request.memory_type = Some("decision".into());
+            request.space = Some(space.to_string()).into();
             let state = state.clone();
             async move {
                 handle_store_memory(
                     State(state),
                     HeaderMap::new(),
                     crate::space_header::SpaceHeader(None),
-                    Json(store_request(text, supersedes.as_deref())),
+                    Json(request),
                 )
                 .await
                 .map(|response| response.0.source_id)
             }
         };
-        let friday = "Ship on Friday after QA signs off";
-        let a = store(friday, None).await.unwrap();
-        let b = store("Ship on Monday after the long weekend", Some(a))
+        let duplicate = |result: Result<String, ServerError>| matches!(result, Err(ServerError::ValidationError(m)) if m == wenlan_types::save_refusal::DUPLICATE);
+
+        // Long enough for several chunks, so a difference at the end is far
+        // past the first one.
+        let opening = "The weekly report covers every team and what it shipped. ".repeat(80);
+        let monday = format!("{opening}Monday: search is live.");
+        store(&monday, "one", None).await.unwrap();
+        store(
+            &format!("{opening}Tuesday: billing is broken."),
+            "one",
+            None,
+        )
+        .await
+        .expect("a different ending is a different memory");
+        store(opening.trim(), "one", None)
             .await
-            .unwrap();
-        store(friday, Some(b)).await.expect("going back is written");
+            .expect("the beginning of a stored memory is a different memory");
+        assert!(duplicate(store(&monday, "one", None).await));
+
+        let lucide = "Icons come from Lucide because it covers more of our set";
+        let first = store(lucide, "one", None).await.unwrap();
+        store(lucide, "two", None)
+            .await
+            .expect("each Space keeps its own copy");
+        assert!(duplicate(store(lucide, "one", None).await));
+        let phosphor = "Icons come from Phosphor because it has more weights";
+        let second = store(phosphor, "one", Some(&first)).await.unwrap();
+        let third = store(lucide, "one", Some(&second))
+            .await
+            .expect("a decision can be changed back");
+        assert!(duplicate(store(lucide, "one", None).await));
+
+        db.forget_memory(&third, "test", "gone").await.unwrap();
+        store(lucide, "one", None)
+            .await
+            .expect("a forgotten memory can be saved again");
+
+        // A blank `supersedes` counts as left out, and a text saved with
+        // something cut out of it is still the same text.
+        let with_email = "Ana answers support questions at ana@example.com";
+        let saved = store(with_email, "one", Some("")).await.unwrap();
+        let saved = db.get_memory_detail(&saved).await.unwrap().unwrap();
+        assert_eq!(saved.supersedes, None);
+        assert!(duplicate(store(with_email, "one", Some("  ")).await));
+    }
+
+    #[tokio::test]
+    async fn correcting_a_memory_that_does_not_exist_is_refused() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let text = "User prefers light mode when presenting";
+        let refused = handle_store_memory(
+            State(state),
+            HeaderMap::new(),
+            crate::space_header::SpaceHeader(None),
+            Json(store_request(text, Some("mem_ghost"))),
+        )
+        .await;
         assert!(matches!(
-            store(friday, None).await,
-            Err(ServerError::ValidationError(m)) if m.starts_with("Duplicate:")
+            refused,
+            Err(ServerError::NotFound(m)) if m == wenlan_types::save_refusal::SUPERSEDES_UNKNOWN
         ));
+        assert!(!db.has_memory_content(text).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_save_says_when_something_was_cut_out() {
+        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let mut warnings = Vec::new();
+        for text in [
+            "Ana answers support questions at ana@example.com",
+            "Ana answers support questions on weekdays",
+        ] {
+            let saved = handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(store_request(text, None)),
+            )
+            .await
+            .unwrap()
+            .0;
+            warnings.push(
+                saved
+                    .warnings
+                    .into_iter()
+                    .find(|w| w.starts_with(wenlan_types::save_refusal::CUT_OUT)),
+            );
+        }
+        let notice = warnings[0].as_deref().expect("the cut is told");
+        assert!(notice.contains("an email address"), "{notice}");
+        assert_eq!(warnings[1], None, "nothing was cut");
     }
 
     async fn seed_preference(

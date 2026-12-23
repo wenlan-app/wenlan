@@ -625,13 +625,13 @@ and wait for evidence that people need them.
   of what it replaces, and the old-memory pass files an old point into a
   shared Space only under the same rule. A note in a shared Space is never
   checked or changed from a conversation nothing ties to that Space. A
-  memory the store already has counts as kept: the store refuses a memory
-  that stands and starts the way the new one does, and the conversation then
-  counts as read (a shorter restatement of a longer memory is therefore not
-  stored, a known limit). One with the same words up to case and spacing, the
+  memory the store already has counts as kept: the store refuses only a
+  memory with the same whole text that stands in the same Space, and the
+  conversation then counts as read. One with the same words up to case and spacing, the
   same kind and the same Space is also linked to the conversation when
   nobody owns it. A memory another has replaced may be stated again (Friday,
-  Monday, Friday); a forgotten one still blocks, as before. A point the
+  Monday, Friday), a decision too; a night never writes a forgotten one again,
+  though the person or an AI tool may save it again. A point the
   store refuses for good (it counts characters, at least 10, so a short
   Chinese point is refused) is dropped and does not keep its conversation
   unread; a point whose Space is gone is kept personal instead. A memory the
@@ -668,7 +668,7 @@ and wait for evidence that people need them.
   `a_point_the_store_refuses_for_good_does_not_keep_its_conversation_unread`,
   `a_folder_mapped_to_another_space_is_not_backed_by_a_repository_named_like_the_team`,
   `ux_graph_7_a_working_memory_the_person_confirmed_is_never_tidied`,
-  `a_copy_check_does_not_count_a_replaced_memory`,
+  `only_the_same_standing_text_in_the_same_space_is_a_duplicate`,
   `the_daemons_store_decides_what_a_night_has_already_kept`,
   `a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_personal`,
   `a_shared_space_reading_is_offered_no_unkept_map_points`,
