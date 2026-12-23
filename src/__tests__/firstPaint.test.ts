@@ -30,12 +30,15 @@ const DIST_HTML_PATH = path.join(ROOT, "dist/index.html");
 const INDEX_HTML = readFileSync(SOURCE_HTML_PATH, "utf-8");
 const INDEX_CSS = readFileSync(path.join(ROOT, "src/index.css"), "utf-8");
 
-/** The one classic <script> in index.html: the module entry carries a src. */
+/**
+ * The first-paint script: the one bare <script> in index.html. The WebKit guard
+ * carries an id (see oldWebKitNotice.test.ts) and the module entry a src.
+ */
 function inlineScript(html: string): string {
   const matches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   expect(
     matches,
-    "index.html should carry exactly one inline classic script",
+    "index.html should carry exactly one bare inline script",
   ).toHaveLength(1);
   return matches[0][1];
 }
