@@ -206,12 +206,16 @@ export function resolveAgentDisplayName(
   canonicalId: string,
   connections?: AgentConnection[],
 ): string {
+  const teammate = teammateKind(canonicalId);
+  return teammate ? teammateText(teammate) : displayNameOf(canonicalId, connections);
+}
+
+/** The name of an id as stored, once it is known not to be a teammate's: a
+ *  session id stripped off it must never make it one. */
+function displayNameOf(canonicalId: string, connections?: AgentConnection[]): string {
   const trimmed = canonicalId.trim();
   const normalized = trimmed.toLowerCase();
   if (!normalized) return "";
-
-  const teammate = teammateKind(normalized);
-  if (teammate) return teammateText(teammate);
 
   // 1. User override via registration.
   if (connections) {
@@ -236,7 +240,7 @@ export function resolveAgentDisplayName(
 
   // A session id glued to a tool name ("codex:01a1...-...") is not a name.
   const withoutId = trimmed.replace(SESSION_ID_TAIL, "").trim();
-  if (withoutId && withoutId !== trimmed) return resolveAgentDisplayName(withoutId, connections);
+  if (withoutId && withoutId !== trimmed) return displayNameOf(withoutId, connections);
 
   // Some older call sites can already hold a human-readable display value.
   // Preserve that explicit casing; only canonical slug IDs need prettifying.

@@ -511,7 +511,9 @@ export default function ActivityFeed({
     const teammate = teammateKey(name);
     if (teammate) return teammate;
     const connection = connectedAgents.find((agent) => agent.name === name);
-    return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+    const family = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+    // A session id stripped off a name must not leave a teammate's id behind.
+    return teammateKey(family) ? name : family;
   };
   // A teammate's key comes from the raw id alone, and a tool's from its label
   // under `tool:`, so no label or name can land on a teammate's.

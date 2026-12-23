@@ -1106,7 +1106,12 @@ mod tests {
             super::tool_name(Some("shared-person"), &HashMap::new()),
             "Shared Person"
         );
-        for odd in ["shared-ai:local:dev", "shared_person:", "shared-person:a b"] {
+        for odd in [
+            "shared-ai:local:dev",
+            "shared-ai:local:0123abcd-0123-4abc-8abc-0123456789ab",
+            "shared_person:",
+            "shared-person:a b",
+        ] {
             assert!(
                 !super::tool_name(Some(odd), &tools).starts_with("a teammate"),
                 "{odd}"

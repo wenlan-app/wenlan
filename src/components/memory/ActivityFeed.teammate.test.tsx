@@ -146,6 +146,31 @@ describe("ActivityFeed teammate wording", () => {
     );
   });
 
+  it("does not make a teammate of a session id stripped off a tool name", async () => {
+    const uuid = (tail: string) => `0123abcd-0123-4abc-8abc-0123456789${tail}`;
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: `shared-ai:local:${uuid("ab")}`, memory_titles: ["One"] }),
+      activity({ id: 2, agent_name: `shared-ai:local:${uuid("cd")}`, memory_titles: ["Two"] }),
+      activity({ id: 3, agent_name: "shared-ai:local", memory_titles: ["Three"] }),
+    ]);
+
+    renderActivityFeed();
+
+    const filter = await screen.findByRole("combobox", { name: "Agent" });
+    expect(within(filter).getAllByRole("option").map((option) => option.textContent).sort()).toEqual([
+      "Agent",
+      "Shared Ai:local",
+      "a teammate’s AI tool",
+    ]);
+    expect(screen.getAllByText("by Shared Ai:local")).toHaveLength(2);
+    await userEvent.selectOptions(filter, "Shared Ai:local");
+    expect(screen.getByText("Two")).toBeInTheDocument();
+    expect(screen.queryByText("Three")).not.toBeInTheDocument();
+    await userEvent.selectOptions(filter, "a teammate’s AI tool");
+    expect(screen.getByText("Three")).toBeInTheDocument();
+    expect(screen.queryByText("One")).not.toBeInTheDocument();
+  });
+
   it("does not let a tool named like the label, or the key, join the teammate filter", async () => {
     agentsMock.mockResolvedValue([agent("tool-x", "shared_person:")]);
     activityMock.mockResolvedValue([
