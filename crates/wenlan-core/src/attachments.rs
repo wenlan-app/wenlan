@@ -31,6 +31,12 @@ fn max_bytes(kind: AttachmentKind) -> u64 {
     }
 }
 
+/// The most bytes a page's image or video called `name` may have; `None` when
+/// a page cannot show that kind of file.
+pub fn max_bytes_for_name(name: &str) -> Option<u64> {
+    kind_for_name(name).map(max_bytes)
+}
+
 /// A file stored under `_attachments/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredAttachment {
