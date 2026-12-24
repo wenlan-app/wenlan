@@ -163,6 +163,110 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
   });
 
+  it("never puts a teammate's tool under You, even one this computer lists as connected", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    agentsMock.mockResolvedValue([agent("claude-code", "Claude Code"), agent("codex@team-zed", "Codex")]);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now - 10, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
+      activity({ id: 2, timestamp: now - 20, agent_name: "codex@team-zed", action: "store", memory_titles: ["Zed's tool wrote"] }),
+      activity({ id: 3, timestamp: now - 30, agent_name: "codex@team-me", action: "store", memory_titles: ["My team tool wrote"] }),
+      activity({ id: 4, timestamp: now - 40, agent_name: "claude-code@team-zed", action: "store", memory_titles: ["Zed's Claude wrote"] }),
+      activity({ id: 5, timestamp: now - 50, agent_name: "codex-mcp-client@team-amy", action: "store", memory_titles: ["Amy's Codex wrote"] }),
+      activity({ id: 6, timestamp: now - 60, agent_name: "codex", action: "forget", memory_titles: ["Mine forgot"] }),
+      activity({ id: 7, timestamp: now - 70, agent_name: "shared_ai:zed", action: "store", memory_titles: ["Zed's AI wrote"] }),
+    ]);
+    const teamShares = [{
+      kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Me",
+      members: [{ id: "me", name: "Me" }],
+    }] as unknown as NonNullable<React.ComponentProps<typeof ActivityFeed>["teamShares"]>;
+
+    const { unmount } = renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
+
+    const teammate = (await screen.findByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") })).closest("section")!;
+    expect(within(teammate).getByText(/Zed's tool wrote/)).toBeInTheDocument();
+    // Its row names it in words, never by the stored name.
+    expect(within(teammate).getAllByText(new RegExp(i18n.t("activity.teammateAi")))).toHaveLength(4);
+    const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
+    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Mine wrote", "My team tool wrote"]);
+    // Your own tool through the team reads as the tool, and no stored team name shows anywhere.
+    expect(within(you).getAllByText(/Codex/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/@team/i);
+
+    // In the filter, members' tools are one entry of their own: never yours, never "Claude".
+    const who = screen.getByRole("combobox", { name: i18n.t("activityStatus.who") });
+    await userEvent.selectOptions(who, i18n.t("activity.teammateAi"));
+    expect(screen.getByText(/Zed's tool wrote/)).toBeInTheDocument();
+    expect(screen.getByText(/Zed's Claude wrote/)).toBeInTheDocument();
+    expect(screen.getByText(/Amy's Codex wrote/)).toBeInTheDocument();
+    expect(screen.getByText(/Zed's AI wrote/)).toBeInTheDocument();
+    expect(within(who).getAllByRole("option", { name: i18n.t("activity.teammateAi") })).toHaveLength(1);
+    expect(screen.queryByText(/Mine wrote|My team tool wrote|Mine forgot/)).toBeNull();
+    await userEvent.selectOptions(who, "Codex");
+    expect(screen.getByText(/My team tool wrote/)).toBeInTheDocument();
+    expect(screen.queryByText(/Amy's Codex wrote|Zed's tool wrote/)).toBeNull();
+    // No rows for that pick: the message names the entry, not a stored name.
+    await userEvent.selectOptions(who, i18n.t("activity.teammateAi"));
+    const forgot = i18n.t("activity.actions.forget");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: i18n.t("activity.filters.action") }), forgot);
+    expect(screen.getByText(i18n.t("activity.empty.noActionFrom", {
+      action: forgot.toLocaleLowerCase(i18n.language), agent: i18n.t("activity.teammateAi"),
+    }))).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/@team|shared_/i);
+
+    // Any side that is not a team's reads a team-ended tool by its own name, as before.
+    unmount();
+    renderActivityFeed();
+    const entry = (title: RegExp) => screen.getByText(title).closest(".flex.gap-3")!.textContent;
+    expect(await screen.findByText(/Zed's tool wrote/)).toBeInTheDocument();
+    expect(entry(/Zed's tool wrote/)).toContain("Codex");
+    expect(entry(/Zed's tool wrote/)).not.toContain(i18n.t("activity.teammateAi"));
+  });
+
+  it("groups a team's side by person, named only from that team's own member list", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now - 10, agent_name: "shared_person:amy", action: "store", memory_titles: ["Amy wrote"] }),
+      activity({ id: 2, timestamp: now - 20, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
+      activity({ id: 3, timestamp: now - 30, agent_name: "shared_ai:amy", action: "store", memory_titles: ["Amy's AI wrote"] }),
+      activity({ id: 4, timestamp: now - 40, agent_name: "shared_person:zed", action: "store", memory_titles: ["Zed wrote"] }),
+      activity({ id: 5, timestamp: now - 50, agent_name: "shared_person:bob", action: "store", memory_titles: ["Bob wrote"] }),
+      activity({ id: 6, timestamp: now - 60, agent_name: "citation_backfill", action: "store", memory_titles: ["Job wrote"] }),
+      activity({ id: 7, timestamp: now - 70, agent_name: "shared_person:me", action: "store", memory_titles: ["Me in the team wrote"] }),
+      // Two people's AI tools read one page a second apart: each keeps the read.
+      activity({ id: 8, timestamp: now - 80, agent_name: "claude-code@team-amy", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
+      activity({ id: 9, timestamp: now - 81, agent_name: "claude-code@team-zed", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
+    ]);
+    // Bob is named only by another team, which this side never reads.
+    const teamShares = [{
+      kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Me",
+      members: [{ id: "me", name: "Me" }, { id: "amy", name: "Amy" }],
+    }] as unknown as NonNullable<React.ComponentProps<typeof ActivityFeed>["teamShares"]>;
+
+    renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
+
+    const amy = (await screen.findByRole("heading", { level: 2, name: "Amy" })).closest("section")!;
+    for (const text of [/Amy wrote/, /Amy's AI wrote/, /Shared plan/]) expect(within(amy).getByText(text)).toBeInTheDocument();
+    const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
+    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Mine wrote", "Me in the team wrote"]);
+    // Everyone this team's list does not name shares one card.
+    const teammate = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") }).closest("section")!;
+    for (const text of [/Zed wrote/, /Bob wrote/, /Shared plan/]) expect(within(teammate).getByText(text)).toBeInTheDocument();
+    const other = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonOther") }).closest("section")!;
+    expect(within(other).getByText(/Job wrote/)).toBeInTheDocument();
+    // Newest first, and no name from outside this team's list.
+    expect([...document.querySelectorAll(".mem-activity-person > h2")].map((heading) => heading.textContent))
+      .toEqual(["Amy", i18n.t("activity.byPersonYou"), i18n.t("activity.byPersonTeammate"), i18n.t("activity.byPersonOther")]);
+  });
+
+  it("keeps the private side as one list, with no person cards", async () => {
+    activityMock.mockResolvedValue([activity({ id: 1, agent_name: "claude-code", action: "store", memory_titles: ["Mine"] })]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText(/Mine/);
+    expect(screen.queryByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") })).toBeNull();
+  });
+
   it("lays a team's side out as Private: no heading over the list, and the filter asks Who", async () => {
     activityMock.mockResolvedValue([
       activity({ id: 1, agent_name: "shared_person:amy", action: "store", memory_titles: ["Amy wrote"] }),
@@ -878,7 +982,7 @@ describe("private Activity", () => {
   });
 
   it("offers in Who the writers as the rows read, and shows exactly those rows", async () => {
-    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)")]);
+    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)"), agent("tool@team-zed", "Tool")]);
     // The stored writer, how its row reads, and the Who option that shows it.
     const writers = [
       ["manual_edit", "by you", "You"],
@@ -889,6 +993,8 @@ describe("private Activity", () => {
       ["bot-z", "by Who (bot-w)", "Who (bot-w) (bot-z)"],
       ["bot-a", "by Helper", "Helper (bot-a)"],
       ["bot-b:01a10ab0-1111-4222-8333-444455556666", "by Helper", "Helper (bot-b)"],
+      // A team ending changes nothing here: the tool reads by its own name.
+      ["tool@team-zed", "by Tool", "Tool"],
     ] as const;
     activityMock.mockResolvedValue(writers.map(([name], i) => changed(i + 1, i + 1, `Page ${i}`, name)));
 
@@ -896,7 +1002,7 @@ describe("private Activity", () => {
 
     const who = await screen.findByRole("combobox", { name: "Who" });
     await waitFor(() => expect(options(who)).toEqual(
-      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Wenlan"]));
+      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Tool", "Wenlan"]));
     expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(writers.map(([, row]) => row));
     for (const [, , option] of writers) {
       await userEvent.selectOptions(who, option);

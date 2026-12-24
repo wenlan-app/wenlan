@@ -35,6 +35,12 @@ button.mem-activity-review-link:hover {
   margin: 0 0 14px;
   text-transform: none;
 }
+/* A team's side: one card per person. */
+.mem-activity-person {
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-8);
+  padding: 20px 22px 24px;
+}
 .mem-activity-now-content { display: grid; gap: 10px; font-size: 14px; line-height: 1.55; }
 .mem-activity-now-summary { margin: 0; }
 .mem-activity-asset-list { display: grid; gap: 10px; margin-top: 4px; }

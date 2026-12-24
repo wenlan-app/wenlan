@@ -13,6 +13,7 @@ import {
   type AgentActivityItem,
   type PageHistoryItem,
   type PageVersionChange,
+  type SharedStatus,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { activityVisitStart, forgetActivitySeenAbove, isNewSave, markPageShown, markSavesShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
@@ -26,6 +27,7 @@ import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
+import { resolveWriter } from "./sharing/writer";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -47,6 +49,9 @@ interface ActivityFeedProps {
   spacesRetry?: () => void;
   /** A team's side whose team is still loading: the list's loading state. */
   spacesLoading?: boolean;
+  /** The shown team's own shares: on its side the list goes by person, named
+   *  only from this team's member list. */
+  teamShares?: readonly SharedStatus[];
   /** Reached by a link that promises the background work: its fold opens. A new object is a new arrival. */
   openBackground?: true | object;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
@@ -460,11 +465,36 @@ const isUnplaced = (name: string) =>
   isUnnamedAgent(name) || (!isThePerson(name) && isThePerson(name.replace(SESSION_ID_TAIL, "")));
 
 // The name a row shows after "by"; private Activity's Who filter offers the same.
+/** The one Who entry every member's tool through the team goes under: the
+ *  teammates' AI entry, so `shared_ai:amy` and `codex@team-amy` share it. */
+const MEMBER_TOOLS = teammateKey("shared_ai:")!;
+
+/** A tool through the team, stored as `codex@team-zed`: "own" with the bare
+ *  tool for yours, "member" for anyone else's, null for no team ending. */
+function teamTool(name: string, ownTeamIds: readonly string[] | null): { own: string } | "member" | null {
+  const team = /@team-([a-z0-9-]+)$/.exec(name);
+  if (!team || !ownTeamIds) return null;
+  const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
+  return ownTeamIds.some((id) => canonical(id) === team[1]) ? { own: name.slice(0, team.index) } : "member";
+}
+
+/** Yours reads as the tool, a member's as "a teammate's AI tool", never by its stored name. */
+function teamToolText(
+  name: string,
+  ownTeamIds: readonly string[] | null,
+  connectedAgents: import("../../lib/tauri").AgentConnection[],
+  t: TFunction,
+): string | null {
+  const tool = teamTool(name, ownTeamIds);
+  return tool === null ? null : tool === "member" ? t("activity.teammateAi") : resolveAgentDisplayName(tool.own, connectedAgents);
+}
+
 function writerText(
   name: string,
   connectedAgents: import("../../lib/tauri").AgentConnection[],
   privateActivity: boolean,
   t: TFunction,
+  ownTeamIds: readonly string[] | null = null,
 ): string {
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
@@ -474,7 +504,7 @@ function writerText(
     ? t("activity.unnamedTool")
     : privateActivity && isAppActor(name)
     ? t("team.changes.wenlan")
-    : resolveAgentDisplayName(name, connectedAgents);
+    : teamToolText(name, ownTeamIds, connectedAgents, t) ?? resolveAgentDisplayName(name, connectedAgents);
 }
 
 // ── Your own saves ────────────────────────────────────────────────────
@@ -482,6 +512,41 @@ function writerText(
 // a later AI edit of a page does not hide the save before it.
 
 type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
+
+type PersonCard = { key: string; name: string | null };
+type TeamContext = { shares: readonly SharedStatus[]; memberId?: string; connectedTools: Parameters<typeof resolveWriter>[1]["connectedTools"]; t: Parameters<typeof resolveWriter>[1]["t"] };
+
+/** Whose card an event goes in on a team's side, as page history reads its
+ *  writer: a member this team's list names gets their card, any other member
+ *  shares "a teammate", you and your own tools are "you". Null for Wenlan and
+ *  writers with no name. */
+function personCard(name: string, context: TeamContext): PersonCard | null {
+  // A member's change is stored as page history stores it (`shared_person:<id>`), so it is read the same way.
+  const writer = resolveWriter(teammateKey(name) ? { edited_by: name } : { agent_name: name }, context);
+  const member = writer.kind === "teammate" ? writer.id
+    : writer.kind === "tool" && writer.id?.startsWith("shared_ai:") ? writer.id.slice("shared_ai:".length) : null;
+  if (member !== null && member !== context.memberId) {
+    const listed = context.shares.flatMap((share) => share.members ?? []).find((m) => m.id === member);
+    return listed ? { key: `person:${member}`, name: listed.name } : { key: "teammate", name: null };
+  }
+  // A tool with a team ending is some member's, even one this list does not name
+  // or one this computer has listed as a connected tool: never yours.
+  if (member === null && /@team-[a-z0-9-]+$/.test(name)) return { key: "teammate", name: null };
+  return writer.kind === "you" || writer.kind === "tool" ? { key: "you", name: null } : null;
+}
+
+/** One card per person, in the order each first appears (the list is newest first). */
+function byPerson(items: readonly ActivityRow[], context: TeamContext) {
+  const cards = new Map<string, { card: PersonCard | null; items: ActivityRow[] }>();
+  for (const item of items) {
+    const card = personCard(item.agent_name, context);
+    const key = card?.key ?? "other";
+    const entry = cards.get(key) ?? { card, items: [] };
+    entry.items.push(item);
+    cards.set(key, entry);
+  }
+  return [...cards.values()];
+}
 
 const saveId = (save: PageVersionChange) => `${save.page_id}:${save.version}`;
 
@@ -623,6 +688,7 @@ export default function ActivityFeed({
   spaces,
   spacesRetry,
   spacesLoading,
+  teamShares,
   openBackground,
   newVisit,
 }: ActivityFeedProps) {
@@ -753,6 +819,8 @@ export default function ActivityFeed({
 
   // Connected Agents — used to resolve friendly display names. User overrides
   // here always beat the built-in KNOWN_CLIENTS registry.
+  // Only a team's side reads team endings; null leaves every other side as it was.
+  const ownTeamIds = spaces && !privateActivity ? (teamShares ?? []).map((share) => share.member_id).filter(Boolean) : null;
   const { data: connectedAgents = [] } = useQuery({
     queryKey: ["agents"],
     queryFn: listAgents,
@@ -773,6 +841,11 @@ export default function ActivityFeed({
   const toolFamily = (name: string) => {
     const teammate = teammateKey(name);
     if (teammate) return teammate;
+    // Decided on the stored name, before a team ending is dropped below.
+    // Yours goes on as its plain tool; a member's all go under one entry.
+    const team = teamTool(name, ownTeamIds);
+    if (team === "member") return MEMBER_TOOLS;
+    if (team) return toolFamily(team.own);
     if (privateActivity && isTerminal(name)) return name;
     const connection = connectedAgents.find((agent) => agent.name === name);
     const family = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
@@ -783,7 +856,8 @@ export default function ActivityFeed({
   // under `tool:`, so no label or name can land on a teammate's.
   const toolKey = (name: string) =>
     teammateKey(name) ??
-    `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
+    (toolFamily(name) === MEMBER_TOOLS ? MEMBER_TOOLS
+      : `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`);
 
   // The filter entry a writer goes under, or null for none. Private Activity's
   // Who goes by what the row shows; two stored writers that read the same keep
@@ -867,7 +941,7 @@ export default function ActivityFeed({
       key === YOU ? t("activityStatus.you") : key === APP ? t("team.changes.wenlan") : labels.get(key)!,
     ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents, privateActivity, spaces, t]);
+  }, [activities, connectedAgents, privateActivity, spaces, t, ownTeamIds?.join("\n")]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -899,8 +973,9 @@ export default function ActivityFeed({
   // One label can cover several teammates: only the same actor folds. Private
   // Activity folds only reads that share a Who entry.
   const foldKey = privateActivity ? (name: string) => entryKey(name) ?? name : toolKey;
+  // Members' tools share a Who entry but are not one actor.
   const sameActor = (a: string, b: string) =>
-    a === b || (!teammateKey(a) && !teammateKey(b) && foldKey(a) === foldKey(b));
+    a === b || (!teammateKey(a) && !teammateKey(b) && foldKey(a) !== MEMBER_TOOLS && foldKey(a) === foldKey(b));
 
   const byWriter = (name: string, who: string) =>
     privateActivity ? entryKey(name) === who : sameTool(name, who);
@@ -919,6 +994,10 @@ export default function ActivityFeed({
   }, [shownSaves]);
   const isNew = (item: ActivityRow) =>
     visitStart !== undefined && (item.save ? isNewSave(saveId(item.save)) : item.id > visitStart);
+  // A team's side goes by person: one card each, newest first, with what they
+  // and their AI tools changed. Names come only from this team's own list.
+  const teamContext: TeamContext | null = teamShares && spaces !== undefined && !privateActivity
+    ? { shares: teamShares, memberId: teamShares[0]?.member_id, connectedTools: connectedAgents, t } : null;
   // New and earlier fold apart, so a read from before the last visit keeps its row.
   const foldedActivities = privateActivity
     ? [true, false].flatMap((fresh) => foldReadEvents(visibleActivities.filter((item) => isNew(item) === fresh), sameActor))
@@ -1056,9 +1135,10 @@ export default function ActivityFeed({
 
   const grouped = groupActivities(foldedActivities);
 
+  // A team's side names the entry as its Who filter does; other sides as before.
   const agentLabelForMessage = !agentFilter
     ? null
-    : privateActivity
+    : privateActivity || ownTeamIds
     ? agents.get(agentFilter)
     : (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents));
   const emptyReason = actionFilter
@@ -1078,6 +1158,15 @@ export default function ActivityFeed({
   const hasActionFilter = actions.length > 1 || (privateActivity && reads.length > 0);
   const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
+
+  // Each card folds its own reads, so one person's read never joins another's.
+  const personCards = teamContext
+    ? byPerson(visibleActivities, teamContext).map(({ card, items }) => ({ card, items: foldReadEvents(items, sameActor) }))
+    : null;
+  const personTitle = (card: PersonCard | null) =>
+    !card ? t("activity.byPersonOther")
+    : card.key === "you" ? t("activity.byPersonYou")
+    : card.name ?? t("activity.byPersonTeammate");
 
   const timeSections = (groups: ReturnType<typeof groupActivities<ActivityRow>>) => (
     <div className="flex flex-col gap-8">
@@ -1104,6 +1193,7 @@ export default function ActivityFeed({
                 item={item}
                 index={i}
                 privateActivity={privateActivity}
+                ownTeamIds={ownTeamIds}
                 connectedAgents={connectedAgents}
                 onNavigateMemory={onNavigateMemory}
                 onOpenPage={onOpenPage}
@@ -1197,6 +1287,15 @@ export default function ActivityFeed({
             </section>
           ))}
         </div>
+      ) : personCards ? (
+        <div className="flex flex-col gap-8">
+          {personCards.map(({ card, items }) => (
+            <section key={card?.key ?? "other"} className="mem-activity-person">
+              <h2 className="mem-activity-section-title">{personTitle(card)}</h2>
+              {timeSections(groupActivities(items))}
+            </section>
+          ))}
+        </div>
       ) : timeSections(grouped)}
       {grouped.length > 0 && activities.length >= NEWEST_EVENTS && (
         <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
@@ -1248,6 +1347,7 @@ function ActivityEntry({
   onOpenRules,
   heldSkillNames,
   privateActivity,
+  ownTeamIds,
   feed,
   onSeeChange,
 }: {
@@ -1260,6 +1360,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
+  ownTeamIds: readonly string[] | null;
   feed: { data?: AgentActivityItem[]; dataUpdatedAt: number };
   onSeeChange: (change: SeenChange) => void;
 }) {
@@ -1317,7 +1418,7 @@ function ActivityEntry({
     }
     : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item, feed.data ?? [])
     : undefined;
-  const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
+  const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t, ownTeamIds);
 
   return (
     <div

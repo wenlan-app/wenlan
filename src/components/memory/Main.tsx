@@ -2550,6 +2550,7 @@ export default function Main({
               privateActivity={privateActivity}
               spaces={scope.teamPending ? [] : teamSide ? scope.teamShown ?? [] : undefined}
               spacesLoading={scope.teamPending && !scope.teamData?.error}
+              teamShares={teamSide && !scope.teamPending ? teamSide.shares : undefined}
               spacesRetry={scope.teamPending && scope.teamData?.error ? scope.teamData.retry : undefined}
               openBackground={view.openBackground ? view : undefined}
               newVisit={view.newVisit}
