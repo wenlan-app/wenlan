@@ -617,7 +617,7 @@ const en = {
     folders: {
       filterTree: "Filter pages", filterNothing: "Nothing matches.",
       spaceFoldersAsk: "Organize pages by Space?", spaceFoldersHint: "Wenlan moves your files into folders named after each Space.", spaceFoldersYes: "Move files", spaceFoldersNo: "Keep current folders", spaceFoldersFailed: "Couldn't save that. Try again.",
-      title: "Folders", root: "Folders", rootDestination: "Top level", locationPending: "Your page is saved, but its file could not be saved in the chosen folder.", retryLocation: "Retry saving the file", retryLocationError: "The file still could not be saved. Check that the folder is available, then retry.", newFolder: "New folder", newMenu: "New page or folder", newFolderIn: "New folder in {{name}}", openNote: "Open", deleteNote: "Delete page", folderName: "Folder name", createIn: "Create in {{name}}", create: "Create", cancel: "Cancel", createError: "The folder couldn't be created. Try again.", unavailable: "Folder browsing is unavailable. All pages are still accessible.", searchAll: "Search all pages", view: "Page view", cards: "Cards", list: "List", empty: "This folder has no pages yet.", move: "Move to folder", destination: "Destination folder", moveError: "The page couldn't be moved. Try again.", moving: "Moving…", moveConfirm: "Move", close: "Close", currentFolder: "Current folder: {{name}}", noteCount_one: "{{count}} page", noteCount_other: "{{count}} pages",
+      title: "Folders", root: "Folders", rootDestination: "Top level", locationPending: "Your page is saved, but its file could not be saved in the chosen folder.", retryLocation: "Retry saving the file", retryLocationError: "The file still could not be saved. Check that the folder is available, then retry.", newFolder: "New folder", newMenu: "New page or folder", newFolderIn: "New folder in {{name}}", openNote: "Open", openInNewTab: "Open in new tab", deleteNote: "Delete page", folderName: "Folder name", createIn: "Create in {{name}}", create: "Create", cancel: "Cancel", createError: "The folder couldn't be created. Try again.", unavailable: "Folder browsing is unavailable. All pages are still accessible.", searchAll: "Search all pages", view: "Page view", cards: "Cards", list: "List", empty: "This folder has no pages yet.", move: "Move to folder", destination: "Destination folder", moveError: "The page couldn't be moved. Try again.", moving: "Moving…", moveConfirm: "Move", close: "Close", currentFolder: "Current folder: {{name}}", noteCount_one: "{{count}} page", noteCount_other: "{{count}} pages",
     },
     inventory: {
       all: "All pages",
@@ -818,6 +818,8 @@ const en = {
     noFolder: "Couldn’t make the {{section}} folder.",
     pages: "Pages",
     empty: { docs: "No pages yet", skills: "No skills yet", rules: "No rules yet" },
+    pick: "Pick a page on the left.",
+    pickOrStart: "Pick a page on the left, or start a new one.",
     firstStep: "Your pages are written from your files and past AI chats.",
     firstStepAction: "Add files or chats",
   },
@@ -2371,7 +2373,6 @@ const en = {
         bulletList: "Bulleted list",
         numberedList: "Numbered list",
       },
-      checking: "Checking editor compatibility…",
       upgradeRequired:
         "Page editing requires stable Wenlan daemon {{floor}} or later. Running version: {{version}}.",
       unavailableVersion: "unavailable",
@@ -5391,7 +5392,7 @@ const zhHans = {
     folders: {
       filterTree: "筛选页面", filterNothing: "没有符合的页面。",
       spaceFoldersAsk: "按空间整理页面吗？", spaceFoldersHint: "Wenlan 会把你的文件移到以各个空间命名的文件夹。", spaceFoldersYes: "移动文件", spaceFoldersNo: "保留当前文件夹", spaceFoldersFailed: "没能保存，请再试一次。",
-      title: "文件夹", root: "文件夹", rootDestination: "最外层", locationPending: "页面已保存，但未能将文件保存到所选文件夹。", retryLocation: "重试保存文件", retryLocationError: "仍无法保存文件。请确认文件夹可用后重试。", newFolder: "新建文件夹", newMenu: "新建页面或文件夹", newFolderIn: "在 {{name}} 中新建文件夹", openNote: "打开", deleteNote: "删除页面", folderName: "文件夹名称", createIn: "创建于 {{name}}", create: "创建", cancel: "取消", createError: "未能创建文件夹，请重试。", unavailable: "暂时无法浏览文件夹。仍可访问所有页面。", searchAll: "搜索所有页面", view: "页面视图", cards: "卡片", list: "列表", empty: "这个文件夹还没有页面。", move: "移至文件夹", destination: "目标文件夹", moveError: "未能移动页面，请重试。", moving: "正在移动…", moveConfirm: "移动", close: "关闭", currentFolder: "当前文件夹：{{name}}", noteCount_one: "{{count}} 个页面", noteCount_other: "{{count}} 个页面",
+      title: "文件夹", root: "文件夹", rootDestination: "最外层", locationPending: "页面已保存，但未能将文件保存到所选文件夹。", retryLocation: "重试保存文件", retryLocationError: "仍无法保存文件。请确认文件夹可用后重试。", newFolder: "新建文件夹", newMenu: "新建页面或文件夹", newFolderIn: "在 {{name}} 中新建文件夹", openNote: "打开", openInNewTab: "在新标签页中打开", deleteNote: "删除页面", folderName: "文件夹名称", createIn: "创建于 {{name}}", create: "创建", cancel: "取消", createError: "未能创建文件夹，请重试。", unavailable: "暂时无法浏览文件夹。仍可访问所有页面。", searchAll: "搜索所有页面", view: "页面视图", cards: "卡片", list: "列表", empty: "这个文件夹还没有页面。", move: "移至文件夹", destination: "目标文件夹", moveError: "未能移动页面，请重试。", moving: "正在移动…", moveConfirm: "移动", close: "关闭", currentFolder: "当前文件夹：{{name}}", noteCount_one: "{{count}} 个页面", noteCount_other: "{{count}} 个页面",
     },
     inventory: {
       all: "所有页面",
@@ -5592,6 +5593,8 @@ const zhHans = {
     noFolder: "无法创建“{{section}}”文件夹。",
     pages: "页面",
     empty: { docs: "还没有页面", skills: "还没有技能", rules: "还没有规则" },
+    pick: "从左侧选一个页面。",
+    pickOrStart: "从左侧选一个页面，或新建一个。",
     firstStep: "页面由你的文件和过去的 AI 对话写成。",
     firstStepAction: "添加文件或对话",
   },
@@ -7142,7 +7145,6 @@ const zhHans = {
         bulletList: "项目符号列表",
         numberedList: "编号列表",
       },
-      checking: "正在检查编辑器兼容性…",
       upgradeRequired:
         "页面编辑需要稳定版文澜 daemon {{floor}} 或更高版本。当前版本：{{version}}。",
       unavailableVersion: "无法取得",
@@ -10120,7 +10122,7 @@ const zhHant = {
     folders: {
       filterTree: "篩選頁面", filterNothing: "沒有符合的頁面。",
       spaceFoldersAsk: "依空間整理頁面嗎？", spaceFoldersHint: "Wenlan 會把你的檔案移到以各個空間命名的資料夾。", spaceFoldersYes: "移動檔案", spaceFoldersNo: "保留目前的資料夾", spaceFoldersFailed: "沒能儲存，請再試一次。",
-      title: "資料夾", root: "資料夾", rootDestination: "最外層", locationPending: "頁面已儲存，但無法將檔案儲存到所選資料夾。", retryLocation: "重試儲存檔案", retryLocationError: "仍無法儲存檔案。請確認資料夾可用後重試。", newFolder: "新增資料夾", newMenu: "新增頁面或資料夾", newFolderIn: "在 {{name}} 中新增資料夾", openNote: "開啟", deleteNote: "刪除頁面", folderName: "資料夾名稱", createIn: "建立於 {{name}}", create: "建立", cancel: "取消", createError: "無法建立資料夾，請重試。", unavailable: "暫時無法瀏覽資料夾。仍可存取所有頁面。", searchAll: "搜尋所有頁面", view: "頁面檢視", cards: "卡片", list: "清單", empty: "這個資料夾還沒有頁面。", move: "移至資料夾", destination: "目標資料夾", moveError: "無法移動頁面，請重試。", moving: "移動中…", moveConfirm: "移動", close: "關閉", currentFolder: "目前資料夾：{{name}}", noteCount_one: "{{count}} 個頁面", noteCount_other: "{{count}} 個頁面",
+      title: "資料夾", root: "資料夾", rootDestination: "最外層", locationPending: "頁面已儲存，但無法將檔案儲存到所選資料夾。", retryLocation: "重試儲存檔案", retryLocationError: "仍無法儲存檔案。請確認資料夾可用後重試。", newFolder: "新增資料夾", newMenu: "新增頁面或資料夾", newFolderIn: "在 {{name}} 中新增資料夾", openNote: "開啟", openInNewTab: "在新分頁中開啟", deleteNote: "刪除頁面", folderName: "資料夾名稱", createIn: "建立於 {{name}}", create: "建立", cancel: "取消", createError: "無法建立資料夾，請重試。", unavailable: "暫時無法瀏覽資料夾。仍可存取所有頁面。", searchAll: "搜尋所有頁面", view: "頁面檢視", cards: "卡片", list: "清單", empty: "這個資料夾還沒有頁面。", move: "移至資料夾", destination: "目標資料夾", moveError: "無法移動頁面，請重試。", moving: "移動中…", moveConfirm: "移動", close: "關閉", currentFolder: "目前資料夾：{{name}}", noteCount_one: "{{count}} 個頁面", noteCount_other: "{{count}} 個頁面",
     },
     inventory: {
       all: "所有頁面",
@@ -10321,6 +10323,8 @@ const zhHant = {
     noFolder: "無法建立「{{section}}」資料夾。",
     pages: "頁面",
     empty: { docs: "還沒有頁面", skills: "還沒有技能", rules: "還沒有規則" },
+    pick: "從左側選一個頁面。",
+    pickOrStart: "從左側選一個頁面，或新增一個。",
     firstStep: "頁面由你的檔案和過去的 AI 對話寫成。",
     firstStepAction: "新增檔案或對話",
   },
@@ -11871,7 +11875,6 @@ const zhHant = {
         bulletList: "項目符號清單",
         numberedList: "編號清單",
       },
-      checking: "正在檢查編輯器相容性…",
       upgradeRequired:
         "頁面編輯需要穩定版文瀾 daemon {{floor}} 或更新版本。目前版本：{{version}}。",
       unavailableVersion: "無法取得",

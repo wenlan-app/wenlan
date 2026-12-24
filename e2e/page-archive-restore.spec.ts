@@ -2,8 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { findWikiNote, openWikiNote, sectionList } from "./helpers/wikiWorkspace";
-import { openPrimaryDestination } from "./helpers/primaryNavigation";
+import { docsTree, findWikiNote, openSection, openWikiNote } from "./helpers/wikiWorkspace";
 
 const BANNER = "This page is archived. Restore it to edit.";
 
@@ -48,6 +47,7 @@ test("archive keeps the tab read only; Archived pages restores, through a title 
   await page.goto("/");
 
   // Archive from the page's own menu: the tab stays, read only, with Restore.
+  await openForWriting(page, "CJK layout");
   await openForWriting(page, "History semantics");
   await page.getByRole("button", { name: "Page actions" }).click();
   await page.getByRole("menuitem", { name: "Archive page" }).click();
@@ -62,10 +62,15 @@ test("archive keeps the tab read only; Archived pages restores, through a title 
   await expect(page.getByRole("menuitem", { name: "Archive page" })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
+  // Pages opens the page read last, never the one just archived.
+  await openSection(page, "rules");
+  await openSection(page, "docs");
+  await expect(page.getByRole("tab", { name: "CJK layout", exact: true })).toHaveAttribute("aria-selected", "true");
+
   // The page left the Docs list, which has no browse menu (UX-FIND-4).
   const directory = page.locator(".wiki-workspace-directory");
   expect(await listed(page, "History semantics")).toBe(false);
-  await expect(sectionList(page).getByRole("combobox")).toHaveCount(0);
+  await expect(docsTree(page).getByRole("combobox")).toHaveCount(0);
 
   // Search finds archived pages, in their own group.
   await page.locator(".notes-workspace-sidebar").getByRole("button", { name: "Search", exact: true }).click();
@@ -92,7 +97,6 @@ test("archive keeps the tab read only; Archived pages restores, through a title 
   });
 
   // The home's Archived pages list holds what is left, and restores from it.
-  await openPrimaryDestination(page, "Docs");
   await page.locator(".note-tab-home").click();
   await page.locator(".wiki-archive-entry").click();
   const archived = directory.getByRole("region", { name: "Archived pages" });
@@ -117,22 +121,50 @@ test("Archive from the Docs list, without deleting anything", async ({ page }) =
 
   // Docs list: right-click a page that is not on screen.
   expect(await listed(page, "Weekly fixture recap")).toBe(true);
-  await sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true }).click({ button: "right" });
+  await docsTree(page).locator(".notes-page-title").getByText("Weekly fixture recap", { exact: true }).click({ button: "right" });
   const treeMenu = page.getByRole("menu");
-  await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Star", "Archive page", "Delete page"]);
+  await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Open in new tab", "Star", "Archive page", "Delete page"]);
   await treeMenu.getByRole("menuitem", { name: "Archive page" }).click();
   await confirm(page, "Archive page");
-  await expect(sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true })).toHaveCount(0);
+  await expect(docsTree(page).locator(".notes-page-title").getByText("Weekly fixture recap", { exact: true })).toHaveCount(0);
   expect(await stored(page, "page-keyboard")).toMatchObject({ status: "archived" });
 
   // The open page archives through its editor.
   expect(await listed(page, "Fixture architecture")).toBe(true);
-  await sectionList(page).locator(".section-list-page-title").getByText("Fixture architecture", { exact: true }).click({ button: "right" });
+  await docsTree(page).locator(".notes-page-title").getByText("Fixture architecture", { exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Archive page" }).click();
   await confirm(page, "Archive page");
-  await expect(sectionList(page).locator(".section-list-page-title").getByText("Fixture architecture", { exact: true })).toHaveCount(0);
+  await expect(docsTree(page).locator(".notes-page-title").getByText("Fixture architecture", { exact: true })).toHaveCount(0);
   await page.locator('[data-note-tab-group="primary"] [role="tab"]', { hasText: "Fixture architecture" }).click();
   await expect(page.getByText(BANNER)).toBeVisible();
   expect(errors.pageErrors).toEqual([]);
   expect(errors.consoleErrors).toEqual([]);
+});
+
+test("with no Home, the foot of the folder tree leads to Archived pages (UX-HOME-8)", async ({ page }) => {
+  const fixture = fixtureWithArchivedTwin();
+  const more = Array.from({ length: 10 }, (_, i) => ({ ...fixture.pages[0], id: `page-more-${i}`, title: `Another page ${i}` }));
+  await installTauriMock(page, { locale: "en", rawActions: [], fixture: { ...fixture, pages: [...fixture.pages, ...more] } });
+  await page.goto("/");
+  const tree = await openSection(page, "docs");
+  await expect(page.locator(".note-tab-home")).toHaveCount(0);
+  await expect(tree).toBeVisible();
+  await page.locator(".wiki-archive-entry--tree").click();
+  await expect(page.locator(".wiki-workspace-directory").getByRole("region", { name: "Archived pages" }).locator(".wiki-archived-open")).toHaveText([/^Weekly fixture recap/]);
+});
+
+test("a page an AI tool archived meanwhile stops being the one Pages opens", async ({ page }) => {
+  await installTauriMock(page, { locale: "en", rawActions: [], fixture: fixtureWithArchivedTwin() });
+  await page.goto("/");
+  await openForWriting(page, "CJK layout");
+  await openForWriting(page, "History semantics");
+  await openSection(page, "rules");
+  // Outside the app: nothing on this screen hears about it.
+  await page.evaluate(() => window.__TAURI_INTERNALS__!.invoke("archive_page", { id: "page-history", expectedVersion: 1 }));
+  // The page itself says it was archived, and from then on Pages goes to the one before it.
+  await openSection(page, "docs");
+  await expect(page.getByText(BANNER)).toBeVisible();
+  await openSection(page, "rules");
+  await openSection(page, "docs");
+  await expect(page.getByRole("tab", { name: "CJK layout", exact: true })).toHaveAttribute("aria-selected", "true");
 });

@@ -352,9 +352,7 @@ async fn handle_steep_new_commit_inner(
             wenlan_core::steep_new::release_new(&req.token).map_err(steep_error)?
         }
         STEEP_NEW_ACTION_ATTACH => {
-            let agent = headers
-                .get("x-agent-name")
-                .and_then(|v| v.to_str().ok())
+            let agent = crate::agent_presence::agent_name_header(&headers)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("steep")
@@ -364,14 +362,16 @@ async fn handle_steep_new_commit_inner(
                 .map_err(steep_error)?
         }
         STEEP_NEW_ACTION_WRITE => {
-            let named = headers
-                .get("x-agent-name")
-                .and_then(|v| v.to_str().ok())
+            let named = crate::agent_presence::agent_name_header(&headers)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             // The tool writing the note is registered like a memory writer,
             // so its recall sees the notes it wrote.
-            crate::agent_presence::note_page_writer(&db, named).await?;
+            crate::agent_presence::note_page_writer(
+                &db,
+                crate::agent_presence::calling_tool(&headers, None).as_deref(),
+            )
+            .await?;
             let agent = named.unwrap_or("steep").to_string();
             let session = crate::session_routes::extract_session_ref(&headers);
             let write_started_at = chrono::Utc::now().timestamp();

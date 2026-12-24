@@ -3,10 +3,10 @@ import { createRef, forwardRef, useImperativeHandle } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownEditor } from "./MarkdownEditor";
-import { loadCodeMirrorEditor } from "./loadCodeMirrorEditor";
+import { loadCodeMirrorEditor, loadedCodeMirrorEditor } from "./loadCodeMirrorEditor";
 import type { MarkdownEditorHandle } from "./MarkdownEditor";
 
-vi.mock("./loadCodeMirrorEditor", () => ({ loadCodeMirrorEditor: vi.fn() }));
+vi.mock("./loadCodeMirrorEditor", () => ({ loadCodeMirrorEditor: vi.fn(), loadedCodeMirrorEditor: vi.fn(() => null) }));
 
 function deferredLoad() {
   let resolve!: (module: Record<string, unknown>) => void;
@@ -20,6 +20,16 @@ function deferredLoad() {
 afterEach(() => vi.clearAllMocks());
 
 describe("MarkdownEditor queued focus", () => {
+  it("still draws an editor that finished loading just after the first render", async () => {
+    const module = { CodeMirrorMarkdownEditor: forwardRef(() => <div role="textbox" aria-label="Source" />) };
+    vi.mocked(loadedCodeMirrorEditor).mockReturnValueOnce(null).mockReturnValue(module as never);
+    vi.mocked(loadCodeMirrorEditor).mockResolvedValue(module as never);
+    render(<MarkdownEditor initialDocument="source" sessionId="page:0" disabled={false} ariaLabel="Source"
+      onDocumentChange={vi.fn()} onSave={vi.fn()} onCancel={vi.fn()} onFallback={vi.fn()} />);
+    expect(await screen.findByRole("textbox", { name: "Source" })).toBeInTheDocument();
+    vi.mocked(loadedCodeMirrorEditor).mockReturnValue(null);
+  });
+
   it("flushes focus requested during loading exactly once, then forwards later calls directly", async () => {
     const load = deferredLoad();
     vi.mocked(loadCodeMirrorEditor).mockReturnValue(load.promise as never);

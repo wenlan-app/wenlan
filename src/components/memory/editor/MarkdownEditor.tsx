@@ -14,7 +14,7 @@ import type { PageLayersSettings } from "./pageLayersEditing";
 import type { SentenceProposalSettings } from "./sentenceProposals";
 import type { AiChangeMarkSettings } from "./aiChangeMarks";
 import type { SentenceAuthorshipSettings } from "./sentenceAuthorship";
-import { loadCodeMirrorEditor } from "./loadCodeMirrorEditor";
+import { loadCodeMirrorEditor, loadedCodeMirrorEditor } from "./loadCodeMirrorEditor";
 
 import type { EditorReferenceContext } from "./wikiLinkEditing";
 import type { LinkCompletionNote } from "./wikiLinkCompletion";
@@ -164,9 +164,11 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     const originalDocumentRef = useRef(props.initialDocument);
     const originalSelectionRef = useRef(props.initialSelection);
     const fallbackEmittedRef = useRef(false);
-    const [loadState, setLoadState] = useState<LoadState>({
-      sessionId: props.sessionId,
-      status: "loading",
+    const [loadState, setLoadState] = useState<LoadState>(() => {
+      const Editor = loadedCodeMirrorEditor()?.CodeMirrorMarkdownEditor;
+      return Editor
+        ? { sessionId: props.sessionId, status: "loaded", Editor }
+        : { sessionId: props.sessionId, status: "loading" };
     });
 
     useImperativeHandle(
@@ -220,6 +222,8 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     }, [props.onCancel, props.onFallback, props.onStatusChange]);
 
     useLayoutEffect(() => {
+      // An editor drawn at once has already reported that it is ready.
+      if (loadState.status === "loaded") return;
       callbacksRef.current.onStatusChange?.({
         sessionId: props.sessionId,
         engine: "loading",
@@ -253,6 +257,7 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     );
 
     useEffect(() => {
+      if (loadState.status === "loaded") return;
       let active = true;
       setLoadState({ sessionId: props.sessionId, status: "loading" });
 
@@ -279,6 +284,8 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       return () => {
         active = false;
       };
+      // Loading belongs to the keyed edit session.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activateFallback, props.sessionId]);
 
     if (loadState.sessionId !== props.sessionId || loadState.status === "loading") {

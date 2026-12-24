@@ -1308,6 +1308,13 @@ impl Reader {
         Ok(self.page_record(id)?.item.clone())
     }
 
+    /// Whether this page only mirrors one in a Space the host shares from its
+    /// own library, rather than a copy that lives in the team library.
+    pub fn mirrors_host_page(&self, id: &str) -> bool {
+        self.page_record(id)
+            .is_ok_and(|record| record.migrated_page)
+    }
+
     pub fn memory(&self, id: &str) -> Result<TeamItem> {
         self.data
             .revisions(id)

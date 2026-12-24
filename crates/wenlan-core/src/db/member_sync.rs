@@ -912,6 +912,7 @@ impl MemberSyncWriter<'_> {
             20,
         )?;
         let kind = crate::pages::page_kind_for(title, "authored", "active");
+        super::page_reuse::clear_on(conn, id).await?;
         conn.execute(
             "INSERT INTO pages (
                 id,title,content,space,workspace,source_memory_ids,version,status,

@@ -235,6 +235,91 @@ async fn ux_thing_1_conversations_become_things_without_anyone_telling_wenlan() 
     assert_eq!(group.prompts.lock().unwrap().len(), 1);
 }
 
+/// Two work conversations, their labels, and a grouping answer, for the
+/// background-AI-off tests below.
+async fn two_work_conversations() -> (
+    tempfile::TempDir,
+    MemoryDB,
+    Vec<FoundConversation>,
+    Arc<Scripted>,
+    Arc<Scripted>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.create_space("wenlan", None, false).await.unwrap();
+    let found = vec![
+        conv(
+            "a",
+            &["Make home show what I'm working on", "smaller cards"],
+            30,
+        ),
+        conv("b", &["Home: add a hide button", "ok ship it"], 10),
+    ];
+    let label = Scripted::new(&[
+        r#"{"work": true, "title": "Home redesign", "space": "wenlan", "about": "Home shows the work", "status": "Cards are smaller"}"#,
+        r#"{"work": true, "title": "Home cards", "space": "wenlan", "about": "Cards can be hidden", "status": "The hide button works"}"#,
+    ]);
+    let group = Scripted::new(&[
+        r#"{"new": [{"title": "Home redesign", "conversations": ["C0", "C1"], "now": "Cards done"}]}"#,
+    ]);
+    (dir, db, found, label, group)
+}
+
+#[tokio::test]
+async fn background_ai_turned_off_mid_look_starts_no_more_labels() {
+    let (_dir, db, found, label, group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: label.clone(),
+        group: group.clone(),
+    };
+    // Background AI is turned off once the first label call has started.
+    let ai_on = || label.prompts.lock().unwrap().is_empty();
+    let report = look_with_until(
+        &db,
+        found,
+        &models,
+        "English",
+        &mut Backoff::default(),
+        &ai_on,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.labelled, 1);
+    assert_eq!(
+        label.prompts.lock().unwrap().len(),
+        1,
+        "no second label call"
+    );
+    assert!(group.prompts.lock().unwrap().is_empty(), "no grouping call");
+}
+
+#[tokio::test]
+async fn background_ai_turned_off_during_the_last_label_starts_no_grouping() {
+    let (_dir, db, found, label, group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: label.clone(),
+        group: group.clone(),
+    };
+    // Turned off while the last label call runs: that call finishes, the
+    // grouping call never starts.
+    let ai_on = || label.prompts.lock().unwrap().len() < 2;
+    let report = look_with_until(
+        &db,
+        found,
+        &models,
+        "English",
+        &mut Backoff::default(),
+        &ai_on,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.labelled, 2, "the running label call finished");
+    assert_eq!(report.grouped, 0);
+    assert!(group.prompts.lock().unwrap().is_empty(), "no grouping call");
+}
+
 /// A conversation whose AI kept a diagram is work, even when the labelling
 /// model calls it a test, so the diagram lands under a thing (UX-ART-4).
 #[tokio::test]
@@ -4433,4 +4518,297 @@ async fn background_ai_turned_off_during_a_look_starts_no_next_step() {
         scratch.shared.clone(),
         model
     ));
+}
+
+/// Counts the calls that reach it.
+#[derive(Default)]
+struct Counting(std::sync::atomic::AtomicUsize);
+
+impl Counting {
+    fn calls(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl LlmProvider for Counting {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok("{}".into())
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "counting"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+/// A config of its own, with background AI on, a cloud model that labels
+/// and one that groups, both counting the calls that reach them.
+struct OwnConfig {
+    previous: Option<std::ffi::OsString>,
+    _dir: tempfile::TempDir,
+}
+
+impl OwnConfig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let previous = std::env::var_os("WENLAN_DATA_DIR");
+        std::env::set_var("WENLAN_DATA_DIR", dir.path());
+        let config = wenlan_core::config::Config {
+            everyday_source: Some("external".into()),
+            synthesis_source: Some("anthropic".into()),
+            ..Default::default()
+        };
+        wenlan_core::config::save_config_with_background_ai(&config, true).unwrap();
+        Self {
+            previous,
+            _dir: dir,
+        }
+    }
+}
+
+impl Drop for OwnConfig {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(previous) => std::env::set_var("WENLAN_DATA_DIR", previous),
+            None => std::env::remove_var("WENLAN_DATA_DIR"),
+        }
+    }
+}
+
+fn state_with(model: &Arc<Counting>) -> SharedState {
+    Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        external_llm: Some(model.clone() as Arc<dyn LlmProvider>),
+        synthesis_llm: Some(model.clone() as Arc<dyn LlmProvider>),
+        ..Default::default()
+    }))
+}
+
+fn turn_background_ai_off() {
+    let config = wenlan_core::config::load_config();
+    wenlan_core::config::save_config_with_background_ai(&config, false).unwrap();
+}
+
+fn a_request() -> LlmRequest {
+    LlmRequest {
+        system_prompt: None,
+        user_prompt: "hello".into(),
+        max_tokens: 10,
+        temperature: 0.0,
+        label: None,
+        timeout_secs: None,
+    }
+}
+
+#[tokio::test]
+async fn background_models_make_no_call_once_background_ai_is_off() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _config = OwnConfig::new();
+    let model = Arc::new(Counting::default());
+    let state = state_with(&model);
+    // Handed out while background AI is on, as a look or a night pass holds them.
+    let models = models(&state).await.expect("background AI is on");
+    let group = group_model(&state).await.expect("background AI is on");
+
+    turn_background_ai_off();
+
+    for background in [&models.label, &models.group, &group] {
+        assert!(matches!(
+            background.generate(a_request()).await,
+            Err(LlmError::BackgroundAiOff)
+        ));
+        assert!(!background.is_available());
+    }
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_model_the_person_asked_for_still_runs_with_background_ai_off() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _config = OwnConfig::new();
+    let model = Arc::new(Counting::default());
+    let state = state_with(&model);
+    turn_background_ai_off();
+
+    let asked = asked_group_model(&state).await.expect("the person's model");
+    assert!(asked.generate(a_request()).await.is_ok());
+    assert_eq!(model.calls(), 1);
+}
+
+/// Answers `answer` for its first `answered` calls, then refuses each as a
+/// background model does once background AI is off.
+struct RefusesAfter {
+    answered: usize,
+    answer: String,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl RefusesAfter {
+    fn new(answered: usize, answer: &str) -> Arc<Self> {
+        Arc::new(Self {
+            answered,
+            answer: answer.into(),
+            calls: Default::default(),
+        })
+    }
+}
+
+#[async_trait]
+impl LlmProvider for RefusesAfter {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n < self.answered {
+            Ok(self.answer.clone())
+        } else {
+            Err(LlmError::BackgroundAiOff)
+        }
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "refuses-after"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+#[tokio::test]
+async fn a_refused_label_call_sets_no_delay() {
+    let (_dir, db, found, _label, group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: RefusesAfter::new(0, ""),
+        group: group.clone(),
+    };
+    let mut backoff = Backoff::default();
+    let report = look_with_until(&db, found, &models, "English", &mut backoff, &|| true)
+        .await
+        .unwrap();
+    assert_eq!(report.labelled, 0);
+    assert!(backoff.label.is_empty(), "{:?}", backoff.label);
+    assert!(group.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_grouping_call_sets_no_delay() {
+    let (_dir, db, found, label, _group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: label.clone(),
+        group: RefusesAfter::new(0, ""),
+    };
+    let mut backoff = Backoff::default();
+    let report = look_with_until(&db, found, &models, "English", &mut backoff, &|| true)
+        .await
+        .unwrap();
+    assert_eq!((report.labelled, report.grouped), (2, 0));
+    assert_eq!(backoff.group, (0, 0));
+}
+
+#[tokio::test]
+async fn a_refused_night_call_is_no_failure_and_the_thing_stays_due() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let (thing, found) = thing_for_links(&db, &["x", "y"]).await;
+    let due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    let keep = Keep(&db, Default::default());
+    let done = dream_with(
+        &db,
+        &due,
+        &found,
+        RefusesAfter::new(0, "").as_ref(),
+        "English",
+        &keep,
+        None,
+        &no_teams(),
+        12345,
+    )
+    .await;
+    assert_eq!(done, Ok((0, 0)));
+    let still_due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    assert!(still_due.iter().any(|d| d.thing_id == thing));
+}
+
+#[tokio::test]
+async fn a_refused_plain_lines_call_is_no_failure() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _config = OwnConfig::new();
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.create_space("wenlan", None, false).await.unwrap();
+    db.apply_brief_update(&wenlan_types::BriefUpdateRequest {
+        space: "wenlan".into(),
+        caller_id: "test".into(),
+        operation_id: "test".into(),
+        summary: None,
+        mutations: vec![wenlan_types::BriefMutation::Add {
+            text: "Ship the next release".into(),
+            details: None,
+            state: wenlan_types::BriefItemState::Active,
+            added_at: None,
+            gate: None,
+        }],
+    })
+    .await
+    .unwrap();
+    let refusing = RefusesAfter::new(0, "");
+    let model: Arc<dyn LlmProvider> = refusing.clone();
+    let now = chrono::Utc::now().timestamp();
+    let done = crate::brief_plain_night::plain_once(&db, &model, "English", now).await;
+    assert_eq!(done, Ok((0, 0)));
+    assert_eq!(refusing.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn the_person_runs_the_old_passes_with_background_ai_off() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _turn = OLD_PASS_TESTS.lock().await;
+    let _config = OwnConfig::new();
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Counting::default());
+    let state = state_with(&model);
+    state.write().await.db = Some(Arc::new(new_db(&dir).await));
+    turn_background_ai_off();
+    let mut person = axum::http::HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+
+    let connected = crate::things_routes::handle_connect_night_points(
+        axum::extract::State(state.clone()),
+        person.clone(),
+    )
+    .await;
+    assert!(connected.is_ok(), "{:?}", connected.err());
+    let passed =
+        crate::things_routes::handle_run_old_memory_pass(axum::extract::State(state), person).await;
+    assert!(passed.is_ok(), "{:?}", passed.err());
 }

@@ -55,9 +55,7 @@ pub(crate) const MUTATION_GRANT: TruthGrant = TruthGrant::Automatic;
 /// Who marks or confirms: the agent named in `x-agent-name`, otherwise the
 /// person using the app.
 pub(crate) fn actor_from(headers: &HeaderMap) -> String {
-    headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)

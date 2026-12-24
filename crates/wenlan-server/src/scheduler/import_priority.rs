@@ -21,8 +21,8 @@ pub(super) const IMPORT_PRIORITY_WINDOW: Duration = Duration::from_secs(10 * 60)
 /// beside [`IMPORT_PRIORITY_METADATA_KEY`] so a restart keeps the same cap.
 pub(super) const IMPORT_PRIORITY_CAP_METADATA_KEY: &str = "import_priority_cap_v1";
 /// Hard cap on one import lane, counted from the import. Every Emergence
-/// turn that made progress and reports more material, and (with a page
-/// writer) every prepared document, moves the deadline to at least one
+/// turn that made progress and reports more material, and (with a page writer,
+/// or when prep runs alone) every prepared document, moves the deadline to at least one
 /// [`IMPORT_PRIORITY_WINDOW`] ahead, so the lane keeps preparing and writing
 /// until every waiting item has been tried; this cap ends it regardless.
 ///
@@ -36,6 +36,11 @@ pub(super) const IMPORT_PRIORITY_CAP_METADATA_KEY: &str = "import_priority_cap_v
 pub(super) const IMPORT_PRIORITY_HARD_CAP: Duration = Duration::from_secs(90 * 60);
 pub(super) const IMPORT_PRIORITY_MAX_AMBIENT_SLICES: u8 = 64;
 pub(super) const IMPORT_PRIORITY_TICK: Duration = Duration::from_secs(2);
+/// How long one prep turn keeps taking documents before it lets the lane
+/// replan. As long as the tick between turns, so prep is busy at most about
+/// half the time. One document a turn made a small note (0.3 s of work) cost
+/// a whole tick.
+pub(super) const IMPORT_DOCUMENT_PREP_TURN: Duration = IMPORT_PRIORITY_TICK;
 
 const IMPORT_PRIORITY_JOBS: [AmbientJob; 5] = [
     AmbientJob::Classification,
@@ -86,13 +91,16 @@ pub(super) enum DocumentPrepOutcome {
 }
 
 /// Whether a document prep slice extends the lane: a document was prepared
-/// (new material) and a page writer is pinned to write it. On demand has no
-/// pin, so its lane keeps its fixed window.
+/// (new material) and a page writer is pinned to write it, or prep is all the
+/// lane can do (`prep_only`), so a big folder is searchable without waiting for
+/// an idle computer. On demand with a provider has no pin, so its lane, which
+/// also runs inference, keeps its fixed window.
 pub(super) fn prep_extends_import_lane(
     outcome: DocumentPrepOutcome,
     synthesis_pin: Option<wenlan_core::refinery::SynthesisSource>,
+    prep_only: bool,
 ) -> bool {
-    outcome == DocumentPrepOutcome::Prepared && synthesis_pin.is_some()
+    outcome == DocumentPrepOutcome::Prepared && (synthesis_pin.is_some() || prep_only)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -161,7 +169,7 @@ pub(super) struct ImportPriority {
     /// Retry times of documents that failed inside the window and have not
     /// been confirmed resolved. The lane wakes for the earliest and stays open
     /// until every one is resolved. Bounded: each entry spends a slice, so it
-    /// never exceeds `IMPORT_PRIORITY_MAX_AMBIENT_SLICES`.
+    /// never exceeds one lane's documents.
     document_prep_retries: Vec<i64>,
     prefer_document_prep: bool,
     inference_round_idle: bool,
@@ -361,6 +369,18 @@ impl ImportPriority {
         }
         self.prefer_document_prep = true;
         true
+    }
+
+    /// Nothing can use an inference or synthesis turn (background AI is off, or
+    /// no provider), so a spent slice budget has nothing to hand over to: start
+    /// a fresh one while documents wait. The deadline still ends the lane.
+    /// Otherwise the files past the budget would wait for an idle computer.
+    pub(super) fn keep_preparing_documents(&mut self) {
+        if self.ambient_slices >= IMPORT_PRIORITY_MAX_AMBIENT_SLICES && self.document_prep_pending()
+        {
+            self.ambient_slices = 0;
+            self.synthesis_phase = None;
+        }
     }
 
     /// Record one document prep attempt. Prep spends the shared slice budget
@@ -607,6 +627,13 @@ impl WriteSignal {
             .lock()
             .expect("import priority mutex poisoned")
             .note_ambient(generation, selected)
+    }
+
+    pub(super) fn import_priority_keep_preparing_documents(&self) {
+        self.import_priority
+            .lock()
+            .expect("import priority mutex poisoned")
+            .keep_preparing_documents();
     }
 
     pub(super) fn import_priority_note_document(
@@ -1199,6 +1226,43 @@ mod tests {
     }
 
     #[test]
+    fn without_a_writer_prep_goes_on_past_the_slice_budget() {
+        let epoch = chrono::Utc::now().timestamp();
+        let mut priority = ImportPriority::default();
+        let generation = priority.prepare_request(Instant::now()).generation;
+        for _ in 0..IMPORT_PRIORITY_MAX_AMBIENT_SLICES {
+            priority.note_document_slice(generation, DocumentPrepOutcome::Prepared, epoch);
+        }
+        priority.keep_preparing_documents();
+        assert_eq!(
+            plan_import_lane_turn(
+                &priority.snapshot().unwrap(),
+                epoch,
+                None,
+                None,
+                false,
+                false
+            ),
+            ImportLaneTurn::DocumentPrep
+        );
+
+        // Nothing left to prepare: the lane ends as before.
+        priority.note_document_slice(generation, DocumentPrepOutcome::Idle, epoch);
+        priority.keep_preparing_documents();
+        assert_eq!(
+            plan_import_lane_turn(
+                &priority.snapshot().unwrap(),
+                epoch,
+                None,
+                None,
+                false,
+                false
+            ),
+            ImportLaneTurn::FinishNoAuthorizedProvider
+        );
+    }
+
+    #[test]
     fn emergence_running_out_while_prep_is_unfinished_does_not_end_the_lane() {
         // Prep and Emergence alternate; Emergence can try every prepared item
         // before prep has reached the end of the queue.
@@ -1270,22 +1334,33 @@ mod tests {
     }
 
     #[test]
-    fn prepared_documents_extend_the_lane_only_with_a_page_writer() {
+    fn prepared_documents_extend_the_lane_only_with_a_page_writer_or_alone() {
         use wenlan_core::refinery::SynthesisSource;
         let pin = Some(SynthesisSource::OnDevice);
-        assert!(prep_extends_import_lane(DocumentPrepOutcome::Prepared, pin));
+        assert!(prep_extends_import_lane(
+            DocumentPrepOutcome::Prepared,
+            pin,
+            false
+        ));
         for outcome in [
             DocumentPrepOutcome::Idle,
             DocumentPrepOutcome::ClaimFailed,
             DocumentPrepOutcome::RetryableFailure { retry_at: None },
             DocumentPrepOutcome::Exhausted,
         ] {
-            assert!(!prep_extends_import_lane(outcome, pin), "{outcome:?}");
+            assert!(!prep_extends_import_lane(outcome, pin, true), "{outcome:?}");
         }
-        // On demand: no page writer, the lane keeps its fixed window.
+        // A provider but no page writer: the lane keeps its fixed window.
         assert!(!prep_extends_import_lane(
             DocumentPrepOutcome::Prepared,
-            None
+            None,
+            false
+        ));
+        // Nothing but prep can run: it goes on until the files are prepared.
+        assert!(prep_extends_import_lane(
+            DocumentPrepOutcome::Prepared,
+            None,
+            true
         ));
 
         // Prep that keeps going past the first window keeps the lane open,

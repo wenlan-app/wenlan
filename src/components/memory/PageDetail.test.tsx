@@ -1025,7 +1025,7 @@ describe("PageDetail", () => {
     expect(updatePage).not.toHaveBeenCalled();
   });
 
-  it("keeps body-targeted Escape inside the page while editor readiness is still pending", async () => {
+  it("shows the editor at once, and Escape stays inside the page, while the daemon is still being checked", async () => {
     const { daemonMeetsFloor, getDaemonVersion } =
       await import("../../lib/tauri");
     const pendingVersion = deferred<string>();
@@ -1039,10 +1039,10 @@ describe("PageDetail", () => {
       name: "libSQL Architecture",
     });
     await user.click(screen.getByTestId("page-document-reading"));
-    expect(await screen.findByText("Checking editor compatibility…")).toBeVisible();
+    expect(await screen.findByRole("textbox", { name: "Page editor" })).toBeVisible();
+    expect(screen.queryByText(/^Checking/)).toBeNull();
 
-    // Escape never leaves the page and never cancels writing: a page has
-    // one state, so the editor still opens once readiness resolves.
+    // Escape never leaves the page and never cancels writing.
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(defaultProps.onBack).not.toHaveBeenCalled();
 

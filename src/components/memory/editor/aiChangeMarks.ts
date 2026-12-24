@@ -38,6 +38,8 @@ class BeforeWidget extends WidgetType {
     const root = document.createElement("div");
     root.className = "cm-ai-change-before";
     root.dataset.testid = "ai-change-before";
+    // The space around it is no text: a click there leaves the caret alone.
+    root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
     const label = document.createElement("span");
     label.className = "cm-ai-change-before-label";
     label.textContent = this.label;
@@ -100,7 +102,7 @@ export function aiChangeMarks(initial: AiChangeMarkSettings | null): Extension {
         display: "flex",
         flexWrap: "wrap",
         gap: "2px 8px",
-        margin: "2px 0 10px",
+        padding: "2px 0 10px",
         color: "var(--mem-text-tertiary)",
         fontSize: "var(--mem-text-sm)",
         lineHeight: "1.6",

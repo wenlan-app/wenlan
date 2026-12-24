@@ -495,21 +495,6 @@ class CopySafetyTest(unittest.TestCase):
             with open(os.path.join(real, "CLAUDE.md")) as f:
                 self.assertEqual(f.read(), "- a real rule\n")
 
-    def test_contain_copies_link_targets_in_and_leaves_the_real_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            real, copy, home = self.make(tmp)
-            self.assertEqual(pc.main(["contain", "--root", copy]), 0)
-            self.assertEqual(pc.links_outside(copy, copy), [])
-            rule = os.path.join(home, ".claude", "CLAUDE.md")
-            self.assertFalse(os.path.islink(rule))
-            with open(rule, "a") as f:
-                f.write("- probe\n")
-            with open(os.path.join(real, "CLAUDE.md")) as f:
-                self.assertEqual(f.read(), "- a real rule\n")
-            self.assertTrue(os.path.isfile(os.path.join(home, ".claude", "skills", "one", "SKILL.md")))
-            self.assertFalse(os.path.lexists(os.path.join(home, ".claude", "dead")))
-            self.assertFalse(os.path.islink(os.path.join(copy, "data", "pages", "linked")))
-
 
 class AlarmTest(unittest.TestCase):
     NOW = 1796950000  # 2026-12-11

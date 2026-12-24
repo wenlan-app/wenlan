@@ -4,7 +4,8 @@
 use rmcp::model::CallToolResult;
 use wenlan_mcp::client::WenlanClient;
 use wenlan_mcp::tools::{
-    CaptureParams, SteepAction, SteepParams, TransportMode, UpdateBriefParams, WenlanMcpServer,
+    CaptureParams, CreateFolderParams, DocFixParams, MovePageParams, PageBasisParams,
+    RenamePageParams, SteepAction, SteepParams, TransportMode, UpdateBriefParams, WenlanMcpServer,
     WritePageParams,
 };
 use wenlan_types::responses::StoreMemoryResponse;
@@ -397,4 +398,249 @@ async fn an_archive_through_delete_page_carries_the_session() {
         session_header(delete).as_deref(),
         Some("claude-code:abc-123")
     );
+}
+
+#[tokio::test]
+async fn forget_and_confirm_carry_the_session() {
+    let _guard = ENV_LOCK.lock().await;
+    clear_env();
+    std::env::set_var("WENLAN_SESSION", "claude-code:abc-123");
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/memory/delete/mem_s1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"deleted": true})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_s1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"confirmed": true, "updated": true})),
+        )
+        .mount(&mock)
+        .await;
+    let server = server(&mock, TransportMode::Stdio);
+
+    let forget = server.forget_impl("mem_s1").await.unwrap();
+    let confirm = server.confirm_memory_impl("mem_s1").await.unwrap();
+    clear_env();
+    assert!(is_ok(&forget), "{forget:?}");
+    assert!(is_ok(&confirm), "{confirm:?}");
+
+    let requests = sent(&mock).await;
+    for wanted in ["/api/memory/delete/mem_s1", "/api/memory/confirm/mem_s1"] {
+        let request = requests
+            .iter()
+            .find(|r| r.url.path() == wanted)
+            .unwrap_or_else(|| panic!("{wanted} reached the daemon"));
+        assert_eq!(
+            session_header(request).as_deref(),
+            Some("claude-code:abc-123"),
+            "{wanted}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_other_page_writes_carry_the_session() {
+    let _guard = ENV_LOCK.lock().await;
+    clear_env();
+    std::env::set_var("WENLAN_SESSION", "claude-code:abc-123");
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    let server = server(&mock, TransportMode::Stdio);
+
+    // The daemon mock answers none of these; only what is sent is checked.
+    let params = |value| serde_json::from_value::<RenamePageParams>(value).unwrap();
+    let _ = server
+        .rename_page_impl(params(serde_json::json!({
+            "page_id": "page_s1", "title": "New", "expected_version": 1
+        })))
+        .await;
+    let params = |value| serde_json::from_value::<MovePageParams>(value).unwrap();
+    let _ = server
+        .move_page_impl(params(serde_json::json!({
+            "page_id": "page_s1", "expected_storage_path": "a.md",
+            "folder_path": "f", "operation_id": "op_1"
+        })))
+        .await;
+    let params = |value| serde_json::from_value::<CreateFolderParams>(value).unwrap();
+    let _ = server
+        .create_folder_impl(params(serde_json::json!({ "name": "f" })))
+        .await;
+    for action in ["mark", "confirm", "remove"] {
+        let params = |value| serde_json::from_value::<PageBasisParams>(value).unwrap();
+        let _ = server
+            .page_basis_impl(params(serde_json::json!({
+                "page_id": "page_s1", "basis_page_id": "page_s2",
+                "action": action, "version": 1
+            })))
+            .await;
+    }
+    let params = |value| serde_json::from_value::<DocFixParams>(value).unwrap();
+    let _ = server
+        .doc_fix_impl(params(serde_json::json!({
+            "action": "unfollow", "page_id": "page_s1", "space": "Work"
+        })))
+        .await;
+    clear_env();
+
+    let writes: Vec<_> = sent(&mock)
+        .await
+        .into_iter()
+        .filter(|r| r.method.as_str() != "GET" && r.url.path() != "/api/sessions")
+        .map(|r| (format!("{} {}", r.method, r.url.path()), session_header(&r)))
+        .collect();
+    let session = || Some("claude-code:abc-123".to_string());
+    assert_eq!(
+        writes,
+        [
+            ("POST /api/pages/page_s1/rename".to_string(), session()),
+            ("POST /api/pages/page_s1/move".to_string(), session()),
+            ("POST /api/knowledge/folders".to_string(), session()),
+            (
+                "PUT /api/pages/page_s1/basis/page_s2".to_string(),
+                session()
+            ),
+            (
+                "POST /api/pages/page_s1/basis/page_s2/confirm".to_string(),
+                session()
+            ),
+            (
+                "DELETE /api/pages/page_s1/basis/page_s2".to_string(),
+                session()
+            ),
+            ("POST /api/spaces/Work/wiki/docs".to_string(), session()),
+        ]
+    );
+}
+
+/// A session the AI tool's own environment names goes with every request the
+/// stdio server sends: the health handshake, the announcement and the tools
+/// that stamp nothing.
+#[tokio::test]
+async fn the_environment_session_goes_with_every_request() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    let home = tempfile::tempdir().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"))
+        .args(["--origin-url", &mock.uri()])
+        .env("HOME", home.path())
+        .env("WENLAN_DATA_DIR", home.path())
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env("WENLAN_SESSION", "codex:abc-123")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap()).lines();
+    for message in [
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "wenlan-cli", "version": "1"}}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "create_entity",
+            "arguments": {"name": "Gamma", "entity_type": "concept"}}}),
+    ] {
+        stdin
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+    loop {
+        let line = tokio::time::timeout(std::time::Duration::from_secs(60), answers.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("the server answers the call");
+        if serde_json::from_str::<serde_json::Value>(&line).unwrap()["id"] == 2 {
+            break;
+        }
+    }
+
+    let requests = mock.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|r| r.url.path()).collect();
+    assert!(paths.contains(&"/api/health"), "{paths:?}");
+    assert!(paths.contains(&"/api/memory/entities"), "{paths:?}");
+    for request in &requests {
+        assert_eq!(
+            session_header(request).as_deref(),
+            Some("codex:abc-123"),
+            "{}",
+            request.url.path()
+        );
+    }
+}
+
+/// A client with no configured name says who it is at `initialize`, so the
+/// startup rules are asked for only then, under that name.
+#[tokio::test]
+async fn startup_rules_wait_until_the_client_says_who_it_is() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/skills/rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space_id": "", "space_name": "",
+            "lines": [{"id": "preference:mem_pnpm", "kind": "rule",
+                "text": "Use pnpm, not npm.", "source_page_id": "",
+                "source_page_title": "", "source_revision": 0,
+                "source_revision_at": 0, "source_quote": "",
+                "person_edited": false, "general": true}]
+        })))
+        .mount(&mock)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"))
+        .args(["--origin-url", &mock.uri()])
+        .env("HOME", home.path())
+        .env("WENLAN_DATA_DIR", home.path())
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap()).lines();
+    let initialize = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-03-26", "capabilities": {},
+        "clientInfo": {"name": "codex-mcp-client", "version": "1"}}});
+    stdin
+        .write_all(format!("{initialize}\n").as_bytes())
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), answers.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the server answers initialize");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let instructions = answer["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("Use pnpm, not npm."),
+        "{instructions}"
+    );
+
+    let requests = mock.received_requests().await.unwrap();
+    let asked: Vec<_> = requests
+        .iter()
+        .filter(|r| r.url.path() == "/api/skills/rules")
+        .map(|r| r.headers.get("x-agent-name").unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["codex-mcp-client"]);
 }

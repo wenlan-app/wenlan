@@ -141,8 +141,8 @@ function withSpacePaths(value: any): any {
 }
 const get = (p: string, headers?: Record<string, string>) => http("GET", p, undefined, headers);
 const post = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("POST", p, b, headers);
-const put = (p: string, b: unknown = {}) => http("PUT", p, b);
-const del = (p: string) => http("DELETE", p);
+const put = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("PUT", p, b, headers);
+const del = (p: string, headers?: Record<string, string>) => http("DELETE", p, undefined, headers);
 // The marker app/src/api.rs sends on the person's own gestures: deleting and
 // archiving, accepting a revision card, answering a sentence or map proposal,
 // and correcting a thing (`wenlan_types::requests::CALLER_HEADER`). Without it
@@ -2280,6 +2280,7 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     return put("/api/config", { setup_completed: a.completed }).then(() => undefined);
   },
   // app/src/search.rs `update_agent` / `delete_agent`
+  // Turning a tool on or off, renaming and removing it are the person's alone.
   update_agent: (a) =>
     put(`/api/agents/${enc(String(a?.name ?? ""))}`, {
       agent_type: optional(a?.agent_type),
@@ -2287,8 +2288,8 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       enabled: optional(a?.enabled),
       trust_level: optional(a?.trust_level),
       display_name: optional(a?.display_name),
-    }).then(() => undefined),
-  delete_agent: (a) => del(`/api/agents/${enc(String(a?.name ?? ""))}`).then(() => undefined),
+    }, AS_PERSON).then(() => undefined),
+  delete_agent: (a) => del(`/api/agents/${enc(String(a?.name ?? ""))}`, AS_PERSON).then(() => undefined),
   // app/src/search.rs `list_registered_sources`: the daemon's sources (the
   // app also lists folders only its own config file remembers).
   list_registered_sources: () => get("/api/sources"),

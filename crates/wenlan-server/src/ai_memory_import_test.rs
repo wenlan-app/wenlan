@@ -4513,3 +4513,160 @@ async fn old_hold_is_restored_if_no_model_can_decide() {
         }
     );
 }
+
+/// Background AI turned off after a look took its model: following does
+/// not start by itself, and a pass that is due does not run.
+#[tokio::test]
+async fn following_neither_starts_nor_runs_once_background_ai_is_off() {
+    use wenlan_core::db::ai_memory_import::Following;
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    // A note an AI tool keeps on this computer, in the scratch home only.
+    let codex = scratch.home.join(".codex");
+    std::fs::create_dir_all(codex.join("memories")).unwrap();
+    std::fs::write(
+        codex.join("memories").join("lore.md"),
+        "Lore rule: releases go out only through the merge queue.\n",
+    )
+    .unwrap();
+    let tools = [
+        ("CODEX_HOME", Some(codex.clone())),
+        ("CLAUDE_CONFIG_DIR", Some(scratch.home.join(".claude"))),
+    ];
+    let before: Vec<_> = tools
+        .iter()
+        .map(|(name, _)| (*name, std::env::var_os(name)))
+        .collect();
+    for (name, value) in &tools {
+        std::env::set_var(name, value.as_ref().unwrap());
+    }
+    wenlan_core::config::save_config_with_background_ai(&wenlan_core::config::load_config(), false)
+        .unwrap();
+    let db = &scratch.db;
+    let model = Judge::new(false);
+    let pass = follow_in_background(db, model.as_ref(), &keep(db)).await;
+    let undecided = following(db).await;
+
+    start(db).await.unwrap();
+    let mut record = db.ai_memory_import().await.unwrap().expect("on");
+    record.last_at = 0;
+    db.record_ai_memory_import(&record).await.unwrap();
+    let due = follow_in_background(db, model.as_ref(), &keep(db)).await;
+    for (name, value) in before {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+    assert_eq!(pass.unwrap(), None);
+    assert_eq!(undecided, Following::Undecided, "nothing started by itself");
+    assert_eq!(due.unwrap(), None, "a due pass does not run");
+}
+
+/// Background AI turned off after the model answered a pass's first
+/// question: the old holds it then refused to judge again keep their retry.
+#[tokio::test]
+async fn old_holds_refused_once_background_ai_is_off_wait_for_a_later_pass() {
+    /// Answers its first call, then refuses as a background model does once
+    /// background AI is off, and from then on reads as unavailable.
+    #[derive(Default)]
+    struct OffAfterOne(std::sync::atomic::AtomicUsize);
+    #[async_trait]
+    impl LlmProvider for OffAfterOne {
+        async fn generate(&self, _: LlmRequest) -> Result<String, LlmError> {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Ok("{}".into()),
+                _ => Err(LlmError::BackgroundAiOff),
+            }
+        }
+        fn is_available(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst) == 0
+        }
+        fn name(&self) -> &str {
+            "off after one"
+        }
+        fn backend(&self) -> LlmBackend {
+            LlmBackend::Api
+        }
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let item = memory("The release process is a manual decision.");
+    let key = gates::memory_key(&item);
+    let reason = item.tool.conflict_reason(Some(&item.text));
+    db.hold_memory("mem_release", &reason, 100).await.unwrap();
+    db.set_ai_memory_decided(
+        &key,
+        "old.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+            rule: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let original = db.ai_memory_ledger().await.unwrap();
+    let model = OffAfterOne::default();
+    follow(&db, Some(&model), &keep(&db), seen(vec![item]))
+        .await
+        .unwrap();
+    assert!(model.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+}
+
+/// Background AI turned off during a pass and back on before it ends: the old
+/// holds whose calls were refused still keep their retry.
+#[tokio::test]
+async fn old_holds_refused_while_background_ai_was_briefly_off_keep_their_retry() {
+    /// Answers its first call, refuses the rest, and reads as available again.
+    #[derive(Default)]
+    struct OffThenOn(std::sync::atomic::AtomicUsize);
+    #[async_trait]
+    impl LlmProvider for OffThenOn {
+        async fn generate(&self, _: LlmRequest) -> Result<String, LlmError> {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Ok("{}".into()),
+                _ => Err(LlmError::BackgroundAiOff),
+            }
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn name(&self) -> &str {
+            "off then on"
+        }
+        fn backend(&self) -> LlmBackend {
+            LlmBackend::Api
+        }
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let item = memory("The release process is a manual decision.");
+    let key = gates::memory_key(&item);
+    let reason = item.tool.conflict_reason(Some(&item.text));
+    db.hold_memory("mem_release", &reason, 100).await.unwrap();
+    db.set_ai_memory_decided(
+        &key,
+        "old.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+            rule: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let original = db.ai_memory_ledger().await.unwrap();
+    let model = OffThenOn::default();
+    follow(&db, Some(&model), &keep(&db), seen(vec![item]))
+        .await
+        .unwrap();
+    assert!(model.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+}

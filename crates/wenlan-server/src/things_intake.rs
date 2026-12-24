@@ -32,7 +32,7 @@ use wenlan_core::db::night_tidy::TidyApplied;
 use wenlan_core::db::thing_dream::DreamDue;
 use wenlan_core::db::thing_map::{DreamMapWrite, TidyMapWrite};
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::{BackgroundModel, LlmError, LlmProvider, LlmRequest};
 use wenlan_core::night_tidy;
 use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::NightTidyKind;
@@ -255,7 +255,10 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
     };
     let label = label?;
     let group = while_on(group_or_claude_code(cloud, VERSION_WAIT)).await?;
-    Some(IntakeModels { label, group })
+    Some(IntakeModels {
+        label: BackgroundModel::wrap(label),
+        group: BackgroundModel::wrap(group),
+    })
 }
 
 fn background_ai_on() -> bool {
@@ -273,6 +276,17 @@ async fn while_on<T>(found: impl std::future::Future<Output = Option<T>>) -> Opt
 /// pass and its "Update now") must not wait for the everyday model, which on
 /// an on-device setup loads only once the computer is idle.
 pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
+    asked_group_model_while_on(shared)
+        .await
+        .map(BackgroundModel::wrap)
+}
+
+/// The model that groups, for work the person starts by hand that needs
+/// background AI on to start ("Update now" for skills, a memory-import pass):
+/// handed out as [`group_model`] is, but not cut short once it started.
+pub(crate) async fn asked_group_model_while_on(
+    shared: &SharedState,
+) -> Option<Arc<dyn LlmProvider>> {
     if !background_ai_on() {
         return None;
     }
@@ -446,9 +460,12 @@ pub async fn look_once(
     };
     // The grouping model is here, whether or not this look then reads.
     track_waiting_for_model(true, 0, 0);
-    let mut report = look_with_until(&db, found, &models, language, backoff, &still_quiet).await?;
+    // The models refuse each call once background AI is off; asking here too
+    // stops a look early instead of marking each refused call as failed.
+    let may_go_on = || still_quiet() && background_ai_on();
+    let mut report = look_with_until(&db, found, &models, language, backoff, &may_go_on).await?;
     report.handoffs_filled = handoffs_filled;
-    if !still_quiet() {
+    if !may_go_on() {
         return Ok(Some(report));
     }
     let local_hour = chrono::Local::now().hour();
@@ -899,8 +916,13 @@ pub async fn dream_with(
                 label: Some("things_dream".into()),
                 timeout_secs: Some(300),
             })
-            .await
-            .map_err(|e| format!("reading {} for points: {e}", thing.thing_id));
+            .await;
+        // Refused because background AI is off: the night stops here as if
+        // this thing was never asked about, and sets no delay.
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            return Ok((done, points_written));
+        }
+        let answer = answer.map_err(|e| format!("reading {} for points: {e}", thing.thing_id));
         // A failure stops the night here; what was read stays read.
         let answer = match answer {
             Ok(answer) => answer,
@@ -1833,6 +1855,11 @@ pub async fn look_with_until(
                 timeout_secs: Some(120),
             })
             .await;
+        // Refused because background AI is off: as if never asked, so it
+        // waits for no delay.
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            return Ok(report);
+        }
         let id = found_session_id(&conv).unwrap_or_default();
         let Some(mut label) = answer
             .ok()
@@ -1874,10 +1901,15 @@ pub async fn look_with_until(
     if pending.is_empty() && open.iter().all(|t| t.news.is_empty()) || now < backoff.group.1 {
         return Ok(report);
     }
+    if !keep_going() {
+        return Ok(report);
+    }
     let corrections = db.intake_corrections().await.map_err(|e| e.to_string())?;
     let made = group(db, &pending, &open, &corrections, models, language).await;
     match made {
-        Ok(made) => {
+        // Refused because background AI is off: nothing was asked.
+        Ok(None) => Ok(report),
+        Ok(Some(made)) => {
             backoff.group = (0, 0);
             report.things_made = made;
             report.grouped = pending.len();
@@ -1898,7 +1930,7 @@ async fn group(
     corrections: &[intake::Correction],
     models: &IntakeModels,
     language: &str,
-) -> Result<usize, String> {
+) -> Result<Option<usize>, String> {
     let answer = models
         .group
         .generate(LlmRequest {
@@ -1912,12 +1944,17 @@ async fn group(
             label: Some("things_group".into()),
             timeout_secs: Some(300),
         })
-        .await
-        .map_err(|e| format!("grouping: {e}"))?;
+        .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(LlmError::BackgroundAiOff) => return Ok(None),
+        Err(e) => return Err(format!("grouping: {e}")),
+    };
     let grouping = intake::parse_grouping(&answer, pending, open.len())
         .ok_or_else(|| "grouping: the answer was not JSON".to_string())?;
     db.apply_intake_grouping(pending, open, &grouping)
         .await
+        .map(Some)
         .map_err(|e| e.to_string())
 }
 

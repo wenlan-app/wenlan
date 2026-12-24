@@ -293,8 +293,8 @@ describe("links saved as sources", () => {
     // The caret is right after the link, yet its address stays hidden.
     expect(view.state.selection.main.head).toBe(view.state.doc.length);
     expect(view.contentDOM.textContent).toBe("Read Post");
-    // Into the link, it opens like any other.
-    view.dispatch({ selection: { anchor: 7 } });
+    // Reached with the arrow keys, it opens like any other.
+    view.dispatch({ selection: { anchor: 5 }, userEvent: "select" });
     expect(view.contentDOM.textContent).toContain(X_URL);
   });
 });
@@ -351,9 +351,9 @@ describe("links shown as preview cards", () => {
     expect(cards[0].textContent).toBe(`card:Local-first software:${WEB}`);
     // Mid-sentence it stays a link with its icon.
     expect(view.dom.querySelectorAll(".cm-source-link-icon")).toHaveLength(1);
-    // With the caret on its line, the Markdown opens as usual.
+    // Reached with the arrow keys, its Markdown opens to edit.
     view.focus();
-    view.dispatch({ selection: { anchor: 2 } });
+    view.dispatch({ selection: { anchor: 0 }, userEvent: "select" });
     expect(view.dom.querySelectorAll(".cm-source-link-card")).toHaveLength(0);
     // A source with no words to show stays a link.
     view.dispatch({ selection: { anchor: view.state.doc.length }, effects: setSourceLinkUrls.of(new Map([[WEB, { title: "Local-first software", previewable: false }]])) });

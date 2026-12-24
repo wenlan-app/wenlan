@@ -530,6 +530,190 @@ fn ux_rule_share_5_team_rules_offer_goes_as_the_person_or_their_ai_tool() {
         .any(|(line, _)| line == "POST /api/team/rules/offer/offer-1/withdraw"));
 }
 
+/// An offer from a terminal that only carries an AI session goes with that
+/// session, never as the person.
+#[test]
+fn an_offer_from_an_ai_session_goes_with_the_session() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let file = data_root.path().join("rules.md");
+    std::fs::write(&file, "- Write the test first.\n").unwrap();
+    let file = file.to_str().unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":true,
+        "outcome":"sent","id":"offer-1","name":"ship","space":"everyone"});
+
+    for (route, args) in [
+        (
+            "POST /api/team/rules/offer",
+            &["team", "rules", "offer", "--space", "everyone", file][..],
+        ),
+        (
+            "POST /api/team/skills/offer",
+            &["team", "skills", "offer", "ship"][..],
+        ),
+    ] {
+        let (host, requests) = common::spawn_stub(vec![
+            ("GET /api/health", health.to_string()),
+            (
+                route,
+                format!("AUTH403 x-wenlan-session codex:fixture {sent}"),
+            ),
+        ]);
+        let output = cli()
+            .env("WENLAN_HOST", &host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("WENLAN_SESSION", "codex:fixture")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{route}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(served(&requests).iter().any(|(line, _)| line == route));
+    }
+}
+
+/// A person-only request from an AI session's terminal names the session
+/// too, so the daemon knows whose terminal it came from.
+#[test]
+fn a_person_only_request_from_an_ai_session_names_the_session() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let summary = json!({"at": 1, "by_tool": [], "counts": {"read": 0, "sensitive": 0,
+        "not_knowledge": 0, "already": 0, "added": 0, "conflicts": 0, "undecided": 0}});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/import/ai-memory",
+            format!("AUTH403 x-wenlan-session codex:fixture {summary}"),
+        ),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_SESSION", "codex:fixture")
+        .args(["sources", "ai-memory", "start"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/import/ai-memory"));
+}
+
+/// The setup commands send their own requests; those name the session too.
+#[test]
+fn a_setup_request_from_an_ai_session_names_the_session() {
+    let data_root = tempfile::tempdir().unwrap();
+    let (host, _requests) = common::spawn_stub(vec![(
+        "DELETE /api/setup/anthropic-key",
+        "AUTH403 x-wenlan-session codex:fixture {}".to_string(),
+    )]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_SESSION", "codex:fixture")
+        .args(["keys", "clear", "anthropic"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("from the running daemon"), "{said}");
+}
+
+/// A refusal stands: the setup commands stop with it and write no config.
+/// The run's tool name goes with them, so the daemon can refuse them.
+#[test]
+fn a_refused_setup_command_writes_no_config() {
+    for (route, args) in [
+        (
+            "PUT /api/setup/anthropic-key",
+            &["keys", "set", "anthropic", "--env", "FIXTURE_KEY"][..],
+        ),
+        (
+            "DELETE /api/setup/anthropic-key",
+            &["keys", "clear", "anthropic"][..],
+        ),
+        (
+            "GET /api/config",
+            &["setup", "--basic", "--config-only"][..],
+        ),
+    ] {
+        let data_root = tempfile::tempdir().unwrap();
+        let config = data_root.path().join("config.json");
+        let before = r#"{"anthropic_api_key":"fixture-kept","background_ai_enabled":true}"#;
+        std::fs::write(&config, before).unwrap();
+        // The stub refuses a request that lacks a header nothing sends.
+        let (host, requests) =
+            common::spawn_stub(vec![(route, "AUTH403 x-fixture never {}".to_string())]);
+        let output = cli()
+            .env("WENLAN_HOST", &host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("HOME", data_root.path())
+            .env("FIXTURE_KEY", "fixture-new")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("403"), "{args:?}: {said}");
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            before,
+            "{args:?}"
+        );
+        let (line, _) = requests
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(line.starts_with(route), "{args:?}: {line}");
+    }
+
+    // Nothing answers at all: the command writes the config itself.
+    let data_root = tempfile::tempdir().unwrap();
+    let config = data_root.path().join("config.json");
+    std::fs::write(&config, r#"{"anthropic_api_key":"fixture-kept"}"#).unwrap();
+    cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:9")
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .args(["keys", "clear", "anthropic"])
+        .assert()
+        .success();
+    assert!(!std::fs::read_to_string(&config)
+        .unwrap()
+        .contains("fixture-kept"));
+
+    let (host, _requests) = common::spawn_stub(vec![(
+        "DELETE /api/setup/anthropic-key",
+        "AUTH403 x-agent-name codex {}".to_string(),
+    )]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_AGENT_NAME", "codex")
+        .args(["keys", "clear", "anthropic"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("from the running daemon"), "{said}");
+}
+
 /// UX-SKILL-SHARE-4: `team skills offer --from` sends the folder's text
 /// files (hidden ones left out) as the person, and as their AI tool from a
 /// terminal that named one; a refusal fails with the person's own next
@@ -1639,4 +1823,105 @@ fn status_names_the_owner_apart_from_the_people_invited() {
     assert!(stdout.contains("Owner: Qi"), "{stdout}");
     assert!(stdout.contains("Amy"), "{stdout}");
     assert!(!stdout.contains("\nQi "), "{stdout}");
+}
+
+#[test]
+fn a_refused_model_install_downloads_nothing_itself() {
+    let data_root = tempfile::tempdir().unwrap();
+    let config = data_root.path().join("config.json");
+    let before = r#"{"anthropic_api_key":"fixture-kept"}"#;
+    std::fs::write(&config, before).unwrap();
+    let install = |host: &str| {
+        cli()
+            .env("WENLAN_HOST", host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("HOME", data_root.path())
+            // A download the command starts itself goes to a closed port.
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .args(["models", "install", "--yes"])
+            .output()
+            .unwrap()
+    };
+
+    let route = "POST /api/on-device-model/download";
+    let (host, requests) =
+        common::spawn_stub(vec![(route, "AUTH403 x-fixture never {}".to_string())]);
+    let output = install(&host);
+    assert!(!output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("403"), "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(!printed.contains("Downloading directly"), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    let (line, _) = requests
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(line.starts_with(route), "{line}");
+
+    // Nothing answers at all: the command downloads the model itself.
+    let output = install("http://127.0.0.1:9");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.contains("Downloading directly"), "{output:?}");
+}
+
+#[test]
+fn a_handoff_file_session_does_not_stand_in_for_the_caller() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("handoff.json");
+    std::fs::write(
+        &file,
+        json!({
+            "schema": "wenlan.handoff.v1",
+            "session": "claude-code:other",
+            "request": {
+                "space": "work",
+                "caller_id": "handoff-cli",
+                "operation_id": "other-session",
+                "mutations": [{"kind": "add", "text": "one line", "state": "active"}]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let handoff = |health_accepts: &str| {
+        let health = json!({"status": "ok", "db_initialized": true, "version": "0.0.0"});
+        let receipt = json!({
+            "space": "work", "brief_version": 1,
+            "applied": [], "conflicts": [], "warnings": []
+        });
+        let (host, requests) = common::spawn_stub(vec![
+            (
+                "GET /api/health",
+                format!("AUTH403 x-wenlan-session {health_accepts} {health}"),
+            ),
+            (
+                "POST /api/handoff",
+                format!("AUTH403 x-wenlan-session claude-code:other {receipt}"),
+            ),
+        ]);
+        let output = cli()
+            .env("WENLAN_HOST", host)
+            .env("WENLAN_SESSION", "codex:sess-1")
+            .args(["--space", "work", "handoff", "--file"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let lines: Vec<String> = requests.try_iter().map(|(line, _)| line).collect();
+        (output, lines)
+    };
+
+    // The daemon refuses the caller: nothing is sent under the file's session.
+    let (output, lines) = handoff("claude-code:other");
+    assert!(!output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    // The stub's refusal sentence, shown to the caller as it is.
+    assert!(said.contains("auth required"), "{output:?}");
+    assert_eq!(lines, ["GET /api/health"]);
+
+    // It accepts the caller: the write is credited to the file's session.
+    let (output, lines) = handoff("codex:sess-1");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(lines, ["GET /api/health", "POST /api/handoff"]);
 }

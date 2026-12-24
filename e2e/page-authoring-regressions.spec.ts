@@ -60,7 +60,7 @@ test("typing over the title line renames the page once the writer leaves it", as
   await editor.press("ControlOrMeta+Home");
   await editor.press("End");
   await editor.press("Shift+Home");
-  await page.keyboard.insertText("# Directly renamed fixture");
+  await page.keyboard.insertText("Directly renamed fixture");
   expect(runtime.calls().some((call) => call.command === "rename_page")).toBe(false);
   await editor.press("ArrowDown");
 

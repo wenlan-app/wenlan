@@ -2,19 +2,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { collectBrowserErrors } from "./tauriMock";
-import { findWikiNote, openWikiNote } from "./helpers/wikiWorkspace";
+import { findWikiNote, openSection, openWikiNote } from "./helpers/wikiWorkspace";
 import type { Page as KnowledgePage } from "../src/lib/tauri";
 
-async function openWiki(page: Page): Promise<void> {
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Pages", exact: true })
-    .click();
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
-}
-
 async function openFixtureArchitecture(page: Page): Promise<void> {
-  await openWiki(page);
   await openWikiNote(page, "Fixture architecture");
   await expect(
     page.getByRole("heading", { level: 1, name: "Fixture architecture" }),
@@ -160,7 +151,7 @@ test("creates and finalizes a Page draft through the Review runtime", async ({ p
   const browserErrors = collectBrowserErrors(page);
   await installRejectedCommandAudit(page);
   await page.goto("/");
-  await openWiki(page);
+  await openSection(page, "docs");
 
   await page.locator(".note-tab-create").click();
   await page.getByRole("textbox", { name: "Title", exact: true }).fill(
@@ -193,7 +184,6 @@ test("creates and finalizes a Page draft through the Review runtime", async ({ p
   });
   expect(finalized!.version).toBeGreaterThan(draftVersion);
 
-  await openWiki(page);
   await openWikiNote(page, "Review lane authored Page");
   await expect(page.getByRole("heading", { level: 1, name: "Review lane authored Page" })).toBeVisible();
   await expect(page.getByText(content, { exact: true })).toBeVisible();

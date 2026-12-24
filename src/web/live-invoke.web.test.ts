@@ -253,6 +253,9 @@ describe("owner web settings mappings", () => {
     });
     await expect(liveInvoke("delete_agent", { name: "a b" })).resolves.toBeUndefined();
     expect(last()).toMatchObject({ url: "/api/agents/a%20b", method: "DELETE" });
+    // Only the person turns a tool on or off, renames or removes it.
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls;
+    for (const [, init] of calls.slice(-2)) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
   it("lists pending imports and registered sources from the daemon", async () => {
