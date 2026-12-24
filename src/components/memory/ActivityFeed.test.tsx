@@ -121,6 +121,62 @@ describe("ActivityFeed i18n", () => {
     ).toBeInTheDocument();
   });
 
+  it("asks a team's side for its Spaces only", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 2, agent_name: "codex", action: "page_read" }),
+      activity({ id: 1, agent_name: "cursor", action: "page_read" }),
+    ]);
+
+    renderActivityFeed(undefined, { spaces: ["alpha", "beta"] });
+
+    await waitFor(() => expect(activityMock).toHaveBeenCalled());
+    for (const call of activityMock.mock.calls) expect(call[4]).toEqual(["alpha", "beta"]);
+    // The background work is the whole library's.
+    expect(screen.queryByTestId("activity-now")).toBeNull();
+    // Tools that wrote nothing here, and the whole-library check, stay off.
+    expect(await screen.findByRole("option", { name: "Codex" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Claude Code" })).toBeNull();
+    expect(screen.queryByRole("button", { name: i18n.t("knowledgeCheck.title") })).toBeNull();
+  });
+
+  it("says a team's side failed to load, with a retry, rather than no activity", async () => {
+    activityMock.mockResolvedValue([]);
+    const retry = vi.fn();
+
+    renderActivityFeed(undefined, { spaces: [], spacesRetry: retry });
+
+    expect(await screen.findByText(i18n.t("activityStatus.eventsError"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("activityStatus.readAgain") }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a team's side as loading while its team loads, never as no activity", async () => {
+    activityMock.mockResolvedValue([]);
+
+    renderActivityFeed(undefined, { spaces: [], spacesLoading: true });
+
+    // Once the (empty) event answer is in, the side still reads as loading.
+    await waitFor(() => expect(activityMock).toHaveBeenCalled());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByText(i18n.t("activityStatus.eventsLoading"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+  });
+
+  it("lays a team's side out as Private: no heading over the list, and the filter asks Who", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: "shared_person:amy", action: "store", memory_titles: ["Amy wrote"] }),
+      activity({ id: 2, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
+    ]);
+
+    renderActivityFeed(undefined, { spaces: ["Work"] });
+
+    await screen.findByText(/Mine wrote/);
+    expect(screen.queryByRole("heading", { level: 2, name: i18n.t("activityDiscoveries.recent") })).toBeNull();
+    expect(screen.getByText(i18n.t("activityStatus.who"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.filters.agent"))).toBeNull();
+  });
+
   it("puts Review page changes directly under Activity and keeps its callback", async () => {
     activityMock.mockResolvedValue([]);
     const onOpenReview = vi.fn();
@@ -639,7 +695,7 @@ describe("private Activity", () => {
     let answer!: (items: AgentActivityItem[]) => void;
     activityMock.mockReturnValue(new Promise<AgentActivityItem[]>((resolve) => { answer = resolve; }));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(["agentActivity", "changes"], [changed(2, 50, "Kept")], { updatedAt: 0 });
+    queryClient.setQueryData(["agentActivity", "changes", null], [changed(2, 50, "Kept")], { updatedAt: 0 });
     render(<QueryClientProvider client={queryClient}><ActivityFeed onNavigateMemory={vi.fn()} privateActivity /></QueryClientProvider>);
 
     // A list kept from before says nothing yet.
@@ -919,7 +975,7 @@ describe("private Activity", () => {
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
 
     expect(await screen.findByText(/"Plan"/)).toBeInTheDocument();
-    expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "changes");
+    expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "changes", undefined);
     expect(screen.queryByText(/“Read 0”/)).toBeNull();
 
     // A team's side asks as before, with no flag.
@@ -954,7 +1010,7 @@ describe("private Activity", () => {
     await waitFor(() => expect(options(action)).toContain("Read"));
     await readView();
     expect(await screen.findByText(/“Notes”/)).toBeInTheDocument();
-    expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "reads");
+    expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "reads", undefined);
   });
 
   it("does not count reads as seen while only changes are on screen", async () => {
@@ -1125,7 +1181,7 @@ describe("private Activity", () => {
     });
 
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
-    await waitFor(() => expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "changes"));
+    await waitFor(() => expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "changes", undefined));
     fail = true;
     await act(() => queryClient.refetchQueries({ queryKey: ["agentActivity"] }));
 
@@ -1519,7 +1575,7 @@ describe("private Activity", () => {
         <ActivityFeed onNavigateMemory={vi.fn()} privateActivity />
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(queryClient.getQueryState(["agentActivity", "changes"])?.status).toBe("success"));
+    await waitFor(() => expect(queryClient.getQueryState(["agentActivity", "changes", null])?.status).toBe("success"));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
     expect(screen.getByText("Loading recent activity\u2026")).toBeInTheDocument();
@@ -1537,7 +1593,7 @@ describe("private Activity", () => {
     let answer!: (saves: never[]) => void;
     versionsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
-    await waitFor(() => expect(queryClient.getQueryState(["agentActivity", "changes"])?.status).toBe("success"));
+    await waitFor(() => expect(queryClient.getQueryState(["agentActivity", "changes", null])?.status).toBe("success"));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
     expect(screen.getByText("Loading recent activity…")).toBeInTheDocument();

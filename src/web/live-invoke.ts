@@ -1770,9 +1770,13 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // TagData shape: the UI reads both r.tags and r.document_tags — no unwrap.
   list_all_tags: () => get("/api/tags"),
   list_agents: () => get("/api/agents"),
-  list_agent_activity: (a) =>
-    get(`/api/activities${qs({ limit: a?.limit ?? 50, changes_only: a?.changesOnly ? "true" : undefined, reads_only: a?.readsOnly ? "true" : undefined })}`)
-      .then((r) => r.activities ?? r),
+  list_agent_activity: (a) => {
+    // Each Space name is encoded on its own so the daemon splits on the literal commas.
+    const spaces = Array.isArray(a?.spaces) ? `&spaces=${a.spaces.map(enc).join(",")}` : "";
+    return get(`/api/activities${qs({ limit: a?.limit ?? 50, changes_only: a?.changesOnly ? "true" : undefined, reads_only: a?.readsOnly ? "true" : undefined })}${spaces}`)
+      // An older daemon ignores `spaces` and lists the whole library: show none.
+      .then((r) => (spaces && !Array.isArray(r?.spaces) ? [] : r.activities ?? r));
+  },
   list_activities: (a) =>
     get(`/api/activities${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.activities ?? r),
   list_recent_retrievals: (a) => get(`/api/retrievals/recent${qs({ limit: a?.limit ?? 20 })}`),

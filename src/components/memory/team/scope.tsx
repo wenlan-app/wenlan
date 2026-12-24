@@ -35,6 +35,10 @@ export type ScopeState = {
   readonly inScope: (space: string | null | undefined) => boolean;
   /** The shown team's Spaces this person may write in; empty on Private. */
   readonly teamWritable: readonly string[];
+  /** Every Space of the shown team; empty on Private. */
+  readonly teamShown?: readonly string[];
+  /** A team side is chosen and its team data is not all in yet, or failed. */
+  readonly teamPending?: boolean;
   /** Personal web sidebar experiment waits for team inventory before showing pages. */
   readonly blocked?: boolean;
 };
@@ -82,7 +86,8 @@ export function useScopeState(): ScopeState {
   }, []);
   const hostedSpaces = statusData?.spaces;
   const teamSpaces = useMemo(() => new Set(teams.flatMap((group) => spacesOfTeam(group, hostedSpaces))), [teams, hostedSpaces]);
-  const shown = useMemo(() => new Set(team ? spacesOfTeam(team, hostedSpaces) : []), [team, hostedSpaces]);
+  const teamShown = useMemo(() => (team ? spacesOfTeam(team, hostedSpaces) : []), [team, hostedSpaces]);
+  const shown = useMemo(() => new Set(teamShown), [teamShown]);
   const inScope = useCallback(
     (space: string | null | undefined) => (team ? Boolean(space && shown.has(space)) : !(space && teamSpaces.has(space))),
     [team, shown, teamSpaces],
@@ -94,10 +99,23 @@ export function useScopeState(): ScopeState {
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
   const ready = sharesData !== undefined && (__WENLAN_REVIEW__ || (statusData !== undefined && membershipsData !== undefined));
-  const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
-  const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
+  // A query that never answered goes back to pending on every fetch, so a quiet
+  // poll would hide the error: a query counts as failed from its last error
+  // until an answer comes. Only a retry the person asked for reads as loading,
+  // until every retry asked for has ended.
+  const failed = (query: { errorUpdatedAt: number; dataUpdatedAt: number }) => query.errorUpdatedAt > query.dataUpdatedAt;
+  const [retrying, setRetrying] = useState(0);
+  const error = !ready && retrying === 0 && (failed(shares) || (!__WENLAN_REVIEW__ && (failed(status) || failed(memberships))));
+  const retry = useCallback(() => {
+    setRetrying((count) => count + 1);
+    const asked = [shares.refetch(), ...(__WENLAN_REVIEW__ ? [] : [status.refetch(), memberships.refetch()])];
+    void Promise.allSettled(asked).then(() => setRetrying((count) => count - 1));
+  }, [shares.refetch, status.refetch, memberships.refetch]);
   const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);
-  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamData };
+  // Found or not, a team side waits for every team answer: shares alone can name
+  // too few Spaces.
+  const teamPending = chosen !== PRIVATE && !ready;
+  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamShown, teamPending, teamData };
 }
 
 const everything: ScopeState = {
@@ -107,6 +125,7 @@ const everything: ScopeState = {
   teamSpaces: new Set(),
   inScope: () => true,
   teamWritable: [],
+  teamShown: [],
   blocked: false,
 };
 

@@ -3703,9 +3703,19 @@ pub async fn list_agent_activity(
     since: Option<i64>,
     changes_only: Option<bool>,
     reads_only: Option<bool>,
+    spaces: Option<Vec<String>>,
 ) -> Result<Vec<AgentActivityRow>, String> {
     let client = daemon_client(&state).await;
     let mut path = format!("/api/activities?limit={}", limit.unwrap_or(50));
+    // Only these Spaces' events; an empty list lists none.
+    let asked_spaces = spaces.is_some();
+    if let Some(spaces) = spaces {
+        let names: Vec<String> = spaces
+            .iter()
+            .map(|space| percent_encode_path_segment(space))
+            .collect();
+        path.push_str(&format!("&spaces={}", names.join(",")));
+    }
     if changes_only == Some(true) {
         path.push_str("&changes_only=true");
     }
@@ -3722,6 +3732,10 @@ pub async fn list_agent_activity(
         path.push_str(&format!("&since={}", since_val));
     }
     let resp: responses::ActivityResponse = client.get_json(&path).await?;
+    // An older daemon ignores `spaces` and lists the whole library: show none.
+    if asked_spaces && resp.spaces.is_none() {
+        return Ok(Vec::new());
+    }
     Ok(resp.activities)
 }
 

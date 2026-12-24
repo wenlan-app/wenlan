@@ -188,6 +188,15 @@ describe("owner web settings mappings", () => {
     expect(last().url).toBe("/api/pages/p%201/revisions?include=text&version=2");
   });
 
+  it("shows a team's side nothing from a daemon that ignores its Spaces", async () => {
+    const event = { id: 1, action: "page_read" };
+    stubDaemon({ activities: [event] });
+    await expect(liveInvoke("list_agent_activity", { limit: 10, spaces: ["alpha"] })).resolves.toEqual([]);
+    stubDaemon({ activities: [event], spaces: ["alpha"] });
+    await expect(liveInvoke("list_agent_activity", { limit: 10, spaces: ["alpha"] })).resolves.toEqual([event]);
+    await expect(liveInvoke("list_agent_activity", { limit: 10 })).resolves.toEqual([event]);
+  });
+
   it("previews and removes only the folders the person confirmed", async () => {
     const last = stubDaemon({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
     await expect(liveInvoke("skills_remove_preview", { name: "a", tool: "codexcli" })).resolves.toEqual({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });

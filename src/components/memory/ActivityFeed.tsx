@@ -41,6 +41,12 @@ interface ActivityFeedProps {
   lead?: ReactNode;
   /** The person's own side under the new sidebar: new and earlier, and who did each. */
   privateActivity?: boolean;
+  /** A team's side: only events in these Spaces. Undefined lists the whole library. */
+  spaces?: readonly string[];
+  /** A team's side whose team failed to load: the list's load error, with this as its retry. */
+  spacesRetry?: () => void;
+  /** A team's side whose team is still loading: the list's loading state. */
+  spacesLoading?: boolean;
   /** Reached by a link that promises the background work: its fold opens. A new object is a new arrival. */
   openBackground?: true | object;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
@@ -613,6 +619,9 @@ export default function ActivityFeed({
   onOpenIntelligence,
   lead,
   privateActivity = false,
+  spaces,
+  spacesRetry,
+  spacesLoading,
   openBackground,
   newVisit,
 }: ActivityFeedProps) {
@@ -653,7 +662,7 @@ export default function ActivityFeed({
   // asking, since another tab may move it while the list is on its way.
   const listChecked = async (only?: "changes") => {
     const seen = pageLastShown("private", "activity-id") ?? 0;
-    const items = await listAgentActivity(NEWEST_EVENTS, undefined, undefined, only);
+    const items = await listAgentActivity(NEWEST_EVENTS, undefined, undefined, only, spaces);
     // Only the person's side: a team's list holds part of the ids.
     if (privateActivity && items.length > 0 && forgetActivitySeenAbove(Math.max(...items.map((item) => item.id)), seen)) {
       setVisit((current) => ({ ...current, start: undefined }));
@@ -662,7 +671,7 @@ export default function ActivityFeed({
   };
   // Changes alone, so newer reads cannot push one past the newest 100.
   const changesQuery = useQuery({
-    queryKey: ["agentActivity", "changes"],
+    queryKey: ["agentActivity", "changes", spaces ?? null],
     queryFn: () => listChecked("changes"),
     enabled: privateActivity,
     refetchInterval: 15000,
@@ -670,15 +679,15 @@ export default function ActivityFeed({
   });
   // Reads alone, for Action's Read entry: the newest 100 of them.
   const readsQuery = useQuery({
-    queryKey: ["agentActivity", "reads"],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "reads"),
+    queryKey: ["agentActivity", "reads", spaces ?? null],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "reads", spaces),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
   });
   // Every event: a team's side, and the person's while changes alone fail.
   const activityQuery = useQuery({
-    queryKey: ["agentActivity"],
+    queryKey: ["agentActivity", "all", spaces ?? null],
     queryFn: () => listChecked(),
     enabled: !privateActivity || changesQuery.isError,
     refetchInterval: 15000,
@@ -798,7 +807,8 @@ export default function ActivityFeed({
     // appear in the filter even when they haven't written anything within the
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
-    for (const c of connectedAgents) {
+    // A team's side names only the tools in its own events.
+    for (const c of spaces ? [] : connectedAgents) {
       const key = entryKey(c.name);
       // You and the app have an entry only when a row reads so.
       if (key === null || key === YOU || key === APP) continue;
@@ -856,7 +866,7 @@ export default function ActivityFeed({
       key === YOU ? t("activityStatus.you") : key === APP ? t("team.changes.wenlan") : labels.get(key)!,
     ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents, privateActivity, t]);
+  }, [activities, connectedAgents, privateActivity, spaces, t]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -933,7 +943,8 @@ export default function ActivityFeed({
       <ArrowRight aria-hidden="true" size={16} />
     </button>
   ) : null;
-  const knowledgeEntry = (
+  // Knowledge check reads the whole library: a team's side leaves it out.
+  const knowledgeEntry = spaces ? null : (
     <button type="button" className="mem-activity-knowledge-link" onClick={() => setKnowledgeOpen(true)}>
       <ShieldCheck aria-hidden="true" size={18} />
       <span>{t("knowledgeCheck.title")}</span>
@@ -941,11 +952,14 @@ export default function ActivityFeed({
     </button>
   );
   const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}</>;
-  const background = <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
-  const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
+  // The background work is the whole library's: a team's side leaves it out.
+  const background = spaces ? null : <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
+  // The heading parts the list from the background work; with none above it, the list follows Activity as on Private.
+  const recentTitle = background ? <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2> : null;
   // A failed read of either list says so; the rows that did load stay.
   // On the person's side, a failed read of what tools read says so too.
-  const readFailed = (privateActivity ? readsQuery.isError : activityQuery.isError)
+  const readFailed = spacesRetry !== undefined
+    || (privateActivity ? readsQuery.isError : activityQuery.isError)
     || (privateActivity && !readView && (changesQuery.isError || savesQuery.isError));
   const eventsError = readFailed ? (
     <div role="alert" className="flex flex-col items-start gap-3">
@@ -953,6 +967,10 @@ export default function ActivityFeed({
       <button
         type="button"
         onClick={() => {
+          if (spacesRetry) {
+            spacesRetry();
+            return;
+          }
           void (privateActivity ? readsQuery : activityQuery).refetch();
           if (privateActivity && changesQuery.isError) void activityQuery.refetch();
           if (privateActivity && !readView) {
@@ -984,7 +1002,8 @@ export default function ActivityFeed({
     </div>
   );
 
-  if (knowledgeOpen) {
+  // Knowledge check reads the whole library: never on a team's side, even left open.
+  if (knowledgeOpen && !spaces) {
     return <Suspense fallback={<p role="status">{t("activityStatus.eventsLoading")}</p>}>
       <KnowledgeCheck
         onBack={() => setKnowledgeOpen(false)}
@@ -996,7 +1015,7 @@ export default function ActivityFeed({
   }
 
   // Private Activity keeps one layout through loading, failure and no events.
-  if (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined) {
+  if (!spacesRetry && (spacesLoading || (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined))) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -1007,7 +1026,7 @@ export default function ActivityFeed({
     );
   }
 
-  if (!privateActivity && activityQuery.isError && activityQuery.data === undefined) {
+  if (spacesRetry || (!privateActivity && activityQuery.isError && activityQuery.data === undefined)) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -1124,7 +1143,7 @@ export default function ActivityFeed({
           )}
           {hasAgentFilter && (
             <FilterSelect
-              label={t(privateActivity ? "activityStatus.who" : "activity.filters.agent")}
+              label={t(privateActivity || spaces ? "activityStatus.who" : "activity.filters.agent")}
               items={[...agents.keys()]}
               selected={agentFilter}
               renderLabel={(id) => agents.get(id) ?? id}

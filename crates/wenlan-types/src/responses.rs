@@ -1468,6 +1468,10 @@ pub struct TagsResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ActivityResponse {
     pub activities: Vec<crate::memory::AgentActivityRow>,
+    /// The Spaces a `spaces` request was limited to, so a client can tell a
+    /// daemon that honoured it from an older one that listed everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spaces: Option<Vec<String>>,
 }
 
 // ===== Decisions =====

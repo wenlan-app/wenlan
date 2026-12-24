@@ -755,6 +755,44 @@ fn scoped_activity_batch_size(limit: usize) -> i64 {
     i64::try_from(widened).unwrap_or(i64::MAX)
 }
 
+/// Every id an activity event can name that lives in one of these Spaces: the
+/// memories and pages `activity_owners` reads, plus any whose owner is malformed
+/// so the check still refuses it. Only for skipping events; the owner check
+/// still decides what is shown.
+async fn activity_ids_in_spaces(
+    conn: &libsql::Connection,
+    spaces: &[&str],
+) -> Result<HashSet<String>, WenlanError> {
+    let spaces_json = serde_json::to_string(spaces)
+        .map_err(|e| WenlanError::VectorDb(format!("serialize activity spaces: {e}")))?;
+    let mut rows = conn
+        .query(
+            "WITH asked(space) AS (SELECT CAST(value AS TEXT) FROM json_each(?1))
+             SELECT m.source_id FROM memories m
+              WHERE m.source != 'episode'
+                AND (m.space IN (SELECT space FROM asked)
+                     OR typeof(m.space) NOT IN ('text', 'null'))
+             UNION
+             SELECT p.id FROM pages p
+              WHERE p.workspace IN (SELECT space FROM asked)
+                 OR typeof(p.workspace) NOT IN ('text', 'null')",
+            libsql::params![spaces_json],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("activity ids in spaces: {e}")))?;
+    let mut ids = HashSet::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("activity ids in spaces row: {e}")))?
+    {
+        if let Ok(id) = row.get::<String>(0) {
+            ids.insert(id);
+        }
+    }
+    Ok(ids)
+}
+
 async fn activity_owners(
     conn: &libsql::Connection,
     ids: &[String],
@@ -55059,11 +55097,67 @@ impl MemoryDB {
                 .list_agent_activity_unscoped(limit, agent_name, since, only)
                 .await;
         }
-        if limit == 0 {
+        self.list_agent_activity_in_scopes(
+            limit,
+            agent_name,
+            since,
+            std::slice::from_ref(scope),
+            actions,
+            only,
+        )
+        .await
+    }
+
+    /// Activity of several Spaces in one pass over the log, newest first: an
+    /// event stays when all its ids are in one of `scopes`, and its titles and
+    /// opens are read in that Space. No scopes lists nothing.
+    pub async fn list_agent_activity_in_scopes(
+        &self,
+        limit: usize,
+        agent_name: Option<&str>,
+        since: Option<i64>,
+        scopes: &[ReadScope],
+        actions: Option<&[String]>,
+        only: ActivityOnly,
+    ) -> Result<Vec<AgentActivityRow>, WenlanError> {
+        self.list_agent_activity_in_scopes_with(
+            limit, agent_name, since, scopes, actions, only, true, None,
+        )
+        .await
+    }
+
+    /// `skip_unrelated`: leave out, before the owner check, every event none of
+    /// whose ids is in the asked Spaces. It only skips; the check still decides.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn list_agent_activity_in_scopes_with(
+        &self,
+        limit: usize,
+        agent_name: Option<&str>,
+        since: Option<i64>,
+        scopes: &[ReadScope],
+        actions: Option<&[String]>,
+        only: ActivityOnly,
+        skip_unrelated: bool,
+        batch_size: Option<i64>,
+    ) -> Result<Vec<AgentActivityRow>, WenlanError> {
+        let global = matches!(scopes, [ReadScope::Global]);
+        if limit == 0 || scopes.is_empty() {
             return Ok(Vec::new());
         }
 
         let conn = self.conn.lock().await;
+        // An event with no ids never matches a Space, so skipping it changes nothing.
+        let named: Option<Vec<&str>> = scopes
+            .iter()
+            .map(|scope| match scope {
+                ReadScope::Space(space) => Some(space.as_str()),
+                _ => None,
+            })
+            .collect();
+        let related = match named.filter(|_| skip_unrelated) {
+            Some(spaces) => Some(activity_ids_in_spaces(&conn, &spaces).await?),
+            None => None,
+        };
         let mut sql = String::from(
             "SELECT id, timestamp, agent_name, action, memory_ids, query, detail
                FROM agent_activity
@@ -55087,29 +55181,62 @@ impl MemoryDB {
             sql.push_str(&format!(" AND action IN ({placeholders})"));
             values.extend(actions.iter().cloned().map(libsql::Value::Text));
         }
-        sql.push_str(" ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?");
-        let batch_limit = scoped_activity_batch_size(limit);
+        // Each batch starts strictly after the last row read, in the same
+        // order. OFFSET would re-run the rules-read check on every row it skips.
+        let mut paged_sql = sql.clone();
+        paged_sql.push_str(" AND (timestamp < ? OR (timestamp = ? AND id < ?))");
+        let order = " ORDER BY timestamp DESC, id DESC LIMIT ?";
+        sql.push_str(order);
+        paged_sql.push_str(order);
+        let batch_limit = batch_size.unwrap_or_else(|| scoped_activity_batch_size(limit));
         let mut activities = Vec::new();
-        let mut offset = 0i64;
+        let mut last: Option<(i64, i64)> = None;
         loop {
             let mut query_values = values.clone();
+            if let Some((timestamp, id)) = last {
+                query_values.push(libsql::Value::Integer(timestamp));
+                query_values.push(libsql::Value::Integer(timestamp));
+                query_values.push(libsql::Value::Integer(id));
+            }
             query_values.push(libsql::Value::Integer(batch_limit));
-            query_values.push(libsql::Value::Integer(offset));
+            let query_sql = if last.is_some() { &paged_sql } else { &sql };
             let mut rows = conn
-                .query(&sql, libsql::params_from_iter(query_values))
+                .query(query_sql, libsql::params_from_iter(query_values))
                 .await
                 .map_err(|e| WenlanError::VectorDb(format!("list_agent_activity_scoped: {e}")))?;
             let mut raw = Vec::new();
             let mut all_ids = Vec::new();
             let mut seen_ids = HashSet::new();
+            let mut read = 0usize;
             while let Some(row) = rows.next().await.map_err(|e| {
                 WenlanError::VectorDb(format!("list_agent_activity_scoped row: {e}"))
             })? {
+                read += 1;
+                // A row whose time or id is not a number cannot place the next batch.
+                // Check the stored type before reading: libsql panics on a typed
+                // read of the wrong type, and on text that is not UTF-8.
+                let place = |column: i32| match row.column_type(column) {
+                    Ok(libsql::ValueType::Integer) => row.get::<i64>(column).map_err(|e| {
+                        WenlanError::VectorDb(format!("list_agent_activity_scoped cursor: {e}"))
+                    }),
+                    // Says nothing of the value: the row may be another Space's.
+                    _ => Err(WenlanError::VectorDb(
+                        "list_agent_activity_scoped: an event's time or id is not a number"
+                            .to_string(),
+                    )),
+                };
+                last = Some((place(1)?, place(0)?));
                 let memory_ids = row.get::<String>(4).ok().filter(|ids| !ids.is_empty());
                 let ids = memory_ids
                     .as_deref()
                     .map(parse_activity_ids)
                     .unwrap_or_default();
+                if related
+                    .as_ref()
+                    .is_some_and(|related| !ids.iter().any(|id| related.contains(id)))
+                {
+                    continue;
+                }
                 for id in &ids {
                     if seen_ids.insert(id.clone()) {
                         all_ids.push(id.clone());
@@ -55131,25 +55258,30 @@ impl MemoryDB {
                 ));
             }
             drop(rows);
-            let batch_len = raw.len();
+            let batch_len = read;
             if batch_len == 0 {
                 break;
             }
-            let owners = if matches!(scope, ReadScope::Global) {
+            let owners = if global {
                 HashMap::new()
             } else {
                 activity_owners(&conn, &all_ids).await?
             };
 
             let batch_start = activities.len();
+            let mut kept_in = Vec::new();
             for (mut activity, ids) in raw {
                 if activities.len() >= limit {
                     break;
                 }
-                if !matches!(scope, ReadScope::Global) && !all_ids_match_scope(&ids, &owners, scope)
-                {
+                let Some(at) = scopes
+                    .iter()
+                    .position(|scope| global || all_ids_match_scope(&ids, &owners, scope))
+                else {
                     continue;
-                }
+                };
+                let scope = &scopes[at];
+                kept_in.push(at);
 
                 if actions.is_some() {
                     activities.push(activity);
@@ -55199,12 +55331,35 @@ impl MemoryDB {
                 activities.push(activity);
             }
             if actions.is_none() {
-                resolve_activity_opens(&conn, &mut activities[batch_start..], Some(scope)).await?;
+                if let [scope] = scopes {
+                    resolve_activity_opens(&conn, &mut activities[batch_start..], Some(scope))
+                        .await?;
+                } else {
+                    // Opens are read per Space: each event in the Space it matched.
+                    let mut slots: Vec<Option<AgentActivityRow>> =
+                        activities.drain(batch_start..).map(Some).collect();
+                    for (at, scope) in scopes.iter().enumerate() {
+                        let picked: Vec<usize> = (0..slots.len())
+                            .filter(|slot| kept_in[*slot] == at)
+                            .collect();
+                        if picked.is_empty() {
+                            continue;
+                        }
+                        let mut group: Vec<AgentActivityRow> = picked
+                            .iter()
+                            .filter_map(|slot| slots[*slot].take())
+                            .collect();
+                        resolve_activity_opens(&conn, &mut group, Some(scope)).await?;
+                        for (slot, row) in picked.into_iter().zip(group) {
+                            slots[slot] = Some(row);
+                        }
+                    }
+                    activities.extend(slots.into_iter().flatten());
+                }
             }
             if activities.len() >= limit || batch_len < batch_limit as usize {
                 break;
             }
-            offset = offset.saturating_add(batch_len as i64);
         }
         Ok(activities)
     }

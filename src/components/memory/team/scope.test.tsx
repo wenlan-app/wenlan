@@ -35,6 +35,9 @@ function Probe() {
       <p data-testid="blocked">{String(scopeBlocked(scope))}</p>
       <p data-testid="probe">{["Wedding", "Product", null].map((space) => `${space ?? "none"}:${scope.inScope(space)}`).join(" ")}</p>
       <p data-testid="writable">{scope.teamWritable.join(",")}</p>
+      <p data-testid="pending">{String(!!scope.teamPending)}</p>
+      <p data-testid="error">{String(!!scope.teamData?.error)}</p>
+      <button type="button" onClick={scope.teamData?.retry}>Probe retry</button>
     </>
   );
 }
@@ -88,6 +91,80 @@ describe("the Private / team switch", () => {
     expect(screen.getByTestId("writable")).toHaveTextContent("Product");
     // The side is remembered for the next start.
     expect(localStorage.getItem("wenlan-scope")).toBe("team:t1");
+  });
+
+  it("says a remembered team is still on its way until its data comes", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    let answer!: (shares: SharedStatus[]) => void;
+    vi.mocked(listShares).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    let status!: (value: never) => void;
+    vi.mocked(teamStatus).mockReturnValue(new Promise((resolve) => { status = resolve; }));
+    wrap(<Shell />);
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+    await act(async () => answer([share("Product", { host: "https://team.example.com", team: acme })]));
+    expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
+    // Found from the shares, the team still waits for the hosted Spaces.
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+    await act(async () => status({ members: [], spaces: [] } as never));
+    await waitFor(() => expect(screen.getByTestId("pending")).toHaveTextContent("false"));
+  });
+
+  it("keeps a found team waiting, with Retry, while another team answer fails, and reads a retry as loading", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] } as never);
+    vi.mocked(teamMemberships).mockRejectedValue(new Error("down"));
+    wrap(<Shell />);
+    expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("true"));
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+
+    let answer!: (value: never[]) => void;
+    vi.mocked(teamMemberships).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await userEvent.click(screen.getByRole("button", { name: "Probe retry" }));
+    expect(screen.getByTestId("error")).toHaveTextContent("false");
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+    await act(async () => answer([]));
+    await waitFor(() => expect(screen.getByTestId("pending")).toHaveTextContent("false"));
+  });
+
+  it("keeps the error up through a quiet poll, and through overlapping retries reads as loading until the last ends", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockRejectedValue(new Error("down"));
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><Shell /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("true"));
+
+    // A quiet poll: the shares are asked again, and the answer has not come.
+    let poll!: (error: Error) => void;
+    vi.mocked(listShares).mockReturnValueOnce(new Promise((_resolve, reject) => { poll = reject; }));
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await act(async () => { void client.refetchQueries({ queryKey: ["shares"] }); });
+    await settle();
+    expect(listShares).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("error")).toHaveTextContent("true");
+    await act(async () => poll(new Error("still down")));
+    await settle();
+
+    // Two retries: the first's shares fail at once and the second asks them
+    // afresh; both wait on one status answer. Once it comes, the first retry
+    // has ended, the second has not.
+    let status!: (value: never) => void;
+    let shares!: (error: Error) => void;
+    vi.mocked(teamStatus).mockReturnValueOnce(new Promise((resolve) => { status = resolve; }));
+    vi.mocked(listShares).mockRejectedValueOnce(new Error("down"))
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { shares = reject; }));
+    await userEvent.click(screen.getByRole("button", { name: "Probe retry" }));
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: "Probe retry" }));
+    await settle();
+    expect(listShares).toHaveBeenCalledTimes(4);
+    await act(async () => status({ members: [], spaces: [] } as never));
+    await settle();
+    expect(screen.getByTestId("error")).toHaveTextContent("false");
+    await act(async () => shares(new Error("still down")));
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("true"));
   });
 
   it("falls back to Private when the remembered team is gone", async () => {

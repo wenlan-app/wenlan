@@ -951,3 +951,134 @@ async fn reads_only_fills_the_limit_with_reads_and_keeps_their_titles() {
         }
     }
 }
+
+#[tokio::test]
+async fn paging_and_skipping_give_the_same_rows_as_one_unpaged_read() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![
+        activity_memory("mem-work", "work"),
+        activity_memory("mem-home", "home"),
+    ])
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    let insert =
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                  VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
+    let ids = ["mem-work", "mem-home", "mem-work,mem-home", "elsewhere", ""];
+    let actions = ["store", "search", "skill_read", "skill_read"];
+    // Three rows share each timestamp, so batch edges fall inside a timestamp.
+    for at in 0..60i64 {
+        conn.execute(
+            insert,
+            libsql::params![
+                1_000 + at / 3,
+                actions[at as usize % actions.len()],
+                ids[at as usize % ids.len()]
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+
+    let work = ReadScope::Space("work".into());
+    let home = ReadScope::Space("home".into());
+    for scopes in [vec![work.clone()], vec![work, home]] {
+        for only in [ActivityOnly::All, ActivityOnly::Changes] {
+            let read = |skip: bool, batch: Option<i64>| {
+                db.list_agent_activity_in_scopes_with(
+                    100, None, None, &scopes, None, only, skip, batch,
+                )
+            };
+            let ids_of = |rows: Vec<wenlan_types::AgentActivityRow>| {
+                rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+            };
+            let unpaged = ids_of(read(false, Some(10_000)).await.unwrap());
+            assert!(!unpaged.is_empty(), "{scopes:?} {only:?}");
+            for skip in [false, true] {
+                for batch in [1, 2, 4] {
+                    let paged = ids_of(read(skip, Some(batch)).await.unwrap());
+                    assert_eq!(
+                        paged, unpaged,
+                        "{scopes:?} {only:?} skip {skip} batch {batch}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_text_time_at_a_batch_edge_is_a_controlled_error() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-work", "work")])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES ('soon', 'codex', 'store', 'mem-work', NULL, NULL),
+                (5, 'codex', 'store', 'elsewhere', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = db
+        .list_agent_activity_in_scopes_with(
+            10,
+            None,
+            None,
+            &[ReadScope::Space("work".into())],
+            None,
+            ActivityOnly::All,
+            false,
+            Some(1),
+        )
+        .await;
+
+    let error = result.expect_err("a cursor that is not a number must fail safely");
+    assert!(
+        !error.to_string().contains("soon"),
+        "the error must not carry the row's value: {error}"
+    );
+}
+
+#[tokio::test]
+async fn a_time_that_is_not_utf8_at_a_batch_edge_is_a_controlled_error() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-work", "work")])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (CAST(X'FF' AS TEXT), 'codex', 'store', 'mem-work', NULL, NULL),
+                (5, 'codex', 'store', 'elsewhere', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = db
+        .list_agent_activity_in_scopes_with(
+            10,
+            None,
+            None,
+            &[ReadScope::Space("work".into())],
+            None,
+            ActivityOnly::All,
+            false,
+            Some(1),
+        )
+        .await;
+
+    let error = result.expect_err("a cursor that is not a number must fail safely");
+    assert!(
+        !error.to_string().contains('\u{fffd}'),
+        "the error must not carry the row's value: {error}"
+    );
+}
