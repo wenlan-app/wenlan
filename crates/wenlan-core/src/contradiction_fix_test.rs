@@ -346,6 +346,78 @@ async fn ux_hand_7_a_page_that_could_not_be_checked_is_tried_again_and_never_rew
     assert_eq!(after.stale_reason, None);
 }
 
+/// A Fix now on a page that waits for a decision reads no sources, so the
+/// decision still reaches the page, and only its own sentence.
+#[tokio::test]
+async fn ux_hand_7_a_fix_now_does_not_settle_the_decision_the_page_waits_for() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    db.age_memories(1800).await;
+    let before = db.get_page("page_a").await.unwrap().unwrap();
+    let asked = crate::post_write::PageWrite::AgentUpdate {
+        page_id: "page_a",
+        req: wenlan_types::requests::UpdatePageRequest {
+            content: format!("{BODY} It is short."),
+            source_memory_ids: before.source_memory_ids.clone(),
+            expected_version: Some(before.version),
+            caller_id: None,
+            operation_id: None,
+        },
+        agent: Some("claude-code"),
+        expected_source_revision: db
+            .try_get_page_fence("page_a")
+            .await
+            .unwrap()
+            .unwrap()
+            .source_revision,
+        knowledge_path: None,
+        basis: crate::db::BasisWrite {
+            person_fix: true,
+            ..Default::default()
+        },
+        citations: None,
+    };
+    crate::post_write::page_write_with_citation_snapshot(&db, asked, &[])
+        .await
+        .unwrap();
+
+    refresh(&db, ANSWER).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, format!("{FIXED} It is short."));
+    assert_eq!(after.stale_reason, None);
+}
+
+/// The page waits for its rewrite and for a decision whose check gets
+/// nowhere: the rewrite does not wait for that.
+#[tokio::test]
+async fn a_check_that_gets_nowhere_leaves_the_page_to_its_rewrite() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "other", "The banner says one brain.", "decision", None).await;
+    db.age_memories(7200).await;
+    db.update_memory("old", "The banner says a library.")
+        .await
+        .unwrap();
+    let waits = super::Unfinished {
+        points: vec!["other".into()],
+        after: Some(0),
+        ..Default::default()
+    };
+    super::set_unfinished(&db, "page_a", Some(waits))
+        .await
+        .unwrap();
+    let model = Model {
+        reply: r#"{"contradicted": [{"sentence": 0, "po"#,
+        checks: Mutex::default(),
+    };
+    let settled = super::settle_page(&db, "page_a", &[], &model, None).await;
+    assert!(settled.unwrap().is_none());
+    assert!(!model.checks.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn an_edited_replacement_is_left_to_the_whole_rewrite() {
     let (db, _dir) = test_db().await;

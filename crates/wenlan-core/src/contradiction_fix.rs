@@ -132,6 +132,8 @@ impl FixReport {
 /// follows other pages. A page whose rewrite the citation check refused is
 /// always one for it, since nothing else would ever update it.
 ///
+/// Also `None` when that check got nowhere and an ordinary refresh is due.
+///
 /// Once all of it is checked the page counts as up to date, fenced on the
 /// sources it was checked against: one that changes meanwhile keeps the page
 /// waiting. The caller holds the page (`steep::hold_for_automatic`).
@@ -197,6 +199,7 @@ pub async fn settle_page(
         return Ok(None);
     }
     let ids: Vec<String> = points.iter().map(|p| p.memory_id.clone()).collect();
+    let rewrites = !settles && page.stale_reason.is_some();
     // Kept with the page as read here, so a source that changes during the
     // check starts another.
     let mut revision = fence.source_revision;
@@ -209,7 +212,8 @@ pub async fn settle_page(
                 db.set_page_refresh_blocked_reason(page_id, HELD).await?;
             }
             try_again(db, page_id, revision, ids, unfinished.tries).await?;
-            return Ok(Some(FixReport::default()));
+            // The ordinary rewrite it also waits for does not wait for this.
+            return Ok((!rewrites).then(FixReport::default));
         }
     };
     // Each write that landed moved the page on by one version and one source
@@ -222,6 +226,9 @@ pub async fn settle_page(
         let held = settles || page.stale_reason.is_none();
         still_outdated(db, &page, held).await?;
         try_again(db, page_id, revision, ids, unfinished.tries).await?;
+        if rewrites && !report.did_something() {
+            return Ok(None);
+        }
     } else if settles && (stays || report.too_long > 0) {
         still_outdated(db, &page, true).await?;
         leave(db, page_id, revision, ids).await?;

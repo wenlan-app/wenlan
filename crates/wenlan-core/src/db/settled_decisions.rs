@@ -56,6 +56,23 @@ fn settled() -> String {
     )
 }
 
+/// A page update for a write that read no sources: a page waiting for one that
+/// changed keeps the day it was last checked against them, and its hold.
+/// Without that the change would look checked and never reach the page.
+pub(super) fn keep_waiting(update: &str) -> String {
+    update
+        .replace(
+            "last_compiled = ?3,",
+            "last_compiled = CASE WHEN stale_reason = 'source_updated' \
+             THEN last_compiled ELSE ?3 END,",
+        )
+        .replace(
+            "refresh_blocked_reason = NULL,",
+            "refresh_blocked_reason = CASE WHEN stale_reason = 'source_updated' \
+             THEN refresh_blocked_reason END,",
+        )
+}
+
 impl MemoryDB {
     /// The first decision settled after `cursor`, oldest first.
     pub async fn next_settled_decision(

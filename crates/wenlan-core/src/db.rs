@@ -57899,6 +57899,9 @@ impl MemoryDB {
         // Selection loss can arrive after the Page ownership gate without
         // changing its version. Recheck the durable review fact in this
         // transaction before any body, citation, or history mutation.
+        // The person's own edit and a Fix now read no sources, so a page that
+        // waits for one still does, as it did before.
+        let keeps_waiting = basis.person_fix || matches!(link_reason, "manual_edit" | "fs_edit");
         if !matches!(link_reason, "manual_edit" | "fs_edit" | "revision_accept") {
             match zotero_scope_impacts::has_pending_on(&conn, id).await {
                 Ok(false) => {}
@@ -58250,6 +58253,9 @@ impl MemoryDB {
                  WHERE id = ?5"
             }
             .to_string();
+            if keeps_waiting {
+                sql = settled_decisions::keep_waiting(&sql);
+            }
             if expected_version.is_some() {
                 sql.push_str(" AND version = ?8 AND status = 'active'");
             }
@@ -58437,6 +58443,9 @@ impl MemoryDB {
                  WHERE id = ?5"
             }
             .to_string();
+            if keeps_waiting {
+                sql = settled_decisions::keep_waiting(&sql);
+            }
             if expected_version.is_some() {
                 sql.push_str(" AND version = ?7 AND status = 'active'");
             }

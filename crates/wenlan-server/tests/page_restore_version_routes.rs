@@ -525,8 +525,12 @@ async fn restore_version_puts_back_text_its_sources_no_longer_back() {
     let _vault = ScratchVault::new();
     let (router, _tmp, db) = common::test_app_no_gate().await;
     page_with_my_line(&router, &db).await;
-    let old = "Quarterly revenue tripled after the marketing launch [1].";
-    let id = common::create_page_fixture(&db, "Revenue", old, None, &SOURCES, "distilled").await;
+    // The page as a whole is about its sources; the cited line is not in them.
+    let old = "Tokio runs async tasks on a runtime with a work-stealing scheduler.\n\n\
+               The Tokio runtime schedules async tasks with a work-stealing scheduler.\n\n\
+               Quarterly revenue tripled after the marketing launch [1].";
+    let id =
+        common::create_page_fixture(&db, "Tokio scheduler", old, None, &SOURCES, "distilled").await;
     let before = db.get_page(&id).await.unwrap().unwrap();
     let write = |content: &str| {
         json!({
@@ -539,9 +543,25 @@ async fn restore_version_puts_back_text_its_sources_no_longer_back() {
     let put = |body| call(&router, Method::PUT, &uri, Some(body), Caller::Agent);
     let (status, body) = put(write(&format!("{old} Again."))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let (status, body) = put(write("Tokio runs async tasks on a runtime [1].")).await;
+    let (status, body) = put(write(&old.replace(
+        "Quarterly revenue tripled after the marketing launch",
+        "Tokio runs async tasks on a runtime",
+    )))
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
+    // One of them has been replaced since, so it is no longer read at all.
+    common::insert_memory(
+        &db,
+        "mem-restore-newer",
+        "Tokio runs async tasks on several threads.",
+        "memory",
+        Some("test"),
+        Some(SOURCES[0]),
+        false,
+        chrono::Utc::now().timestamp(),
+    )
+    .await;
     let changed = db.get_page(&id).await.unwrap().unwrap();
     let (status, body) = restore(
         &router,
