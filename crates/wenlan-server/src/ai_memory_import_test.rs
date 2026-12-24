@@ -4565,3 +4565,56 @@ async fn following_neither_starts_nor_runs_once_background_ai_is_off() {
     assert_eq!(undecided, Following::Undecided, "nothing started by itself");
     assert_eq!(due.unwrap(), None, "a due pass does not run");
 }
+
+/// Background AI turned off after the model answered a pass's first
+/// question: the old holds it then refused to judge again keep their retry.
+#[tokio::test]
+async fn old_holds_refused_once_background_ai_is_off_wait_for_a_later_pass() {
+    /// Answers its first call, then refuses as a background model does once
+    /// background AI is off, and from then on reads as unavailable.
+    #[derive(Default)]
+    struct OffAfterOne(std::sync::atomic::AtomicUsize);
+    #[async_trait]
+    impl LlmProvider for OffAfterOne {
+        async fn generate(&self, _: LlmRequest) -> Result<String, LlmError> {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Ok("{}".into()),
+                _ => Err(LlmError::BackgroundAiOff),
+            }
+        }
+        fn is_available(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst) == 0
+        }
+        fn name(&self) -> &str {
+            "off after one"
+        }
+        fn backend(&self) -> LlmBackend {
+            LlmBackend::Api
+        }
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let item = memory("The release process is a manual decision.");
+    let key = gates::memory_key(&item);
+    let reason = item.tool.conflict_reason(Some(&item.text));
+    db.hold_memory("mem_release", &reason, 100).await.unwrap();
+    db.set_ai_memory_decided(
+        &key,
+        "old.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+            rule: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let original = db.ai_memory_ledger().await.unwrap();
+    let model = OffAfterOne::default();
+    follow(&db, Some(&model), &keep(&db), seen(vec![item]))
+        .await
+        .unwrap();
+    assert!(model.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+}

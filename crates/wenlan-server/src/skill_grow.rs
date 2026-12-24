@@ -4610,7 +4610,10 @@ async fn refresh_without_model(
 pub async fn handle_refresh(
     State(state): State<SharedState>,
 ) -> Result<Json<SkillsRefreshResponse>, ServerError> {
-    let Some(group) = crate::things_intake::group_model(&state).await else {
+    // The person asked for it: once started it is not cut short when
+    // background AI goes off, though it still needs it on to start.
+    let group = crate::things_intake::asked_group_model_while_on(&state).await;
+    let Some(group) = group else {
         // No model: nothing new can be suggested from pages, but the rules
         // the person wrote themselves need none (UX-SKILL-10).
         return Ok(Json(

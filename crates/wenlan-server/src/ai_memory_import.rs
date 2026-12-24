@@ -545,8 +545,11 @@ async fn follow_with_facts(
         return result;
     };
     let current = db.ai_memory_ledger().await.map_err(err)?;
-    // The model answered when asked at the start of this pass.
-    let model_answered = model_up == Some(true);
+    // The model answered when asked at the start of this pass, and can still
+    // be used: a background model reads as unavailable once background AI is
+    // off, and the calls it refused then judged nothing, so those holds wait
+    // for a later pass.
+    let model_answered = model_up == Some(true) && model.is_some_and(|m| m.is_available());
     for (row, reason, content) in retried {
         if gates::key_tool(&row.key)
             .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
@@ -1331,7 +1334,9 @@ pub async fn handle_run(
 /// memories takes a while. While a pass runs, this one waits for it and
 /// then reads the tools again.
 async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
-    let model = crate::things_intake::group_model(&state).await;
+    // The person asked for it: once started it is not cut short when
+    // background AI goes off, though it still needs it on to start.
+    let model = crate::things_intake::asked_group_model_while_on(&state).await;
     struct Asked;
     impl Drop for Asked {
         fn drop(&mut self) {

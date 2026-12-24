@@ -276,12 +276,21 @@ async fn while_on<T>(found: impl std::future::Future<Output = Option<T>>) -> Opt
 /// pass and its "Update now") must not wait for the everyday model, which on
 /// an on-device setup loads only once the computer is idle.
 pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
+    asked_group_model_while_on(shared)
+        .await
+        .map(BackgroundModel::wrap)
+}
+
+/// The model that groups, for work the person starts by hand that needs
+/// background AI on to start ("Update now" for skills, a memory-import pass):
+/// handed out as [`group_model`] is, but not cut short once it started.
+pub(crate) async fn asked_group_model_while_on(
+    shared: &SharedState,
+) -> Option<Arc<dyn LlmProvider>> {
     if !background_ai_on() {
         return None;
     }
-    while_on(grouping(shared, VERSION_WAIT))
-        .await
-        .map(BackgroundModel::wrap)
+    while_on(grouping(shared, VERSION_WAIT)).await
 }
 
 /// Whether [`group_model`] has a model, for status checks that run every few
