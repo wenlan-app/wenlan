@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
@@ -62,11 +62,14 @@ const activity = (item: Partial<AgentActivityItem>): AgentActivityItem => ({
 
 function renderActivityFeed(onOpenReview?: () => void, props: Partial<React.ComponentProps<typeof ActivityFeed>> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ActivityFeed onNavigateMemory={vi.fn()} onOpenReview={onOpenReview} {...props} />
-    </QueryClientProvider>,
-  );
+  return {
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <ActivityFeed onNavigateMemory={vi.fn()} onOpenReview={onOpenReview} {...props} />
+      </QueryClientProvider>,
+    ),
+    queryClient,
+  };
 }
 
 describe("ActivityFeed i18n", () => {
@@ -591,7 +594,7 @@ describe("private Activity", () => {
     const who = await screen.findByRole("combobox", { name: "Who" });
     expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
     expect(options(who)).toEqual(["Who", "You", "Codex", "Wenlan app"]);
-    await userEvent.selectOptions(who, "person");
+    await userEvent.selectOptions(who, "You");
     expect(screen.getByText(/Mine/)).toBeInTheDocument();
     expect(screen.queryByText(/Tool's|Worker's/)).toBeNull();
     await userEvent.selectOptions(who, "wenlan");
@@ -608,7 +611,13 @@ describe("private Activity", () => {
   });
 
   it("folds one writer's changes to one item within 10 minutes into one row", async () => {
-    activityMock.mockResolvedValue([edit(1, 10), edit(2, 300), edit(3, 600), edit(4, 700), edit(5, 710, "claude-code")]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    // Noon, so ten minutes of events never straddle midnight into two day groups.
+    vi.setSystemTime(new Date(now * 1000).setHours(12, 0, 0, 0));
+    const start = Math.floor(Date.now() / 1000);
+    const at = (id: number, ago: number, agent_name?: string) => ({ ...edit(id, ago, agent_name), timestamp: start - ago });
+    activityMock.mockResolvedValue([at(1, 10), at(2, 300), at(3, 600), at(4, 700), at(5, 710, "claude-code")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
@@ -617,5 +626,93 @@ describe("private Activity", () => {
     expect(within(more).getAllByText("by Codex")).toHaveLength(2);
     expect(screen.getAllByText("by Codex")).toHaveLength(4);
     expect(screen.getAllByText(/^and \d+ more$/)).toHaveLength(1);
+  });
+
+  it("does not count as seen what a filter hides", async () => {
+    activityMock.mockResolvedValue([read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Who" }), "codex");
+
+    activityMock.mockResolvedValue([read(3, 10, "Hidden", "person"), read(4, 50, "Fresh"), read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+    await screen.findByText(/“Fresh”/);
+
+    expect(pageLastShown("private", "activity")).toBe((now - 100) * 1000);
+  });
+
+  it("never reads a tool that goes by one of your words as you", async () => {
+    agentsMock.mockResolvedValue([agent("codex", "Codex"), agent("person", null)]);
+    activityMock.mockResolvedValue([read(1, 10, "A", "person"), read(2, 20, "B", "you"), read(3, 30, "C"), read(4, 40, "D", "manual_edit")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText(/“A”/);
+    expect(await screen.findByText("by a tool named “person”")).toBeInTheDocument();
+    expect(screen.getByText("by a tool named “you”")).toBeInTheDocument();
+    const who = screen.getByRole("combobox", { name: "Who" });
+    expect(options(who)).toEqual(["Who", "You", "Codex", "a tool named “person”", "a tool named “you”"]);
+    await userEvent.selectOptions(who, "You");
+    expect(screen.getByText(/“D”/)).toBeInTheDocument();
+    expect(screen.queryByText(/“[ABC]”/)).toBeNull();
+  });
+
+  it("records a visit that showed nothing, so what comes later is new", async () => {
+    activityMock.mockResolvedValue([]);
+    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("Your AI tools will appear here as they interact with your memory.");
+    unmount();
+
+    activityMock.mockResolvedValue([read(1, 10, "Later")]);
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByRole("heading", { name: "New since you were last here" })).toBeInTheDocument();
+  });
+
+  it("keeps a read from before the last visit apart from the same read after it", async () => {
+    markPageShown("private", "activity", (now - 30) * 1000);
+    activityMock.mockResolvedValue([read(1, 10, "Plan"), read(2, 50, "Plan")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByRole("heading", { name: "New since you were last here" });
+    expect(screen.getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.getAllByText(/“Plan”/)).toHaveLength(2);
+  });
+
+  it("folds changes to one page whatever its sources, and never a read with them", async () => {
+    const opens = [{ kind: "page" as const, id: "page-1", title: "Plan" }];
+    activityMock.mockResolvedValue([
+      { ...read(1, 10, "Plan"), memory_ids: "page-1", opens },
+      { ...edit(2, 100), memory_ids: "page-1" },
+      { ...edit(3, 200), memory_ids: "page-1,mem-a" },
+    ]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    const run = (await screen.findByText("and 1 more")).closest("details")!.parentElement!;
+    expect(within(run).getAllByText("Update page")).toHaveLength(2);
+    expect(within(run).queryByText("Page read")).toBeNull();
+  });
+
+  it("does not fold two tools that share a display name", async () => {
+    agentsMock.mockResolvedValue([agent("bot-a", "Helper"), agent("bot-b", "Helper")]);
+    activityMock.mockResolvedValue([edit(1, 10, "bot-a"), edit(2, 100, "bot-b")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findAllByText("by Helper");
+    expect(screen.getAllByText("by Helper")).toHaveLength(2);
+    expect(screen.queryByText(/^and \d+ more$/)).toBeNull();
+  });
+
+  it("heads what waits where Home is kept, and takes nothing else from Home", async () => {
+    activityMock.mockResolvedValue([]);
+    const lead = <ActivityAsks waitingOnly waitingTitle="Waiting for you" onOpenPage={vi.fn()} />;
+
+    renderActivityFeed(undefined, { privateActivity: true, lead });
+
+    expect(await screen.findByRole("heading", { name: "Waiting for you" })).toBeInTheDocument();
+    expect(screen.getByText("Vault question")).toBeInTheDocument();
+    expect(screen.queryByText("Vault kept")).toBeNull();
   });
 });
