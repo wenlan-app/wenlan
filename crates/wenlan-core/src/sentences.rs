@@ -250,9 +250,13 @@ pub(crate) async fn is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, W
 
 /// Is `name` one of this person's AI tools? Not when nobody is named; when a
 /// person may be typing, in the terminal or in a note file older Wenlans filed
-/// as a tool's; and not a team member's tool.
+/// as a tool's; not Wenlan itself (once named Origin), which writes some pages
+/// on the person's yes, such as a Space's accepted rules; and not a team
+/// member's tool.
 fn is_an_ai_tool(name: &str) -> bool {
-    !matches!(name, "" | "unknown" | "human" | "fs_edit" | "wenlan-cli")
+    !matches!(name, "" | "unknown" | "human" | "fs_edit")
+        && !name.starts_with("wenlan")
+        && !name.starts_with("origin")
         && wenlan_types::team::split_team_agent(name).is_none()
 }
 

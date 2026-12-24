@@ -1226,6 +1226,8 @@ async fn ux_who_2_a_forced_rebuild_of_an_authored_page_waits_only_when_the_perso
             "UPDATE page_history SET actor = 'fs_edit' WHERE page_id = 'note_file'",
         ),
         ("terminal", "wenlan-cli", ""),
+        // A Space's rules, which Wenlan writes once the person accepts them.
+        ("accepted_rules", "wenlan-skills", ""),
         (
             "unnamed",
             "codex",
