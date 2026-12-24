@@ -121,3 +121,87 @@ test("the page takes no typing while Claude Code answers", async ({ page }) => {
   await expect(page.locator(".cm-content")).not.toContainText("typed while waiting");
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
 });
+
+async function openFixturePage(page: Page, pages: WenlanPage[], options: Parameters<typeof installTauriMock>[1]["pageScenario"] = {}, delays?: Record<string, number>) {
+  const defaults = createSpacesNavigationFixture();
+  const mock = await installTauriMock(page, {
+    locale: "en", rawActions: [], fixture: { ...defaults, pages },
+    pageScenario: { fixNowReply: REPLY, ...options }, ...(delays ? { delays } : {}),
+  });
+  await page.goto("/");
+  await openPrimaryDestination(page, "Docs");
+  await openWikiNote(page, TITLE);
+  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
+  return mock;
+}
+
+test("a change from elsewhere after selecting is refused, never fixed in the wrong place", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()]);
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  // Another tool adds a line above the selection; the editor has not seen it.
+  const changed = SOURCE.replace("We meet once", "A new first line.\n\nWe meet once");
+  await page.evaluate(async (content) => {
+    await (window as unknown as { __wenlanTauriInvoke: (c: string, a: unknown) => Promise<unknown> })
+      .__wenlanTauriInvoke("update_page", { id: "fix-now-e2e", content, expectedVersion: 3, callerId: "wenlan-app", operationId: "e2e-elsewhere" });
+  }, changed);
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByRole("alert")).toContainText("The page changed");
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  expect(mock.calls().some((call) => call.command === "fix_page_range")).toBe(false);
+});
+
+test("leaving the page while Claude Code answers and coming back shows the fix with Undo", async ({ page }) => {
+  const other = { ...fixture(), id: "fix-now-other", title: "Reading list", content: "# Reading list\n\nTwo books.\n" };
+  await openFixturePage(page, [fixture(), other], {}, { fix_page_range: 1500 });
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  await openWikiNote(page, "Reading list");
+  await expect(page.locator(".cm-line", { hasText: "Two books." })).toBeVisible();
+  await page.waitForTimeout(1800);
+  await openWikiNote(page, TITLE);
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
+  await expect(page.getByTestId("fix-now-undo")).toBeEnabled();
+  await page.locator(".cm-line", { hasText: "Bring a laptop" }).click();
+  await page.keyboard.type("typing works ");
+  await expect(page.locator(".cm-content")).toContainText("typing works");
+});
+
+test("undo keys wait while Claude Code answers", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()], {}, { fix_page_range: 1500 });
+  const laptop = page.locator(".cm-line", { hasText: "Bring a laptop" });
+  await laptop.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Extra words.");
+  await expect.poll(() => mock.calls().filter((call) => call.command === "update_page").length).toBeGreaterThan(0);
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
+  await expect(page.locator(".cm-content")).toContainText("Extra words.");
+});
+
+test("after a fix, a new selection offers Fix now and puts the Fixed strip away", async ({ page }) => {
+  await openFixturePage(page, [fixture()]);
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByTestId("fix-now-before")).toBeVisible();
+  const laptop = page.locator(".cm-line", { hasText: "Bring a laptop" });
+  await laptop.click({ position: { x: 2, y: 4 } });
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await expect(page.getByTestId("fix-now-open")).toBeVisible();
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+});

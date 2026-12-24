@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { EditorState, StateEffect, StateField, Transaction, type Extension, type Range } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, WidgetType, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from "@codemirror/view";
+import { EditorState, Prec, StateEffect, StateField, Transaction, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from "@codemirror/view";
 
 /**
  * Fix now: select a stretch of the page, say what is wrong, and the person's
@@ -20,6 +20,8 @@ export interface FixNowLabels {
   readonly fixed: string;
   /** Said under the box while Claude Code answers and the page takes no typing. */
   readonly waiting: string;
+  /** The small close on the "Fixed" strip. */
+  readonly close: string;
 }
 
 export interface FixNowDone {
@@ -43,7 +45,7 @@ export interface FixNowSettings {
   readonly done: FixNowDone | null;
   readonly onFix: (from: number, to: number, note: string) => void;
   readonly onUndo: () => void;
-  /** The box was closed with Escape. */
+  /** The box was closed with Escape, or the "Fixed" strip was put away. */
   readonly onClose: () => void;
 }
 
@@ -84,6 +86,11 @@ const viewField = StateField.define<FixNowView>({
   },
 });
 
+/** Whether Claude Code is answering: the page takes no change then, undo included. */
+export function fixNowWorking(state: EditorState): boolean {
+  return state.field(fixNowField, false)?.phase === "working";
+}
+
 function closeBox(view: EditorView, settings: FixNowSettings) {
   view.dispatch({ effects: setOpen.of(null) });
   settings.onClose();
@@ -95,13 +102,15 @@ class AskWidget extends WidgetType {
     readonly from: number,
     readonly to: number,
     readonly settings: FixNowSettings,
+    /** A refused fix's message; a newly opened box shows none. */
+    readonly error: string | null,
   ) {
     super();
   }
 
   eq(other: AskWidget) {
     return other.from === this.from && other.to === this.to
-      && other.settings.phase === this.settings.phase && other.settings.error === this.settings.error
+      && other.settings.phase === this.settings.phase && other.error === this.error
       && other.settings.unavailable === this.settings.unavailable;
   }
 
@@ -126,12 +135,18 @@ class AskWidget extends WidgetType {
       return root;
     }
     const working = settings.phase === "working";
+    // The outer block keeps the space around the box, so the box itself can
+    // round all four corners.
+    const wrap = document.createElement("div");
+    wrap.className = "cm-fix-now-wrap";
+    wrap.addEventListener("mousedown", (event) => { if (event.target === wrap) event.preventDefault(); });
     const root = document.createElement("div");
     root.className = "cm-fix-now";
     root.dataset.testid = "fix-now-box";
     root.setAttribute("role", "group");
     root.setAttribute("aria-label", settings.labels.fix);
     root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
+    wrap.append(root);
 
     const note = document.createElement("input");
     note.type = "text";
@@ -176,17 +191,18 @@ class AskWidget extends WidgetType {
     if (working) {
       const waiting = document.createElement("p");
       waiting.className = "cm-fix-now-reason";
+      waiting.setAttribute("role", "status");
       waiting.textContent = settings.labels.waiting;
       root.append(waiting);
     }
-    if (settings.error) {
+    if (this.error) {
       const error = document.createElement("p");
       error.className = "cm-fix-now-error";
       error.setAttribute("role", "alert");
-      error.textContent = settings.error;
+      error.textContent = this.error;
       root.append(error);
     }
-    return root;
+    return wrap;
   }
 
   ignoreEvent() {
@@ -215,6 +231,7 @@ class BeforeWidget extends WidgetType {
     old.textContent = done.before;
     const label = document.createElement("span");
     label.className = "cm-fix-now-fixed";
+    label.setAttribute("role", "status");
     label.textContent = settings.labels.fixed;
     const undo = document.createElement("button");
     undo.type = "button";
@@ -227,7 +244,19 @@ class BeforeWidget extends WidgetType {
       event.preventDefault();
       if (settings.phase !== "undoing") settings.onUndo();
     });
-    root.append(old, label, undo);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "cm-fix-now-close";
+    close.dataset.testid = "fix-now-close";
+    close.setAttribute("aria-label", settings.labels.close);
+    close.textContent = "\u00d7";
+    close.disabled = settings.phase === "undoing";
+    close.addEventListener("mousedown", (event) => event.preventDefault());
+    close.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (settings.phase !== "undoing") settings.onClose();
+    });
+    root.append(old, label, undo, close);
     if (settings.error) {
       const error = document.createElement("p");
       error.className = "cm-fix-now-error";
@@ -249,7 +278,7 @@ function buildDecorations(state: EditorState, settings: FixNowSettings | null): 
   if (!settings) return Decoration.none;
   const ranges: Range<Decoration>[] = [];
   const { done } = settings;
-  if (done && done.to <= state.doc.length && done.from < done.to) {
+  if (done && !state.field(viewField).open && done.to <= state.doc.length && done.from < done.to) {
     ranges.push(Decoration.widget({ block: true, side: -1, widget: new BeforeWidget(done, settings) })
       .range(state.doc.lineAt(done.from).from));
     ranges.push(fixedText.range(done.from, done.to));
@@ -257,7 +286,8 @@ function buildDecorations(state: EditorState, settings: FixNowSettings | null): 
   }
   const range = settings.pinned ?? state.field(viewField).open;
   if (!range || range.to > state.doc.length) return Decoration.none;
-  ranges.push(Decoration.widget({ block: true, side: 1, widget: new AskWidget(range.from, range.to, settings) })
+  const error = settings.pinned ? settings.error : null;
+  ranges.push(Decoration.widget({ block: true, side: 1, widget: new AskWidget(range.from, range.to, settings, error) })
     .range(state.doc.lineAt(range.to).to));
   return Decoration.set(ranges, true);
 }
@@ -267,7 +297,9 @@ function fixButton(state: EditorState): Tooltip | null {
   const settings = state.field(fixNowField);
   const view = state.field(viewField);
   const selection = state.selection.main;
-  if (!settings || settings.done || settings.pinned || settings.phase !== "idle") return null;
+  // After a fix, a new selection still offers it; opening it puts the
+  // "Fixed" strip away.
+  if (!settings || settings.pinned || settings.phase !== "idle") return null;
   if (view.open || !view.settled || selection.empty || state.sliceDoc(selection.from, selection.to).trim() === "") return null;
   const { from, to } = selection;
   return {
@@ -286,6 +318,7 @@ function fixButton(state: EditorState): Tooltip | null {
       button.addEventListener("click", (event) => {
         event.preventDefault();
         editor.dispatch({ effects: setOpen.of({ from, to }) });
+        if (settings.done) settings.onClose();
       });
       dom.append(button);
       return { dom };
@@ -297,6 +330,16 @@ function fixButton(state: EditorState): Tooltip | null {
 const settleWatcher = ViewPlugin.fromClass(class {
   constructor(readonly view: EditorView) {
     view.dom.ownerDocument.addEventListener("mouseup", this.up);
+    // The page was redrawn with newer text (a new editor state) just after a
+    // refusal: the field keeps the person where they were.
+    const settings = view.state.field(fixNowField, false);
+    if (settings?.phase === "idle" && settings.pinned && settings.error) this.focusBox();
+  }
+
+  private focusBox() {
+    requestAnimationFrame(() => {
+      this.view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable")?.focus();
+    });
   }
 
   readonly up = () => this.settle(true);
@@ -314,13 +357,18 @@ const settleWatcher = ViewPlugin.fromClass(class {
 
   update(update: ViewUpdate) {
     const opened = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(setOpen) && effect.value));
-    if (opened) {
-      requestAnimationFrame(() => {
-        const box = this.view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable");
-        box?.focus();
-      });
-    }
+    const before = update.startState.field(fixNowField);
+    const after = update.state.field(fixNowField);
+    // A refused fix gives the field back, to say it differently.
+    const refused = before?.phase === "working" && after?.phase === "idle" && Boolean(after.error) && Boolean(after.pinned);
+    // The page can be redrawn with its newer text just after a refusal, which
+    // draws the box again: focus follows it for a moment.
+    if (refused) this.refocusUntil = Date.now() + 1000;
+    const redrawn = update.docChanged && Date.now() < this.refocusUntil;
+    if (opened || refused || redrawn) this.focusBox();
   }
+
+  private refocusUntil = 0;
 
   destroy() {
     this.view.dom.ownerDocument.removeEventListener("mouseup", this.up);
@@ -328,7 +376,11 @@ const settleWatcher = ViewPlugin.fromClass(class {
 }, {
   eventHandlers: {
     mousedown() { this.settle(false); },
-    keydown(event) { if (event.shiftKey || event.metaKey || event.ctrlKey) this.settle(false); },
+    keydown(event) {
+      if (event.shiftKey || event.metaKey || event.ctrlKey) this.settle(false);
+      const settings = this.view.state.field(fixNowField);
+      if (event.key === "Escape" && settings?.done && settings.phase === "idle") settings.onClose();
+    },
     keyup() { this.settle(true); },
   },
 });
@@ -340,14 +392,19 @@ export function fixNow(initial: FixNowSettings | null): Extension {
     settleWatcher,
     showTooltip.compute(["selection", fixNowField, viewField], fixButton),
     // While Claude Code answers, the person's typing waits: a change of their
-    // own would make the fix come back as "page changed".
+    // own would make the fix come back as "page changed". Undo and redo skip
+    // the filter, so their keys are taken here too.
+    Prec.highest(keymap.of(["Mod-z", "Mod-y", "Mod-Shift-z"].map((key) => ({
+      key,
+      run: (view: EditorView) => fixNowWorking(view.state),
+    })))),
     EditorState.transactionFilter.of((tr) =>
       tr.docChanged && tr.annotation(Transaction.userEvent) !== undefined
         && tr.startState.field(fixNowField)?.phase === "working" ? [] : tr),
     EditorView.decorations.compute(["doc", "selection", fixNowField, viewField], (state) =>
       buildDecorations(state, state.field(fixNowField))),
     EditorView.theme({
-      ".cm-fix-now, .cm-fix-now-before": {
+      ".cm-fix-now-wrap, .cm-fix-now-before": {
         "--space-above": "6px",
         "--space-below": "12px",
         borderTop: "var(--space-above) solid transparent",
@@ -361,9 +418,11 @@ export function fixNow(initial: FixNowSettings | null): Extension {
         gap: "8px",
         maxWidth: "36rem",
         padding: "10px 12px",
+        border: "1px solid var(--mem-border)",
         borderRadius: "var(--mem-r-8)",
-        background: "var(--mem-surface-raised, var(--mem-bg)) padding-box",
-        boxShadow: "inset 0 0 0 1px var(--mem-border)",
+        background: "var(--mem-surface-raised, var(--mem-bg))",
+        fontSize: "var(--mem-text-sm)",
+        lineHeight: "1.5",
       },
       ".cm-tooltip.cm-fix-now-float": {
         border: "none",
@@ -393,6 +452,22 @@ export function fixNow(initial: FixNowSettings | null): Extension {
         background: "var(--mem-bg)",
         color: "var(--mem-text-primary)",
         font: "inherit",
+        outline: "none",
+      },
+      ".cm-fix-now-note:focus-visible": {
+        borderColor: "var(--mem-accent-indigo)",
+        boxShadow: "0 0 0 2px var(--mem-focus-ring)",
+      },
+      ".cm-fix-now-close": {
+        marginLeft: "auto",
+        padding: "0 6px",
+        border: "none",
+        background: "transparent",
+        color: "var(--mem-text-tertiary)",
+        font: "inherit",
+        fontSize: "1.1em",
+        lineHeight: "1",
+        cursor: "pointer",
       },
       ".cm-fix-now-row": {
         display: "flex",

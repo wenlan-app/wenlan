@@ -50,7 +50,7 @@ import {
 import { markdownBlocks } from "./markdownBlocks";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
-import { fixNow, setFixNow } from "./fixNow";
+import { fixNow, fixNowWorking, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { headingKey } from "../../../lib/pageSection";
@@ -203,7 +203,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   };
 
   const actionsBlocked = (view: EditorView): boolean =>
-    view.state.readOnly || compositionActiveRef.current || view.compositionStarted;
+    view.state.readOnly || fixNowWorking(view.state) || compositionActiveRef.current || view.compositionStarted;
 
   const requestSave = (): boolean => {
     const view = viewRef.current;
