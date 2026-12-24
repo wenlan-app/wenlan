@@ -996,6 +996,41 @@ describe("private Activity", () => {
     expect(await screen.findByText("by you")).toBeInTheDocument();
   });
 
+  it("reads your saves again when you come back to Activity", async () => {
+    activityMock.mockResolvedValue([]);
+    versionsMock.mockResolvedValue([save("p1", 2, 100)]);
+    const { queryClient, unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("Page p1");
+    unmount();
+
+    // Since then p1 was archived and p2 created.
+    versionsMock.mockResolvedValue([save("p2", 1, 5, "person_create")]);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ActivityFeed onNavigateMemory={vi.fn()} privateActivity />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Page p2")).toBeInTheDocument();
+    expect(screen.queryByText("Page p1")).toBeNull();
+  });
+
+  it("shows loading, not an empty history, until your saves have answered", async () => {
+    activityMock.mockResolvedValue([]);
+    let answer!: (saves: never[]) => void;
+    versionsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await waitFor(() => expect(queryClient.getQueryState(["agentActivity"])?.status).toBe("success"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(screen.getByText("Loading recent activity…")).toBeInTheDocument();
+    expect(screen.queryByText("Your AI tools will appear here as they interact with your memory.")).toBeNull();
+    expect(pageLastShown("private", "activity-id")).toBeUndefined();
+
+    await act(async () => answer([]));
+    expect(await screen.findByText("Your AI tools will appear here as they interact with your memory.")).toBeInTheDocument();
+  });
+
   it("asks for no saves off the private side", async () => {
     activityMock.mockResolvedValue([change(1, 10, "codex")]);
     versionsMock.mockResolvedValue([save("p2", 2, 5)]);

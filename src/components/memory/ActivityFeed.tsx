@@ -603,6 +603,8 @@ export default function ActivityFeed({
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
+    // A save or an archive made since the last visit shows on return.
+    refetchOnMount: "always",
   });
   const saves = privateActivity ? savesQuery.data ?? [] : [];
   const events = activityQuery.data ?? [];
@@ -618,7 +620,11 @@ export default function ActivityFeed({
   // an event not shown, or hidden by a filter, stays new next time. A visit
   // that showed nothing is recorded too (0).
   const unfiltered = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter;
-  const shown = unfiltered ? activityQuery.data : undefined;
+  // The list is up once the events are read, or could not be; on the person's
+  // side, once the saves have answered or failed too.
+  const listPending = (activityQuery.isLoading && activityQuery.data === undefined)
+    || (privateActivity && !savesQuery.isFetched);
+  const shown = unfiltered && !listPending ? activityQuery.data : undefined;
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
@@ -788,10 +794,8 @@ export default function ActivityFeed({
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
-  // Every save row on screen counts as seen, whatever is filtered. Rows are up
-  // once the events are read, or could not be.
-  const eventsPending = activityQuery.isLoading && activityQuery.data === undefined;
-  const shownSaves = privateActivity && !knowledgeOpen && !eventsPending && savesQuery.data
+  // Every save row on screen counts as seen, whatever is filtered.
+  const shownSaves = privateActivity && !knowledgeOpen && !listPending && savesQuery.data
     ? visibleActivities.flatMap((item) => (item.save ? [saveId(item.save)] : [])).join("\n")
     : undefined;
   useEffect(() => {
@@ -1082,7 +1086,7 @@ export default function ActivityFeed({
         )}
         {pageHeader}
         {eventsError}
-        {eventsPending ? eventsLoading
+        {listPending ? eventsLoading
           : activities.length > 0 ? feed
           : readFailed ? null : noHistory}
         <details className="mem-activity-background-details" open={foldOpen}
