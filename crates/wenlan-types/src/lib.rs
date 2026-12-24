@@ -98,8 +98,8 @@ pub use memory::{
     ActivityBadge, ActivityKind, ActivityOpenItem, ActivityOpenKind, AgentActivityRow,
     AgentConnection, DomainInfo, EnrichmentStatusResponse, EnrichmentStepStatus, HomeStats,
     IndexedFileInfo, MemoryItem, MemoryStats, MemoryVersionItem, PageChange, PageChangeKind,
-    Profile, RecentActivityItem, RejectionRecord, RetrievalEvent, SearchResult, SessionSnapshot,
-    SnapshotCapture, SnapshotCaptureWithContent, Space, TopMemory, TypeBreakdown,
+    PageVersionChange, Profile, RecentActivityItem, RejectionRecord, RetrievalEvent, SearchResult,
+    SessionSnapshot, SnapshotCapture, SnapshotCaptureWithContent, Space, TopMemory, TypeBreakdown,
 };
 pub use memory_type::{MEMORY_TYPE_CAPTURE_DESCRIPTION, MEMORY_TYPE_FILTER_DESCRIPTION};
 pub use narrative::NarrativeResponse;
