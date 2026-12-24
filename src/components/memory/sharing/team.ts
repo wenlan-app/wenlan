@@ -3,7 +3,7 @@
 // box and Settings › Team.
 import { useQuery } from "@tanstack/react-query";
 import { isWebBuild } from "../../../web/runtime";
-import { teamFirewall, teamLibrarySpaces, teamMemberships, teamStatus, type TeamGroup, type TeamMember } from "../../../lib/tauri";
+import { teamFirewall, teamMemberships, teamStatus, type TeamMember } from "../../../lib/tauri";
 
 export const TEAM_DOCS_URL = "https://github.com/wenlan-app/wenlan/blob/main/docs/team-server.md";
 const TEAM_URL_KEY = "wenlan-team-url";
@@ -73,16 +73,6 @@ export function useTeamMemberships({ enabled = true }: { readonly enabled?: bool
 }
 
 export const TEAM_LIBRARY_SPACES_KEY = ["team-library-spaces"] as const;
-
-export function useTeamLibrarySpaces({ enabled = true }: { readonly enabled?: boolean } = {}) {
-  return useQuery<TeamGroup[]>({
-    queryKey: TEAM_LIBRARY_SPACES_KEY,
-    queryFn: teamLibrarySpaces ?? (() => Promise.resolve([])),
-    retry: false,
-    enabled,
-    staleTime: 5_000,
-  });
-}
 
 export const TEAM_FIREWALL_KEY = ["team-firewall"] as const;
 
