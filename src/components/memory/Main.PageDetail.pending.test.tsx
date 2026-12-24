@@ -161,6 +161,7 @@ vi.mock("./Sidebar", () => ({
     onNavigatePages: () => void;
     onNavigateHome: () => void;
     onActivityRow?: () => void;
+    onNavigateActivity?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
@@ -182,6 +183,9 @@ vi.mock("./Sidebar", () => ({
       </button>
       <button type="button" onClick={props.onActivityRow}>
         Sidebar Activity
+      </button>
+      <button type="button" onClick={props.onNavigateActivity}>
+        Unreachable source's Activity link
       </button>
     </aside>
   ),
@@ -377,6 +381,7 @@ describe("Main published PageDetail navigation guards", () => {
     [{ kind: "distill-review" }, "Review's Activity link"],
     [{ kind: "distill-review" }, "See progress on Activity"],
     [{ kind: "settings", section: "diagnostics" }, "Settings' Activity link"],
+    [{ kind: "distill-review" }, "Unreachable source's Activity link"],
   ] as const)("opens Activity with its fold open from a link that promises it: %o, %s", async (initialView, link) => {
     const { user } = renderMain({ initialView });
     await user.click(await screen.findByRole("button", { name: link }));

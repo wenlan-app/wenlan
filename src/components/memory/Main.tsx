@@ -1928,7 +1928,7 @@ export default function Main({
             hidden={sidebarCollapsed}
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}
-            onNavigateActivity={() => navigateTo({ kind: "activity" })}
+            onNavigateActivity={() => navigateTo({ kind: "activity", openBackground: true })}
             // Only the Activity row starts a new visit.
             onActivityRow={() => navigateTo({ kind: "activity", newVisit: true })}
             onOpenSource={(source) => {
@@ -2149,7 +2149,7 @@ export default function Main({
                 onSeeExample={() => switchExampleWiki(true)}
                 onImportChatsQuick={web ? undefined : () => navigateTo({ kind: "import", fromHome: true })}
                 onOpenIntelligence={web ? undefined : () => navigateTo({ kind: "settings", section: "intelligence" })}
-                onOpenNoteSuggestion={web ? undefined : (container) => {
+                onOpenNoteSuggestion={teamAccess.member ? undefined : (container) => {
                   setSourceLibraryState({ search: "", filter: "all", container });
                   navigateTo({ kind: "sources" });
                 }}
@@ -2418,7 +2418,7 @@ export default function Main({
                   onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
                   onConnectTool={web ? undefined : () => navigateTo({ kind: "connect-agent" })}
                   onOpenIntelligence={web ? undefined : () => navigateTo({ kind: "settings", section: "intelligence" })}
-                  onOpenNoteSuggestion={web ? undefined : (container) => {
+                  onOpenNoteSuggestion={(container) => {
                     setSourceLibraryState({ search: "", filter: "all", container });
                     navigateTo({ kind: "sources" });
                   }}

@@ -11,7 +11,7 @@ import {
   type AgentActivityItem,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
-import { activityVisitStart, markPageShown, moveActivityVisit } from "../../lib/lastLooked";
+import { activityVisitStart, forgetActivitySeenAbove, markPageShown, moveActivityVisit } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
@@ -546,9 +546,14 @@ export default function ActivityFeed({
   // that showed nothing is recorded too (0).
   const shown = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter ? activityQuery.data : undefined;
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
+  // Only a list just read can tell that the mark is another library's.
+  const newestReadId = privateActivity && activityQuery.isFetchedAfterMount && !activityQuery.isError && activities.length > 0
+    ? Math.max(...activities.map((item) => item.id))
+    : undefined;
   useEffect(() => {
+    if (newestReadId !== undefined && forgetActivitySeenAbove(newestReadId)) setVisitStart(undefined);
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
-  }, [newestShownId]);
+  }, [newestReadId, newestShownId]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,

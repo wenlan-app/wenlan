@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { i18n } from "../../i18n";
 import * as teamWeb from "../../web/team";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
@@ -86,7 +86,7 @@ const useSearchMock = vi.hoisted(() => vi.fn((): {
 const homeRetiredState = vi.hoisted(() => ({ retired: false }));
 vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
 // Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
-vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: () => null, useActivityNeedsYou: () => false }));
+vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: (props: { onOpenNoteSuggestion?: unknown }) => (props.onOpenNoteSuggestion ? <p>suggestions can open</p> : null), useActivityNeedsYou: () => false }));
 vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean; directoryTab?: string }) => <div data-testid="section-list" data-section={props.section} data-directory-tab={props.directoryTab}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
@@ -141,7 +141,7 @@ vi.mock("../../lib/tauri", () => ({
   updatePageDraft: vi.fn(),
 }));
 
-vi.mock("./ActivityFeed", () => ({ default: () => <div data-testid="activity-feed" /> }));
+vi.mock("./ActivityFeed", () => ({ default: ({ lead }: { lead?: ReactNode }) => <div data-testid="activity-feed">{lead}</div> }));
 // The approval dialog has its own tests; here only that Main shows it, and where.
 vi.mock("./PairingApprovalDialog", async () => {
   const { usePendingPairingCode } = await import("../../lib/pairingLink");
@@ -685,6 +685,18 @@ describe("Main search", () => {
     renderMain();
     expect(await screen.findByTestId(id)).toHaveTextContent(value);
     expect(window.location.hash).toBe("");
+  });
+
+  it("UX-HOME-8 lets Activity open a note suggestion in the web build too", async () => {
+    addressTest.web = true;
+    homeRetiredState.retired = true;
+    window.history.replaceState(null, "", "#/activity");
+    try {
+      renderMain();
+      expect(await screen.findByText("suggestions can open")).toBeInTheDocument();
+    } finally {
+      homeRetiredState.retired = false;
+    }
   });
 
   it("UX-FIND-8 switches on hashchange and clears the address", async () => {

@@ -34,7 +34,7 @@ export function ActivityAsks({ waitingTitle, onOpenNoteSuggestion, onConnectTool
   const howIWork = pages.filter(isHowIWorkPage);
   const waiting = <>
     {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} newestFirst={!!waitingTitle} /> : null}
-    {web ? null : <LinkedVaultAsk />}
+    <LinkedVaultAsk />
   </>;
   const headed = waitingTitle ? (
     <section className="mem-activity-asks">
@@ -60,12 +60,11 @@ export function ActivityAsks({ waitingTitle, onOpenNoteSuggestion, onConnectTool
  * `listedOnly` counts only the suggestions that render, for a heading above them.
  */
 export function useActivityNeedsYou(enabled: boolean, listedOnly = false): boolean {
-  const web = isWebBuild();
-  const proposals = useAllNoteProposals(enabled && !web);
-  const listed = useListedNoteProposals(enabled && listedOnly && !web);
-  const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled: enabled && !web });
+  const proposals = useAllNoteProposals(enabled);
+  const listed = useListedNoteProposals(enabled && listedOnly);
+  const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled });
   if (!enabled) return false;
-  const suggestion = !web && (listedOnly ? listed : proposals.data ?? []).length > 0;
-  const vault = !web && vaultToAsk(vaults.data?.vaults ?? []) !== null;
+  const suggestion = (listedOnly ? listed : proposals.data ?? []).length > 0;
+  const vault = vaultToAsk(vaults.data?.vaults ?? []) !== null;
   return suggestion || vault;
 }

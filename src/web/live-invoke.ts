@@ -1470,7 +1470,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   accept_note_proposal: (a) =>
     http("POST", `/api/notes/proposals/${enc(a.id)}/accept`, undefined, AS_PERSON),
   dismiss_note_proposal: async (a) => {
-    await del(`/api/notes/proposals/${enc(a.id)}`);
+    await http("DELETE", `/api/notes/proposals/${enc(a.id)}`, undefined, AS_PERSON);
   },
   count_knowledge_files: () => get("/api/knowledge/count").then((r) => r.total ?? r.count ?? 0),
   // Images and videos in pages. The daemon copies a file it can read by path;

@@ -216,7 +216,7 @@ export function PagesOverview({
       {/* A changed source shows on the pages that cite it, never on Home (UX-HOME-4). */}
       {onOpenNoteSuggestion && !team && <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} />}
       {/* Asks once, the day after a vault is linked, whether the AI may change its notes. */}
-      {web || example || team ? null : <LinkedVaultAsk />}
+      {example || team ? null : <LinkedVaultAsk />}
       {/* The open checklist carries the same offer as a step; one place at a time. */}
       {web || onboarding || team ? null : (
         <WritePagesLine

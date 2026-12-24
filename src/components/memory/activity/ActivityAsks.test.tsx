@@ -51,4 +51,23 @@ describe("what waits in private Activity", () => {
     const rows = screen.getAllByRole("listitem").map((row) => row.textContent);
     expect(rows).toEqual([expect.stringContaining("Newer"), expect.stringContaining("Older")]);
   });
+
+  it("UX-HOME-8 asks and lights the dot in the web build too", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.mocked(listRegisteredSources).mockResolvedValue([
+      { id: "notes", source_type: "obsidian", path: "/Users/me/Notes", status: "Active", last_sync: 1, file_count: 1, memory_count: 1 },
+    ]);
+    vi.mocked(listLinkedVaults).mockResolvedValue({ vaults: [] });
+    vi.mocked(listNoteProposals).mockResolvedValue([suggestion("a", "Older.md", 1)]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><Waiting /></QueryClientProvider>);
+    // A suggestion alone, then the vault question alone.
+    expect(await screen.findByText("dot lit")).toBeInTheDocument();
+    vi.mocked(listNoteProposals).mockResolvedValue([]);
+    vi.mocked(listLinkedVaults).mockResolvedValue({ vaults: [{ folder: "Notes", path: "/Users/me/Notes", linked_at: 1 }] });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByRole("group", { name: /Notes/ })).toBeInTheDocument();
+    expect(screen.getByText("dot lit")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });

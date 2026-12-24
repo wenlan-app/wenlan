@@ -610,6 +610,27 @@ describe("private Activity", () => {
     expect(activityVisitStart()).toBe(2);
   });
 
+  it("forgets the seen mark and the visit once a list just read shows the library was reset or swapped", async () => {
+    // The mark and this tab's visit are another library's, far ahead of this one.
+    markPageShown("private", "activity-id", 100);
+    moveActivityVisit();
+    let answer!: (items: AgentActivityItem[]) => void;
+    activityMock.mockReturnValue(new Promise<AgentActivityItem[]>((resolve) => { answer = resolve; }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["agentActivity"], [read(2, 50, "Kept")], { updatedAt: 0 });
+    render(<QueryClientProvider client={queryClient}><ActivityFeed onNavigateMemory={vi.fn()} privateActivity /></QueryClientProvider>);
+
+    // A list kept from before says nothing yet.
+    await screen.findByText(/“Kept”/);
+    expect(pageLastShown("private", "activity-id")).toBe(100);
+
+    await act(async () => answer([read(3, 10, "Fresh"), read(2, 50, "Kept")]));
+
+    await waitFor(() => expect(pageLastShown("private", "activity-id")).toBe(3));
+    expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
+    expect(activityVisitStart()).toBe(3);
+  });
+
   it("splits nothing into new and earlier before any visit was recorded", async () => {
     activityMock.mockResolvedValue([read(1, 10, "Plan")]);
 
