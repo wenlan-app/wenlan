@@ -71,9 +71,11 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
 }));
 
 // Only what Main hands it.
-vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: boolean; newVisit?: boolean }) => (
-  <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />
-) }));
+const feedHarness = vi.hoisted(() => ({ openBackground: undefined as unknown }));
+vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: unknown; newVisit?: boolean }) => {
+  feedHarness.openBackground = props.openBackground;
+  return <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />;
+} }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
 vi.mock("./MemoryStream", () => ({ default: () => <div /> }));
 vi.mock("./AtlasView", () => ({ default: () => <div /> }));
@@ -161,6 +163,7 @@ vi.mock("./Sidebar", () => ({
     onNavigatePages: () => void;
     onNavigateHome: () => void;
     onActivityRow?: () => void;
+    onNavigateActivity?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
@@ -184,6 +187,9 @@ vi.mock("./Sidebar", () => ({
       </button>
       <button type="button" onClick={props.onActivityRow}>
         Sidebar Activity
+      </button>
+      <button type="button" onClick={props.onNavigateActivity}>
+        Unreachable source's Activity link
       </button>
     </aside>
   ),
@@ -380,10 +386,24 @@ describe("Main published PageDetail navigation guards", () => {
     [{ kind: "distill-review" }, "Review's Activity link"],
     [{ kind: "distill-review" }, "See progress on Activity"],
     [{ kind: "settings", section: "diagnostics" }, "Settings' Activity link"],
+    [{ kind: "distill-review" }, "Unreachable source's Activity link"],
   ] as const)("opens Activity with its fold open from a link that promises it: %o, %s", async (initialView, link) => {
     const { user } = renderMain({ initialView });
     await user.click(await screen.findByRole("button", { name: link }));
     expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "true");
+  });
+
+  it("opens the fold from a link while Activity is already open, each time", async () => {
+    const { user } = renderMain({ initialView: { kind: "activity" } });
+    const feed = await screen.findByTestId("activity-feed");
+    expect(feed).toHaveAttribute("data-open-background", "false");
+
+    await user.click(screen.getByRole("button", { name: "Unreachable source's Activity link" }));
+    expect(feed).toHaveAttribute("data-open-background", "true");
+    // Each click is its own arrival, so a fold closed since opens again.
+    const first = feedHarness.openBackground;
+    await user.click(screen.getByRole("button", { name: "Unreachable source's Activity link" }));
+    expect(feedHarness.openBackground).not.toBe(first);
   });
 
   it("does not bring a link's open fold back with Back or Forward", async () => {
