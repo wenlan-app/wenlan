@@ -86,7 +86,8 @@ const useSearchMock = vi.hoisted(() => vi.fn((): {
 const homeRetiredState = vi.hoisted(() => ({ retired: false }));
 vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
 // Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
-vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: (props: { onOpenNoteSuggestion?: unknown }) => (props.onOpenNoteSuggestion ? <p>suggestions can open</p> : null), useActivityNeedsYou: () => false }));
+const asksState = vi.hoisted(() => ({ waiting: false }));
+vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: (props: { onOpenNoteSuggestion?: unknown }) => (props.onOpenNoteSuggestion ? <p>suggestions can open</p> : null), useActivityNeedsYou: (enabled: boolean) => enabled && asksState.waiting }));
 vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean; directoryTab?: string }) => <div data-testid="section-list" data-section={props.section} data-directory-tab={props.directoryTab}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
@@ -239,8 +240,10 @@ vi.mock("./Sidebar", () => ({
     searchOpen?: boolean;
     presentation?: string;
     newSidebar?: boolean;
+    activityNeedsYou?: boolean;
   }) => (
     <aside
+      data-needs-you={String(!!props.activityNeedsYou)}
       data-new-sidebar={props.newSidebar ? "on" : "off"}
       data-active={props.activeNavigation ?? "none"}
       data-collapsed={props.hidden ? "true" : "false"}
@@ -687,9 +690,29 @@ describe("Main search", () => {
     expect(window.location.hash).toBe("");
   });
 
+  it.each(["team", "unknown", "private"] as const)("UX-HOME-8 shows what waits and the dot only on a side known to be Private: %s", async (side) => {
+    homeRetiredState.retired = true;
+    asksState.waiting = true;
+    const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = {
+      teams: side === "team" ? [team] : [], team: side === "team" ? team : null, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => true, teamWritable: [],
+      teamData: { ready: side !== "unknown", error: false, retry: vi.fn(), shares: undefined },
+    };
+    try {
+      renderMain({ initialView: { kind: "activity" } });
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      expect(screen.queryByText("suggestions can open") !== null).toBe(side === "private");
+      expect(document.querySelector("[data-needs-you]")).toHaveAttribute("data-needs-you", String(side === "private"));
+    } finally {
+      homeRetiredState.retired = false;
+      asksState.waiting = false;
+    }
+  });
+
   it("UX-HOME-8 lets Activity open a note suggestion in the web build too", async () => {
     addressTest.web = true;
     homeRetiredState.retired = true;
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
     window.history.replaceState(null, "", "#/activity");
     try {
       renderMain();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useQuery } from "@tanstack/react-query";
-import { NoteSuggestionsSummary, useAllNoteProposals, useListedNoteProposals } from "../sources/VaultNotes";
+import { NoteSuggestionsSummary, useListedNoteProposals } from "../sources/VaultNotes";
 import { LINKED_VAULTS_QUERY_KEY, LinkedVaultAsk, vaultToAsk } from "../sources/LinkedVaultAsk";
 import { LinkedVaultKept } from "../sources/LinkedVaultKept";
 import { useWritePages, WritePagesLine } from "../askAi/WritePages";
@@ -55,16 +55,12 @@ export function ActivityAsks({ waitingTitle, onOpenNoteSuggestion, onConnectTool
   );
 }
 
-/**
- * Something on Activity waits for the person, so its sidebar row says so.
- * `listedOnly` counts only the suggestions that render, for a heading above them.
- */
-export function useActivityNeedsYou(enabled: boolean, listedOnly = false): boolean {
-  const proposals = useAllNoteProposals(enabled);
-  const listed = useListedNoteProposals(enabled && listedOnly);
+/** Something Activity lists waits for the person, so its sidebar row says so. */
+export function useActivityNeedsYou(enabled: boolean): boolean {
+  const listed = useListedNoteProposals(enabled);
   const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled });
   if (!enabled) return false;
-  const suggestion = (listedOnly ? listed : proposals.data ?? []).length > 0;
+  const suggestion = listed.length > 0;
   const vault = vaultToAsk(vaults.data?.vaults ?? []) !== null;
   return suggestion || vault;
 }

@@ -61,10 +61,11 @@ export function activityVisitStart(): number | undefined {
 
 /**
  * A newest Activity event below the seen mark means the library was reset or
- * swapped: forgets the mark and the tab's visit, and answers true.
+ * swapped: forgets the mark and the tab's visit, and answers true. `seen` is
+ * the mark as it was before that list was asked for.
  */
-export function forgetActivitySeenAbove(newest: number): boolean {
-  if (newest >= (pageLastShown("private", "activity-id") ?? 0)) return false;
+export function forgetActivitySeenAbove(newest: number, seen: number): boolean {
+  if (newest >= seen) return false;
   try {
     globalThis.localStorage.removeItem(pageKey("private", "activity-id"));
     globalThis.sessionStorage.removeItem(VISIT_KEY);

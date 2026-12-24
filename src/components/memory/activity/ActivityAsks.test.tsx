@@ -15,21 +15,20 @@ const suggestion = (id: string, path: string, created_at: number, source_id = "n
   id, source_id, path, created_at, content: "", reason: "", agent: "claude-code", base_hash: "x",
 });
 
-// Main's wiring: private Activity's heading counts what is listed, the sidebar's
-// dot every waiting suggestion.
+// Main's wiring: private Activity's heading and the sidebar's dot count the same
+// asks, the ones listed.
 function Waiting() {
-  const dot = useActivityNeedsYou(true);
-  const listed = useActivityNeedsYou(true, true);
+  const waits = useActivityNeedsYou(true);
   return (
     <>
-      <p>{dot ? "dot lit" : "dot dark"}</p>
-      <ActivityAsks waitingTitle={listed ? "Waiting for you" : undefined} onOpenNoteSuggestion={vi.fn()} onOpenPage={vi.fn()} />
+      <p>{waits ? "dot lit" : "dot dark"}</p>
+      <ActivityAsks waitingTitle={waits ? "Waiting for you" : undefined} onOpenNoteSuggestion={vi.fn()} onOpenPage={vi.fn()} />
     </>
   );
 }
 
 describe("what waits in private Activity", () => {
-  it("is headed only when an ask shows, newest suggestion first, and leaves the dot's count alone", async () => {
+  it("is headed and lights the dot only when an ask shows, newest suggestion first", async () => {
     vi.mocked(listLinkedVaults).mockResolvedValue({ vaults: [] });
     vi.mocked(listRegisteredSources).mockResolvedValue([
       { id: "notes", source_type: "obsidian", path: "/Users/me/Notes", status: "Active", last_sync: 1, file_count: 2, memory_count: 2 },
@@ -41,7 +40,7 @@ describe("what waits in private Activity", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(screen.queryByRole("heading", { name: "Waiting for you" })).toBeNull();
-    expect(screen.getByText("dot lit")).toBeInTheDocument();
+    expect(screen.getByText("dot dark")).toBeInTheDocument();
 
     // The daemon lists them oldest first.
     vi.mocked(listNoteProposals).mockResolvedValue([suggestion("b", "Older.md", 2), suggestion("c", "Newer.md", 3)]);

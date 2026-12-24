@@ -416,7 +416,6 @@ export default function Main({
   // Not yet known counts as no home, so a big library's first start never
   // shows a Home row that is about to go; the team side answers at once.
   const noHome = useHomeRetired() !== false;
-  const activityNeedsYou = useActivityNeedsYou(noHome);
   viewRef.current = view;
   const primaryDraftTabKey = view.kind === "page-draft"
     ? noteTabsRef.current.find(item => matchesNote(item, view))?.key
@@ -831,10 +830,12 @@ export default function Main({
   // someone on no team.
   const scope = useShownScope();
   const teamSide = scope.team;
+  // Unknown until the teams answer: what is the person's own waits for that.
+  const privateSide = !teamSide && !!scope.teamData?.ready;
   // Private Activity shows wherever the new sidebar does, on the person's own side.
-  const privateActivity = newSidebarOn && !teamSide && !!scope.teamData?.ready;
-  // Where there is no Home, what waits is headed there, above what it lists.
-  const privateAsks = useActivityNeedsYou(privateActivity && noHome, true);
+  const privateActivity = newSidebarOn && privateSide;
+  // Where there is no Home, what waits is headed on Activity and dots its row.
+  const activityNeedsYou = useActivityNeedsYou(privateSide && noHome);
   // A page started on a team's side belongs to that team: it goes in the
   // Space being looked at, else the team's first Space the person can edit.
   // Never in Private, where the team's side would lose it.
@@ -873,6 +874,8 @@ export default function Main({
       if (open?.view.kind === "page-draft") next = { ...next, sessionKey: open.view.sessionKey };
     }
     if (sameDestination(viewRef.current, next)) {
+      // Already on Activity, a link that promises the background work still opens it.
+      if (next.kind === "activity" && next.openBackground) showView(next);
       if (onAccepted || query || pendingDraftSearchQuery || mobileSearchOpen) {
         afterNavigationGuards(() => { onAccepted?.(); dismissSearch(); }, onRefused);
       }
@@ -2409,11 +2412,11 @@ export default function Main({
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               privateActivity={privateActivity}
-              openBackground={view.openBackground}
+              openBackground={view.openBackground ? view : undefined}
               newVisit={view.newVisit}
-              lead={noHome ? (
+              lead={noHome && privateSide ? (
                 <ActivityAsks
-                  waitingTitle={privateAsks ? t("activityStatus.waitingForYou") : undefined}
+                  waitingTitle={privateActivity && activityNeedsYou ? t("activityStatus.waitingForYou") : undefined}
                   onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
                   onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
                   onConnectTool={web ? undefined : () => navigateTo({ kind: "connect-agent" })}
