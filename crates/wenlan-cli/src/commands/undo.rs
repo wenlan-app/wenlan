@@ -667,7 +667,7 @@ async fn undo(
                         return Ok(None);
                     }
                     let undone = client.undo_rules_skill_update(&line.id).await?;
-                    let said = rulesync::sent_undone(line.from_ai_tool, &undone);
+                    let said = rulesync::sent_undone(line.from_ai_tool, line.added, &undone);
                     (Some(skill(&undone.name)), said)
                 }
                 Change::SkillRemoved(line) => {

@@ -4587,8 +4587,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   save follows the same rule. A save while Wenlan listens beyond this computer stays a question as
   before, and so does a text the person undid or left out, and a save drafted on
   an older copy of the skill. The review list records what
-  Wenlan did and the skill tile reads "<Skill name> updated" with Undo, for
-  fourteen days; several saves in a row are one line. Only the person undoes
+  Wenlan did and the skill tile reads "<Skill name> updated" with Undo, or
+  "<Skill name> added" for a new skill; its undo question and result say the
+  skill is removed. This is shown for fourteen days; several saves in a row are one line. Only the person undoes
   (as in UX-SKILL-44): Undo gives every tool the skill's text from before
   the first of those saves, and a later save of any of those texts asks
   instead of going on, also when it differs only in trailing spaces or blank
