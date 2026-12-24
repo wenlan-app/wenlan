@@ -93,6 +93,21 @@ out="$(SPACES_FILE=/does/not/exist WENLAN_BIN="$fake_bin/wenlan" WENLAN_SPACE=''
 assert_eq 'unregistered repo basename falls back with --new-repo-fallback' \
     'unregistered-repo	cwd-repo-new' "$out"
 
+link_repo="$tmpbase/https-www-example-com-watch-v"
+mkdir -p "$link_repo"
+git -C "$link_repo" init -q
+out="$(SPACES_FILE=/does/not/exist WENLAN_BIN="$fake_bin/wenlan" WENLAN_SPACE='' \
+    WENLAN_DEFAULT_SPACE='' "$RESOLVER" --cwd "$link_repo" --new-repo-fallback 2>/dev/null)"
+assert_eq 'a folder named after a pasted link never becomes a new Space' $'\tunscoped' "$out"
+
+plain_repo="$tmpbase/http-server"
+mkdir -p "$plain_repo"
+git -C "$plain_repo" init -q
+out="$(SPACES_FILE=/does/not/exist WENLAN_BIN="$fake_bin/wenlan" WENLAN_SPACE='' \
+    WENLAN_DEFAULT_SPACE='' "$RESOLVER" --cwd "$plain_repo" --new-repo-fallback 2>/dev/null)"
+assert_eq 'a project whose name starts with http still falls back' \
+    'http-server	cwd-repo-new' "$out"
+
 space_repo="$tmpbase/My Project"
 mkdir -p "$space_repo"
 git -C "$space_repo" init -q

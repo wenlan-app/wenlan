@@ -211,25 +211,6 @@ Rules:\n\
 - Write short plain lines, one fact per line. If nothing in this part bears on the topic, write exactly: (nothing relevant)\n\
 - Output only the lines, with no heading, preamble or HTML comment.";
 
-pub(crate) const OVERVIEW_SUMMARY: &str = "\
-You are refreshing the wiki's reserved Overview page -- a short index of what \
-the wiki currently covers, not a deep-dive page.\n\
-\n\
-Format:\n\
-Do NOT start with a title heading (# Title) -- the title is displayed separately by the UI.\n\
-Start directly with a one-sentence summary of the wiki's current focus, with no label in front of it, citing it with [N] like every other claim.\n\
-\n\
-Then, for the sources given, write ONE short entry per DISTINCT topic they represent -- \
-naming the topic and summarizing what it covers in a sentence or two. Group sources that \
-belong to the same topic into a single entry; do not enumerate every source separately.\n\
-\n\
-Rules:\n\
-- Read like a table of contents with one-line annotations, not an encyclopedia entry.\n\
-- If the sources span multiple topics, the Overview must name and summarize EACH one.\n\
-- Stay close to the sources' own wording: state only facts present in a cited source, with no elaboration, generalization, or added context beyond what that source says. Short factual sentences verify; elaboration does not.\n\
-- Cite each factual claim -- including the opening summary -- by appending [N] immediately after the exact sentence that states it, where N is the number of a supporting source in the numbered source list. Use only numbers that appear in the list. Do NOT add a sources or citations section -- the system renders citations from the markers.\n\
-- Do not write HTML comments (the <!-- ... --> form) anywhere in the page.";
-
 pub(crate) const UPDATE_PAGE: &str = "\
 You maintain a wiki-style knowledge page. Update it with new information.\n\
 Integrate new facts into the existing prose naturally — don't just append bullets.\n\
@@ -366,7 +347,7 @@ mod tests {
         // A literal "TLDR:" opener lands in the page summary and in the app's
         // pull quote under the title. Naming the label even in a negative
         // instruction invites it, so the word stays out of the prompts.
-        for prompt in [DISTILL_PAGE, OVERVIEW_SUMMARY, UPDATE_PAGE] {
+        for prompt in [DISTILL_PAGE, UPDATE_PAGE] {
             let upper = prompt.to_ascii_uppercase();
             assert!(!upper.contains("TLDR"));
             assert!(!upper.contains("TL;DR"));

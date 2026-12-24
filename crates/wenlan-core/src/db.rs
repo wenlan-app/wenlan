@@ -15803,7 +15803,7 @@ impl MemoryDB {
     /// The CASE is the frozen historical twin of `page_kind_for`, pinned equal
     /// by `page_kind_rule_matches_the_migration_107_case`. Deliberately no
     /// reader moves onto the column here: the Overview is still resolved by
-    /// title (`synthesis::overview`), and routing reads through `kind` is M6's
+    /// title, and routing reads through `kind` is M6's
     /// business. This migration only stops the column from lying.
     async fn migrate_107_page_kind_repair(&self, prior_version: i64) -> Result<(), WenlanError> {
         // §6.9: a data pass over `pages` gets a restore point, same as 89 and 99.
@@ -57013,7 +57013,7 @@ impl MemoryDB {
     ///
     /// Fenced: `kind='entity'` dual-write shadow pages are excluded. General-
     /// purpose listing used by many internal non-browse callers (knowledge
-    /// projection, overview evidence set, proactive page-map sweep,
+    /// projection, proactive page-map sweep,
     /// milestone/maintenance/refinery sweeps) that must never see a stub.
     /// For the browse-facing twin that shows stub pages (Q1), see
     /// `list_pages_browse`.
@@ -60630,36 +60630,6 @@ impl MemoryDB {
         }
     }
 
-    /// Find the deterministic active machine-owned Overview row used by the
-    /// legacy Overview maintenance pass. Authored/imported namesakes are
-    /// intentionally outside this narrow identity predicate.
-    pub(crate) async fn find_active_machine_overview_id(
-        &self,
-    ) -> Result<Option<String>, WenlanError> {
-        let conn = self.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT id FROM pages
-                 WHERE status = 'active' AND LOWER(title) = LOWER(?1)
-                   AND creation_kind = 'research'
-                   AND COALESCE(user_edited, 0) = 0
-                 ORDER BY id ASC LIMIT 1",
-                libsql::params!["Overview"],
-            )
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("find active machine Overview: {e}")))?;
-        match rows
-            .next()
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("find active machine Overview row: {e}")))?
-        {
-            Some(row) => Ok(Some(row.get::<String>(0).map_err(|e| {
-                WenlanError::VectorDb(format!("machine Overview id: {e}"))
-            })?)),
-            None => Ok(None),
-        }
-    }
-
     /// Find exactly one active page whose title and scope match. Automatic
     /// wikilink resolution refuses ambiguous same-scope titles instead of
     /// attaching to whichever row SQLite happens to return first.
@@ -62151,9 +62121,8 @@ impl MemoryDB {
     /// source not in the new set is unlinked from both `page_sources` and
     /// `page_evidence`; mirrors the same reconcile pattern `update_page_content`
     /// already applies when a page's source list changes. Content/version are
-    /// untouched -- callers whose evidence set should track "the current N"
-    /// rather than accumulate forever (e.g. the reserved Overview page's
-    /// maintenance refresh, spec §5.3) call this before `refresh_page` so the
+    /// untouched -- a caller whose evidence set should track "the current N"
+    /// rather than accumulate forever calls this before `refresh_page`, so the
     /// evidence `refresh_page` reads back is already bounded.
     // G6 Stage 1.3 carryover (2026-08-05) SUPERSEDED by G6 Stage 2 PR 2b:
     // the carryover reasoning ("must read the legacy tables directly since

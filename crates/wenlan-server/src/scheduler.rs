@@ -3154,7 +3154,7 @@ async fn fire_maintenance_stage_safe(
         Ok(Ok(report)) => {
             let result = &report.result;
             tracing::info!(
-                "[scheduler] {label} maintenance stage={stage}: selected={}, progressed={}, more={}, retryable={}, paused={}; work pages={}, pairs={}, source_rows={}, raw_seeds={}, eligible_seed_probes={}, ANN_rows={}, fully_filtered_seeds={}, truncated={}; {} merge card(s), {} discovery card(s), {} retro card(s) from {} observed, {} machine refresh(es), {} human card(s), {} orphan label(s), {} overview refresh(es)",
+                "[scheduler] {label} maintenance stage={stage}: selected={}, progressed={}, more={}, retryable={}, paused={}; work pages={}, pairs={}, source_rows={}, raw_seeds={}, eligible_seed_probes={}, ANN_rows={}, fully_filtered_seeds={}, truncated={}; {} merge card(s), {} discovery card(s), {} retro card(s) from {} observed, {} machine refresh(es), {} human card(s), {} orphan label(s)",
                 report.selected,
                 report.progressed,
                 report.more,
@@ -3174,8 +3174,7 @@ async fn fire_maintenance_stage_safe(
                 result.retro_expected_card_volume,
                 result.stale_machine_refreshed,
                 result.stale_human_cards,
-                result.orphan_labels_checked,
-                result.overview_refreshed
+                result.orphan_labels_checked
             );
             AutomaticMaintenanceOutcome::from(&report)
         }
