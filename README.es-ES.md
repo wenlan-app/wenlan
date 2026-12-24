@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=d4fc6b631f843c959ca27ad4ab313c820f8bf700833abd7ab2bad96d2a004535 -->
+<!-- README_SYNC: source=README.md sha256=07120eb7b0cf419b0facc7dd9408ce55b4af962676d310768f5a258d7bca9fd1 -->
 
 <p align="center">
   <picture>
@@ -206,7 +206,7 @@ Tu herramienta de IA escribe un resumen general y una página por cada parte, y 
 - Tu biblioteca está en tu ordenador. Las páginas son archivos Markdown.
 - Una herramienta de IA en la nube puede enviar a su proveedor lo que lee de Wenlan, como cualquier archivo que lee.
 - Un servidor de equipo solo recibe lo que compartes con él. Lee una página antes de compartirla.
-- Si configuras un modelo en segundo plano, leerá el contenido con el que trabaja; si es un modelo en la nube, su proveedor lo recibe. Wenlan lee entonces también las notas de memoria propias de Claude Code y Codex. `wenlan sources ai-memory stop` lo desactiva y retira lo que trajo, salvo lo que hayas editado.
+- Si configuras un modelo en segundo plano, leerá el contenido con el que trabaja; si es un modelo en la nube, su proveedor lo recibe. Wenlan lee entonces también tus conversaciones de Claude Code y Codex y las notas de memoria propias de esas herramientas, y guarda sus puntos clave como memorias. `wenlan steep disable` lo detiene.
 - Las estadísticas de uso están desactivadas por defecto.
 - **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives.
 

@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=d4fc6b631f843c959ca27ad4ab313c820f8bf700833abd7ab2bad96d2a004535 -->
+<!-- README_SYNC: source=README.md sha256=07120eb7b0cf419b0facc7dd9408ce55b4af962676d310768f5a258d7bca9fd1 -->
 
 <p align="center">
   <picture>
@@ -207,7 +207,7 @@ wenlan init
 - 你的圖書館在你的電腦上，頁面是 Markdown 檔。
 - 雲端 AI 工具可能會把從文瀾讀到的內容傳給它的服務商，和它讀取其他檔案時一樣。
 - 團隊伺服器只會收到你分享給它的內容。分享前請先看過頁面。
-- 如果你設定了背景模型，它會讀取要處理的內容；若是雲端模型，內容會傳給服務商。文瀾也會開始讀取 Claude Code 和 Codex 自己的記憶筆記。`wenlan sources ai-memory stop` 會關閉這項功能，並撤回帶進來的內容，你改過的除外。
+- 如果你設定了背景模型，它會讀取要處理的內容；若是雲端模型，內容會傳給服務商。文瀾也會開始讀取你在 Claude Code 和 Codex 的對話，以及這兩個工具自己的記憶筆記，並把其中的重點存成記憶。執行 `wenlan steep disable` 就會停止。
 - 使用統計預設關閉。
 - **網頁存取（實驗中）** 讓 Claude 或 ChatGPT 等網頁 AI 應用程式經由中繼服務使用你的圖書館。你開啟之前，它都是關閉的。
 

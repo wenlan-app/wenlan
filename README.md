@@ -193,7 +193,7 @@ Your AI tool writes an overview and a page for each part, and links key sentence
 - Your library is on your computer. Pages are Markdown files.
 - A cloud AI tool may send what it reads from Wenlan to its provider, like any file it reads.
 - A team server receives only what you share with it. Read a page before you share it.
-- If you set up a background model, it reads the content it works on; a cloud model’s provider receives that content. Wenlan then also reads Claude Code’s and Codex’s own memory notes. `wenlan sources ai-memory stop` turns this off and takes back what it brought in, except what you edited.
+- If you set up a background model, it reads the content it works on; a cloud model’s provider receives that content. Wenlan then also reads your Claude Code and Codex conversations and those tools’ own memory notes, and saves points from them as memories. `wenlan steep disable` stops this.
 - Usage statistics are off by default.
 - **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on.
 
