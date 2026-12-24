@@ -33,9 +33,36 @@ export function markPageShown(side: string, id: string, version: number): void {
   }
 }
 
+// Where this visit to private Activity starts: the newest event seen when it
+// began. Kept per tab, so Back, refresh and links show the same things as new.
+const VISIT_KEY = `${LAST_LOOKED_STORAGE_PREFIX}activity-visit`;
+
+/** Starts a new visit: what has been seen by now is no longer new. */
+export function moveActivityVisit(): number | undefined {
+  const seen = pageLastShown("private", "activity-id");
+  try {
+    globalThis.sessionStorage.setItem(VISIT_KEY, String(seen ?? ""));
+  } catch {
+    // Storage blocked: every opening starts its own visit.
+  }
+  return seen;
+}
+
+/** The start of the tab's visit, beginning one if none is under way. Undefined: none was ever recorded. */
+export function activityVisitStart(): number | undefined {
+  try {
+    const kept = globalThis.sessionStorage.getItem(VISIT_KEY);
+    if (kept !== null) return kept === "" ? undefined : Number(kept);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+  return moveActivityVisit();
+}
+
 /** Forgets every page's record, for the next person in this browser. */
 export function forgetPagesShown(): void {
   try {
+    globalThis.sessionStorage.removeItem(VISIT_KEY);
     const storage = globalThis.localStorage;
     // Read every key first: removing one moves the others' places.
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));

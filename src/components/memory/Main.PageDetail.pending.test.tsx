@@ -70,7 +70,10 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
   deleteFileChunks: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("./ActivityFeed", () => ({ default: () => <div /> }));
+// Only what Main hands it.
+vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: boolean; newVisit?: boolean }) => (
+  <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />
+) }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
 vi.mock("./MemoryStream", () => ({ default: () => <div /> }));
 vi.mock("./AtlasView", () => ({ default: () => <div /> }));
@@ -138,13 +141,26 @@ vi.mock("./PageDetail", async () => {
     </section>
   ); },
 }); });
-vi.mock("./DistillReviewPanel", () => ({ default: () => <div /> }));
-vi.mock("./SettingsPage", () => ({ default: () => <div /> }));
+// The links to Activity: Review's and Settings' own, and the writing card's "See progress on Activity".
+vi.mock("./DistillReviewPanel", async () => {
+  const { useOrganizeActions } = await import("./askAi/TurnIntoPages");
+  return { default: (props: { onOpenActivity?: () => void }) => {
+    const actions = useOrganizeActions();
+    return <>
+      <button type="button" onClick={props.onOpenActivity}>Review's Activity link</button>
+      <button type="button" onClick={actions?.onOpenActivity}>See progress on Activity</button>
+    </>;
+  } };
+});
+vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void }) => (
+  <button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button>
+) }));
 vi.mock("../SetupWizard", () => ({ SetupWizard: () => <div /> }));
 vi.mock("./Sidebar", () => ({
   default: (props: {
     onNavigatePages: () => void;
     onNavigateHome: () => void;
+    onActivityRow?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
@@ -163,6 +179,9 @@ vi.mock("./Sidebar", () => ({
       </button>
       <button type="button" onClick={props.onNavigatePages}>
         Sidebar Wiki
+      </button>
+      <button type="button" onClick={props.onActivityRow}>
+        Sidebar Activity
       </button>
     </aside>
   ),
@@ -352,6 +371,63 @@ describe("Main published PageDetail navigation guards", () => {
     const right = screen.getByRole("region", { name: "Right pages" });
     expect(within(right).getByTestId("page-detail")).toBeInTheDocument();
     expect(within(right).getByRole("button", { name: "New page" })).toBeDisabled();
+  });
+
+  it.each([
+    [{ kind: "distill-review" }, "Review's Activity link"],
+    [{ kind: "distill-review" }, "See progress on Activity"],
+    [{ kind: "settings", section: "diagnostics" }, "Settings' Activity link"],
+  ] as const)("opens Activity with its fold open from a link that promises it: %o, %s", async (initialView, link) => {
+    const { user } = renderMain({ initialView });
+    await user.click(await screen.findByRole("button", { name: link }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "true");
+  });
+
+  it("does not bring a link's open fold back with Back or Forward", async () => {
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
+  });
+
+  it("does not bring a link's open fold back with Forward", async () => {
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.forward") }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
+  });
+
+  it("asks for a new visit only from the sidebar's Activity row, even while teams load", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockReturnValue(new Promise(() => {}));
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    const feed = () => screen.findByTestId("activity-feed");
+
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    // Already there, the row opens nothing.
+    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "false");
+
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "true");
+
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "false");
+  });
+
+  it.each([false, true])("leads private Activity with the asks only where there is no Home (no Home: %s)", async (retired) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    homeHarness.retired = retired;
+    const { user } = renderMain({ initialView: { kind: "pages" } });
+    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    const feed = await screen.findByTestId("activity-feed");
+    await waitFor(() => expect(feed).toHaveAttribute("data-private", "true"));
+    expect(feed).toHaveAttribute("data-lead", String(retired));
   });
 
   it("archive browse requests open the directory each time", async () => {

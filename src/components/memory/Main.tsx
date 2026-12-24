@@ -433,10 +433,12 @@ export default function Main({
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
-    viewHistoryRef.current = past;
-    viewForwardRef.current = forward;
-    setViewHistory(past);
-    setViewForward(forward);
+    // A link's open fold and the row's new visit answer one arrival: Back and Forward show Activity without them.
+    const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : entry;
+    viewHistoryRef.current = past.map(plain);
+    viewForwardRef.current = forward.map(plain);
+    setViewHistory(viewHistoryRef.current);
+    setViewForward(viewForwardRef.current);
   };
   // Opening or leaving the example wiki starts the workspace over (see
   // switchExampleWiki). The epoch remounts the right group, so no tab, draft
@@ -831,8 +833,8 @@ export default function Main({
   const teamSide = scope.team;
   // Private Activity shows wherever the new sidebar does, on the person's own side.
   const privateActivity = newSidebarOn && !teamSide && !!scope.teamData?.ready;
-  // It says what waits even where Home is kept, above what it lists.
-  const privateAsks = useActivityNeedsYou(privateActivity, true);
+  // Where there is no Home, what waits is headed there, above what it lists.
+  const privateAsks = useActivityNeedsYou(privateActivity && noHome, true);
   // A page started on a team's side belongs to that team: it goes in the
   // Space being looked at, else the team's first Space the person can edit.
   // Never in Private, where the team's side would lose it.
@@ -1032,7 +1034,7 @@ export default function Main({
   const organizeActions = useMemo<OrganizeActions>(() => ({
     onConnectTool: () => navigateToRef.current({ kind: "connect-agent" }),
     onOpenIntelligence: () => navigateToRef.current({ kind: "settings", section: "intelligence" }),
-    onOpenActivity: () => navigateToRef.current({ kind: "activity" }),
+    onOpenActivity: () => navigateToRef.current({ kind: "activity", openBackground: true }),
     onSelectPage: (pageId) => navigateToRef.current({ kind: "page", pageId }),
   }), []);
   const navigateSettingsHome = () => {
@@ -1927,6 +1929,8 @@ export default function Main({
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}
             onNavigateActivity={() => navigateTo({ kind: "activity" })}
+            // Only the Activity row starts a new visit.
+            onActivityRow={() => navigateTo({ kind: "activity", newVisit: true })}
             onOpenSource={(source) => {
               setSourceLibraryState((state) => ({ ...state, container: source ? { sourceId: source.id, path: source.path } : null }));
               navigateTo({ kind: "sources" });
@@ -2030,7 +2034,7 @@ export default function Main({
               onSetupAgent={() => navigateTo({ kind: "connect-agent" })}
               onOpenConnections={() => navigateTo({ kind: "settings", section: "agents" })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
-              onOpenActivity={() => navigateTo({ kind: "activity" })}
+              onOpenActivity={() => navigateTo({ kind: "activity", openBackground: true })}
               onImport={() => navigateTo({ kind: "import" })}
               onOpenLibrary={() => navigateTo({ kind: "sources" })}
               memories={
@@ -2376,7 +2380,7 @@ export default function Main({
             <DistillReviewPanel
               currentSpace={contextSpace?.spaceName}
               onBack={navigateBack}
-              onOpenActivity={() => navigateTo({ kind: "activity" })}
+              onOpenActivity={() => navigateTo({ kind: "activity", openBackground: true })}
               initialReviewItemId={view.reviewItemId}
               onPageClick={(id) => navigateTo({ kind: "page", pageId: id, mode: "read" })}
               onMemoryClick={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
@@ -2405,9 +2409,10 @@ export default function Main({
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               privateActivity={privateActivity}
-              lead={noHome || privateActivity ? (
+              openBackground={view.openBackground}
+              newVisit={view.newVisit}
+              lead={noHome ? (
                 <ActivityAsks
-                  waitingOnly={!noHome}
                   waitingTitle={privateAsks ? t("activityStatus.waitingForYou") : undefined}
                   onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
                   onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
