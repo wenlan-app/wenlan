@@ -62,6 +62,7 @@ pub async fn handle_list_activities(
     };
     let agent_name = params.get("agent_name").cloned();
     let since: Option<i64> = params.get("since").and_then(|v| v.parse().ok());
+    let changes_only = params.get("changes_only").is_some_and(|v| v == "true");
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let activities = db
         .list_agent_activity_filtered_scoped(
@@ -70,6 +71,7 @@ pub async fn handle_list_activities(
             since,
             &scope,
             filtered.then_some(actions.as_slice()),
+            changes_only,
         )
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
@@ -313,6 +315,51 @@ mod tag_route_tests {
             let payload: wenlan_types::responses::ActivityResponse =
                 serde_json::from_slice(&bytes).unwrap();
             assert_eq!(payload.activities.len(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_changes_only_leaves_reads_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        for action in ["store", "page_read", "skill_reported", "search", "read"] {
+            db.log_agent_activity("test", action, &[], None, "")
+                .await
+                .unwrap();
+        }
+        let app = crate::router::build_router(Arc::new(RwLock::new(ServerState {
+            db: Some(db),
+            ..Default::default()
+        })));
+        for (query, expected) in [
+            (
+                "",
+                vec!["page_read", "read", "search", "skill_reported", "store"],
+            ),
+            ("?changes_only=true", vec!["skill_reported", "store"]),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/activities{query}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let payload: wenlan_types::responses::ActivityResponse =
+                serde_json::from_slice(&bytes).unwrap();
+            let mut actions: Vec<_> = payload.activities.into_iter().map(|a| a.action).collect();
+            actions.sort();
+            assert_eq!(actions, expected, "{query}");
         }
     }
 

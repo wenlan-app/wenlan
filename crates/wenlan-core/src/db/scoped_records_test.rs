@@ -391,6 +391,7 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
             None,
             &ReadScope::Space("work".into()),
             Some(&["search".to_owned()]),
+            false,
         )
         .await
         .unwrap();
@@ -405,6 +406,7 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
             None,
             &ReadScope::Global,
             Some(&["search".to_owned()]),
+            false,
         )
         .await
         .unwrap();
@@ -737,4 +739,98 @@ async fn indexed_inventory_keeps_cross_kind_metadata_within_read_scope() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn changes_only_fills_the_limit_with_changes_and_keeps_their_titles() {
+    let (db, _temp) = test_db().await;
+    let mut memory = activity_memory("mem-a", "work");
+    memory.title = "Memory A".into();
+    db.upsert_documents(vec![memory]).await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "the-page",
+        "The page",
+        None,
+        "changes only test",
+        None,
+        None,
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("work"),
+        None,
+    )
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    let insert =
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                  VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
+    for at in 0..100i64 {
+        let (action, id) = if at % 2 == 0 {
+            ("page_update", "the-page")
+        } else {
+            ("store", "mem-a")
+        };
+        conn.execute(insert, libsql::params![1_000 + at, action, id])
+            .await
+            .unwrap();
+    }
+    conn.execute(insert, libsql::params![1_100, "skill_reported", "the-page"])
+        .await
+        .unwrap();
+    let reads = [
+        "search",
+        "read",
+        "page_read",
+        "skill_read",
+        "personal_rules_read",
+        "held_skill_read",
+    ];
+    for at in 0..300i64 {
+        let action = reads[at as usize % reads.len()];
+        conn.execute(insert, libsql::params![2_000 + at, action, "the-page"])
+            .await
+            .unwrap();
+    }
+    drop(conn);
+
+    let everything = db
+        .list_agent_activity_filtered_scoped(100, None, None, &ReadScope::Global, None, false)
+        .await
+        .unwrap();
+    assert!(everything
+        .iter()
+        .all(|row| reads.contains(&row.action.as_str())));
+
+    for scope in [ReadScope::Global, ReadScope::Space("work".into())] {
+        let changes = db
+            .list_agent_activity_filtered_scoped(100, None, None, &scope, None, true)
+            .await
+            .unwrap();
+        assert_eq!(changes.len(), 100, "{scope:?}");
+        assert_eq!(changes[0].action, "skill_reported");
+        assert!(changes
+            .iter()
+            .all(|row| !reads.contains(&row.action.as_str())));
+        for row in &changes {
+            let (kind, id, title) = if row.action == "store" {
+                (wenlan_types::ActivityOpenKind::Memory, "mem-a", "Memory A")
+            } else {
+                (wenlan_types::ActivityOpenKind::Page, "the-page", "The page")
+            };
+            assert_eq!(
+                row.opens,
+                vec![wenlan_types::ActivityOpenItem {
+                    kind,
+                    id: id.into(),
+                    title: title.into(),
+                }],
+                "{scope:?} {}",
+                row.action
+            );
+        }
+    }
 }

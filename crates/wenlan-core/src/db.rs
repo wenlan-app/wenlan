@@ -597,6 +597,11 @@ const ONE_ROW_PER_RULES_READ: &str = " AND NOT (action = 'skill_read' AND EXISTS
        AND +later.agent_name = agent_activity.agent_name
        AND later.memory_ids = agent_activity.memory_ids))";
 
+/// Leaves out what an AI tool only read, so a row limit counts changes.
+/// `skill_reported` stays: the tool says it changed its approach.
+const CHANGES_ONLY: &str = " AND action NOT IN ('search', 'read', 'page_read', \
+     'skill_read', 'personal_rules_read', 'held_skill_read')";
+
 async fn resolve_activity_opens(
     conn: &libsql::Connection,
     activities: &mut [AgentActivityRow],
@@ -54887,6 +54892,17 @@ impl MemoryDB {
         agent_name: Option<&str>,
         since: Option<i64>,
     ) -> Result<Vec<AgentActivityRow>, WenlanError> {
+        self.list_agent_activity_unscoped(limit, agent_name, since, false)
+            .await
+    }
+
+    async fn list_agent_activity_unscoped(
+        &self,
+        limit: usize,
+        agent_name: Option<&str>,
+        since: Option<i64>,
+        changes_only: bool,
+    ) -> Result<Vec<AgentActivityRow>, WenlanError> {
         let conn = self.conn.lock().await;
 
         let mut sql = String::from(
@@ -54894,6 +54910,9 @@ impl MemoryDB {
              FROM agent_activity WHERE 1=1",
         );
         sql.push_str(ONE_ROW_PER_RULES_READ);
+        if changes_only {
+            sql.push_str(CHANGES_ONLY);
+        }
         let mut params: Vec<libsql::Value> = Vec::new();
         let mut param_idx = 1;
 
@@ -54988,13 +55007,14 @@ impl MemoryDB {
         since: Option<i64>,
         scope: &ReadScope,
     ) -> Result<Vec<AgentActivityRow>, WenlanError> {
-        self.list_agent_activity_filtered_scoped(limit, agent_name, since, scope, None)
+        self.list_agent_activity_filtered_scoped(limit, agent_name, since, scope, None, false)
             .await
     }
 
     /// List activity with an optional SQL-side action filter. Filtered reads
     /// omit title and open resolution because callers such as undo only need
-    /// the raw activity fields.
+    /// the raw activity fields. `changes_only` leaves reads out before the
+    /// limit and keeps titles and opens.
     pub async fn list_agent_activity_filtered_scoped(
         &self,
         limit: usize,
@@ -55002,9 +55022,12 @@ impl MemoryDB {
         since: Option<i64>,
         scope: &ReadScope,
         actions: Option<&[String]>,
+        changes_only: bool,
     ) -> Result<Vec<AgentActivityRow>, WenlanError> {
         if matches!(scope, ReadScope::Global) && actions.is_none() {
-            return self.list_agent_activity(limit, agent_name, since).await;
+            return self
+                .list_agent_activity_unscoped(limit, agent_name, since, changes_only)
+                .await;
         }
         if limit == 0 {
             return Ok(Vec::new());
@@ -55017,6 +55040,9 @@ impl MemoryDB {
               WHERE 1=1",
         );
         sql.push_str(ONE_ROW_PER_RULES_READ);
+        if changes_only {
+            sql.push_str(CHANGES_ONLY);
+        }
         let mut values = Vec::new();
         if let Some(agent) = agent_name {
             sql.push_str(" AND agent_name = ?");
