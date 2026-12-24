@@ -45,6 +45,8 @@ interface ActivityFeedProps {
   spaces?: readonly string[];
   /** A team's side whose team failed to load: the list's load error, with this as its retry. */
   spacesRetry?: () => void;
+  /** A team's side whose team is still loading: the list's loading state. */
+  spacesLoading?: boolean;
   /** Reached by a link that promises the background work: its fold opens. A new object is a new arrival. */
   openBackground?: true | object;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
@@ -619,6 +621,7 @@ export default function ActivityFeed({
   privateActivity = false,
   spaces,
   spacesRetry,
+  spacesLoading,
   openBackground,
   newVisit,
 }: ActivityFeedProps) {
@@ -1011,7 +1014,7 @@ export default function ActivityFeed({
   }
 
   // Private Activity keeps one layout through loading, failure and no events.
-  if (!spacesRetry && !privateActivity && activityQuery.isLoading && activityQuery.data === undefined) {
+  if (!spacesRetry && (spacesLoading || (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined))) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}

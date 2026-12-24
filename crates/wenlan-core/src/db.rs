@@ -55212,10 +55212,15 @@ impl MemoryDB {
                 WenlanError::VectorDb(format!("list_agent_activity_scoped row: {e}"))
             })? {
                 read += 1;
-                last = Some((
-                    row.get::<i64>(1).unwrap_or(0),
-                    row.get::<i64>(0).unwrap_or(0),
-                ));
+                // A row whose time or id is not a number cannot place the next batch.
+                // Read as a value: libsql panics on a typed read of the wrong type.
+                let place = |column: i32| match row.get_value(column) {
+                    Ok(libsql::Value::Integer(value)) => Ok(value),
+                    other => Err(WenlanError::VectorDb(format!(
+                        "list_agent_activity_scoped cursor: {other:?}"
+                    ))),
+                };
+                last = Some((place(1)?, place(0)?));
                 let memory_ids = row.get::<String>(4).ok().filter(|ids| !ids.is_empty());
                 let ids = memory_ids
                     .as_deref()

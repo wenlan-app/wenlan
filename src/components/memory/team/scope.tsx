@@ -37,7 +37,7 @@ export type ScopeState = {
   readonly teamWritable: readonly string[];
   /** Every Space of the shown team; empty on Private. */
   readonly teamShown?: readonly string[];
-  /** A team was chosen last time and its data is still on its way. */
+  /** A team side is chosen and its team data is not all in yet, or failed. */
   readonly teamPending?: boolean;
   /** Personal web sidebar experiment waits for team inventory before showing pages. */
   readonly blocked?: boolean;
@@ -99,10 +99,19 @@ export function useScopeState(): ScopeState {
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
   const ready = sharesData !== undefined && (__WENLAN_REVIEW__ || (statusData !== undefined && membershipsData !== undefined));
-  const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
-  const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
+  // A retry the person asked for reads as loading until it ends; a quiet poll
+  // of a failed query leaves the error up.
+  const [retrying, setRetrying] = useState(false);
+  const error = !ready && !retrying && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
+  const retry = useCallback(() => {
+    setRetrying(true);
+    const asked = [shares.refetch(), ...(__WENLAN_REVIEW__ ? [] : [status.refetch(), memberships.refetch()])];
+    void Promise.allSettled(asked).then(() => setRetrying(false));
+  }, [shares.refetch, status.refetch, memberships.refetch]);
   const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);
-  const teamPending = chosen !== PRIVATE && team === null && !ready;
+  // Found or not, a team side waits for every team answer: shares alone can name
+  // too few Spaces.
+  const teamPending = chosen !== PRIVATE && !ready;
   return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamShown, teamPending, teamData };
 }
 

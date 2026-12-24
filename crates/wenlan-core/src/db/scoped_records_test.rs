@@ -1008,3 +1008,39 @@ async fn paging_and_skipping_give_the_same_rows_as_one_unpaged_read() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_text_time_at_a_batch_edge_is_a_controlled_error() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-work", "work")])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES ('soon', 'codex', 'store', 'mem-work', NULL, NULL),
+                (5, 'codex', 'store', 'elsewhere', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = db
+        .list_agent_activity_in_scopes_with(
+            10,
+            None,
+            None,
+            &[ReadScope::Space("work".into())],
+            None,
+            ActivityOnly::All,
+            false,
+            Some(1),
+        )
+        .await;
+
+    assert!(
+        result.is_err(),
+        "a cursor that is not a number must fail safely"
+    );
+}

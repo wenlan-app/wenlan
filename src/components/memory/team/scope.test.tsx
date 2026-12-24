@@ -36,6 +36,8 @@ function Probe() {
       <p data-testid="probe">{["Wedding", "Product", null].map((space) => `${space ?? "none"}:${scope.inScope(space)}`).join(" ")}</p>
       <p data-testid="writable">{scope.teamWritable.join(",")}</p>
       <p data-testid="pending">{String(!!scope.teamPending)}</p>
+      <p data-testid="error">{String(!!scope.teamData?.error)}</p>
+      <button type="button" onClick={scope.teamData?.retry}>Probe retry</button>
     </>
   );
 }
@@ -95,12 +97,35 @@ describe("the Private / team switch", () => {
     localStorage.setItem("wenlan-scope", "team:t1");
     let answer!: (shares: SharedStatus[]) => void;
     vi.mocked(listShares).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
-    vi.mocked(teamStatus).mockReturnValue(new Promise(() => undefined));
+    let status!: (value: never) => void;
+    vi.mocked(teamStatus).mockReturnValue(new Promise((resolve) => { status = resolve; }));
     wrap(<Shell />);
     expect(screen.getByTestId("pending")).toHaveTextContent("true");
     await act(async () => answer([share("Product", { host: "https://team.example.com", team: acme })]));
     expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
-    expect(screen.getByTestId("pending")).toHaveTextContent("false");
+    // Found from the shares, the team still waits for the hosted Spaces.
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+    await act(async () => status({ members: [], spaces: [] } as never));
+    await waitFor(() => expect(screen.getByTestId("pending")).toHaveTextContent("false"));
+  });
+
+  it("keeps a found team waiting, with Retry, while another team answer fails, and reads a retry as loading", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] } as never);
+    vi.mocked(teamMemberships).mockRejectedValue(new Error("down"));
+    wrap(<Shell />);
+    expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("true"));
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+
+    let answer!: (value: never[]) => void;
+    vi.mocked(teamMemberships).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await userEvent.click(screen.getByRole("button", { name: "Probe retry" }));
+    expect(screen.getByTestId("error")).toHaveTextContent("false");
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+    await act(async () => answer([]));
+    await waitFor(() => expect(screen.getByTestId("pending")).toHaveTextContent("false"));
   });
 
   it("falls back to Private when the remembered team is gone", async () => {

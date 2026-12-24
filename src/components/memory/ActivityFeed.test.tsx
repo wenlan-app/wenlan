@@ -151,6 +151,15 @@ describe("ActivityFeed i18n", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a team's side as loading while its team loads, never as no activity", async () => {
+    activityMock.mockResolvedValue([]);
+
+    renderActivityFeed(undefined, { spaces: [], spacesLoading: true });
+
+    expect(await screen.findByText(i18n.t("activityStatus.eventsLoading"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+  });
+
   it("puts Review page changes directly under Activity and keeps its callback", async () => {
     activityMock.mockResolvedValue([]);
     const onOpenReview = vi.fn();
