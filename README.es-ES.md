@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=61f9e6230a0d5029024e8a913b3af0b888be030c6e11b14c37ef76074be5167e -->
+<!-- README_SYNC: source=README.md sha256=e62cf1135240353049593f070c09bc1cc5094699730987a04b74d6fae2e2cf83 -->
 
 <p align="center">
   <picture>
@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <strong>Mantén tus documentos al día y sincroniza reglas y skills con los archivos que leen tus agentes.</strong><br>
-  Convierte notas y recuerdos en páginas con fuentes y reutiliza tus creaciones en otras sesiones.
+  <strong>Díselo a un agente y los demás también lo saben.</strong><br>
+  Recuerda tus decisiones, mantiene los documentos al día con fuentes y lleva reglas y skills a tus agentes.
 </p>
 
 <p align="center">
@@ -30,31 +30,32 @@
   <a href="#license"><img alt="Licencia: Apache-2.0 y AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
+<p align="center">
+  <img src="./docs/assets/readme-demo.png" alt="En Claude Code se guarda una prueba gratuita de 30 días y su motivo. Después, Codex añade la prueba al plan de lanzamiento. La página Launch plan de Wenlan indica que Codex la cambió hoy, y al pasar el cursor sobre la cita se ve la memoria que guardó Claude Code, marcada como source checked. El menú cambia entre Private y un equipo." width="100%">
+</p>
+<p align="center">Pantalla real de Wenlan con datos de ejemplo. El texto del terminal procede de ejecuciones reales de Claude Code y Codex, abreviado.</p>
+
 <a id="why-wenlan"></a>
 
 ## Por qué Wenlan
 
-Wenlan es una alternativa gratuita y de código abierto a Notion para documentos y wikis. Funciona en tu ordenador. El navegador, la aplicación de escritorio, el terminal y tus agentes comparten la misma base de conocimiento.
+Claude Code no sabe lo que le dijiste a Codex. El agente de tu compañero no sabe ninguna de las dos cosas. Y tus documentos siguen mostrando la respuesta del mes pasado.
 
-- **Detecta respuestas desactualizadas.** Si cambias la fecha de lanzamiento en una memoria, Wenlan te avisa en la página de preguntas frecuentes que la cita. Pasa el cursor sobre la cita para comprobar la nueva fecha.
-- **Cambia una regla una sola vez.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md`. En la siguiente sincronización, Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Puedes deshacerlo desde **Rules**.
-- **Reutiliza una skill.** Una skill nueva de texto y un solo archivo puede llegar automáticamente a tus otras herramientas. Si una propuesta incluye scripts o archivos adicionales, puedes revisar los cambios antes de decidir.
-- **Conserva también el motivo.** Pregunta por qué tomaste una decisión y sigue la respuesta hasta la nota original. Si las notas de dos herramientas se contradicen, Wenlan puede dejar la memoria en espera hasta que lo resuelvas.
-- **Retoma un trabajo anterior.** Pide a tu agente que guarde un diagrama SVG como página de Wenlan. Cuando cambie el diseño, pídele que guarde la revisión como una nueva versión para poder consultar el original.
-- **Comparte con el equipo.** Publica páginas, reglas y skills seleccionadas en un servidor que tú gestionas. Tus memorias personales quedan fuera de la biblioteca del equipo.
+Wenlan es un cerebro compartido para ti, tu equipo y tus agentes de IA. Es una alternativa gratuita y de código abierto a Notion y Obsidian, con lo mejor de ambos: páginas que puedes compartir con un equipo, guardadas como archivos Markdown en tu ordenador.
 
-**Ver las demos**
+Como una LLM wiki, convierte tus notas y lo que recuerdan tus agentes en páginas que citan sus fuentes. Úsalas desde el navegador, la app de escritorio, el terminal o una herramienta de IA.
 
-- [Consulta la fuente y actualiza las preguntas frecuentes (10 s)](./docs/assets/wenlan-launch.mp4?raw=1)
-- [Crea una tarjeta de precios en Codex con una decisión guardada en Claude Code (20 s)](./docs/assets/wenlan-two-agents.mp4?raw=1)
+- **Guarda una decisión una sola vez.** Díselo a Claude Code y Codex podrá encontrarla, usarla y citarla.
+- **Define una regla o skill una sola vez.** Wenlan [la escribe en tus otras herramientas conectadas](https://wenlan.app/docs/rules-and-skills).
+- **Las páginas se ponen al día juntas.** Pide a un agente que corrija una página y las demás pueden seguir mal. Cuando cambia una respuesta guardada, Wenlan marca todas las páginas que la citan y tu herramienta de IA puede actualizarlas con la nueva fuente.
+- **Confía en lo que lees.** Wenlan compara cada frase citada con su fuente y marca las coincidencias débiles.
+- **Comparte lo que elijas.** Publica páginas, reglas y skills para tu equipo. Tus memorias personales se quedan contigo.
 
-<a id="how-it-compares"></a>
+**Dile a Codex la nueva fecha y las páginas se ponen al día (18 s)**
 
-### ¿Wenlan o un archivo de reglas por herramienta?
+https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
 
-Un archivo de reglas basta para una herramienta en un repositorio. Wenlan sincroniza las instrucciones personales entre herramientas y mantiene las del proyecto en el proyecto. Por ejemplo, lee el `AGENTS.md` de un repositorio como reglas de ese proyecto sin copiarlas a tu configuración global.
-
-Más comparaciones, con Obsidian, Notion AI y herramientas de memoria: [wenlan.app/learn](https://wenlan.app/learn).
+Pantallas reales de Wenlan con datos de ejemplo. La respuesta de Codex procede de una ejecución real de los mismos pasos.
 
 <a id="quickstart"></a>
 <a id="start-in-30-seconds"></a>
@@ -70,49 +71,35 @@ Más comparaciones, con Obsidian, Notion AI y herramientas de memoria: [wenlan.a
 
 ## Primeros pasos
 
-**Por tu cuenta.** Empieza desde tu herramienta de IA. Sin instalar la app.
+¿Prefieres una app? [Descárgala para macOS, Windows o Linux](https://github.com/wenlan-app/wenlan/releases/latest). Te ofrece conectar tus herramientas de IA, incluido GitHub Copilot. Después, ve al paso 2.
 
-1. Un comando (requiere Node.js): instala Wenlan, lo arranca, conecta tus herramientas de IA y trae sus reglas y skills.
+1. Ejecuta un comando (requiere Node.js, sin clave de API). Instala Wenlan, conecta las herramientas de IA que encuentra y trae sus reglas y skills. Puedes [desinstalarlo más adelante](docs/setup-and-data.es-ES.md#backup-and-removal). En Codex, ejecuta `/hooks` una vez para confiar en los hooks de Wenlan.
 
    ```sh
    npx -y wenlan setup
    ```
 
-   Durante la configuración puedes añadir una carpeta de notas o pulsar Enter para omitirla. Si usas Codex, revisa los hooks que se ofrecen y usa `/hooks` en Codex para confiar en los que elijas. [Otras formas de instalar](docs/setup-and-data.es-ES.md#installation).
+2. Cuéntale algo a un agente y pregúntaselo a otro.
 
-   Después: `wenlan connect cursor` y `wenlan sources add ~/notes` añaden más. [Más](docs/import-guide.md).
+   > **Claude Code:** Guarda en Wenlan: publicamos los martes, cuando pasan las pruebas.
 
-2. Pide a un agente conectado que guarde una decisión. Abre otro chat en el mismo Space (el espacio de trabajo de tu proyecto) con ese agente o con otro.
+   > **Codex, más tarde:** Con la decisión que guardamos en Wenlan, redacta nuestra lista de control para publicar.
 
-   > Guarda en Wenlan: publicamos los martes, cuando pasan las pruebas.
+3. Ejecuta `wenlan open` para ver tu biblioteca en el navegador.
 
-   > Con la decisión que guardamos en Wenlan, redacta el primer punto de la lista de control para publicar.
+Funciona con Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI y otras herramientas MCP: [guía de configuración](docs/setup-with-ai.md). [Otras formas de instalar](docs/setup-and-data.es-ES.md#installation).
 
-   Con el [plugin](docs/setup-with-ai.md) son `/capture` y `/recall`. [Comandos](plugin/skills/README.md).
+<a id="how-it-compares"></a>
 
-3. Ejecuta `wenlan open` para explorar tu biblioteca. **Rules** muestra qué herramientas recibieron tus instrucciones. **Skills** permite filtrar plugins, skills y conectores por herramienta. Abre un plugin para ver qué incluye.
+<br>
 
-   Los cambios sencillos en reglas y skills personales se sincronizan por defecto, con **Undo**. Si un cambio requiere una decisión, revisa las líneas propuestas en tu herramienta de IA o en Wenlan. También puedes ejecutar `wenlan rules review`.
+## ¿Por qué no usar Notion, Obsidian o un archivo de reglas?
 
-Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/latest) para macOS, Windows y Linux añade importaciones y conexión con un clic.
+- **Notion** encaja en toda una empresa que quiere una edición muy cuidada y bases de datos en un espacio alojado en la nube. Wenlan guarda las páginas como archivos en tu ordenador, y tus agentes de IA las leen, las actualizan y citan sus fuentes.
+- **Obsidian** encaja con las notas que escribes y enlazas tú. Wenlan hace que tus agentes de IA ayuden a escribirlas y mantenerlas al día. ¿Ya tienes una bóveda? Wenlan puede seguirla.
+- **Un archivo de reglas** basta para una herramienta en un repositorio. Wenlan ayuda cuando usas varias.
 
-**En equipo.** Un servidor de Wenlan para todos. [Guía del servidor de equipo](docs/team-server.md).
-
-- Los miembros pueden leer las páginas publicadas en Wenlan o buscarlas desde una herramienta de IA con una invitación de solo lectura.
-- El propietario puede compartir reglas y skills de texto con las herramientas del equipo. Los miembros pueden proponer cambios. Un propietario o administrador revisa los cambios de reglas, y el propietario revisa los de skills.
-- Los propietarios y administradores pueden bloquear reglas de seguridad o permisos para que Wenlan las entregue al final. Una herramienta de IA puede ignorar una regla escrita. Usa los permisos del repositorio para controlar el acceso.
-
-https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
-
-Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md). `wenlan connect` no tiene opción para GitHub Copilot CLI; la app lo configura. Para Copilot en VS Code, usa `wenlan connect vscode`.
-
-### Lo que recuerdan tus herramientas de IA
-
-En una carpeta vinculada a un Space, Claude Code y Codex pueden recibir hasta dos memorias que coincidan claramente con tu mensaje. Otras herramientas conectadas pueden buscarlas cuando las necesiten.
-
-Con un modelo en segundo plano configurado, Wenlan también lee por defecto las notas de memoria de Claude Code y Codex. Ejecuta `wenlan sources ai-memory` para ver qué se importó y cómo revertirlo. Usa `wenlan sources ai-memory stop` para desactivarlo. Usa `wenlan memories --held` para ver conflictos y `wenlan memories decide` para resolverlos. [Cómo se comparten las memorias](docs/release-notes/0.23.3.md).
-
-**Desde la versión 0.24.0**, puedes explorar memorias por proyecto y ver qué herramienta aportó cada una. Con un modelo en segundo plano, un proyecto con al menos 20 memorias se organiza solo en temas. Ejecuta `wenlan activity` para ver qué cambió y qué leyeron tus herramientas.
+[Más comparaciones](https://wenlan.app/learn).
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -121,16 +108,27 @@ Con un modelo en segundo plano configurado, Wenlan también lee por defecto las 
 
 ## Qué puedes traer
 
-- **Archivos y carpetas:** Markdown, texto, PDF con texto y DOCX. Una vez, o Wenlan vigila la carpeta.
-- **Obsidian y Logseq:** en sincronía o una sola vez. Tus notas empiezan en **Never**: la IA las lee pero no las cambia.
-- **Enlaces web:** pega un enlace en una página y se convierte en fuente.
-- **Gmail, Notion, Google Drive, Slack, GitHub:** tu IA los lee y guarda lo importante, con enlace al original.
-- **Chats de IA:** decisiones y hallazgos se guardan como memorias. También los ZIP de ChatGPT y Claude.
-- **Un repositorio de código:** tu herramienta de IA lee el código y escribe documentos ligados a él. [Más](#code-repository-wiki).
+- **Archivos y carpetas:** Markdown, texto, PDF con texto y DOCX. Impórtalos una vez o deja que Wenlan vigile la carpeta.
+- **Obsidian y Logseq:** Wenlan sigue tu bóveda. Tus notas no se modifican salvo que lo permitas.
+- **Enlaces web:** pega un enlace en una página y se convierte en una fuente.
+- **Chats de IA:** archivos ZIP exportados de ChatGPT y Claude.
+- **Gmail, Notion, Google Drive, Slack, GitHub:** tu herramienta de IA los lee y guarda lo importante, con un enlace.
+- **Un repositorio de código:** tu herramienta de IA escribe [documentos vinculados al código](#code-repository-wiki).
 
-También carpetas OKF. Los PDF escaneados necesitan extraer el texto antes. [Guía de importación](docs/import-guide.md).
+[Guía de importación](docs/import-guide.md).
 
 <a id="what-makes-wenlan-distinct"></a>
+<a id="dos-ciclos-de-vida-un-sistema-de-conocimiento-mantenido"></a>
+<a id="memoria-atómica"></a>
+<a id="página-mantenida"></a>
+<a id="markdown-local-que-funciona-con-obsidian"></a>
+<a id="mantén-el-conocimiento-al-día-y-conserva-su-historial"></a>
+<a id="qué-es-esto"></a>
+<a id="explora-y-organiza-tu-conocimiento"></a>
+<a id="conecta-tu-conocimiento"></a>
+<a id="explora-tu-grafo-de-conocimiento-personal"></a>
+<a id="recuperación-a-través-de-palabras-significado-y-conexiones"></a>
+<a id="usa-tu-conocimiento-con-ia"></a>
 <a id="why-is-wenlan-different"></a>
 <a id="two-lifecycles"></a>
 <a id="two-lifecycles-one-maintained-knowledge-system"></a>
@@ -159,43 +157,44 @@ También carpetas OKF. Los PDF escaneados necesitan extraer el texto antes. [Gu�
 <a id="put-your-knowledge-to-work-with-ai"></a>
 <a id="if-you-already-use-claude-code-on-your-notes"></a>
 
-<a id="dos-ciclos-de-vida-un-sistema-de-conocimiento-mantenido"></a>
-<a id="memoria-atómica"></a>
-<a id="página-mantenida"></a>
-<a id="markdown-local-que-funciona-con-obsidian"></a>
-<a id="mantén-el-conocimiento-al-día-y-conserva-su-historial"></a>
-<a id="qué-es-esto"></a>
-<a id="explora-y-organiza-tu-conocimiento"></a>
-<a id="conecta-tu-conocimiento"></a>
-<a id="explora-tu-grafo-de-conocimiento-personal"></a>
-<a id="recuperación-a-través-de-palabras-significado-y-conexiones"></a>
-<a id="usa-tu-conocimiento-con-ia"></a>
 <br>
 
-## Cómo se mantiene ordenada
+## Cómo se mantienen al día las páginas
 
-Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las mantiene al día.
+Tu herramienta de IA convierte lo que aportas en páginas enlazadas y con fuentes. Wenlan recuerda qué fuentes cita cada página, así que sabe a qué páginas afecta un cambio.
 
-<p align="center">
-  <img src="./docs/assets/wenlan-updates-history.animated.svg" alt="Flujo ilustrativo: chats de IA, documentos y carpetas (incluido Obsidian), código y contenido web entran en Steep. Escribe una página nueva a partir de varias memorias, fusiona páginas duplicadas y actualiza una página con una cita que comprueba contra la fuente; una página en «Preguntarme antes» espera tu aprobación. También encuentra un enlace nuevo y resuelve una contradicción quedándose con la afirmación más reciente, con la anterior recuperable desde el historial. La próxima vez que preguntes, tu herramienta de IA cita la página actualizada." width="100%">
-</p>
-<p>Ilustración basada en el comportamiento actual de actualización; no es una captura de la app.</p>
+**Steep** actualiza esas páginas juntas. Di a tu herramienta de IA «haz steep de mis páginas de Wenlan» y:
 
-- **Páginas con fuentes:** Wenlan rechaza una página si las citas no coinciden. Pasar no es prueba.
-- **Al día:** Si cambia una fuente, una memoria o el código citado, se marcan las páginas afectadas.
-- **Tú decides qué cambia la IA:** Bloquea una página y cada cambio de la IA espera tu OK. Restauras cualquier versión.
-- **Dos formas:** tu IA mientras trabaja (por defecto) o un modelo en segundo plano. [Guía de Steep](docs/steep.md).
-- **Skills.** Abre una sugerencia para ver los cambios, actualizar todas las herramientas o descartarla. [Controles de skills y plugins](docs/release-notes/0.23.5.md).
-- **En tu herramienta de IA:** nombra Wenlan y pide. El plugin añade `/wenlan`. [Comandos](plugin/skills/README.md).
-- **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA. En el navegador, añade carpetas y archivos desde la app o con `wenlan sources add`.
+1. actualizará las páginas marcadas con sus fuentes actuales,
+2. incorporará las notas nuevas a las páginas adecuadas o creará una página,
+3. hará que Wenlan compruebe las citas antes de guardar una página.
 
-https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
+Para que ocurra solo, activa Steep automático y elige un modelo local o en la nube. Trabaja mientras tu ordenador está inactivo y también puede fusionar memorias repetidas escritas por la IA.
 
-https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+- **Una coincidencia no es una prueba:** La comprobación compara palabras. Wenlan rechaza una página escrita por IA cuando la mayoría de sus citas no coincide.
+- **Una respuesta, no dos:** Con Steep automático activado, cuando las notas propias de Claude Code o Codex contradicen una memoria guardada, Wenlan puede dejar de usar esa memoria hasta que elijas la correcta.
+- **Tú decides:** Bloquea una página y todos los cambios de la IA en ella esperarán tu aprobación. Algunas actualizaciones de las páginas que escribiste también esperan. Puedes restaurar cualquier versión anterior de una página y ejecutar `wenlan activity` para ver qué herramienta cambió qué.
+- **Las decisiones vuelven solas:** Vincula una carpeta a un Space, tu área para un proyecto. Codex, y Claude Code con el [plugin de Wenlan](docs/setup-with-ai.md#claude-code), recibirán las memorias guardadas que coincidan claramente con tu mensaje.
 
-https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
+[Cómo funciona](docs/steep.md).
 
-¿Ya usas Claude Code con una carpeta de notas? Sigue. Wenlan añade comprobación de citas.
+<a id="team"></a>
+
+<br>
+
+## En equipo
+
+- **Tu propio servidor:** Monta un servidor de Wenlan en un ordenador que controles.
+- **Páginas:** Tus compañeros leen las páginas publicadas en Wenlan o desde sus propias herramientas de IA con una invitación de solo lectura.
+- **Reglas y skills:** El propietario puede compartir reglas y skills de texto con todos, y los miembros pueden proponer cambios para su revisión. Una herramienta de IA puede ignorar una regla escrita, así que usa los permisos del repositorio para controlar el acceso.
+
+[Guía del servidor de equipo](docs/team-server.md).
+
+**Comparte una página con un compañero (23 s)**
+
+https://github.com/user-attachments/assets/e4ffeaeb-a919-4990-ab8b-50d7c3dd1758
+
+Pantallas reales de Wenlan con datos de ejemplo.
 
 <a id="code-repository-wiki"></a>
 <a id="a-wiki-for-your-code-repository"></a>
@@ -204,20 +203,29 @@ https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
 
 ## Documentación para tu repositorio de código
 
-En un repositorio, tu herramienta de IA lee el código y escribe un resumen y una página por cada parte.
-
 ```sh
 cd your-repo
 wenlan init
 ```
 
-Conecta tus herramientas de IA y pregunta por la pull request diaria. Con el plugin, `/wenlan docs` los escribe ya.
+Tu herramienta de IA escribe un resumen general y una página por cada parte, y enlaza las frases clave con el código que las respalda. Cuando el código cambia, ves qué frases conviene revisar. Puedes publicar las actualizaciones como una pull request, que también corrige frases de tus documentos existentes que ya no coinciden con el código. Se conservan tus propias ediciones en el repositorio, y las páginas que citan tus memorias privadas quedan fuera.
 
-- **Ligada al código:** Cada frase clave apunta a las líneas de código de las que salió. Si cambian, lo ves.
-- **Como pull request:** Las páginas entran en el repositorio como pull request, al pulsar el botón o a diario.
-- **También la documentación:** La misma pull request corrige frases que el código ya no respalda.
-- **También las reglas:** Las reglas del proyecto van a `AGENTS.md`, para las herramientas del equipo.
-- **Tus ediciones se quedan:** Lo editado en el repositorio se conserva. Tus memorias quedan fuera.
+<a id="models-and-privacy"></a>
+<a id="data-and-privacy"></a>
+
+<br>
+
+## Datos y privacidad
+
+- Tu biblioteca está en tu ordenador. Las páginas son archivos Markdown.
+- Una herramienta de IA en la nube puede enviar a su proveedor lo que lee de Wenlan, como cualquier archivo que lee.
+- Un servidor de equipo solo recibe lo que compartes con él. Lee una página antes de compartirla.
+- **Steep automático** está desactivado en las instalaciones nuevas. Si lo activas, Wenlan también lee las notas propias de Claude Code y Codex y tus conversaciones con ellos, y guarda los puntos clave como memorias. Cualquier modelo en la nube que elijas recibe el texto con el que trabaja. Anthropic recibe texto de esas notas y conversaciones, a través de tu modelo de Anthropic o del Claude Code que tengas instalado. `wenlan steep disable` lo desactiva.
+- Cuando traspasas un trabajo, Wenlan puede añadirle mensajes posteriores de esa conversación, incluso con Steep automático desactivado.
+- Las estadísticas de uso están desactivadas por defecto.
+- **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives.
+
+[Detalles de privacidad](docs/PRIVACY.md) · [Copias de seguridad y desinstalación](docs/setup-and-data.es-ES.md#backup-and-removal)
 
 <a id="what-wenlan-is-not"></a>
 <a id="retrieval"></a>
@@ -228,23 +236,11 @@ Conecta tus herramientas de IA y pregunta por la pull request diaria. Con el plu
 
 ## Para lectores técnicos
 
-**Una base de conocimiento local.** La app, la CLI y las herramientas de IA conectadas leen y escriben a través del servicio local de Wenlan. Las páginas son archivos Markdown. Las memorias, relaciones e índices de búsqueda se guardan en libSQL local. El servicio, la CLI y el servidor MCP están escritos en Rust. La app de escritorio usa Tauri con React y TypeScript. Una biblioteca de equipo sirve las páginas publicadas directamente desde el servidor de equipo.
-
-<p align="center">
-  <img src="./docs/assets/wenlan-architecture-es-ES.png" alt="Vista de la arquitectura: la app y las herramientas de IA comparten una base de conocimiento local, con modelos opcionales para la organización en segundo plano." width="100%">
-</p>
-
-- **Recuperación:** SQLite FTS5 encuentra términos exactos y los embeddings BGE en un índice DiskANN de libSQL encuentran significados parecidos, combinados con Reciprocal Rank Fusion (RRF) ponderado. La búsqueda básica no necesita clave de API. Los enlaces entre entidades compartidas suben las memorias relacionadas, y un reranking opcional con cross-encoder afina el orden. Elegir un Espacio limita los resultados a ese proyecto.
-- **Grafo:** Con un modelo de enriquecimiento, la extracción y resolución de entidades enlaza las menciones de una misma persona, proyecto o concepto en distintas fuentes. Label Propagation (por defecto) o Leiden agrupan los temas relacionados.
-- **Memorias:** Los hallazgos se guardan como memorias pequeñas y separadas, así que se puede encontrar una sin cargar una conversación o página entera.
-
-[Recuperación, evidencias y modelos](docs/technical-foundations.md).
+Escrito en Rust, con una app de escritorio en Tauri y React. La app, la CLI y el servidor MCP comparten un servicio local. La búsqueda combina palabras exactas (SQLite FTS5) y significado (embeddings locales), y no necesita clave de API. [Recuperación, evidencia y modelos](docs/technical-foundations.md).
 
 <a id="evaluation"></a>
 
-### Evaluación
-
-Estas mediciones de LongMemEval (LME) evalúan la recuperación de conocimiento guardado, no la calidad de las respuestas de IA. Recall@5 mide cuánto material relevante aparece entre los cinco primeros resultados.
+Recuperación en LongMemEval. Mide si se encuentra el conocimiento guardado correcto, no la calidad de las respuestas de la IA. [Método](docs/eval/README.md).
 
 <!-- EVAL_SNAPSHOT_START -->
 | Benchmark | Recall@5 | MRR | NDCG@10 |
@@ -253,63 +249,20 @@ Estas mediciones de LongMemEval (LME) evalúan la recuperación de conocimiento 
 | LME_S (deep, 90 Q) | 87.7% | 0.815 | 0.822 |
 <!-- EVAL_SNAPSHOT_END -->
 
-En una prueba con 10.000 páginas (páginas generadas, M2 Pro con 16 GB, v0.20.0), la búsqueda en la App respondió en 11 a 50 ms, el reinicio tardó menos de 0,3 s y la memoria llegó a un máximo de unos 1,2 GB. Con la corrección de búsqueda de 0.20.1, la búsqueda de las herramientas de IA encontró las 30 palabras raras de prueba en esa biblioteca.
-
-Al importar una bóveda de Obsidian de 10.000 notas en 0.20.2 (notas inventadas, Mac M2 Pro con 16 GB, compilación de depuración, Claude Code escribiendo las páginas): se puede buscar a los 15 s, la primera página llega en unos 2 minutos y 8 páginas con citas en unos 4 minutos.
-
-[Método de evaluación y detalles del benchmark](docs/eval/README.md).
-
-<a id="models-and-privacy"></a>
-<a id="data-and-privacy"></a>
-
-<br>
-
-## Datos y privacidad
-
-- Las páginas son archivos Markdown en tu ordenador y solo van adonde tú las envías.
-- Un servidor de equipo recibe las páginas, reglas y skills que compartes con él. Tus memorias personales y archivos fuente originales quedan fuera de la biblioteca del equipo. Revisa el contenido de una página antes de compartirla.
-- Exporta las páginas que cumplan los requisitos como una carpeta Open Knowledge Format (OKF).
-- Una herramienta de IA en la nube puede enviar lo que recupera a su proveedor, y un modelo en la nube recibe el material que procesa, así que el almacenamiento local no mantiene locales esas interacciones.
-- Las estadísticas de uso están desactivadas por defecto.
-
-**Web access (experimental):** Activa **Web access** en Settings para que clientes web de IA como Claude, ChatGPT o Muse puedan buscar en tu biblioteca o en un Espacio elegido, y leer tus reglas y skills, mientras tu ordenador está conectado. Al permitir una app, elige solo búsqueda o búsqueda y escritura; una app con escritura también puede añadir, editar y borrar, y las apps de IA pueden preguntarte antes de cada cambio. Las consultas y los resultados pasan por un relay. Consulta los [límites de privacidad](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector).
-
-[Ubicación de archivos, copias de seguridad y eliminación](docs/setup-and-data.es-ES.md#backup-and-removal) · [Detalles de red y privacidad](docs/PRIVACY.md#when-wenlan-reaches-the-network).
-
 <a id="learn-more"></a>
 <a id="whats-new"></a>
-
+<a id="offline-queue-outbox"></a>
 <a id="cola-offline-outbox"></a>
 
 <br>
 
-## Leer más
+## Más información
 
-- [Primeros pasos e instalación](docs/setup-and-data.es-ES.md#installation)
-- [Conectar una herramienta de IA](docs/setup-with-ai.md)
-- [Fuentes e importaciones](docs/import-guide.md)
-- [Archivos locales, copias y uso sin conexión](docs/setup-and-data.es-ES.md)
-- [Privacidad](docs/PRIVACY.md)
-- [Diagnóstico e incidencias](https://wenlan.app/docs/diagnostics-and-issue-reports)
-- [Servidor de equipo](docs/team-server.md)
-- [Novedades de cada versión](CHANGELOG.md)
-- [Índice completo de documentación](docs/README.md)
-
-<br>
-
-## Contribuir
-
-Únete a la [comunidad de Discord](https://discord.gg/nmzVTTU3HG). Informa de errores o pide funciones en [GitHub issues](https://github.com/wenlan-app/wenlan/issues); son públicos, así que oculta secretos y datos personales.
-
-Para contribuir con código o documentación, consulta [Contribuir](.github/CONTRIBUTING.md), [Seguridad](.github/SECURITY.md) y el [Código de Conducta](.github/CODE_OF_CONDUCT.md).
+[Documentación](docs/README.md) · [Novedades](CHANGELOG.md) · [Informar de un problema](https://wenlan.app/docs/diagnostics-and-issue-reports) · [Discord](https://discord.gg/nmzVTTU3HG) · [Contribuir](.github/CONTRIBUTING.md) · [Seguridad](.github/SECURITY.md) · [Código de conducta](.github/CODE_OF_CONDUCT.md)
 
 <a id="code-signing-policy"></a>
 
-<br>
-
-## Política de firma de código
-
-Consulta los [detalles de firma y notarización por plataforma](docs/code-signing.md).
+[Firma de código](docs/code-signing.md)
 
 <a id="license"></a>
 
@@ -317,12 +270,8 @@ Consulta los [detalles de firma y notarización por plataforma](docs/code-signin
 
 ## Licencia
 
-El runtime local, la CLI, el servidor MCP, los tipos compartidos y los plugins usan [Apache-2.0](LICENSE). La aplicación de escritorio y su frontend usan [AGPL-3.0-only](app/LICENSE); si ejecutas una versión modificada como servicio de red, debes ofrecer su código fuente a los usuarios.
+El runtime local, la CLI, el servidor MCP, los tipos compartidos y los plugins usan [Apache-2.0](LICENSE). La app de escritorio y su frontend usan [AGPL-3.0-only](app/LICENSE).
 
 <a id="acknowledgments"></a>
 
-<br>
-
-## Linaje y proyectos afines
-
-Wenlan toma su nombre del Pabellón Wenlan y continúa las tradiciones de LLM-wiki y agent-memory: [la nota LLM-wiki de Karpathy](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f), [la propuesta de Rohitg00](https://gist.github.com/rohitg00/2067ab416f7bbe447c1977edaaa681e2) y [nashsu/llm_wiki](https://github.com/nashsu/llm_wiki). Para documentar código, el proyecto más afín es [OpenWiki](https://github.com/langchain-ai/openwiki); la pull request diaria de Wenlan sigue su patrón.
+Wenlan toma su nombre del pabellón Wenlan. Se basa en la [nota LLM-wiki de Karpathy](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f), la [propuesta de Rohitg00](https://gist.github.com/rohitg00/2067ab416f7bbe447c1977edaaa681e2) y [nashsu/llm_wiki](https://github.com/nashsu/llm_wiki). Su documentación de código sigue a [OpenWiki](https://github.com/langchain-ai/openwiki).
