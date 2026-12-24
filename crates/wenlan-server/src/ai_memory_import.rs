@@ -255,6 +255,11 @@ async fn follow_with_facts(
         return Err(ALREADY_RUNNING.into());
     }
     let _running = Running;
+    let watched = model.map(|inner| gates::Watched {
+        inner,
+        refused: Default::default(),
+    });
+    let model = watched.as_ref().map(|m| m as &dyn LlmProvider);
     let Some(mut record) = db.ai_memory_import().await.map_err(|e| e.to_string())? else {
         return Err("following AI tools' memory is off".into());
     };
@@ -545,8 +550,15 @@ async fn follow_with_facts(
         return result;
     };
     let current = db.ai_memory_ledger().await.map_err(err)?;
-    // The model answered when asked at the start of this pass.
-    let model_answered = model_up == Some(true);
+    // The model answered when asked at the start of this pass, and can still
+    // be used: a background model reads as unavailable once background AI is
+    // off, and the calls it refused then judged nothing, so those holds wait
+    // for a later pass.
+    let model_answered = model_up == Some(true)
+        && model.is_some_and(|m| m.is_available())
+        && !watched
+            .as_ref()
+            .is_some_and(|m| m.refused.load(std::sync::atomic::Ordering::SeqCst));
     for (row, reason, content) in retried {
         if gates::key_tool(&row.key)
             .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
@@ -717,13 +729,17 @@ pub async fn follow_in_background(
 ) -> Result<Option<AiMemoryImport>, String> {
     use wenlan_core::db::ai_memory_import::Following;
     let err = |e: wenlan_core::WenlanError| e.to_string();
+    // Background AI may have gone off while the tools were read (the caller
+    // asked just before): then following neither starts by itself nor runs
+    // a pass.
+    let ai_on = || wenlan_core::config::load_config().background_ai_enabled();
     let mut seen = None;
     let record = match db.ai_memory_following().await.map_err(err)? {
         Following::Off => return Ok(None),
         Following::On(record) => record,
         Following::Undecided => {
             let here = scan_now().await?;
-            if !start_by_itself(db, &here).await? {
+            if !ai_on() || !start_by_itself(db, &here).await? {
                 return Ok(None);
             }
             seen = Some(here);
@@ -740,6 +756,9 @@ pub async fn follow_in_background(
         Some(seen) => seen,
         None => scan_now().await?,
     };
+    if !ai_on() {
+        return Ok(None);
+    }
     follow(db, Some(model), writer, seen).await.map(Some)
 }
 
@@ -1324,7 +1343,9 @@ pub async fn handle_run(
 /// memories takes a while. While a pass runs, this one waits for it and
 /// then reads the tools again.
 async fn pass_in_background(state: crate::state::SharedState, db: std::sync::Arc<MemoryDB>) {
-    let model = crate::things_intake::group_model(&state).await;
+    // The person asked for it: once started it is not cut short when
+    // background AI goes off, though it still needs it on to start.
+    let model = crate::things_intake::asked_group_model_while_on(&state).await;
     struct Asked;
     impl Drop for Asked {
         fn drop(&mut self) {
