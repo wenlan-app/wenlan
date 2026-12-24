@@ -3701,9 +3701,17 @@ pub async fn list_agent_activity(
     limit: Option<usize>,
     agent_name: Option<String>,
     since: Option<i64>,
+    changes_only: Option<bool>,
+    reads_only: Option<bool>,
 ) -> Result<Vec<AgentActivityRow>, String> {
     let client = daemon_client(&state).await;
     let mut path = format!("/api/activities?limit={}", limit.unwrap_or(50));
+    if changes_only == Some(true) {
+        path.push_str("&changes_only=true");
+    }
+    if reads_only == Some(true) {
+        path.push_str("&reads_only=true");
+    }
     if let Some(name) = agent_name {
         path.push_str(&format!(
             "&agent_name={}",

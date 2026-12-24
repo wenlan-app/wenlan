@@ -6869,11 +6869,15 @@ export async function listAgentActivity(
   limit?: number,
   agentName?: string,
   since?: number,
+  only?: "changes" | "reads",
 ): Promise<AgentActivityItem[]> {
   return invoke("list_agent_activity", {
     limit: limit ?? 50,
     agentName: agentName ?? null,
     since: since ?? null,
+    // Leaves reads, or changes, out before the limit, so one never pushes the other out.
+    changesOnly: only === "changes" || null,
+    readsOnly: only === "reads" || null,
   });
 }
 

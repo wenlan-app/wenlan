@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
 import { ActivityAsks } from "./activity/ActivityAsks";
-import { activityVisitStart, markPageShown, moveActivityVisit, pageLastShown } from "../../lib/lastLooked";
+import { activityVisitStart, markPageShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
 import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
 
 const activityMock = vi.hoisted(() => vi.fn());
@@ -27,7 +27,11 @@ vi.mock("../../lib/tauri", () => ({
   listHeldSkills: heldSkillsMock,
   distillReview: vi.fn().mockResolvedValue({ pending: [], orphan_topics: [] }),
   listRefinements: vi.fn().mockResolvedValue({ proposals: [] }),
-  listAgentActivity: activityMock,
+  // Like the daemon: asked for changes, or reads, only, it leaves the other side out.
+  listAgentActivity: (...args: unknown[]) => Promise.resolve(activityMock(...args)).then((rows) =>
+    args[3] && Array.isArray(rows)
+      ? rows.filter((row: AgentActivityItem) => (args[3] === "reads") === ["search", "read", "page_read", "skill_read", "personal_rules_read", "held_skill_read"].includes(row.action))
+      : rows),
   listAgents: agentsMock,
   listRecentVersionChanges: versionsMock,
   getPageVersion: versionTextMock,
@@ -541,6 +545,10 @@ describe("private Activity", () => {
   const now = Math.floor(Date.now() / 1000);
   const read = (id: number, ago: number, title: string, agent_name = "codex") =>
     activity({ id, timestamp: now - ago, agent_name, action: "page_read", detail: JSON.stringify({ page_title: title }) });
+  // A change, which the person's side lists first: it reads `reported on a rule from "title"`.
+  const changed = (id: number, ago: number, title: string, agent_name = "codex") =>
+    activity({ id, timestamp: now - ago, agent_name, action: "skill_reported", detail: JSON.stringify({ page_title: title }) });
+  const readView = async () => userEvent.selectOptions(await screen.findByRole("combobox", { name: "Action" }), "Read");
   const options = (select: HTMLElement) => Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
 
   beforeEach(async () => {
@@ -557,12 +565,12 @@ describe("private Activity", () => {
 
   it("shows what waits, then what is new since the last visit, then earlier, newest first", async () => {
     // A visit in an earlier session saw one event.
-    activityMock.mockResolvedValue([read(1, 200, "Seen")]);
+    activityMock.mockResolvedValue([changed(1, 200, "Seen")]);
     const before = renderActivityFeed(undefined, { privateActivity: true });
-    await screen.findByText(/“Seen”/);
+    await screen.findByText(/"Seen"/);
     before.unmount();
     sessionStorage.clear();
-    activityMock.mockResolvedValue([read(3, 10, "Newest"), read(2, 50, "Also new"), read(1, 200, "Seen")]);
+    activityMock.mockResolvedValue([changed(3, 10, "Newest"), changed(2, 50, "Also new"), changed(1, 200, "Seen")]);
     const lead = <ActivityAsks waitingTitle="Waiting for you" onOpenPage={vi.fn()} />;
 
     const { unmount, container } = renderActivityFeed(undefined, { privateActivity: true, lead });
@@ -577,7 +585,7 @@ describe("private Activity", () => {
       screen.getByText(/Newest/),
       screen.getByText(/Also new/),
       screen.getByRole("heading", { name: "Earlier" }),
-      screen.getByText(/“Seen”/),
+      screen.getByText(/"Seen"/),
       fold,
     ];
     inOrder.slice(1).forEach((node, i) =>
@@ -604,7 +612,7 @@ describe("private Activity", () => {
     markPageShown("private", "activity-id", 1);
     moveActivityVisit();
     markPageShown("private", "activity-id", 2);
-    activityMock.mockResolvedValue([read(2, 10, "Later"), read(1, 50, "Seen")]);
+    activityMock.mockResolvedValue([changed(2, 10, "Later"), changed(1, 50, "Seen")]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const feed = (privateActivity: boolean) => (
       <QueryClientProvider client={queryClient}>
@@ -614,7 +622,7 @@ describe("private Activity", () => {
 
     // Teams still loading, or a team's side: the row's ask moves nothing.
     const { rerender } = render(feed(false));
-    await screen.findByText(/“Later”/);
+    await screen.findByText(/"Later"/);
     expect(activityVisitStart()).toBe(1);
 
     rerender(feed(true));
@@ -631,14 +639,14 @@ describe("private Activity", () => {
     let answer!: (items: AgentActivityItem[]) => void;
     activityMock.mockReturnValue(new Promise<AgentActivityItem[]>((resolve) => { answer = resolve; }));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(["agentActivity"], [read(2, 50, "Kept")], { updatedAt: 0 });
+    queryClient.setQueryData(["agentActivity", "changes"], [changed(2, 50, "Kept")], { updatedAt: 0 });
     render(<QueryClientProvider client={queryClient}><ActivityFeed onNavigateMemory={vi.fn()} privateActivity /></QueryClientProvider>);
 
     // A list kept from before says nothing yet.
-    await screen.findByText(/“Kept”/);
+    await screen.findByText(/"Kept"/);
     expect(pageLastShown("private", "activity-id")).toBe(100);
 
-    await act(async () => answer([read(3, 10, "Fresh"), read(2, 50, "Kept")]));
+    await act(async () => answer([changed(3, 10, "Fresh"), changed(2, 50, "Kept")]));
 
     await waitFor(() => expect(pageLastShown("private", "activity-id")).toBe(3));
     expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
@@ -652,7 +660,7 @@ describe("private Activity", () => {
     renderActivityFeed(undefined, { privateActivity: true });
 
     if (when === "while this tab's list is on its way") markPageShown("private", "activity-id", 8);
-    await act(async () => answer([read(5, 10, "Mine", "person"), read(4, 50, "Tool's")]));
+    await act(async () => answer([changed(5, 10, "Mine", "person"), changed(4, 50, "Tool's")]));
     const who = await screen.findByRole("combobox", { name: "Who" });
     if (when === "after this tab read its list") markPageShown("private", "activity-id", 8);
     // A filter shows the list already held, not one just read.
@@ -665,26 +673,26 @@ describe("private Activity", () => {
   it("drops this tab's visit start once another tab's reset left the seen mark below it", async () => {
     markPageShown("private", "activity-id", 100);
     moveActivityVisit();
-    activityMock.mockResolvedValue([read(100, 200, "Old")]);
+    activityMock.mockResolvedValue([changed(100, 200, "Old")]);
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
     await screen.findByRole("heading", { name: "Earlier" });
 
     // Another tab read the swapped library: it forgot the mark and wrote its own.
     localStorage.clear();
     markPageShown("private", "activity-id", 3);
-    activityMock.mockResolvedValue([read(4, 10, "Fresh"), read(3, 50, "Kept")]);
+    activityMock.mockResolvedValue([changed(4, 10, "Fresh"), changed(3, 50, "Kept")]);
     await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
 
-    await screen.findByText(/“Fresh”/);
+    await screen.findByText(/"Fresh"/);
     expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
   });
 
   it("splits nothing into new and earlier before any visit was recorded", async () => {
-    activityMock.mockResolvedValue([read(1, 10, "Plan")]);
+    activityMock.mockResolvedValue([changed(1, 10, "Plan")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
-    await screen.findByText(/“Plan”/);
+    await screen.findByText(/"Plan"/);
     expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
   });
 
@@ -767,7 +775,7 @@ describe("private Activity", () => {
 
   it("says who did each row and never calls a writer it cannot place You", async () => {
     const writers = ["person", "codex", "daemon", "wenlan-cli", "shared_person:amy", "person:01a10ab0-1111-4222-8333-444455556666", "unknown"];
-    activityMock.mockResolvedValue(writers.map((name, i) => read(i + 1, i + 1, `Page ${i}`, name)));
+    activityMock.mockResolvedValue(writers.map((name, i) => changed(i + 1, i + 1, `Page ${i}`, name)));
 
     renderActivityFeed(undefined, { privateActivity: true });
 
@@ -778,7 +786,7 @@ describe("private Activity", () => {
   });
 
   it("filters by Who in place of Agent, on the private side only", async () => {
-    activityMock.mockResolvedValue([read(1, 10, "Mine", "person"), read(2, 20, "Tool's"), read(3, 30, "Worker's", "daemon")]);
+    activityMock.mockResolvedValue([changed(1, 10, "Mine", "person"), changed(2, 20, "Tool's"), changed(3, 30, "Worker's", "daemon")]);
 
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
 
@@ -802,13 +810,13 @@ describe("private Activity", () => {
   });
 
   it("does not count as seen what a filter hides", async () => {
-    activityMock.mockResolvedValue([read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
+    activityMock.mockResolvedValue([changed(1, 100, "Tool's"), changed(2, 200, "Mine", "person")]);
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Who" }), "Codex");
 
-    activityMock.mockResolvedValue([read(3, 10, "Hidden", "person"), read(4, 50, "Fresh"), read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
+    activityMock.mockResolvedValue([changed(3, 10, "Hidden", "person"), changed(4, 50, "Fresh"), changed(1, 100, "Tool's"), changed(2, 200, "Mine", "person")]);
     await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
-    await screen.findByText(/“Fresh”/);
+    await screen.findByText(/"Fresh"/);
 
     expect(pageLastShown("private", "activity-id")).toBe(2);
   });
@@ -826,7 +834,7 @@ describe("private Activity", () => {
       ["bot-a", "by Helper", "Helper (bot-a)"],
       ["bot-b:01a10ab0-1111-4222-8333-444455556666", "by Helper", "Helper (bot-b)"],
     ] as const;
-    activityMock.mockResolvedValue(writers.map(([name], i) => read(i + 1, i + 1, `Page ${i}`, name)));
+    activityMock.mockResolvedValue(writers.map(([name], i) => changed(i + 1, i + 1, `Page ${i}`, name)));
 
     renderActivityFeed(undefined, { privateActivity: true });
 
@@ -836,7 +844,7 @@ describe("private Activity", () => {
     expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(writers.map(([, row]) => row));
     for (const [, , option] of writers) {
       await userEvent.selectOptions(who, option);
-      expect(writers.flatMap((_, i) => (screen.queryByText(new RegExp(`“Page ${i}”`)) ? [i] : [])), option)
+      expect(writers.flatMap((_, i) => (screen.queryByText(new RegExp(`"Page ${i}"`)) ? [i] : [])), option)
         .toEqual(writers.flatMap(([, , other], i) => (other === option ? [i] : [])));
     }
   });
@@ -848,17 +856,18 @@ describe("private Activity", () => {
     unmount();
     sessionStorage.clear();
 
-    activityMock.mockResolvedValue([read(1, 10, "Later")]);
+    activityMock.mockResolvedValue([changed(1, 10, "Later")]);
     renderActivityFeed(undefined, { privateActivity: true });
 
     expect(await screen.findByRole("heading", { name: "New since you were last here" })).toBeInTheDocument();
   });
 
   it("keeps a read from before the last visit apart from the same read after it", async () => {
-    markPageShown("private", "activity-id", 1);
+    markPageShown("private", READS_SEEN, 1);
     activityMock.mockResolvedValue([read(2, 10, "Plan"), read(1, 50, "Plan")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
+    await readView();
 
     await screen.findByRole("heading", { name: "New since you were last here" });
     expect(screen.getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
@@ -870,6 +879,7 @@ describe("private Activity", () => {
     activityMock.mockResolvedValue([read(1, 10, "Plan", "bot-a"), read(2, 20, "Plan", "bot-b")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
+    await readView();
 
     await screen.findAllByText("by Helper");
     expect(screen.getAllByText("by Helper")).toHaveLength(2);
@@ -880,25 +890,143 @@ describe("private Activity", () => {
     activityMock.mockResolvedValue([read(1, 10, "Plan"), read(2, 20, "Plan", "codex-mcp-client")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
+    await readView();
 
     await screen.findByText("by Codex");
     expect(screen.getByText("by Codex MCP Client")).toBeInTheDocument();
   });
 
   it("decides what is new by the event id alone, whatever the clock says", async () => {
-    activityMock.mockResolvedValue([read(1, 10, "Seen")]);
+    activityMock.mockResolvedValue([changed(1, 10, "Seen")]);
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
-    await screen.findByText(/“Seen”/);
+    await screen.findByText(/"Seen"/);
     unmount();
     sessionStorage.clear();
 
     // Written later, with an older timestamp.
-    activityMock.mockResolvedValue([read(1, 10, "Seen"), read(2, 500, "Late")]);
+    activityMock.mockResolvedValue([changed(1, 10, "Seen"), changed(2, 500, "Late")]);
     renderActivityFeed(undefined, { privateActivity: true });
 
     const fresh = (await screen.findByRole("heading", { name: "New since you were last here" })).closest("section")!;
-    expect(within(fresh).getByText(/“Late”/)).toBeInTheDocument();
-    expect(within(fresh).queryByText(/“Seen”/)).toBeNull();
+    expect(within(fresh).getByText(/"Late"/)).toBeInTheDocument();
+    expect(within(fresh).queryByText(/"Seen"/)).toBeNull();
+  });
+
+  it("asks for changes only on the person's side, so reads never push a change out", async () => {
+    const reads = Array.from({ length: 100 }, (_, i) => read(i + 2, i + 1, `Read ${i}`));
+    activityMock.mockResolvedValue([...reads, changed(1, 500, "Plan")]);
+
+    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByText(/"Plan"/)).toBeInTheDocument();
+    expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "changes");
+    expect(screen.queryByText(/“Read 0”/)).toBeNull();
+
+    // A team's side asks as before, with no flag.
+    unmount();
+    activityMock.mockClear();
+    renderActivityFeed();
+    await screen.findByText(/“Read 0”/);
+    expect(activityMock.mock.calls.every((call) => call[3] === undefined)).toBe(true);
+  });
+
+  it("lists what tools read under Action's Read entry, and only that", async () => {
+    activityMock.mockResolvedValue([read(3, 10, "Notes"), changed(2, 20, "Plan"), read(1, 30, "Notes", "claude-code")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    const action = await screen.findByRole("combobox", { name: "Action" });
+    expect(options(action)).toEqual(["Action", "Rules reported", "Read"]);
+    expect(screen.queryByText(/“Notes”/)).toBeNull();
+    await readView();
+    expect(screen.getAllByText(/“Notes”/)).toHaveLength(2);
+    expect(screen.queryByText(/"Plan"/)).toBeNull();
+  });
+
+  it("offers and fills Read when the newest 100 events hold no read", async () => {
+    const changes = Array.from({ length: 100 }, (_, i) => changed(i + 2, i + 1, `Change ${i}`));
+    activityMock.mockImplementation(async (...args: unknown[]) =>
+      args[3] === "reads" ? [read(1, 500, "Notes")] : changes);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    const action = await screen.findByRole("combobox", { name: "Action" });
+    await waitFor(() => expect(options(action)).toContain("Read"));
+    await readView();
+    expect(await screen.findByText(/“Notes”/)).toBeInTheDocument();
+    expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "reads");
+  });
+
+  it("does not count reads as seen while only changes are on screen", async () => {
+    markPageShown("private", "activity-id", 0);
+    markPageShown("private", READS_SEEN, 0);
+    activityMock.mockResolvedValue([read(3, 10, "Notes"), changed(2, 20, "Plan"), read(1, 30, "Draft")]);
+    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText(/"Plan"/);
+    await waitFor(() => expect(pageLastShown("private", "activity-id")).toBe(2));
+    expect(pageLastShown("private", READS_SEEN)).toBe(0);
+    unmount();
+
+    // The next visit has seen the change, and none of the reads.
+    renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
+    await readView();
+    const fresh = (await screen.findByRole("heading", { name: "New since you were last here" })).closest("section")!;
+    expect(within(fresh).getByText(/“Notes”/)).toBeInTheDocument();
+    expect(within(fresh).getByText(/“Draft”/)).toBeInTheDocument();
+  });
+
+  it("does not count changes as seen while only reads are on screen", async () => {
+    activityMock.mockResolvedValue([read(2, 10, "Notes"), changed(1, 20, "Plan")]);
+    const { queryClient, unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText(/"Plan"/);
+    await readView();
+    await screen.findByText(/“Notes”/);
+
+    // A change and a read arrive while reads are on screen.
+    activityMock.mockResolvedValue([read(4, 5, "Later"), changed(3, 8, "New plan"), read(2, 10, "Notes"), changed(1, 20, "Plan")]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+    await screen.findByText(/“Later”/);
+    await waitFor(() => expect(pageLastShown("private", READS_SEEN)).toBe(4));
+    expect(pageLastShown("private", "activity-id")).toBe(1);
+    unmount();
+
+    renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
+    const fresh = (await screen.findByRole("heading", { name: "New since you were last here" })).closest("section")!;
+    expect(within(fresh).getByText(/"New plan"/)).toBeInTheDocument();
+    expect(within(fresh).queryByText(/"Plan"/)).toBeNull();
+  });
+
+  it("does not count as seen a change that your own saves pushed off the list", async () => {
+    activityMock.mockResolvedValue([changed(1, 500, "Plan")]);
+    versionsMock.mockResolvedValue(Array.from({ length: 100 }, (_, i) => save(`p${i}`, 2, i + 1)));
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await waitFor(() => expect(pageLastShown("private", "activity-saves")).toBeDefined());
+    expect(screen.queryByText(/"Plan"/)).toBeNull();
+    expect(pageLastShown("private", "activity-id")).toBe(0);
+  });
+
+  it("says so when what tools read could not be read, and keeps the changes", async () => {
+    activityMock.mockImplementation(async (...args: unknown[]) => {
+      if (args[3] === "reads") throw new Error("reads failed");
+      return [changed(1, 10, "Plan")];
+    });
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recent activity.");
+    expect(screen.getByText(/"Plan"/)).toBeInTheDocument();
+  });
+
+  it("splits no reads into new and earlier before reads were ever on screen", async () => {
+    activityMock.mockResolvedValue([read(2, 10, "Notes"), read(1, 50, "Draft")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+    await readView();
+
+    await screen.findByText(/“Notes”/);
+    expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
   });
 
   it("reads a team row as before: the word says who, and one display name folds reads", async () => {
@@ -960,6 +1088,51 @@ describe("private Activity", () => {
     expect(writers()).toEqual(["by Codex", "by a tool with no name", "by a tool with no name", "by you", "by you"]);
   });
 
+  it("counts as seen an event your own save stood for, so it is not new once the save is gone", async () => {
+    const created = { ...change(2, 100, "unknown", "p1"), action: "page_create" };
+    activityMock.mockResolvedValue([created, changed(1, 500, "Plan")]);
+    versionsMock.mockResolvedValue([save("p1", 1, 100, "person_create")]);
+    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("by you");
+    await waitFor(() => expect(pageLastShown("private", "activity-id")).toBe(2));
+    unmount();
+
+    // The page was archived: its save is no longer listed, and its event shows.
+    versionsMock.mockResolvedValue([]);
+    renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
+    expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+  });
+
+  it("lists the changes from the full list, less its reads, when changes alone could not be read", async () => {
+    activityMock.mockImplementation(async (...args: unknown[]) => {
+      if (args[3] === "changes") throw new Error("changes failed");
+      return [read(2, 10, "Notes"), changed(1, 20, "Plan")];
+    });
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recent activity.");
+    expect(await screen.findByText(/"Plan"/)).toBeInTheDocument();
+    expect(screen.queryByText(/“Notes”/)).toBeNull();
+  });
+
+  it("lists the newer changes from the full list when a refresh of changes alone fails", async () => {
+    let fail = false;
+    activityMock.mockImplementation(async (...args: unknown[]) => {
+      if (args[3] === "changes") { if (fail) throw new Error("changes failed"); return []; }
+      return fail ? [read(2, 10, "Notes"), changed(1, 20, "Plan")] : [];
+    });
+
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await waitFor(() => expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, "changes"));
+    fail = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ["agentActivity"] }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recent activity.");
+    expect(await screen.findByText(/"Plan"/)).toBeInTheDocument();
+  });
+
   it("merges saves with events by time, newest first, and keeps the newest 100", async () => {
     activityMock.mockResolvedValue(Array.from({ length: 100 }, (_, i) =>
       activity({ id: 100 - i, timestamp: now - 10 - i, action: "store" })));
@@ -985,7 +1158,7 @@ describe("private Activity", () => {
   it("shows See what changed on updated and grown pages and your own saves, never on a created page", async () => {
     activityMock.mockResolvedValue([
       change(3, 10, "codex", "p1"),
-      { ...change(2, 20, "codex", "p2"), action: "page_grow" },
+      { ...change(2, 20, "cursor", "p2"), action: "page_grow" },
       { ...change(1, 30, "codex", "p3"), action: "page_create" },
     ]);
     versionsMock.mockResolvedValue([save("p4", 2, 40), save("p5", 1, 50, "person_create")]);
@@ -998,6 +1171,10 @@ describe("private Activity", () => {
       .toEqual([true, true, false, true, false]);
     // A created page and a save need no history.
     expect(revisionsMock.mock.calls).toEqual([["p1"], ["p2"]]);
+    // Wenlan wrote the growth; the tool only saved what started it.
+    // Rows newest first: p1 by the tool, p2 grown by Wenlan from its memory, p3.
+    expect(screen.getAllByText(/^by /).map((node) => node.textContent))
+      .toEqual(["by Codex", "by Wenlan, from Cursor", "by Codex", "by you", "by you"]);
   });
 
   it("See what changed on a save compares the version it carries with the one before", async () => {
@@ -1342,7 +1519,7 @@ describe("private Activity", () => {
         <ActivityFeed onNavigateMemory={vi.fn()} privateActivity />
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(queryClient.getQueryState(["agentActivity"])?.status).toBe("success"));
+    await waitFor(() => expect(queryClient.getQueryState(["agentActivity", "changes"])?.status).toBe("success"));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
     expect(screen.getByText("Loading recent activity\u2026")).toBeInTheDocument();
@@ -1360,7 +1537,7 @@ describe("private Activity", () => {
     let answer!: (saves: never[]) => void;
     versionsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
-    await waitFor(() => expect(queryClient.getQueryState(["agentActivity"])?.status).toBe("success"));
+    await waitFor(() => expect(queryClient.getQueryState(["agentActivity", "changes"])?.status).toBe("success"));
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
     expect(screen.getByText("Loading recent activity…")).toBeInTheDocument();

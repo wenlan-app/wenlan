@@ -80,16 +80,14 @@ pub async fn run(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let since = since(days);
-    let actions = match kind {
-        Some(Kind::Rule) => "&actions=skill_read,personal_rules_read,skill_reported",
-        Some(Kind::Skill) => "&actions=held_skill_read",
-        _ => "",
-    };
-    let rows = client.activities_since(since, ROWS, actions).await?;
-    let (since, note) = cut(&rows, since, days, kind);
-    let was_cut = note.is_some();
-    let mut not_read: Vec<String> = note.into_iter().collect();
+    let (rows, since, mut not_read) = listed(
+        |since, query: String| async move { client.activities_since(since, ROWS, &query).await },
+        since(days),
+        days,
+        kind,
+    )
+    .await?;
+    let was_cut = !not_read.is_empty();
     let tools = match client.list_agents().await {
         Ok(agents) => agents
             .into_iter()
@@ -146,11 +144,55 @@ pub async fn run(
     Ok(())
 }
 
+/// The rows to show, how far back they reach, and what could not be read.
+async fn listed<F, Fut>(
+    fetch: F,
+    since: i64,
+    days: u32,
+    kind: Option<Kind>,
+) -> Result<(Vec<AgentActivityRow>, i64, Vec<String>)>
+where
+    F: Fn(i64, String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<AgentActivityRow>>>,
+{
+    let actions = match kind {
+        Some(Kind::Rule) => "&actions=skill_read,personal_rules_read,skill_reported",
+        Some(Kind::Skill) => "&actions=held_skill_read",
+        _ => "",
+    };
+    // Reads far outnumber changes, so they come in a list of their own: they
+    // cannot push a change past the row limit, and only changes set the cutoff.
+    let rows = fetch(since, format!("{actions}&changes_only=true")).await?;
+    let (since, note) = cut(&rows, since, days, kind, "what happened");
+    let mut not_read: Vec<String> = note.into_iter().collect();
+    match fetch(since, actions.into()).await {
+        Ok(all) => {
+            not_read.extend(cut(&all, since, days, kind, "what AI tools read").1);
+            Ok((with_reads(rows, all), since, not_read))
+        }
+        Err(error) => {
+            not_read.push(format!("what AI tools read ({error:#})"));
+            Ok((rows, since, not_read))
+        }
+    }
+}
+
+/// The changes, then every row of `all` they do not already hold.
+fn with_reads(
+    mut changes: Vec<AgentActivityRow>,
+    all: Vec<AgentActivityRow>,
+) -> Vec<AgentActivityRow> {
+    let ids: HashSet<i64> = changes.iter().map(|row| row.id).collect();
+    changes.extend(all.into_iter().filter(|row| !ids.contains(&row.id)));
+    changes
+}
+
 fn cut(
     rows: &[AgentActivityRow],
     since: i64,
     days: u32,
     kind: Option<Kind>,
+    what: &str,
 ) -> (i64, Option<String>) {
     if rows.len() < ROWS {
         return (since, None);
@@ -171,7 +213,7 @@ fn cut(
     (
         oldest,
         Some(format!(
-            "what happened before {} (there is too much to list{hint})",
+            "{what} before {} (there is too much to list{hint})",
             clock(oldest, true)
         )),
     )
@@ -837,6 +879,72 @@ mod tests {
     }
 
     #[test]
+    fn reads_cannot_push_a_change_out() {
+        let start = since(1);
+        let change = row(start + 1, "codex", "store", "mem_1", "Kept change");
+        let reads: Vec<_> = (0..ROWS as i64)
+            .map(|at| row(start + 10 + at, "codex", "search", "mem_2", "Looked up"))
+            .collect();
+        // The newest rows are all reads; the change comes in its own list.
+        let rows = with_reads(vec![change.clone()], reads.clone());
+        assert_eq!(rows.len(), ROWS + 1);
+        assert_eq!(with_reads(vec![change.clone()], vec![change]).len(), 1);
+        let (_, note) = cut(&reads, start, 1, None, "what AI tools read");
+        assert!(note.unwrap().starts_with("what AI tools read before"));
+        let out = text(&rows, Vec::new(), None);
+        assert!(
+            out.contains("Kept change") && out.contains("Looked up"),
+            "{out}"
+        );
+    }
+
+    /// A daemon that answers a changes-only list without reads.
+    fn daemon(
+        rows: Vec<AgentActivityRow>,
+        reads_fail: bool,
+    ) -> impl Fn(i64, String) -> std::future::Ready<Result<Vec<AgentActivityRow>>> {
+        move |since, query| {
+            let only = query.contains("changes_only=true");
+            if reads_fail && !only {
+                return std::future::ready(Err(anyhow::anyhow!("connection reset")));
+            }
+            std::future::ready(Ok(rows
+                .iter()
+                .filter(|row| row.timestamp >= since)
+                .filter(|row| !only || !row.action.ends_with("_read"))
+                .cloned()
+                .collect()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_kinds_reads_cannot_push_its_changes_out() {
+        let start = since(1);
+        let mut rows: Vec<_> = (0..ROWS as i64)
+            .map(|at| row(start + 10 + at, "codex", "skill_read", "page_r", "Rules"))
+            .collect();
+        rows.push(row(start + 1, "codex", "skill_reported", "page_r", "Rules"));
+        let (listed, cutoff, _) = listed(daemon(rows, false), start, 1, Some(Kind::Rule))
+            .await
+            .unwrap();
+        // The change, and every undo record from the day, are still listed.
+        assert_eq!(cutoff, start);
+        assert!(listed.iter().any(|row| row.action == "skill_reported"));
+    }
+
+    #[tokio::test]
+    async fn the_changes_stay_when_the_reads_cannot_be_read() {
+        let start = since(1);
+        let rows = vec![row(start + 1, "codex", "store", "mem_1", "Kept change")];
+        let (listed, _, not_read) = listed(daemon(rows, true), start, 1, None).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            not_read,
+            vec!["what AI tools read (connection reset)".to_string()]
+        );
+    }
+
+    #[test]
     fn ux_cli_20_today_and_cut_note() {
         let start = since(1);
         assert_eq!(
@@ -848,14 +956,14 @@ mod tests {
             chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap()
         );
         let rows = vec![row(start + 10, "codex", "store", "mem_1", "Name"); ROWS];
-        let (cutoff, note) = cut(&rows, start, 1, None);
+        let (cutoff, note) = cut(&rows, start, 1, None, "what happened");
         assert_eq!(cutoff, start + 10);
         assert!(note.unwrap().contains("--kind rule or --kind skill"));
-        assert!(cut(&rows, start, 2, None)
+        assert!(cut(&rows, start, 2, None, "what happened")
             .1
             .unwrap()
             .contains("smaller --days"));
-        let (_, note) = cut(&rows, start, 1, Some(Kind::Page));
+        let (_, note) = cut(&rows, start, 1, Some(Kind::Page), "what happened");
         let found = Activity {
             not_read: note.into_iter().collect(),
             cut: true,

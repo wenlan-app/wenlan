@@ -46,6 +46,26 @@ export function markPageShown(side: string, id: string, version: number): void {
 const VISIT_KEY = `${LAST_LOOKED_STORAGE_PREFIX}activity-visit`;
 // The saves first shown during this visit, which stay new until the next one.
 const VISIT_SAVES_KEY = `${LAST_LOOKED_STORAGE_PREFIX}activity-visit-saves`;
+/** The newest read shown, kept apart so a read never counts a change as seen, nor a change a read. */
+export const READS_SEEN = "activity-read-id";
+const VISIT_READS_KEY = `${LAST_LOOKED_STORAGE_PREFIX}activity-visit-reads`;
+
+function startReadsVisit(): number | undefined {
+  let seen = pageLastShown("private", READS_SEEN);
+  try {
+    const key = pageKey("private", READS_SEEN);
+    if (globalThis.localStorage.getItem(key) === null) {
+      // Before reads had a record of their own, the one record took reads in
+      // too. Kept even when empty, so a later record of changes is never taken for reads.
+      seen = pageLastShown("private", "activity-id");
+      globalThis.localStorage.setItem(key, String(seen ?? ""));
+    }
+    globalThis.sessionStorage.setItem(VISIT_READS_KEY, String(seen ?? ""));
+  } catch {
+    // Storage blocked: every opening starts its own visit.
+  }
+  return seen;
+}
 
 /** Starts a new visit: what has been seen by now is no longer new. */
 export function moveActivityVisit(): number | undefined {
@@ -56,18 +76,23 @@ export function moveActivityVisit(): number | undefined {
   } catch {
     // Storage blocked: every opening starts its own visit.
   }
+  startReadsVisit();
   return seen;
 }
 
-/** The start of the tab's visit, beginning one if none is under way. Undefined: none was ever recorded. */
-export function activityVisitStart(): number | undefined {
+/**
+ * The start of the tab's visit, for changes or for `reads`, beginning one if
+ * none is under way. Undefined: none was ever recorded.
+ */
+export function activityVisitStart(reads = false): number | undefined {
   try {
-    const kept = globalThis.sessionStorage.getItem(VISIT_KEY);
+    const kept = globalThis.sessionStorage.getItem(reads ? VISIT_READS_KEY : VISIT_KEY);
     if (kept !== null) return kept === "" ? undefined : Number(kept);
   } catch {
     // Storage blocked: nothing was kept.
   }
-  return moveActivityVisit();
+  // A visit begun before reads had a start of their own keeps its changes' start.
+  return reads ? startReadsVisit() : moveActivityVisit();
 }
 
 function visitSaves(): string[] {
@@ -123,6 +148,7 @@ export function forgetPagesShown(): void {
   try {
     globalThis.sessionStorage.removeItem(VISIT_KEY);
     globalThis.sessionStorage.removeItem(VISIT_SAVES_KEY);
+    globalThis.sessionStorage.removeItem(VISIT_READS_KEY);
     const storage = globalThis.localStorage;
     // Read every key first: removing one moves the others' places.
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));

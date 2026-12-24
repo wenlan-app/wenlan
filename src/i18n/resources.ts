@@ -3663,6 +3663,8 @@ const en = {
     memory_one: "memory",
     memory_other: "memories",
     byAgent: "by {{agent}}",
+    // Growth is Wenlan writing, started by a tool's memory.
+    byWenlanFrom: "by Wenlan, from {{agent}}",
     unnamedTool: "a tool with no name",
     teammate: "a teammate",
     teammateAi: "a teammate’s AI tool",
@@ -3680,6 +3682,8 @@ const en = {
       action: "Action",
       agent: "Agent",
       clear: "Clear filters",
+      // The Action entry for what AI tools read, kept out of the list of changes.
+      reads: "Read",
     },
     actions: {
       store: "Remember",
@@ -8420,6 +8424,7 @@ const zhHans = {
     memory_one: "记忆",
     memory_other: "记忆",
     byAgent: "由 {{agent}}",
+    byWenlanFrom: "由文澜，来自 {{agent}}",
     unnamedTool: "未署名的工具",
     teammate: "一位队友",
     teammateAi: "一位队友的 AI 工具",
@@ -8437,6 +8442,7 @@ const zhHans = {
       action: "动作",
       agent: "代理",
       clear: "清除筛选",
+      reads: "读取",
     },
     actions: {
       store: "记住",
@@ -13152,6 +13158,7 @@ const zhHant = {
     memory_one: "記憶",
     memory_other: "記憶",
     byAgent: "由 {{agent}}",
+    byWenlanFrom: "由文瀾，來自 {{agent}}",
     unnamedTool: "未署名的工具",
     teammate: "一位隊友",
     teammateAi: "一位隊友的 AI 工具",
@@ -13169,6 +13176,7 @@ const zhHant = {
       action: "動作",
       agent: "代理",
       clear: "清除篩選",
+      reads: "讀取",
     },
     actions: {
       store: "記住",
