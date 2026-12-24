@@ -35401,18 +35401,20 @@ impl MemoryDB {
         if old_page_id == new_page_id {
             return Ok(());
         }
-        page_reuse::clear_on(conn, new_page_id)
+        if !page_reuse::follow_rename_on(conn, old_page_id, new_page_id)
             .await
-            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page earlier rows: {e}")))?;
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page own rows: {e}")))?
+        {
+            return Ok(());
+        }
         // `kind` is re-derived rather than copied: migration 89 mapped only
         // `creation_kind='imported'` onto 'source', so a pre-89 SOURCE page still
         // carries kind='concept'. This clone is a NEW row with a new id and no
         // fold-ledger entry, so migration 107 will never revisit it -- copying the
         // old value would mint a fresh row that lies, which is the bug this whole
         // change exists to end. Frozen twin of `crate::pages::page_kind_for`.
-        let inserted = conn
-            .execute(
-                "INSERT INTO pages
+        conn.execute(
+            "INSERT INTO pages
                      (id,title,summary,content,entity_id,space,source_memory_ids,
                       version,status,embedding,created_at,last_compiled,last_modified,
                       sources_updated_count,stale_reason,user_edited,changelog,
@@ -35429,13 +35431,10 @@ impl MemoryDB {
                         lower(hex(randomblob(16)))
                  FROM pages
                  WHERE id = ?2 AND creation_kind = 'source'",
-                libsql::params![new_page_id, old_page_id],
-            )
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page clone: {e}")))?;
-        if inserted == 0 {
-            return Ok(());
-        }
+            libsql::params![new_page_id, old_page_id],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page clone: {e}")))?;
         // G6 Stage 2 PR 2b: the page_sources/page_evidence page_id rebind
         // stops here — `edges` is the sole live producer of `cites` edges;
         // `rebind_edges_identity(..., "page", ...)` (called by this

@@ -155,8 +155,8 @@ async fn basis_ids(db: &MemoryDB, reader: &str) -> Vec<(String, Option<i64>)> {
         .collect()
 }
 
-/// Two ids an earlier page left rows under: `moved` by a rename away (its
-/// versions and proposal stay), `gone` by a delete (its proposal and the
+/// Two ids an earlier page left rows under: `moved` by a rename away on a
+/// build that left its versions and proposal behind, `gone` by a delete (its proposal and the
 /// note that relied on it, read as deleted, stay). Returns the reading copy text before.
 async fn ids_left_by_earlier_pages(
     db: &MemoryDB,
@@ -170,6 +170,13 @@ async fn ids_left_by_earlier_pages(
     earlier_page(db, gone, "Gone", "src_reader").await;
     let before = reading_copy_pass(db, dir, state).await;
     rename(db, moved, "src_moved_away").await;
+    for sql in [
+        "UPDATE page_history SET page_id = ?1 WHERE page_id = 'src_moved_away'",
+        "UPDATE sentence_history SET target_id = ?1 WHERE target_id = 'src_moved_away'",
+    ] {
+        let conn = db.conn.lock().await;
+        conn.execute(sql, libsql::params![moved]).await.unwrap();
+    }
     db.delete_page(gone).await.unwrap();
     before
 }
@@ -246,12 +253,14 @@ async fn a_page_renamed_onto_an_id_an_earlier_page_left_starts_with_nothing_of_i
             .await
             .unwrap();
         rename(&db, from, to).await;
-        assert!(versions(&db, to).await.is_empty(), "{to}");
+        // Only the arriving page's own version, which follows it.
+        let first = (1, format!("New one. {SHARED}"));
+        assert_eq!(versions(&db, to).await, vec![first.clone()], "{to}");
         assert_eq!(proposals(&db, to).await, 0, "{to}");
         file_edit(&db, to, &title, "New two.", "fs_edit").await;
         assert_eq!(
             versions(&db, to).await,
-            vec![(2, "New two.".to_string())],
+            vec![(2, "New two.".to_string()), first],
             "{to}"
         );
     }
@@ -335,4 +344,38 @@ async fn a_draft_created_at_an_id_an_earlier_page_left_starts_with_nothing_of_it
         .next()
         .await;
     assert_eq!(left.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+}
+
+/// A file renamed and renamed back: its page's versions, sentence decisions
+/// and look follow it both ways.
+#[tokio::test]
+async fn a_file_page_renamed_and_renamed_back_keeps_its_own_history() {
+    let (db, _dir) = test_db().await;
+    file_page(&db, "src_a", "A", "Old one.").await;
+    let content = format!("Old one. {SHARED}");
+    file_edit(&db, "src_a", "A", &content, "agent_refresh").await;
+    propose(&db, "src_a").await;
+    // Its look, and one an earlier page left at the id it moves to.
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "INSERT INTO page_looks (page_id, html, kept_at, active)
+             VALUES ('src_a', 'mine', 1, 1), ('src_b', 'earlier', 1, 1)",
+            (),
+        )
+        .await
+        .unwrap();
+    // No file page to move, so nothing at the id is cleared.
+    rename(&db, "src_absent", "src_b").await;
+    assert!(db.get_active_page_look("src_b").await.unwrap().is_some());
+
+    let own = versions(&db, "src_a").await;
+    for (from, to) in [("src_a", "src_b"), ("src_b", "src_a")] {
+        rename(&db, from, to).await;
+        assert_eq!(versions(&db, to).await, own, "{to}");
+        assert_eq!(proposals(&db, to).await, 1, "{to}");
+        let look = db.get_active_page_look(to).await.unwrap().unwrap();
+        assert_eq!(look.html, "mine", "{to}");
+    }
 }
