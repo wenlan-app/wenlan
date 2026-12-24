@@ -2180,12 +2180,6 @@ pub(crate) fn plain_citation_summary(
 /// Said on a version whose one changed stretch kept its source numbers.
 pub const CARRIED_NOTE: &str = "The changed lines keep their sources and are not checked yet.";
 
-/// The page's citation records carried onto `new`, a body that differs from
-/// `old` in one stretch and has the same source numbers in the same order.
-/// Nothing is read again: each record keeps its source and its check, except
-/// those of a sentence the stretch touches (and, for a record checked by its
-/// paragraph, that paragraph), which are set to not checked. `None` when the
-/// numbers moved or the records do not match them one for one.
 /// Whether `new` has the same `[n]` numbers as `old`, in the same order.
 pub fn same_marker_numbers(old: &str, new: &str) -> bool {
     marker_numbers(&normalize_markers(old)) == marker_numbers(&normalize_markers(new))
@@ -2211,6 +2205,12 @@ fn marker_numbers(body: &str) -> Vec<u32> {
         .collect()
 }
 
+/// The page's citation records carried onto `new`, a body that differs from
+/// `old` in one stretch and has the same source numbers in the same order.
+/// Nothing is read again: each record keeps its source and its check, except
+/// those of a sentence the stretch touches (and, for a record checked by its
+/// paragraph, that paragraph), which are set to not checked. `None` when the
+/// numbers moved or the records do not match them one for one.
 pub fn carry_citations_over_one_change(
     old: &str,
     citations: &[PageCitation],

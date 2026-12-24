@@ -449,27 +449,24 @@ fn usable_answer(
     line_before: &str,
     line_after: &str,
 ) -> Result<String, Code> {
+    // 1. Trim.
     let core = selected.trim();
-    let answer = answer.trim();
-    if !answer.chars().any(char::is_alphanumeric) {
-        return Err(Code::FixAnswerEmpty);
-    }
-    if answer == core {
-        return Err(Code::FixAnswerUnchanged);
-    }
-    let followed = !line_after.trim().is_empty();
-    // Source numbers right next to the stretch that the answer copied in, in
-    // the same order, while the stretch itself had none: they stay where
-    // they are on the page, so they leave the answer (with a full stop the
-    // answer put after them). Any other number is left for the check.
-    let mut answer = answer.to_string();
+    let mut answer = answer.trim().to_string();
+    // 2. Source numbers right next to a stretch that has none, copied into
+    // the answer in the same order: they stay where they are on the page, so
+    // they leave the answer, with a full stop put after them. The full stop
+    // comes back only when the stretch ended a sentence and what is left does
+    // not end one already.
     if !core.contains('[') {
         let (_, after_numbers) = leading_numbers(line_after);
         let stop = answer.ends_with('.');
         let (cut, copied) = trailing_numbers(answer.strip_suffix('.').unwrap_or(&answer));
         if !after_numbers.is_empty() && copied == after_numbers {
-            // A stretch that ended its sentence keeps its full stop.
-            let keep = if stop && ends_sentence(core) { "." } else { "" };
+            let keep = if stop && ends_sentence(core) && !ends_sentence(cut) {
+                "."
+            } else {
+                ""
+            };
             answer = format!("{cut}{keep}");
         }
         let (_, before_numbers) = trailing_numbers(line_before);
@@ -477,36 +474,25 @@ fn usable_answer(
         if !before_numbers.is_empty() && copied == before_numbers {
             answer = rest.to_string();
         }
-        // The stretch as it was, with only a copied number: unchanged.
-        if answer == core {
-            return Err(Code::FixAnswerUnchanged);
+    }
+    // 3. More text after it on its line, and the stretch does not end a
+    // sentence: one full stop the answer adds would split the sentence, so it
+    // goes. An ellipsis is not a full stop and stays. A dot that ends an
+    // abbreviation goes too; that is known and accepted.
+    let followed = !line_after.trim().is_empty();
+    if followed && !ends_sentence(core) {
+        if let Some(cut) = answer.strip_suffix('.').filter(|cut| !cut.ends_with('.')) {
+            answer = cut.trim_end().to_string();
         }
     }
-    // A stretch with more text or a source number after it on its line keeps
-    // going there: one full stop the answer adds at its end would split the
-    // sentence and leave its source number behind. A stretch that ends a
-    // sentence of its own ("?", "!", "。", before a closing bracket or
-    // quote) keeps the answer's full stop, and so does a last word with a
-    // dot inside ("U.S."). `!` and `?` are a change the person may have
-    // asked for, so they stay.
-    let answer = match answer.strip_suffix('.') {
-        Some(cut)
-            if followed
-                && !ends_sentence(core)
-                && !cut.ends_with('.')
-                && !cut
-                    .rsplit(char::is_whitespace)
-                    .next()
-                    .is_some_and(|word| word.contains('.')) =>
-        {
-            cut.trim_end()
-        }
-        _ => answer.as_str(),
-    };
-    // Only that full stop changed: the answer does not fit the stretch.
-    if answer.is_empty() || answer == core {
-        return Err(Code::FixAnswerTooLong);
+    // 4. Compare with the stretch.
+    if answer == core {
+        return Err(Code::FixAnswerUnchanged);
     }
+    if answer.is_empty() || answer == "." {
+        return Err(Code::FixAnswerEmpty);
+    }
+    // 5. Length and lines.
     if answer.chars().count() > max_answer_chars(selected.chars().count())
         || (!core.contains('\n') && answer.contains(['\n', '\r']))
     {
