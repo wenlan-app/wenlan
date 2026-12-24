@@ -9,7 +9,9 @@ import {
   listAgentActivity,
   listAgents,
   listRecentVersionChanges,
+  getPageRevisions,
   type AgentActivityItem,
+  type PageHistoryItem,
   type PageVersionChange,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
@@ -520,6 +522,21 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): S
   return taken;
 }
 
+// The change "See what changed" opens: one version of one page.
+type SeenChange = { pageId: string; item: PageHistoryItem };
+
+// An event carries no version. Its change is the newest edit logged at or before
+// it. It is not certainly the event's if it is over a minute older, or if it is
+// your edit and the event is an AI tool's. Version 1 changed nothing.
+function changeOfEvent(history: readonly PageHistoryItem[], event: AgentActivityItem) {
+  const found = history.find((entry) =>
+    (entry.kind === "ai_edit" || entry.kind === "person_edit")
+    && (entry.version ?? 0) > 1
+    && entry.at <= event.timestamp);
+  if (!found || event.timestamp - found.at > 60) return undefined;
+  return found.kind === "person_edit" && !isThePerson(event.agent_name) ? undefined : found;
+}
+
 // ── Filter dropdown ───────────────────────────────────────────────────
 // Uses the shared `Select` primitive. `w-fit` wrapper is required: Select's
 // wrapper span and inner <select> are both `w-full`, so it needs a `w-fit`
@@ -613,7 +630,7 @@ export default function ActivityFeed({
     ...events.filter((item) => !stoodFor.has(item)),
     ...saves.map(saveRow),
   ].sort((a, b) => b.timestamp - a.timestamp).slice(0, NEWEST_EVENTS);
-  const [change, setChange] = useState<PageVersionChange | null>(null);
+  const [change, setChange] = useState<SeenChange | null>(null);
   const [agentFilter, setAgentFilter] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState<string | null>(null);
   // What this visit puts on screen counts as seen: the newest event shown, so
@@ -1076,14 +1093,7 @@ export default function ActivityFeed({
   if (privateActivity) {
     return (
       <div className="mem-activity-page mem-activity-private flex flex-col">
-        {change && (
-          <HistoryChangeDialog
-            pageId={change.page_id}
-            item={{ kind: "person_edit", at: change.at, version: change.version, edited_by: change.edited_by }}
-            exact
-            onClose={() => setChange(null)}
-          />
-        )}
+        {change && <HistoryChangeDialog {...change} exact onClose={() => setChange(null)} />}
         {pageHeader}
         {eventsError}
         {listPending ? eventsLoading
@@ -1133,7 +1143,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
-  onSeeChange: (save: PageVersionChange) => void;
+  onSeeChange: (change: SeenChange) => void;
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
@@ -1162,6 +1172,24 @@ function ActivityEntry({
         ? () => onOpenPage(sentencePageTarget.id)
         : undefined;
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
+  // On the person's side, a row about a changed page can open that change.
+  const changedPageId = privateActivity && (item.action === "page_update" || item.action === "page_grow")
+    ? pageTarget?.id
+    : undefined;
+  // A save row knows its version. An event's is in the page's history, read
+  // anew when the row appears: an older read may not list the event's change.
+  const revisions = useQuery({
+    queryKey: ["page-revisions", changedPageId],
+    queryFn: () => getPageRevisions(changedPageId!),
+    enabled: !!changedPageId && !item.save,
+    refetchOnMount: "always",
+    staleTime: 30_000,
+    retry: false,
+  });
+  const changed: PageHistoryItem | undefined = !changedPageId ? undefined
+    : item.save ? { kind: "person_edit", at: item.save.at, version: item.save.version, edited_by: item.save.edited_by }
+    : revisions.isFetchedAfterMount && !revisions.isError ? changeOfEvent(revisions.data?.history ?? [], item)
+    : undefined;
   const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
 
   return (
@@ -1268,7 +1296,7 @@ function ActivityEntry({
             We render a pill with the page accent border and a subtle
             distilled-bg so it's unmistakable amongst the grey memory pills. */}
         {pageTitle && (
-          <div className="flex flex-wrap gap-1.5" style={{ marginTop: 4 }}>
+          <div className="flex flex-wrap items-center gap-1.5" style={{ marginTop: 4 }}>
             <PageTag
               className="inline-flex items-center gap-2 rounded-full"
               {...(pageTarget && onOpenPage ? { type: "button", onClick: () => onOpenPage(pageTarget.id) } : {})}
@@ -1307,18 +1335,17 @@ function ActivityEntry({
                 {truncate(displayTitle(pageTitle), 48)}
               </span>
             </PageTag>
+            {changed && (
+              <button
+                type="button"
+                className="mem-activity-open-text"
+                onClick={() => onSeeChange({ pageId: changedPageId!, item: changed })}
+                style={{ fontFamily: "var(--mem-font-body)", fontSize: "12px", color: "var(--mem-accent-indigo)" }}
+              >
+                {t("sidebar.seeChange")}
+              </button>
+            )}
           </div>
-        )}
-
-        {item.save && (
-          <button
-            type="button"
-            className="mem-activity-open-text"
-            onClick={() => onSeeChange(item.save!)}
-            style={{ fontFamily: "var(--mem-font-body)", fontSize: "12px", color: "var(--mem-accent-indigo)" }}
-          >
-            {t("sidebar.seeChange")}
-          </button>
         )}
 
         {/* Memory title pills — the source memories that drove the action.
