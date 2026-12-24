@@ -993,6 +993,35 @@ describe("private Activity", () => {
     expect(writers()).toEqual(["by Codex", "by a tool with no name", "by a tool with no name", "by you", "by you"]);
   });
 
+  it("counts as seen an event your own save stood for, so it is not new once the save is gone", async () => {
+    const created = { ...change(2, 100, "unknown", "p1"), action: "page_create" };
+    activityMock.mockResolvedValue([created, changed(1, 500, "Plan")]);
+    versionsMock.mockResolvedValue([save("p1", 1, 100, "person_create")]);
+    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("by you");
+    await waitFor(() => expect(pageLastShown("private", "activity-id")).toBe(2));
+    unmount();
+
+    // The page was archived: its save is no longer listed, and its event shows.
+    versionsMock.mockResolvedValue([]);
+    renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
+    expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+  });
+
+  it("lists the changes from the full list, less its reads, when changes alone could not be read", async () => {
+    activityMock.mockImplementation(async (...args: unknown[]) => {
+      if (args[3] === true) throw new Error("changes failed");
+      return [read(2, 10, "Notes"), changed(1, 20, "Plan")];
+    });
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recent activity.");
+    expect(await screen.findByText(/"Plan"/)).toBeInTheDocument();
+    expect(screen.queryByText(/“Notes”/)).toBeNull();
+  });
+
   it("merges saves with events by time, newest first, and keeps the newest 100", async () => {
     activityMock.mockResolvedValue(Array.from({ length: 100 }, (_, i) =>
       activity({ id: 100 - i, timestamp: now - 10 - i, action: "store" })));

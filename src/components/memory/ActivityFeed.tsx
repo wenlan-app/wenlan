@@ -504,23 +504,28 @@ const isSameSave = (item: AgentActivityItem, save: PageVersionChange) =>
 
 // Creating a page in the app logs an event with no writer name beside the first
 // version, stored as `person_create`. A page is created once, so no time window.
-const isNamelessCreate = (item: AgentActivityItem, saves: PageVersionChange[]) =>
-  item.action === "page_create"
-  && isUnnamedAgent(item.agent_name)
-  && saves.some((save) => save.version === 1 && save.edited_by === "person_create"
-    && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id));
+// The save it stands for, if any.
+const namelessCreateSave = (item: AgentActivityItem, saves: PageVersionChange[]) =>
+  item.action === "page_create" && isUnnamedAgent(item.agent_name)
+    ? saves.find((save) => save.version === 1 && save.edited_by === "person_create"
+      && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id))
+    : undefined;
 
-// The events the save rows stand for: those creates, and at most one more a
-// save, the closest in time. Events carry no version to match by; the version's
-// row is the one kept.
-function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): Set<AgentActivityItem> {
-  const taken = new Set(events.filter((item) => isNamelessCreate(item, saves)));
+// The events the save rows stand for, each with its save: those creates, and at
+// most one more a save, the closest in time. Events carry no version to match by;
+// the version's row is the one kept.
+function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): Map<AgentActivityItem, PageVersionChange> {
+  const taken = new Map<AgentActivityItem, PageVersionChange>();
+  for (const item of events) {
+    const first = namelessCreateSave(item, saves);
+    if (first) taken.set(item, first);
+  }
   for (const save of saves) {
     const apart = (item: AgentActivityItem) => Math.abs(item.timestamp - save.at);
     const [closest] = events
       .filter((item) => !taken.has(item) && isSameSave(item, save))
       .sort((a, b) => apart(a) - apart(b));
-    if (closest) taken.add(closest);
+    if (closest) taken.set(closest, save);
   }
   return taken;
 }
@@ -654,7 +659,9 @@ export default function ActivityFeed({
     refetchOnMount: "always",
   });
   const saves = privateActivity ? savesQuery.data ?? [] : [];
-  const events = (privateActivity ? changesQuery.data : activityQuery.data) ?? [];
+  // Changes alone could not be read: the full list, less its reads, stands in.
+  const events = (!privateActivity ? activityQuery.data
+    : changesQuery.data ?? (changesQuery.isError ? activityQuery.data?.filter((item) => !readActions.has(item.action)) : undefined)) ?? [];
   const reads = privateActivity ? (activityQuery.data ?? []).filter((item) => readActions.has(item.action)) : [];
   const stoodFor = savedEvents(events, saves);
   const changeRows: ActivityRow[] = !privateActivity ? events : [
@@ -672,9 +679,11 @@ export default function ActivityFeed({
   // the person's side, once this visit's read of the saves has answered or failed too.
   const listPending = (listQuery.isLoading && listQuery.data === undefined)
     || (privateActivity && !readView && !savesQuery.isFetchedAfterMount);
-  // Only the events on screen: your own saves can push older ones off the list.
+  // Only the events on screen, your own saves can push older ones off the list;
+  // an event a save on screen stands for was shown as that save.
+  const savesShown = new Set(changeRows.flatMap((row) => (row.save ? [row.save] : [])));
   const shown = unfiltered && !actionFilter && !listPending && changesQuery.data
-    ? changeRows.filter((row) => !row.save)
+    ? [...changeRows.filter((row) => !row.save), ...[...stoodFor].flatMap(([event, save]) => (savesShown.has(save) ? [event] : []))]
     : undefined;
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {
