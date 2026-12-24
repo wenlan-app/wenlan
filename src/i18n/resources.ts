@@ -2170,6 +2170,7 @@ const en = {
   pageHistory: {
     open: "See what changed: {{change}}",
     restored: "Restored version {{version}}",
+    restoreVersion: "Restore this version",
     archivedBy: "{{who}} archived this page",
     restoredBy: "{{who}} restored this page",
     archivedUnnamed: "This page was archived",
@@ -6944,6 +6945,7 @@ const zhHans = {
   pageHistory: {
     open: "看改了什么：{{change}}",
     restored: "还原成第 {{version}} 版",
+    restoreVersion: "恢复到这个版本",
     archivedBy: "{{who}}归档了这个页面",
     restoredBy: "{{who}}恢复了这个页面",
     archivedUnnamed: "这个页面已归档",
@@ -11673,6 +11675,7 @@ const zhHant = {
   pageHistory: {
     open: "看改了什麼：{{change}}",
     restored: "還原成第 {{version}} 版",
+    restoreVersion: "還原到這個版本",
     archivedBy: "{{who}}封存了這個頁面",
     restoredBy: "{{who}}還原了這個頁面",
     archivedUnnamed: "這個頁面已封存",

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PageHistoryItem } from "../../../lib/tauri";
+import { updatePage, type PageHistoryItem } from "../../../lib/tauri";
 import { HistoryChangeDialog, historyTexts } from "./HistoryChangeDialog";
 import { PutBackButton } from "./PutBackButton";
 import PageInfo from "./PageInfo";
@@ -41,7 +41,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   updatePage: vi.fn(async () => ({ outcome: "conflict", message: "version moved" })),
 }));
 
-function renderInfo() {
+function renderInfo(archived = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -56,6 +56,7 @@ function renderInfo() {
         citationState="none"
         onMemoryClick={vi.fn()}
         currentPageId="page-1"
+        archived={archived}
       />
     </QueryClientProvider>,
   );
@@ -90,11 +91,35 @@ describe("page history", () => {
     expect(within(dialog).queryByRole("button", { name: PUT_BACK })).toBeNull();
   });
 
-  it("an older change offers no put back: the page moved on from the version it was given", async () => {
+  it("an older change restores the page as that change left it, and never offers to put back what came before", async () => {
     const older = saved(2, "Two.");
     const dialog = await openWithPutBack(older, [saved(3, "Three."), older, saved(1, "One.")]);
-    expect(await within(dialog).findByTestId("history-change-text")).toBeTruthy();
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Restore this version" }));
+    expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "Two.", expectedVersion: 3, restoredFrom: 2 }));
     expect(within(dialog).queryByRole("button", { name: PUT_BACK })).toBeNull();
+  });
+
+  it.each([
+    ["reads the same as the page now", saved(2, "Three.")],
+    ["has no text kept", { ...saved(2, ""), text: null }],
+  ])("an older change offers no restore when it %s", async (_, older) => {
+    const dialog = await openWithPutBack(older, [saved(3, "Three."), older, saved(1, "One.")]);
+    await waitFor(() => expect(within(dialog).queryByText("Loading this change…")).toBeNull());
+    expect(within(dialog).queryByRole("button", { name: "Restore this version" })).toBeNull();
+  });
+
+  it("a rename after the newest change does not hide its way back", async () => {
+    const newest = saved(2, "Two.");
+    const dialog = await openWithPutBack(newest, [saved(3, "Two."), newest, saved(1, "One.")]);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "One.", restoredFrom: 1, expectedVersion: 3 }));
+  });
+
+  it("putting back a run of saves names the version before its first", async () => {
+    const run = saved(3, "Three.", 2);
+    const dialog = await openWithPutBack(run, [run, saved(1, "One.")]);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "One.", restoredFrom: 1 }));
   });
 
   it("says so when the page changed again before the text could go back", async () => {
@@ -141,6 +166,14 @@ describe("page history", () => {
       expect.stringContaining("v2"),
     ]);
     expect(rows[1].textContent).toContain("Not checked against this page yet");
+  });
+
+  it("an archived page's history offers no way back", async () => {
+    const user = renderInfo(true);
+    await user.click(screen.getByRole("button", { name: /See what changed: Updated by ChatGPT/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("history-change-text");
+    expect(within(dialog).queryByRole("button", { name: /Put back|Restore/ })).toBeNull();
   });
 
   it("UX-HIST-2: opening an entry shows what that change did to the text", async () => {

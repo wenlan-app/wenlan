@@ -5729,6 +5729,8 @@ export interface UpdatePageInput {
   operationId: string;
   /** Also confirm one basis of this note, if it is still at `version`. */
   confirmBasis?: { basis_page_id: string; version: number };
+  /** The earlier version this save puts back; `content` is that version's text. */
+  restoredFrom?: number;
 }
 
 export type UpdatePageFailureKind =
