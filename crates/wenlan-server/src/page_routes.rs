@@ -3256,29 +3256,20 @@ async fn handle_refresh_page_inner(
         .map(|space| wenlan_core::read_scope::ReadScope::Space(space.to_string()))
         .unwrap_or(wenlan_core::read_scope::ReadScope::Uncategorized);
     let space_guard = Some(citation_scope.clone());
-    // A Fix now, or a put-back over one changed stretch with the same
-    // sources, keeps the page's citation records instead of checking every
+    // A Fix now keeps the page's citation records instead of checking every
     // number again: nothing outside the stretch moved, so their sources and
     // checks still hold, and only the sentences it touched are not checked.
-    let carried = if person_fix.is_some()
-        || (restored_from.is_some()
-            && !existing.citations.is_empty()
-            && req.source_memory_ids == existing.source_memory_ids)
-    {
-        match wenlan_core::citations::carry_citations_over_one_change(
+    let carried = match person_fix {
+        Some(_) => match wenlan_core::citations::carry_citations_over_one_change(
             &existing.content,
             &existing.citations,
             &req.content,
         ) {
             Some(records) if !records.is_empty() => Some(records),
             Some(_) => None,
-            None if person_fix.is_some() => {
-                return Err(fix::markers_changed(Some(existing.version)));
-            }
-            None => None,
-        }
-    } else {
-        None
+            None => return Err(fix::markers_changed(Some(existing.version))),
+        },
+        None => None,
     };
     let (checked_citations, citation_snapshots) = match carried {
         Some(records) => {
