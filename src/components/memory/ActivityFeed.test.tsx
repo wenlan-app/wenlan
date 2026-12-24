@@ -180,7 +180,7 @@ describe("ActivityFeed i18n", () => {
       members: [{ id: "me", name: "Me" }],
     }] as unknown as NonNullable<React.ComponentProps<typeof ActivityFeed>["teamShares"]>;
 
-    renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
+    const { unmount } = renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
 
     const teammate = (await screen.findByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") })).closest("section")!;
     expect(within(teammate).getByText(/Zed's tool wrote/)).toBeInTheDocument();
@@ -212,6 +212,14 @@ describe("ActivityFeed i18n", () => {
       action: forgot.toLocaleLowerCase(i18n.language), agent: i18n.t("activity.teammateAi"),
     }))).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/@team|shared_/i);
+
+    // Any side that is not a team's reads a team-ended tool by its own name, as before.
+    unmount();
+    renderActivityFeed();
+    const entry = (title: RegExp) => screen.getByText(title).closest(".flex.gap-3")!.textContent;
+    expect(await screen.findByText(/Zed's tool wrote/)).toBeInTheDocument();
+    expect(entry(/Zed's tool wrote/)).toContain("Codex");
+    expect(entry(/Zed's tool wrote/)).not.toContain(i18n.t("activity.teammateAi"));
   });
 
   it("groups a team's side by person, named only from that team's own member list", async () => {

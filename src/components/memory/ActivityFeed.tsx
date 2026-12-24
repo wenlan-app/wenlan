@@ -471,9 +471,9 @@ const MEMBER_TOOLS = teammateKey("shared_ai:")!;
 
 /** A tool through the team, stored as `codex@team-zed`: "own" with the bare
  *  tool for yours, "member" for anyone else's, null for no team ending. */
-function teamTool(name: string, ownTeamIds: readonly string[]): { own: string } | "member" | null {
+function teamTool(name: string, ownTeamIds: readonly string[] | null): { own: string } | "member" | null {
   const team = /@team-([a-z0-9-]+)$/.exec(name);
-  if (!team) return null;
+  if (!team || !ownTeamIds) return null;
   const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
   return ownTeamIds.some((id) => canonical(id) === team[1]) ? { own: name.slice(0, team.index) } : "member";
 }
@@ -481,7 +481,7 @@ function teamTool(name: string, ownTeamIds: readonly string[]): { own: string } 
 /** Yours reads as the tool, a member's as "a teammate's AI tool", never by its stored name. */
 function teamToolText(
   name: string,
-  ownTeamIds: readonly string[],
+  ownTeamIds: readonly string[] | null,
   connectedAgents: import("../../lib/tauri").AgentConnection[],
   t: TFunction,
 ): string | null {
@@ -494,7 +494,7 @@ function writerText(
   connectedAgents: import("../../lib/tauri").AgentConnection[],
   privateActivity: boolean,
   t: TFunction,
-  ownTeamIds: readonly string[] = [],
+  ownTeamIds: readonly string[] | null = null,
 ): string {
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
@@ -504,7 +504,7 @@ function writerText(
     ? t("activity.unnamedTool")
     : privateActivity && isAppActor(name)
     ? t("team.changes.wenlan")
-    : (privateActivity ? null : teamToolText(name, ownTeamIds, connectedAgents, t)) ?? resolveAgentDisplayName(name, connectedAgents);
+    : teamToolText(name, ownTeamIds, connectedAgents, t) ?? resolveAgentDisplayName(name, connectedAgents);
 }
 
 // ── Your own saves ────────────────────────────────────────────────────
@@ -818,7 +818,8 @@ export default function ActivityFeed({
 
   // Connected Agents — used to resolve friendly display names. User overrides
   // here always beat the built-in KNOWN_CLIENTS registry.
-  const ownTeamIds = (teamShares ?? []).map((share) => share.member_id).filter(Boolean);
+  // Only a team's side reads team endings; null leaves every other side as it was.
+  const ownTeamIds = spaces && !privateActivity ? (teamShares ?? []).map((share) => share.member_id).filter(Boolean) : null;
   const { data: connectedAgents = [] } = useQuery({
     queryKey: ["agents"],
     queryFn: listAgents,
@@ -841,7 +842,7 @@ export default function ActivityFeed({
     if (teammate) return teammate;
     // Decided on the stored name, before a team ending is dropped below.
     // Yours goes on as its plain tool; a member's all go under one entry.
-    const team = privateActivity ? null : teamTool(name, ownTeamIds);
+    const team = teamTool(name, ownTeamIds);
     if (team === "member") return MEMBER_TOOLS;
     if (team) return toolFamily(team.own);
     if (privateActivity && isTerminal(name)) return name;
@@ -939,7 +940,7 @@ export default function ActivityFeed({
       key === YOU ? t("activityStatus.you") : key === APP ? t("team.changes.wenlan") : labels.get(key)!,
     ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents, privateActivity, spaces, t, ownTeamIds.join("\n")]);
+  }, [activities, connectedAgents, privateActivity, spaces, t, ownTeamIds?.join("\n")]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1353,7 +1354,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
-  ownTeamIds: readonly string[];
+  ownTeamIds: readonly string[] | null;
   feed: { data?: AgentActivityItem[]; dataUpdatedAt: number };
   onSeeChange: (change: SeenChange) => void;
 }) {
