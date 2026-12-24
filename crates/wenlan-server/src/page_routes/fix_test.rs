@@ -341,7 +341,7 @@ async fn an_answer_that_moves_a_source_number_writes_nothing() {
     let before = scratch.db.get_page(&id).await.unwrap().unwrap();
     for answer in [
         "The launch is on Tuesday [2].",
-        "The launch is on Tuesday [1].",
+        "[1] The launch is on Tuesday.",
     ] {
         let refused = run(&scratch, &id, &req, &Fake::answering(answer))
             .await
@@ -351,6 +351,10 @@ async fn an_answer_that_moves_a_source_number_writes_nothing() {
     let after = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert_eq!((after.version, &after.content), (before.version, &cited));
     assert_eq!(records(&after), records(&before));
+    // The number right after the stretch, copied in, stays where it was.
+    let model = Fake::answering("The launch is on Tuesday [1].");
+    let done = run(&scratch, &id, &req, &model).await.unwrap();
+    assert_eq!(done.replacement, "The launch is on Tuesday.");
 }
 
 #[tokio::test]
@@ -510,7 +514,9 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
 
 #[test]
 fn only_one_added_full_stop_before_more_text_is_left_out() {
-    let ok = |selected, answer, followed| super::usable_answer(selected, answer, followed);
+    let ok = |selected, answer, followed: bool| {
+        super::usable_answer(selected, answer, "", if followed { " more" } else { "" })
+    };
     // Asked to be a question, it stays one.
     assert_eq!(
         ok("What we sell", "What do we sell?", true).unwrap(),
