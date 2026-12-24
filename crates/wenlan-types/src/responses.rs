@@ -2399,7 +2399,8 @@ pub struct PendingRevisionItem {
     /// Why a page revision card needs review: `authored` (the review lock on
     /// a page the person wrote), `locked` (the page's review lock),
     /// `background` (Wenlan's own upkeep wrote to a page with your
-    /// edits), or `owned` (the page turned user-owned mid-write). Read from
+    /// edits), `owned` (the page holds the person's edits), or `maybe_owned`
+    /// (its records cannot rule them out). Read from
     /// structured_fields.review_reason; derived for older cards. None for
     /// memory-target revisions.
     #[serde(default, skip_serializing_if = "Option::is_none")]

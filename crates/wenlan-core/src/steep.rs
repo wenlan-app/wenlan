@@ -822,8 +822,9 @@ async fn claim_as(
         );
     } else if human_owned {
         note.push_str(
-            " The user wrote or edited this page, so the rewrite goes to them as a revision \
-             card; the page itself does not change until they accept it.",
+            " The user wrote, edited or locked this page, or Wenlan cannot tell that they did \
+             not, so the rewrite goes to them as a revision card; the page itself does not \
+             change until they accept it.",
         );
         note.push_str(&keep_note);
     }
@@ -1151,8 +1152,8 @@ async fn claim_code(
         );
         if human_owned {
             note.push_str(
-                " The user edited this page, so the rewrite goes to them as a revision card; the \
-                 page itself does not change until they accept it.",
+                " The user edited or locked this page, so the rewrite goes to them as a revision \
+                 card; the page itself does not change until they accept it.",
             );
             note.push_str(&keep_note);
         }

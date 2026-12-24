@@ -3438,7 +3438,7 @@ export interface PendingRevisionItem {
   last_modified: number;
   target_kind: RevisionTargetKind;
   /** Why a page revision card needs review: "authored", "locked",
-   * "background" or "owned". Absent when the daemon cannot say (memory revisions, old cards). */
+   * "background", "owned" or "maybe_owned". Absent when the daemon cannot say (memory revisions, old cards). */
   review_reason?: string | null;
   /** With review_reason "follows": the title of the page this locked page follows. */
   follows_title?: string | null;
