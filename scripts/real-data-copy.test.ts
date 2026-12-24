@@ -140,10 +140,11 @@ describe("real-data-copy.sh", () => {
   unix("copies only what it names: the database, pages, the embedding model and three settings", () => {
     const { home, outside, dataDirs, make } = fixture();
     for (const dir of dataDirs) {
-      write(dir, "person.key", "publisher.key", "rulesync/personal.json", "checkouts/aa.json", "logs/daemon.log", "memorydb/origin_memory.backup", "memorydb/fastembed_cache/token");
+      write(dir, "person.key", "publisher.key", "rulesync/personal.json", "rulesync/settings-hmac.key", "rulesync/checkouts/aa.json", "logs/daemon.log", "memorydb/origin_memory.backup", "memorydb/fastembed_cache/token");
       model(join(dir, "memorydb/fastembed_cache"));
       writeFileSync(join(dir, "shared-spaces.json"), "{}");
-      sql("c.execute('create table memories (source text, url text)')", join(dir, "memorydb/origin_memory.db"));
+      // A write-ahead log database, as the daemon keeps it.
+      sql("c.execute('pragma journal_mode=wal')\nc.execute('create table memories (source text, url text)')", join(dir, "memorydb/origin_memory.db"));
       writeFileSync(join(dir, "config.json"), JSON.stringify({ setup_completed: true, ui_language: "zh-TW", space_folders: true, knowledge_path: join(home, "Notes"), sources: [{ id: "s", path: outside }], external_llm_api_key: "x", background_ai_enabled: true }));
     }
     write(join(home, "Notes"), "page.md", "sub/image.png", ".wenlan/state.json", ".wenlan/run.lock", ".git/config", "api.key", "Keychains/login.md", "notes.txt");
@@ -156,15 +157,51 @@ describe("real-data-copy.sh", () => {
     expect(run.status, run.stderr).toBe(0);
     expect([outside, ...dataDirs].map(snapshot)).toEqual(before);
     const copy = realpathSync(run.copy());
+    expect(files(copy).filter((path) => /-(wal|shm)$/.test(path))).toEqual([]); // the page preview tool refuses a copy with one
     expect(files(copy)).toEqual([
-      ".sealed", "copy-summary.txt", "data/config.json",
+      ".sealed", "ai-tools/home/.agents/skills/own/SKILL.md", "ai-tools/home/.claude/rules/own.md", "copy-summary.txt", "data/config.json",
       ...COPIED.map((path) => `data/memorydb/fastembed_cache/${path}`), "data/memorydb/origin_memory.db",
-      "data/pages/.wenlan/state.json", "data/pages/page.md", "data/pages/sub/image.png",
+      "data/pages/.wenlan/state.json", "data/pages/page.md", "data/pages/sub/image.png", "data/rulesync/personal.json",
     ]);
     expect(links(copy)).toEqual([]);
     expect(JSON.parse(readFileSync(join(copy, "data/config.json"), "utf8"))).toEqual({ setup_completed: true, ui_language: "zh-TW", space_folders: true, knowledge_path: join(copy, "data/pages"), background_ai_enabled: false });
     expect(lstatSync(join(copy, "data/config.json")).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(copy, "copy-summary.txt"), "utf8")).toContain("links left out (they lead outside their part, or nowhere): 1\n  data/pages/away.md -> ");
+  }, 60_000);
+
+  unix("copies the AI tools' rules and skills and the rules sync, and no login file or link", () => {
+    const { home, outside, dataDirs, make } = fixture();
+    write(home, ".claude/CLAUDE.md", ".claude/settings.json", ".claude/skills/own/SKILL.md", ".claude/skills/own/.env", ".claude/skills/own/credentials.json", ".claude/skills/own/.git", ".claude/.credentials.json",
+      ".agents/skills/shared/SKILL.md", ".codex/auth.json", ".config/muse/auth.json", ".gemini/antigravity/global_workflows/managed.md", ".wenlan/rules/writing.md", ".wenlan/specs/plan.md");
+    symlinkSync(join(home, ".agents/skills/shared"), join(home, ".claude/skills/shared")); // one skill, in two tools
+    symlinkSync(join(home, ".codex/auth.json"), join(home, ".claude/skills/own/login.md"));
+    write(outside, "cursor/rules/a.md");
+    symlinkSync(join(outside, "cursor"), join(home, ".cursor")); // a tool folder that is itself a link
+    for (const dir of dataDirs) {
+      write(dir, "rulesync.on", "rulesync/checkouts/aa.json");
+      writeFileSync(join(dir, "rulesync/personal.json"), JSON.stringify({ a: ".gemini/antigravity/global_workflows/managed.md", b: ".claude/settings.json" }));
+    }
+    const run = make();
+    expect(run.status, run.stderr).toBe(0);
+    expect(files(join(run.copy(), "ai-tools/home"))).toEqual([
+      ".agents/skills/shared/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/own/SKILL.md", ".claude/skills/shared/SKILL.md",
+      ".cursor/rules/a.md", ".gemini/antigravity/global_workflows/managed.md", ".wenlan/rules/writing.md",
+    ]);
+    expect(files(join(run.copy(), "data"))).toEqual(["config.json", "rulesync.on", "rulesync/personal.json"]);
+    expect(links(run.copy())).toEqual([]);
+  }, 60_000);
+
+  it.skipIf(process.platform !== "darwin")("carries no macOS file lock into the copy", () => {
+    const { home, dataDirs, make } = fixture();
+    for (const dir of dataDirs) write(dir, "pages/locked.md");
+    expect(spawnSync("chflags", ["uchg", join(dataDirs[1], "pages/locked.md")]).status).toBe(0);
+    try {
+      const run = make();
+      expect(run.status, run.stderr).toBe(0);
+      expect(spawnSync("stat", ["-f", "%Sf", join(run.copy(), "data/pages/locked.md")], { encoding: "utf8" }).stdout).toBe("-\n");
+    } finally {
+      spawnSync("chflags", ["-R", "nouchg", home]); // or the test's own cleanup fails
+    }
   }, 60_000);
 
   unix("follows a link only inside its part, and lets the data folder and ~/.wenlan be links", () => {
@@ -341,7 +378,7 @@ describe("real-data-copy.sh", () => {
     expect(existsSync(join(run.copy(), ".sealed"))).toBe(true);
   }, 60_000);
 
-  it.skipIf(process.platform === "win32")("seals product-check.sh's fresh setups only after every copy, in new folders it keeps", () => {
+  it.skipIf(process.platform === "win32")("seals product-check.sh's fresh setups only after every copy, and removes them at the end", () => {
     const { home } = fixture();
     // Stand-ins that start nothing: the setups are built all the same.
     const bin = join(home, "bin");
@@ -350,7 +387,10 @@ describe("real-data-copy.sh", () => {
     const embed = join(home, "embed");
     model(embed);
     write(embed, "token");
-    const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--embed-cache", embed], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 60_000 });
+    const check = (keep: string) => spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin, "--embed-cache", embed], { cwd: home, env: { ...process.env, HOME: home, PRODUCT_CHECK_KEEP: keep }, encoding: "utf8", timeout: 60_000 });
+    const gone = check("0");
+    expect(readdirSync(join(results(gone.stdout), "setups")), gone.stderr).toEqual([]);
+    const run = check("1"); // kept for a closer look, so that they can be read here
     const out = results(run.stdout);
     const setups = readdirSync(join(out, "setups")).sort();
     expect(setups, run.stderr).toEqual([expect.stringMatching(/^fresh\./), expect.stringMatching(/^teammate\./)]);
@@ -500,6 +540,43 @@ describe("real-data-copy.sh", () => {
     expect([out, join(out, "run.log"), join(out, "scorecard.md")].map((path) => statSync(path).mode & 0o077)).toEqual([0, 0, 0]);
   }, 60_000);
 
+  unix("a TERM to product-check.sh stops the copier or the daemon first, then removes the copy", async () => {
+    const { home, dataDirs } = fixture();
+    for (const dir of dataDirs) mkdirSync(join(dir, "memorydb"));
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const name of ["wenlan", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    // Each stand-in notes a pid and hangs: du holds the copier at work, wenlan-server is a daemon that never answers.
+    writeFileSync(join(bin, "du"), `#!/bin/sh\n[ -f "${home}/hold-copier" ] || exec /usr/bin/du "$@"\necho $PPID >"${home}/pid"\nexec /bin/sleep 60\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "wenlan-server"), `#!/bin/sh\necho $$ >"${home}/pid"\nexec /bin/sleep 60\n`, { mode: 0o755 });
+    const noted = () => existsSync(join(home, "pid")) ? Number(readFileSync(join(home, "pid"), "utf8")) : 0;
+    for (const held of ["copier", "daemon"]) {
+      rmSync(join(home, "pid"), { force: true });
+      if (held === "copier") writeFileSync(join(home, "hold-copier"), "");
+      else rmSync(join(home, "hold-copier"));
+      // A group of its own, so that nothing it leaves behind outlives the test.
+      const check = spawn(TEST_BASH, [CHECK, "--your-setup", "--bin", bin], { cwd: home, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, detached: true });
+      let said = "";
+      check.stdout.on("data", (data) => { said += data; });
+      check.stderr.resume();
+      const exited = new Promise<void>((done) => check.once("exit", () => done()));
+      try {
+        for (const until = Date.now() + 30_000; Date.now() < until && !noted(); ) await sleep(100);
+        const pid = noted();
+        expect(alive(pid), held).toBe(true);
+        const sent = Date.now();
+        check.kill("SIGTERM");
+        await exited;
+        expect(Date.now() - sent, held).toBeLessThan(30_000); // stopped, not waited out
+        expect(alive(pid), held).toBe(false);
+        expect(readdirSync(join(results(said), "setups")), held).toEqual([]);
+      } finally {
+        try { process.kill(-check.pid!, "SIGKILL"); } catch { /* all gone */ }
+        if (noted() > 1 && alive(noted())) process.kill(noted(), "SIGKILL");
+      }
+    }
+  }, 120_000);
+
   it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed, or has changed since", () => {
     const { home, outside, copy, env, start, refused } = standIn();
     rmSync(join(copy, ".sealed"));
@@ -631,7 +708,7 @@ describe("real-data-copy.sh", () => {
     expect(sealed.status, sealed.stderr).toBe(0);
     expect(sql("print(c.execute('select url from Memories').fetchone()[0])", db)).toBe("None\n");
     sql("c.execute(\"update Memories set url = 'file:///r/a.md'\")", db);
-    refused(/rows that reach outside it, in: memories\n/);
+    refused(/rows that reach outside it, in: memories\nMake a new copy with scripts\/real-data-copy\.sh\.\n/);
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("starts the daemon with the reranker off, whose download the dead address does not stop", () => {

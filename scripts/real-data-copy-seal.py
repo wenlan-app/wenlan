@@ -4,10 +4,10 @@
 
 Reads the real folders; never writes to them. No name passes through a shell.
 Only what is named here is copied: the database, the pages, the files of one
-embedding model and a few plain settings. The copy holds no links: every file
-in it is one this run made. Only seal() writes `.sealed`, and
-real-data-daemon.sh refuses a copy without it, then runs the seal's checks
-again before every start.
+embedding model, a few plain settings, the AI tools' rules and skills and the
+rules sync. The copy holds no links: every file in it is one this run made.
+Only seal() writes `.sealed`, and real-data-daemon.sh refuses a copy without it,
+then runs the seal's checks again before every start.
 
   real-data-copy-seal.py check REAL_DATA COPY
   real-data-copy-seal.py copy  REAL_DATA COPY
@@ -15,7 +15,7 @@ again before every start.
   real-data-copy-seal.py seal  COPY               a setup built by hand
   real-data-copy-seal.py recheck COPY             the seal's checks, before a start
 """
-import contextlib, json, os, pathlib, shutil, sqlite3, stat, subprocess, sys
+import contextlib, json, os, pathlib, re, shutil, sqlite3, stat, subprocess, sys
 
 HOME = os.environ["HOME"]
 os.umask(0o077)  # what this makes is for this user only
@@ -32,6 +32,22 @@ MODEL = "models--Qdrant--bge-base-en-v1.5-onnx-Q"
 COMMIT = "738cad1c108e2f23649db9e44b2eab988626493b"
 MODEL_FILES = ("model_optimized.onnx", "tokenizer.json", "config.json", "special_tokens_map.json", "tokenizer_config.json")
 DATABASE = "data/memorydb/origin_memory.db"
+# The AI tools' rule and skill files, as paths from the home folder. Their
+# settings, MCP and hook files stay behind: they can hold keys.
+TOOL_FILES = (
+    ".claude/CLAUDE.md", ".claude/rules", ".claude/skills", ".claude/loop-engineering.md",
+    ".codex/AGENTS.md", ".codex/AGENTS.codex.md", ".codex/RTK.md", ".codex/rules", ".codex/skills",
+    ".agents", ".config/muse/AGENTS.md", ".config/muse/skills",
+    ".copilot/copilot-instructions.md", ".copilot/skills",
+    ".gemini/GEMINI.md", ".gemini/skills", ".gemini/config/GEMINI.md", ".gemini/config/skills",
+    ".cursor/AGENTS.md", ".cursor/rules", ".cursor/skills", ".cursor/skills-cursor",
+    ".config/opencode/AGENTS.md", ".config/opencode/skills", ".config/zed/AGENTS.md",
+    ".codeium/windsurf/memories/global_rules.md", ".codeium/windsurf/skills",
+    ".kiro/steering", ".kiro/skills",
+    ".wenlan/rules", ".wenlan/skills", ".wenlan/spaces",
+)
+# Never copied, wherever they are.
+LOGINS = ("auth.json", "credentials.json", ".credentials.json", ".env")
 # Stored rows that send the daemon, or a click, to a path outside the copy. Each
 # kind is switched off: (table, what the summary says, change, rows that are on).
 SWITCHES = (
@@ -136,7 +152,8 @@ def check(real_data, copy):
     cache = os.path.join(real_data, "memorydb/fastembed_cache")
     into = places(dest)
     for source in (real_data, os.path.join(real_data, "memorydb"), cache, os.path.join(cache, MODEL),
-                   os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data)):
+                   os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data),
+                   os.path.join(real_data, "rulesync"), *(os.path.join(HOME, name) for name in TOOL_FILES)):
         real = places(os.path.realpath(source))
         if real[0] in into or into[0] in real:
             sys.exit(f"refusing: --dest is, holds or is inside real data: {shorten(source)}")
@@ -172,6 +189,9 @@ def wanted(rel, folder, pages):
     folders = names if folder else names[:-1]
     if "keychains" in folders or not folder and rel.endswith((".key", ".keychain", ".keychain-db")):
         return False
+    # A .git, folder or file, names a real repository.
+    if {".git", ".codegraph"} & set(names) or not folder and names and names[-1] in LOGINS:
+        return False
     if not pages:
         return True
     if ".wenlan" in folders:
@@ -183,39 +203,44 @@ def new_file(path):
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     return os.fdopen(os.open(path, flags, 0o666), "wb")
 
-def copy(src, dst, part, pages=False, above=()):
+def copy(src, dst, part, pages=False, above=(), also=()):
     """Copies what src leads to into dst, which must not exist. A link is followed
-    only to a place inside part, and no link is made."""
+    only to a place inside part or one of also, and no link is made."""
     link = os.path.islink(src)
     real = disk_path(src)
     try:
         mode = os.stat(real).st_mode if real else 0
         folder = stat.S_ISDIR(mode)
-        if not (folder or stat.S_ISREG(mode)) or not under(real, part) \
+        root = next((p for p in (part, *also) if under(real, p)), None) if real else None
+        if not (folder or stat.S_ISREG(mode)) or not root \
                 or folder and any(under(p, real) for p in (COPY, *above)) \
-                or not wanted(real[len(part):], folder, pages):  # the line above: it never ends
+                or not wanted(real[len(root):], folder, pages):  # the line above: it never ends
             if link:
                 dropped.append(f"{os.path.relpath(dst, COPY)} -> {shorten(os.readlink(src))}")
             return
         if folder:
             os.mkdir(dst)
             for name in os.listdir(real):
-                copy(os.path.join(real, name), os.path.join(dst, name), part, pages, (*above, real))
+                copy(os.path.join(real, name), os.path.join(dst, name), part, pages, (*above, real), also)
         else:
             with open(real, "rb") as source, new_file(dst) as out:
                 shutil.copyfileobj(source, out)
-        shutil.copystat(real, dst)
+        # Times and mode only: copystat would carry macOS lock flags (uchg), and
+        # a locked copy cannot be removed.
+        info = os.stat(real)
+        os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
+        shutil.copymode(real, dst)
     except FileNotFoundError:
         return  # gone since it was listed
     except FileExistsError:
         sys.exit(f"refusing: the copy's disk takes {shorten(src)} and a neighbor as one name")
 
-def copy_part(folder, name, dst, pages=False):
+def copy_part(folder, name, dst, pages=False, also=()):
     """Copies the part `name` of folder. The folder may itself be a link."""
     src = os.path.join(folder, name)
     if os.path.lexists(src):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        copy(src, dst, os.path.join(os.path.realpath(folder), name), pages)
+        copy(src, dst, os.path.join(os.path.realpath(folder), name), pages, also=also)
 
 def copy_model(cache):
     """Copies the files of the one model out of a model cache, and nothing else of
@@ -270,7 +295,7 @@ def switches(con):
 
 def switch_off():
     """Switches off, in the copy's database, what would reach outside the copy.
-    It opens only the copy's own file, never the real one."""
+    It opens only the copy's own file, never the real one, and returns it open."""
     only_plain_files()  # so that the writes below stay in the copy
     db_file = os.path.join(COPY, DATABASE)
     if not os.path.isfile(db_file):
@@ -283,27 +308,39 @@ def switch_off():
     except sqlite3.Error as e:
         # A row left on would send the daemon to the real folder, so no seal.
         sys.exit(f"refusing: the copy's database could not be updated: {e}")
-    con.close()
+    return con
 
-def still_off():
-    """Refuses a copy whose database has a switched-off row on again. It only reads."""
+def still_off(con=None):
+    """Refuses a copy whose database has a switched-off row on again. It only reads,
+    through con when the database is already open."""
     db_file = os.path.join(COPY, DATABASE)
     if not os.path.isfile(db_file):
         return
     try:
-        uri = pathlib.Path(db_file).as_uri() + "?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True)) as con:
-            found = [table for table, _, _, on in switches(con)
-                     if con.execute(f"SELECT 1 FROM {table} WHERE {on}").fetchone()]
+        if not con:
+            con = sqlite3.connect(pathlib.Path(db_file).as_uri() + "?mode=ro", uri=True)
+        found = [table for table, _, _, on in switches(con)
+                 if con.execute(f"SELECT 1 FROM {table} WHERE {on}").fetchone()]
     except sqlite3.Error as e:
         sys.exit(f"refusing: the copy's database could not be checked: {e}")
     if found:
-        sys.exit(f"refusing: the copy's database has rows that reach outside it, in: {', '.join(found)}")
+        sys.exit(f"refusing: the copy's database has rows that reach outside it, in: {', '.join(found)}\n"
+                 "Make a new copy with scripts/real-data-copy.sh.")
 
-def check_copy():
+def close(con):
+    """Leaves the whole database in its one file: the page preview tool refuses a
+    copy with a -wal or -shm file, and some SQLite builds keep them at close."""
+    if con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+        sys.exit("refusing: the copy's database is in use")
+    con.close()
+    for end in ("-wal", "-shm"):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(COPY, DATABASE) + end)
+
+def check_copy(con=None):
     """What must hold when the copy is sealed, and again before every start."""
     only_plain_files()
-    still_off()
+    still_off(con)
     data = os.path.join(COPY, "data")
     # The daemon moves the pages there as it starts, before it looks at where they
     # are: crates/wenlan-server/src/main/startup.rs:31, core pages_folder.rs:308-312.
@@ -326,9 +363,12 @@ def check_copy():
                     if f.read() != COMMIT.encode():
                         sys.exit(f"refusing: not the model's commit id: {os.path.relpath(path, COPY)}")
 
-def seal(report=None):
-    """Called last, after every copy and switch_off(). The only writer of `.sealed`."""
-    check_copy()
+def seal(con, report=None):
+    """Called last, after every copy and switch_off(), whose open database it takes.
+    The only writer of `.sealed`."""
+    check_copy(con)
+    if con:
+        close(con)
     if report is not None:
         with new_file(os.path.join(COPY, "copy-summary.txt")) as f:
             f.write(report.encode("utf-8", "surrogateescape"))
@@ -399,19 +439,45 @@ def make(real_data):
         copy_part(pages, "pages", os.path.join(data, "pages"), pages=True)
 
     write_settings(real_data)
-    note("copied: the database, the pages, the embedding model and those settings; nothing else")
+
+    # Rules sync: its switch and its records. Not checkouts/: those records name
+    # real repositories, which the sync writes into.
+    for name in ("rulesync.on", "rulesync"):
+        copy_part(real_data, name, os.path.join(data, name))
+    checkouts = os.path.join(data, "rulesync/checkouts")
+    if os.path.isdir(checkouts):
+        remove(checkouts)
+    # A tool folder may itself be a link, and one skill may be linked into several.
+    found = [os.path.split(os.path.join(HOME, name)) for name in TOOL_FILES]
+    parts = [os.path.join(os.path.realpath(folder), name) for folder, name in found]
+    for name, source in zip(TOOL_FILES, found):
+        copy_part(*source, os.path.join(fake_home, name), also=parts)
+    # Any other rule or skill file the rules sync manages: without it the copy
+    # reads as "removed outside Wenlan".
+    manifest = os.path.join(data, "rulesync/personal.json")
+    if os.path.isfile(manifest):
+        roots = (".claude/", ".codex/", ".agents/", ".config/", ".copilot/", ".cursor/", ".gemini/")
+        with open(manifest, encoding="utf-8") as f:
+            for rel in sorted(set(re.findall(r'"(\.[A-Za-z][\w.-]*/[^"\\]+\.mdc?)"', f.read()))):
+                dst = os.path.join(fake_home, rel)
+                if rel.startswith(roots) and ".." not in rel.split("/") and not os.path.lexists(dst):
+                    copy_part(*os.path.split(os.path.join(HOME, rel)), dst, also=parts)
+
+    note("copied: the database, the pages, the embedding model, those settings, "
+         "the AI tools' rules and skills and the rules sync; nothing else")
     note_dropped()
-    switch_off()
+    con = switch_off()
 
     note("")
     note("sizes:")
-    for part in ("data/memorydb", "data/pages"):
+    for part in ("data/memorydb", "data/pages", "data/rulesync", "ai-tools/home"):
         path = os.path.join(COPY, part)
         if os.path.exists(path):
             size = subprocess.run(["du", "-sh", path], capture_output=True, text=True).stdout.split()
             note(f"  {size[0] if size else ''}  {part}")
     note("")
     note(f"next: scripts/real-data-daemon.sh {COPY}")
+    return con
 
 mode, args = sys.argv[1], sys.argv[2:]
 if mode == "check":
@@ -424,8 +490,8 @@ COPY = os.path.realpath(args[1] if mode == "copy" else args[0])
 if mode == "copy":
     os.mkdir(COPY)  # it must be new: everything in it is made by this run
     try:
-        make(args[0])
-        seal("".join(line + "\n" for line in summary))
+        con = make(args[0])
+        seal(con, "".join(line + "\n" for line in summary))
     except BaseException:
         remove(COPY)
         raise
@@ -439,7 +505,6 @@ elif mode == "model":
 elif mode == "recheck":
     check_copy()
 elif mode == "seal":
-    switch_off()
-    seal()
+    seal(switch_off())
 else:
     sys.exit(f"unknown mode: {mode}")

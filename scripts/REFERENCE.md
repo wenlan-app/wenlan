@@ -78,9 +78,9 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
 
 ## Real-setup copy
 
-`real-data-copy.sh` copies the person's database, pages, embedding model and three
-settings (no AI tool files), and `real-data-copy-seal.py` switches off what reaches
-outside. `real-data-daemon.sh` checks the copy again before every start, downloads no
+`real-data-copy.sh` copies the person's database, pages, embedding model, three
+settings, the AI tools' rule and skill files (no settings or logins) and the rules
+sync, and `real-data-copy-seal.py` switches off what reaches outside. `real-data-daemon.sh` checks the copy again before every start, downloads no
 model, and is refused unless its data root and pages are inside the copy. After
 changing these, run `scripts/real-data-copy.test.ts` with `WENLAN_BIN_DIR` and
 `FASTEMBED_CACHE_DIR` set. It adds a minute of `lsof` samples; they miss brief opens,

@@ -5,11 +5,11 @@
 #   scripts/real-data-copy.sh [--dest DIR]
 #
 # Layout of <dest>/<stamp>/:
-#   ai-tools/home/   fake HOME, empty at first. The daemon treats <stamp> as
-#                    WENLAN_DEV_STATE_DIR, whose AI-tool home is
-#                    <stamp>/ai-tools/home, so rule and skill delivery lands here.
+#   ai-tools/home/   fake HOME, with the AI tools' rules and skills. The daemon
+#                    treats <stamp> as WENLAN_DEV_STATE_DIR, whose AI-tool home
+#                    is <stamp>/ai-tools/home, so rule and skill delivery lands here.
 #   ai-tools/config/ fake config dir for the same delivery code
-#   data/            WENLAN_DATA_DIR: the database and a new config.json
+#   data/            WENLAN_DATA_DIR: the database, the rules sync and a new config.json
 #   data/pages/      the pages folder config.json names, else ~/.wenlan/pages
 #   copy-summary.txt what was copied, what was switched off, sizes
 #   .sealed          written last; real-data-daemon.sh refuses a copy without it
@@ -17,12 +17,14 @@
 #
 # Only these are copied: the database files; the pages (Markdown, images, video
 # and Wenlan's own .wenlan/*.json); the files of the one embedding model the
-# daemon uses; and from config.json the settings setup_completed, ui_language and
-# space_folders. AI tools' rules, skills and logins, the rules-sync folder, keys,
-# keychains, sources, watched folders, backups and logs all stay behind, so what
-# they feed is empty in a copy. The copy holds no links. A --dest that is, holds
-# or is inside a folder read here, or one the real settings name (pages, vaults,
-# sources, shared Spaces), is refused.
+# daemon uses; from config.json the settings setup_completed, ui_language and
+# space_folders; the AI tools' rule and skill files; and the rules sync's switch
+# and records, without its project checkouts. AI tools' settings and logins, .env
+# files, keys, keychains, sources, watched folders, backups and logs all stay
+# behind, so what they feed is empty in a copy. The copy holds no links: a linked
+# file is copied when it is among these, else left out and listed. A --dest that
+# is, holds or is inside a folder read here, or one the real settings name (pages,
+# vaults, sources, shared Spaces), is refused.
 #
 # Then what would reach outside the copy is switched off in its database: queued
 # document jobs, code citations, session transcripts, AI memory import records,
@@ -38,7 +40,7 @@ DEST_ROOT="${WENLAN_REAL_COPY_ROOT:-$REAL_HOME/wenlan-real-copy}"
 while (($#)); do
   case "$1" in
     --dest) DEST_ROOT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done

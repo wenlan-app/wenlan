@@ -35,10 +35,11 @@
 # Each run makes a new folder for the setups, the results and scorecard.md,
 # ~/wenlan-real-copy/product-check/<time>-<number>, and prints "results: <folder>".
 # Every setup this makes is a scratch copy with its own port, data root and
-# fake home, in a new folder under it, and its daemon is stopped at the end.
-# --your-setup's copy of your data is removed when the run ends; the rest stays,
-# so remove old folders yourself. A setup that could not be made or started is
-# listed on the page as not run: never a pass.
+# fake home, in a new folder under it, and its daemon is stopped and the setup
+# removed at the end (PRODUCT_CHECK_KEEP=1 keeps the fresh ones); the results
+# stay, so remove old folders yourself. --your-setup's copy of your data is also
+# removed when the run is interrupted. A setup that could not be made or started
+# is listed on the page as not run: never a pass.
 #
 # Every catch the maintainer makes becomes a journey here, or a line in
 # scripts/product_check_catches.json, the same day.
@@ -59,7 +60,7 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,42p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -98,16 +99,39 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
 # The folders of a setup, inside the new folder made for it.
 new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
 
-# The copy of the person's data goes when the run ends or is interrupted: only
-# this run's own, and only as a real folder inside this run's folder. Some folders
-# in it are read-only, as the real ones are.
-remove_copy() {
-  if [[ -d $copy && ! -L $copy && "$(cd "$copy" && pwd -P)" == "$OUT"/* ]]; then
-    find "$copy" -type d -exec chmod u+w {} + 2>>"$LOGF" || true
-    rm -rf -- "${copy:?}" 2>>"$LOGF" || log "could not remove all of $copy; see $LOGF"
+# Removes a setup: only this run's own, and only as a real folder inside this
+# run's folder. Some folders in a copy are read-only, as the real ones are.
+remove_setup() {
+  if [[ -d $1 && ! -L $1 && "$(cd "$1" && pwd -P)" == "$OUT"/* ]]; then
+    find "$1" -type d -exec chmod u+w {} + 2>>"$LOGF" || true
+    rm -rf -- "${1:?}" 2>>"$LOGF" || log "could not remove all of $1; see $LOGF"
   else
-    log "left $copy in place: it is not a real folder inside $OUT"
+    log "left $1 in place: it is not a real folder inside $OUT"
   fi
+}
+
+# Runs a step that starts processes in a process group of its own, so that a TERM
+# or INT stops all of them, and waits until they are gone before the script ends
+# and its EXIT trap removes the copy.
+step=""
+stop_step() {
+  trap '' INT TERM
+  kill -TERM -- "-$step" 2>/dev/null || true
+  wait "$step" 2>/dev/null || true
+  while kill -0 -- "-$step" 2>/dev/null; do sleep 0.2; done
+  exit "$1"
+}
+run_step() {
+  local rc=0
+  trap 'stop_step 130' INT
+  trap 'stop_step 143' TERM
+  set -m
+  "$@" </dev/null &
+  step=$!
+  set +m
+  wait "$step" || rc=$?
+  trap - INT TERM
+  return "$rc"
 }
 
 # Starts a setup's daemon script as a child of this shell; save $! right after.
@@ -197,18 +221,23 @@ if ((FRESH)); then
   fi
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
-  check_setup fresh "$dir" 17981 "$mate" || true
+  run_step check_setup fresh "$dir" 17981 "$mate" || true
+  if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
+    remove_setup "$mate"
+    remove_setup "$dir"
+  fi
 fi
 
 if ((YOURS)); then
   EXPECT="${EXPECT:+$EXPECT,}your-setup"
   copy="$SCRATCH/your-setup"
   mkdir -p "$copy"
-  trap remove_copy EXIT
-  if copied="$(bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" 2>>"$LOGF" | tee -a "$LOGF")"; then
+  trap 'remove_setup "$copy"' EXIT
+  if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" >"$OUT/copy.out" 2>>"$LOGF"; then
+    cat "$OUT/copy.out" >>"$LOGF"
     # Its last line is the copy it just made: never the folder's "last" one.
-    dir="${copied##*$'\n'}"
-    check_setup your-setup "$dir" 17982 || true
+    dir="$(tail -n 1 "$OUT/copy.out")"
+    run_step check_setup your-setup "$dir" 17982 || true
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi

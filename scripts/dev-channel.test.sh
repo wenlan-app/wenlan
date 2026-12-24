@@ -219,6 +219,7 @@ run() {
     ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
     ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
     WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
+    ${PRODUCT_CHECK_KEEP:+PRODUCT_CHECK_KEEP="$PRODUCT_CHECK_KEEP"} \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -702,7 +703,8 @@ done
 mkdir -p "$root/home/Library/Application Support/wenlan/memorydb/fastembed_cache"
 # A fake gh, so the publish step can never reach the real one.
 printf '#!/usr/bin/env bash\n' >"$root/fake-bin/gh"; chmod +x "$root/fake-bin/gh"
-NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+# Kept, so that the seal of a setup can be read here.
+PRODUCT_CHECK_KEEP=1 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 night="$(dev "$root")/product-check/$(date +%Y-%m-%d)/nightly.log"
 for _ in $(seq 60); do grep -q " page: " "$night" 2>/dev/null && break; /bin/sleep 0.5; done
 check "the real check scripts run as the nightly starts them" \
