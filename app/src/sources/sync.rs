@@ -27,6 +27,9 @@ pub struct SyncStats {
     pub error_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<wenlan_types::responses::SkippedSourceFile>,
+    /// How many files of a folder were left out for their kind or size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// Compute SHA-256 hex digest of a string.

@@ -14,6 +14,11 @@
 .source-container-info .source-info-metadata dd, .source-container-path { overflow-wrap: anywhere; }
 .source-container-refresh { min-height: 36px; }
 .source-container-refresh:disabled { cursor: wait; opacity: .65; }
+.source-not-read { padding: 0 16px 12px; }
+.source-container-info .source-not-read { padding: 0; }
+.source-not-read p { color: var(--mem-text-secondary); font-size: 12px; line-height: 1.6; margin: 10px 0 0; }
+.source-not-read ul { color: var(--mem-text); font-size: 13px; line-height: 1.6; list-style: none; margin: 2px 0 0; padding: 0; }
+.source-not-read li { overflow-wrap: anywhere; }
 .source-container-reader { align-items: stretch; flex-direction: column; overflow: hidden; padding: 0; }
 .source-container-back { align-items: center; display: inline-flex; gap: 7px; }
 .source-container-reader .source-document-page { flex: 1 1 auto; min-height: 0; overflow: hidden; }

@@ -9,6 +9,7 @@ import {
   getAiMemoryImport,
   type RegisteredSource,
 } from "../../../lib/tauri";
+import { FilesNotRead, rememberSync } from "./FilesNotRead";
 import { folderName } from "../../../lib/dateFormat";
 import { relativeMs } from "../page/format";
 import AddSourceMenu from "./AddSourceMenu";
@@ -44,7 +45,8 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   const syncMutation = useMutation({
     mutationFn: (id: string) => syncRegisteredSource(id),
     onMutate: (id) => setSyncingId(id),
-    onSuccess: (_data, id) => {
+    onSuccess: (stats, id) => {
+      rememberSync(queryClient, id, stats);
       setSyncingId(null);
       setJustSyncedId(id);
       setTimeout(() => setJustSyncedId(null), 2000);
@@ -249,6 +251,8 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                     </div>
                   </div>
                 </div>
+
+                <FilesNotRead source={source} />
 
                 {hasErrors && (
                   <SourceErrorCallout
