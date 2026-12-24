@@ -621,14 +621,15 @@ describe("private Activity", () => {
   });
 
   it("offers in Who the writers as the rows read, and shows exactly those rows", async () => {
-    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan app"), agent("bot-a", "Helper"), agent("bot-b", "Helper")]);
+    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan app"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)")]);
     // The stored writer, how its row reads, and the Who option that shows it.
     const writers = [
       ["manual_edit", "by you", "You"],
       ["codex", "by You", "You"],
       ["daemon", "by Wenlan app", "Wenlan app"],
       ["bot-n", "by Wenlan app", "Wenlan app (bot-n)"],
-      ["bot-w", "by Who", "Who (bot-w)"],
+      ["bot-w", "by Who", "Who (bot-w) (bot-w)"],
+      ["bot-z", "by Who (bot-w)", "Who (bot-w) (bot-z)"],
       ["bot-a", "by Helper", "Helper (bot-a)"],
       ["bot-b:01a10ab0-1111-4222-8333-444455556666", "by Helper", "Helper (bot-b)"],
     ] as const;
@@ -638,7 +639,7 @@ describe("private Activity", () => {
 
     const who = await screen.findByRole("combobox", { name: "Who" });
     await waitFor(() => expect(options(who)).toEqual(
-      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan app (bot-n)", "Who (bot-w)", "Wenlan app"]));
+      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan app (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Wenlan app"]));
     expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(writers.map(([, row]) => row));
     for (const [, , option] of writers) {
       await userEvent.selectOptions(who, option);
@@ -678,6 +679,16 @@ describe("private Activity", () => {
 
     await screen.findAllByText("by Helper");
     expect(screen.getAllByText("by Helper")).toHaveLength(2);
+  });
+
+  it("folds only the reads that share a Who entry", async () => {
+    // One tool's two spellings, which read differently and so have an entry each.
+    activityMock.mockResolvedValue([read(1, 10, "Plan"), read(2, 20, "Plan", "codex-mcp-client")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText("by Codex");
+    expect(screen.getByText("by Codex MCP Client")).toBeInTheDocument();
   });
 
   it("heads what waits where Home is kept, and takes nothing else from Home", async () => {

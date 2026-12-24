@@ -578,22 +578,15 @@ export default function ActivityFeed({
     teammateKey(name) ??
     `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
 
-  // One label can cover several teammates: only the same actor folds. Private
-  // Activity also keeps apart tools that only share a display name, and folds
-  // by the stored id, a tool's built-in spellings as one.
-  const identity = privateActivity
-    ? (name: string) => resolveAgentActionName(toolFamily(name)).toLowerCase()
-    : toolKey;
-
   // The filter entry a writer goes under, or null for none. Private Activity's
   // Who goes by what the row shows; two stored writers that read the same keep
-  // an entry each.
+  // an entry each, a tool's built-in spellings counting as one writer.
   const entryKey = (name: string) => {
     if (!privateActivity) return isFallbackAgent(name) ? null : toolKey(name);
     if (isUnplaced(name)) return null; // no name to pick
     const text = writerText(name, connectedAgents, true, t);
     if (text.toLowerCase() === t("activity.you").toLowerCase()) return YOU;
-    return isAppActor(name) ? APP : `${identity(name)}\n${text}`;
+    return isAppActor(name) ? APP : `${resolveAgentActionName(toolFamily(name)).toLowerCase()}\n${text}`;
   };
 
   // Value to label.
@@ -643,22 +636,28 @@ export default function ActivityFeed({
         return [id, teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)];
       }));
     }
-    const text = (name: string) => writerText(name, connectedAgents, true, t);
-    // A tool's entry that would read like another entry adds its stored name.
-    const taken = [
-      t("activityStatus.who"),
-      t("activityStatus.you"),
-      t("activityStatus.wenlanApp"),
-      ...entries.filter(([key]) => rank(key) === 1).map(([, { name }]) => text(name)),
-    ].map((label) => label.toLowerCase());
-    return new Map(entries.map(([key, { name }]) => {
-      if (key === YOU) return [key, t("activityStatus.you")];
-      if (key === APP) return [key, t("activityStatus.wenlanApp")];
-      const label = text(name);
-      const lower = label.toLowerCase();
-      const clash = !teammateKey(name) && taken.indexOf(lower) !== taken.lastIndexOf(lower);
-      return [key, clash ? `${label} (${name.replace(SESSION_ID_TAIL, "")})` : label];
-    }));
+    const others = entries.filter(([key]) => rank(key) === 1);
+    const labels = new Map(others.map(([key, { name }]) => [key, writerText(name, connectedAgents, true, t)]));
+    const short = (name: string) => name.replace(SESSION_ID_TAIL, "");
+    // A tool's label that reads like a fixed one or another entry adds its
+    // stored name, until none does. The name added is no other tool's.
+    for (let clashed = true; clashed; ) {
+      clashed = false;
+      const taken = [t("activityStatus.who"), t("activityStatus.you"), t("activityStatus.wenlanApp"), ...labels.values()]
+        .map((label) => label.toLowerCase());
+      for (const [key, { name }] of others) {
+        const label = labels.get(key)!;
+        const lower = label.toLowerCase();
+        if (teammateKey(name) || taken.indexOf(lower) === taken.lastIndexOf(lower)) continue;
+        const shared = others.filter(([, other]) => short(other.name) === short(name)).length > 1;
+        labels.set(key, `${label} (${shared ? name : short(name)})`);
+        clashed = true;
+      }
+    }
+    return new Map(entries.map(([key]) => [
+      key,
+      key === YOU ? t("activityStatus.you") : key === APP ? t("activityStatus.wenlanApp") : labels.get(key)!,
+    ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activities, connectedAgents, privateActivity, t]);
 
@@ -688,8 +687,11 @@ export default function ActivityFeed({
   }, [actionFilter, actions]);
 
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
+  // One label can cover several teammates: only the same actor folds. Private
+  // Activity folds only reads that share a Who entry.
+  const foldKey = privateActivity ? (name: string) => entryKey(name) ?? name : toolKey;
   const sameActor = (a: string, b: string) =>
-    a === b || (!teammateKey(a) && !teammateKey(b) && identity(a) === identity(b));
+    a === b || (!teammateKey(a) && !teammateKey(b) && foldKey(a) === foldKey(b));
 
   const byWriter = (name: string, who: string) =>
     privateActivity ? entryKey(name) === who : sameTool(name, who);
