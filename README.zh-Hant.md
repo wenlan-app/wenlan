@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=7f0801147099bedb12f3ab3c7d82d5a38bdaea3e26f9551890a7946212f6fe2f -->
+<!-- README_SYNC: source=README.md sha256=a9ed8ee38cf2027ea5d8d9142220d3d41216ab2d1602cd26409fe7212eee6197 -->
 
 <p align="center">
   <picture>
@@ -31,9 +31,9 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/readme-demo-zh-Hant.png" alt="在 Claude Code 的規則檔加上一條規則。一兩分鐘後，Codex 和 Gemini CLI 的規則檔也出現同一行。文瀾的「規則」頁面顯示是誰加的、哪些工具收到了，並提供「復原」。" width="100%">
+  <img src="./docs/assets/readme-demo-zh-Hant.png" alt="在 Claude Code 存下 30 天免費試用和原因。之後 Codex 把試用加進上市計畫。文瀾的「上市計畫」頁面顯示今天由 Codex 修改，游標移到出處上，就能看到 Claude Code 存下的記憶，並標示「出處核對過」。選單可以在私人和團隊之間切換。" width="100%">
 </p>
-<p align="center">畫面和終端機輸出都來自文瀾 0.24.1，規則為範例。</p>
+<p align="center">文瀾 0.24.2 的真實畫面，內容為範例。終端機文字來自真實的 Claude Code 和 Codex 執行紀錄，有刪減。</p>
 
 <a id="why-wenlan"></a>
 
@@ -41,8 +41,8 @@
 
 文瀾是 Notion 文件與 Wiki 的免費開源替代方案，在你的電腦上執行。瀏覽器、桌面版、終端機和 AI 代理共用同一個知識庫。
 
-- **教一個工具，其他工具也會。** 在個人 `~/.claude/CLAUDE.md` 的結尾加上一行，例如 `- List risks first in code reviews.`，文瀾會把它寫入其他已連接工具的規則檔。新增的單一文字檔技能也會這樣同步。兩者都能復原。包含指令碼或額外檔案的技能，會等你同意。
-- **決定可以接著用。** 在 Claude Code 存下決定和原因，之後 Codex 兩者都查得到。
+- **告訴一個 AI 代理，其他的也知道。** 在 Claude Code 存下決定和原因，之後 Codex 找得到，能把它加進上市計畫並附上出處。
+- **規則只要設一次。** 在個人 `~/.claude/CLAUDE.md` 的結尾加上一行，例如 `- List risks first in code reviews.`，文瀾會把它寫入其他已連接工具的規則檔。新增的單一文字檔技能也會這樣同步。兩者都能復原。包含指令碼或額外檔案的技能，會等你同意。
 - **找出過期的答案。** 更改記憶裡的發布日期後，文瀾會標出引用它的 FAQ。
 - **接著修改上次的成果。** 把一張 SVG 圖存成頁面，之後再請 AI 代理修改。先前的版本仍會保留。
 - **看得到誰改了什麼。** 「活動」列出改了什麼、是哪個工具改的。在終端機執行 `wenlan activity`，還能看到工具讀取了什麼，以及可撤回的變更要怎麼復原。
@@ -97,11 +97,11 @@
 
    裝了[插件](docs/setup-with-ai.md)，這兩句就是 `/capture` 和 `/recall`。[全部指令](plugin/skills/README.md)。
 
-3. 執行 `wenlan open` 瀏覽圖書館。**規則** 會顯示哪些工具收到了你的指示，**外掛** 則放著你的技能和連接器。
+3. 執行 `wenlan open` 瀏覽圖書館。**規則** 會顯示哪些工具收到了你的指示，**技能** 則放著你的技能、外掛和連接器。
 
    簡單的個人規則和技能變更預設會同步，可用 **復原**。需要你決定的變更，可以在文瀾、AI 工具裡查看，或執行 `wenlan rules review`。
 
-想要的話再裝：[桌面 App](https://github.com/wenlan-app/wenlan/releases/latest)（macOS、Windows、Linux）多了匯入和一鍵連接 AI 工具。
+想要的話再裝：[桌面 App](https://github.com/wenlan-app/wenlan/releases/latest)（macOS、Windows、Linux）多了一鍵連接 AI 工具。
 
 **團隊用。** 架一台文瀾伺服器。[團隊伺服器說明](docs/team-server.md)。
 
@@ -135,7 +135,7 @@ https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 - **Obsidian vault 和 Logseq 圖譜：** 持續同步或只匯入一次。你自己寫的筆記預設是「不能改」：AI 只讀，不會改。
 - **網頁連結：** 在頁面裡貼上連結，就會存成來源。
 - **Gmail、Notion、Google Drive、Slack、GitHub：** 你的 AI 工具讀取後存下重點，附上原文連結。
-- **AI 對話：** 決定和發現會存成記憶。ChatGPT 和 Claude 匯出的 ZIP 也能帶進來。
+- **AI 對話：** 決定和發現會存成記憶。ChatGPT 和 Claude 匯出的 ZIP 可以在瀏覽器匯入，或執行 `wenlan sources add export.zip`。
 - **程式碼儲存庫：** AI 工具讀程式碼，寫出對應到程式碼的文件。[程式碼文件](#code-repository-wiki)。
 
 OKF 資料夾也可以。掃描版 PDF 須先擷取文字。[匯入教學](docs/import-guide.zh-Hant.md)。

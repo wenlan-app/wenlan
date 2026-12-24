@@ -29,9 +29,9 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/readme-demo.png" alt="A rule added to Claude Code's rules file. A minute or two later the same line is in the Codex and Gemini CLI rules files, and Wenlan's Rules page says who added it, which tools got it, and offers Undo." width="100%">
+  <img src="./docs/assets/readme-demo.png" alt="In Claude Code, someone saves a 30-day free trial and the reason for it. Later, Codex adds the trial to the launch plan. The Launch plan page in Wenlan shows that Codex changed it today, and hovering over the citation shows the memory Claude Code saved, marked source checked. The menu switches between Private and a team." width="100%">
 </p>
-<p align="center">Real screen and real terminal output from Wenlan 0.24.1, with sample rules.</p>
+<p align="center">A real Wenlan 0.24.2 screen with sample data. The terminal text comes from real Claude Code and Codex runs, shortened.</p>
 
 <a id="why-wenlan"></a>
 
@@ -39,8 +39,8 @@
 
 Wenlan is a free, open-source alternative to Notion for docs and wikis. It runs on your computer. Use the same knowledge base in your browser, desktop app, terminal and AI agents.
 
-- **Teach one tool, and the others know it.** Add a line such as `- List risks first in code reviews.` to the end of your personal `~/.claude/CLAUDE.md`, and Wenlan writes it to your other connected tools’ rules files. A new single-file text skill travels the same way. You can undo both. Skills with scripts or extra files wait for your OK.
-- **Decisions carry over.** Save a decision and its reason from Claude Code, and Codex can look both up later.
+- **Tell one agent, and the others know it.** Save a decision and its reason from Claude Code. Later, Codex can find it, add it to your launch plan and cite it.
+- **Set a rule once.** Add a line such as `- List risks first in code reviews.` to the end of your personal `~/.claude/CLAUDE.md`, and Wenlan writes it to your other connected tools’ rules files. A new single-file text skill travels the same way. You can undo both. Skills with scripts or extra files wait for your OK.
 - **Spot outdated answers.** Change the launch date in a saved memory, and Wenlan flags the FAQ that cites it.
 - **Build on a past draft.** Save an SVG diagram as a page, then ask your agent for a revision later. The earlier version stays available.
 - **See who changed what.** Activity lists what changed and which tool did it. In the terminal, `wenlan activity` also shows what your tools read, and how to undo a change that can be taken back.
@@ -95,11 +95,11 @@ More comparisons, including memory tools: [wenlan.app/learn](https://wenlan.app/
 
    With the [plugin](docs/setup-with-ai.md) these are `/capture` and `/recall`. [All commands](plugin/skills/README.md).
 
-3. Run `wenlan open` to browse your library. **Rules** shows which tools received your instructions, and **Plugins** holds your skills and connectors.
+3. Run `wenlan open` to browse your library. **Rules** shows which tools received your instructions, and **Skills** holds your skills, plugins and connectors.
 
    Simple changes to personal rules and skills sync by default, with **Undo**. When a change needs a decision, review it in Wenlan, in your AI tool, or with `wenlan rules review`.
 
-Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest) for macOS, Windows and Linux adds imports and one-press connections.
+Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest) for macOS, Windows and Linux adds one-press connections.
 
 **With a team.** Run one Wenlan server. [Team server guide](docs/team-server.md).
 
@@ -133,7 +133,7 @@ Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP
 - **Obsidian and Logseq:** keep in sync or import once. Notes you wrote start on **Never**: AI reads them but does not change them.
 - **Web links:** paste a link into a page and it becomes a source.
 - **Gmail, Notion, Google Drive, Slack, GitHub:** your AI tool reads them and saves what matters, with a link.
-- **AI chats:** decisions and findings are saved as memories. ChatGPT and Claude export ZIPs work too.
+- **AI chats:** decisions and findings are saved as memories. Import a ChatGPT or Claude export ZIP in the browser, or run `wenlan sources add export.zip`.
 - **A code repository:** your AI tool reads the code and writes docs tied to it. [Docs for code](#code-repository-wiki).
 
 OKF folders work too. Scanned PDFs need text extraction first. [Import guide](docs/import-guide.md).

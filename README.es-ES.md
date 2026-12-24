@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=7f0801147099bedb12f3ab3c7d82d5a38bdaea3e26f9551890a7946212f6fe2f -->
+<!-- README_SYNC: source=README.md sha256=a9ed8ee38cf2027ea5d8d9142220d3d41216ab2d1602cd26409fe7212eee6197 -->
 
 <p align="center">
   <picture>
@@ -31,9 +31,9 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/readme-demo.png" alt="Se añade una regla al archivo de reglas de Claude Code. Uno o dos minutos después, la misma línea está en los archivos de Codex y Gemini CLI, y la página Rules de Wenlan indica quién la añadió, qué herramientas la recibieron y ofrece Undo." width="100%">
+  <img src="./docs/assets/readme-demo.png" alt="En Claude Code se guarda una prueba gratuita de 30 días y su motivo. Después, Codex añade la prueba al plan de lanzamiento. La página Launch plan de Wenlan indica que Codex la cambió hoy, y al pasar el cursor sobre la cita se ve la memoria que guardó Claude Code, marcada como source checked. El menú cambia entre Private y un equipo." width="100%">
 </p>
-<p align="center">Pantalla y salida del terminal reales de Wenlan 0.24.1, con reglas de ejemplo.</p>
+<p align="center">Pantalla real de Wenlan 0.24.2 con datos de ejemplo. El texto del terminal procede de ejecuciones reales de Claude Code y Codex, abreviado.</p>
 
 <a id="why-wenlan"></a>
 
@@ -41,8 +41,8 @@
 
 Wenlan es una alternativa gratuita y de código abierto a Notion para documentos y wikis. Funciona en tu ordenador. El navegador, la aplicación de escritorio, el terminal y tus agentes comparten la misma base de conocimiento.
 
-- **Enseña a una herramienta y las demás también lo saben.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md` y Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Una skill nueva de texto y un solo archivo se comparte igual. Puedes deshacer ambas cosas. Las skills con scripts o archivos adicionales esperan tu aprobación.
-- **Las decisiones se conservan.** Guarda una decisión y su motivo desde Claude Code, y Codex podrá consultar ambos después.
+- **Díselo a un agente y los demás también lo saben.** Guarda una decisión y su motivo desde Claude Code. Después, Codex puede encontrarla, añadirla a tu plan de lanzamiento y citarla.
+- **Define una regla una sola vez.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md` y Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Una skill nueva de texto y un solo archivo se comparte igual. Puedes deshacer ambas cosas. Las skills con scripts o archivos adicionales esperan tu aprobación.
 - **Detecta respuestas desactualizadas.** Cambia la fecha de lanzamiento en una memoria y Wenlan marca la página de preguntas frecuentes que la cita.
 - **Retoma un trabajo anterior.** Guarda un diagrama SVG como página y pide más adelante una revisión a tu agente. La versión anterior sigue disponible.
 - **Mira quién cambió qué.** Activity muestra qué cambió y qué herramienta lo hizo. En el terminal, `wenlan activity` también muestra qué leyeron tus herramientas y cómo deshacer los cambios que se pueden revertir.
@@ -97,11 +97,11 @@ Más comparaciones, incluidas las herramientas de memoria: [wenlan.app/learn](ht
 
    Con el [plugin](docs/setup-with-ai.md) son `/capture` y `/recall`. [Comandos](plugin/skills/README.md).
 
-3. Ejecuta `wenlan open` para explorar tu biblioteca. **Rules** muestra qué herramientas recibieron tus instrucciones y **Plugins** reúne tus skills y conectores.
+3. Ejecuta `wenlan open` para explorar tu biblioteca. **Rules** muestra qué herramientas recibieron tus instrucciones y **Skills** reúne tus skills, plugins y conectores.
 
    Los cambios sencillos en reglas y skills personales se sincronizan por defecto, con **Undo**. Si un cambio requiere una decisión, revísalo en Wenlan, en tu herramienta de IA o con `wenlan rules review`.
 
-Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/latest) para macOS, Windows y Linux añade importaciones y conexión con un clic.
+Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/latest) para macOS, Windows y Linux añade conexión con un clic.
 
 **En equipo.** Un servidor de Wenlan para todos. [Guía del servidor de equipo](docs/team-server.md).
 
@@ -135,7 +135,7 @@ Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramienta
 - **Obsidian y Logseq:** en sincronía o una sola vez. Tus notas empiezan en **Never**: la IA las lee pero no las cambia.
 - **Enlaces web:** pega un enlace en una página y se convierte en fuente.
 - **Gmail, Notion, Google Drive, Slack, GitHub:** tu IA los lee y guarda lo importante, con enlace al original.
-- **Chats de IA:** decisiones y hallazgos se guardan como memorias. También los ZIP de ChatGPT y Claude.
+- **Chats de IA:** decisiones y hallazgos se guardan como memorias. Importa el ZIP exportado de ChatGPT o Claude en el navegador, o ejecuta `wenlan sources add export.zip`.
 - **Un repositorio de código:** tu herramienta de IA lee el código y escribe documentos ligados a él. [Más](#code-repository-wiki).
 
 También carpetas OKF. Los PDF escaneados necesitan extraer el texto antes. [Guía de importación](docs/import-guide.md).
