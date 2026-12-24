@@ -664,10 +664,10 @@ pub async fn steep_update_page_with_bases(
     // (`re_distill`) now changes such a page sentence by sentence (design v5
     // D5); steep moves to that rule in its own change.
     let human_owned = match code_rewrite {
-        None => db
-            .get_page(page_id)
-            .await?
-            .is_some_and(|page| super::page_is_human_owned(&page)),
+        None => match db.get_page(page_id).await? {
+            Some(page) => crate::sentences::is_the_persons(db, &page).await?,
+            None => false,
+        },
         Some(_) => false,
     };
     let edited_by = match code_rewrite {

@@ -583,6 +583,59 @@ async fn a_note_the_user_wrote_becomes_a_revision_card() {
     assert_eq!(db.list_pending_revisions(10).await.unwrap().len(), 1);
 }
 
+/// A page with two sources is `authored` whoever wrote it: an AI tool's own is
+/// updated in place, and one the person wrote waits for them.
+#[tokio::test]
+async fn ux_who_2_a_two_source_page_waits_only_when_the_person_wrote_it() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    for (id, actor, theirs) in [("ai", "codex", false), ("mine", "unknown", true)] {
+        db.insert_page_with_basis(
+            id,
+            id,
+            None,
+            "Tally stores invoices.",
+            None,
+            Some("test"),
+            &["mem_a", "mem_b"],
+            &chrono::Utc::now().to_rfc3339(),
+            "authored",
+            "unconfirmed",
+            None,
+            None,
+            &[],
+            actor,
+            None,
+            &[],
+            None,
+        )
+        .await
+        .unwrap();
+        db.set_page_stale(id, "source_updated").await.unwrap();
+        let listed = list_work(&db, &ReadScope::Global, |_| true, 10, None, false)
+            .await
+            .unwrap();
+        let item = listed.items.iter().find(|item| item.page_id == id).unwrap();
+        assert_eq!(item.human_owned, theirs, "{id}");
+
+        let claim = claim(&db, id, &ReadScope::Global, None).await.unwrap();
+        let done = rewrite(&db, claim.token.as_deref().unwrap(), BODY_AB)
+            .await
+            .unwrap();
+        let after = page(&db, id).await;
+        if theirs {
+            assert_eq!(claim.plan, STEEP_PLAN_REVIEW_CARD);
+            assert_eq!(done.outcome, "review_card");
+            assert_eq!(after.content, "Tally stores invoices.");
+        } else {
+            assert_eq!(claim.plan, STEEP_PLAN_REWRITE);
+            assert_eq!(done.outcome, "written");
+            assert!(after.content.contains("iCloud Drive"));
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_note_with_no_sources_left_needs_the_user() {
     let (db, _dir) = test_db().await;
