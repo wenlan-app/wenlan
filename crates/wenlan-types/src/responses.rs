@@ -1331,6 +1331,9 @@ pub enum FixPageRangeErrorCode {
     FixPageLocked,
     /// The answer would move, add or drop a source number (422).
     FixMarkersChanged,
+    /// The page's source numbers do not match its source records, so a
+    /// fix could not keep them right (422). Said before Claude Code runs.
+    FixSourcesDontMatch,
     /// The selection is not on the page at that place, or is empty or too
     /// long (422).
     FixSelectionInvalid,
@@ -1366,6 +1369,7 @@ impl FixPageRangeErrorCode {
             Self::FixSharedPage => "fix_shared_page",
             Self::FixPageLocked => "fix_page_locked",
             Self::FixMarkersChanged => "fix_markers_changed",
+            Self::FixSourcesDontMatch => "fix_sources_dont_match",
             Self::FixSelectionInvalid => "fix_selection_invalid",
             Self::FixNoteInvalid => "fix_note_invalid",
             Self::FixToolTurnedOff => "fix_tool_turned_off",

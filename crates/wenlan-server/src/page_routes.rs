@@ -3259,7 +3259,15 @@ async fn handle_refresh_page_inner(
     // A Fix now keeps the page's citation records instead of checking every
     // number again: nothing outside the stretch moved, so their sources and
     // checks still hold, and only the sentences it touched are not checked.
+    // A page with no source records at all (any "[3]" on it is plain text)
+    // keeps that: the fix writes no records and runs no check, as long as
+    // the numbers stay as they were.
+    let no_records = person_fix.is_some() && existing.citations.is_empty();
+    if no_records && !wenlan_core::citations::same_marker_numbers(&existing.content, &req.content) {
+        return Err(fix::markers_changed(Some(existing.version)));
+    }
     let carried = match person_fix {
+        _ if no_records => None,
         Some(_) => match wenlan_core::citations::carry_citations_over_one_change(
             &existing.content,
             &existing.citations,
@@ -3272,6 +3280,7 @@ async fn handle_refresh_page_inner(
         None => None,
     };
     let (checked_citations, citation_snapshots) = match carried {
+        _ if no_records => (None, Vec::new()),
         Some(records) => {
             let summary = wenlan_core::citations::carried_citation_summary(&records);
             let json = serde_json::to_string(&records).map_err(wenlan_core::WenlanError::from)?;
