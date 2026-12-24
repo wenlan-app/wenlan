@@ -225,6 +225,8 @@ export function ReferencePreview({
       }}
     >
       {citation && citationWriter && <p data-citation-check="true" data-status={citation.historical ? "historical" : citation.status} style={{ margin: 0, fontSize: "var(--mem-text-xs)", color: "var(--mem-text-secondary)" }}>
+        {/* Says whose writer it names: the source's own card starts right below. */}
+        <span>{t("thisSentence.title")}</span><span aria-hidden="true"> · </span>
         {!citation.historical && <>
           <span style={{ color: citation.status === "verified" ? "var(--mem-accent-sage)" : citation.status === "unverified" ? "var(--mem-accent-amber)" : undefined, fontWeight: citation.status === "unevaluated" ? undefined : 600 }}>
             {citation.status === "verified" ? `✓ ${t("thisSentence.evidence.verified")}` : t(citation.status === "unverified" ? "thisSentence.evidence.unverified" : "thisSentence.evidence.unevaluated")}
