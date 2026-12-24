@@ -1668,54 +1668,36 @@ async fn stop() -> Result<()> {
     Ok(())
 }
 
-/// Wenlan stopped for work on its data folder; [`Paused::resume`] puts it
-/// back as it was.
-pub(crate) struct Paused {
-    registered: bool,
-    was_running: bool,
-    was_off: bool,
+/// Asks the daemon that serves this data folder to stop, if one answers. One
+/// that crashes at every start can't be asked, and its supervisor can't be
+/// measured between two starts, so nothing here is proof: the caller takes
+/// the data folder's lock, which no daemon can open the library without.
+pub(crate) async fn ask_to_stop() -> bool {
+    shut_down_daemon(false).await.unwrap_or(false)
 }
 
-/// Stops the daemon that serves this data folder, if one runs, and keeps
-/// anything from starting it meanwhile.
-pub(crate) async fn pause() -> Result<Paused> {
+/// Starts Wenlan again after [`ask_to_stop`], unless the person had it off.
+/// False when it runs without a service of its own, so nothing here can.
+pub(crate) async fn start_again() -> Result<bool> {
     // A run on its own data folder has no service of its own.
-    let registered = wenlan_core::config::isolated_data_root().is_none() && registered();
-    if registered {
-        verify_registered_root()?;
+    if wenlan_core::config::isolated_data_root().is_some() || !registered() {
+        return Ok(false);
     }
-    let was_off = autostart_off_marker_exists();
-    write_autostart_off_marker()?;
-    let mut paused = Paused {
-        registered,
-        was_running: false,
-        was_off,
-    };
-    match shut_down_daemon(registered).await {
-        Ok(running) => paused.was_running = running,
-        Err(error) => {
-            if !was_off {
-                let _ = remove_autostart_off_marker();
-            }
-            return Err(error);
-        }
+    if autostart_off_marker_exists() {
+        return Ok(true);
     }
-    Ok(paused)
-}
-
-impl Paused {
-    pub(crate) async fn resume(self) -> Result<()> {
-        if self.was_off && !self.was_running {
-            return Ok(());
+    // A supervisor that was retrying starts it by itself.
+    for _ in 0..30 {
+        if verify_registered_stopped().is_ok() {
+            break;
         }
-        remove_autostart_off_marker()?;
-        if self.registered {
-            start_background().await?;
-        } else if self.was_running {
-            println!("Wenlan is stopped. Start it again the way you started it.");
+        if answering_daemon().await?.is_some() {
+            return Ok(true);
         }
-        Ok(())
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
+    start_background().await?;
+    Ok(true)
 }
 
 /// Ask the daemon to shut down and prove it did. False when none was running.

@@ -8,6 +8,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use anyhow::{bail, ensure, Result};
 use chrono::TimeZone as _;
 use wenlan_core::data_lock::DaemonDataLock;
+use wenlan_core::error::WenlanError;
 use wenlan_core::store::backup::{self, Backup, Places};
 
 use super::service;
@@ -157,29 +158,40 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
         return Ok(());
     }
 
-    let paused = service::pause().await?;
+    println!("Checking and copying the backup. This can take a minute.");
+    let was_running = service::ask_to_stop().await;
     let outcome = {
-        // The daemon may still be letting go of the folder.
+        // The daemon may still be letting go, or be between two starts.
         let mut lock = DaemonDataLock::acquire(&places.data, false);
-        for _ in 0..20 {
+        for _ in 0..300 {
             if lock.is_ok() {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             lock = DaemonDataLock::acquire(&places.data, false);
         }
         match lock {
             Ok(_lock) => backup::restore(places, chosen, chrono::Utc::now().timestamp())
                 .await
-                .map_err(anyhow::Error::from),
-            Err(error) => Err(error.context("Wenlan is still using its folder. Nothing changed.")),
+                .map_err(plain),
+            Err(_) => Err(anyhow::anyhow!(
+                "Wenlan is still running, so nothing changed. Quit it with `wenlan stop`, then \
+                 try again."
+            )),
         }
     };
     // A restore that stopped part way keeps the daemon from starting; its
     // own message says what to do.
     if backup::unfinished(&places.data).is_none() {
-        if let Err(error) = paused.resume().await {
-            eprintln!("Wenlan did not start again ({error:#}). Run `wenlan start`.");
+        match service::start_again().await {
+            Ok(true) => {}
+            Ok(false) if was_running => {
+                println!("Wenlan is stopped. Start it again the way you started it.");
+            }
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("Wenlan did not start again ({error:#}). Run `wenlan start`.");
+            }
         }
     }
     let done = outcome?;
@@ -194,6 +206,14 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
         when(chosen)
     );
     Ok(())
+}
+
+/// The reason alone, without the kind of error in front.
+fn plain(error: WenlanError) -> anyhow::Error {
+    match error {
+        WenlanError::Validation(reason) => anyhow::anyhow!(reason),
+        other => other.into(),
+    }
 }
 
 fn when(backup: &Backup) -> String {

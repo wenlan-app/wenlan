@@ -2,6 +2,8 @@
 use super::*;
 use crate::store::export::tests::fixture;
 
+/// A tool's own settings, as the rules store keeps them.
+const SIGN_IN: &str = r#"{"sessionToken":"fixture-live-value"}"#;
 const DAY: i64 = 24 * 60 * 60;
 const NOON: i64 = 1_700_000_000;
 
@@ -44,7 +46,13 @@ impl Library {
         put(&places.data.join("originals/chat.json"), "{}");
         put(
             &places.data.join("rulesync/personal.json"),
-            r#"{"pending":[]}"#,
+            r#"{"format":3,"state":{"pending":[]}}"#,
+        );
+        put(&places.data.join("rulesync/personal-blobs/a1"), "Be brief.");
+        put(&places.data.join("rulesync/personal-blobs/b2"), SIGN_IN);
+        put(
+            &places.data.join("rulesync/personal-displaced/1/0.previous"),
+            SIGN_IN,
         );
         put(&places.data.join("rulesync/settings-hmac.key"), "secret");
         put(&places.data.join("config.json"), "secret");
@@ -104,7 +112,9 @@ fn no_secret_in(dir: &Path) {
             no_secret_in(&entry.path());
         } else if entry.metadata().unwrap().len() < 100 {
             let text = std::fs::read(entry.path()).unwrap();
-            assert_ne!(text, b"secret", "{}", entry.path().display());
+            for secret in ["secret", SIGN_IN] {
+                assert_ne!(text, secret.as_bytes(), "{}", entry.path().display());
+            }
         }
     }
 }
@@ -140,6 +150,9 @@ async fn a_damaged_library_comes_back_whole_and_the_restore_can_be_undone() {
         "secret"
     );
     assert_eq!(read(&places.data.join("config.json")), "newer secret");
+    for kept in ["personal-blobs/b2", "personal-displaced/1/0.previous"] {
+        assert_eq!(read(&places.data.join("rulesync").join(kept)), SIGN_IN);
+    }
     assert!(unfinished(&places.data).is_none());
 
     // What was there is kept, in a folder that is itself offered.
@@ -150,6 +163,28 @@ async fn a_damaged_library_comes_back_whole_and_the_restore_can_be_undone() {
     assert_eq!(kept.dir, done.before_restore);
     assert_eq!(read(&kept.dir.join("pages/a-page.md")), "scrambled");
     assert_eq!(read(&kept.dir.join("home/skills/later/SKILL.md")), "Later.");
+
+    // Undone as it was, the damage included.
+    library.db = None;
+    restore(&places, &kept, NOON + 2 * DAY).await.unwrap();
+    assert_eq!(read(&places.data.join(DATABASE)), "not a database");
+    assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_pages_folder_is_copied_and_put_back_behind_its_link() {
+    let mut library = Library::new().await;
+    let places = library.places.clone();
+    let vault = places.home.join("vault");
+    std::fs::rename(&places.pages, &vault).unwrap();
+    std::os::unix::fs::symlink("vault", &places.pages).unwrap();
+    let backup = library.take(NOON).await.unwrap();
+    assert_eq!(read(&backup.dir.join("pages/a-page.md")), "as it was");
+    library.damage();
+    restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert!(places.pages.is_symlink());
+    assert_eq!(read(&vault.join("a-page.md")), "as it was");
 }
 
 #[tokio::test]
@@ -184,11 +219,13 @@ async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::rename(&places.pages, kept.join("pages")).unwrap();
     put(&places.pages.join("a-page.md"), "half of the backup");
+    put(&places.home.join("rules/rules.md"), "from the backup");
     put(
         &places.data.join(UNFINISHED_FILE),
         &serde_json::to_string(&Unfinished {
             backup: backup.name.clone(),
             before_restore: before.into(),
+            absent: vec!["home/rules".into()],
         })
         .unwrap(),
     );
@@ -197,7 +234,9 @@ async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
     assert_eq!(done.before_restore, kept);
     assert_eq!(read(&kept.join("pages/a-page.md")), "scrambled");
+    assert!(!kept.join("home/rules").exists());
     assert_eq!(read(&places.pages.join("a-page.md")), "as it was");
+    assert_eq!(read(&places.pages.join(".git/HEAD")), "their own history");
     assert!(unfinished(&places.data).is_none());
     library.open().await;
     assert_eq!(library.counts().await, whole);
@@ -258,7 +297,7 @@ async fn an_unfinished_rules_change_is_not_backed_up() {
     let library = Library::new().await;
     put(
         &library.places.data.join("rulesync/personal.json"),
-        r#"{"pending":[{"path":"x"}]}"#,
+        r#"{"format":3,"state":{"pending":[{"path":"x"}],"recovery_issues":{}}}"#,
     );
     let error = library.take(NOON).await.unwrap_err();
     assert!(error.to_string().contains("still running"), "{error}");
@@ -267,6 +306,12 @@ async fn an_unfinished_rules_change_is_not_backed_up() {
         std::fs::read_dir(&library.places.backups).unwrap().count(),
         0
     );
+    // One that already failed waits for the person, not for a backup.
+    put(
+        &library.places.data.join("rulesync/personal.json"),
+        r#"{"format":3,"state":{"pending":[{"path":"x"}],"recovery_issues":{"x":"no"}}}"#,
+    );
+    library.take(NOON).await.unwrap();
 }
 
 #[test]

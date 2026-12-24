@@ -84,7 +84,6 @@ const fn aside(path: &'static str) -> Part {
 /// database and its file is written again at start, never the other way round.
 const PARTS: &[Part] = &[
     part(Root::Pages, ""),
-    part(Root::Data, "originals"),
     part(Root::Data, "rulesync"),
     part(Root::Data, "rulesync.on"),
     part(Root::Data, "tool-rules-files.json"),
@@ -96,16 +95,42 @@ const PARTS: &[Part] = &[
     part(Root::Home, "spaces"),
     part(Root::Home, "spaces.toml"),
     part(Root::Data, DATABASE),
+    // After the database, so none it names is missing.
+    part(Root::Data, "originals"),
     aside("memorydb/origin_memory.db-wal"),
     aside("memorydb/origin_memory.db-shm"),
     // Its log would put the later writes back into the older database.
     aside("files-mirror"),
 ];
 
-/// This computer's key and lock in `rulesync/`, and a git history the person
-/// keeps in the pages folder. Never copied out, and kept across a restore.
+/// The rules store's copies of the tools' own files, named by their content.
+const BLOBS: &str = "personal-blobs";
+
+/// Entries right inside a part that are never copied out and that a restore
+/// keeps as they are: this computer's key, lock and the exact files the tools
+/// had, which can hold sign-ins; and a git history the person keeps in the
+/// pages folder.
 fn stays_in_place(name: &str) -> bool {
-    name.ends_with(".key") || name.ends_with(".lock") || name == ".git"
+    name.ends_with(".key")
+        || name.ends_with(".lock")
+        || matches!(name, ".git" | "personal-displaced")
+}
+
+/// Also left out: plans that wait for an answer, which age out, and the
+/// stored files, which are copied one by one ([`copy_blobs`]).
+fn left_out(name: &str) -> bool {
+    stays_in_place(name) || matches!(name, "personal-plans.json" | BLOBS)
+}
+
+/// Whether a stored file holds something that looks like a key. It has lost
+/// its name, so what reads as settings is checked as settings.
+fn holds_a_key(bytes: &[u8]) -> bool {
+    use crate::rulesync_settings::personal::contains_key;
+    let text = String::from_utf8_lossy(bytes);
+    contains_key(Path::new("text"), bytes)
+        || (text.trim_start().starts_with('{') && contains_key(Path::new("a.json"), bytes))
+        || (toml::from_str::<toml::Table>(&text).is_ok()
+            && contains_key(Path::new("a.toml"), bytes))
 }
 
 impl Part {
@@ -117,12 +142,25 @@ impl Part {
         }
     }
 
+    /// Where the part is, behind a link the person put in its place.
     fn live(&self, places: &Places) -> PathBuf {
-        match self.root {
+        let mut path = match self.root {
             Root::Data => places.data.join(self.path),
             Root::Home => places.home.join(self.path),
             Root::Pages => places.pages.clone(),
+        };
+        // Followed by hand: mid-restore the link points at nothing.
+        for _ in 0..8 {
+            let Ok(to) = std::fs::read_link(&path) else {
+                break;
+            };
+            path = path.parent().unwrap_or(Path::new("")).join(to);
         }
+        path
+    }
+
+    fn is_rulesync(&self) -> bool {
+        self.root == Root::Data && self.path == "rulesync"
     }
 }
 
@@ -223,8 +261,15 @@ fn remove(path: &Path) -> std::io::Result<()> {
 fn copy(from: &Path, to: &Path, skip: Option<fn(&str) -> bool>) -> std::io::Result<u64> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(from)?;
         #[cfg(unix)]
-        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+        std::os::unix::fs::symlink(target, to)?;
+        #[cfg(windows)]
+        if from.is_dir() {
+            std::os::windows::fs::symlink_dir(target, to)?;
+        } else {
+            std::os::windows::fs::symlink_file(target, to)?;
+        }
         return Ok(0);
     }
     if !meta.is_dir() {
@@ -274,8 +319,8 @@ pub fn size_now(places: &Places) -> u64 {
 }
 
 /// The saved rules' record, or `None` when there is none. A change to the
-/// tools' files that has not finished would run again after a restore,
-/// against files that have moved on, so it is not backed up.
+/// tools' files that is still being made would run again after a restore, so
+/// it is not backed up. One that already failed is: it waits for the person.
 fn settled_rules(places: &Places) -> Result<Option<Vec<u8>>, WenlanError> {
     let bytes = match std::fs::read(places.data.join("rulesync/personal.json")) {
         Ok(bytes) => bytes,
@@ -284,28 +329,47 @@ fn settled_rules(places: &Places) -> Result<Option<Vec<u8>>, WenlanError> {
     };
     let record: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| invalid(format!("the saved rules can't be read: {error}")))?;
-    let unfinished = [
-        "pending",
-        "stages",
-        "rule_share",
-        "personal_rule_journal",
-        "settings_batch",
-    ]
-    .iter()
-    .any(|field| match record.get(*field) {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::Array(items)) => !items.is_empty(),
-        Some(serde_json::Value::Object(items)) => !items.is_empty(),
-        Some(_) => true,
+    let state = &record["state"];
+    let running = state["pending"].as_array().is_some_and(|pending| {
+        pending.iter().any(|change| {
+            let path = change["path"].as_str().unwrap_or_default();
+            state["recovery_issues"].get(path).is_none()
+        })
     });
-    if unfinished {
+    if running || !state["rule_share"].is_null() || !state["personal_rule_journal"].is_null() {
         return Err(invalid("a change to your rules or skills is still running"));
     }
     Ok(Some(bytes))
 }
 
+/// Refuses a pages folder that holds Wenlan's other folders: it can't be
+/// copied or swapped on its own.
+fn separate(places: &Places) -> Result<(), WenlanError> {
+    let pages = &places.pages;
+    if [&places.data, &places.home, &places.backups]
+        .iter()
+        .any(|folder| folder.starts_with(pages))
+    {
+        return Err(invalid(
+            "your pages folder holds Wenlan's own folders. Give your pages a folder of their own.",
+        ));
+    }
+    Ok(())
+}
+
+/// Has the computer write out what was copied, so losing power right after
+/// can't leave a finished-looking folder with cut-off files.
+fn write_out() {
+    #[cfg(unix)]
+    // SAFETY: takes no arguments and touches no memory of this process.
+    unsafe {
+        libc::sync();
+    }
+}
+
 /// Takes a backup of `places`, the database through `db`.
 pub async fn take(db: &MemoryDB, places: &Places, now: i64) -> Result<Backup, WenlanError> {
+    separate(places)?;
     std::fs::create_dir_all(&places.backups)?;
     #[cfg(unix)]
     {
@@ -354,7 +418,15 @@ async fn fill(
             }
             bytes += std::fs::metadata(&to)?.len();
         } else if exists(&from) {
-            bytes += copy(&from, &to, Some(stays_in_place))?;
+            let skip = if part.is_rulesync() {
+                left_out
+            } else {
+                stays_in_place
+            };
+            bytes += copy(&from, &to, Some(skip))?;
+            if part.is_rulesync() {
+                bytes += copy_blobs(&from, &to, |bytes| !holds_a_key(bytes))?;
+            }
         }
     }
     // The files the record names never change, so an unchanged record means
@@ -372,6 +444,7 @@ async fn fill(
         bytes,
         parts: PARTS.iter().map(Part::name).collect(),
     };
+    write_out();
     write_record(into, &record)?;
     Ok(record)
 }
@@ -462,6 +535,10 @@ pub fn prune(backups: &Path) -> Result<usize, WenlanError> {
 pub struct Unfinished {
     pub backup: String,
     before_restore: String,
+    /// Parts that were not there before the first try, so what is there now
+    /// came from a backup.
+    #[serde(default)]
+    absent: Vec<String>,
 }
 
 /// The restore to finish before the library may be opened. An unreadable
@@ -471,6 +548,7 @@ pub fn unfinished(data: &Path) -> Option<Unfinished> {
     Some(serde_json::from_slice(&bytes).unwrap_or(Unfinished {
         backup: String::new(),
         before_restore: String::new(),
+        absent: Vec::new(),
     }))
 }
 
@@ -499,6 +577,7 @@ pub struct Restored {
 /// checked before the first part moves; an error puts every part back.
 pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Restored, WenlanError> {
     let record = restorable(backup)?;
+    separate(places)?;
     // Both are finished by the daemon at start, on the library they belong to.
     let repairs = crate::repair::RepairArtifactStore::new(places.data.join("repairs"));
     if !repairs.pending_verification_manifest_ids()?.is_empty() {
@@ -521,6 +600,19 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         .filter(|part| part.only_moved_aside || record.parts.contains(&part.name()))
         .collect();
 
+    let earlier = unfinished(&places.data).filter(|earlier| !earlier.before_restore.is_empty());
+    let resumed = earlier.is_some();
+    let started = earlier.unwrap_or_else(|| Unfinished {
+        backup: backup.name.clone(),
+        before_restore: format!("{BEFORE_RESTORE}{}", stamp(now)),
+        absent: parts
+            .iter()
+            .filter(|part| !exists(&part.live(places)))
+            .map(|part| part.name())
+            .collect(),
+    });
+    let before = places.backups.join(&started.before_restore);
+
     // A part's staged copy sits next to the place it goes, so putting it
     // there is one rename.
     let staged = |part: &Part| {
@@ -542,8 +634,23 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             }
             copy(&from, &to, Some(stays_in_place))?;
             if to.is_dir() {
-                carry_over(&part.live(places), &to)?;
+                // A try that stopped may have moved today's folder already.
+                let kept = before.join(part.name());
+                let today = if exists(&kept) {
+                    kept
+                } else {
+                    part.live(places)
+                };
+                carry_over(&today, &to)?;
+                if part.is_rulesync() {
+                    // What a backup leaves out for holding a key is still here.
+                    copy_blobs(&today, &to, |_| true)?;
+                }
             }
+        }
+        // What a restore set aside goes back as it was, damaged or not.
+        if backup.before_restore {
+            return Ok(());
         }
         let database = parts.iter().find(|part| part.path == DATABASE);
         let database = database.map(|part| staged(part)).unwrap_or_default();
@@ -562,28 +669,24 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     }
 
     let marker = places.data.join(UNFINISHED_FILE);
-    let earlier = unfinished(&places.data).filter(|earlier| !earlier.before_restore.is_empty());
-    let resumed = earlier.is_some();
-    let before_name = match earlier {
-        Some(earlier) => earlier.before_restore,
-        None => format!("{BEFORE_RESTORE}{}", stamp(now)),
-    };
-    let before = places.backups.join(&before_name);
     std::fs::create_dir_all(&before)?;
-    let text = serde_json::to_vec(&Unfinished {
+    let started = Unfinished {
         backup: backup.name.clone(),
-        before_restore: before_name,
-    })
-    .map_err(|error| invalid(error.to_string()))?;
-    std::fs::write(&marker, &text)?;
+        ..started
+    };
+    let text = serde_json::to_vec(&started).map_err(|error| invalid(error.to_string()))?;
+    let next = places.data.join(format!("{UNFINISHED_FILE}{STAGED}"));
+    std::fs::write(&next, &text)?;
+    write_out();
+    std::fs::rename(&next, &marker)?;
 
     let mut done: Vec<&Part> = Vec::new();
     let swap = |done: &mut Vec<&Part>| -> std::io::Result<()> {
         for part in &parts {
             let (live, kept) = (part.live(places), before.join(part.name()));
-            if exists(&kept) {
-                // An earlier try moved the person's own part already: what
-                // is here now came from a backup.
+            if exists(&kept) || (resumed && started.absent.contains(&part.name())) {
+                // An earlier try moved the person's own part already, or
+                // there was none: what is here now came from a backup.
                 remove(&live)?;
             } else if exists(&live) {
                 move_to(&live, &kept)?;
@@ -620,6 +723,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             before.display()
         )));
     }
+    write_out();
     write_record(
         &before,
         &Record {
@@ -636,6 +740,35 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     Ok(Restored {
         before_restore: before,
     })
+}
+
+/// Copies the stored files `wanted` picks that `to` does not have. A file's
+/// name is the hash of its content, so one that is there is the same.
+fn copy_blobs(from: &Path, to: &Path, wanted: fn(&[u8]) -> bool) -> std::io::Result<u64> {
+    let entries = match std::fs::read_dir(from.join(BLOBS)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let to = to.join(BLOBS);
+    std::fs::create_dir_all(&to)?;
+    let mut size = 0;
+    for entry in entries {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if exists(&target) || !entry.file_type()?.is_file() {
+            continue;
+        }
+        match std::fs::read(entry.path()) {
+            Ok(bytes) if wanted(&bytes) => size += std::fs::copy(entry.path(), target)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(&to, std::fs::metadata(from.join(BLOBS))?.permissions())?;
+    Ok(size)
 }
 
 /// What [`stays_in_place`] in today's folder goes into the staged one.

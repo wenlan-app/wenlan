@@ -100,6 +100,17 @@ fn room_for(places: &Places) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The reason as `wenlan backup` shows it; the log has the rest.
+fn plain(error: &anyhow::Error) -> String {
+    use wenlan_core::error::WenlanError;
+    match error.downcast_ref::<WenlanError>() {
+        Some(WenlanError::Validation(reason)) => reason.clone(),
+        Some(WenlanError::Io(error)) => format!("a file could not be copied ({error})"),
+        Some(_) => "the library was busy".into(),
+        None => error.to_string(),
+    }
+}
+
 async fn tick(shared: &SharedState) -> anyhow::Result<()> {
     let Some(db) = ({ shared.read().await.db.clone() }) else {
         return Ok(());
@@ -127,10 +138,7 @@ async fn tick(shared: &SharedState) -> anyhow::Result<()> {
             );
             Ok(())
         });
-        backup::note_failure(
-            &places.backups,
-            result.as_ref().err().map(|error| error.to_string()),
-        );
+        backup::note_failure(&places.backups, result.as_ref().err().map(plain));
         result
     })
     .await?
