@@ -50171,6 +50171,39 @@ async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
 }
 
 #[tokio::test]
+async fn person_only_version_feed_lists_a_draft_the_person_published() {
+    let (db, _dir) = test_db().await;
+    let draft = db
+        .create_page_draft("From a draft", "Body.", None, None)
+        .await
+        .unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![page.id.clone()]);
+    let (changes, _, _) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|c| (c.version, c.edited_by.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(page.version, "publish")]
+    );
+}
+
+#[tokio::test]
 async fn person_only_version_feed_keeps_a_put_back_its_own_row() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();

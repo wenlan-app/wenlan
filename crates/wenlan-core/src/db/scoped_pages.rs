@@ -19,9 +19,10 @@ pub struct PageSourceSet {
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
 /// Narrows the per-version feed to the person's own saves on pages not
-/// archived: the writers the app reads as you, and `person_create`.
+/// archived: the writers the app reads as you, `person_create`, and a draft
+/// the person published (`publish`; a member's publish names them instead).
 const PERSON_SAVES_SQL: &str = " AND p.status = 'active' \
-    AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create')";
+    AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create', 'publish')";
 
 /// How many of the person's newest saves are folded for the feed. Past it the
 /// list reads as cut short; a run reaching beyond it starts at the bound.

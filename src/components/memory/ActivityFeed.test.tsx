@@ -932,6 +932,15 @@ describe("private Activity", () => {
     expect(versionsMock).toHaveBeenCalledWith(100);
   });
 
+  it("shows a page you published from a draft as one you created", async () => {
+    versionsMock.mockResolvedValue([save("p1", 2, 100, "publish")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findAllByText("by you")).toHaveLength(1);
+    expect(screen.getByText(/created a new page/i)).toBeInTheDocument();
+  });
+
   it("shows one row for a save and its event, and never hides an unnamed edit or another writer's event", async () => {
     activityMock.mockResolvedValue([change(4, 9, "codex"), change(3, 10, "person"), change(2, 30, "unknown", "p3"), change(1, 500, "person")]);
     versionsMock.mockResolvedValue([save("p1", 2, 12), save("p3", 1, 30, "person_create")]);
