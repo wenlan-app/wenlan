@@ -1432,14 +1432,16 @@ async fn run_inner(
                     )
                 });
             };
-            if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
+            // `undo` after the ID asks the same as the ID alone (UX-SKILL-50).
+            let undo_asked = asks_undo(answer.as_ref());
+            if let Some(line) = updated_line(&review, id).filter(|_| undo_asked) {
                 if !confirm(&updated_undo_question(line))? {
                     return Ok(());
                 }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
                 return show(format, quiet, &undone, updated_undone);
             }
-            if answer.is_none() {
+            if undo_asked {
                 refuse_mixed_id(&review, id)?;
             }
             if let Some(line) = shared_line(&review, id).filter(|_| answer.is_none()) {
@@ -1451,7 +1453,7 @@ async fn run_inner(
                 let undone = client.undo_rules_skill_update(&line.id).await?;
                 return show(format, quiet, &undone, shared_undone);
             }
-            if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
+            if let Some(line) = sent_line(&review, id).filter(|_| undo_asked) {
                 let tools = tool_names(&line.tools);
                 if let Some(answer) = line.answer.as_deref() {
                     let name = one_line(&line.name);
@@ -1502,7 +1504,7 @@ async fn run_inner(
                 let undone = client.undo_rules_applied(&line.id).await?;
                 return show(format, quiet, &undone, undone_message);
             }
-            if let Some(line) = removed_line(&review, id).filter(|_| answer.is_none()) {
+            if let Some(line) = removed_line(&review, id).filter(|_| undo_asked) {
                 if !confirm(&removed_undo_question(line))? {
                     return Ok(());
                 }
@@ -1687,6 +1689,13 @@ fn one_tool_plan_for_a_person(plan: &AdoptionPlan, name: &str) -> String {
 
 const SHARE_NEXT: &str =
     "\nNext: run `wenlan rules share` to see which rules and skills can be used in all your tools.";
+
+/// Whether the words after an ID ask to undo a skill change Wenlan made by
+/// itself: the ID alone, as the list prints it, or `undo`, as the reply to an
+/// AI tool's save prints it (UX-SKILL-50). Any other word answers a waiting item.
+fn asks_undo(answer: Option<&ReviewAction>) -> bool {
+    matches!(answer, None | Some(ReviewAction::Undo))
+}
 
 /// The item a person named by its ID or by the start of it. An ID that
 /// matches nothing, or a start more than one item shares, says so.

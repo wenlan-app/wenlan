@@ -2340,8 +2340,6 @@ fn ux_cli_11_one_item_view_is_for_the_persons_own_terminal() {
 #[cfg(target_os = "linux")]
 #[test]
 fn setup_share_review_count_is_what_rules_review_lists() {
-    use std::io::Write;
-    use std::process::Stdio;
     use wenlan_types::rulesync::{
         AdoptedSkillUpdate, RulesReviewContent, RulesReviewItem, RulesReviewList,
         SkillUpdateStatus, SkillUpstream,
@@ -2410,6 +2408,21 @@ fn setup_share_review_count_is_what_rules_review_lists() {
         ),
     ]);
     let (cmd, _requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
+    let text = typed_in_a_terminal(&cmd, state.path(), "y\n\n");
+    assert!(
+        text.contains(&format!(
+            "{waiting} items need review. Run `wenlan rules review`."
+        )),
+        "{text}"
+    );
+}
+
+/// What a command prints in a terminal of its own, with `typed` as the
+/// person's answers: a command that asks the person refuses a pipe.
+#[cfg(target_os = "linux")]
+fn typed_in_a_terminal(cmd: &Command, dir: &Path, typed: &str) -> String {
+    use std::io::Write;
+    use std::process::Stdio;
     let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
     let mut line = String::new();
     for (key, value) in cmd.get_envs() {
@@ -2424,19 +2437,75 @@ fn setup_share_review_count_is_what_rules_review_lists() {
     }
     let mut child = std::process::Command::new("script")
         .args(["-qec", &line, "/dev/null"])
-        .current_dir(state.path())
+        .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"y\n\n").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(typed.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// UX-SKILL-50: the reply to an AI tool's save prints `wenlan rules review
+/// <id> undo`. Typed as printed, it asks the person and undoes the save.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_skill_50_the_printed_undo_command_undoes_an_ai_tools_save() {
+    use wenlan_types::rulesync::{RulesReviewList, ToolChangeSentLine};
+    let state = tempfile::tempdir().unwrap();
+    let data = state.path().join("unused-data-root");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("person.key"), "a".repeat(64)).unwrap();
+    let id = "sent:skill:save:standup";
+    let review = RulesReviewList {
+        sent: vec![ToolChangeSentLine {
+            id: id.into(),
+            name: "standup".into(),
+            tool: String::new(),
+            tools: vec!["Codex".into(), "Cursor".into()],
+            from_ai_tool: true,
+            answer: None,
+            at: 0,
+        }],
+        ..RulesReviewList::default()
+    };
+    let health = json!({"status":"ok","db_initialized":true,"version":"test"}).to_string();
+    let mut routes = vec![("GET /api/health", health); 4];
+    routes.extend([
+        (
+            "GET /api/rules/setup/review?with_also=true",
+            serde_json::to_string(&review).unwrap(),
+        ),
+        (
+            "POST /api/rules/setup/review/undo-update",
+            json!({"name": "standup", "to": "", "tools": ["Codex", "Cursor"]}).to_string(),
+        ),
+    ]);
+    let (base, received) = spawn_stub(routes);
+    let mut cmd = personal_rules_cli(state.path());
+    cmd.env("WENLAN_HOST", base)
+        .env("WENLAN_RULESYNC", "1")
+        .args(["rules", "review", id, "undo"]);
+    let text = typed_in_a_terminal(&cmd, state.path(), "yes\n");
     assert!(
-        text.contains(&format!(
-            "{waiting} items need review. Run `wenlan rules review`."
-        )),
+        text.contains("Put standup back to the text from before an AI tool changed it"),
         "{text}"
     );
+    assert!(
+        text.contains("standup is back to the earlier text in Codex and Cursor."),
+        "{text}"
+    );
+    let undone: Vec<_> = sent(&received)
+        .into_iter()
+        .filter(|(route, _)| route == "POST /api/rules/setup/review/undo-update")
+        .collect();
+    assert_eq!(undone.len(), 1, "{text}");
+    assert_eq!(undone[0].1["id"], id);
 }
