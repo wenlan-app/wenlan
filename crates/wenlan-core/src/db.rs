@@ -55058,7 +55058,31 @@ impl MemoryDB {
                 .list_agent_activity_unscoped(limit, agent_name, since, only)
                 .await;
         }
-        if limit == 0 {
+        self.list_agent_activity_in_scopes(
+            limit,
+            agent_name,
+            since,
+            std::slice::from_ref(scope),
+            actions,
+            only,
+        )
+        .await
+    }
+
+    /// Activity of several Spaces in one pass over the log, newest first: an
+    /// event stays when all its ids are in one of `scopes`, and its titles and
+    /// opens are read in that Space. No scopes lists nothing.
+    pub async fn list_agent_activity_in_scopes(
+        &self,
+        limit: usize,
+        agent_name: Option<&str>,
+        since: Option<i64>,
+        scopes: &[ReadScope],
+        actions: Option<&[String]>,
+        only: ActivityOnly,
+    ) -> Result<Vec<AgentActivityRow>, WenlanError> {
+        let global = matches!(scopes, [ReadScope::Global]);
+        if limit == 0 || scopes.is_empty() {
             return Ok(Vec::new());
         }
 
@@ -55134,21 +55158,26 @@ impl MemoryDB {
             if batch_len == 0 {
                 break;
             }
-            let owners = if matches!(scope, ReadScope::Global) {
+            let owners = if global {
                 HashMap::new()
             } else {
                 activity_owners(&conn, &all_ids).await?
             };
 
             let batch_start = activities.len();
+            let mut kept_in = Vec::new();
             for (mut activity, ids) in raw {
                 if activities.len() >= limit {
                     break;
                 }
-                if !matches!(scope, ReadScope::Global) && !all_ids_match_scope(&ids, &owners, scope)
-                {
+                let Some(at) = scopes
+                    .iter()
+                    .position(|scope| global || all_ids_match_scope(&ids, &owners, scope))
+                else {
                     continue;
-                }
+                };
+                let scope = &scopes[at];
+                kept_in.push(at);
 
                 if actions.is_some() {
                     activities.push(activity);
@@ -55198,7 +55227,31 @@ impl MemoryDB {
                 activities.push(activity);
             }
             if actions.is_none() {
-                resolve_activity_opens(&conn, &mut activities[batch_start..], Some(scope)).await?;
+                if let [scope] = scopes {
+                    resolve_activity_opens(&conn, &mut activities[batch_start..], Some(scope))
+                        .await?;
+                } else {
+                    // Opens are read per Space: each event in the Space it matched.
+                    let mut slots: Vec<Option<AgentActivityRow>> =
+                        activities.drain(batch_start..).map(Some).collect();
+                    for (at, scope) in scopes.iter().enumerate() {
+                        let picked: Vec<usize> = (0..slots.len())
+                            .filter(|slot| kept_in[*slot] == at)
+                            .collect();
+                        if picked.is_empty() {
+                            continue;
+                        }
+                        let mut group: Vec<AgentActivityRow> = picked
+                            .iter()
+                            .filter_map(|slot| slots[*slot].take())
+                            .collect();
+                        resolve_activity_opens(&conn, &mut group, Some(scope)).await?;
+                        for (slot, row) in picked.into_iter().zip(group) {
+                            slots[slot] = Some(row);
+                        }
+                    }
+                    activities.extend(slots.into_iter().flatten());
+                }
             }
             if activities.len() >= limit || batch_len < batch_limit as usize {
                 break;

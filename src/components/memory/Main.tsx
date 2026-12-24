@@ -2549,6 +2549,7 @@ export default function Main({
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               privateActivity={privateActivity}
               spaces={teamSide ? scope.teamShown ?? [] : scope.teamPending ? [] : undefined}
+              spacesRetry={scope.teamPending && scope.teamData?.error ? scope.teamData.retry : undefined}
               openBackground={view.openBackground ? view : undefined}
               newVisit={view.newVisit}
               lead={noHome && privateSide ? (

@@ -139,6 +139,18 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByRole("button", { name: i18n.t("knowledgeCheck.title") })).toBeNull();
   });
 
+  it("says a team's side failed to load, with a retry, rather than no activity", async () => {
+    activityMock.mockResolvedValue([]);
+    const retry = vi.fn();
+
+    renderActivityFeed(undefined, { spaces: [], spacesRetry: retry });
+
+    expect(await screen.findByText(i18n.t("activityStatus.eventsError"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("activityStatus.readAgain") }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
   it("puts Review page changes directly under Activity and keeps its callback", async () => {
     activityMock.mockResolvedValue([]);
     const onOpenReview = vi.fn();

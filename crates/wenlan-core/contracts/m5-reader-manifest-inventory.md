@@ -1479,7 +1479,7 @@ carrying the authority of agreement.
 | `core/db.rs::insert_page_with_basis` | `pub(crate)` | no | no | — | `core/db.rs::insert_page_with_kind_inner` |
 | `core/db.rs::insert_page_with_kind` | `pub(crate)` | no | no | — | `core/db.rs::insert_page_with_kind_inner` |
 | `core/db.rs::list_active_page_titles` | `pub` | no | no | — | `core/db.rs::list_active_page_titles_scoped` |
-| `core/db.rs::list_agent_activity_filtered_scoped` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities` | `core/db.rs::resolve_activity_opens` |
+| `core/db.rs::list_agent_activity_in_scopes` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities` | `core/db.rs::resolve_activity_opens` |
 | `core/db.rs::list_agent_activity_unscoped` | `private` | no | no | — | `core/db.rs::resolve_activity_opens` |
 | `core/db.rs::list_pages` | `pub` | no | **yes** | `server/main/startup.rs::prepare_startup_state`, `server/page_look_routes.rs::home_look_data` | `core/db.rs::list_pages_inner` |
 | `core/db.rs::list_pages_browse` | `pub` | no | no | — | `core/db.rs::list_pages_inner` |
@@ -1680,7 +1680,7 @@ carrying the authority of agreement.
 | `core/db.rs::insert_page` | `pub(crate)` | yes | no | — | `core/db.rs::insert_page_with_kind` |
 | `core/db.rs::link_page_sources_with_citation_snapshot` | `pub(crate)` | no | no | — | `core/db/citation_sources.rs::guard_on` |
 | `core/db.rs::list_agent_activity` | `pub` | no | no | — | `core/db.rs::list_agent_activity_unscoped` |
-| `core/db.rs::list_agent_activity_scoped` | `pub` | no | no | — | `core/db.rs::list_agent_activity_filtered_scoped` |
+| `core/db.rs::list_agent_activity_filtered_scoped` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities` | `core/db.rs::list_agent_activity_in_scopes`, `core/db.rs::list_agent_activity_unscoped` |
 | `core/db.rs::max_page_overlap` | `pub` | no | no | — | `core/db.rs::find_best_overlapping_page` |
 | `core/db.rs::merge_entities_preview` | `pub` | no | no | — | `core/db.rs::merge_entities_preview_in_scope` |
 | `core/db.rs::new_with_embedding_recovery` | `pub` | no | **yes** | `server/main/startup.rs::prepare_startup_state` | `core/db.rs::retire_empty_overview`, `core/db.rs::run_migrations` |
@@ -1842,7 +1842,7 @@ carrying the authority of agreement.
 | `core/trust_scan.rs::run_and_store` | `pub` | no | **yes** | `server/scheduler.rs::spawn_scheduler` | `core/trust_scan.rs::run_trust_scan` |
 | `core/truth_adapter.rs::verdicts` | `private` | no | no | — | `core/db/truth_exposure.rs::page_truth_states` |
 | `server/activity_routes.rs::handle_activity` | `pub` | no | no | — | `server/activity_routes.rs::add_review_waiting` |
-| `server/activity_tag_routes.rs::handle_list_activities` | `pub` | no | no | — | `core/db.rs::list_agent_activity_filtered_scoped` |
+| `server/activity_tag_routes.rs::handle_list_activities` | `pub` | no | no | — | `core/db.rs::list_agent_activity_in_scopes` |
 | `server/ai_memory_import.rs::candidates` | `private` | yes | no | — | `core/db.rs::search_memory` |
 | `server/brief_routes.rs::handle_read_brief` | `pub` | no | **yes** | `server/routes.rs::handle_context` | `core/db.rs::search_memory` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |
@@ -1914,6 +1914,7 @@ carrying the authority of agreement.
 | `core/db.rs::delete_space` | `pub` | yes | no | — | `core/db/page_basis.rs::refresh_basis_all` |
 | `core/db.rs::find_page_by_source_memory` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `core/db.rs::link_page_source` | `pub` | no | no | — | `core/db.rs::link_page_sources_with_citation_snapshot` |
+| `core/db.rs::list_agent_activity_scoped` | `pub` | no | no | — | `core/db.rs::list_agent_activity_filtered_scoped` |
 | `core/db.rs::move_folder_source_pages_in_transaction` | `private` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db.rs::new` | `pub` | yes | no | — | `core/db.rs::new_with_embedding_recovery` |
 | `core/db.rs::new_with_shared_embedder` | `pub` | no | no | — | `core/db.rs::new_with_shared_embedder_and_recovery` |

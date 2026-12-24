@@ -43,6 +43,8 @@ interface ActivityFeedProps {
   privateActivity?: boolean;
   /** A team's side: only events in these Spaces. Undefined lists the whole library. */
   spaces?: readonly string[];
+  /** A team's side whose team failed to load: the list's load error, with this as its retry. */
+  spacesRetry?: () => void;
   /** Reached by a link that promises the background work: its fold opens. A new object is a new arrival. */
   openBackground?: true | object;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
@@ -616,6 +618,7 @@ export default function ActivityFeed({
   lead,
   privateActivity = false,
   spaces,
+  spacesRetry,
   openBackground,
   newVisit,
 }: ActivityFeedProps) {
@@ -951,7 +954,8 @@ export default function ActivityFeed({
   const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
   // A failed read of either list says so; the rows that did load stay.
   // On the person's side, a failed read of what tools read says so too.
-  const readFailed = (privateActivity ? readsQuery.isError : activityQuery.isError)
+  const readFailed = spacesRetry !== undefined
+    || (privateActivity ? readsQuery.isError : activityQuery.isError)
     || (privateActivity && !readView && (changesQuery.isError || savesQuery.isError));
   const eventsError = readFailed ? (
     <div role="alert" className="flex flex-col items-start gap-3">
@@ -959,6 +963,10 @@ export default function ActivityFeed({
       <button
         type="button"
         onClick={() => {
+          if (spacesRetry) {
+            spacesRetry();
+            return;
+          }
           void (privateActivity ? readsQuery : activityQuery).refetch();
           if (privateActivity && changesQuery.isError) void activityQuery.refetch();
           if (privateActivity && !readView) {
@@ -1003,7 +1011,7 @@ export default function ActivityFeed({
   }
 
   // Private Activity keeps one layout through loading, failure and no events.
-  if (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined) {
+  if (!spacesRetry && !privateActivity && activityQuery.isLoading && activityQuery.data === undefined) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -1014,7 +1022,7 @@ export default function ActivityFeed({
     );
   }
 
-  if (!privateActivity && activityQuery.isError && activityQuery.data === undefined) {
+  if (spacesRetry || (!privateActivity && activityQuery.isError && activityQuery.data === undefined)) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}

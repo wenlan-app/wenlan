@@ -103,7 +103,7 @@ pub async fn handle_list_activities(
                 .as_deref()
                 .map(str::trim)
                 .filter(|h| !h.is_empty());
-            let mut merged = Vec::new();
+            let mut scopes = Vec::new();
             for space in spaces
                 .iter()
                 .filter(|space| header.is_none_or(|h| h == space.as_str()))
@@ -122,26 +122,23 @@ pub async fn handle_list_activities(
                             crate::read_scope::effective_read_scope(&db, Some(space), None).await?
                         }
                     };
-                if !matches!(scope, wenlan_core::read_scope::ReadScope::Space(_)) {
-                    continue;
+                if matches!(scope, wenlan_core::read_scope::ReadScope::Space(_))
+                    && !scopes.contains(&scope)
+                {
+                    scopes.push(scope);
                 }
-                merged.extend(
-                    db.list_agent_activity_filtered_scoped(
-                        limit,
-                        agent_name.as_deref(),
-                        since,
-                        &scope,
-                        actions,
-                        only,
-                    )
-                    .await
-                    .map_err(|e| ServerError::Internal(e.to_string()))?,
-                );
             }
-            merged.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
-            merged.dedup_by_key(|activity| activity.id);
-            merged.truncate(limit);
-            merged
+            // One pass over the log for every listed Space.
+            db.list_agent_activity_in_scopes(
+                limit,
+                agent_name.as_deref(),
+                since,
+                &scopes,
+                actions,
+                only,
+            )
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?
         }
     };
     let activities =
