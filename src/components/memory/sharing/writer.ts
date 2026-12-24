@@ -130,10 +130,53 @@ function aiToolWriter(rawId: string, context: WriterContext): Writer {
 function storedTeamToolWriter(agent: string, context: WriterContext): Writer | null {
   const team = /@team-([a-z0-9-]+)$/.exec(agent);
   if (!team) return null;
+  const id = storedMemberId(team[1], context);
+  return id ? memberAiWriter(id, context) : null;
+}
+
+/** The member id a canonicalized one stands for, from this context's lists only. */
+function storedMemberId(stored: string, context: WriterContext): string | null {
   const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
   const ids = [context.memberId, ...(context.shares ?? []).map((share) => share.member_id), ...members(context).keys()];
-  const id = ids.find((candidate) => candidate && canonical(candidate) === team[1]);
-  return id ? memberAiWriter(id, context) : null;
+  return ids.find((candidate) => candidate && canonical(candidate) === canonical(stored)) ?? null;
+}
+
+/** A teammate's own change in Activity, `shared_person:<id>` or `shared-person:<id>`
+ *  (`shared_ai:` for their AI tool), stored canonicalized. An id no list names
+ *  is still a teammate, never a tool, and is never printed. */
+function storedTeammateWriter(agent: string, context: WriterContext): Writer | null {
+  const shared = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/.exec(agent);
+  if (!shared) return null;
+  const id = storedMemberId(shared[2], context);
+  if (shared[1] === "ai") return id ? memberAiWriter(id, context) : { kind: "tool", id: SHARED_UNNAMED_AI, name: context.t("sharing.aTeammatesAi") };
+  return id ? personWriter(id, context) : { kind: "teammate", id: "", name: context.t("sharing.aTeammate") };
+}
+
+const SHARED_UNNAMED_AI = "shared_ai:";
+
+export type PersonCard = { key: string; id: string | null };
+
+const YOU_CARD: PersonCard = { key: "you", id: null };
+
+/** Whose card an Activity event goes in on a team's side: yours (you and the
+ *  tools on this computer), a member this team's list names, or one shared
+ *  "a teammate" card for anyone it does not. Null for Wenlan's own jobs and
+ *  tools with no name. Names come only from `context`, never from the event. */
+export function activityPerson(agentName: string, context: WriterContext): PersonCard | null {
+  const agent = agentName.trim();
+  const writer = storedTeammateWriter(agent, context) ?? resolveWriter({ agent_name: agent }, context);
+  if (writer.kind === "wenlan") return null;
+  if (writer.kind === "unnamed") return isUnnamedAgent(agent) || PERSON_ID.test(agent) ? null : YOU_CARD;
+  if (writer.kind === "you") return YOU_CARD;
+  const id = writer.kind === "teammate" ? writer.id : SHARED_WRITER.exec(writer.id)?.[2] ?? (writer.id === SHARED_UNNAMED_AI ? "" : null);
+  // Any other tool is one on this computer: the person's own.
+  if (id === null || (id && isSelf(id, context))) return YOU_CARD;
+  return id && members(context).has(id) ? { key: `person:${id}`, id } : { key: "teammate", id: null };
+}
+
+/** A member's name from this context's lists, for a card `personOf` keyed by them. */
+export function memberName(id: string, context: WriterContext): string | null {
+  return members(context).get(id)?.name ?? null;
 }
 
 /** Resolve raw author fields before a caller groups, filters, or formats them. */

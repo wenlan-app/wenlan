@@ -13,6 +13,7 @@ import {
   type AgentActivityItem,
   type PageHistoryItem,
   type PageVersionChange,
+  type SharedStatus,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { activityVisitStart, forgetActivitySeenAbove, isNewSave, markPageShown, markSavesShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
@@ -26,6 +27,7 @@ import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
+import { activityPerson, memberName, type PersonCard } from "./sharing/writer";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -47,6 +49,9 @@ interface ActivityFeedProps {
   spacesRetry?: () => void;
   /** A team's side whose team is still loading: the list's loading state. */
   spacesLoading?: boolean;
+  /** The shown team's own shares: on its side the list goes by person, named
+   *  only from this team's member list. */
+  teamShares?: readonly SharedStatus[];
   /** Reached by a link that promises the background work: its fold opens. A new object is a new arrival. */
   openBackground?: true | object;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
@@ -483,6 +488,18 @@ function writerText(
 
 type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
 
+function byPerson(items: readonly ActivityRow[], context: Parameters<typeof activityPerson>[1]) {
+  const cards = new Map<string, { card: PersonCard | null; items: ActivityRow[] }>();
+  for (const item of items) {
+    const card = activityPerson(item.agent_name, context);
+    const key = card?.key ?? "other";
+    const entry = cards.get(key) ?? { card, items: [] };
+    entry.items.push(item);
+    cards.set(key, entry);
+  }
+  return [...cards.values()];
+}
+
 const saveId = (save: PageVersionChange) => `${save.page_id}:${save.version}`;
 
 function saveRow(save: PageVersionChange): ActivityRow {
@@ -622,6 +639,7 @@ export default function ActivityFeed({
   spaces,
   spacesRetry,
   spacesLoading,
+  teamShares,
   openBackground,
   newVisit,
 }: ActivityFeedProps) {
@@ -1077,6 +1095,16 @@ export default function ActivityFeed({
   const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
+  // A team's side goes by person: one card each, newest first, with what they
+  // and their AI tools changed. Names come only from this team's own list.
+  const teamContext = teamShares && spaces !== undefined && !privateActivity ? { shares: teamShares, t } : null;
+  const personCards = teamContext ? byPerson(foldedActivities, teamContext) : null;
+  const personTitle = (card: PersonCard | null) =>
+    !card ? t("activity.byPersonOther")
+    : card.key === "you" ? t("activity.byPersonYou")
+    : card.id && teamContext ? memberName(card.id, teamContext) ?? t("activity.byPersonTeammate")
+    : t("activity.byPersonTeammate");
+
   const timeSections = (groups: ReturnType<typeof groupActivities<ActivityRow>>) => (
     <div className="flex flex-col gap-8">
       {groups.map(([group, items]) => (
@@ -1191,6 +1219,15 @@ export default function ActivityFeed({
           ] as const).map(([title, items]) => items.length > 0 && (
             <section key={title}>
               <h2 className="mem-activity-section-title">{t(title)}</h2>
+              {timeSections(groupActivities(items))}
+            </section>
+          ))}
+        </div>
+      ) : personCards ? (
+        <div className="flex flex-col gap-8">
+          {personCards.map(({ card, items }) => (
+            <section key={card?.key ?? "other"} className="mem-activity-person">
+              <h2 className="mem-activity-section-title">{personTitle(card)}</h2>
               {timeSections(groupActivities(items))}
             </section>
           ))}

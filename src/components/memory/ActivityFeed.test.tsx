@@ -163,6 +163,48 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
   });
 
+  it("groups a team's side by person, named only from that team's own member list", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now - 10, agent_name: "shared_person:amy-1", action: "store", memory_titles: ["Amy wrote"] }),
+      activity({ id: 2, timestamp: now - 20, agent_name: "claude-code", action: "recall", query: "mine" }),
+      activity({ id: 3, timestamp: now - 30, agent_name: "shared-ai:amy-1", action: "store", memory_titles: ["Amy's AI wrote"] }),
+      activity({ id: 4, timestamp: now - 40, agent_name: "shared_person:zed", action: "store", memory_titles: ["Zed wrote"] }),
+      activity({ id: 5, timestamp: now - 50, agent_name: "shared_person:bob", action: "store", memory_titles: ["Bob wrote"] }),
+      activity({ id: 6, timestamp: now - 60, agent_name: "shared_ai:zed", action: "store", memory_titles: ["Zed's AI wrote"] }),
+    ]);
+    // Bob is named only by another team, which this side never reads.
+    const teamShares = [{
+      kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Me",
+      members: [{ id: "me", name: "Me" }, { id: "amy_1", name: "Amy" }],
+    }] as unknown as NonNullable<React.ComponentProps<typeof ActivityFeed>["teamShares"]>;
+
+    renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
+
+    const amy = (await screen.findByRole("heading", { level: 2, name: "Amy" })).closest("section")!;
+    expect(within(amy).getByText(/Amy wrote/)).toBeInTheDocument();
+    expect(within(amy).getByText(/Amy's AI wrote/)).toBeInTheDocument();
+    const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
+    expect(within(you).queryByText(/wrote/)).toBeNull();
+    // Everyone this team's list does not name shares one card.
+    const teammates = screen.getAllByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") });
+    expect(teammates).toHaveLength(1);
+    const unnamed = teammates[0].closest("section")!;
+    for (const text of [/Zed wrote/, /Bob wrote/, /Zed's AI wrote/]) expect(within(unnamed).getByText(text)).toBeInTheDocument();
+    // Newest first, and no name from outside this team's list.
+    expect([...document.querySelectorAll(".mem-activity-person > h2")].map((heading) => heading.textContent))
+      .toEqual(["Amy", i18n.t("activity.byPersonYou"), i18n.t("activity.byPersonTeammate")]);
+  });
+
+  it("keeps the private side as one list, with no person cards", async () => {
+    activityMock.mockResolvedValue([activity({ id: 1, agent_name: "claude-code", action: "store", memory_titles: ["Mine"] })]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText(/Mine/);
+    expect(screen.queryByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") })).toBeNull();
+  });
+
   it("puts Review page changes directly under Activity and keeps its callback", async () => {
     activityMock.mockResolvedValue([]);
     const onOpenReview = vi.fn();
