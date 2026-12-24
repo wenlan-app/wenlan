@@ -1073,6 +1073,7 @@ pub struct ConfigResponse {
     pub setup_completed: bool,
     pub clipboard_enabled: bool,
     pub screen_capture_enabled: bool,
+    /// Older apps require this response field even though the setting is no longer used.
     pub remote_access_enabled: bool,
     /// Surface preference (`app` or `web`); unknown stored values are unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]

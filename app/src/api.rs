@@ -3358,14 +3358,6 @@ impl WenlanClient {
         Ok(())
     }
 
-    pub async fn set_remote_access_enabled(
-        &self,
-        enabled: bool,
-    ) -> Result<wenlan_types::responses::ConfigResponse, String> {
-        self.update_config(empty_update().with_remote_access_enabled(enabled))
-            .await
-    }
-
     /// Read the daemon-owned Remote Link supervisor state. This is a
     /// person-only local control surface; the response is deliberately
     /// credential-free.
@@ -3587,7 +3579,6 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         setup_completed: None,
         clipboard_enabled: None,
         screen_capture_enabled: None,
-        remote_access_enabled: None,
         routine_model: None,
         synthesis_model: None,
         external_llm_endpoint: None,
@@ -3623,7 +3614,6 @@ fn sparse_update_config(
 }
 
 trait UpdateConfigBuilder {
-    fn with_remote_access_enabled(self, v: bool) -> Self;
     fn with_setup_completed(self, v: bool) -> Self;
     fn with_model_choice(
         self,
@@ -3634,10 +3624,6 @@ trait UpdateConfigBuilder {
 }
 
 impl UpdateConfigBuilder for wenlan_types::requests::UpdateConfigRequest {
-    fn with_remote_access_enabled(mut self, v: bool) -> Self {
-        self.remote_access_enabled = Some(v);
-        self
-    }
     fn with_setup_completed(mut self, v: bool) -> Self {
         self.setup_completed = Some(v);
         self
@@ -5345,14 +5331,6 @@ mod tests {
         assert_eq!(req.skip_title_patterns, None);
     }
 
-    #[test]
-    fn update_config_builder_patches_remote_access_without_touching_other_config() {
-        let remote_req = empty_update().with_remote_access_enabled(true);
-        assert_eq!(remote_req.remote_access_enabled, Some(true));
-        assert_eq!(remote_req.setup_completed, None);
-        assert_eq!(remote_req.skip_apps, None);
-    }
-
     #[tokio::test]
     async fn export_pages_okf_posts_the_okf_format_for_every_space() {
         let (base_url, request) = serve_json_once(r#"{"exported":3,"skipped":1,"failed":0}"#).await;
@@ -5414,29 +5392,6 @@ mod tests {
     fn request_body(request: &str) -> serde_json::Value {
         let (_, body) = request.split_once("\r\n\r\n").unwrap();
         serde_json::from_str(body).unwrap()
-    }
-
-    #[tokio::test]
-    async fn remote_access_config_field_uses_daemon_patch_endpoint() {
-        let config_body = r#"{"skip_apps":[],"skip_title_patterns":[],"private_browsing_detection":true,"setup_completed":true,"clipboard_enabled":true,"screen_capture_enabled":false,"remote_access_enabled":true}"#;
-        let (base_url, request) = serve_json_once(config_body).await;
-        let client = WenlanClient {
-            client: reqwest::Client::new(),
-            base_url,
-        };
-
-        let config = client.set_remote_access_enabled(true).await.unwrap();
-
-        assert!(config.remote_access_enabled);
-        let request = request.await.unwrap();
-        assert_eq!(
-            request.lines().next().unwrap_or_default(),
-            "PUT /api/config HTTP/1.1"
-        );
-        assert_eq!(
-            request_body(&request),
-            serde_json::json!({"remote_access_enabled": true})
-        );
     }
 
     #[test]
