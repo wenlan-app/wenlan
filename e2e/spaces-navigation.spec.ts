@@ -70,12 +70,12 @@ test("Wiki -> Spaces -> Space -> Page -> back and Space -> global Topics -> Topi
   await page.keyboard.press("Escape");
 
   // Topic history returns to global Topics, then the graph it opens from,
-  // the page list the graph opens from, then the previous Space.
+  // the page Pages opened beside the graph's button, then the previous Space.
   await expect(page.getByRole("heading", { level: 1, name: "Topics", exact: true })).toBeVisible();
   await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByTestId("atlas-view")).toBeVisible();
   await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Fixture architecture", exact: true })).toBeVisible();
   await page.getByRole("group", { name: "History navigation" }).getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
