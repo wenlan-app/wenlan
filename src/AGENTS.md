@@ -14,6 +14,7 @@ frontend side of the Tauri command contract.
 | Locale/copy change | `i18n/resources.ts` | keep parity across supported locales |
 | Locale resolution | `i18n/index.ts`, `i18n/locales.ts` | handles browser-safe language mapping |
 | Agreed UX rules | `../docs/ux/spec.md` | each rule has an id; a shipped rule's test carries it in its name (`uxSpec.test.ts` checks) |
+| Visual or interaction change | `../docs/design-principles.md` | read first; then the UX rules for that screen |
 | Main memory UI | `components/memory/AGENTS.md` | navigation, settings, citations, sources |
 | Chat import | `components/ChatImport/` | polling and notifications can hide failures |
 | Onboarding | `components/onboarding/` | focus trap, milestone cache, dismissal policy |

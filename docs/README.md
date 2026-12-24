@@ -20,6 +20,7 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 
 ## Current sources of truth
 
+- Design principles for visual and interaction changes: [design-principles.md](design-principles.md)
 - Repository overview and quickstart: `README.md`
 - Retrieval, graph, and model details: `technical-foundations.md`
 - Contributor workflow and CI commands: `.github/CONTRIBUTING.md`
