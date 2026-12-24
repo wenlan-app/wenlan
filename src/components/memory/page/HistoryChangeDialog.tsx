@@ -157,6 +157,18 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
             event.stopPropagation();
             onClose();
           }
+          if (event.key !== "Tab") return;
+          // Focus wraps inside the dialog both ways.
+          const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
+            "button:not(:disabled), input:not(:disabled), [href], select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
+          );
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          const active = document.activeElement;
+          if (event.shiftKey ? active === first || active === event.currentTarget : active === last) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+          }
         }}
       >
         <h2 id={titleId} className="basis-diff__title">{title ?? historyItemLabel(t, item, shares)}</h2>
