@@ -69,6 +69,12 @@ async fn folder_http_routes_round_trip_and_reject_scoped_creation() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // The code is what lets the command line and AI tools show the reason.
+    let body = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["code"], "folder_space_limited");
     assert!(!root.join("Forbidden").exists());
 }
 

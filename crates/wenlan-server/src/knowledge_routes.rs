@@ -622,7 +622,13 @@ pub async fn handle_list_knowledge_folders(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
         let paths: Vec<&str> = listed.iter().map(|f| f.path.as_str()).collect();
-        let kept = wenlan_core::space_folders::folder_refusals(&db, &root, &paths).await?;
+        // Only a hint for the menu: a rename or delete checks again.
+        let kept = wenlan_core::space_folders::folder_refusals(&db, &root, &paths)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("listing folders without whose they are: {error}");
+                paths.iter().map(|_| None).collect()
+            });
         listed
             .into_iter()
             .zip(kept)
@@ -720,8 +726,10 @@ pub async fn handle_create_knowledge_folder(
     }
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     if scope != wenlan_core::read_scope::ReadScope::Global {
-        return Err(ServerError::ValidationError(
-            "Scoped callers cannot create unowned empty Wiki folders".into(),
+        return Err(folder_error(
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_space_limited",
+            "A connection limited to one Space cannot make folders. Make it from a connection without that limit.".into(),
         ));
     }
     let root = root
@@ -791,7 +799,9 @@ pub async fn handle_rename_knowledge_folder(
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     if scope != wenlan_core::read_scope::ReadScope::Global {
-        return Err(ServerError::ValidationError(
+        return Err(folder_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_space_limited",
             "A connection limited to one Space cannot rename folders. Rename it from a connection without that limit.".into(),
         ));
     }
@@ -877,7 +887,9 @@ pub async fn handle_delete_knowledge_folder(
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     if scope != wenlan_core::read_scope::ReadScope::Global {
-        return Err(ServerError::ValidationError(
+        return Err(folder_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_space_limited",
             "A connection limited to one Space cannot delete folders. Delete it from a connection without that limit.".into(),
         ));
     }

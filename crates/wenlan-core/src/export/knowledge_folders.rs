@@ -1351,6 +1351,13 @@ pub fn rename_knowledge_folder(
     };
     validate_existing_folder_path(&renamed)?;
     validate_existing_folder_path(folder_path)?;
+    // Restoring an archived team page looks for this folder by its name.
+    if [folder_path, renamed.as_str()].iter().any(|path| {
+        path.split('/')
+            .any(|part| part == super::MEMBER_ARCHIVE_DIR)
+    }) {
+        return Err(invalid_path());
+    }
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         let mut state = read_state_strict(&capabilities.wenlan)?;
         if !state.pending_archives.is_empty() {

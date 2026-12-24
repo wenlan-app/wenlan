@@ -564,7 +564,16 @@ fn a_folder_rename_that_is_not_safe_changes_nothing() {
     create_knowledge_folder(dir.path(), "", "Work").unwrap();
     create_knowledge_folder(dir.path(), "", "Taken").unwrap();
     move_projected_page(dir.path(), &page.id, &source, "Work", "op").unwrap();
-    for name in ["taken", "archive", "_sources", ".hidden", "a/b", "", "CON"] {
+    for name in [
+        "taken",
+        "archive",
+        "_sources",
+        ".hidden",
+        "a/b",
+        "",
+        "CON",
+        super::super::MEMBER_ARCHIVE_DIR,
+    ] {
         assert!(
             rename_knowledge_folder(dir.path(), "Work", name).is_err(),
             "accepted {name:?}"

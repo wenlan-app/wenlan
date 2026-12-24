@@ -18,6 +18,7 @@ import { listAllActivePages, listAllDraftPages, listAllActivePagesExplicitBrowse
 import { pageSpaceContext } from "./pagePresentation";
 import { TileSearch } from "../skills/TileSearch";
 import { collectPageInventory, filterPageInventory, filterTreeInventory, folderScope, inventoryFolderPath, pageFolderPath, pageMatchesInventoryScope, type WikiInventoryScope } from "./pageInventory";
+import { announceFolderMove, followFolder } from "./folderMoves";
 import { deleteFolderFromTree } from "./deleteFolder";
 import { FolderRenameForm } from "./FolderRenameForm";
 import { usePageDrag } from "./usePageDrag";
@@ -342,7 +343,8 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
   // A Space's, a team's, a linked vault's or a section's own folder is renamed where it belongs.
   const canChangeFolder = (path: string) => fileTree && !exampleWiki && !member && !folders.data?.truncated && !!folders.data?.folders.some(folder => folder.path === path && !folder.kept_by);
   const folderRenamed = (from: string, to: string) => {
-    const follow = (path: string) => path === from ? to : path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path;
+    announceFolderMove({ from, to });
+    const follow = (path: string) => followFolder(path, { from, to });
     queryClient.setQueryData<Awaited<ReturnType<typeof knowledgeFoldersList>>>(KNOWLEDGE_FOLDERS_QUERY_KEY, list => list && { ...list, folders: list.folders.map(folder => ({ ...folder, path: follow(folder.path), parent_path: follow(folder.parent_path), name: folder.path === from ? to.split("/").pop()! : folder.name })) });
     setExpanded(previous => new Set([...previous].map(follow)));
     setCreationPath(path => path && follow(path));
@@ -353,6 +355,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
     deletingRef.current = true;
     try {
       if (!await deleteFolderFromTree(queryClient, path, t, onSaveOpenPages)) { invoker.focus(); return; }
+      announceFolderMove({ from: path, to: null });
       const gone = (other: string) => other === path || other.startsWith(`${path}/`);
       setExpanded(previous => new Set([...previous].filter(other => !gone(other))));
       setCreationPath(current => current && gone(current) ? "" : current);
@@ -518,7 +521,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
         {!exampleWiki && !scope.team && contextNote?.status === "active" && <button type="button" role="menuitem" onClick={() => { const { id, title } = contextNote; setContextMenu(null); if (pinnedPages.some(pinned => pinned.id === id)) unpinPage(id); else pinPage({ id, title }); }}>{t(pinnedPages.some(pinned => pinned.id === contextNote.id) ? "sidebar.unpinPage" : "sidebar.pinPage")}</button>}
         {!exampleWiki && !member && canArchivePage(contextNote) && <button type="button" role="menuitem" onClick={() => { if (!contextNote) return; const { id: noteId } = contextNote; const { invoker } = contextMenu; setContextMenu(null); void archiveNote(noteId, invoker); }}>{t("pageDetail.archivePage")}</button>}
         {!exampleWiki && !member && <button type="button" role="menuitem" className="is-danger" aria-disabled={!contextNote} onClick={() => { if (!contextNote) return; const { id: noteId } = contextNote; setContextMenu(null); void deleteNote(noteId); }}>{t("pages.folders.deleteNote")}</button>}
-      </> : <><button type="button" role="menuitem" ref={contextMenuItemRef} aria-disabled={!canCreate || createPending || creating} onClick={() => { if (!canCreate || createPending || creating) return; const { path, invoker } = contextMenu; setContextMenu(null); openCreateFolderFormAt(path, invoker); }}>{t("pages.folders.newFolderIn", { name: contextMenu.path || t("pages.folders.root") })}</button>
+      </> : <><button type="button" role="menuitem" ref={contextMenuItemRef} aria-disabled={!canCreate || createPending || creating} onClick={() => { if (!canCreate || createPending || creating) return; const { path, invoker } = contextMenu; setContextMenu(null); openCreateFolderFormAt(path, invoker); }}>{t("pages.folders.newFolderIn", { name: contextMenu.path.split("/").pop() || t("pages.folders.root") })}</button>
         {canChangeFolder(contextMenu.path) && <>
           <button type="button" role="menuitem" onClick={() => { const { path } = contextMenu; setContextMenu(null); setRenamingPath(path); }}>{t("pages.folders.rename")}</button>
           <button type="button" role="menuitem" className="is-danger" onClick={() => { const { path, invoker } = contextMenu; setContextMenu(null); void deleteFolder(path, invoker); }}>{t("pages.folders.deleteFolder")}</button>

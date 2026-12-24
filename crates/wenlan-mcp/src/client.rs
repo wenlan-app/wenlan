@@ -779,7 +779,8 @@ pub enum WenlanError {
 }
 
 /// The refusals of `/api/knowledge/folders/rename` and `/delete`.
-const FOLDER_REFUSALS: [&str; 13] = [
+const FOLDER_REFUSALS: [&str; 14] = [
+    "folder_space_limited",
     "folder_is_space",
     "folder_is_team",
     "folder_is_vault",
