@@ -502,7 +502,7 @@ pub async fn write_one_new_page(
     // Only the items on the subject are set aside; the ones that were in the
     // wrong group are still to be placed. When no new item is on it, the whole
     // group is, so the next turn moves on.
-    let to_set_aside = |on_subject: Vec<_>| {
+    let to_set_aside = |on_subject: Vec<&NewMaterial>| {
         if on_subject.iter().any(|m| !set_aside.holds(m)) {
             on_subject
         } else {
