@@ -1857,6 +1857,9 @@ pub struct SyncStatsResponse {
     pub error_detail: Option<String>,
     #[serde(default)]
     pub skipped_files: Vec<SkippedSourceFile>,
+    /// How many files of a folder were left out for their kind or size.
+    #[serde(default)]
+    pub left_out: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
