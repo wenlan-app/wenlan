@@ -87,7 +87,10 @@ export function teamGroups(
     const membershipKey = membership.team?.id ? `team:${membership.team.id}` : hostKey(membership.url);
     const key = membershipKey;
     if (!joined.has(key)) {
-      const sameHost = [...joined.entries()].find(([, group]) => hostKey(group.host) === hostKey(membership.url));
+      // An address stands for the team only while one side has no team id: two
+      // teams with ids on one address stay two.
+      const sameHost = [...joined.entries()].find(([known, group]) => hostKey(group.host) === hostKey(membership.url)
+        && !(membership.team?.id && known.startsWith("team:")));
       if (sameHost) {
         joined.delete(sameHost[0]);
         joined.set(key, sameHost[1]);

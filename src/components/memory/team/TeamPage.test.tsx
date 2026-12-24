@@ -115,6 +115,19 @@ describe("teamGroups", () => {
     expect(groups.map((group) => [group.hosted, group.team?.name ?? null, group.shares.length])).toEqual([[true, null, 1], [false, "Acme", 2]]);
   });
 
+  it("keeps two teams on one address apart, each with its own Spaces", () => {
+    const url = "https://team.example.com";
+    const teams = [{ id: "t1", name: "Acme" }, { id: "t2", name: "Family" }];
+    const memberships = teams.map((team) => ({ url, team, owner: false }));
+    const names = (groups: ReturnType<typeof teamGroups>) => groups.map((group) => [group.team?.name, group.shares.map((one) => one.target)]);
+
+    expect(names(teamGroups([share("Work", { host: url, team: teams[0] })], undefined, memberships)))
+      .toEqual([["Acme", ["Work"]], ["Family", []]]);
+    // A Space whose team is not named yet belongs to one team, not to the last one read.
+    expect(names(teamGroups([share("Work", { host: url, team: null })], undefined, memberships)))
+      .toEqual([["Acme", ["Work"]], ["Family", []]]);
+  });
+
   it("includes a library-only remembered membership once", () => {
     const groups = teamGroups([], undefined, [{ url: "https://team.example.com", team: { id: "t1", name: "Acme" }, owner: false }]);
     expect(groups.map((group) => [group.key, group.team?.id, group.host, group.shares.length])).toEqual([
