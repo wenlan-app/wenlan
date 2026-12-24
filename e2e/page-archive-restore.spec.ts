@@ -153,3 +153,19 @@ test("with no Home, the foot of the folder tree leads to Archived pages (UX-HOME
   await page.locator(".wiki-archive-entry--tree").click();
   await expect(page.locator(".wiki-workspace-directory").getByRole("region", { name: "Archived pages" }).locator(".wiki-archived-open")).toHaveText([/^Weekly fixture recap/]);
 });
+
+test("a page an AI tool archived meanwhile stops being the one Pages opens", async ({ page }) => {
+  await installTauriMock(page, { locale: "en", rawActions: [], fixture: fixtureWithArchivedTwin() });
+  await page.goto("/");
+  await openForWriting(page, "CJK layout");
+  await openForWriting(page, "History semantics");
+  await openSection(page, "rules");
+  // Outside the app: nothing on this screen hears about it.
+  await page.evaluate(() => window.__TAURI_INTERNALS__!.invoke("archive_page", { id: "page-history", expectedVersion: 1 }));
+  // The page itself says it was archived, and from then on Pages goes to the one before it.
+  await openSection(page, "docs");
+  await expect(page.getByText(BANNER)).toBeVisible();
+  await openSection(page, "rules");
+  await openSection(page, "docs");
+  await expect(page.getByRole("tab", { name: "CJK layout", exact: true })).toHaveAttribute("aria-selected", "true");
+});

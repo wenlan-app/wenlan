@@ -242,6 +242,8 @@ const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
  *  header's start: the home's tab strip begins after them, never under them,
  *  when the sidebar is narrower than they are. */
 const HEADER_TOOLS_WIDTH = 32 + 12 + 66;
+/** The list of pages the sidebar, the open tabs and the Pages row share. */
+const SHELL_PAGES_QUERY_KEY = ["pages", "inventory", "passive", "active"] as const;
 
 type PageDraft = Extract<View, { kind: "page-draft" }>;
 
@@ -1257,7 +1259,7 @@ export default function Main({
   };
   // The pages already loaded for Recent tell which section an open page
   // lights, and which folder a new page beside it lands in.
-  const { data: shellPages, isSuccess: shellPagesLoaded, refetch: listShellPages } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  const { data: shellPages, isSuccess: shellPagesLoaded, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
   restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
@@ -1451,11 +1453,14 @@ export default function Main({
   const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">, notShown?: boolean) => {
     loadedPageStatusRef.current.set(page.id, page.status);
     if (page.status === "active") deletedPageIdsRef.current.delete(page.id);
+    // An AI tool wrote or archived this page since the list was read: read it again, so Pages and Recent agree with the page.
+    const listed = queryClient.getQueryData<Page[]>(SHELL_PAGES_QUERY_KEY);
+    if (listed && listed.some(item => item.id === page.id) !== (page.status === "active")) void queryClient.invalidateQueries({ queryKey: SHELL_PAGES_QUERY_KEY });
     if (notShown) renameRecentPage(page.id, page.title);
     else recordRecentPageVisit(page);
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
-  }, []);
+  }, [queryClient]);
   // A page that never loads names its tab "couldn't be loaded" (the failure may be a stopped daemon, not a deleted page) instead of staying blank.
   const handlePageLoadFailed = useCallback((pageId: string) => {
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.loadError") } : tab);
