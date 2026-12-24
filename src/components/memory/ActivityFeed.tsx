@@ -492,14 +492,32 @@ function saveRow(save: PageVersionChange): ActivityRow {
   };
 }
 
+// The most versions the daemon gives in one request. It takes no writer filter,
+// so your saves are picked from these.
+const MOST_VERSIONS = 1000;
+
 // An event that may stand for this save: a change to that page within a minute
 // of it, by you or with no name (the app sends none when it creates a page).
-// Events carry no version to match by; the version's row is the one kept.
+// A tool that names itself keeps its row.
 const isSameSave = (item: AgentActivityItem, save: PageVersionChange) =>
   ["page_create", "page_grow", "page_update"].includes(item.action)
   && (isThePerson(item.agent_name) || isUnnamedAgent(item.agent_name))
   && Math.abs(item.timestamp - save.at) <= 60
   && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id);
+
+// The events the save rows stand for, at most one a save: the closest in time.
+// Events carry no version to match by; the version's row is the one kept.
+function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): Set<AgentActivityItem> {
+  const taken = new Set<AgentActivityItem>();
+  for (const save of saves) {
+    const apart = (item: AgentActivityItem) => Math.abs(item.timestamp - save.at);
+    const [closest] = events
+      .filter((item) => !taken.has(item) && isSameSave(item, save))
+      .sort((a, b) => apart(a) - apart(b));
+    if (closest) taken.add(closest);
+  }
+  return taken;
+}
 
 // ── Filter dropdown ───────────────────────────────────────────────────
 // Uses the shared `Select` primitive. `w-fit` wrapper is required: Select's
@@ -580,15 +598,16 @@ export default function ActivityFeed({
   });
   const savesQuery = useQuery({
     queryKey: ["recentPageVersions"],
-    queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
+    queryFn: () => listRecentVersionChanges(MOST_VERSIONS),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
   });
   const saves = privateActivity ? (savesQuery.data ?? []).filter(isOwnSave) : [];
   const events = activityQuery.data ?? [];
+  const stoodFor = savedEvents(events, saves);
   const activities: ActivityRow[] = !privateActivity ? events : [
-    ...events.filter((item) => !saves.some((save) => isSameSave(item, save))),
+    ...events.filter((item) => !stoodFor.has(item)),
     ...saves.map(saveRow),
   ].sort((a, b) => b.timestamp - a.timestamp).slice(0, NEWEST_EVENTS);
   const [change, setChange] = useState<PageVersionChange | null>(null);
@@ -597,12 +616,15 @@ export default function ActivityFeed({
   // What this visit puts on screen counts as seen: the newest event shown, so
   // an event not shown, or hidden by a filter, stays new next time. A visit
   // that showed nothing is recorded too (0).
-  const shown = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter ? activityQuery.data : undefined;
+  const unfiltered = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter;
+  const shown = unfiltered ? activityQuery.data : undefined;
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
   }, [newestShownId]);
-  const shownSaves = shown && savesQuery.data
+  // Save rows are on screen once the events are read, or could not be.
+  const eventsPending = activityQuery.isLoading && activityQuery.data === undefined;
+  const shownSaves = unfiltered && !eventsPending && savesQuery.data
     ? activities.flatMap((item) => (item.save ? [saveId(item.save)] : [])).join("\n")
     : undefined;
   useEffect(() => {
@@ -810,10 +832,18 @@ export default function ActivityFeed({
   const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}</>;
   const background = <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
   const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
-  const eventsError = activityQuery.isError ? (
+  // A failed read of either list says so; the rows that did load stay.
+  const readFailed = activityQuery.isError || (privateActivity && savesQuery.isError);
+  const eventsError = readFailed ? (
     <div role="alert" className="flex flex-col items-start gap-3">
       <p>{t("activityStatus.eventsError")}</p>
-      <button type="button" onClick={() => void activityQuery.refetch()}>
+      <button
+        type="button"
+        onClick={() => {
+          void activityQuery.refetch();
+          if (privateActivity) void savesQuery.refetch();
+        }}
+      >
         {t("activityStatus.readAgain")}
       </button>
     </div>
@@ -1050,9 +1080,9 @@ export default function ActivityFeed({
         )}
         {pageHeader}
         {eventsError}
-        {activityQuery.isLoading && activityQuery.data === undefined ? eventsLoading
+        {eventsPending ? eventsLoading
           : activities.length > 0 ? feed
-          : activityQuery.isError ? null : noHistory}
+          : readFailed ? null : noHistory}
         <details className="mem-activity-background-details" open={foldOpen}
           onToggle={(event) => setFoldOpen(event.currentTarget.open)}>
           <summary>

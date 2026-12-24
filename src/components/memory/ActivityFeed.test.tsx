@@ -839,7 +839,7 @@ describe("private Activity", () => {
     expect(await screen.findAllByText("by you")).toHaveLength(2);
     // The AI tool's version is its event's row alone.
     expect(writers()).toEqual(["by Codex", "by you", "by you"]);
-    expect(versionsMock).toHaveBeenCalledWith(100);
+    expect(versionsMock).toHaveBeenCalledWith(1000);
   });
 
   it("never shows two rows for one save", async () => {
@@ -929,6 +929,53 @@ describe("private Activity", () => {
     await waitFor(() => expect(pageLastShown("private", "p1:2")).toBeDefined());
     expect(screen.getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+  });
+
+  it("lets a save stand for one event at most, the closest in time on its page", async () => {
+    // An unnamed growth of the page, then your own edit half a minute before it was logged.
+    activityMock.mockResolvedValue([
+      activity({ id: 2, timestamp: now - 70, agent_name: "unknown", action: "page_grow", opens: [{ kind: "page", id: "p1", title: "Page p1" }] }),
+      change(1, 100, "person"),
+    ]);
+    versionsMock.mockResolvedValue([save("p1", 2, 101)]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByRole("button", { name: "See what changed" });
+    expect(screen.getByText("Grew a page")).toBeInTheDocument();
+    expect(screen.getAllByText("Updated a page")).toHaveLength(1);
+  });
+
+  it("finds your save behind more than a hundred versions by others", async () => {
+    const others = Array.from({ length: 120 }, (_, i) => save("p9", 200 - i, 10 + i, "agent_refresh"));
+    versionsMock.mockImplementation(async (limit: number) => [...others, save("p1", 2, 500)].slice(0, limit));
+    activityMock.mockResolvedValue([]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByText("by you")).toBeInTheDocument();
+  });
+
+  it("marks the saves it shows as seen when the events could not be read", async () => {
+    activityMock.mockRejectedValue(new Error("activity read failed"));
+    versionsMock.mockResolvedValue([save("p1", 2, 100)]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText("by you");
+    await waitFor(() => expect(pageLastShown("private", "p1:2")).toBeDefined());
+  });
+
+  it("says so when the saves could not be read, and reads them again", async () => {
+    activityMock.mockResolvedValue([]);
+    versionsMock.mockRejectedValueOnce(new Error("versions read failed")).mockResolvedValue([save("p1", 2, 100)]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recent activity.");
+    expect(screen.queryByText("Your AI tools will appear here as they interact with your memory.")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Read again" }));
+    expect(await screen.findByText("by you")).toBeInTheDocument();
   });
 
   it("asks for no saves off the private side", async () => {
