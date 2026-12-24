@@ -2268,6 +2268,12 @@ async fn import_document_prep_slice_makes_folder_file_searchable_without_provide
          It parses and embeds a queued folder file before any model is configured.",
     )
     .unwrap();
+    std::fs::write(
+        source_root.path().join("second.txt"),
+        "Another note in the same folder.",
+    )
+    .unwrap();
+    std::fs::write(source_root.path().join("third.txt"), "A third note.").unwrap();
     let source_id = "directory-notes".to_string();
     save_directory_sources_with_scratch_pages(
         vec![directory_source(&source_id, source_root.path(), None)],
@@ -2277,10 +2283,30 @@ async fn import_document_prep_slice_makes_folder_file_searchable_without_provide
     let prompts = wenlan_core::prompts::PromptRegistry::default();
     let mut claim_log = DocumentPrepClaimLog::default();
 
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
     assert!(sync_directory_sources(&db).await);
-    let report =
-        run_import_document_prep_slice(&db, &prompts, knowledge_root.path(), &mut claim_log).await;
+    let (prepared, report) = run_import_document_prep_turn(
+        &db,
+        &prompts,
+        knowledge_root.path(),
+        &mut claim_log,
+        Duration::ZERO,
+        &shutdown,
+    )
+    .await;
+    assert_eq!(prepared, 1, "a spent budget ends the turn after one file");
     assert_eq!(report.outcome, DocumentPrepOutcome::Prepared);
+    let (prepared, report) = run_import_document_prep_turn(
+        &db,
+        &prompts,
+        knowledge_root.path(),
+        &mut claim_log,
+        Duration::from_secs(600),
+        &shutdown,
+    )
+    .await;
+    assert_eq!(prepared, 2, "one turn takes the other files");
+    assert_eq!(report.outcome, DocumentPrepOutcome::Idle);
     assert!(!report.panicked);
 
     let doc_source_id = wenlan_core::sources::directory::document_source_id(
