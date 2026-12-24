@@ -159,6 +159,11 @@ export function activityTeammate(agentName: string, context: WriterContext): Per
   return id && members(context).has(id) ? { key: `person:${id}`, id } : { key: "teammate", id: null };
 }
 
+/** Wenlan's own job, as Activity spells it too: `link-rename` is `link_rename`. */
+export function isWenlanJob(agent: string): boolean {
+  return isWenlanWriter(agent) || isWenlanWriter(agent.replace(/-/g, "_"));
+}
+
 /** A member's name from this context's lists, for a card `personOf` keyed by them. */
 export function memberName(id: string, context: WriterContext): string | null {
   return members(context).get(id)?.name ?? null;

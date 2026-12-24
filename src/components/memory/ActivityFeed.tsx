@@ -27,7 +27,7 @@ import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
-import { activityTeammate, memberName, type PersonCard } from "./sharing/writer";
+import { activityTeammate, isWenlanJob, memberName, type PersonCard } from "./sharing/writer";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -497,10 +497,10 @@ function personCard(name: string, context: Parameters<typeof activityTeammate>[1
   const teammate = activityTeammate(name, context);
   if (teammate) return teammate;
   if (isThePerson(name)) return YOU_CARD;
-  const bare = name.trim().replace(/^(?:ai|tool):/, "");
+  // `tool:<name>` is kept whole: a tool that named itself, even "terminal" or "wenlan", is yours.
+  const bare = name.trim().replace(/^ai:/, "");
   const base = bare.replace(SESSION_ID_TAIL, "").trim();
-  // Activity stores names with hyphens: `citation-backfill` is the `citation_backfill` job.
-  if (isAppActor(bare) || isAppActor(bare.replace(/-/g, "_"))) return null;
+  if (isAppActor(bare) || isWenlanJob(bare)) return null;
   if (isUnplaced(name) || isUnnamedAgent(bare) || /^terminal$/i.test(base)) return null;
   return YOU_CARD;
 }
@@ -953,10 +953,16 @@ export default function ActivityFeed({
   }, [shownSaves]);
   const isNew = (item: ActivityRow) =>
     visitStart !== undefined && (item.save ? isNewSave(saveId(item.save)) : item.id > visitStart);
+  // A team's side goes by person: one card each, newest first, with what they
+  // and their AI tools changed. Names come only from this team's own list.
+  const teamContext = teamShares && spaces !== undefined && !privateActivity ? { shares: teamShares, t } : null;
+  // Two people's reads never fold into one row, so neither card loses one.
+  const sameCard = (a: string, b: string) =>
+    !teamContext || personCard(a, teamContext)?.key === personCard(b, teamContext)?.key;
   // New and earlier fold apart, so a read from before the last visit keeps its row.
   const foldedActivities = privateActivity
     ? [true, false].flatMap((fresh) => foldReadEvents(visibleActivities.filter((item) => isNew(item) === fresh), sameActor))
-    : foldReadEvents(visibleActivities, sameActor);
+    : foldReadEvents(visibleActivities, (a, b) => sameActor(a, b) && sameCard(a, b));
 
   const pageTitle = (
     <h1
@@ -1112,9 +1118,6 @@ export default function ActivityFeed({
   const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
-  // A team's side goes by person: one card each, newest first, with what they
-  // and their AI tools changed. Names come only from this team's own list.
-  const teamContext = teamShares && spaces !== undefined && !privateActivity ? { shares: teamShares, t } : null;
   const personCards = teamContext ? byPerson(foldedActivities, teamContext) : null;
   const personTitle = (card: PersonCard | null) =>
     !card ? t("activity.byPersonOther")
