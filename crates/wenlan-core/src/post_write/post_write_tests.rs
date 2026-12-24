@@ -8710,6 +8710,11 @@ async fn staged_page_card_records_review_reason() {
         ..locked.clone()
     };
 
+    let edited = crate::pages::Page {
+        user_edited: true,
+        ..unlocked.clone()
+    };
+
     // Each proposal updates the page's one open card, so the card is read
     // right after it is staged.
     for (page, edited_by, expected) in [
@@ -8720,7 +8725,9 @@ async fn staged_page_card_records_review_reason() {
         // waits on the lock, not on upkeep.
         (&locked, "re_distill", Some("locked")),
         (&unlocked, "re_distill", Some("background")),
-        (&unlocked, "agent_refresh", Some("owned")),
+        (&edited, "agent_refresh", Some("owned")),
+        // No record of the person's hand on it, so the card does not say so.
+        (&unlocked, "agent_refresh", Some("maybe_owned")),
     ] {
         let staged = stage_page_revision_card(
             &db,

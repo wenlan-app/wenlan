@@ -43,7 +43,7 @@ export type ReviewItem =
       revisionSourceId: string;
       content: string;
       agent: string | null;
-      /** Why a page revision needs review ("authored", "locked", "background", "owned"). */
+      /** Why a page revision needs review ("authored", "locked", "background", "owned", "maybe_owned"). */
       reviewReason?: string | null;
       /** With reviewReason "follows": the page this one follows. */
       followsTitle?: string | null;

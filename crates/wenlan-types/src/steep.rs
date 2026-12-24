@@ -56,7 +56,8 @@ pub struct SteepWorkItem {
     /// `source_updated` or `source_removed`; `code_changed` or `code_check`
     /// when it is the code the note relies on that changed.
     pub stale_reason: String,
-    /// The user wrote or edited this note: a rewrite becomes a revision card.
+    /// The user wrote, edited or locked this note, or Wenlan cannot tell that
+    /// they did not: a rewrite becomes a revision card.
     pub human_owned: bool,
     /// An AI cannot settle it alone (see [`STEEP_PLAN_NEEDS_YOU`]).
     pub needs_you: bool,
