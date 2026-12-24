@@ -13,11 +13,11 @@ neither, ask the maintainer.
 3. **Corners use the radius scale.** Why: themes change roundness through one scale, so a fixed pixel radius ignores it. Pills, circles and square corners stay literal. Source: `src/cssTokenGuard.test.ts`, "corner radius guard".
 4. **A page that has a designed view still has its text one click away.** Why: the view is a way to read the page, not a second copy of it. Source: `docs/ux/spec.md`, UX-LOOK-1 and UX-LOOK-2.
 5. **A designed view that cannot be shown gives the text and says why.** Why: the page stays usable when its view fails. Source: `docs/ux/spec.md`, UX-LOOK-3.
-6. **Motion has a version for reduced motion.** Why: the map's flights jump and the replay's changes are marked at once, so the change is still understood without animation. Source: `docs/ux/spec.md`, the map and replay rules ("With reduced motion…"); `src/index.css`, the `prefers-reduced-motion` blocks.
+6. **The map and its replay have a version for reduced motion.** Why: the map's flights jump and the replay's changes are marked at once, so the change is still understood without animation. Source: `docs/ux/spec.md`, the map and replay rules ("With reduced motion…").
 
 ## Words and languages
 
-7. **One thing has one name, in each language.** Why: a person should recognise the same thing on every screen. Source: `docs/ux/spec.md`, UX-WORDS-1 (test `src/i18n/pageNaming.test.ts`).
+7. **A page has one name in each language, and Chinese text says 空間/空间, not "Space".** Why: a person should recognise a page as the same thing on every screen. Source: `docs/ux/spec.md`, UX-WORDS-1 (test `src/i18n/pageNaming.test.ts`).
 8. **Visible copy is keyed in `src/i18n/resources.ts` and kept in step across the supported languages.** Why: the app ships in English, Traditional Chinese and Simplified Chinese. Source: `src/AGENTS.md`, "Where to look" and "Conventions".
 9. **English copy fits at the widths the spec names, and at 1280 and 2000 px.** Why: wording that fits at one width can wrap badly at another. Source: root `AGENTS.md`, "Before a person sees it", Words.
 
@@ -27,6 +27,7 @@ neither, ask the maintainer.
 
 ## Not decided yet: ask the maintainer
 
-No general visual or interaction principle was found that lacks a source. This
-page has no rule for typography, spacing, icons or density: follow the screens
-around the change, and ask before setting a new direction.
+This page has no rule for typography, spacing, icons or density, for reduced
+motion outside the map and its replay, or for one name per thing beyond pages
+and Spaces: follow the screens around the change, and ask before setting a new
+direction.
