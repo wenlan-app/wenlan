@@ -1211,6 +1211,17 @@ and wait for evidence that people need them.
   shows only starred pages of that team's Spaces; the example shows none.
   原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
+- **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
+  terminal, says the day each memory and page last changed, and marks a page
+  that is waiting for an update because a source it was written from changed or
+  was removed. AI tools are told to trust a memory that disagrees with such a
+  page, whichever day is later. A page that follows another page or code says
+  so in its own way, and a team member's connection shows no mark yet. Tests
+  `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
+  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
+  `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
+
 ## What AI tools made (HTML, images)
 
 - **UX-ART-1** `shipped` Saved HTML opens in Wenlan looking exactly like the

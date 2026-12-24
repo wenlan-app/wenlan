@@ -108,6 +108,22 @@ pub struct QueryHit {
     pub content: String,
     pub is_archived: bool,
     pub pending_revision: bool,
+    /// The day this was last changed, as YYYY-MM-DD. When two hits disagree,
+    /// the later one is more likely what is true now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<String>,
+    /// True for a page whose sources changed since it was written: it may
+    /// still say what is no longer true. Left out otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_update: bool,
+}
+
+/// The day of a hit's last change, or `None` when it is not known.
+pub(crate) fn updated_day(unix_seconds: i64) -> Option<String> {
+    (unix_seconds > 0)
+        .then(|| chrono::DateTime::from_timestamp(unix_seconds, 0))
+        .flatten()
+        .map(|at| at.format("%Y-%m-%d").to_string())
 }
 
 impl From<&SearchResult> for QueryHit {
@@ -130,6 +146,8 @@ impl From<&SearchResult> for QueryHit {
             },
             is_archived: hit.is_archived,
             pending_revision: hit.pending_revision,
+            updated: updated_day(hit.last_modified),
+            waiting_for_update: hit.waiting_for_update,
         }
     }
 }
@@ -604,6 +622,25 @@ mod space_rules_tests {
         assert_eq!(projected.lines[0].source, "written_by_you");
         assert_eq!(projected.lines[0].source_page_title, "Git");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ux_find_10_a_hit_says_its_day_and_whether_the_page_waits() {
+    let mut hit = wenlan_types::SearchResult {
+        source: "page".into(),
+        last_modified: 1_763_251_200,
+        waiting_for_update: true,
+        ..Default::default()
+    };
+    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    assert_eq!(shown["updated"], "2025-11-16");
+    assert_eq!(shown["waiting_for_update"], true);
+    // Nothing to say is left out, so older readers see the same shape.
+    hit.waiting_for_update = false;
+    hit.last_modified = 0;
+    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    assert!(shown.get("updated").is_none() && shown.get("waiting_for_update").is_none());
 }
 
 #[cfg(test)]
