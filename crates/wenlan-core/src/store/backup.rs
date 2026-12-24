@@ -142,8 +142,8 @@ fn holds_a_key(bytes: &[u8]) -> bool {
 }
 
 /// The stored files the saved rules' record names, and whether each is a
-/// skill's file. That one was checked for keys before it was stored, and the
-/// wider check here would take a commit id for one.
+/// skill's file, now or before a change. Those were checked for keys before
+/// they were stored, and the wider check here would take a commit id for one.
 fn named_blobs(value: &serde_json::Value, skill: bool, into: &mut HashMap<String, bool>) {
     match value {
         serde_json::Value::String(text)
@@ -155,9 +155,13 @@ fn named_blobs(value: &serde_json::Value, skill: bool, into: &mut HashMap<String
             items.iter().for_each(|item| named_blobs(item, skill, into));
         }
         serde_json::Value::Object(fields) => {
-            fields
-                .values()
-                .for_each(|item| named_blobs(item, skill, into));
+            for (key, item) in fields {
+                let skill = skill
+                    || key == "skills"
+                    || key == "flowed_skill_updates"
+                    || key.contains("/skills/");
+                named_blobs(item, skill, into);
+            }
         }
         _ => {}
     }
@@ -488,7 +492,6 @@ async fn fill(
                     let record: serde_json::Value =
                         serde_json::from_slice(record).unwrap_or_default();
                     named_blobs(&record["state"], false, &mut named);
-                    named_blobs(&record["state"]["master"]["skills"], true, &mut named);
                 }
                 bytes += copy_blobs(&from, &to, |name, bytes| {
                     let named = named.get(name);

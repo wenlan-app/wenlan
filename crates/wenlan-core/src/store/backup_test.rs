@@ -6,9 +6,11 @@ use crate::store::export::tests::fixture;
 const SIGN_IN: &str = r#"{"sessionToken":"fixture-live-value"}"#;
 /// A stored skill's script with a commit id, which is no key.
 const SKILL: &str = "// From 3f2a9c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b.";
-/// Where the two are stored.
+/// Where these are stored.
 const SKILL_FILE: &str =
     "personal-blobs/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const OLD_SKILL_FILE: &str =
+    "personal-blobs/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
 const SIGN_IN_FILE: &str =
     "personal-blobs/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 const DAY: i64 = 24 * 60 * 60;
@@ -56,11 +58,15 @@ impl Library {
             &serde_json::json!({"format": 3, "state": {
                 "pending": [],
                 "master": {"skills": {"review": {"run.js": SKILL_FILE.split_once('/').unwrap().1}}},
-                "backup": {"settings.json": SIGN_IN_FILE.split_once('/').unwrap().1},
+                "backup": {
+                    "settings.json": SIGN_IN_FILE.split_once('/').unwrap().1,
+                    ".claude/skills/review/old.js": OLD_SKILL_FILE.split_once('/').unwrap().1,
+                },
             }})
             .to_string(),
         );
         put(&places.data.join("rulesync").join(SKILL_FILE), SKILL);
+        put(&places.data.join("rulesync").join(OLD_SKILL_FILE), SKILL);
         put(&places.data.join("rulesync").join(SIGN_IN_FILE), SIGN_IN);
         put(
             &places.data.join("rulesync/personal-displaced/1/0.previous"),
@@ -237,6 +243,7 @@ async fn lost_rules_come_back_and_a_file_that_is_in_no_backup_is_said() {
     std::fs::rename(&rules, &elsewhere).unwrap();
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
     assert_eq!(read(&rules.join(SKILL_FILE)), SKILL);
+    assert_eq!(read(&rules.join(OLD_SKILL_FILE)), SKILL);
     assert!(!rules.join(SIGN_IN_FILE).exists());
     assert!(done.rules_need_a_new_start);
 
