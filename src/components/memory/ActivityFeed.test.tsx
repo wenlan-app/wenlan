@@ -648,6 +648,23 @@ describe("private Activity", () => {
     expect(pageLastShown("private", "activity-id")).toBe(8);
   });
 
+  it("drops this tab's visit start once another tab's reset left the seen mark below it", async () => {
+    markPageShown("private", "activity-id", 100);
+    moveActivityVisit();
+    activityMock.mockResolvedValue([read(100, 200, "Old")]);
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByRole("heading", { name: "Earlier" });
+
+    // Another tab read the swapped library: it forgot the mark and wrote its own.
+    localStorage.clear();
+    markPageShown("private", "activity-id", 3);
+    activityMock.mockResolvedValue([read(4, 10, "Fresh"), read(3, 50, "Kept")]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+
+    await screen.findByText(/“Fresh”/);
+    expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
+  });
+
   it("splits nothing into new and earlier before any visit was recorded", async () => {
     activityMock.mockResolvedValue([read(1, 10, "Plan")]);
 
@@ -714,6 +731,13 @@ describe("private Activity", () => {
     fold().open = false;
     fireEvent(fold(), new Event("toggle"));
     rerender(feed({}));
+    expect(fold().open).toBe(true);
+
+    // Knowledge check stands in the fold's place: the link closes it.
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("knowledgeCheck.title") }));
+    await screen.findByRole("button", { name: "Check back" });
+    rerender(feed({}));
+    expect(screen.queryByRole("button", { name: "Check back" })).toBeNull();
     expect(fold().open).toBe(true);
   });
 

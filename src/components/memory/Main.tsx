@@ -412,10 +412,6 @@ export default function Main({
     || (next.kind === "page-draft" && !!next.draftId && primaryDraftIdentityByTab.current.get(tab.key) === next.draftId)
   );
   const viewRef = useRef(view);
-  // Home has no job here, so it has no row or tab button (UX-HOME-8).
-  // Not yet known counts as no home, so a big library's first start never
-  // shows a Home row that is about to go; the team side answers at once.
-  const noHome = useHomeRetired() !== false;
   viewRef.current = view;
   const primaryDraftTabKey = view.kind === "page-draft"
     ? noteTabsRef.current.find(item => matchesNote(item, view))?.key
@@ -830,8 +826,13 @@ export default function Main({
   // someone on no team.
   const scope = useShownScope();
   const teamSide = scope.team;
+  // Home has no job here, so it has no row or tab button (UX-HOME-8).
+  // Not yet known counts as no home, so a big library's first start never
+  // shows a Home row that is about to go; the team side answers at once.
+  const noHome = useHomeRetired(scope) !== false;
   // Unknown until the teams answer: what is the person's own waits for that.
-  const privateSide = !teamSide && !!scope.teamData?.ready;
+  // A team member's browser never holds anything of the person's own.
+  const privateSide = !teamSide && !isTeamMemberMode() && !!scope.teamData?.ready;
   // Private Activity shows wherever the new sidebar does, on the person's own side.
   const privateActivity = newSidebarOn && privateSide;
   // Where there is no Home, what waits is headed on Activity and dots its row.
@@ -2434,7 +2435,8 @@ export default function Main({
             <FindSkillsView />
           ) : view.kind === "sources" ? (
             <SourcesView
-              libraryState={sourceLibraryState}
+              // A suggestion's note is the person's own: Back onto a team side shows the library instead.
+              libraryState={privateSide || !sourceLibraryState.container?.file ? sourceLibraryState : { ...sourceLibraryState, container: null }}
               onLibraryStateChange={setSourceLibraryState}
               onOpenDocument={(file) => navigateTo({ kind: "source-document", file })}
               onRegisterFlush={registerSourceDescriptionFlush}

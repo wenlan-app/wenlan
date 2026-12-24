@@ -83,11 +83,16 @@ const useSearchMock = vi.hoisted(() => vi.fn((): {
 })));
 
 // These walk the Home row of a library that keeps its home (UX-HOME-8).
-const homeRetiredState = vi.hoisted(() => ({ retired: false }));
-vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
+const homeRetiredState = vi.hoisted(() => ({ retired: false, real: false }));
+vi.mock("./pages/homeRetired", async original => {
+  const actual = await original<typeof import("./pages/homeRetired")>();
+  // `real` holds for a whole test, so the hook's order never changes within it.
+  return { ...actual, useHomeRetired: (shown?: import("./team/scope").ScopeState) => (homeRetiredState.real ? actual.useHomeRetired(shown) : homeRetiredState.retired) };
+});
 // Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
 const asksState = vi.hoisted(() => ({ waiting: false }));
-vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: (props: { onOpenNoteSuggestion?: unknown }) => (props.onOpenNoteSuggestion ? <p>suggestions can open</p> : null), useActivityNeedsYou: (enabled: boolean) => enabled && asksState.waiting }));
+vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: (props: { onOpenNoteSuggestion?: (location: { sourceId: string; path: string; file: string }) => void }) => (props.onOpenNoteSuggestion ? <button type="button" onClick={() => props.onOpenNoteSuggestion!({ sourceId: "vault", path: "/notes", file: "a.md" })}>suggestions can open</button> : null), useActivityNeedsYou: (enabled: boolean) => enabled && asksState.waiting }));
+vi.mock("./SourcesView", () => ({ default: (props: { libraryState?: { container?: { file?: string } | null } }) => <div data-testid="sources-view" data-note={props.libraryState?.container?.file ?? ""} /> }));
 vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean; directoryTab?: string }) => <div data-testid="section-list" data-section={props.section} data-directory-tab={props.directoryTab}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
@@ -244,6 +249,7 @@ vi.mock("./Sidebar", () => ({
   }) => (
     <aside
       data-needs-you={String(!!props.activityNeedsYou)}
+      data-home-row={props.onNavigateHome ? "shown" : "hidden"}
       data-new-sidebar={props.newSidebar ? "on" : "off"}
       data-active={props.activeNavigation ?? "none"}
       data-collapsed={props.hidden ? "true" : "false"}
@@ -690,7 +696,8 @@ describe("Main search", () => {
     expect(window.location.hash).toBe("");
   });
 
-  it.each(["team", "unknown", "private"] as const)("UX-HOME-8 shows what waits and the dot only on a side known to be Private: %s", async (side) => {
+  it.each(["team", "unknown", "member", "private"] as const)("UX-HOME-8 shows what waits and the dot only on a side known to be Private: %s", async (side) => {
+    const member = vi.spyOn(teamWeb, "isTeamMemberMode").mockReturnValue(side === "member");
     homeRetiredState.retired = true;
     asksState.waiting = true;
     const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
@@ -706,6 +713,50 @@ describe("Main search", () => {
     } finally {
       homeRetiredState.retired = false;
       asksState.waiting = false;
+      member.mockRestore();
+    }
+  });
+
+  it("UX-HOME-8 keeps the Home row on a team side, whatever the size of the person's own library", async () => {
+    // Last start had no Home, and this start's library is still being listed.
+    homeRetiredState.real = true;
+    localStorage.setItem("wenlan-home-retired", "1");
+    vi.mocked(listPagesExplicitBrowse).mockReturnValue(new Promise(() => {}));
+    const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = {
+      teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => true, teamWritable: [],
+      teamData: { ready: true, error: false, retry: vi.fn(), shares: undefined },
+    };
+    try {
+      renderMain({ initialView: { kind: "activity" } });
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      expect(document.querySelector("[data-home-row]")).toHaveAttribute("data-home-row", "shown");
+    } finally {
+      homeRetiredState.real = false;
+      vi.mocked(listPagesExplicitBrowse).mockResolvedValue([]);
+    }
+  });
+
+  it("does not show a note suggestion after Back onto a team side", async () => {
+    homeRetiredState.retired = true;
+    const side = (team: NonNullable<import("./team/scope").ScopeState["team"]> | null) => ({
+      teams: team ? [team] : [], team, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => true, teamWritable: [],
+      teamData: { ready: true, error: false, retry: vi.fn(), shares: undefined },
+    });
+    testScope.value = side(null);
+    try {
+      const user = userEvent.setup();
+      renderMain({ initialView: { kind: "activity" } });
+      await user.click(await screen.findByRole("button", { name: "suggestions can open" }));
+      expect(await screen.findByTestId("sources-view")).toHaveAttribute("data-note", "a.md");
+
+      testScope.value = side({ key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>);
+      await user.click(screen.getByRole("button", { name: "Open spaces" }));
+      await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+
+      expect(await screen.findByTestId("sources-view")).toHaveAttribute("data-note", "");
+    } finally {
+      homeRetiredState.retired = false;
     }
   });
 

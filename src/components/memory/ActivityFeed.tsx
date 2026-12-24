@@ -522,9 +522,16 @@ export default function ActivityFeed({
   // it. Otherwise it is as the person leaves it, until they leave Activity.
   const steeping = useActivityLine();
   const [foldOpen, setFoldOpen] = useState<boolean>(!!openBackground);
-  useEffect(() => { if (openBackground) setFoldOpen(true); }, [openBackground]);
+  useEffect(() => {
+    if (!openBackground) return;
+    setFoldOpen(true);
+    // Knowledge check stands where the fold is.
+    setKnowledgeOpen(false);
+  }, [openBackground]);
   // Events after the visit's start are new. Ids only grow.
-  const [visitStart, setVisitStart] = useState(activityVisitStart);
+  const [keptStart, setVisitStart] = useState(activityVisitStart);
+  // Above the seen mark, or with no mark: another tab saw the library reset.
+  const visitStart = keptStart !== undefined && keptStart <= (pageLastShown("private", "activity-id") ?? -1) ? keptStart : undefined;
   // The row's new visit starts once, as soon as this is known to be the
   // person's side, and before what is shown counts as seen.
   const visitAsked = useRef(newVisit);
