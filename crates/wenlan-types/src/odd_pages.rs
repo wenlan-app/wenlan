@@ -24,7 +24,9 @@ pub struct OddPagesResponse {
 }
 
 impl OddPagesResponse {
-    /// Nothing when every page is fine, so a clean library stays quiet.
+    /// Nothing when every page is fine, so a clean library stays quiet. A page
+    /// stands once, under the first of its reasons, the most common reason
+    /// first.
     pub fn render_text(&self) -> String {
         if self.pages.is_empty() {
             return String::new();
@@ -34,17 +36,30 @@ impl OddPagesResponse {
             self.pages.len(),
             self.checked
         );
+        let mut groups: Vec<(&str, Vec<&OddPage>)> = Vec::new();
         for page in &self.pages {
+            let reason = page.reasons.first().map(String::as_str).unwrap_or_default();
+            match groups.iter_mut().find(|(known, _)| *known == reason) {
+                Some((_, pages)) => pages.push(page),
+                None => groups.push((reason, vec![page])),
+            }
+        }
+        groups.sort_by_key(|(_, pages)| std::cmp::Reverse(pages.len()));
+        let line = |page: &OddPage| {
             let twin = self.pages.iter().filter(|p| p.title == page.title).count() > 1;
             let space = match &page.space {
                 Some(space) if twin => format!(" (in {space})"),
                 _ => String::new(),
             };
-            text.push_str(&format!(
-                "  - {}{space}: {}\n",
-                page.title,
-                page.reasons.join("; ")
-            ));
+            let also = match page.reasons.get(1..) {
+                Some(more) if !more.is_empty() => format!("; also {}", more.join("; ")),
+                _ => String::new(),
+            };
+            format!("    - {}{space}{also}\n", page.title)
+        };
+        for (reason, pages) in groups {
+            text.push_str(&format!("  {reason} ({}):\n", pages.len()));
+            text.extend(pages.into_iter().map(line));
         }
         text.push_str(
             "  To fix one, ask your AI tool to rewrite, rename or delete it by its title.\n",
@@ -71,7 +86,9 @@ mod tests {
         }
         .render_text();
         assert!(text.starts_with("Pages to look at (1 of 3 written by AI"));
-        assert!(text.contains("  - Overview: the title says nothing; it is cut off\n"));
+        assert!(
+            text.contains("  the title says nothing (1):\n    - Overview; also it is cut off\n")
+        );
         assert!(!text.contains("page_1"));
 
         let same = |space: &str| OddPage {
@@ -85,7 +102,7 @@ mod tests {
             pages: vec![same("bakery"), same("garden")],
         }
         .render_text();
-        assert!(text.contains("  - Overview (in bakery): "));
-        assert!(text.contains("  - Overview (in garden): "));
+        assert!(text.contains("    - Overview (in bakery)\n"));
+        assert!(text.contains("    - Overview (in garden)\n"));
     }
 }

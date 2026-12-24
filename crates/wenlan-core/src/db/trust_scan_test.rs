@@ -421,6 +421,10 @@ async fn odd_pages_names_ai_pages_only_and_changes_none() {
         &[],
     )
     .await;
+    // The rules page Wenlan keeps for a Space carries ids of its own.
+    let ids = "Reply in English. mem_1a2b3c4d5e6f mem_6f5e4d3c2b1a";
+    page(&db, "p_rules", "authored", ids, 1, &[]).await;
+    history(&db, "p_rules", 1, "", "agent_create").await;
     history(&db, "p_tool", 1, "", "agent_create").await;
     history(&db, "p_tool_cut", 1, "", "agent_create").await;
     {
@@ -428,6 +432,13 @@ async fn odd_pages_names_ai_pages_only_and_changes_none() {
         conn.execute("UPDATE pages SET user_edited = 1 WHERE id = 'p_edited'", ())
             .await
             .unwrap();
+        conn.execute(
+            "INSERT INTO source_sync_state (source_id, file_path, mtime_ns, content_hash, last_synced_at)
+             VALUES ('skills', 'space:bakery', 0, '{\"rules_page_id\":\"p_rules\"}', 0)",
+            (),
+        )
+        .await
+        .unwrap();
     }
 
     let found = crate::page_check::odd_pages(&db, &crate::read_scope::ReadScope::Global)

@@ -57,7 +57,7 @@ impl PageProblem {
         match self {
             Self::Padded => "says far more than its few sources",
             Self::MostlyUncited => "most sentences name no source",
-            Self::InternalIds => "shows internal ids",
+            Self::InternalIds => "shows codes only Wenlan uses, such as mem_1a2b",
             Self::CutOff => "stops in the middle of a sentence",
             Self::RawTitle => "the title does not say what it is about",
         }
@@ -89,7 +89,10 @@ const PAGES_PER_READ: usize = 100;
 /// the person edited are theirs and are left out. Reads only.
 pub async fn odd_pages(db: &MemoryDB, scope: &ReadScope) -> Result<OddPagesResponse, WenlanError> {
     let mut found = OddPagesResponse::default();
-    let pages = db.ai_written_pages(scope).await?;
+    // The rules pages Wenlan keeps itself carry ids for its own use.
+    let rules: HashSet<String> = db.personal_rule_page_ids().await?.into_iter().collect();
+    let mut pages = db.ai_written_pages(scope).await?;
+    pages.retain(|page| !rules.contains(&page.id));
     found.checked = pages.len();
     // Sources in one read per batch, whole documents included: one read per
     // page is slow in a large library.
@@ -230,11 +233,14 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").expect(
 /// A marker after the full stop, or its closing quote, belongs to the sentence
 /// before it.
 static MARKER_AFTER_STOP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:\[\d+\]\s*)+)"#).expect("static regex")
+    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:(?:\[\d+\]|\[+[^\[\]]*(?:\b(?:mem|import|merged|page)_|::/)[^\[\]]*\]+)\s*)+)"#).expect("static regex")
 });
-/// What names where a sentence comes from: a source number, or a web address.
-static NAMES_SOURCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[\d+\]|https?://").expect("static regex"));
+/// What names where a sentence comes from: a source number, a web address, or
+/// what earlier versions wrote there, an item id or `vault::/note.md::0`.
+static NAMES_SOURCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\d+\]|https?://|\b(?:mem|import|merged|page)_[0-9a-z]|::/")
+        .expect("static regex")
+});
 static LIST_ITEM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:[-*+]|\d+[.)])\s").expect("static regex"));
 
