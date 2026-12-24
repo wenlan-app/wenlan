@@ -37,10 +37,7 @@ const PERSON_ID = /^person:.+$/;
 // Any `wenlan-*` name is Wenlan's own job, whichever one it is. A team address never is: it is a member's AI tool.
 function isWenlanWriter(id: string): boolean {
   if (/@team[.-][A-Za-z0-9_-]+$/.test(id)) return false;
-  // Activity spells a job with hyphens: `link-rename` is `link_rename`.
-  const job = id.replace(/-/g, "_");
-  return WENLAN_WRITERS.has(id) || WENLAN_WRITERS.has(job)
-    || (WENLAN_WORKER_IDS as readonly string[]).includes(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(job)
+  return WENLAN_WRITERS.has(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(id)
     || id.startsWith("origin-") || (id.startsWith("wenlan-") && id !== TERMINAL_ID);
 }
 
@@ -133,43 +130,10 @@ function aiToolWriter(rawId: string, context: WriterContext): Writer {
 function storedTeamToolWriter(agent: string, context: WriterContext): Writer | null {
   const team = /@team-([a-z0-9-]+)$/.exec(agent);
   if (!team) return null;
-  const id = storedMemberId(team[1], context);
-  return id ? memberAiWriter(id, context) : null;
-}
-
-/** The member id a canonicalized one stands for, from this context's lists only. */
-function storedMemberId(stored: string, context: WriterContext): string | null {
   const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
   const ids = [context.memberId, ...(context.shares ?? []).map((share) => share.member_id), ...members(context).keys()];
-  return ids.find((candidate) => candidate && canonical(candidate) === canonical(stored)) ?? null;
-}
-
-export type PersonCard = { key: string; id: string | null };
-
-/** The card of an Activity event a team member made: `shared_person:<id>` or
- *  `shared_ai:<id>` (either joiner), or a tool ending in `@team.<id>` or, as
- *  stored, `@team-<id>`, with or without `ai:` or `tool:` before it. Null for an
- *  event with no such mark. Your own id is yours; a member this team's list
- *  names gets their card; anyone else shares one "a teammate" card. Names come
- *  only from `context`, never from the event. */
-export function activityTeammate(agentName: string, context: WriterContext): PersonCard | null {
-  const marked = teamMark(agentName);
-  if (marked === null) return null;
-  const id = storedMemberId(marked, context);
-  if (id && isSelf(id, context)) return { key: "you", id: null };
-  return id && members(context).has(id) ? { key: `person:${id}`, id } : { key: "teammate", id: null };
-}
-
-/** The member id an Activity event's team mark names, as stored, or null. */
-export function teamMark(agentName: string): string | null {
-  const agent = agentName.trim();
-  return /^shared[_-](?:person|ai):([A-Za-z0-9_-]+)$/.exec(agent)?.[1]
-    ?? /@team[.-]([A-Za-z0-9_-]+)$/.exec(agent)?.[1] ?? null;
-}
-
-/** A member's name from this context's lists, for a card `personOf` keyed by them. */
-export function memberName(id: string, context: WriterContext): string | null {
-  return members(context).get(id)?.name ?? null;
+  const id = ids.find((candidate) => candidate && canonical(candidate) === team[1]);
+  return id ? memberAiWriter(id, context) : null;
 }
 
 /** Resolve raw author fields before a caller groups, filters, or formats them. */

@@ -15,7 +15,7 @@ import {
   type PageVersionChange,
   type SharedStatus,
 } from "../../lib/tauri";
-import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_DISPLAY_NAMES, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { activityVisitStart, forgetActivitySeenAbove, isNewSave, markPageShown, markSavesShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
@@ -27,7 +27,7 @@ import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
-import { activityTeammate, memberName, resolveWriter, teamMark, type PersonCard } from "./sharing/writer";
+import { resolveWriter } from "./sharing/writer";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -488,27 +488,29 @@ function writerText(
 
 type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
 
-const YOU_CARD: PersonCard = { key: "you", id: null };
+type PersonCard = { key: string; name: string | null };
+type TeamContext = { shares: readonly SharedStatus[]; memberId?: string; connectedTools: Parameters<typeof resolveWriter>[1]["connectedTools"]; t: Parameters<typeof resolveWriter>[1]["t"] };
 
-/** Whose card an event goes in on a team's side: a team member's mark first;
- *  otherwise as page history reads the writer: a tool on this computer is yours, and Wenlan and writers with no name share one card. */
-function personCard(name: string, context: Parameters<typeof activityTeammate>[1]): PersonCard | null {
-  const teammate = activityTeammate(name, context);
-  if (teammate) return teammate;
-  if (isUnplaced(name)) return null;
-  const read = (agent: string) => resolveWriter({ agent_name: agent }, context).kind;
-  let kind = read(name);
-  // A session tail on a bare name is the same tool, a connected one included.
-  if (kind === "unnamed" && !/^(?:ai|tool):/.test(name.trim())) kind = read(name.trim().replace(SESSION_ID_TAIL, ""));
-  // A session tail makes no Wenlan job: `wenlan-cli:<session>` is the terminal tool.
-  if (kind === "wenlan") kind = read(name.trim().replace(SESSION_ID_TAIL, ""));
-  // A known tool's other spellings (`codex:<session>`, `codex-mcp-client`) are that tool.
-  const family = toolFamilyOf({ name: name.trim(), agent_type: "" });
-  if (kind === "unnamed" && Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_DISPLAY_NAMES, family)) kind = read(family);
-  return kind === "you" || kind === "tool" ? YOU_CARD : null;
+/** Whose card an event goes in on a team's side, as page history reads its
+ *  writer: a member this team's list names gets their card, any other member
+ *  shares "a teammate", you and your own tools are "you". Null for Wenlan and
+ *  writers with no name. */
+function personCard(name: string, context: TeamContext): PersonCard | null {
+  // A member's change is stored as page history stores it (`shared_person:<id>`), so it is read the same way.
+  const writer = resolveWriter(teammateKey(name) ? { edited_by: name } : { agent_name: name }, context);
+  const member = writer.kind === "teammate" ? writer.id
+    : writer.kind === "tool" && writer.id?.startsWith("shared_ai:") ? writer.id.slice("shared_ai:".length) : null;
+  if (member !== null && member !== context.memberId) {
+    const listed = context.shares.flatMap((share) => share.members ?? []).find((m) => m.id === member);
+    return listed ? { key: `person:${member}`, name: listed.name } : { key: "teammate", name: null };
+  }
+  // A tool with a team ending is some member's, even one this list does not name.
+  if (writer.kind === "unnamed" && /@team-[a-z0-9-]+$/.test(name)) return { key: "teammate", name: null };
+  return writer.kind === "you" || writer.kind === "tool" ? { key: "you", name: null } : null;
 }
 
-function byPerson(items: readonly ActivityRow[], context: Parameters<typeof activityTeammate>[1]) {
+/** One card per person, in the order each first appears (the list is newest first). */
+function byPerson(items: readonly ActivityRow[], context: TeamContext) {
   const cards = new Map<string, { card: PersonCard | null; items: ActivityRow[] }>();
   for (const item of items) {
     const card = personCard(item.agent_name, context);
@@ -958,15 +960,12 @@ export default function ActivityFeed({
     visitStart !== undefined && (item.save ? isNewSave(saveId(item.save)) : item.id > visitStart);
   // A team's side goes by person: one card each, newest first, with what they
   // and their AI tools changed. Names come only from this team's own list.
-  const teamContext = teamShares && spaces !== undefined && !privateActivity
-    ? { shares: teamShares, connectedTools: connectedAgents, t } : null;
-  // Two people's reads never fold into one row, so neither card loses one.
-  const sameCard = (a: string, b: string) => !teamContext
-    || (personCard(a, teamContext)?.key === personCard(b, teamContext)?.key && teamMark(a) === teamMark(b));
+  const teamContext: TeamContext | null = teamShares && spaces !== undefined && !privateActivity
+    ? { shares: teamShares, memberId: teamShares[0]?.member_id, connectedTools: connectedAgents, t } : null;
   // New and earlier fold apart, so a read from before the last visit keeps its row.
   const foldedActivities = privateActivity
     ? [true, false].flatMap((fresh) => foldReadEvents(visibleActivities.filter((item) => isNew(item) === fresh), sameActor))
-    : foldReadEvents(visibleActivities, (a, b) => sameActor(a, b) && sameCard(a, b));
+    : foldReadEvents(visibleActivities, sameActor);
 
   const pageTitle = (
     <h1
@@ -1122,12 +1121,14 @@ export default function ActivityFeed({
   const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
-  const personCards = teamContext ? byPerson(foldedActivities, teamContext) : null;
+  // Each card folds its own reads, so one person's read never joins another's.
+  const personCards = teamContext
+    ? byPerson(visibleActivities, teamContext).map(({ card, items }) => ({ card, items: foldReadEvents(items, sameActor) }))
+    : null;
   const personTitle = (card: PersonCard | null) =>
     !card ? t("activity.byPersonOther")
     : card.key === "you" ? t("activity.byPersonYou")
-    : card.id && teamContext ? memberName(card.id, teamContext) ?? t("activity.byPersonTeammate")
-    : t("activity.byPersonTeammate");
+    : card.name ?? t("activity.byPersonTeammate");
 
   const timeSections = (groups: ReturnType<typeof groupActivities<ActivityRow>>) => (
     <div className="flex flex-col gap-8">

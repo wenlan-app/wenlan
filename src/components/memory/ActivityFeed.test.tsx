@@ -166,60 +166,34 @@ describe("ActivityFeed i18n", () => {
   it("groups a team's side by person, named only from that team's own member list", async () => {
     const now = Math.floor(Date.now() / 1000);
     activityMock.mockResolvedValue([
-      activity({ id: 1, timestamp: now - 10, agent_name: "shared_person:amy-1", action: "store", memory_titles: ["Amy wrote"] }),
-      activity({ id: 2, timestamp: now - 20, agent_name: "claude-code", action: "recall", query: "mine" }),
-      activity({ id: 3, timestamp: now - 30, agent_name: "shared-ai:amy-1", action: "store", memory_titles: ["Amy's AI wrote"] }),
+      activity({ id: 1, timestamp: now - 10, agent_name: "shared_person:amy", action: "store", memory_titles: ["Amy wrote"] }),
+      activity({ id: 2, timestamp: now - 20, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
+      activity({ id: 3, timestamp: now - 30, agent_name: "shared_ai:amy", action: "store", memory_titles: ["Amy's AI wrote"] }),
       activity({ id: 4, timestamp: now - 40, agent_name: "shared_person:zed", action: "store", memory_titles: ["Zed wrote"] }),
       activity({ id: 5, timestamp: now - 50, agent_name: "shared_person:bob", action: "store", memory_titles: ["Bob wrote"] }),
-      activity({ id: 6, timestamp: now - 60, agent_name: "shared_ai:zed", action: "store", memory_titles: ["Zed's AI wrote"] }),
-      activity({ id: 7, timestamp: now - 70, agent_name: "ai:codex@team-amy-1", action: "store", memory_titles: ["Amy's Codex wrote"] }),
-      activity({ id: 8, timestamp: now - 80, agent_name: "codex@team-nobody", action: "store", memory_titles: ["Unlisted tool wrote"] }),
-      activity({ id: 9, timestamp: now - 90, agent_name: "tool:shared-ai:amy-1", action: "store", memory_titles: ["Self-named tool wrote"] }),
-      activity({ id: 10, timestamp: now - 100, agent_name: "citation-backfill", action: "store", memory_titles: ["Job wrote"] }),
-      activity({ id: 11, timestamp: now - 110, agent_name: "terminal", action: "store", memory_titles: ["Terminal wrote"] }),
-      activity({ id: 12, timestamp: now - 112, agent_name: "tool:terminal", action: "store", memory_titles: ["Self-named terminal wrote"] }),
-      activity({ id: 16, timestamp: now - 113, agent_name: "tool:wenlan", action: "store", memory_titles: ["Self-named Wenlan wrote"] }),
-      activity({ id: 13, timestamp: now - 114, agent_name: "link-rename", action: "store", memory_titles: ["Rename job wrote"] }),
-      // Two people's tools read one page a second apart: each keeps the read.
-      activity({ id: 14, timestamp: now - 116, agent_name: "claude-code@team-amy-1", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
-      activity({ id: 15, timestamp: now - 117, agent_name: "claude-code@team-bob", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
-      activity({ id: 17, timestamp: now - 118, agent_name: "claude-code@team-zed", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
-      activity({ id: 18, timestamp: now - 119, agent_name: "person:123", action: "store", memory_titles: ["Person id wrote"] }),
-      activity({ id: 19, timestamp: now - 120, agent_name: "ai:person:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["AI person id wrote"] }),
-      activity({ id: 21, timestamp: now - 122, agent_name: "codex:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Codex session wrote"] }),
-      activity({ id: 22, timestamp: now - 123, agent_name: "codex-mcp-client", action: "store", memory_titles: ["Codex client wrote"] }),
-      activity({ id: 23, timestamp: now - 124, agent_name: "my-script", action: "store", memory_titles: ["Connected script wrote"] }),
-      activity({ id: 24, timestamp: now - 125, agent_name: "my-script:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Script session wrote"] }),
-      activity({ id: 25, timestamp: now - 126, agent_name: "ai:link-rename", action: "store", memory_titles: ["AI-marked job wrote"] }),
-      activity({ id: 20, timestamp: now - 121, agent_name: "wenlan-cli:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Terminal command wrote"] }),
+      activity({ id: 6, timestamp: now - 60, agent_name: "citation_backfill", action: "store", memory_titles: ["Job wrote"] }),
+      activity({ id: 7, timestamp: now - 70, agent_name: "shared_person:me", action: "store", memory_titles: ["Me in the team wrote"] }),
+      // Two people's AI tools read one page a second apart: each keeps the read.
+      activity({ id: 8, timestamp: now - 80, agent_name: "claude-code@team-amy", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
+      activity({ id: 9, timestamp: now - 81, agent_name: "claude-code@team-zed", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
     ]);
     // Bob is named only by another team, which this side never reads.
     const teamShares = [{
       kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Me",
-      members: [{ id: "me", name: "Me" }, { id: "amy_1", name: "Amy" }],
+      members: [{ id: "me", name: "Me" }, { id: "amy", name: "Amy" }],
     }] as unknown as NonNullable<React.ComponentProps<typeof ActivityFeed>["teamShares"]>;
 
-    // A tool the person connected here is theirs, whatever its name.
-    agentsMock.mockResolvedValue([agent("my-script", null)]);
     renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
 
     const amy = (await screen.findByRole("heading", { level: 2, name: "Amy" })).closest("section")!;
-    expect(within(amy).getByText(/Amy wrote/)).toBeInTheDocument();
-    expect(within(amy).getByText(/Amy's AI wrote/)).toBeInTheDocument();
-    expect(within(amy).getByText(/Amy's Codex wrote/)).toBeInTheDocument();
-    expect(within(amy).getByText(/Shared plan/)).toBeInTheDocument();
+    for (const text of [/Amy wrote/, /Amy's AI wrote/, /Shared plan/]) expect(within(amy).getByText(text)).toBeInTheDocument();
     const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
-    // A tool that named itself like a teammate is still a tool on this computer.
-    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Self-named tool wrote", "Self-named terminal wrote", "Self-named Wenlan wrote", "Codex session wrote", "Codex client wrote", "Connected script wrote", "Script session wrote", "Terminal command wrote"]);
-    const other = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonOther") }).closest("section")!;
-    for (const text of [/^Job wrote/, /^Terminal wrote/, /Rename job wrote/, /^Person id wrote/, /AI person id wrote/, /AI-marked job wrote/]) expect(within(other).getByText(text)).toBeInTheDocument();
+    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Mine wrote", "Me in the team wrote"]);
     // Everyone this team's list does not name shares one card.
-    const teammates = screen.getAllByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") });
-    expect(teammates).toHaveLength(1);
-    const unnamed = teammates[0].closest("section")!;
-    for (const text of [/Zed wrote/, /Bob wrote/, /Zed's AI wrote/, /Unlisted tool wrote/]) expect(within(unnamed).getByText(text)).toBeInTheDocument();
-    // Bob's and Zed's reads of one page stay two rows, though they share the card.
-    expect(within(unnamed).getAllByText(/Shared plan/)).toHaveLength(2);
+    const teammate = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") }).closest("section")!;
+    for (const text of [/Zed wrote/, /Bob wrote/, /Shared plan/]) expect(within(teammate).getByText(text)).toBeInTheDocument();
+    const other = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonOther") }).closest("section")!;
+    expect(within(other).getByText(/Job wrote/)).toBeInTheDocument();
     // Newest first, and no name from outside this team's list.
     expect([...document.querySelectorAll(".mem-activity-person > h2")].map((heading) => heading.textContent))
       .toEqual(["Amy", i18n.t("activity.byPersonYou"), i18n.t("activity.byPersonTeammate"), i18n.t("activity.byPersonOther")]);
