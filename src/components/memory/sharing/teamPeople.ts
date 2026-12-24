@@ -14,6 +14,9 @@ export interface TeamPerson {
 let me: string | null = null;
 let people = new Map<string, TeamPerson>();
 
+/** A version written by a team member: `shared_person:<id>` or `shared_ai:<id>`, also spelled with a hyphen. */
+export const SHARED_WRITER = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/;
+
 /** Set once the member's key is checked; `null` clears it (tests). */
 export function setTeamPeople(memberId: string | null, list: readonly TeamPerson[] = []): void {
   me = memberId;
@@ -78,6 +81,9 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
   const person = team ? people.get(team[1]) : owner();
   return person ? personAi(t, person) : null;
 }
+
+/** A number, a uuid or a run of hex, as a tool's whole name or after `tool:`, is an id: no name to print. */
+export const isToolId = (name: string) => /^(tool:)?(\d+|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-f]*\d)[0-9a-f]{8,})$/i.test(name);
 
 /**
  * An AI tool's name as a change shows it. A member's AI tool connected

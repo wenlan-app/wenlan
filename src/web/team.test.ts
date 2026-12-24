@@ -16,6 +16,7 @@ import {
   teamProviders,
 } from "./team";
 import { teamAccessFor } from "./teamAccess";
+import { markPageShown, pageLastShown } from "../lib/lastLooked";
 
 function at(path: string) {
   window.history.pushState({}, "", path);
@@ -324,10 +325,13 @@ describe("who this browser is", () => {
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign } as Location);
     const opened = ["wenlan:recent-pages:v1", "wenlan:recent-places:v1", "wenlan:recent-spaces:v1"];
     for (const key of opened) window.localStorage.setItem(key, "[]");
+    markPageShown("private", "page-a", 3);
+    markPageShown("team:one", "page-b", 5);
     window.localStorage.setItem("wenlan-theme", "dark");
     await signOutBrowser();
     // The next person here does not see what this one opened; settings stay.
     expect(opened.map((key) => window.localStorage.getItem(key))).toEqual([null, null, null]);
+    expect([pageLastShown("private", "page-a"), pageLastShown("team:one", "page-b")]).toEqual([undefined, undefined]);
     expect(window.localStorage.getItem("wenlan-theme")).toBe("dark");
     expect(asked(fetch)[asked(fetch).length - 1]).toMatchObject({ url: "/auth/logout", init: { method: "POST", credentials: "same-origin" } });
     expect(assign).toHaveBeenCalledWith("/app");
