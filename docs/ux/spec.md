@@ -1433,10 +1433,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：選擇卡「Yes, measure first, then build」（2026-12-16 08:24Z）。選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。「Why I need to press sort?」（2026-12-16 23:51Z）。選擇卡「Yes, sort by itself」（2026-12-16 23:52Z，問「Sort projects into topics automatically, with no button to press?」）。
 
 - **UX-MEM-13** `shipped` A page Wenlan writes says what its sources say and no
-  more. Before writing, the writer reads the sources in full and keeps to one
+  more. Before writing a new page, the writer reads the sources in full and keeps to one
   subject; an item about something else is left out and keeps waiting. Copies
-  of one line count once, so they wait for more instead of becoming a page. A
-  text that is much longer than its few sources, names no source for most
+  of one line count once, so alone they are set aside instead of becoming a
+  page. A text that is much longer than its few sources, names no source for most
   sentences, shows internal ids, stops mid-sentence, or has a title that says
   nothing ("Overview", an id, a path) is not saved: the refusal says what to
   fix. This does not promise a page is right; it only refuses what can be

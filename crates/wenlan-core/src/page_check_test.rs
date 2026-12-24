@@ -22,14 +22,20 @@ fn copies_of_one_sentence_are_one_source() {
     assert_eq!(distinct_sources(&[STARTER, copy, longer]).len(), 1);
     assert_eq!(distinct_sources(&[STARTER, BULK]).len(), 2);
     assert_eq!(
-        distinct_sources(&[
-            "酵頭餵養後四到六小時達到高峰",
-            "酵頭餵養後四到六小時會達到高峰"
-        ])
-        .len(),
+        distinct_sources(&["酵頭餵養後四到六小時達到高峰", "四到六小時達到高峰。"]).len(),
         1
     );
     assert_eq!(distinct_sources(&["", "  "]).len(), 0);
+    for (one, other) in [
+        ("Backups run every 4 hours.", "Backups run every 6 hours."),
+        (
+            "The staging daemon listens on port 7878.",
+            "The production daemon listens on port 7878.",
+        ),
+        ("It listens on port 7878 at home.", "It listens on port 78"),
+    ] {
+        assert_eq!(distinct_sources(&[one, other]).len(), 2, "{other}");
+    }
 }
 
 #[test]
@@ -68,6 +74,12 @@ fn a_page_that_mostly_names_no_source_is_found() {
         ),
         (0, 0)
     );
+    assert_eq!(
+        uncited_sentences(
+            "酵頭四小時後達到高峰。[1]\n\n## 未解問題\n- 裸麥粉會不會改變時間還不清楚。"
+        ),
+        (0, 1)
+    );
 }
 
 #[test]
@@ -92,6 +104,11 @@ fn ids_a_cut_end_and_a_title_that_says_nothing_are_found() {
         []
     );
 
+    let link = format!("{STARTER} [1]\n\nThe full schedule is kept at https://example.com/bread");
+    assert_eq!(page_problems("Sourdough timing", &link, &[STARTER]), []);
+    let code = format!("{STARTER} [1]\n\n```\nmem_0a1b2c3d4e5f\nmem_1a1b2c3d4e5f\n```");
+    assert_eq!(page_problems("Sourdough timing", &code, &[STARTER]), []);
+
     for title in [
         "Overview",
         "Notes",
@@ -104,7 +121,13 @@ fn ids_a_cut_end_and_a_title_that_says_nothing_are_found() {
             "{title}"
         );
     }
-    for title in ["Overview of the oven", "Sourdough timing", "decade", "麵包"] {
+    for title in [
+        "Overview of the oven",
+        "/steep command",
+        "Sourdough timing",
+        "decade",
+        "麵包",
+    ] {
         assert_eq!(
             page_problems(title, &cited(STARTER), &[STARTER]),
             [],

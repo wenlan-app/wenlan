@@ -689,7 +689,7 @@ pub async fn claim_new_on(
     let distinct_chars: usize = distinct.iter().map(|text| text.chars().count()).sum();
     if distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS {
         return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({distinct_chars} characters, all saying one thing). Group it with related items, or leave it for later"
+            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, or leave it for later"
         )));
     }
 

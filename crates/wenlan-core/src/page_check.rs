@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one check of an AI-written page: does it say only what is behind it,
-//! and can a person read it? A new page passes it before it is saved, and lint
-//! runs the same check over the pages already in the library.
+//! and can a person read it? A new page passes it before it is saved.
 //!
 //! It only counts; it does not judge meaning. Whether a page is about one
 //! thing is asked of the writer before it writes
@@ -27,10 +26,9 @@ const SHORT_SOURCE_CHARS: usize = 600;
 const MOSTLY_UNCITED: f64 = 0.7;
 /// One id in a page may be its subject; two are leftovers.
 const MANY_IDS: usize = 2;
-/// Sources sharing this much of their words say the same thing.
-const SAME_WORDS: f64 = 0.55;
-/// A last line shorter than this may be a label rather than a sentence.
-const FULL_LINE_CHARS: usize = 40;
+/// Sources sharing this much of their words, and every number, say the same
+/// thing. High on purpose: folding two facts into one loses a page.
+const SAME_WORDS: f64 = 0.85;
 
 /// One thing wrong with a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,9 +73,7 @@ pub(crate) fn page_problems(title: &str, body: &str, sources: &[&str]) -> Vec<Pa
         .iter()
         .map(|text| text.chars().count())
         .sum::<usize>();
-    if source_chars > 0
-        && source_chars < SHORT_SOURCE_CHARS
-        && crate::citations::strip_markers(body).chars().count() > LONG_BODY_CHARS
+    if source_chars > 0 && source_chars < SHORT_SOURCE_CHARS && prose_chars(body) > LONG_BODY_CHARS
     {
         found.push(PageProblem::Padded);
     }
@@ -85,7 +81,11 @@ pub(crate) fn page_problems(title: &str, body: &str, sources: &[&str]) -> Vec<Pa
     if sentences > 0 && uncited as f64 / sentences as f64 >= MOSTLY_UNCITED {
         found.push(PageProblem::MostlyUncited);
     }
-    let ids: HashSet<&str> = INTERNAL_ID.find_iter(body).map(|m| m.as_str()).collect();
+    let ids: HashSet<&str> = text_lines(body)
+        .into_iter()
+        .flat_map(|line| INTERNAL_ID.find_iter(line))
+        .map(|m| m.as_str())
+        .collect();
     if ids.len() >= MANY_IDS {
         found.push(PageProblem::InternalIds);
     }
@@ -110,7 +110,9 @@ pub(crate) fn distinct_sources<'a>(sources: &[&'a str]) -> Vec<&'a str> {
     let mut kept: Vec<(&str, String, HashSet<String>)> = Vec::new();
     for source in by_length {
         let repeats = kept.iter().any(|(_, text, words)| {
-            text.contains(&source.1) || shared_share(words, &source.2) >= SAME_WORDS
+            holds_words(text, &source.1)
+                || (numbers(words) == numbers(&source.2)
+                    && shared_share(words, &source.2) >= SAME_WORDS)
         });
         if !repeats {
             kept.push(source);
@@ -128,8 +130,26 @@ fn plain(text: &str) -> String {
         .join(" ")
 }
 
-/// Every word, numbers and short words included: "4 hours" and "6 hours" are
-/// two facts. Chinese and Japanese runs come as two-character pieces.
+/// Whether the longer text says the shorter one word for word: "port 78" is
+/// not in "port 7878". Chinese has no spaces to hold the words apart.
+fn holds_words(text: &str, part: &str) -> bool {
+    if part.is_ascii() {
+        format!(" {text} ").contains(&format!(" {part} "))
+    } else {
+        text.contains(part)
+    }
+}
+
+/// "Every 4 hours" and "every 6 hours" are two facts.
+fn numbers(words: &HashSet<String>) -> HashSet<&str> {
+    words
+        .iter()
+        .map(String::as_str)
+        .filter(|word| word.is_ascii() && word.contains(|c: char| c.is_ascii_digit()))
+        .collect()
+}
+
+/// Every word, short ones included. Chinese and Japanese runs come as two-character pieces.
 fn words(text: &str) -> HashSet<String> {
     let mut words: HashSet<String> = plain(text).split(' ').map(str::to_string).collect();
     words.extend(
@@ -165,33 +185,66 @@ const EMPTY_TITLES: &[&str] = &[
     "overview", "summary", "page", "section", "概覽", "總覽", "概览",
 ];
 
-fn is_raw_title(title: &str) -> bool {
+pub(crate) fn is_raw_title(title: &str) -> bool {
     let title = title.trim();
     EMPTY_TITLES.contains(&title.to_lowercase().as_str())
         || is_all_generic_tokens(title)
-        || looks_like_path(title)
+        || (looks_like_path(title) && !title.contains(char::is_whitespace))
         || looks_like_uuid(title)
         || (looks_like_short_hash(title) && !title.contains(char::is_whitespace))
         || INTERNAL_ID.is_match(title)
         || SECTION_NAME.is_match(title)
 }
 
-/// The lines that state something: no headings, code, tables or open questions.
+/// Sections whose lines are not held to a source: what is still open, and the
+/// commands and paths kept for an AI.
+const UNSOURCED_SECTIONS: &[&str] = &[
+    "open questions",
+    "未解問題",
+    "未解问题",
+    "開放問題",
+    "开放问题",
+    "待解問題",
+    "待解问题",
+    "details for ai",
+    "給 ai 的細節",
+    "给 ai 的细节",
+];
+
+/// Every line outside code blocks, trimmed, blank ones left out.
+fn text_lines(body: &str) -> Vec<&str> {
+    let mut in_code = false;
+    body.lines()
+        .map(str::trim)
+        .filter(|line| {
+            let fence = line.starts_with("```") || line.starts_with("~~~");
+            in_code ^= fence;
+            !in_code && !fence && !line.is_empty()
+        })
+        .collect()
+}
+
+/// The lines that state something: no headings, tables or unsourced sections.
 fn prose_lines(body: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let (mut in_code, mut in_questions) = (false, false);
-    for line in body.lines().map(str::trim) {
-        if line.starts_with("```") || line.starts_with("~~~") {
-            in_code = !in_code;
-        } else if in_code || line.is_empty() || line.starts_with('|') || line.starts_with("<!--") {
-        } else if let Some(heading) = line.strip_prefix('#') {
-            let heading = heading.trim_start_matches('#').trim();
-            in_questions = heading.eq_ignore_ascii_case("open questions");
-        } else if !in_questions {
-            lines.push(line);
-        }
-    }
-    lines
+    let mut unsourced = false;
+    text_lines(body)
+        .into_iter()
+        .filter(|line| {
+            if line.starts_with('#') {
+                let heading = line.trim_start_matches('#').trim().to_lowercase();
+                unsourced = UNSOURCED_SECTIONS.contains(&heading.as_str());
+                return false;
+            }
+            !unsourced && !line.starts_with(['|', '<'])
+        })
+        .collect()
+}
+
+fn prose_chars(body: &str) -> usize {
+    prose_lines(body)
+        .into_iter()
+        .map(|line| MARKER.replace_all(line, "").chars().count())
+        .sum()
 }
 
 /// `(sentences without a source number, all sentences)`.
@@ -227,30 +280,28 @@ fn uncited_sentences(body: &str) -> (usize, usize) {
     (uncited, all)
 }
 
-/// Whether the last line is a sentence without an end. A heading, a list item,
-/// a table or code may end without a full stop.
+/// Whether the text stops inside a sentence, a link or a code block. A list
+/// item that runs over several lines and a line ending in an address may end
+/// without a full stop.
 fn is_cut_off(body: &str) -> bool {
-    let bare = MARKER.replace_all(body.trim_end(), "");
-    let Some(last) = bare.trim_end().lines().last().map(str::trim) else {
-        return false;
-    };
-    let open_code = body
+    let bare = crate::citations::strip_markers(body);
+    let fences = bare
         .lines()
         .filter(|line| line.trim_start().starts_with("```"))
-        .count()
-        % 2
-        == 1;
-    if open_code || last.rfind("[[") > last.rfind("]]") {
+        .count();
+    if fences % 2 == 1 || crate::retrieval::integrity::half_wiki_link(&bare).is_some() {
         return true;
     }
-    let listed = last.starts_with(['#', '-', '*', '+', '|', '>', '`', '<', '!'])
-        || last.starts_with(|c: char| c.is_ascii_digit());
-    !listed
-        && last.chars().count() >= FULL_LINE_CHARS
-        && last
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || [',', '，', '、', '(', '（', '-'].contains(&c))
+    let last_block = bare.rsplit("\n\n").next().unwrap_or(&bare);
+    let listed = last_block.trim_start().starts_with(['-', '*', '+'])
+        || last_block
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit());
+    let ends_in_address = bare
+        .split_whitespace()
+        .next_back()
+        .is_some_and(|word| word.contains('/'));
+    !listed && !ends_in_address && crate::retrieval::integrity::looks_cut_off(&bare)
 }
 
 #[cfg(test)]

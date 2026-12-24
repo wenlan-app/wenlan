@@ -563,9 +563,16 @@ async fn pick_subject<'a>(
                 .any(|s| numbers.contains(&(s.n as usize)) && m.source_ids.contains(&s.memory_id))
         })
         .collect();
-    if belongs.is_empty() || belongs.len() == group.len() {
-        return Ok((claim, title, group.to_vec()));
+    let belongs = if belongs.is_empty() {
+        group.to_vec()
+    } else {
+        belongs
+    };
+    if belongs.len() == group.len() && title == topic {
+        return Ok((claim, title, belongs));
     }
+    // Claimed again even when only the title changed: a page on the subject
+    // may exist under the new one, and then the items go into it.
     let _ = release_new(&claim.token);
     let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
     match claim_new_on(db, scope, &ids, None, Some(&title)).await {
@@ -589,6 +596,11 @@ async fn land(
         }));
     }
     let title: String = topic.chars().take(MAX_TITLE_CHARS).collect();
+    if crate::page_check::is_raw_title(&title) {
+        return Err(SteepError::Changed(format!(
+            "no title that says what the page is about ('{title}')"
+        )));
+    }
     let prompt = write_prompt(claim, topic);
     let Some(body) = write(llm, prompts, &prompt, topic).await else {
         return Ok(NewPageOutcome::Failed);
@@ -766,7 +778,8 @@ fn parse_subject(reply: &str, sources: usize) -> Option<(String, Vec<usize>)> {
         .filter_map(|n| n.parse().ok())
         .filter(|n| (1..=sources).contains(n))
         .collect();
-    (!title.is_empty() && !numbers.is_empty()).then_some((title, numbers))
+    (!title.is_empty() && !crate::page_check::is_raw_title(&title) && !numbers.is_empty())
+        .then_some((title, numbers))
 }
 
 fn sources_prompt(name: &str, claim: &NewPageClaim, topic: &str) -> String {
