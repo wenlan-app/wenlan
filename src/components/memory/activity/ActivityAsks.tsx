@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useQuery } from "@tanstack/react-query";
-import { NoteSuggestionsSummary, useAllNoteProposals } from "../sources/VaultNotes";
+import { NoteSuggestionsSummary, useListedNoteProposals } from "../sources/VaultNotes";
 import { LINKED_VAULTS_QUERY_KEY, LinkedVaultAsk, vaultToAsk } from "../sources/LinkedVaultAsk";
 import { LinkedVaultKept } from "../sources/LinkedVaultKept";
 import { useWritePages, WritePagesLine } from "../askAi/WritePages";
@@ -21,7 +21,7 @@ import type { SourceContainerLocation } from "../sources/SourceContainer";
  * `waitingOnly` is for a kept Home, which still holds the rest.
  */
 export function ActivityAsks({ waitingTitle, waitingOnly, onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
-  /** Private Activity's "Waiting for you", given only while something waits. */
+  /** Private Activity's "Waiting for you", given only while something waits; suggestions then list newest first. */
   readonly waitingTitle?: string;
   readonly waitingOnly?: boolean;
   readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
@@ -35,7 +35,7 @@ export function ActivityAsks({ waitingTitle, waitingOnly, onOpenNoteSuggestion, 
   const writePages = useWritePages(pages);
   const howIWork = pages.filter(isHowIWorkPage);
   const waiting = <>
-    {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} /> : null}
+    {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} newestFirst={!!waitingTitle} /> : null}
     {web ? null : <LinkedVaultAsk />}
   </>;
   const headed = waitingTitle ? (
@@ -61,10 +61,10 @@ export function ActivityAsks({ waitingTitle, waitingOnly, onOpenNoteSuggestion, 
 /** Something on Activity waits for the person, so its sidebar row says so. */
 export function useActivityNeedsYou(enabled: boolean): boolean {
   const web = isWebBuild();
-  const proposals = useAllNoteProposals(enabled && !web);
+  const suggestions = useListedNoteProposals(enabled && !web);
   const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled: enabled && !web });
   if (!enabled) return false;
-  const suggestion = !web && (proposals.data ?? []).length > 0;
+  const suggestion = !web && suggestions.length > 0;
   const vault = !web && vaultToAsk(vaults.data?.vaults ?? []) !== null;
   return suggestion || vault;
 }

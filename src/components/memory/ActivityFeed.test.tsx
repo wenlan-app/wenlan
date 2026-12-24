@@ -620,22 +620,6 @@ describe("private Activity", () => {
     expect(pageLastShown("private", "activity")).toBe((now - 100) * 1000);
   });
 
-  it("never reads a tool that goes by one of your words as you", async () => {
-    agentsMock.mockResolvedValue([agent("codex", "Codex"), agent("person", null)]);
-    activityMock.mockResolvedValue([read(1, 10, "A", "person"), read(2, 20, "B", "you"), read(3, 30, "C"), read(4, 40, "D", "manual_edit")]);
-
-    renderActivityFeed(undefined, { privateActivity: true });
-
-    await screen.findByText(/“A”/);
-    expect(await screen.findByText("by a tool named “person”")).toBeInTheDocument();
-    expect(screen.getByText("by a tool named “you”")).toBeInTheDocument();
-    const who = screen.getByRole("combobox", { name: "Who" });
-    expect(options(who)).toEqual(["Who", "You", "Codex", "a tool named “person”", "a tool named “you”"]);
-    await userEvent.selectOptions(who, "You");
-    expect(screen.getByText(/“D”/)).toBeInTheDocument();
-    expect(screen.queryByText(/“[ABC]”/)).toBeNull();
-  });
-
   it("records a visit that showed nothing, so what comes later is new", async () => {
     activityMock.mockResolvedValue([]);
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });

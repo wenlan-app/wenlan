@@ -9,7 +9,6 @@ import {
   listAgentActivity,
   listAgents,
   type AgentActivityItem,
-  type AgentConnection,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { markPageShown, pageLastShown } from "../../lib/lastLooked";
@@ -433,16 +432,6 @@ function foldReadEvents(
 
 // The filter value for your own rows: no stored tool name has a space.
 const YOU = "the person";
-// In private Activity: a tool can report any word as its name, but the person's
-// own acts never connect one, so a connection under a person's word is that
-// tool. The team side and the old sidebar read the word alone.
-const isYou = (name: string, agents: AgentConnection[], privateActivity: boolean) =>
-  isThePerson(name) && !(privateActivity && agents.some((agent) => agent.name === name));
-/** For a writer already known not to be you, in private Activity: its name quoted, where it would otherwise read as you. */
-const toolNamed = (name: string, agents: AgentConnection[], privateActivity: boolean, t: TFunction): string | null =>
-  privateActivity && (isThePerson(name) || ["you", "你"].includes(resolveAgentDisplayName(name, agents).trim().toLowerCase()))
-    ? t("activityStatus.toolNamed", { name })
-    : null;
 // `wenlan-cli` is a tool at the terminal, not the app, as `wenlan activity` names it.
 const isTerminal = (name: string) => name.replace(SESSION_ID_TAIL, "") === "wenlan-cli";
 // The app and its workers, by the same family rule the filter folds names with.
@@ -551,7 +540,7 @@ export default function ActivityFeed({
   // See `extract_agent_name` in `crates/origin-server/src/memory_routes.rs`.
   // `person` and the like mark the person's own deletes and archives in the app; they
   // are not an agent either.
-  const isFallbackAgent = (name: string) => isUnnamedAgent(name) || isYou(name, connectedAgents, privateActivity);
+  const isFallbackAgent = (name: string) => isUnnamedAgent(name) || isThePerson(name);
 
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
@@ -615,7 +604,7 @@ export default function ActivityFeed({
       .map(({ name }) => toolFamily(name));
     if (!privateActivity) return tools;
     return [
-      ...(activities.some((a) => isYou(a.agent_name, connectedAgents, privateActivity)) ? [YOU] : []),
+      ...(activities.some((a) => isThePerson(a.agent_name)) ? [YOU] : []),
       ...tools,
       ...(activities.some((a) => isAppActor(a.agent_name)) ? ["wenlan"] : []),
     ];
@@ -658,7 +647,7 @@ export default function ActivityFeed({
     a === b || (!teammateKey(a) && !teammateKey(b) && identity(a) === identity(b));
 
   const byWriter = (name: string, who: string) =>
-    privateActivity && who === YOU ? isYou(name, connectedAgents, privateActivity)
+    privateActivity && who === YOU ? isThePerson(name)
     : privateActivity && who === "wenlan" ? isAppActor(name)
     : sameTool(name, who);
   const writerName = (id: string) =>
@@ -788,8 +777,7 @@ export default function ActivityFeed({
   const grouped = groupActivities(foldedActivities);
 
   const agentLabelForMessage = agentFilter
-    ? (writerName(agentFilter) ?? teammateLabel(agentFilter) ?? toolNamed(agentFilter, connectedAgents, privateActivity, t)
-      ?? resolveAgentDisplayName(agentFilter, connectedAgents))
+    ? (writerName(agentFilter) ?? teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents))
     : null;
   const emptyReason = actionFilter
     ? agentLabelForMessage
@@ -874,8 +862,7 @@ export default function ActivityFeed({
               label={t(privateActivity ? "activityStatus.who" : "activity.filters.agent")}
               items={agents}
               selected={agentFilter}
-              renderLabel={(id) => writerName(id) ?? teammateLabel(id) ?? toolNamed(id, connectedAgents, privateActivity, t)
-                ?? resolveAgentActionName(id, connectedAgents)}
+              renderLabel={(id) => writerName(id) ?? teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)}
               onSelect={setAgentFilter}
             />
           )}
@@ -974,7 +961,7 @@ function ActivityEntry({
 }: {
   item: AgentActivityItem;
   index: number;
-  connectedAgents: AgentConnection[];
+  connectedAgents: import("../../lib/tauri").AgentConnection[];
   onNavigateMemory: (sourceId: string) => void;
   onOpenPage?: (id: string) => void;
   onOpenSkill?: (name: string) => void;
@@ -1011,13 +998,13 @@ function ActivityEntry({
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
-  const agentDisplay = isYou(item.agent_name, connectedAgents, privateActivity)
+  const agentDisplay = isThePerson(item.agent_name)
     ? t("activity.you")
     : isUnnamedAgent(item.agent_name) || (privateActivity && isUnplaced(item.agent_name))
     ? t("activity.unnamedTool")
     : privateActivity && isAppActor(item.agent_name)
     ? t("activityStatus.wenlanApp")
-    : toolNamed(item.agent_name, connectedAgents, privateActivity, t) ?? resolveAgentDisplayName(item.agent_name, connectedAgents);
+    : resolveAgentDisplayName(item.agent_name, connectedAgents);
 
   return (
     <div
