@@ -17,6 +17,7 @@
 //! data folder: the daemon refuses to start on it, and running the restore
 //! again completes it.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -105,6 +106,8 @@ const PARTS: &[Part] = &[
 
 /// The rules store's copies of the tools' own files, named by their content.
 const BLOBS: &str = "personal-blobs";
+/// What the rules store signs its receipts with.
+const RULES_KEY: &str = "settings-hmac.key";
 
 /// Entries right inside a part that are never copied out and that a restore
 /// keeps as they are: this computer's key and lock; the exact files the tools
@@ -126,9 +129,7 @@ fn left_out(name: &str) -> bool {
 }
 
 /// Whether a stored file holds something that looks like a key. It has lost
-/// its name, so what reads as settings is checked as settings. A rule or a
-/// skill gets the check it already passed to be stored: the wider one takes
-/// a commit id for a key, and the saved rules can't be read without the file.
+/// its name, so what reads as settings is checked as settings.
 fn holds_a_key(bytes: &[u8]) -> bool {
     use crate::rulesync_settings::personal::contains_key;
     let text = String::from_utf8_lossy(bytes);
@@ -138,6 +139,28 @@ fn holds_a_key(bytes: &[u8]) -> bool {
         || (json && contains_key(Path::new("a.json"), bytes))
         || (toml::from_str::<toml::Table>(&text).is_ok()
             && contains_key(Path::new("a.toml"), bytes))
+}
+
+/// The stored files the saved rules' record names, and whether each is a
+/// skill's file. That one was checked for keys before it was stored, and the
+/// wider check here would take a commit id for one.
+fn named_blobs(value: &serde_json::Value, skill: bool, into: &mut HashMap<String, bool>) {
+    match value {
+        serde_json::Value::String(text)
+            if text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            *into.entry(text.clone()).or_default() |= skill;
+        }
+        serde_json::Value::Array(items) => {
+            items.iter().for_each(|item| named_blobs(item, skill, into));
+        }
+        serde_json::Value::Object(fields) => {
+            fields
+                .values()
+                .for_each(|item| named_blobs(item, skill, into));
+        }
+        _ => {}
+    }
 }
 
 impl Part {
@@ -221,7 +244,7 @@ struct Record {
     /// The parts this backup looked for, present or not. A part a later
     /// version added is not in it, and is left alone by a restore.
     parts: Vec<String>,
-    /// Stored files of the rules that hold something like a key.
+    /// Files the saved rules' record names that hold something like a key.
     #[serde(default)]
     left_out: Vec<String>,
 }
@@ -268,20 +291,40 @@ fn remove(path: &Path) -> std::io::Result<()> {
 /// Copies a file or a folder and returns its size. A file that goes away
 /// while its folder is read is left out, as if the copy began later. A link
 /// is copied as a link. `skip` names entries right inside `from` to leave out.
+///
+/// On Windows making a link can need a right the person doesn't have. A copy
+/// of something that stays goes on without that link; a move
+/// ([`copy_all`]) must not.
 fn copy(from: &Path, to: &Path, skip: Option<fn(&str) -> bool>) -> std::io::Result<u64> {
+    copy_tree(from, to, skip, false)
+}
+
+/// Copies all of it or fails, before the original is removed.
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<u64> {
+    copy_tree(from, to, None, true)
+}
+
+#[cfg_attr(not(windows), allow(clippy::only_used_in_recursion))]
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    skip: Option<fn(&str) -> bool>,
+    every_link: bool,
+) -> std::io::Result<u64> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(from)?;
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, to)?;
-        // Making one can need a right the person doesn't have. One link less
-        // is better than no backup.
         #[cfg(windows)]
         if let Err(error) = if from.is_dir() {
             std::os::windows::fs::symlink_dir(target, to)
         } else {
             std::os::windows::fs::symlink_file(target, to)
         } {
+            if every_link {
+                return Err(error);
+            }
             tracing::warn!("[backup] left out the link {}: {error}", from.display());
         }
         return Ok(0);
@@ -300,7 +343,7 @@ fn copy(from: &Path, to: &Path, skip: Option<fn(&str) -> bool>) -> std::io::Resu
         if skip.is_some_and(|skip| skip(&name.to_string_lossy())) {
             continue;
         }
-        match copy(&from.join(&name), &to.join(&name), None) {
+        match copy_tree(&from.join(&name), &to.join(&name), None, every_link) {
             Ok(bytes) => size += bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
@@ -440,7 +483,23 @@ async fn fill(
             };
             bytes += copy(&from, &to, Some(skip))?;
             if part.is_rulesync() {
-                bytes += copy_blobs(&from, &to, Some(&mut left_out_files))?;
+                let mut named = HashMap::new();
+                if let Some(record) = &rules {
+                    let record: serde_json::Value =
+                        serde_json::from_slice(record).unwrap_or_default();
+                    named_blobs(&record["state"], false, &mut named);
+                    named_blobs(&record["state"]["master"]["skills"], true, &mut named);
+                }
+                bytes += copy_blobs(&from, &to, |name, bytes| {
+                    let named = named.get(name);
+                    if named == Some(&true) || !holds_a_key(bytes) {
+                        return true;
+                    }
+                    if named.is_some() {
+                        left_out_files.push(name.to_string());
+                    }
+                    false
+                })?;
             }
         }
     }
@@ -668,7 +727,12 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
                 }
                 if part.is_rulesync() {
                     // What a backup leaves out for holding a key is still here.
-                    copy_blobs(&today, &to, None)?;
+                    copy_blobs(&today, &to, |_, _| true)?;
+                    let key = from.join(RULES_KEY);
+                    if backup.before_restore && exists(&key) {
+                        // Its record was signed with this one, not today's.
+                        std::fs::copy(key, to.join(RULES_KEY))?;
+                    }
                     rules_need_a_new_start = record
                         .left_out
                         .iter()
@@ -773,12 +837,12 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
 }
 
 /// Copies the stored files that `to` does not have. A file's name is the hash
-/// of its content, so one that is there is the same. With `left_out`, a file
-/// that holds something like a key is named there instead.
+/// of its content, so one that is there is the same. `wanted` is asked with a
+/// file's name and content.
 fn copy_blobs(
     from: &Path,
     to: &Path,
-    mut left_out: Option<&mut Vec<String>>,
+    mut wanted: impl FnMut(&str, &[u8]) -> bool,
 ) -> std::io::Result<u64> {
     let entries = match std::fs::read_dir(from.join(BLOBS)) {
         Ok(entries) => entries,
@@ -795,12 +859,10 @@ fn copy_blobs(
             continue;
         }
         match std::fs::read(entry.path()) {
-            Ok(bytes) => match &mut left_out {
-                Some(names) if holds_a_key(&bytes) => {
-                    names.push(entry.file_name().to_string_lossy().into_owned());
-                }
-                _ => size += std::fs::copy(entry.path(), target)?,
-            },
+            Ok(bytes) if wanted(&entry.file_name().to_string_lossy(), &bytes) => {
+                size += std::fs::copy(entry.path(), target)?;
+            }
+            Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
@@ -840,7 +902,7 @@ fn move_to(from: &Path, to: &Path) -> std::io::Result<()> {
             name.push(STAGED);
             let half = to.with_file_name(name);
             remove(&half)?;
-            copy(from, &half, None)?;
+            copy_all(from, &half)?;
             std::fs::rename(&half, to)?;
             remove(from)
         }

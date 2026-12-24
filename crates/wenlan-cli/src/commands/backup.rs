@@ -207,8 +207,8 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
     );
     if done.rules_need_a_new_start {
         println!(
-            "One of your tools' settings files held a sign-in, so it is in no backup. Wenlan \
-             can't read its record of your rules without it. Your rules and skills are back. To \
+            "A file your tools had before Wenlan may hold a sign-in, so it is in no backup. \
+             Wenlan can't read its record of your rules without it. Your rules and skills are back. To \
              share them with your tools again, move the folder {} away, then run `wenlan rules \
              adopt`.",
             places.data.join("rulesync").display()
