@@ -465,20 +465,27 @@ const isUnplaced = (name: string) =>
   isUnnamedAgent(name) || (!isThePerson(name) && isThePerson(name.replace(SESSION_ID_TAIL, "")));
 
 // The name a row shows after "by"; private Activity's Who filter offers the same.
-/** A tool through the team, stored as `codex@team-zed`: yours reads as the
- *  tool, a member's as "a teammate's AI tool", never by its stored name. */
+/** The one Who entry every member's tool through the team goes under. */
+const MEMBER_TOOLS = "\nteammate-tools";
+
+/** A tool through the team, stored as `codex@team-zed`: "own" with the bare
+ *  tool for yours, "member" for anyone else's, null for no team ending. */
+function teamTool(name: string, ownTeamIds: readonly string[]): { own: string } | "member" | null {
+  const team = /@team-([a-z0-9-]+)$/.exec(name);
+  if (!team) return null;
+  const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
+  return ownTeamIds.some((id) => canonical(id) === team[1]) ? { own: name.slice(0, team.index) } : "member";
+}
+
+/** Yours reads as the tool, a member's as "a teammate's AI tool", never by its stored name. */
 function teamToolText(
   name: string,
   ownTeamIds: readonly string[],
   connectedAgents: import("../../lib/tauri").AgentConnection[],
   t: TFunction,
 ): string | null {
-  const team = /@team-([a-z0-9-]+)$/.exec(name);
-  if (!team) return null;
-  const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
-  return ownTeamIds.some((id) => canonical(id) === team[1])
-    ? resolveAgentDisplayName(name.slice(0, team.index), connectedAgents)
-    : t("activity.teammateAi");
+  const tool = teamTool(name, ownTeamIds);
+  return tool === null ? null : tool === "member" ? t("activity.teammateAi") : resolveAgentDisplayName(tool.own, connectedAgents);
 }
 
 function writerText(
@@ -831,6 +838,11 @@ export default function ActivityFeed({
   const toolFamily = (name: string) => {
     const teammate = teammateKey(name);
     if (teammate) return teammate;
+    // Decided on the stored name, before a team ending is dropped below.
+    // Yours goes on as its plain tool; a member's all go under one entry.
+    const team = privateActivity || name === MEMBER_TOOLS ? null : teamTool(name, ownTeamIds);
+    if (name === MEMBER_TOOLS || team === "member") return MEMBER_TOOLS;
+    if (team) return toolFamily(team.own);
     if (privateActivity && isTerminal(name)) return name;
     const connection = connectedAgents.find((agent) => agent.name === name);
     const family = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
@@ -841,7 +853,8 @@ export default function ActivityFeed({
   // under `tool:`, so no label or name can land on a teammate's.
   const toolKey = (name: string) =>
     teammateKey(name) ??
-    `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
+    (toolFamily(name) === MEMBER_TOOLS ? MEMBER_TOOLS
+      : `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`);
 
   // The filter entry a writer goes under, or null for none. Private Activity's
   // Who goes by what the row shows; two stored writers that read the same keep
@@ -899,7 +912,7 @@ export default function ActivityFeed({
     if (!privateActivity) {
       return new Map(entries.map(([, { name }]) => {
         const id = toolFamily(name);
-        return [id, teammateLabel(id) ?? teamToolText(id, ownTeamIds, connectedAgents, t) ?? resolveAgentActionName(id, connectedAgents)];
+        return [id, id === MEMBER_TOOLS ? t("activity.teammateAi") : (teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents))];
       }));
     }
     const others = entries.filter(([key]) => rank(key) === 1);
@@ -925,7 +938,7 @@ export default function ActivityFeed({
       key === YOU ? t("activityStatus.you") : key === APP ? t("team.changes.wenlan") : labels.get(key)!,
     ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents, privateActivity, spaces, t]);
+  }, [activities, connectedAgents, privateActivity, spaces, t, ownTeamIds.join("\n")]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -957,8 +970,9 @@ export default function ActivityFeed({
   // One label can cover several teammates: only the same actor folds. Private
   // Activity folds only reads that share a Who entry.
   const foldKey = privateActivity ? (name: string) => entryKey(name) ?? name : toolKey;
+  // Members' tools share a Who entry but are not one actor.
   const sameActor = (a: string, b: string) =>
-    a === b || (!teammateKey(a) && !teammateKey(b) && foldKey(a) === foldKey(b));
+    a === b || (!teammateKey(a) && !teammateKey(b) && foldKey(a) !== MEMBER_TOOLS && foldKey(a) === foldKey(b));
 
   const byWriter = (name: string, who: string) =>
     privateActivity ? entryKey(name) === who : sameTool(name, who);
@@ -1118,11 +1132,7 @@ export default function ActivityFeed({
 
   const grouped = groupActivities(foldedActivities);
 
-  const agentLabelForMessage = !agentFilter
-    ? null
-    : privateActivity
-    ? agents.get(agentFilter)
-    : (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents));
+  const agentLabelForMessage = agentFilter ? agents.get(agentFilter) : null;
   const emptyReason = actionFilter
     ? agentLabelForMessage
       ? t("activity.empty.noActionFrom", {

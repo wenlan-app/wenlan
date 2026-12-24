@@ -170,6 +170,9 @@ describe("ActivityFeed i18n", () => {
       activity({ id: 1, timestamp: now - 10, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
       activity({ id: 2, timestamp: now - 20, agent_name: "codex@team-zed", action: "store", memory_titles: ["Zed's tool wrote"] }),
       activity({ id: 3, timestamp: now - 30, agent_name: "codex@team-me", action: "store", memory_titles: ["My team tool wrote"] }),
+      activity({ id: 4, timestamp: now - 40, agent_name: "claude-code@team-zed", action: "store", memory_titles: ["Zed's Claude wrote"] }),
+      activity({ id: 5, timestamp: now - 50, agent_name: "codex-mcp-client@team-amy", action: "store", memory_titles: ["Amy's Codex wrote"] }),
+      activity({ id: 6, timestamp: now - 60, agent_name: "codex", action: "forget", memory_titles: ["Mine forgot"] }),
     ]);
     const teamShares = [{
       kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Me",
@@ -181,12 +184,31 @@ describe("ActivityFeed i18n", () => {
     const teammate = (await screen.findByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") })).closest("section")!;
     expect(within(teammate).getByText(/Zed's tool wrote/)).toBeInTheDocument();
     // Its row names it in words, never by the stored name.
-    expect(within(teammate).getByText(new RegExp(i18n.t("activity.teammateAi")))).toBeInTheDocument();
+    expect(within(teammate).getAllByText(new RegExp(i18n.t("activity.teammateAi")))).toHaveLength(3);
     const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
     expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Mine wrote", "My team tool wrote"]);
     // Your own tool through the team reads as the tool, and no stored team name shows anywhere.
     expect(within(you).getAllByText(/Codex/).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/@team/i);
+
+    // In the filter, members' tools are one entry of their own: never yours, never "Claude".
+    const who = screen.getByRole("combobox", { name: i18n.t("activityStatus.who") });
+    await userEvent.selectOptions(who, i18n.t("activity.teammateAi"));
+    expect(screen.getByText(/Zed's tool wrote/)).toBeInTheDocument();
+    expect(screen.getByText(/Zed's Claude wrote/)).toBeInTheDocument();
+    expect(screen.getByText(/Amy's Codex wrote/)).toBeInTheDocument();
+    expect(screen.queryByText(/Mine wrote|My team tool wrote|Mine forgot/)).toBeNull();
+    await userEvent.selectOptions(who, "Codex");
+    expect(screen.getByText(/My team tool wrote/)).toBeInTheDocument();
+    expect(screen.queryByText(/Amy's Codex wrote|Zed's tool wrote/)).toBeNull();
+    // No rows for that pick: the message names the entry, not a stored name.
+    await userEvent.selectOptions(who, i18n.t("activity.teammateAi"));
+    const forgot = i18n.t("activity.actions.forget");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: i18n.t("activity.filters.action") }), forgot);
+    expect(screen.getByText(i18n.t("activity.empty.noActionFrom", {
+      action: forgot.toLocaleLowerCase(i18n.language), agent: i18n.t("activity.teammateAi"),
+    }))).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/@team|\nteammate/i);
   });
 
   it("groups a team's side by person, named only from that team's own member list", async () => {
