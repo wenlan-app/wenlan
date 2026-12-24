@@ -3,7 +3,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { docsTree, findWikiNote, openSection, openWikiNote } from "./helpers/wikiWorkspace";
-import { openPrimaryDestination } from "./helpers/primaryNavigation";
 
 const BANNER = "This page is archived. Restore it to edit.";
 
