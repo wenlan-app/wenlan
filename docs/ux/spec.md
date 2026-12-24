@@ -1435,8 +1435,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-MEM-13** `shipped` A page Wenlan writes says what its sources say and no
   more. Before writing a new page, the writer reads the sources in full and keeps to one
   subject; an item about something else is left out and keeps waiting. Copies
-  of one line count once, so alone they are set aside instead of becoming a
-  page. A text that is much longer than its few sources, names no source for most
+  of one line count once. Items with too little to say are set aside instead of
+  becoming a page, and are tried again next to the next new item. A text that is much
+  longer than its few sources without citing them throughout, names no source for most
   sentences, shows internal ids, stops mid-sentence, or has a title that says
   nothing ("Overview", an id, a path) is not saved: the refusal says what to
   fix. This does not promise a page is right; it only refuses what can be

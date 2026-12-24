@@ -850,12 +850,12 @@ async fn distill_one_cluster_with_tuning(
     if let Ok(raw) = &response {
         // One more try, told what is wrong. The title comes later, so only
         // the text is checked here.
-        let text = crate::llm_provider::strip_think_tags(raw);
+        let text = crate::citations::normalize_markers(&crate::llm_provider::strip_think_tags(raw));
         let problems = crate::page_check::page_problems("", text.trim(), &source_texts);
         if !text.trim().is_empty() && !problems.is_empty() {
             let fixes: Vec<&str> = problems.iter().map(|problem| problem.fix()).collect();
             response = ask(format!(
-                "{user_prompt}\n\nYour last text:\n{text}\n\nIt was refused: {}\nWrite the whole page again.",
+                "{user_prompt}\n\nAn earlier try was refused: {}",
                 fixes.join(". Also, ")
             ))
             .await;

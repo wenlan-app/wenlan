@@ -176,7 +176,7 @@ Compile these memories into a wiki-style knowledge page.\n\
 \n\
 Format:\n\
 Do NOT start with a title heading (# Title) -- the title is displayed separately by the UI.\n\
-Start directly with one plain paragraph, in everyday words, that states the point of the page, with no label in front of it. This first paragraph is what a person reads first.\n\
+Start directly with one plain paragraph, in everyday words, that states the point of the page, with no label in front of it. This first paragraph is what a person reads first. Each of its sentences ends with a source number too, and none is about the page itself ('This page documents...').\n\
 \n\
 When there is more to say than fits that paragraph, write the body organized with short topical headers (## Header) and prose paragraphs under each, \
 like a Wikipedia article with sections. \

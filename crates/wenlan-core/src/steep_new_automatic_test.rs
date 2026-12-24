@@ -656,7 +656,7 @@ async fn an_item_about_something_else_is_left_out_and_keeps_waiting() {
     )
     .await;
     let model = Scripted::with_subject(
-        "TOPIC: House notes\nITEMS: mx_1, mx_2, mx_3",
+        "TOPIC: Sourdough timing\nITEMS: mx_1, mx_2, mx_3",
         "", // set below, once the claim's numbering is known
         &[BODY],
     );
@@ -670,7 +670,7 @@ async fn an_item_about_something_else_is_left_out_and_keeps_waiting() {
                 .filter(|(_, id)| *id != "mx_3")
                 .map(|(at, _)| (at + 1).to_string())
                 .collect();
-            format!("TITLE: Sourdough timing\nSOURCES: {}", numbers.join(", "))
+            format!("SOURCES: {}", numbers.join(", "))
         },
         ..Arc::into_inner(model).unwrap()
     });
@@ -692,7 +692,7 @@ async fn a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved() {
     let now = chrono::Utc::now().timestamp();
     row(&db, "pd_1", BREAD_1, "claude-code", now).await;
     row(&db, "pd_2", BREAD_2, "claude-code", now).await;
-    let padded = format!("{BODY} ").repeat(10);
+    let padded = format!("{BODY} Good timing brings lasting confidence. ").repeat(10);
     let group = "TOPIC: Sourdough timing\nITEMS: pd_1, pd_2";
     let model = Scripted::with_subject(group, "", &[&padded, BODY]);
 
@@ -704,6 +704,10 @@ async fn a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved() {
     assert_eq!(model.calls(), 4);
     let prompts = model.prompts.lock().unwrap();
     assert!(prompts[3].contains("much longer than its sources"));
+    assert!(
+        !prompts[3].contains("lasting confidence"),
+        "a model copies it"
+    );
 }
 
 #[tokio::test]
@@ -720,4 +724,56 @@ async fn two_copies_of_one_line_wait_instead_of_becoming_a_page() {
     assert_eq!(page_count(&db).await, 0);
     let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
     assert_eq!(groups[0].reason, SteepSetAsideReason::TooShort);
+}
+
+#[tokio::test]
+async fn a_group_with_nothing_on_its_title_is_set_aside_unwritten() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "no_1", BREAD_1, "claude-code", now).await;
+    row(&db, "no_2", BREAD_2, "claude-code", now).await;
+    let model = Scripted::with_subject(
+        "TOPIC: Choosing a database\nITEMS: no_1, no_2",
+        "SOURCES: none",
+        &[BODY],
+    );
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert_eq!(model.calls(), 2, "nothing is written");
+    assert!(turn(&db, &model).await.is_none(), "it does not start over");
+}
+
+#[tokio::test]
+async fn a_short_item_set_aside_is_written_with_the_one_that_arrives_later() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "lt_1", BREAD_1, "claude-code", now).await;
+    let alone = Scripted::new("TOPIC: Sourdough timing\nITEMS: lt_1", BODY);
+    let done = turn(&db, &alone).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert!(turn(&db, &alone).await.is_none(), "alone it stays aside");
+
+    row(&db, "lt_2", BREAD_2, "claude-code", now + 1).await;
+    let both = Scripted::new("TOPIC: Sourdough timing\nITEMS: lt_1, lt_2", BODY);
+    let done = turn(&db, &both).await.expect("material waits");
+    let NewPageOutcome::Written { page_id } = done.outcome else {
+        panic!("expected a written note: {done:?}");
+    };
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.source_memory_ids.len(), 2);
+    assert!(set_aside_groups(&db, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
+    let parse = |reply: &str| super::parse_sources(reply, 5);
+    assert_eq!(parse("SOURCES: 1-3, 5"), Some(vec![1, 2, 3, 5]));
+    assert_eq!(parse("**SOURCES:** [2], [4]"), Some(vec![2, 4]));
+    assert_eq!(parse("SOURCES: none"), Some(vec![]));
+    assert_eq!(parse("SOURCES: 1, 2 (3 is unrelated)"), Some(vec![1, 2]));
+    assert_eq!(parse("SOURCES: 9"), None);
+    assert_eq!(parse("I would keep them all."), None);
 }
