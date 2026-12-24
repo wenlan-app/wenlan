@@ -55,7 +55,7 @@ const FORGET_TITLES_SQL: &str = "
 
 /// Takes the words of memories `ids` out of the records that outlive them: the
 /// words a link between two topics was read from (also where an earlier version
-/// kept links, and in the note of a link that was replaced), and their titles
+/// kept links, and in the notes of a link that was replaced or renamed), and their titles
 /// in the saved exports of pages that cited them. One pass however many `ids`.
 /// A link still in use is left alone: another memory has restated it.
 async fn drop_quotes_on(
@@ -85,6 +85,20 @@ async fn drop_quotes_on(
                 json_extract(detail, '$.archived.explanation') IS NOT NULL
                 AND json_extract(detail, '$.archived.source_memory_id')
                     IN (SELECT value FROM json_each(?1))
+                END",
+        "UPDATE vocab_heal_ledger SET pre_image = (
+             SELECT json_group_array(json(
+                        CASE WHEN json_extract(link.value, '$.source_memory_id')
+                                  IN (SELECT value FROM json_each(?1))
+                             THEN json_remove(link.value, '$.explanation')
+                             ELSE link.value END))
+               FROM json_each(vocab_heal_ledger.pre_image) link)
+          WHERE kind = 'relation'
+            AND CASE WHEN json_valid(pre_image) THEN EXISTS (
+                SELECT 1 FROM json_each(vocab_heal_ledger.pre_image) link
+                 WHERE json_extract(link.value, '$.explanation') IS NOT NULL
+                   AND json_extract(link.value, '$.source_memory_id')
+                       IN (SELECT value FROM json_each(?1)))
                 END",
     ] {
         erased += conn

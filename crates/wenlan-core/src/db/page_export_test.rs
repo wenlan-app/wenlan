@@ -546,6 +546,12 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
             "mem_pay",
         )
         .await;
+        db.export_fixture_sql(
+            "INSERT INTO vocab_heal_ledger (id, kind, old_value, new_value, pre_image, created_at)
+             VALUES ('renamed', 'relation', 'a', 'b', ?1, 1)",
+            r#"[{"explanation":"zebra salary","source_memory_id":"mem_pay"},{"explanation":"kept","source_memory_id":"mem_team"}]"#,
+        )
+        .await;
         let replaced =
             r#"{"archived":{"explanation":"zebra salary","source_memory_id":"mem_pay"}}"#;
         db.log_agent_activity("test", "relation_supersede_auto", &[], None, replaced)
@@ -633,13 +639,28 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
             ("app_metadata", "value"),
             ("edges", "payload"),
             ("relations", "explanation"),
+            ("vocab_heal_ledger", "pre_image"),
             ("agent_activity", "detail"),
         ] {
             let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} LIKE '%zebra%'");
             let mut rows = conn.query(&sql, ()).await.unwrap();
             let left: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            drop(rows);
             assert_eq!(left, 0, "{table}, earlier version: {earlier_version}");
         }
+        let mut rows = conn
+            .query(
+                "SELECT pre_image FROM vocab_heal_ledger WHERE id = 'renamed'",
+                (),
+            )
+            .await
+            .unwrap();
+        let renamed: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        assert_eq!(
+            renamed,
+            r#"[{"source_memory_id":"mem_pay"},{"explanation":"kept","source_memory_id":"mem_team"}]"#
+        );
+        drop(rows);
         drop(conn);
         drop(dir);
     }
