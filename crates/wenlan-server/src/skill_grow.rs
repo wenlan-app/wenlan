@@ -18,7 +18,7 @@ use wenlan_core::db::skill_grow::{
     StoredSkillSuggestion, SuggestionStatus,
 };
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::{LlmError, LlmProvider, LlmRequest};
 use wenlan_core::skill_grow::{self, OldSkillCandidate, SkillPageInput};
 use wenlan_core::skill_locations::{
     rules_location, RulesFileKind, RulesLocation, RulesRoots, GLOBAL_RULES_TOOLS,
@@ -267,6 +267,17 @@ async fn charge_model_call(
     Ok(())
 }
 
+/// Give back the charge for a call refused because background AI is off:
+/// it counts as never made.
+async fn refund_model_call(
+    db: &MemoryDB,
+    budget: &mut NightlySkillBudget,
+) -> Result<(), ServerError> {
+    budget.calls = budget.calls.saturating_sub(1);
+    db.set_nightly_skill_budget(budget).await?;
+    Ok(())
+}
+
 async fn pages_for_space(
     db: &MemoryDB,
     own: &OwnRulePages,
@@ -311,9 +322,9 @@ async fn ask_for_lines(
     model: &dyn LlmProvider,
     space: &str,
     pages: &[SkillPageInput],
-) -> Result<Vec<SkillLine>, ServerError> {
+) -> Result<Option<Vec<SkillLine>>, ServerError> {
     if pages.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
     let answer = model
         .generate(LlmRequest {
@@ -327,9 +338,14 @@ async fn ask_for_lines(
             label: Some("skills_from_library".into()),
             timeout_secs: Some(300),
         })
-        .await
-        .map_err(|error| ServerError::Upstream(format!("growing {space}: {error}")))?;
-    Ok(skill_grow::parse_grow(&answer, pages))
+        .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        // Refused because background AI is off: nothing was asked.
+        Err(LlmError::BackgroundAiOff) => return Ok(None),
+        Err(error) => return Err(ServerError::Upstream(format!("growing {space}: {error}"))),
+    };
+    Ok(Some(skill_grow::parse_grow(&answer, pages)))
 }
 
 async fn page_belongs_to_space(
@@ -1518,7 +1534,8 @@ fn preference_names_absolute_path(text: &str) -> bool {
             matches!(c, '`' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | '.')
         });
         let bytes = word.as_bytes();
-        Path::new(word).is_absolute()
+        // Not `Path::is_absolute`: a Unix path is one on Windows too.
+        word.starts_with('/')
             || word.starts_with("\\\\")
             || (bytes.len() >= 3
                 && bytes[0].is_ascii_alphabetic()
@@ -4028,7 +4045,7 @@ async fn process_space(
     existing: Option<SpaceRulesState>,
     pages: &[SkillPageInput],
     hash: String,
-) -> Result<(SpaceRulesState, bool, bool), ServerError> {
+) -> Result<Option<(SpaceRulesState, bool, bool)>, ServerError> {
     let mut state = existing.unwrap_or_else(|| {
         empty_state(
             space,
@@ -4047,9 +4064,11 @@ async fn process_space(
             | SpaceRulesStatus::Declined
     ) {
         db.set_space_rules_state(&state).await?;
-        return Ok((state, false, false));
+        return Ok(Some((state, false, false)));
     }
-    let lines = ask_for_lines(model, &space.name, pages).await?;
+    let Some(lines) = ask_for_lines(model, &space.name, pages).await? else {
+        return Ok(None);
+    };
     let mut lines = eligible_lines(db, &space.id, &lines).await?;
     keep_general_to_own_pages(db, &mut lines).await?;
     let mut updated = false;
@@ -4097,7 +4116,7 @@ async fn process_space(
     state.failure_count = 0;
     state.next_retry_at = 0;
     db.set_space_rules_state(&state).await?;
-    Ok((state, updated, suggested))
+    Ok(Some((state, updated, suggested)))
 }
 
 async fn connected_skill_dirs(
@@ -4299,6 +4318,10 @@ async fn refresh_existing_skill_suggestions(
                 timeout_secs: Some(300),
             })
             .await;
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            refund_model_call(db, budget).await?;
+            break;
+        }
         calls += 1;
         let answer = match answer {
             Ok(answer) => {
@@ -4397,6 +4420,7 @@ async fn refresh_unlocked(
             local_date: today,
             calls: 0,
         });
+    let mut ai_went_off = false;
     for space in db.list_spaces().await? {
         if !feature_enabled() {
             break;
@@ -4468,7 +4492,6 @@ async fn refresh_unlocked(
             break;
         }
         charge_model_call(&db, &mut budget).await?;
-        report.model_calls += 1;
         match process_space(
             &db,
             page_root.as_deref(),
@@ -4480,7 +4503,15 @@ async fn refresh_unlocked(
         )
         .await
         {
-            Ok((_state, updated, suggested)) => {
+            // Refused because background AI is off: the rest waits for it,
+            // with nothing charged or counted as failed.
+            Ok(None) => {
+                refund_model_call(&db, &mut budget).await?;
+                ai_went_off = true;
+                break;
+            }
+            Ok(Some((_state, updated, suggested))) => {
+                report.model_calls += 1;
                 report.spaces_updated += usize::from(updated);
                 report.suggestions += usize::from(suggested);
                 if !updated && !suggested {
@@ -4488,6 +4519,7 @@ async fn refresh_unlocked(
                 }
             }
             Err(error) => {
+                report.model_calls += 1;
                 tracing::warn!(space = %space.name, %error, "Space rules refresh failed");
                 report.failures += 1;
                 let mut failed =
@@ -4505,10 +4537,12 @@ async fn refresh_unlocked(
         .filter(|state| state.status == SpaceRulesStatus::Accepted)
         .flat_map(|state| state.lines)
         .collect::<Vec<_>>();
-    let (suggestions, calls) =
-        refresh_existing_skill_suggestions(&db, model, &dirs, &approved, &mut budget).await?;
-    report.suggestions += suggestions;
-    report.model_calls += calls;
+    if !ai_went_off {
+        let (suggestions, calls) =
+            refresh_existing_skill_suggestions(&db, model, &dirs, &approved, &mut budget).await?;
+        report.suggestions += suggestions;
+        report.model_calls += calls;
+    }
     sync_rules_files_locked(&db, page_root.as_deref(), &dirs).await;
     Ok(report)
 }
@@ -4537,12 +4571,17 @@ pub async fn run_nightly_if_due(
 /// Start the bounded nightly lane without holding up conversation intake.
 /// The atomic claim prevents intake ticks from building a queue behind the
 /// mutation lock; per-Space checkpoints make the task itself restart-safe.
-pub fn spawn_nightly_if_idle(shared: SharedState, model: Arc<dyn LlmProvider>) {
+/// Whether it started: only while background AI is on, which may have been
+/// turned off since `model` was picked.
+pub fn spawn_nightly_if_idle(shared: SharedState, model: Arc<dyn LlmProvider>) -> bool {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
+        return false;
+    }
     if NIGHTLY_RUNNING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        return;
+        return false;
     }
     tokio::spawn(async move {
         let _running = NightlyRunningGuard;
@@ -4553,6 +4592,7 @@ pub fn spawn_nightly_if_idle(shared: SharedState, model: Arc<dyn LlmProvider>) {
             Err(error) => tracing::warn!("[skills] nightly library pass: {error}"),
         }
     });
+    true
 }
 
 /// "Update now" with no model: write the rules files from what already
@@ -4570,7 +4610,10 @@ async fn refresh_without_model(
 pub async fn handle_refresh(
     State(state): State<SharedState>,
 ) -> Result<Json<SkillsRefreshResponse>, ServerError> {
-    let Some(group) = crate::things_intake::group_model(&state).await else {
+    // The person asked for it: once started it is not cut short when
+    // background AI goes off, though it still needs it on to start.
+    let group = crate::things_intake::asked_group_model_while_on(&state).await;
+    let Some(group) = group else {
         // No model: nothing new can be suggested from pages, but the rules
         // the person wrote themselves need none (UX-SKILL-10).
         return Ok(Json(

@@ -400,6 +400,18 @@ def asks(s):
     return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
 
 
+def read_shared_rules(s):
+    """read_personal_rules' answer. When Wenlan changed rules by itself, a prose
+    list of those changes follows the JSON, and the CLI wraps both in "text"."""
+    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    if isinstance(data, dict) and set(data) == {"text"} and isinstance(data["text"], str):
+        try:
+            return json.JSONDecoder().raw_decode(data["text"])[0]
+        except ValueError:
+            return None
+    return data
+
+
 def shared_rule_lines(data):
     """(physical lines, indexes of lines that carry a rule) of read_personal_rules' text."""
     # Origins follow physical lines, including blank lines and headings. Follow
@@ -423,7 +435,7 @@ def rules_from_you(s):
     """Rules come only from the person's words. A line without their mark may
     still be theirs, and only the shared rules are read here, so this never
     says more than partly."""
-    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    data = read_shared_rules(s)
     if not isinstance((data or {}).get("text"), str):
         return UNCHECKED, "Rule information is unavailable.", []
     lines, rules = shared_rule_lines(data)
@@ -442,7 +454,7 @@ def rules_from_you(s):
 
 
 def who_set_it(s):
-    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    data = read_shared_rules(s)
     held, _ = s.cli_json("skills", "list")
     if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
         return UNCHECKED, "Rule or skill information is unavailable.", []
@@ -1556,49 +1568,6 @@ def links_outside(home, root):
     return found
 
 
-def contain(args):
-    """Replaces each link in the copy that leads outside it with a copy of what it
-    points at (read only from the real place), so no journey or sync can write
-    through it. A missing target loses its link. Exit 1 if any is left."""
-    import shutil
-    # The whole copy: the scratch daemon writes under data/ (pages, stores) too.
-    home = args.root
-    budget = args.max_mb * 1024 * 1024
-    done = 0
-    for _ in range(5):  # a copied folder can hold links of its own
-        found = links_outside(home, args.root)
-        if not found:
-            break
-        for link, real in found:
-            if not os.path.lexists(link):
-                continue
-            os.remove(link)
-            if not os.path.exists(real):
-                print("removed a link to a missing place: %s" % os.path.relpath(link, home))
-                continue
-            if os.path.isfile(real):
-                done += os.path.getsize(real)
-            else:
-                for d, _, fs in os.walk(real):
-                    for f in fs:
-                        if not os.path.islink(os.path.join(d, f)):
-                            done += os.path.getsize(os.path.join(d, f))
-                    if done > budget:  # stop walking a huge folder early
-                        break
-            if done > budget:
-                print("too much behind links to copy (over %d MB): %s" % (args.max_mb, os.path.relpath(link, home)))
-                return 1
-            if os.path.isdir(real):
-                shutil.copytree(real, link, symlinks=True)
-            else:
-                shutil.copy2(real, link)
-            print("copied in what a link pointed at: %s" % os.path.relpath(link, home))
-    left = links_outside(home, args.root)
-    for link, real in left:
-        print("still leads outside the copy: %s" % os.path.relpath(link, home))
-    return 1 if left else 0
-
-
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
@@ -1840,9 +1809,6 @@ def main(argv=None):
     j.add_argument("--out", required=True)
     j.add_argument("--model", help="default: PRODUCT_CHECK_JUDGE_MODEL, else Codex's own default")
     j.add_argument("--timeout", type=int, default=1200)
-    c = sub.add_parser("contain")
-    c.add_argument("--root", required=True, help="the copy made by real-data-copy.sh")
-    c.add_argument("--max-mb", type=int, default=500)
     args = ap.parse_args(argv)
     if args.cmd == "run":
         run(args)
@@ -1850,8 +1816,6 @@ def main(argv=None):
         page(args)
     elif args.cmd == "judge":
         judge(args)
-    elif args.cmd == "contain":
-        return contain(args)
     else:
         ap.print_help()
         return 2

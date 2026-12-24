@@ -209,7 +209,7 @@ test("opens an ordinary page directly in one editable writing view", async ({ pa
   await editor.locator(".cm-line").last().click();
   await expect(heading).toHaveText(PAGE_TITLE);
   await heading.click();
-  await expect(heading).toHaveText("# Browser editor fixture");
+  await expect(heading).toHaveText(PAGE_TITLE);
 
   // Opening, focusing and moving the caret are not edits.
   await page.waitForTimeout(QUIET_WINDOW_MS);
@@ -374,13 +374,13 @@ test("flushes the newest draft before sidebar navigation leaves the page", async
   const editor = await openedEditor(page);
 
   await editor.fill(draft);
-  await openPrimaryDestination(page, "Docs");
+  await openPrimaryDestination(page, "Rules");
 
   await expect(page.locator(".page-detail")).toHaveCount(0, AUTOSAVE_TIMEOUT);
   // Read at once: a navigate-first-then-save bug still has the delayed write
   // in flight here and would show version 7.
   expect(await storedPage(page)).toMatchObject({ content: draft, version: 8 });
-  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Rules", exact: true })).toHaveAttribute("aria-current", "page");
   expect(updateCalls(controller)).toHaveLength(1);
   expect(updateCalls(controller)[0]).toMatchObject({
     content: draft,

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use wenlan_core::brief_plain::{self, BriefPlain};
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::{LlmError, LlmProvider, LlmRequest};
 use wenlan_core::read_scope::ReadScope;
 use wenlan_types::{Brief, BriefMutation, BriefUpdateRequest};
 
@@ -83,7 +83,8 @@ async fn evidence(db: &MemoryDB, brief: &Brief, now: i64) -> Vec<String> {
 }
 
 /// Write the plain lines for one Space's Brief, closing what a newer note
-/// says is done. Returns how many items were closed.
+/// says is done. Returns how many items were closed, or `None` when the
+/// model refused because background AI is off and nothing was written.
 pub async fn write_space(
     db: &MemoryDB,
     model: &Arc<dyn LlmProvider>,
@@ -91,7 +92,7 @@ pub async fn write_space(
     space_id: &str,
     language: &str,
     now: i64,
-) -> Result<usize, String> {
+) -> Result<Option<usize>, String> {
     let evidence = evidence(db, &brief, now).await;
     let request = LlmRequest {
         system_prompt: Some(
@@ -104,7 +105,11 @@ pub async fn write_space(
         label: Some("brief_plain".into()),
         timeout_secs: Some(300),
     };
-    let answer = model.generate(request).await.map_err(|e| e.to_string())?;
+    let answer = match model.generate(request).await {
+        Ok(answer) => answer,
+        Err(LlmError::BackgroundAiOff) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
     let parsed = brief_plain::parse_plain(&answer, &brief, &evidence)
         .ok_or_else(|| "the answer was not JSON".to_string())?;
     let mut version = brief.version;
@@ -145,17 +150,22 @@ pub async fn write_space(
         },
     )
     .await?;
-    Ok(closed)
+    Ok(Some(closed))
 }
 
 /// One look's pass: up to [`SPACES_PER_LOOK`] kept Spaces whose Brief has no
 /// current plain lines. Returns the Spaces written and the items closed.
+/// Nothing starts while background AI is off; a Space already asking the
+/// model finishes.
 pub async fn plain_once(
     db: &MemoryDB,
     model: &Arc<dyn LlmProvider>,
     language: &str,
     now: i64,
 ) -> Result<(usize, usize), String> {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
+        return Ok((0, 0));
+    }
     let spaces = db.list_spaces().await.map_err(|e| e.to_string())?;
     let mut written = 0;
     let mut closed = 0;
@@ -173,7 +183,10 @@ pub async fn plain_once(
             continue;
         }
         match write_space(db, model, brief, &space.id, language, now).await {
-            Ok(n) => {
+            // Background AI went off: stop as if it was never asked, with
+            // no delay before the next try.
+            Ok(None) => break,
+            Ok(Some(n)) => {
                 written += 1;
                 closed += n;
             }

@@ -125,19 +125,20 @@
   height: 22px;
 }
 
-/* Each drawing fills its viewBox differently. These sizes bring every
-   sidebar icon (Home, Activity and Settings included) to 17px of drawn height,
-   within 1px, measured at 2x. */
-.notes-navigation-glyph > svg[data-space-mark] { width: 26px; height: 26px; }
+/* Each drawing fills its viewBox differently. These sizes bring the longer
+   side of every sidebar icon to 16-19px of drawn line, and its line to about
+   1.4px, so no icon looks wider or heavier than the next, measured at 2x. */
+.notes-navigation-glyph > svg[data-space-mark] { width: 21px; height: 21px; }
+.notes-navigation-glyph svg[data-navigation-icon="activity"] { width: 20px; height: 20px; }
 .notes-navigation-glyph > svg[data-navigation-icon="home"] { width: 21px; height: 21px; }
-.notes-navigation-glyph > svg[data-navigation-icon="rules"] { width: 24px; height: 24px; }
+.notes-navigation-glyph > svg[data-navigation-icon="rules"] { width: 22px; height: 22px; }
 .notes-navigation-glyph > svg[data-navigation-icon="skills"] { width: 21px; height: 21px; }
-.notes-navigation-glyph > svg[data-navigation-icon="wiki-stack"] { width: 19px; height: 19px; }
+.notes-navigation-glyph > svg[data-navigation-icon="wiki-stack"] { width: 20px; height: 20px; }
 .notes-navigation-glyph > svg[data-navigation-icon="graph"] { width: 23px; height: 23px; }
 .notes-navigation-glyph > svg[data-navigation-icon="settings"] { width: 21px; height: 21px; }
 
 .notes-navigation-glyph svg :is(path, circle) {
-  stroke-width: 1.5px;
+  stroke-width: 1.4px;
   vector-effect: non-scaling-stroke;
 }
 
@@ -436,9 +437,15 @@
 .notes-new-sidebar-create:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
 .notes-new-sidebar-create:disabled { opacity: .55; cursor: default; }
 .notes-new-sidebar-place--compact .notes-new-sidebar-create { width: 44px; justify-content: center; padding: 0; }
-.notes-new-sidebar-place .scope-switcher { flex: 1 1 auto; min-width: 0; padding-top: 0; }
-.notes-new-sidebar-place .scope-switcher-button { min-width: 0; }
+.notes-new-sidebar-place:not(.notes-new-sidebar-place--compact) .notes-new-sidebar-create { margin-left: auto; }
+.notes-new-sidebar-place .scope-switcher { flex: 1 1 auto; min-width: 0; padding: 0; }
+/* The mark and the name stand where every row's icon and label stand. */
+.notes-new-sidebar-place:not(.notes-new-sidebar-place--compact) .scope-switcher-button { min-width: 0; gap: 11px; padding-inline: 12px; }
 .notes-new-sidebar-place .scope-switcher-button .scope-mark[data-team="true"] { background: var(--mem-accent-page); }
+.scope-notice { margin: 0; padding: 24px; color: var(--mem-text-secondary); font-family: var(--mem-font-body); font-size: 14px; line-height: 1.5; }
+.notes-icon-rail > .scope-notice { padding: 8px 16px; font-size: 13px; }
+.scope-notice button { padding: 0; border: 0; background: transparent; color: var(--mem-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.scope-notice button:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
 .notes-rail-nav--new { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .notes-rail-nav--new .notes-rail-heading { text-transform: uppercase; }
 .notes-starred-toggle {

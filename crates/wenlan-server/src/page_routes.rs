@@ -666,7 +666,14 @@ pub async fn handle_get_page_sources(
     if links && (db.page_source_set(&id, &scope).await? != page || full().await?.is_empty()) {
         return Err(ServerError::NotFound("page not found".into()));
     }
-    Ok(PageResponse::Local(result))
+    let (source_ids, citations) = db
+        .get_page_scoped(&id, &scope)
+        .await?
+        .map(|page| (page.source_memory_ids, page.citations))
+        .unwrap_or_default();
+    Ok(PageResponse::Local(
+        wenlan_core::citations::sources_in_marker_order(result, &source_ids, &citations),
+    ))
 }
 
 /// Refuse a page mutation that targets an entity's page, naming the entity and
@@ -705,6 +712,7 @@ async fn reject_entity_page_mutation(
 /// gated by it. The flag is metadata: it does not bump the page version.
 pub async fn handle_set_page_review_required(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetPageReviewRequiredRequest>,
 ) -> Result<Json<wenlan_types::responses::PageReviewRequiredResponse>, ServerError> {
@@ -713,6 +721,8 @@ pub async fn handle_set_page_review_required(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    crate::read_scope::require_in_scope(&db, header_space.as_deref(), &id, &format!("page {id}"))
+        .await?;
     reject_entity_page_mutation(&db, &id).await?;
     if !db.set_page_review_required(&id, req.required).await? {
         return Err(ServerError::NotFound(format!("page {id} not found")));
@@ -1233,6 +1243,8 @@ pub async fn handle_delete_page(
             e
         );
     }
+    // What fails here is tried again at the next start.
+    clear_kept_copies(&db, &projection, &std::iter::once(id).collect()).await;
 
     Ok(PageResponse::for_caller(
         PageRemovalResponse {
@@ -1244,6 +1256,34 @@ pub async fn handle_delete_page(
         },
         private,
     ))
+}
+
+/// Remove what Wenlan keeps outside the database of pages the person deleted
+/// for good: the page's own file, set-aside and archived page files, and the
+/// original a page was made from. Each page is tried on its own.
+pub async fn clear_kept_copies(
+    db: &wenlan_core::db::MemoryDB,
+    projection: &wenlan_core::export::knowledge::KnowledgeProjectionWrite,
+    page_ids: &std::collections::HashSet<String>,
+) {
+    let files = projection.page_files();
+    for id in page_ids.iter().filter(|id| files.contains_key(*id)) {
+        if let Err(e) = projection.remove_page(id) {
+            tracing::warn!("[page] file of deleted page {id} not removed: {e}");
+        }
+    }
+    if let Err(e) = projection.remove_kept_copies(page_ids) {
+        tracing::warn!("[page] kept copies of deleted pages not removed: {e}");
+    }
+    let data_root = wenlan_core::config::data_root();
+    for id in page_ids {
+        if let Err(e) =
+            wenlan_core::chat_import::originals::remove_original_of_deleted_page(db, &data_root, id)
+                .await
+        {
+            tracing::warn!("[page] original of deleted page {id} not removed: {e}");
+        }
+    }
 }
 
 /// POST /api/pages/search
@@ -1437,7 +1477,11 @@ async fn handle_create_page_inner(
 
     // The tool writing is registered like a memory writer, so its recall
     // sees the page it is about to write.
-    crate::agent_presence::note_page_writer(&db, Some(&agent)).await?;
+    crate::agent_presence::note_page_writer(
+        &db,
+        crate::agent_presence::calling_tool(&headers, None).as_deref(),
+    )
+    .await?;
 
     let write_started_at = chrono::Utc::now().timestamp();
     let asked = std::time::Instant::now();
@@ -2632,6 +2676,7 @@ pub async fn handle_update_page(
         edit: req,
         minor,
         confirm_basis,
+        restored_from,
     } = wire;
     let (db, page_root) = {
         let s = state.read().await;
@@ -2658,6 +2703,25 @@ pub async fn handle_update_page(
         }
         None => "manual_edit".to_string(),
     };
+    if let Some(version) = restored_from {
+        // A member puts back the text their page history shows them: only this
+        // Space's versions, without the private source markers.
+        let texts = match member_space_guard(!private, header_space.as_deref()) {
+            Some(scope) => {
+                let shown = wenlan_core::page_history::HISTORY_SCAN;
+                db.list_shared_page_history(&id, &scope, shown).await?
+            }
+            None => db.list_page_history(&id, before.version.max(1)).await?,
+        };
+        if !texts
+            .iter()
+            .any(|row| row.version == version && row.content == req.content)
+        {
+            return Err(ServerError::ValidationError(format!(
+                "this is not the text of version {version}"
+            )));
+        }
+    }
     // The body this edit was made on, when the write is fenced on it: only
     // then can a heading whose words changed be read as renamed.
     let edited_from = (req.expected_version == Some(before.version)).then_some(before.content);
@@ -2707,7 +2771,7 @@ pub async fn handle_update_page(
                 member_write: !private,
                 member_projected_body: !private,
                 person_asked: None,
-                restored_from: None,
+                restored_from,
                 follows: false,
                 summary: None,
             },
@@ -2832,9 +2896,7 @@ pub async fn handle_refresh_page(
     let telemetry = { state.read().await.telemetry.clone() };
     // The agent named on a staged revision card. Only the header counts: an
     // unattributed write leaves the card unattributed.
-    let proposer = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    let proposer = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
@@ -2842,7 +2904,11 @@ pub async fn handle_refresh_page(
     let write_started_at = chrono::Utc::now().timestamp();
     let db = state.read().await.db.clone();
     if let Some(db) = &db {
-        crate::agent_presence::note_page_writer(db, proposer.as_deref()).await?;
+        crate::agent_presence::note_page_writer(
+            db,
+            crate::agent_presence::calling_tool(&headers, None).as_deref(),
+        )
+        .await?;
     }
     let page_id = id.clone();
     let result = handle_refresh_page_inner(
@@ -3493,9 +3559,7 @@ pub async fn handle_restore_page_version(
 ) -> Result<Json<wenlan_types::responses::RestorePageVersionResponse>, ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     use wenlan_types::responses::RestorePageVersionErrorCode as Code;
-    let proposer = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    let proposer = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
@@ -3566,7 +3630,11 @@ pub async fn handle_restore_page_version(
     }
     let session = crate::session_routes::extract_session_ref(&headers);
     let write_started_at = chrono::Utc::now().timestamp();
-    crate::agent_presence::note_page_writer(&db, proposer.as_deref()).await?;
+    crate::agent_presence::note_page_writer(
+        &db,
+        crate::agent_presence::calling_tool(&headers, None).as_deref(),
+    )
+    .await?;
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
         organize_run_id: None,
@@ -4042,7 +4110,7 @@ mod page_inventory_tests;
 mod revisions_history_tests;
 
 #[cfg(test)]
-mod create_page_endpoint_tests {
+pub(crate) mod create_page_endpoint_tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use serde_json::json;
@@ -4053,13 +4121,15 @@ mod create_page_endpoint_tests {
     use crate::state::ServerState;
     use wenlan_types::requests::CreateConceptRequest;
 
-    struct DataDirGuard {
+    /// Point the data root at a scratch folder so page writes never reach
+    /// the person's own pages.
+    pub(crate) struct DataDirGuard {
         previous: Option<std::ffi::OsString>,
         _tmp: tempfile::TempDir,
     }
 
     impl DataDirGuard {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let pages = tmp.path().join("pages");
             std::fs::create_dir_all(&pages).unwrap();

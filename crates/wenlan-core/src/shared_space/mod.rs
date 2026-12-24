@@ -45,7 +45,10 @@
 //!
 //! A page the person deleted here is not made again: the next pass writes a
 //! version that archives it for the others (they can restore it), and only
-//! a restore made after that brings it back here.
+//! a restore made after that brings it back here. When the person deleted it
+//! for good that version holds none of the page's text, and the pass after it
+//! removes the versions this Wenlan wrote of the page; other members' files
+//! are never touched.
 //!
 //! What this Wenlan remembers per page (the folder version and the page's
 //! version here at that point) is in the database, not the folder or the
@@ -250,6 +253,17 @@ pub struct ShareSettings {
     /// when it first shares the library, never for a Space or a page.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub device_id: String,
+    /// The id here of the Space that was shared, never sent anywhere. A later
+    /// Space of the same name has another id and does not take the share over.
+    /// Empty when that Space was gone already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_id: Option<String>,
+    /// A hosted Space whose own Space is not the one here now (the database
+    /// was replaced or rebuilt): nobody on the team reaches it, and its pages
+    /// and people are kept until the person takes it off the team or the
+    /// Space is back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// A team server a Space syncs through.
@@ -788,6 +802,17 @@ pub fn spaces_shared_with_others(path: &Path) -> Result<BTreeMap<String, PathBuf
     Ok(out)
 }
 
+/// Every Space with a share folder or a team server here, also one that only
+/// this person is in so far.
+pub fn spaces_set_up_to_share(path: &Path) -> Result<BTreeSet<String>, WenlanError> {
+    Ok(read_settings(path)?.spaces.into_keys().collect())
+}
+
+/// Every page shared alone from here, by id, whoever has joined it.
+pub fn pages_set_up_to_share(path: &Path) -> Result<BTreeSet<String>, WenlanError> {
+    Ok(read_settings(path)?.pages.into_keys().collect())
+}
+
 /// The team this person owns on another computer: its server's url and
 /// their key. `None` when they own none.
 pub fn owned_team(path: &Path) -> Result<Option<(String, String)>, WenlanError> {
@@ -968,6 +993,107 @@ pub fn leave_at(path: &Path, scope: &Scope) -> Result<bool, WenlanError> {
     })
 }
 
+/// Ends the folder shares of Spaces that are not here any more, left by an
+/// earlier version, and ties every other share to its Space's id. Run before
+/// the daemon answers anyone or makes a Space, so no rename is half done.
+/// With no Space at all (a library being restored) nothing ends, but no later
+/// Space takes these shares over. Returns how many ended.
+pub async fn end_orphan_shares(db: &MemoryDB, path: &Path) -> Result<usize, WenlanError> {
+    let empty = db.list_spaces().await?.is_empty();
+    let mut ended = 0;
+    for (scope, settings) in shares_at(path)? {
+        let Scope::Space(space) = &scope else {
+            continue;
+        };
+        let here = local_space_id(db, space).await?;
+        if here.is_none() && !settings.hosted && !empty {
+            ended += usize::from(leave_at(path, &scope)?);
+        } else if settings.local_id.is_none() {
+            update_share(path, &scope, |share| {
+                share.local_id = Some(here.unwrap_or_default());
+            })?;
+        }
+        if settings.hosted {
+            hosted_share_pause(db, path, &scope).await?;
+        }
+    }
+    Ok(ended)
+}
+
+/// Pauses the hosted share `scope` when the Space of its name here is not the
+/// one that was shared, and opens it again when it is. Nothing is removed.
+/// Returns why it is paused.
+pub async fn hosted_share_pause(
+    db: &MemoryDB,
+    path: &Path,
+    scope: &Scope,
+) -> Result<Option<String>, WenlanError> {
+    let Scope::Space(space) = scope else {
+        return Ok(None);
+    };
+    let Some(share) = share_settings_at(path, scope)?.filter(|share| share.hosted) else {
+        return Ok(None);
+    };
+    let here = local_space_id(db, space).await?;
+    let paused = here.is_none() || share.local_id.is_some_and(|shared| Some(shared) != here);
+    if paused != share.paused {
+        update_share(path, scope, |share| share.paused = paused)?;
+    }
+    Ok(paused.then(|| {
+        format!(
+            "the {space} shared with the team is not the {space} here now, so the team cannot open it. Its pages and people are kept. Restore the library it came from, or take {space} off the team to remove them"
+        )
+    }))
+}
+
+/// The id of the Space `name` here.
+async fn local_space_id(db: &MemoryDB, name: &str) -> Result<Option<String>, WenlanError> {
+    let Some(name) = db.registered_space_or_none(Some(name)).await? else {
+        return Ok(None);
+    };
+    Ok(db
+        .get_space_without_private_counts(&name)
+        .await?
+        .map(|space| space.id))
+}
+
+/// Why a pass of `scope` that began with `settings` must not go on: sharing
+/// was stopped meanwhile, or the Space was deleted. A share whose name now
+/// belongs to another Space is ended, or paused when the team uses it.
+async fn share_ended(
+    db: &MemoryDB,
+    settings_path: &Path,
+    scope: &Scope,
+    settings: &ShareSettings,
+) -> Result<Option<String>, WenlanError> {
+    let Scope::Space(space) = scope else {
+        return Ok(None);
+    };
+    let Some(now) = share_settings_at(settings_path, scope)?
+        .filter(|now| now.folder == settings.folder && now.member_id == settings.member_id)
+    else {
+        return Ok(Some(format!("{space} is not shared from here any more")));
+    };
+    if now.hosted && now.local_id.is_some() {
+        return hosted_share_pause(db, settings_path, scope).await;
+    }
+    match (now.local_id, local_space_id(db, space).await?) {
+        (Some(shared), Some(here)) if shared == here => Ok(None),
+        (Some(_), Some(_)) => {
+            leave_at(settings_path, scope)?;
+            Ok(Some(format!(
+                "the {space} that was shared is gone, so this one is not shared"
+            )))
+        }
+        (Some(_), None) => Ok(Some(format!("there is no Space named {space} here"))),
+        (None, Some(here)) => {
+            update_share(settings_path, scope, |share| share.local_id = Some(here))?;
+            Ok(None)
+        }
+        (None, None) => Ok(None),
+    }
+}
+
 /// Moves what this Wenlan remembers of the Space `from` to `to`: the Space
 /// was renamed here, and it keeps its folder, member and team server.
 /// Returns whether it was shared. Refused when `to` is shared already.
@@ -1063,6 +1189,8 @@ pub fn join_as(
                 read_only: false,
                 hosted: false,
                 device_id: String::new(),
+                local_id: None,
+                paused: false,
             },
         };
         let mut settings = settings;
@@ -1880,8 +2008,27 @@ pub async fn sync_space(
         }
     }
     let key = scope.key();
+    let space_id = match &scope {
+        Scope::Space(space) => local_space_id(db, space).await?,
+        _ => None,
+    };
+    let was_shared = share_settings_at(target.settings_path, &scope)?.is_some();
     let run = space_run(target.settings_path, &key);
     let _pass = run.lock.lock().await;
+    if let Scope::Space(space) = &scope {
+        // While this waited for another pass, the Space may have been deleted
+        // (and made again) or no longer be shared.
+        if local_space_id(db, space).await? != space_id
+            || (was_shared && share_settings_at(target.settings_path, &scope)?.is_none())
+        {
+            return Err(WenlanError::Conflict(format!(
+                "{space} changed while it was being shared. Share it again if you still want to."
+            )));
+        }
+    }
+    if let Some(reason) = hosted_share_pause(db, target.settings_path, &scope).await? {
+        return Err(WenlanError::Conflict(reason));
+    }
     let result = async {
         let mut settings = join_as(
             target.settings_path,
@@ -1890,6 +2037,13 @@ pub async fn sync_space(
             member_name,
             target.member_id,
         )?;
+        if let Some(id) = space_id {
+            // Sharing it by hand shares the Space that is here now.
+            settings = update_share(target.settings_path, &scope, |settings| {
+                settings.local_id = Some(id);
+            })?
+            .unwrap_or(settings);
+        }
         if let Some(host) = target.host.clone() {
             rejoined(target.settings_path, &host)?;
             settings = update_share(target.settings_path, &scope, |settings| {
@@ -1998,6 +2152,10 @@ async fn run_pass(
             }
         },
     };
+    // Checked after the pull, which can take long.
+    if let Some(reason) = share_ended(db, settings_path, scope, &settings).await? {
+        return Ok(Err(reason.into()));
+    }
     if automatic {
         if let Err(reason) = ready(db, scope, &settings).await {
             return Ok(Err(reason.into()));
@@ -2152,19 +2310,26 @@ pub async fn sync_shared_spaces(
             .filter(|name| *name != settings.member_name)
             .filter(|_| settings.host.is_none())
         {
-            let renamed = join_at(settings_path, &scope, Path::new(&settings.folder), name)
-                .and_then(|renamed| {
-                    rename_space_member(
-                        &folder_for(&scope, &renamed.folder),
-                        &SpaceMember {
-                            id: renamed.member_id.clone(),
-                            name: renamed.member_name.clone(),
-                        },
-                    )?;
-                    Ok(renamed)
-                });
+            let renamed = update_share(settings_path, &scope, |settings| {
+                settings.member_name = name.to_string();
+            })
+            .and_then(|renamed| {
+                let Some(renamed) = renamed else {
+                    return Ok(None);
+                };
+                rename_space_member(
+                    &folder_for(&scope, &renamed.folder),
+                    &SpaceMember {
+                        id: renamed.member_id.clone(),
+                        name: renamed.member_name.clone(),
+                    },
+                )?;
+                Ok(Some(renamed))
+            });
             match renamed {
-                Ok(renamed) => settings = renamed,
+                Ok(Some(renamed)) => settings = renamed,
+                // Not shared any more since this run began.
+                Ok(None) => continue,
                 Err(error) => log::warn!("[shared_space] {key}: name not changed: {error}"),
             }
         }
@@ -2316,6 +2481,8 @@ struct Pass<'a> {
     /// Page identities the hosted Space has deleted without a safe archive
     /// body. These are applied locally by identity and never re-exported.
     deleted_pages: HashSet<String>,
+    /// The pages the person deleted for good here.
+    deleted_for_good: HashSet<String>,
     /// Member id to name, from `space.json`.
     names: HashMap<String, String>,
     published: HashSet<String>,
@@ -2687,6 +2854,7 @@ async fn pass(
             .map(|page| (page.id.clone(), page.title.clone()))
             .collect(),
         deleted_pages: deleted_pages.iter().cloned().collect(),
+        deleted_for_good: db.permanently_deleted_pages().await?,
         names: space_file
             .members
             .into_iter()
@@ -2916,7 +3084,7 @@ async fn pass(
                 None => {
                     let exact_parent = version::head(std::slice::from_ref(parent))
                         .expect("a pinned parent is a version");
-                    match ctx.export_tombstone(&exact_parent).await? {
+                    match ctx.export_tombstone(&exact_parent, &[]).await? {
                         Some(hash)
                             if db
                                 .bind_shared_deletion_archive(id, &deletion.event_id, &hash)
@@ -3135,6 +3303,19 @@ impl Pass<'_> {
             versions
         };
         let head = version::head(versions);
+        let deleted_elsewhere = head
+            .as_ref()
+            .is_some_and(|head| head.winner.is_delete_marker());
+        if deleted_elsewhere && page.status == "archived" {
+            // Archived here too: there is nothing to share, and writing this
+            // page's text would put back what the delete took out.
+            return Ok(head.map(|head| Held {
+                sha: head.winner.sha.clone(),
+                version: Some(page.version),
+                space: self.library.then(|| held_space(page)),
+                ts: Some(head.winner.meta.ts.clone()),
+            }));
+        }
         let state = self.local_state(page);
         let here_space = self.library.then(|| held_space(page));
         // In step with what was held and untouched here since: no new page
@@ -3185,6 +3366,9 @@ impl Pass<'_> {
             (Some(held), None) if untouched(held) => {
                 let behind = head.as_ref().is_none_or(|head| {
                     self.version_state(head.winner) != state
+                        && !(self.unread == 0
+                            && head.winner.is_delete_marker()
+                            && deleted_since(held.ts.as_deref(), &head.winner.meta.ts))
                         && !comes_after(versions, head.winner, &held.sha)
                 });
                 if behind
@@ -3220,7 +3404,10 @@ impl Pass<'_> {
             },
             _ => match self.newest_with(versions, &state) {
                 Some(version) => (Some(version), false),
-                None => (None, true),
+                // Nothing is remembered and the versions this page came from
+                // were removed by the delete: the archive is taken, never the
+                // page shared again.
+                None => (None, !deleted_elsewhere),
             },
         };
         let at = |sha: &str, ts: &str| Held {
@@ -3349,10 +3536,16 @@ impl Pass<'_> {
         let page = &page;
         // The library: what the edit made here changed and the head did not
         // goes in with the head, so a Space renamed or a text typed here is
-        // not undone. The next pass shares the page as it is then.
-        let kept = mine
-            .filter(|_| self.library)
-            .and_then(|mine| with_edit_here(versions, mine, head.winner, &together));
+        // not undone. A lock changed here goes in everywhere. The next pass
+        // shares the page as it is then.
+        let kept = mine.and_then(|mine| {
+            let mut kept = Some(mine)
+                .filter(|_| self.library)
+                .and_then(|mine| with_edit_here(versions, mine, head.winner, &together))
+                .unwrap_or_else(|| head.winner.clone());
+            kept.meta.locked = locked_together(versions, mine, head.winner);
+            (&kept != head.winner).then_some(kept)
+        });
         let applied = self
             .apply_version(page, kept.as_ref().unwrap_or(head.winner))
             .await?;
@@ -3393,14 +3586,16 @@ impl Pass<'_> {
         }
         Ok(Some(Held {
             sha: head.winner.sha.clone(),
-            version: Some(if kept.is_some() {
+            version: Some(if self.library && kept.is_some() {
                 page.version
             } else {
                 applied.at
             }),
             space: match kept {
-                Some(_) => Some(named_space(head.winner.space()).unwrap_or("").to_string()),
-                None => self.held_space_of(&page.id).await?,
+                Some(_) if self.library => {
+                    Some(named_space(head.winner.space()).unwrap_or("").to_string())
+                }
+                _ => self.held_space_of(&page.id).await?,
             },
             ts: Some(head.winner.meta.ts.clone()),
         }))
@@ -3447,6 +3642,31 @@ impl Pass<'_> {
             space: None,
             ts: None,
         };
+        if winner.is_delete_marker()
+            && self.deleted_for_good.contains(id)
+            && winner.meta.author.member == self.settings.member_id
+        {
+            // The pass after the marker was written, so the marker reaches
+            // the others first; run again on each pass until all are gone.
+            self.remove_own_versions(id, winner, versions).await;
+            // Text written after the marker, by another of the person's
+            // computers that had not seen it: a new marker names it too.
+            let named = version::Versioned::parents(winner);
+            if !self.settings.read_only
+                && !self.settings.hosted
+                && self.settings.host.is_none()
+                && versions.iter().any(|version| {
+                    version.meta.author.member == self.settings.member_id
+                        && !version.is_delete_marker()
+                        && !named.contains(&version.sha.as_str())
+                })
+            {
+                if let Some(sha) = self.export_tombstone(&head, versions).await? {
+                    counts.exported += 1;
+                    return Ok(Some(deleted(&sha)));
+                }
+            }
+        }
         // Deleted here over a version that is no longer the head: someone
         // edited it elsewhere since, never seen here. That edit is not
         // archived by a delete made over an older copy; the page comes back.
@@ -3463,10 +3683,16 @@ impl Pass<'_> {
             Some(Held {
                 version: Some(_), ..
             }) if !edited_since => {
-                if winner.meta.archived || self.settings.read_only {
+                // Archived first and then deleted for good: that version still
+                // holds the text, so the marker takes its place too.
+                let holds_deleted_text = self.deleted_for_good.contains(id)
+                    && !winner.is_delete_marker()
+                    && !self.settings.hosted
+                    && self.settings.host.is_none();
+                if (winner.meta.archived && !holds_deleted_text) || self.settings.read_only {
                     return Ok(Some(deleted(&winner.sha)));
                 }
-                match self.export_tombstone(&head).await? {
+                match self.export_tombstone(&head, versions).await? {
                     Some(sha) => {
                         counts.exported += 1;
                         Ok(Some(deleted(&sha)))
@@ -3485,7 +3711,7 @@ impl Pass<'_> {
             // Never here, or restored elsewhere since it was deleted here.
             // An archived page that was never here stays in the folder only
             // (the library makes it here, archived).
-            _ if winner.meta.archived && !self.library => Ok(None),
+            _ if winner.meta.archived && (!self.library || winner.is_delete_marker()) => Ok(None),
             _ => match self.apply_create(winner).await? {
                 Some(mut at) => {
                     counts.applied += 1;
@@ -3823,14 +4049,18 @@ impl Pass<'_> {
             complete: false,
             at: current.version,
         };
+        // A page deleted for good elsewhere is only archived here: it keeps
+        // the title and text it has, which the marker does not hold.
+        let deleted = head.is_delete_marker();
         // The library: an archived page takes the head's text too, or a
         // restore here would bring the older one back for every computer.
         let newer_text = self.library
+            && !deleted
             && version::body_digest(
                 &self.shared_body(&current.content, &local_citations(&current)),
             ) != head.meta.body_digest;
         let stays_archived = head.meta.archived && current.status == "archived" && !newer_text;
-        let title = if stays_archived {
+        let title = if deleted || stays_archived {
             current.title.clone()
         } else {
             self.free_title(id, &head.page.title, head).await?
@@ -3877,6 +4107,7 @@ impl Pass<'_> {
         }
         let current_shared_body = self.shared_body(&current.content, &local_citations(&current));
         if current.status == "active"
+            && !deleted
             && version::body_digest(&current_shared_body) != head.meta.body_digest
         {
             if !apply_update(
@@ -3952,7 +4183,7 @@ impl Pass<'_> {
         Ok(Applied {
             wrote,
             complete: true,
-            at: if title == head.page.title {
+            at: if deleted || title == head.page.title {
                 current.version
             } else {
                 page.version
@@ -4145,7 +4376,7 @@ impl Pass<'_> {
             self.db.publish_page_draft(id, draft.version).await
         } else {
             self.db
-                .publish_shared_page_draft(id, draft.version, &self.member_scope())
+                .publish_shared_page_draft(id, draft.version, agent, &self.member_scope())
                 .await
         };
         let page = match published {
@@ -4261,6 +4492,19 @@ impl Pass<'_> {
             parent = None;
             merged.clear();
         }
+        let locked = match parent {
+            Some(parent) => {
+                match self
+                    .take_merged_lock(page, parent, &merged, versions)
+                    .await?
+                {
+                    Some(locked) => locked,
+                    // Saved again during this pass: shared by the next one.
+                    None => return Ok(None),
+                }
+            }
+            None => page.review_required,
+        };
         let parent_sha = parent_sha.filter(|sha| {
             !hosted_page || base.is_some_and(|base| base.sha == *sha && base.meta.stay == stay)
         });
@@ -4318,7 +4562,7 @@ impl Pass<'_> {
             },
             ts: ts.to_string(),
             archived: page.status == "archived",
-            locked: page.review_required,
+            locked,
             proposal: false,
             decides: None,
             device: self.own_device(),
@@ -4342,6 +4586,52 @@ impl Pass<'_> {
             }
         }
         self.write_as(&member, &page.id, text).await.map(Some)
+    }
+
+    /// The lock `page` is shared with, as an edit of `parent`. Someone who
+    /// only locked or unlocked it wrote a version with the text this page
+    /// had, so it counts as `merged` into this one: its lock is taken here
+    /// first, unless the lock was changed here too or `parent`'s own line
+    /// changed it back later than that version, made without it.
+    /// `None` when the page is no longer as `page`.
+    async fn take_merged_lock(
+        &self,
+        page: &Page,
+        parent: &PageVersion,
+        merged: &[String],
+        versions: &[PageVersion],
+    ) -> Result<Option<bool>, WenlanError> {
+        let here = page.review_required;
+        if here != parent.meta.locked {
+            return Ok(Some(here));
+        }
+        let last = lock_change(versions, parent);
+        let settled = |version: &PageVersion| {
+            last.is_some_and(|last| {
+                version::ts_key(&last.meta.ts) >= version::ts_key(&version.meta.ts)
+                    && !comes_after(versions, version, &last.sha)
+            })
+        };
+        let changed = versions.iter().filter(|version| {
+            merged.contains(&version.sha)
+                && !settled(version)
+                && locked_together(versions, version, parent) != here
+        });
+        for version in changed {
+            let taken = if self.settings.hosted {
+                self.member_writer().take_lock(page, version).await?
+            } else {
+                self.db.set_page_review_required(&page.id, !here).await?
+            };
+            if taken {
+                return Ok(Some(!here));
+            }
+            let now = self.reload(&page.id).await?;
+            if now.version != page.version || now.review_required != here {
+                return Ok(None);
+            }
+        }
+        Ok(Some(here))
     }
 
     /// Who wrote the page's current version here. On a team server, an edit
@@ -4385,12 +4675,46 @@ impl Pass<'_> {
         }
     }
 
+    /// Removes the versions of page `id` filed under this member that
+    /// `marker` replaces. In the library that is every computer of this one
+    /// person; anywhere else other members' files stay.
+    async fn remove_own_versions(&self, id: &str, marker: &PageVersion, versions: &[PageVersion]) {
+        use version::Versioned;
+        let replaced: HashSet<&str> = marker.parents().into_iter().collect();
+        let shas: Vec<String> = versions
+            .iter()
+            .filter(|version| version.meta.author.member == self.settings.member_id)
+            .filter(|version| replaced.contains(version.sha()))
+            .map(|version| version.sha.clone())
+            .collect();
+        if shas.is_empty() {
+            return;
+        }
+        let folder = self.folder.clone();
+        let member = self.settings.member_id.clone();
+        let page = id.to_string();
+        let removed = tokio::task::spawn_blocking(move || {
+            version::remove_versions(&folder, &member, version::PAGES_DIR, &page, &shas)
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|removed| removed);
+        if let Err(error) = removed {
+            log::warn!("[shared_space] versions of deleted {id} stay in the folder: {error}");
+        }
+    }
+
     /// Writes a version that archives the head, for a page the person
     /// deleted here. It keeps the head's title and body, so a restore
-    /// elsewhere brings the page back as it was.
+    /// elsewhere brings the page back as it was. A page the person deleted
+    /// for good gets a [`version::delete_marker`] instead, which names every
+    /// version read, so none of them is the latest again once some are gone.
+    /// On a team server members get the page through their own copies, so its
+    /// versions stay as they are.
     async fn export_tombstone(
         &self,
         head: &version::Head<'_>,
+        versions: &[PageVersion],
     ) -> Result<Option<String>, WenlanError> {
         let winner = head.winner;
         let Some(id) = winner.page.id.clone().filter(|id| version::is_safe_id(id)) else {
@@ -4413,21 +4737,48 @@ impl Pass<'_> {
         let mut page = winner.page.clone();
         page.body = self.shared_body(&winner.page.body, &winner.page.citations);
         (page.citations, page.basis) = self.shared_sources(&page.citations, &page.basis);
+        let mut merged: Vec<String> = head
+            .leaves
+            .iter()
+            .filter(|leaf| leaf.sha != winner.sha)
+            .map(|leaf| leaf.sha.clone())
+            .collect();
+        if self.deleted_for_good.contains(&id)
+            && !self.settings.hosted
+            && self.settings.host.is_none()
+        {
+            page = version::delete_marker(&page);
+            merged = versions
+                .iter()
+                .filter(|version| version.sha != winner.sha)
+                .map(|version| version.sha.clone())
+                .collect();
+            if winner.is_delete_marker() {
+                // What it named may still be on a computer that was away.
+                merged.extend(
+                    version::Versioned::parents(winner)
+                        .into_iter()
+                        .map(String::from),
+                );
+                merged.sort();
+                merged.dedup();
+            }
+        }
         let meta = VersionMeta {
             parent: Some(winner.sha.clone()),
-            merged: head
-                .leaves
-                .iter()
-                .filter(|leaf| leaf.sha != winner.sha)
-                .map(|leaf| leaf.sha.clone())
-                .collect(),
+            merged,
             body_digest: version::body_digest(&page.body),
             author: Author {
                 member: self.settings.member_id.clone(),
                 kind: AuthorKind::Person,
                 agent: None,
             },
-            ts: now_ts(),
+            // A marker made again is no later delete: a restore since wins.
+            ts: if winner.is_delete_marker() {
+                winner.meta.ts.clone()
+            } else {
+                now_ts()
+            },
             archived: true,
             locked: winner.meta.locked,
             proposal: false,
@@ -4729,6 +5080,13 @@ fn with_edit_here(
     (&kept != winner).then_some(kept)
 }
 
+/// Whether a delete marker made at `marker` is later than the version made at
+/// `held`, whose file is gone from the folder: the delete took it, so it is
+/// not written again.
+fn deleted_since(held: Option<&str>, marker: &str) -> bool {
+    held.is_none_or(|held| version::ts_key(held) <= version::ts_key(marker))
+}
+
 /// [`Together`] for `mine`, made here, and `winner`, the head. In the
 /// library a move or an archive on one side leaves the text of the other
 /// alone; so does a side that changed no text, whoever made it.
@@ -4740,7 +5098,10 @@ fn together(
 ) -> Together {
     use version::Versioned;
     let people = mine.by_person() && winner.by_person();
+    // Deleted for good: the edit stays in the page archived here, never as a
+    // page of its own.
     if mine.meta.archived
+        || winner.is_delete_marker()
         || (!library && (!people || winner.meta.archived || mine.space() != winner.space()))
     {
         return Together::Notice;
@@ -4788,6 +5149,40 @@ fn together(
     })
 }
 
+/// Whether the page is locked after `mine` and `winner`, made at the same
+/// time, are put together: as the side that locked or unlocked it since the
+/// version both come from left it. With no such version, a lock on either
+/// side stays.
+fn locked_together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) -> bool {
+    match common_base(versions, mine, winner) {
+        Some(base) if mine.meta.locked != base.meta.locked => mine.meta.locked,
+        Some(_) => winner.meta.locked,
+        None => mine.meta.locked || winner.meta.locked,
+    }
+}
+
+/// The version that last locked or unlocked the page on `head`'s line, or
+/// the one the line took that change from.
+fn lock_change<'a>(versions: &'a [PageVersion], head: &'a PageVersion) -> Option<&'a PageVersion> {
+    let mut at = head;
+    for _ in versions {
+        let sha = at.meta.parent.as_deref()?;
+        let before = versions.iter().find(|version| version.sha == sha)?;
+        at = if before.meta.locked == at.meta.locked {
+            before
+        } else {
+            let from = versions.iter().find(|version| {
+                at.meta.merged.contains(&version.sha) && version.meta.locked == at.meta.locked
+            });
+            match from {
+                Some(from) => from,
+                None => return Some(at),
+            }
+        };
+    }
+    None
+}
+
 /// One value two edits of `base` may each have changed.
 fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
     if ours == theirs || theirs == base {
@@ -4799,16 +5194,17 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
     }
 }
 
-/// The nearest version both `a` and `b` come from.
+/// The nearest version both `a` and `b` come from (one of the two when the
+/// other comes from it): no other such version comes after it.
 fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Option<&'a T> {
     let by_sha: HashMap<&str, &T> = versions
         .iter()
         .map(|version| (version.sha(), version))
         .collect();
-    let ancestors = |from: &'a T| -> Vec<&'a str> {
+    let line = |from: &'a T| -> Vec<&'a str> {
         let mut order: Vec<&'a str> = Vec::new();
         let mut seen: HashSet<&'a str> = HashSet::new();
-        let mut queue: std::collections::VecDeque<&'a str> = from.parents().into();
+        let mut queue = std::collections::VecDeque::from([from.sha()]);
         while let Some(sha) = queue.pop_front() {
             if !seen.insert(sha) {
                 continue;
@@ -4820,10 +5216,17 @@ fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T)
         }
         order
     };
-    let of_a: HashSet<&str> = ancestors(a).into_iter().collect();
-    ancestors(b)
+    let of_a: HashSet<&str> = line(a).into_iter().collect();
+    let mut common = line(b);
+    common.retain(|sha| of_a.contains(sha));
+    let earlier: HashSet<&str> = common
+        .iter()
+        .filter_map(|sha| by_sha.get(sha))
+        .flat_map(|version| version.parents())
+        .collect();
+    common
         .into_iter()
-        .find(|sha| of_a.contains(sha))
+        .find(|sha| !earlier.contains(sha))
         .and_then(|sha| by_sha.get(sha).copied())
 }
 

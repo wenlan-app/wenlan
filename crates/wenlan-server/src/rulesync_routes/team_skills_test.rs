@@ -291,10 +291,9 @@ fn saved_skill_replaces_unchanged_team_deliveries_without_review() {
         .unwrap();
     assert!(
         saved.blocked.is_empty()
-            && saved.message.contains(&format!(
-                "{}: Your skill will replace the team's copy in this tool at the next sync.",
-                Path::new(".claude").join("skills").join("ship").display()
-            )),
+            && super::tests::slashes(&saved.message).contains(
+                ".claude/skills/ship: Your skill will replace the team's copy in this tool at the next sync."
+            ),
         "{saved:?}"
     );
     for _ in 0..2 {

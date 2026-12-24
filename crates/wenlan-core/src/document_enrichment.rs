@@ -56,6 +56,9 @@ use crate::sources::{Source, SourceType};
 #[cfg(test)]
 use wenlan_types::requests::CreateConceptRequest;
 
+/// Why a prepared document has no page: writing it failed.
+pub(crate) const SOURCE_PAGE_NOT_WRITTEN: &str = "source page write failed";
+
 /// Rolling-digest character cap (~15K).
 const DIGEST_CHAR_CAP: usize = 15_000;
 
@@ -268,7 +271,21 @@ async fn run_document_enrichment_with_request_budget(
 
         let (docs, okf_concept) = match parsed {
             Ok((FileOutcome::Ingested(docs), concept)) => (docs, concept),
-            Ok((FileOutcome::Skipped(reason), _)) | Ok((FileOutcome::Error(reason), _)) => {
+            Ok((outcome, _)) => {
+                let (reason, now_blank) = match outcome {
+                    FileOutcome::Skipped(reason) => (reason, true),
+                    FileOutcome::NotRead(reason) | FileOutcome::Error(reason) => (reason, false),
+                    FileOutcome::Ingested(_) => unreachable!("matched above"),
+                };
+                // The file was read and no longer holds the text stored from
+                // it. A file that could not be read keeps its last text.
+                if now_blank {
+                    if let Err(error) = clear_stored_text(db, entry, &doc_source_id).await {
+                        log::warn!("[doc-enrich] {file_path}: old text not removed: {error}");
+                        pause(db, entry, "old text not removed").await;
+                        return DocumentEnrichmentOutcome::paused_no_page(doc_source_id);
+                    }
+                }
                 // A file that yields nothing ingestable won't improve on retry.
                 // Still record sync_state so the next sync skips it instead of
                 // re-parsing it every tick.
@@ -629,7 +646,7 @@ async fn run_document_enrichment_with_request_budget(
         }
         // The deterministic preparation is searchable, but model-derived
         // enrichment remains parked until the user authorizes a provider.
-        let reason = stub_page_failed.then_some("source page write failed");
+        let reason = stub_page_failed.then_some(SOURCE_PAGE_NOT_WRITTEN);
         if !complete_with_sync_receipt(db, entry, true, reason).await {
             return DocumentEnrichmentOutcome {
                 doc_source_id,
@@ -703,7 +720,7 @@ async fn run_document_enrichment_with_request_budget(
     .await
     {
         log::warn!("[doc-enrich] {file_path}: source page write failed: {e}; pausing");
-        pause(db, entry, "source page write failed").await;
+        pause(db, entry, SOURCE_PAGE_NOT_WRITTEN).await;
         return DocumentEnrichmentOutcome {
             doc_source_id,
             page_id,
@@ -937,10 +954,10 @@ fn okf_file_outcome(outcome: ConceptOutcome) -> (FileOutcome, Option<OkfConcept>
             (FileOutcome::Ingested(documents), Some(concept))
         }
         ConceptOutcome::Deprecated(concept) => (
-            FileOutcome::Skipped(format!("OKF concept {} is deprecated", concept.concept_id)),
+            FileOutcome::NotRead(format!("OKF concept {} is deprecated", concept.concept_id)),
             None,
         ),
-        ConceptOutcome::Skipped(reason) => (FileOutcome::Skipped(reason), None),
+        ConceptOutcome::Skipped(reason) => (FileOutcome::NotRead(reason), None),
         ConceptOutcome::Error(reason) => (FileOutcome::Error(reason), None),
     }
 }
@@ -961,6 +978,35 @@ async fn okf_description(db: &MemoryDB, page_id: &str) -> Option<String> {
         .map(str::trim)
         .filter(|description| !description.is_empty())
         .map(str::to_string)
+}
+
+/// Take an emptied file's old text out of its source page and its passages, so
+/// search no longer answers with it. A page the person edited is left alone.
+async fn clear_stored_text(
+    db: &MemoryDB,
+    entry: &DocEnrichmentQueueEntry,
+    doc_source_id: &str,
+) -> Result<(), WenlanError> {
+    let page_id = source_page_id(&entry.source_id, &entry.file_path);
+    if let Some(page) = db.get_page(&page_id).await? {
+        if page.creation_kind == "source" && !page.user_edited {
+            // Not written when the page or the file changed meanwhile.
+            db.replace_source_page_at_document_hash(
+                &page_id,
+                &page.title,
+                None,
+                "",
+                &[],
+                "doc-enrich",
+                &entry.source_id,
+                &entry.file_path,
+                entry.content_hash.as_deref(),
+                page.version,
+            )
+            .await?;
+        }
+    }
+    db.delete_by_source_id("memory", doc_source_id).await
 }
 
 #[allow(clippy::too_many_arguments)]

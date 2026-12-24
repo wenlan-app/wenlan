@@ -24,7 +24,7 @@
 
 use std::collections::HashSet;
 
-use super::{commit_or_rollback, parse_pages_aliases, MemoryDB};
+use super::{commit_or_rollback, parse_pages_aliases, MemoryDB, UNFILED_SPACE_ID};
 use crate::error::WenlanError;
 
 /// Values of `entity_alias_sources.source`.
@@ -140,14 +140,19 @@ impl MemoryDB {
     /// Adds `alias` to `entity_id` (first registration wins, as in
     /// [`Self::add_entity_alias`]) and records it as auto, in one transaction
     /// under one lock: the alias never lands without its source, which would
-    /// leave it an exact match for good.
+    /// leave it an exact match for good. Nothing is written when the mention
+    /// came from another Space than the topic's ([`Self::topic_is_in_space_on`]).
     pub(super) async fn add_auto_alias(
         &self,
         entity_id: &str,
         alias: &str,
         mention_type: &str,
+        mention_space: Option<&str>,
     ) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
+        if !Self::topic_is_in_space_on(&conn, entity_id, mention_space).await? {
+            return Ok(());
+        }
         conn.execute("BEGIN", ())
             .await
             .map_err(db_err("auto alias begin"))?;
@@ -176,10 +181,27 @@ impl MemoryDB {
         entity_id: &str,
         alias: &str,
         mention_type: &str,
+        mention_space: Option<&str>,
     ) {
-        if let Err(e) = self.add_auto_alias(entity_id, alias, mention_type).await {
+        if let Err(e) = self
+            .add_auto_alias(entity_id, alias, mention_type, mention_space)
+            .await
+        {
             log::warn!("[resolve_or_create_entity] auto alias for {entity_id} not written: {e}");
         }
+    }
+
+    /// Whether the topic is filed in the Space the mention was read in. A name
+    /// a similarity merge learnt in one Space is not written on a topic of
+    /// another, where every reader of that Space would see it. The mention
+    /// still resolves to the topic: an auto alias never resolves by itself.
+    pub(super) async fn topic_is_in_space_on(
+        conn: &libsql::Connection,
+        entity_id: &str,
+        mention_space: Option<&str>,
+    ) -> Result<bool, WenlanError> {
+        let topic_space = Self::entity_space(conn, entity_id).await?;
+        Ok(topic_space.is_some_and(|space| space == mention_space.unwrap_or(UNFILED_SPACE_ID)))
     }
 
     /// True when a person detached `alias` from `entity_id`, so a vector

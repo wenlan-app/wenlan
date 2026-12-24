@@ -3,7 +3,7 @@ use crate::error::ServerError;
 use crate::route_registry::{delete, get, put, TrackedRouter};
 use crate::state::{ServerState, SharedState};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, RawQuery, State},
     response::Json,
 };
 use serde::Deserialize;
@@ -33,6 +33,7 @@ pub async fn handle_list_activities(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+    RawQuery(raw_query): RawQuery,
 ) -> Result<Json<wenlan_types::responses::ActivityResponse>, ServerError> {
     let db = {
         let s = state.read().await;
@@ -62,24 +63,112 @@ pub async fn handle_list_activities(
     };
     let agent_name = params.get("agent_name").cloned();
     let since: Option<i64> = params.get("since").and_then(|v| v.parse().ok());
+    // Both asked for: changes win.
+    let flag = |name: &str| params.get(name).is_some_and(|v| v == "true");
+    let only = if flag("changes_only") {
+        wenlan_core::db::ActivityOnly::Changes
+    } else if flag("reads_only") {
+        wenlan_core::db::ActivityOnly::Reads
+    } else {
+        wenlan_core::db::ActivityOnly::All
+    };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let activities = db
-        .list_agent_activity_filtered_scoped(
-            limit,
-            agent_name.as_deref(),
-            since,
-            &scope,
-            filtered.then_some(actions.as_slice()),
-        )
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let actions = filtered.then_some(actions.as_slice());
+    // An encoded name (`%73paces`) is still the Spaces ask, never the whole
+    // library; its commas may be encoded, so its value is one name.
+    let asked = activity_spaces(raw_query.as_deref()).or_else(|| {
+        params.get("spaces").map(|value| {
+            Some(value.trim().to_string())
+                .filter(|space| !space.is_empty())
+                .into_iter()
+                .collect()
+        })
+    });
+    let scoped = asked.clone();
+    let activities = match asked {
+        None => db
+            .list_agent_activity_filtered_scoped(
+                limit,
+                agent_name.as_deref(),
+                since,
+                &scope,
+                actions,
+                only,
+            )
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?,
+        Some(spaces) => {
+            // A Space header never widens: only the listed Spaces equal to it stay.
+            let header = header_space
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty());
+            let mut scopes = Vec::new();
+            for space in spaces
+                .iter()
+                .filter(|space| header.is_none_or(|h| h == space.as_str()))
+            {
+                // A team Space this library does not hold has nothing to list,
+                // and only a named Space is one: never the unfiled pages.
+                let scope =
+                    match wenlan_core::read_scope::resolve_read_scope(&db, Some(space)).await {
+                        Ok(wenlan_core::read_scope::ReadScope::Space(_)) => {
+                            crate::read_scope::effective_read_scope(&db, Some(space), None).await?
+                        }
+                        Ok(_) | Err(wenlan_core::read_scope::ReadScopeResolveError::Unknown(_)) => {
+                            continue
+                        }
+                        Err(_) => {
+                            crate::read_scope::effective_read_scope(&db, Some(space), None).await?
+                        }
+                    };
+                if matches!(scope, wenlan_core::read_scope::ReadScope::Space(_))
+                    && !scopes.contains(&scope)
+                {
+                    scopes.push(scope);
+                }
+            }
+            // One pass over the log for every listed Space.
+            db.list_agent_activity_in_scopes(
+                limit,
+                agent_name.as_deref(),
+                since,
+                &scopes,
+                actions,
+                only,
+            )
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?
+        }
+    };
     let activities =
         wenlan_core::truth_adapter::redact_page_activity_detail(&db, &view.grant, activities)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::ActivityResponse {
         activities,
+        spaces: scoped,
     }))
+}
+
+/// The `spaces` query value, split on its literal commas before each name is
+/// decoded, so a Space named with a comma stays one name. `None` when absent;
+/// present but empty is no Spaces at all.
+fn activity_spaces(raw_query: Option<&str>) -> Option<Vec<String>> {
+    let raw = raw_query?.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (key == "spaces").then_some(value)
+    })?;
+    Some(
+        raw.split(',')
+            .filter_map(|piece| {
+                url::form_urlencoded::parse(format!("v={piece}").as_bytes())
+                    .next()
+                    .map(|(_, value)| value.trim().to_string())
+            })
+            .filter(|space| !space.is_empty())
+            .collect(),
+    )
 }
 
 /// GET /api/tags
@@ -313,6 +402,56 @@ mod tag_route_tests {
             let payload: wenlan_types::responses::ActivityResponse =
                 serde_json::from_slice(&bytes).unwrap();
             assert_eq!(payload.activities.len(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_changes_only_leaves_reads_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        for action in ["store", "page_read", "skill_reported", "search", "read"] {
+            db.log_agent_activity("test", action, &[], None, "")
+                .await
+                .unwrap();
+        }
+        let app = crate::router::build_router(Arc::new(RwLock::new(ServerState {
+            db: Some(db),
+            ..Default::default()
+        })));
+        for (query, expected) in [
+            (
+                "",
+                vec!["page_read", "read", "search", "skill_reported", "store"],
+            ),
+            ("?changes_only=true", vec!["skill_reported", "store"]),
+            ("?reads_only=true", vec!["page_read", "read", "search"]),
+            (
+                "?changes_only=true&reads_only=true",
+                vec!["skill_reported", "store"],
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/activities{query}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let payload: wenlan_types::responses::ActivityResponse =
+                serde_json::from_slice(&bytes).unwrap();
+            let mut actions: Vec<_> = payload.activities.into_iter().map(|a| a.action).collect();
+            actions.sort();
+            assert_eq!(actions, expected, "{query}");
         }
     }
 

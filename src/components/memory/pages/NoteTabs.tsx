@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { isTileView, type NoteTab } from "./noteTabState";
 import { useExperiment } from "../../../lib/experiments";
+import { isTeamMemberMode } from "../../../web/team";
 import "./noteTabs.css";
 type NoteTabsProps<T extends NoteTab> = {
   readonly tabs: readonly T[];
@@ -52,8 +53,9 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
   const list = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const homeButton = useRef<HTMLButtonElement>(null);
-  const [newSidebar] = useExperiment("new-sidebar");
-  const closing = useRef<{ key: string; index: number } | null>(null);
+  const [newSidebarChosen] = useExperiment("new-sidebar");
+  const newSidebar = newSidebarChosen && !isTeamMemberMode();
+  const closing = useRef<{ key: string; index: number; keepFocus?: boolean } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);
   const [contextMenu, setContextMenu] = useState<TabContextMenu<T> | null>(null);
@@ -66,6 +68,8 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     const pending = closing.current;
     if (!pending || tabs.some(tab => tab.key === pending.key)) return;
     closing.current = null;
+    // The middle button never took focus, so whatever still holds it keeps it.
+    if (pending.keepFocus && document.activeElement && document.activeElement !== document.body) return;
     if (tabs.length === 0) {
       // Off, New page takes focus when it is there, as before.
       if (newSidebar) focusGroup([createButton.current, homeButton.current], contentId);
@@ -143,7 +147,18 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
       {tabs.map((tab, index) => {
         // A page not yet loaded shows no name rather than "New page"; only a draft is called that.
         const title = tab.title.trim() || (tab.view.kind === "page" ? "" : t("pages.overview.untitledDraft"));
-        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}>
+        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}
+          onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+          onAuxClick={event => {
+            if (event.button !== 1) return;
+            // Closing the page showing moves to the next tab, as its close button does, unless
+            // the person is typing somewhere else (the other group, a filter box).
+            const focused = document.activeElement;
+            const typingElsewhere = focused instanceof HTMLElement && focused.matches("input, textarea, [contenteditable='true']")
+              && !document.getElementById(contentId)?.contains(focused);
+            closing.current = { key: tab.key, index, keepFocus: tab.key !== activeKey || typingElsewhere };
+            onClose(tab);
+          }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
             title={title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}

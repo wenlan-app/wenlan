@@ -391,6 +391,45 @@ async fn page_routes_preserve_typed_contracts() {
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].source.memory_source_id, "page-route-source");
 
+    // `[1]` cites the id that sorts last, so only the text's own numbers can
+    // put it first.
+    let launch = "The product launches on Tuesday, January 12.";
+    let price = "The subscription costs twelve dollars a month per person.";
+    let trial = "Everyone gets thirty days of trial without a credit card.";
+    for (id, content) in [
+        ("order-z-launch", launch),
+        ("order-a-price", price),
+        ("order-m-trial", trial),
+    ] {
+        common::insert_memory(&db, id, content, "memory", None, None, false, 1_700_000_000).await;
+    }
+    let cited = CreateConceptRequest {
+        title: "Page Route Order".to_string(),
+        content: format!("{launch} [1]\n\n{price} [2]\n\n{trial} [3]"),
+        source_memory_ids: ["order-z-launch", "order-a-price", "order-m-trial"]
+            .map(String::from)
+            .to_vec(),
+        creation_kind: Some("distilled".to_string()),
+        summary: None,
+        entity_id: None,
+        space: WriteSpaceTarget::Inherit,
+        workspace: None,
+    };
+    let (status, cited): (StatusCode, CreatePageResponse) =
+        request_typed(&router, mutation(Method::POST, "/api/pages", Some(&cited))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, sources): (StatusCode, Vec<PageSourceWithMemory>) = request_typed(
+        &router,
+        get(format!("/api/pages/{}/sources", cited.id), true),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order: Vec<_> = sources
+        .iter()
+        .map(|s| s.source.memory_source_id.as_str())
+        .collect();
+    assert_eq!(order, ["order-z-launch", "order-a-price", "order-m-trial"]);
+
     let search_request = SearchPagesRequest {
         query: "Page Route Read".to_string(),
         limit: Some(10),

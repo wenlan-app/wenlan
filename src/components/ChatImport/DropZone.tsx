@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
+import { isWebBuild } from "../../web/runtime";
 import { Button } from "../memory/settings/primitives";
 
 interface DropZoneProps {
@@ -27,25 +28,35 @@ export function DropZone({ onFileSelected, onPathSelected, disabled = false }: D
     setIsDragging(false);
   }, []);
 
+  const takeFile = useCallback((file: File | undefined) => {
+    setError(null);
+    if (disabled || !file) return;
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      setError(t("chatImport.dropZone.zipError"));
+      return;
+    }
+    onFileSelected(file);
+  }, [disabled, onFileSelected, t]);
+
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault();
       setIsDragging(false);
-      setError(null);
-      if (disabled) return;
-      const file = e.dataTransfer.files[0];
-      if (!file) return;
-      if (!file.name.toLowerCase().endsWith(".zip")) {
-        setError(t("chatImport.dropZone.zipError"));
-        return;
-      }
-      onFileSelected(file);
+      takeFile(e.dataTransfer.files[0]);
     },
-    [disabled, onFileSelected, t],
+    [takeFile],
   );
 
   const handlePickFile = useCallback(async () => {
     if (disabled) return;
+    if (isWebBuild()) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".zip";
+      input.addEventListener("change", () => takeFile(input.files?.[0]));
+      input.click();
+      return;
+    }
     try {
       const selected = await open({
         multiple: false,
@@ -63,7 +74,7 @@ export function DropZone({ onFileSelected, onPathSelected, disabled = false }: D
     } catch (e) {
       setError(t("chatImport.dropZone.pickerFailed", { error: String(e) }));
     }
-  }, [disabled, onPathSelected, t]);
+  }, [disabled, onPathSelected, takeFile, t]);
 
   return (
     <div

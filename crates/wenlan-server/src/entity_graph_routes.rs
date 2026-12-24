@@ -114,6 +114,12 @@ pub async fn handle_create_entity(
             .cloned()
             .ok_or(ServerError::DbNotInitialized)?
     };
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let _space_write_guard = db.lock_space_writes().await;
     let resolved = db
         .resolve_write_space(&req.space, header_space.as_deref())
@@ -122,7 +128,13 @@ pub async fn handle_create_entity(
         Some(name) => WriteSpaceTarget::Named(name.clone()),
         None => WriteSpaceTarget::Uncategorized,
     };
-    let result = wenlan_core::post_write::create_entity(&db, req, &agent).await?;
+    // A caller limited to one Space gets a topic of the Space it writes to.
+    let scope = match (&header_space, resolved.space_name.as_ref()) {
+        (None, _) => wenlan_core::read_scope::ReadScope::Global,
+        (Some(_), Some(name)) => wenlan_core::read_scope::ReadScope::Space(name.clone()),
+        (Some(_), None) => wenlan_core::read_scope::ReadScope::Uncategorized,
+    };
+    let result = crate::memory_routes::create_entity_in_scope(&db, req, &agent, &scope).await?;
     let persisted_space = db.get_entity_detail(&result.id).await?.entity.space;
     let (space_source, write_outcome) = if result.wrote {
         (
@@ -151,6 +163,12 @@ pub async fn handle_create_relation(
     Json(mut req): Json<CreateRelationRequest>,
 ) -> Result<Json<CreateRelationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let s = state.read().await;
         s.db.as_ref()
@@ -180,6 +198,12 @@ pub async fn handle_create_relation_preserving(
     Json(mut req): Json<CreateRelationRequest>,
 ) -> Result<Json<CreateRelationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = state
         .read()
         .await
@@ -222,6 +246,12 @@ pub async fn handle_add_observation(
     Json(req): Json<AddObservationRequest>,
 ) -> Result<Json<AddObservationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let s = state.read().await;
         s.db.as_ref()
@@ -581,6 +611,12 @@ pub async fn handle_add_entity_observation(
     Json(req): Json<wenlan_types::requests::AddEntityObservationRequest>,
 ) -> Result<Json<wenlan_types::responses::AddObservationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?

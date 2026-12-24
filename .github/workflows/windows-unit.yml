@@ -1,0 +1,157 @@
+name: Windows unit tests
+
+# The unit tests ran on Linux and macOS only, so 0.24.0 shipped with every
+# rules, skills and settings write reporting an error on Windows. Once a day
+# this runs them on Windows, on main. It is not part of ci.yml: it holds no PR
+# and no merge. A failed run opens one issue, by design (AGENTS.md, "Git and
+# release"); the next green run closes it. Run it by hand on a branch with
+# `gh workflow run windows-unit.yml --ref <branch>`.
+
+on:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  WENLAN_NO_AUTOSTART: '1'
+
+jobs:
+  unit:
+    name: unit (${{ matrix.group }})
+    runs-on: windows-2022
+    # The core tests take about 70 minutes on a hosted Windows machine.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: core
+            packages: -p wenlan-core
+          - group: server
+            packages: -p wenlan-server
+          - group: CLI, MCP
+            packages: -p wenlan -p wenlan-mcp -p wenlan-types -p wenlan-remote-link
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
+    steps:
+      # The setup steps mirror the Windows leg of `test` in ci.yml.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
+        with:
+          toolchain: 1.95.0
+      - name: Stabilize Windows Rust cache toolchain inputs
+        shell: bash
+        run: bash scripts/stabilize-rust-cache-toolchains.sh
+      - name: Configure rust-lld linker
+        shell: pwsh
+        run: |
+          $sysroot = (rustc --print sysroot).Trim()
+          $lld = Join-Path $sysroot "lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
+          if (-not (Test-Path $lld)) {
+            throw "rust-lld.exe missing at $lld"
+          }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lld" |
+            Out-File -FilePath $env:GITHUB_ENV -Append
+          "RUSTFLAGS=-C linker=$lld -C linker-flavor=lld-link" |
+            Out-File -FilePath $env:GITHUB_ENV -Append
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          env-vars: OPENSSL_ROOT_DIR
+          shared-key: test
+          cache-all-crates: "true"
+          cache-targets: "true"
+          save-if: "false"
+      - name: Install sqlite3
+        run: |
+          foreach ($attempt in 1..3) { vcpkg install sqlite3:x64-windows-static-md; if ($LASTEXITCODE -eq 0) { break }; if ($attempt -eq 3) { exit 1 }; Start-Sleep -Seconds (15 * $attempt) }
+          "LIB=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md\lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
+        shell: pwsh
+      - name: Set up Vulkan SDK
+        shell: pwsh
+        run: |
+          & scripts/setup-vulkan-sdk-windows.test.ps1
+          & scripts/setup-vulkan-sdk-windows.ps1
+          & scripts/stage-vulkan-loader-windows.test.ps1
+          & scripts/stage-msvc-runtime-windows.test.ps1
+          $loaderDir = Join-Path $env:RUNNER_TEMP "wenlan-test-vulkan-loader"
+          & scripts/stage-vulkan-loader-windows.ps1 `
+            -DestinationDirectory $loaderDir
+          & scripts/stage-msvc-runtime-windows.ps1 `
+            -DestinationDirectory $loaderDir
+      - name: Configure MSVC Ninja
+        shell: pwsh
+        run: |
+          & scripts/setup-msvc-ninja-windows.test.ps1
+          & scripts/setup-msvc-ninja-windows.ps1
+      - name: Stage ONNX Runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ortDir = Join-Path $env:RUNNER_TEMP "wenlan-test-onnxruntime"
+          & scripts/stage-onnxruntime-windows.ps1 -DestinationDirectory $ortDir
+          $ortDll = (Resolve-Path (Join-Path $ortDir "onnxruntime.dll")).Path
+          "ORT_DYLIB_PATH=$ortDll" | Out-File -FilePath $env:GITHUB_ENV -Append
+          (Split-Path -Parent $ortDll) | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Restore portable FastEmbed model
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .fastembed_cache
+          key: fastembed-bge-base-en-v1.5-q-v3-portable
+          enableCrossOsArchive: "true"
+      - name: Prepare portable FastEmbed model
+        run: python3 scripts/prepare-fastembed-cache.py --cache-dir .fastembed_cache
+      # Not nextest: a process per test starts too slowly on Windows (measured
+      # 15 minutes for the first 837 of 6437 core tests).
+      - name: Run the unit tests
+        # Shorter than the job's limit: a step out of time fails the job and is
+        # reported; a job out of time counts as cancelled.
+        timeout-minutes: 100
+        run: cargo test ${{ matrix.packages }} --lib --bins --no-fail-fast
+
+  # Opened, updated and closed like "Main is red" (main-red-alert.yml). A
+  # cancelled run says nothing about main.
+  report:
+    name: keep the Windows issue current
+    needs: unit
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      (needs.unit.result == 'success' || needs.unit.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.unit.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Unit tests fail on Windows"
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f creator="github-actions[bot]" -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          if [ "$RESULT" = "success" ]; then
+            if [ -z "$number" ]; then exit 0; fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+              -f body="They pass again on main at ${GITHUB_SHA:0:8} ($RUN_URL), so this closes." --jq .html_url
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed -f state_reason=completed --jq .html_url
+            exit 0
+          fi
+          body="The daily Windows run failed on main at ${GITHUB_SHA:0:8}: $RUN_URL. Fix it before the next release."
+          if [ -z "$number" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq .html_url
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body" --jq .html_url
+          fi

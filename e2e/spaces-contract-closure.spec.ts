@@ -7,7 +7,7 @@ const RECENT_SPACES_KEY = "wenlan:recent-spaces:v1";
 async function openSpaces(page: Page): Promise<void> {
   await page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Spaces", exact: true })
+    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
@@ -48,8 +48,10 @@ test("opens Spaces by stable id, prunes missing history, and preserves selection
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
   await page.getByTestId("space-row-space-wenlan").getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
-  await expect(navigation.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(navigation.getByRole("button", { name: "Spaces", exact: true })).not.toHaveAttribute("aria-pressed");
+  // An open Space lights its own row.
+  const current = navigation.locator('[aria-current="page"]');
+  await expect(current).toHaveAccessibleName("Wenlan");
+  await expect(current).not.toHaveAttribute("aria-pressed");
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), RECENT_SPACES_KEY)).not.toContain("space-missing");
   await expectNoIndexLabel(page);
 
@@ -69,9 +71,8 @@ test("opens Spaces by stable id, prunes missing history, and preserves selection
 
   await wenlanRow.getByRole("button", { name: "Wenlan Core", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan Core" })).toBeVisible();
-  const selectedDestination = navigation.getByRole("button", { name: "Spaces", exact: true });
-  await expect(selectedDestination).toHaveAttribute("aria-current", "page");
-  await expect(selectedDestination).not.toHaveAttribute("aria-pressed");
+  await expect(current).toHaveAccessibleName("Wenlan Core");
+  await expect(current).not.toHaveAttribute("aria-pressed");
   await expectNoIndexLabel(page);
   expect(errors.pageErrors).toEqual([]);
   expect(errors.consoleErrors).toEqual([]);

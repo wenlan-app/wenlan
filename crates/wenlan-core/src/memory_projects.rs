@@ -539,6 +539,24 @@ fn last_name(folder: &Path) -> String {
 mod tests {
     use super::*;
 
+    /// The folder with links resolved. Windows writes that as `\\\\?\\C:\\…`,
+    /// which no AI tool notes.
+    fn plain_home(folder: &tempfile::TempDir) -> PathBuf {
+        let home = folder.path().canonicalize().unwrap();
+        match home.to_str().and_then(|home| home.strip_prefix(r"\\?\")) {
+            Some(plain) => PathBuf::from(plain),
+            None => home,
+        }
+    }
+
+    /// A worktree's `.git` file, which git writes with `/` on every system.
+    fn gitdir(folder: &Path) -> String {
+        format!(
+            "gitdir: {}",
+            folder.display().to_string().replace('\\', "/")
+        )
+    }
+
     fn projects(found: &MemoryProjects, id: &str) -> Vec<MemoryProject> {
         found.of(id, None).into_keys().collect()
     }
@@ -546,7 +564,7 @@ mod tests {
     #[test]
     fn ux_mem_11_a_folder_names_its_project() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = plain_home(&tmp);
         let repos = home.join("code");
         let checkout = |name: &str| {
             std::fs::create_dir_all(repos.join(name).join(".git")).unwrap();
@@ -557,7 +575,7 @@ mod tests {
         // A stray `.git` folder does not make `code` a repository.
         std::fs::create_dir_all(repos.join(".git")).unwrap();
         std::fs::create_dir_all(repos.join("shop-fix")).unwrap();
-        let pointer = format!("gitdir: {}/shop/.git/worktrees/shop-fix", repos.display());
+        let pointer = gitdir(&repos.join("shop/.git/worktrees/shop-fix"));
         std::fs::write(repos.join("shop-fix/.git"), pointer).unwrap();
         std::fs::create_dir_all(repos.join("plain")).unwrap();
         let spaces_file = home.join("spaces.toml");
@@ -675,7 +693,7 @@ mod tests {
     #[test]
     fn ux_mem_11_deleted_folder_uses_codex_repository() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = plain_home(&tmp);
         let codex = home.join(".codex");
         std::fs::create_dir(&codex).unwrap();
         let folder = home.join("code/gone-fix");
@@ -740,7 +758,7 @@ mod tests {
     #[test]
     fn ux_mem_11_deleted_folder_without_codex_answer_keeps_its_name() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = plain_home(&tmp);
         let codex = home.join(".codex");
         std::fs::create_dir(&codex).unwrap();
         let folder = home.join("code/gone-fix");
@@ -784,7 +802,7 @@ mod tests {
         use std::sync::Arc;
         use std::time::{Duration, Instant};
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = plain_home(&tmp);
         // A checkout in an area the system holds back, and one beside it.
         for folder in ["Papers/shop", "code/garden"] {
             std::fs::create_dir_all(home.join(folder).join(".git")).unwrap();
@@ -826,11 +844,7 @@ mod tests {
             let kept = home.join("Papers/shop/.git/worktrees").join(tree);
             std::fs::create_dir_all(&kept).unwrap();
             std::fs::create_dir_all(home.join("wt").join(tree)).unwrap();
-            std::fs::write(
-                home.join("wt").join(tree).join(".git"),
-                format!("gitdir: {}", kept.display()),
-            )
-            .unwrap();
+            std::fs::write(home.join("wt").join(tree).join(".git"), gitdir(&kept)).unwrap();
         }
         // A Claude Code project that only its folder's encoded name tells.
         let claude = home
@@ -915,7 +929,7 @@ mod tests {
     #[test]
     fn ux_mem_11_without_looks_each_memory_keeps_what_is_remembered() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = plain_home(&tmp);
         std::fs::create_dir_all(home.join("code/garden/.git")).unwrap();
         std::fs::write(home.join("code/garden/.git/HEAD"), "ref: refs/heads/main").unwrap();
         std::fs::create_dir(home.join("code/garden/beds")).unwrap();
@@ -948,7 +962,7 @@ mod tests {
     #[test]
     fn ux_mem_11_names_that_differ_only_in_capitals_are_one_project() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
+        let home = plain_home(&tmp);
         let facts = SpaceFacts::read(
             &home.join("no-settings"),
             &home.join("no-store"),

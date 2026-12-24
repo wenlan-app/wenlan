@@ -35,36 +35,109 @@ const SKIP_DIRS: &[&str] = &[
     "venv",
 ];
 
-/// Scan a directory tree and return all indexable files (md, txt, pdf).
+/// One walk of a folder: the files to read, and what kept others from being
+/// read. A path in `unreadable` or `too_large` is still there, so what it gave
+/// before must never be removed as if it had been deleted.
+#[derive(Debug, Default, PartialEq)]
+pub struct FolderScan {
+    /// Every file to read, sorted.
+    pub files: Vec<PathBuf>,
+    /// Folders (or entries) the computer would not let us look into.
+    pub unreadable: Vec<PathBuf>,
+    /// Files of a supported kind over its size limit.
+    pub too_large: Vec<PathBuf>,
+    /// Files of a kind Wenlan does not read.
+    pub unsupported: Vec<PathBuf>,
+}
+
+impl FolderScan {
+    /// Whether a file missing from `files` may still exist, because it sits
+    /// at or below a path that could not be read.
+    pub fn may_still_exist(&self, path: &Path) -> bool {
+        self.unreadable
+            .iter()
+            .any(|blocked| path.starts_with(blocked))
+    }
+}
+
+/// The entries of one folder with their file types. A folder or an entry that
+/// cannot be read is added to `unreadable` instead of passing for an empty
+/// or missing one.
+pub(crate) fn read_folder(
+    dir: &Path,
+    unreadable: &mut Vec<PathBuf>,
+) -> Vec<(PathBuf, fs::FileType)> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            // Removed while the scan ran: really gone.
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("[scan] cannot read folder {}: {error}", dir.display());
+                unreadable.push(dir.to_path_buf());
+            }
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            unreadable.push(dir.to_path_buf());
+            break;
+        };
+        let path = entry.path();
+        // Follows links, as each caller's own link rule expects; a link that
+        // leads nowhere comes back as the link it is.
+        let metadata = fs::metadata(&path).or_else(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => fs::symlink_metadata(&path),
+            _ => Err(error),
+        });
+        match metadata {
+            Ok(metadata) => out.push((path, metadata.file_type())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => unreadable.push(path),
+        }
+    }
+    out
+}
+
+/// Scan a directory tree and return all indexable files (md, txt, pdf, docx).
 ///
 /// # Behavior
 /// - Walks recursively, following directory structure
 /// - Does NOT follow symlinks (prevents cycles)
 /// - Skips hidden directories and files (leading '.')
 /// - Skips known non-indexable directories (`.git`, `.obsidian`, etc.)
-/// - Filters to extensions: `.md`, `.txt`, `.pdf` only
+/// - Filters to supported extensions only
 /// - Applies per-file size caps (1MB for text/md, 10MB for pdf)
 /// - Single-file root: if root is a file, yields exactly it (no validation)
 ///
 /// # Returns
 /// A vector of `PathBuf` to all indexable files found, sorted.
 pub fn scan_directory(root: &Path) -> Vec<PathBuf> {
-    let mut results = Vec::new();
+    scan_folder(root).files
+}
+
+/// [`scan_directory`], also saying what it could not read or left out for
+/// its size.
+pub fn scan_folder(root: &Path) -> FolderScan {
+    let mut scan = FolderScan::default();
 
     // If root is a file, yield it as-is.
     if root.is_file() {
-        results.push(root.to_path_buf());
-        return results;
+        scan.files.push(root.to_path_buf());
+        return scan;
     }
 
     // If root is not a directory, return empty.
     if !root.is_dir() {
-        return results;
+        return scan;
     }
 
-    walk_recursive(root, root, &mut results);
-    results.sort();
-    results
+    walk_recursive(root, root, &mut scan);
+    scan.files.sort();
+    scan.too_large.sort();
+    scan.unsupported.sort();
+    scan
 }
 
 /// Whether `candidate` is a file the directory walker would admit under a
@@ -149,54 +222,63 @@ fn directory_path_is_allowed(root: &Path, candidate: &Path, is_directory: bool) 
 }
 
 /// Recursively walk a directory, collecting indexable files.
-fn walk_recursive(root: &Path, dir: &Path, results: &mut Vec<PathBuf>) {
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-
-        // If it's a directory, recurse (but skip known non-indexable dirs).
-        if path.is_dir() {
-            if !directory_path_is_allowed(root, &path, true) {
-                continue;
+fn walk_recursive(root: &Path, dir: &Path, scan: &mut FolderScan) {
+    for (path, file_type) in read_folder(dir, &mut scan.unreadable) {
+        // Recurse into a directory (but skip known non-indexable dirs).
+        if file_type.is_dir() {
+            if directory_path_is_allowed(root, &path, true) {
+                walk_recursive(root, &path, scan);
             }
-            walk_recursive(root, &path, results);
-        }
-
-        // If it's a file, check if it's indexable.
-        if path.is_file() && is_directory_file_indexable(root, &path) {
-            results.push(path);
+        } else if file_type.is_file() && directory_path_is_allowed(root, &path, false) {
+            if is_indexable(&path) {
+                scan.files.push(path);
+            } else if is_directory_format_supported(&path) {
+                scan.too_large.push(path);
+            } else {
+                scan.unsupported.push(path);
+            }
         }
     }
 }
 
+/// The largest file of this kind that is read, or `None` for a kind that is
+/// not supported.
+fn size_limit(path: &Path) -> Option<u64> {
+    match file_extension(path)?.as_str() {
+        "md" | "txt" => Some(MAX_TEXT_SIZE),
+        "pdf" => Some(MAX_PDF_SIZE),
+        "docx" => Some(super::docx::MAX_DOCX_SIZE),
+        _ => None,
+    }
+}
+
+/// Why a file someone picked by itself will not be read, and what to do about
+/// it. `None` when it is a supported kind within its size limit.
+pub fn refusal_for_file(path: &Path) -> Option<String> {
+    let Some(limit) = size_limit(path) else {
+        return Some(
+            "Wenlan cannot read this kind of file. It reads .md, .txt, .pdf and .docx. \
+             Save it as one of those and add that file."
+                .to_string(),
+        );
+    };
+    let size = fs::metadata(path).ok()?.len();
+    (size > limit).then(|| {
+        format!(
+            "This file is too large to read: {:.1} MB, and the limit for this kind is {} MB. \
+             Split it into smaller files and add those.",
+            size as f64 / (1024.0 * 1024.0),
+            limit / (1024 * 1024)
+        )
+    })
+}
+
 /// Check if a file is indexable: right extension and within size limits.
 fn is_indexable(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    if !is_directory_format_supported(path) {
+    let Some(limit) = size_limit(path) else {
         return false;
-    }
-
-    let size_limit = match ext.as_str() {
-        "md" | "txt" => MAX_TEXT_SIZE,
-        "pdf" => MAX_PDF_SIZE,
-        "docx" => super::docx::MAX_DOCX_SIZE,
-        _ => return false,
     };
-
-    // Check file size.
-    match fs::metadata(path) {
-        Ok(m) => m.len() <= size_limit,
-        Err(_) => false,
-    }
+    fs::metadata(path).is_ok_and(|metadata| metadata.len() <= limit)
 }
 
 /// Guard against scanning the reserved pages directory.
@@ -219,7 +301,11 @@ pub fn is_reserved_ingest_root(path: &Path, knowledge_path: &Path) -> bool {
 pub enum FileOutcome {
     /// File parsed into one or more provenance-stamped documents.
     Ingested(Vec<RawDocument>),
-    /// File was in-scope but produced nothing worth ingesting (image-only PDF,
+    /// File holds nothing Wenlan can read: an unsupported kind, over its size
+    /// limit, or binary data under a text name.
+    /// Carries a human reason. Says nothing about the text it holds.
+    NotRead(String),
+    /// File was read but holds nothing worth ingesting (empty, image-only PDF,
     /// too-short text, quality-gate rejection). Carries a human reason.
     Skipped(String),
     /// File could not be parsed (read failure, malformed PDF). Carries detail.
@@ -248,14 +334,11 @@ pub fn file_to_documents(
 ) -> FileOutcome {
     let ext = match file_extension(path) {
         Some(ext) => ext,
-        None => return FileOutcome::Skipped("unsupported file (no extension)".to_string()),
+        None => return FileOutcome::NotRead("unsupported file (no extension)".to_string()),
     };
 
-    let size_limit = match ext.as_str() {
-        "md" | "txt" => MAX_TEXT_SIZE,
-        "pdf" => MAX_PDF_SIZE,
-        "docx" => super::docx::MAX_DOCX_SIZE,
-        _ => return FileOutcome::Skipped(format!("unsupported file extension: .{ext}")),
+    let Some(size_limit) = size_limit(path) else {
+        return FileOutcome::NotRead(format!("unsupported file extension: .{ext}"));
     };
 
     let metadata = match fs::metadata(path) {
@@ -263,10 +346,10 @@ pub fn file_to_documents(
         Err(err) => return FileOutcome::Error(format!("metadata read failed: {err}")),
     };
     if !metadata.is_file() {
-        return FileOutcome::Skipped("path is not a regular file".to_string());
+        return FileOutcome::NotRead("path is not a regular file".to_string());
     }
     if metadata.len() > size_limit {
-        return FileOutcome::Skipped(format!(
+        return FileOutcome::NotRead(format!(
             "oversized .{ext} file: {} bytes exceeds {size_limit} bytes",
             metadata.len()
         ));
@@ -284,12 +367,18 @@ pub fn file_to_documents(
     let docs = match ext.as_str() {
         "md" => {
             let content = decode_text_bytes(&bytes);
+            if let Some(detail) = binary_content_detail(&content) {
+                return FileOutcome::NotRead(detail);
+            }
             // note_to_documents handles frontmatter + wikilinks additively; on
             // plain (non-vault) markdown it just yields the body as one doc.
             note_to_documents(source_id, Path::new(&provenance), &content, mtime)
         }
         "txt" => {
             let content = decode_text_bytes(&bytes);
+            if let Some(detail) = binary_content_detail(&content) {
+                return FileOutcome::NotRead(detail);
+            }
             vec![raw_file_document(
                 source_id,
                 &provenance,
@@ -856,17 +945,14 @@ fn rewrite_form_fonts(
 }
 
 /// Decode raw file bytes to a `String`, tolerating non-UTF-8 encodings.
-/// BOM detection first (UTF-8/16/32), then valid-UTF-8 fast path, then a
-/// UTF-16 heuristic (null-byte density), finally a Windows-1252 (latin1) decode
-/// which is lossless for single-byte inputs.
+/// BOM detection first (UTF-8/16), then a UTF-16 heuristic (null-byte density;
+/// before UTF-8, because ASCII in UTF-16 is also valid UTF-8 full of NULs),
+/// then valid UTF-8, then an East Asian encoding (Big5, GBK, Shift-JIS and so
+/// on), finally Windows-1252, which is lossless for single-byte inputs.
 pub(crate) fn decode_text_bytes(bytes: &[u8]) -> String {
     if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
         let (text, _, _) = encoding.decode(&bytes[bom_len..]);
         return text.into_owned();
-    }
-
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return text.to_string();
     }
 
     if looks_like_utf16_le(bytes) {
@@ -878,8 +964,54 @@ pub(crate) fn decode_text_bytes(bytes: &[u8]) -> String {
         return text.into_owned();
     }
 
-    let (text, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
-    text.into_owned()
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+
+    decode_east_asian(bytes)
+        .unwrap_or_else(|| encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned())
+}
+
+/// The text when `bytes` look like an East Asian encoding. The detector takes
+/// a lone Western symbol for one too ("25 \u{B5}m" as Big5) and a line
+/// of dashes, so two different such characters must stand side by side.
+fn decode_east_asian(bytes: &[u8]) -> Option<String> {
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    detector.feed(bytes, true);
+    let encoding = detector.guess(None, chardetng::Utf8Detection::Deny);
+    if encoding.is_single_byte() {
+        return None;
+    }
+    let (text, _) = encoding.decode_without_bom_handling(bytes);
+    let side_by_side = text
+        .chars()
+        .zip(text.chars().skip(1))
+        .any(|(a, b)| a != b && is_cjk_char(a) && is_cjk_char(b));
+    side_by_side.then(|| text.into_owned())
+}
+
+/// Why decoded content is not text a person wrote, or `None` when it is.
+/// Binary data under a text name decodes to control and replacement
+/// characters; real text has almost none. Escape, backspace and
+/// the field separators count as text: logs carry them.
+pub(crate) fn binary_content_detail(content: &str) -> Option<String> {
+    let mut total = 0usize;
+    let mut unreadable = 0usize;
+    for c in content.chars() {
+        total += 1;
+        let layout = matches!(
+            c,
+            '\u{01}' | '\t' | '\n' | '\r' | '\u{08}' | '\u{0C}' | '\u{1B}'..='\u{1F}'
+        );
+        if c == '\u{FFFD}' || (c.is_control() && !layout) {
+            unreadable += 1;
+        }
+    }
+    (unreadable * 50 > total).then(|| {
+        "not readable as text: the file holds binary data or an unknown encoding; \
+         if it is a text file, save it as UTF-8 and add it again"
+            .to_string()
+    })
 }
 
 fn looks_like_utf16_le(bytes: &[u8]) -> bool {
@@ -892,7 +1024,8 @@ fn looks_like_utf16_be(bytes: &[u8]) -> bool {
 
 /// Heuristic: BOM-less UTF-16 text has a null byte in most code-unit halves
 /// (the high byte of Latin/ASCII characters). `zero_offset` selects the half
-/// (0 = big-endian high byte first, 1 = little-endian).
+/// (0 = big-endian high byte first, 1 = little-endian); the other half must hold
+/// the letters, so a log that starts with a run of NULs is not taken for UTF-16.
 fn looks_like_utf16(bytes: &[u8], zero_offset: usize) -> bool {
     let sample_len = bytes.len().min(64);
     if sample_len < 4 {
@@ -900,7 +1033,7 @@ fn looks_like_utf16(bytes: &[u8], zero_offset: usize) -> bool {
     }
     let pairs = sample_len / 2;
     let zero_count = (0..pairs)
-        .filter(|i| bytes[i * 2 + zero_offset] == 0)
+        .filter(|i| bytes[i * 2 + zero_offset] == 0 && bytes[i * 2 + 1 - zero_offset] != 0)
         .count();
     zero_count * 2 >= pairs
 }
@@ -1040,7 +1173,7 @@ pub(crate) mod tests {
             .to_string()
             .contains("10 MiB"));
         assert!(
-            matches!(file_to_documents("folder", &path, None), FileOutcome::Skipped(reason) if reason.contains("oversized"))
+            matches!(file_to_documents("folder", &path, None), FileOutcome::NotRead(reason) if reason.contains("oversized"))
         );
     }
 
@@ -1175,6 +1308,27 @@ pub(crate) mod tests {
         assert!(results[0].file_name().unwrap().to_str().unwrap() == "file.md");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_locked_folder_is_unreadable_and_a_dead_link_is_not() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = TempDir::new().unwrap();
+        let locked = TempDir::new().unwrap();
+        create_file(locked.path(), "notes.md", b"# Notes");
+        let link = tmp.path().join("notes.md");
+        symlink(locked.path().join("notes.md"), &link).unwrap();
+        symlink(locked.path().join("gone.md"), tmp.path().join("gone.md")).unwrap();
+
+        assert_eq!(scan_folder(tmp.path()).unreadable, Vec::<PathBuf>::new());
+
+        fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o000)).unwrap();
+        // The superuser opens every folder, so nothing is locked for it.
+        let is_locked = fs::metadata(&link).is_err();
+        let scan = scan_folder(tmp.path());
+        fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(scan.unreadable.contains(&link), is_locked);
+    }
+
     #[test]
     fn test_scan_ignores_file_symlinks() {
         let tmp = TempDir::new().unwrap();
@@ -1291,6 +1445,105 @@ pub(crate) mod tests {
             assert_eq!(
                 docs[0].metadata.get("extension").map(String::as_str),
                 Some("txt")
+            );
+        }
+    }
+
+    #[test]
+    fn file_to_documents_reads_east_asian_encodings() {
+        let tmp = TempDir::new().unwrap();
+        let traditional = "會議記錄：我們決定下週二開始測試新的資料庫，並且請小美準備報告。";
+        let mixed = "Meeting notes for the Taipei launch: 請小美準備報告 before Tuesday.";
+        let simplified = "会议记录：我们决定下周二开始测试新的数据库，并且请小美准备报告。";
+        let japanese = "会議の記録です。来週の火曜日に新しいデータベースのテストを始めます。";
+        for (name, encoding, text) in [
+            ("big5.txt", encoding_rs::BIG5, traditional),
+            ("big5.md", encoding_rs::BIG5, traditional),
+            ("mixed-big5.txt", encoding_rs::BIG5, mixed),
+            ("gbk.txt", encoding_rs::GBK, simplified),
+            ("sjis.txt", encoding_rs::SHIFT_JIS, japanese),
+        ] {
+            let (bytes, _, unmappable) = encoding.encode(text);
+            assert!(!unmappable, "{name}");
+            let path = create_file(tmp.path(), name, &bytes);
+            match file_to_documents("src1", &path, None) {
+                FileOutcome::Ingested(docs) => {
+                    assert!(
+                        docs[0].content.contains(text),
+                        "{name}: {}",
+                        docs[0].content
+                    )
+                }
+                other => panic!("expected {name} to be read, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn western_text_with_a_few_symbols_stays_western() {
+        for text in [
+            "The ticket costs £50 at the door.",
+            "A hair is 25 µm wide and weighs 50 µg.",
+            "Cut it to ±5 mm, then add ½ cup.",
+            "Café résumé, naïve façade, señor.",
+            "“Größe” – über alles…",
+            "Notes\n————————\nDon’t forget the milk.\n••••\n",
+        ] {
+            let (bytes, _, unmappable) = encoding_rs::WINDOWS_1252.encode(text);
+            assert!(!unmappable, "{text}");
+            assert_eq!(decode_text_bytes(&bytes), text);
+        }
+    }
+
+    #[test]
+    fn file_to_documents_reads_utf16_without_a_mark_and_refuses_binary() {
+        let tmp = TempDir::new().unwrap();
+        let text = "Plain UTF-16 text without a byte order mark, with enough words to keep.";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let path = create_file(tmp.path(), "utf16.txt", &bytes);
+        match file_to_documents("src1", &path, None) {
+            FileOutcome::Ingested(docs) => assert_eq!(docs[0].content, text),
+            other => panic!("expected utf-16 text, got {other:?}"),
+        }
+
+        let line = "INFO started the server on this computer\n";
+        for (name, log) in [
+            (
+                "colored.txt",
+                format!("\u{1B}[32m{line}\u{1B}[0m").repeat(20),
+            ),
+            (
+                "fields.txt",
+                format!("8=FIX.4.4\u{01}35=A\u{01}58={line}").repeat(20),
+            ),
+            ("padded.txt", "\0".repeat(64) + &line.repeat(100)),
+        ] {
+            let path = create_file(tmp.path(), name, log.as_bytes());
+            match file_to_documents("src1", &path, None) {
+                FileOutcome::Ingested(docs) => {
+                    assert!(docs[0].content.contains(line.trim()), "{name}")
+                }
+                other => panic!("expected {name} to be read, got {other:?}"),
+            }
+        }
+
+        // A fixed pseudo-random run, like a compressed file, and a sparse one.
+        let mut state = 0x2545_F491u32;
+        let noise: Vec<u8> = (0..4096)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut sparse = b"header with a few plain words in it".to_vec();
+        sparse.extend([0u8; 400]);
+        for (name, bytes) in [("noise.md", &noise), ("sparse.txt", &sparse)] {
+            let path = create_file(tmp.path(), name, bytes);
+            assert!(
+                matches!(file_to_documents("src1", &path, None), FileOutcome::NotRead(reason) if reason.contains("not readable as text")),
+                "{name}"
             );
         }
     }

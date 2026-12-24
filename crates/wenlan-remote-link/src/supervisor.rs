@@ -292,6 +292,11 @@ impl RemoteLinkSupervisor {
         Ok(())
     }
 
+    /// The saved settings this supervisor starts from.
+    pub fn store(&self) -> Store {
+        Store::in_directory(self.shared.config.store_dir.clone())
+    }
+
     pub async fn status(&self) -> RemoteLinkStatus {
         self.shared.status.read().await.clone()
     }

@@ -548,7 +548,7 @@ fn project_proposal_for_a_person(proposal: &ProjectRuleProposal) -> String {
 /// changing its folder or daily setting needs no new agreement.
 fn already_agreed(existing: Option<&RepoWikiBinding>, top: &Path, target: &PublishTarget) -> bool {
     existing.is_some_and(|binding| {
-        Path::new(&binding.repo_root) == top
+        repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy())
             && match (&binding.remote_url, &target.remote_url) {
                 (Some(bound), Some(now)) => repo_wiki::same_remote(bound, now),
                 (None, None) => true,
@@ -686,13 +686,13 @@ pub(crate) fn describe_publish(result: &RepoWikiPublishResult) -> String {
     }
     match result.status {
         RepoWikiPublishStatus::NothingToPublish => {
-            format!("no page of this Space rests on this repository's code yet{left_out}")
+            format!("no page of this Space can go into this repository right now{left_out}")
         }
         // No pages went: the pull request carries the project rules for
         // `AGENTS.md`, fixes to the repository's own docs, or both.
         RepoWikiPublishStatus::PrOpened | RepoWikiPublishStatus::PrUpdated if result.pages == 0 => {
             format!(
-                "no pages; pull request {} with the project rules or doc fixes: {}{left_out}",
+                "no pages; pull request {} with the project rules, doc fixes or removed pages: {}{left_out}",
                 if result.status == RepoWikiPublishStatus::PrOpened {
                     "opened"
                 } else {

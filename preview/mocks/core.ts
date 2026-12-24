@@ -420,6 +420,10 @@ export async function invoke(
       return SESSION_DETAILS[args?.sessionId as string] ?? null;
     case "get_page_revisions":
       return { ...REVISIONS, page_id: args?.pageId };
+    case "get_page_version":
+      return { version: args?.version, text: null };
+    case "list_recent_version_changes":
+      return [];
     case "list_recent_changes": {
       const limit = (args?.limit as number) ?? RECENT_CHANGES.length;
       return RECENT_CHANGES.slice(0, limit);

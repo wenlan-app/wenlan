@@ -79,9 +79,11 @@ pub struct DeleteResponse {
 
 /// POST /api/ingest/text
 pub async fn handle_ingest_text(
+    headers: HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<IngestTextRequest>,
 ) -> Result<Json<IngestResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
     let result = handle_ingest_text_inner(State(state), Json(req)).await;
     telemetry.record(if result.is_ok() {
@@ -152,6 +154,7 @@ async fn handle_ingest_text_inner(
                 let documents = match outcome {
                     wenlan_core::sources::directory::FileOutcome::Ingested(documents) => documents,
                     wenlan_core::sources::directory::FileOutcome::Skipped(reason)
+                    | wenlan_core::sources::directory::FileOutcome::NotRead(reason)
                     | wenlan_core::sources::directory::FileOutcome::Error(reason) => {
                         return Err(ServerError::ValidationError(format!(
                             "Registered Directory file cannot be indexed: {reason}"
@@ -463,6 +466,27 @@ async fn handle_ingest_webpage_inner(
     let mut resolved_write_space = db
         .resolve_write_space(&req.space, header_space.as_deref())
         .await?;
+    // Saving a link again replaces its one copy. A caller limited to one Space
+    // must not take that copy away from another, and is not told which holds it.
+    let caller_scope =
+        crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    // A link is kept under the text sent as its url, which must not be the id
+    // of a memory or page elsewhere.
+    let is_link = req.url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    });
+    if !is_link && !matches!(caller_scope, wenlan_core::read_scope::ReadScope::Global) {
+        return Err(ServerError::ValidationError(
+            "url must be the original's http(s) link. Nothing was saved.".into(),
+        ));
+    }
+    if db.webpage_saved_outside(&req.url, &caller_scope).await? {
+        return Err(ServerError::ValidationError(
+            "This link is already saved outside the Space this connection is limited to. \
+             Nothing was saved or changed. Tell the person"
+                .to_string(),
+        ));
+    }
     // One copy of a link is kept. A save that names another Space would take
     // the copy away from the Space it is in; one that names none updates the
     // copy where it is. `create_only` never replaces a copy, so it goes on to
@@ -489,15 +513,11 @@ async fn handle_ingest_webpage_inner(
     }
     // An agent saving a source it read elsewhere is a write like capture: a
     // disabled agent is refused, and the source records who saved it.
+    if let Some(agent) = crate::agent_presence::calling_tool(headers, None) {
+        db.check_agent_for_write(&agent).await?;
+    }
     let agent = crate::memory_routes::extract_agent_name(headers, None);
-    let source_agent = if agent == "unknown" {
-        None
-    } else {
-        db.check_agent_for_write(&agent)
-            .await
-            .map_err(ServerError::from)?;
-        Some(agent)
-    };
+    let source_agent = (agent != "unknown").then_some(agent);
 
     let mut metadata = req.metadata.unwrap_or_default();
     metadata.remove("_wenlan_is_open_question");
@@ -552,9 +572,11 @@ async fn handle_ingest_webpage_inner(
 
 /// POST /api/ingest/memory
 pub async fn handle_ingest_memory(
+    headers: HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<IngestMemoryRequest>,
 ) -> Result<Json<IngestResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
     let result = handle_ingest_memory_inner(State(state), Json(req)).await;
     telemetry.record(if result.is_ok() {
@@ -626,12 +648,27 @@ async fn handle_ingest_memory_inner(
 /// DELETE /api/documents/:source/:source_id
 pub async fn handle_delete_document(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Path((source, source_id)): Path<(String, String)>,
 ) -> Result<Json<DeleteResponse>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    if source == "webpage" {
+        // A saved link is keyed by text the caller chose, so it is never looked
+        // up together with memory and page ids.
+        if let Some(limit) = crate::space_header::space_from_headers(&headers)? {
+            let scope =
+                crate::read_scope::effective_read_scope(&db, None, Some(limit.as_str())).await?;
+            let saved_in = db.saved_link_space(&source_id).await?;
+            if !saved_in.is_some_and(|space| scope.matches(space.as_deref())) {
+                return Err(ServerError::NotFound("saved link not found".into()));
+            }
+        }
+    } else {
+        crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
+    }
     db.delete_by_source_id(&source, &source_id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
@@ -684,6 +721,7 @@ mod content_length_gate_tests {
             .await
             .unwrap();
         let _ = handle_ingest_text(
+            HeaderMap::new(),
             State(state),
             Json(IngestTextRequest {
                 source: "memory".into(),

@@ -8,7 +8,7 @@
 //! Runs only while background AI is on. The everyday model reads each
 //! conversation on this computer; the grouping model sees only the one-line
 //! labels. Grouping uses the synthesis model when one is set, else the
-//! person's own AI tool (Claude Code or Codex), which spends that tool's
+//! person's own Claude Code, which spends that tool's
 //! quota. With neither, nothing is read.
 //!
 //! At night the same grouping model reads the conversations of each thing
@@ -21,6 +21,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use wenlan_core::agent_cli_llm::{STATUS_VERSION_WAIT, VERSION_WAIT};
+
 use crate::state::SharedState;
 use chrono::Timelike;
 use wenlan_core::conversation_intake::{self as intake, FoundConversation};
@@ -30,7 +32,7 @@ use wenlan_core::db::night_tidy::TidyApplied;
 use wenlan_core::db::thing_dream::DreamDue;
 use wenlan_core::db::thing_map::{DreamMapWrite, TidyMapWrite};
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::{BackgroundModel, LlmError, LlmProvider, LlmRequest};
 use wenlan_core::night_tidy;
 use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::NightTidyKind;
@@ -173,6 +175,11 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
 }
 
 async fn follow_ai_memory(db: &Arc<MemoryDB>, group: &Arc<dyn LlmProvider>, shared: &SharedState) {
+    // The model may have been picked before a long look at conversations,
+    // and background AI turned off since.
+    if !background_ai_on() {
+        return;
+    }
     if let Err(error) = crate::ai_memory_import::follow_in_background(
         db,
         group.as_ref(),
@@ -234,40 +241,85 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
     let everyday = wenlan_core::refinery::EverydaySource::parse(config.everyday_source.as_deref());
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
-    let state = shared.read().await;
-    let label = wenlan_core::refinery::resolve_everyday(
-        everyday,
-        state.api_llm.as_ref(),
-        state.external_llm.as_ref(),
-        state.llm.as_ref(),
-    )
-    .llm
-    .cloned()?;
-    let group = group_from(&state, synthesis)?;
-    Some(IntakeModels { label, group })
+    let (label, cloud) = {
+        let state = shared.read().await;
+        let label = wenlan_core::refinery::resolve_everyday(
+            everyday,
+            state.api_llm.as_ref(),
+            state.external_llm.as_ref(),
+            state.llm.as_ref(),
+        )
+        .llm
+        .cloned();
+        (label, cloud_group(&state, synthesis))
+    };
+    let label = label?;
+    let group = while_on(group_or_claude_code(cloud, VERSION_WAIT)).await?;
+    Some(IntakeModels {
+        label: BackgroundModel::wrap(label),
+        group: BackgroundModel::wrap(group),
+    })
+}
+
+fn background_ai_on() -> bool {
+    wenlan_core::config::load_config().background_ai_enabled()
+}
+
+/// What `found` finds, if background AI is still on once it is in: finding
+/// Claude Code reads its version, which takes a while.
+async fn while_on<T>(found: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    let found = found.await?;
+    background_ai_on().then_some(found)
 }
 
 /// The model that groups, alone: work that never labels (the skills night
 /// pass and its "Update now") must not wait for the everyday model, which on
 /// an on-device setup loads only once the computer is idle.
 pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
-    if !wenlan_core::config::load_config().background_ai_enabled() {
+    asked_group_model_while_on(shared)
+        .await
+        .map(BackgroundModel::wrap)
+}
+
+/// The model that groups, for work the person starts by hand that needs
+/// background AI on to start ("Update now" for skills, a memory-import pass):
+/// handed out as [`group_model`] is, but not cut short once it started.
+pub(crate) async fn asked_group_model_while_on(
+    shared: &SharedState,
+) -> Option<Arc<dyn LlmProvider>> {
+    if !background_ai_on() {
         return None;
     }
-    asked_group_model(shared).await
+    while_on(grouping(shared, VERSION_WAIT)).await
+}
+
+/// Whether [`group_model`] has a model, for status checks that run every few
+/// seconds: Claude Code gets [`STATUS_VERSION_WAIT`] to say its version.
+pub(crate) async fn group_model_ready(shared: &SharedState) -> bool {
+    background_ai_on() && grouping(shared, STATUS_VERSION_WAIT).await.is_some()
 }
 
 /// The model that groups, for work the person starts by hand: theirs to use
 /// with background AI off too.
 pub(crate) async fn asked_group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
+    grouping(shared, VERSION_WAIT).await
+}
+
+/// The cloud model that groups, else Claude Code, its version read within
+/// `version_wait`.
+async fn grouping(shared: &SharedState, version_wait: Duration) -> Option<Arc<dyn LlmProvider>> {
     let config = wenlan_core::config::load_config();
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
-    let state = shared.read().await;
-    group_from(&state, synthesis)
+    let cloud = cloud_group(&*shared.read().await, synthesis);
+    group_or_claude_code(cloud, version_wait).await
 }
 
-fn group_from(
+/// The cloud model that groups, when Anthropic writes pages. Only a cloud
+/// model groups in its place: a small local model puts everything in one pile
+/// or every chat on its own, and the person's AI tool groups well and is
+/// already set up.
+fn cloud_group(
     state: &crate::state::ServerState,
     synthesis: Option<wenlan_core::refinery::SynthesisSource>,
 ) -> Option<Arc<dyn LlmProvider>> {
@@ -278,16 +330,22 @@ fn group_from(
         state.external_llm.as_ref(),
         state.llm.as_ref(),
     );
-    // Only a cloud model groups in its place: a small local model puts
-    // everything in one pile or every chat on its own, and the person's AI
-    // tool groups well and is already set up.
     (route.source == wenlan_core::refinery::SynthesisSource::Anthropic)
         .then(|| route.llm.cloned())
         .flatten()
-        .or_else(|| {
-            wenlan_core::agent_cli_llm::AgentCliProvider::find()
-                .map(|p| Arc::new(p) as Arc<dyn LlmProvider>)
-        })
+}
+
+/// `cloud`, else the person's Claude Code when one new enough is installed.
+async fn group_or_claude_code(
+    cloud: Option<Arc<dyn LlmProvider>>,
+    version_wait: Duration,
+) -> Option<Arc<dyn LlmProvider>> {
+    match cloud {
+        Some(model) => Some(model),
+        None => wenlan_core::agent_cli_llm::AgentCliProvider::find(version_wait)
+            .await
+            .map(|p| Arc::new(p) as Arc<dyn LlmProvider>),
+    }
 }
 
 /// The cutoff of the newest look at which the model a night reads with was
@@ -376,7 +434,7 @@ pub async fn look_once(
         // wait for AI to be set up: only a missing grouping model, or
         // background AI turned off, is (UX-CHAT-5).
         track_waiting_for_model(
-            group_model(shared).await.is_some(),
+            group_model_ready(shared).await,
             now,
             chrono::Local::now().hour(),
         );
@@ -402,9 +460,12 @@ pub async fn look_once(
     };
     // The grouping model is here, whether or not this look then reads.
     track_waiting_for_model(true, 0, 0);
-    let mut report = look_with_until(&db, found, &models, language, backoff, &still_quiet).await?;
+    // The models refuse each call once background AI is off; asking here too
+    // stops a look early instead of marking each refused call as failed.
+    let may_go_on = || still_quiet() && background_ai_on();
+    let mut report = look_with_until(&db, found, &models, language, backoff, &may_go_on).await?;
     report.handoffs_filled = handoffs_filled;
-    if !still_quiet() {
+    if !may_go_on() {
         return Ok(Some(report));
     }
     let local_hour = chrono::Local::now().hour();
@@ -518,7 +579,8 @@ pub fn dream_quiet_since(now: i64, local_hour: u32) -> i64 {
 }
 
 /// Read the things that went on for points, if any are due. Returns the
-/// things read and the points written.
+/// things read and the points written. Nothing starts while background AI is
+/// off; a reading already asking the model finishes.
 #[allow(clippy::too_many_arguments)]
 async fn dream_once(
     db: &MemoryDB,
@@ -530,7 +592,7 @@ async fn dream_once(
     writer: &dyn PointWriter,
     pages_folder: &std::path::Path,
 ) -> Result<(usize, usize), String> {
-    if now < backoff.dream.1 {
+    if now < backoff.dream.1 || !background_ai_on() {
         return Ok((0, 0));
     }
     let due = db
@@ -854,8 +916,13 @@ pub async fn dream_with(
                 label: Some("things_dream".into()),
                 timeout_secs: Some(300),
             })
-            .await
-            .map_err(|e| format!("reading {} for points: {e}", thing.thing_id));
+            .await;
+        // Refused because background AI is off: the night stops here as if
+        // this thing was never asked about, and sets no delay.
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            return Ok((done, points_written));
+        }
+        let answer = answer.map_err(|e| format!("reading {} for points: {e}", thing.thing_id));
         // A failure stops the night here; what was read stays read.
         let answer = match answer {
             Ok(answer) => answer,
@@ -1788,6 +1855,11 @@ pub async fn look_with_until(
                 timeout_secs: Some(120),
             })
             .await;
+        // Refused because background AI is off: as if never asked, so it
+        // waits for no delay.
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            return Ok(report);
+        }
         let id = found_session_id(&conv).unwrap_or_default();
         let Some(mut label) = answer
             .ok()
@@ -1829,10 +1901,15 @@ pub async fn look_with_until(
     if pending.is_empty() && open.iter().all(|t| t.news.is_empty()) || now < backoff.group.1 {
         return Ok(report);
     }
+    if !keep_going() {
+        return Ok(report);
+    }
     let corrections = db.intake_corrections().await.map_err(|e| e.to_string())?;
     let made = group(db, &pending, &open, &corrections, models, language).await;
     match made {
-        Ok(made) => {
+        // Refused because background AI is off: nothing was asked.
+        Ok(None) => Ok(report),
+        Ok(Some(made)) => {
             backoff.group = (0, 0);
             report.things_made = made;
             report.grouped = pending.len();
@@ -1853,7 +1930,7 @@ async fn group(
     corrections: &[intake::Correction],
     models: &IntakeModels,
     language: &str,
-) -> Result<usize, String> {
+) -> Result<Option<usize>, String> {
     let answer = models
         .group
         .generate(LlmRequest {
@@ -1867,12 +1944,17 @@ async fn group(
             label: Some("things_group".into()),
             timeout_secs: Some(300),
         })
-        .await
-        .map_err(|e| format!("grouping: {e}"))?;
+        .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(LlmError::BackgroundAiOff) => return Ok(None),
+        Err(e) => return Err(format!("grouping: {e}")),
+    };
     let grouping = intake::parse_grouping(&answer, pending, open.len())
         .ok_or_else(|| "grouping: the answer was not JSON".to_string())?;
     db.apply_intake_grouping(pending, open, &grouping)
         .await
+        .map(Some)
         .map_err(|e| e.to_string())
 }
 

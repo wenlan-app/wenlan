@@ -39,17 +39,22 @@ const APP_COMMANDS = new Set([
 /** Library reads the example has nothing for: an empty answer of the right shape. */
 const EMPTY: Record<string, unknown> = {
   list_basis_pending: [], list_code_basis_pending: [], list_note_proposals: [], list_onboarding_milestones: [],
-  list_pending_imports: [], list_pending_revisions: [], list_recent_changes: [], list_unconfirmed_memories: [],
+  list_pending_imports: [], list_pending_revisions: [], list_recent_changes: [], list_recent_version_changes: [], list_unconfirmed_memories: [],
   list_pinned_memories: [], list_watch_paths: [], get_page_sessions: [], list_recent_retrievals: [],
   get_pending_contradictions: [], list_decisions_cmd: [], list_decision_domains_cmd: [], list_activities: [],
   list_agent_activity: [], list_sources: [], read_source_dir: [], get_nurture_cards_cmd: [], get_chunks: [],
   list_working_on: [],
+  // The example is on no team; the sidebar waits for these before showing any page.
+  list_shares: { shares: [] }, team_status: { team: null, members: [], spaces: [] }, team_memberships: [], team_joined_library: { teams: [] },
   active_import_batches_cmd: { batches: [] },
   list_refinements: { proposals: [] },
   list_communities: { schema_version: "1", communities: [], next_cursor: null },
   list_all_tags: { tags: [], document_tags: {}, categories: [], document_categories: {} },
   list_orphan_links: { min_count: 2, orphan_labels: [] },
   list_new_material: { items: [], total: 0, kinds: {}, held: 0 },
+  get_space_folders: false, knowledge_folders_list: { folders: [], truncated: false }, get_space_brief: null,
+  list_set_aside_material: { groups: [] }, get_skills_from_library_enabled: false, suggest_repo_wiki: { candidates: [] },
+  distill_review: { pages_created: 0, scoped: false, created_ids: [], pending: [], stale_pages: [], stale_truncated: false, orphan_topics: [] },
   repair_recovery: null, get_pending_revision: null, get_repo_wiki: null,
 };
 

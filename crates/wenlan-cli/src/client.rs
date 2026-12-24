@@ -66,6 +66,12 @@ pub struct SyncStats {
     /// OKF sources only: files not yet handed to the queue after this sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_files: Option<u64>,
+    /// Files and folders this sync stored nothing from, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<wenlan_types::responses::SkippedSourceFile>,
+    /// How many files of a folder were left out for their kind or size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// Local mirror of the daemon's `AmbientSweepReport`/`AmbientJobSweepResult`
@@ -85,6 +91,44 @@ pub struct AmbientJobSweepResult {
     pub llm_calls: usize,
     pub panicked: bool,
     pub elapsed_ms: u128,
+}
+
+/// The AI session this run of `wenlan` belongs to. `main` sets it once, so
+/// every client sends it, the ones built to act as the person included.
+static RUN_SESSION: std::sync::OnceLock<SessionRef> = std::sync::OnceLock::new();
+
+pub fn set_run_session(session: Option<SessionRef>) {
+    if let Some(session) = session {
+        let _ = RUN_SESSION.set(session);
+    }
+}
+
+/// The AI tool this run of `wenlan` was named as, set like [`RUN_SESSION`].
+static RUN_AGENT: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+
+pub fn set_run_agent(name: Option<&str>) {
+    if let Some(name) = name.and_then(|name| HeaderValue::from_str(name).ok()) {
+        let _ = RUN_AGENT.set(name);
+    }
+}
+
+/// The HTTP client for a command that asks the daemon without a
+/// [`WenlanClient`]: its requests name the run's AI tool and session too.
+pub fn run_http_client() -> reqwest::Client {
+    let mut headers = HeaderMap::new();
+    if let Some(name) = RUN_AGENT.get() {
+        headers.insert("x-agent-name", name.clone());
+    }
+    if let Some(value) = RUN_SESSION
+        .get()
+        .and_then(|session| HeaderValue::from_str(&session.to_string()).ok())
+    {
+        headers.insert(SESSION_HEADER, value);
+    }
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .expect("building Wenlan HTTP client")
 }
 
 pub struct WenlanClient {
@@ -186,6 +230,12 @@ impl WenlanClient {
             http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
         }
         let mut headers = HeaderMap::new();
+        if let Some(session) = RUN_SESSION.get() {
+            headers.insert(
+                SESSION_HEADER,
+                HeaderValue::from_str(&session.to_string()).context("invalid session value")?,
+            );
+        }
         if let Some(agent_name) = agent_name {
             headers.insert(
                 "x-agent-name",
@@ -250,6 +300,16 @@ impl WenlanClient {
         }
         self.session = session;
         Ok(self)
+    }
+
+    /// A client for a request made as the person: of the default headers only
+    /// the session goes with it.
+    fn own_client(&self) -> reqwest::ClientBuilder {
+        let mut headers = HeaderMap::new();
+        if let Some(session) = self.headers.get(SESSION_HEADER) {
+            headers.insert(SESSION_HEADER, session.clone());
+        }
+        reqwest::Client::builder().default_headers(headers)
     }
 
     /// The session this client writes for, if any.
@@ -630,6 +690,10 @@ impl WenlanClient {
     ) -> Result<wenlan_types::HandoffReceipt> {
         if session == self.session.as_ref() {
             self.announce_session().await;
+        } else if self.session.is_some() && session.is_some() {
+            // The file's session replaces the caller's header below, so the
+            // daemon is asked as the caller before anything is sent.
+            self.health().await?;
         }
         let url = format!("{}/api/handoff", self.base_url);
         let mut builder = self.http.post(&url).json(request);
@@ -738,6 +802,21 @@ impl WenlanClient {
         self.get_json("/api/sources", true).await
     }
 
+    /// GET /api/sources/{id}/unreadable-files — its files that were not read,
+    /// or have no page yet, with why.
+    pub async fn unreadable_files(
+        &self,
+        id: &str,
+    ) -> Result<Vec<wenlan_types::sources::UnreadableFile>> {
+        self.get_json(&format!("/api/sources/{id}/unreadable-files"), true)
+            .await
+    }
+
+    /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
+    pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        self.get_json("/api/linked-vaults", true).await
+    }
+
     /// POST /api/sources — register a source. Returns the created `Source`.
     pub async fn add_source(&self, source_type: &str, path: &str) -> Result<Source> {
         let req = serde_json::json!({ "source_type": source_type, "path": path });
@@ -763,6 +842,18 @@ impl WenlanClient {
         let list: wenlan_types::SteepNewListResponse =
             self.get_json("/api/steep/new?limit=1", false).await?;
         Ok(list.total)
+    }
+
+    /// POST /api/import/chat-export — bring in a ChatGPT or Claude export ZIP.
+    pub async fn import_chat_export(
+        &self,
+        path: &str,
+    ) -> Result<wenlan_types::import::ImportChatExportResponse> {
+        self.post_json(
+            "/api/import/chat-export",
+            &wenlan_types::import::ImportChatExportRequest { path: path.into() },
+        )
+        .await
     }
 
     /// POST /api/sources/{id}/sync — sync a registered source, returning stats.
@@ -899,6 +990,16 @@ impl WenlanClient {
         self.delete_segments(&["api", "spaces", name]).await
     }
 
+    /// [`Self::delete_space`] for a Space this computer hosts for a team: its
+    /// members lose access, so only the person may.
+    pub async fn delete_team_space(&self, name: &str) -> Result<()> {
+        let url = self.team_url(&["api", "spaces", name], &[])?;
+        let _: serde_json::Value = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
+        Ok(())
+    }
+
     /// DELETE /api/sources/{id} — stop reading a source. What it already
     /// brought in stays.
     pub async fn remove_source(&self, id: &str) -> Result<()> {
@@ -1002,9 +1103,15 @@ impl WenlanClient {
         .await
     }
 
-    /// PUT /api/agents/{name} — update an agent's metadata.
+    /// PUT /api/agents/{name} — update an agent's metadata. Turning a tool on
+    /// or off, renaming it and setting how far it is trusted are the person's
+    /// alone, so those go as the person, to the daemon on this computer only.
     pub async fn update_agent(&self, name: &str, req: UpdateAgentRequest) -> Result<AgentResponse> {
-        self.put_json(&format!("/api/agents/{}", name), &req).await
+        let path = format!("/api/agents/{}", name);
+        if req.enabled.is_some() || req.display_name.is_some() || req.trust_level.is_some() {
+            return self.put_local_as_person(&path, &req).await;
+        }
+        self.put_json(&path, &req).await
     }
 
     /// GET /api/memory/pending-revisions — staged revisions awaiting human accept/dismiss.
@@ -1128,24 +1235,6 @@ impl WenlanClient {
             )
             .await?;
         Ok(found.activities)
-    }
-
-    /// Archive a page, as the person does in the app.
-    pub(crate) async fn archive_page_as_person(
-        &self,
-        id: &str,
-    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
-        let url = self.team_url(&["api", "pages", id], &[])?;
-        self.team_call_as_person(reqwest::Method::DELETE, url, None)
-            .await
-            .map_err(|error| {
-                // Said to an AI tool, so Wenlan did not take this for the person.
-                if error.to_string().starts_with("page_is_the_persons") {
-                    anyhow::anyhow!(NO_PERSON_KEY)
-                } else {
-                    error
-                }
-            })
     }
 
     /// Put an archived page back, as the person does in the app.
@@ -1889,7 +1978,8 @@ impl WenlanClient {
             "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
         )?;
         let url = format!("{}{path}", self.base_url);
-        let http = reqwest::Client::builder()
+        let http = self
+            .own_client()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -1924,7 +2014,8 @@ impl WenlanClient {
             "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
         )?;
         let url = format!("{}{path}", self.base_url);
-        let http = reqwest::Client::builder()
+        let http = self
+            .own_client()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -2046,9 +2137,9 @@ impl WenlanClient {
             !require_key || key.is_some(),
             "Wenlan could not read the person key. Run this from your own account with the local daemon running."
         );
-        // A client of its own: no default header may ride along, and the
-        // key never goes through a proxy or a redirect.
-        let mut http = reqwest::Client::builder();
+        // A client of its own: of the default headers only the session rides
+        // along, and the key never goes through a proxy or a redirect.
+        let mut http = self.own_client();
         if key.is_some() {
             http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
         }
@@ -2266,9 +2357,9 @@ impl WenlanClient {
             ONLY_YOU_MANAGE_THE_TEAM
         );
         let key = self.person_key().await;
-        // A client of its own: no default header may ride along, and the
-        // key never goes through a proxy or a redirect.
-        let mut http = reqwest::Client::builder();
+        // A client of its own: of the default headers only the session rides
+        // along, and the key never goes through a proxy or a redirect.
+        let mut http = self.own_client();
         if key.is_some() {
             http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
         }
@@ -2314,14 +2405,15 @@ impl WenlanClient {
         req: &wenlan_types::team::TeamStartRequest,
     ) -> Result<wenlan_types::team::TeamStatus> {
         let url = self.team_url(&["api", "team", "start"], &[])?;
-        self.team_call(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
+        self.team_call_as_person(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
             .await
     }
 
     /// `POST /api/team/stop`: turn the team listener off.
     pub async fn team_stop(&self) -> Result<wenlan_types::team::TeamStatus> {
         let url = self.team_url(&["api", "team", "stop"], &[])?;
-        self.team_call(reqwest::Method::POST, url, None).await
+        self.team_call_as_person(reqwest::Method::POST, url, None)
+            .await
     }
 
     /// `GET /api/team/firewall`: on Windows, whether other computers get
@@ -2352,7 +2444,9 @@ impl WenlanClient {
     /// `DELETE /api/team/membership?url=`: this person left the team at `url`.
     pub async fn team_forget_membership(&self, server: &str) -> Result<()> {
         let url = self.team_url(&["api", "team", "membership"], &[("url", server)])?;
-        let _: serde_json::Value = self.team_call(reqwest::Method::DELETE, url, None).await?;
+        let _: serde_json::Value = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
         Ok(())
     }
 
@@ -2375,7 +2469,8 @@ impl WenlanClient {
     ) -> Result<wenlan_types::team::TeamToolsOnServer> {
         let query: Vec<(&str, &str)> = server.map(|url| ("url", url)).into_iter().collect();
         let url = self.team_url(&["api", "team", "my-tools", id], &query)?;
-        self.team_call(reqwest::Method::DELETE, url, None).await
+        self.team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await
     }
 
     /// `GET /api/shared`: everything this Wenlan shares or syncs.
@@ -2406,7 +2501,8 @@ impl WenlanClient {
         let body = serde_json::to_value(&wenlan_types::team::TeamRenameRequest {
             name: name.to_string(),
         })?;
-        self.team_call(reqwest::Method::PUT, url, Some(body)).await
+        self.team_call_as_person(reqwest::Method::PUT, url, Some(body))
+            .await
     }
 
     /// `POST /api/team/members`: add a member; the key is in the answer once.
@@ -2474,7 +2570,8 @@ impl WenlanClient {
             everyone,
             rename_to: None,
         })?;
-        self.team_call(reqwest::Method::POST, url, Some(body)).await
+        self.team_call_as_person(reqwest::Method::POST, url, Some(body))
+            .await
     }
 
     /// `POST /api/team/join`: read a join code and list the Spaces it opens.
@@ -2854,7 +2951,8 @@ impl WenlanClient {
         url: &str,
         body: &B,
     ) -> Result<A> {
-        if !self.names_an_agent() && self.session().is_none() {
+        // `for_local_rules_with_identity` carries a session in the headers only.
+        if !self.names_an_agent() && !self.headers.contains_key(SESSION_HEADER) {
             return self.post_url_as_person(url, body, None, true).await;
         }
         let response = self
@@ -2960,8 +3058,8 @@ const ONLY_YOU_JOIN_A_TEAM: &str = "Only you can join a team. Open the invite li
 
 /// The refusal of the owner's member management to a command that named
 /// an AI tool or runs in an AI session, before the daemon is asked.
-pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change who is on the team and \
-     what they can use. Run this from your own terminal outside an AI session.";
+pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change your team, who is on \
+     it and what they can use. Run this from your own terminal outside an AI session.";
 
 /// A response the daemon answered with a non-success status.
 ///
@@ -3528,6 +3626,80 @@ mod tests {
             assert!(!tool.contains("x-wenlan-caller"), "{tool}");
             assert!(!tool.contains(&key), "{tool}");
         }
+    }
+
+    /// `wenlan agents edit --enabled/--display-name/--trust` goes as the
+    /// person, with the key and no tool name; a description change alone goes
+    /// as before, and a command that names a tool may not turn one on or off.
+    #[tokio::test]
+    async fn turning_a_tool_on_or_off_goes_as_the_person() {
+        use reqwest::header::HeaderValue;
+        let keys = tempfile::tempdir().unwrap();
+        let key = "5e".repeat(32);
+        std::fs::write(wenlan_types::person_key::path_in(keys.path()), &key).unwrap();
+        let answer = serde_json::json!({
+            "id": "a1", "name": "off-bot", "agent_type": "api", "description": null,
+            "enabled": true, "trust_level": "full", "last_seen_at": null,
+            "memory_count": 0, "created_at": 1, "updated_at": 2
+        })
+        .to_string();
+        let (base, served) = crate::commands::page_tools::tests::daemon_answering(vec![answer; 3]);
+        let mut client = WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        use wenlan_types::requests::UpdateAgentRequest;
+        let switch = UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: None,
+        };
+        client.update_agent("off-bot", switch).await.unwrap();
+        let trust = UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: None,
+            trust_level: Some("review".into()),
+            display_name: None,
+        };
+        client.update_agent("off-bot", trust).await.unwrap();
+        let description = UpdateAgentRequest {
+            agent_type: None,
+            description: Some("writes notes".into()),
+            enabled: None,
+            trust_level: None,
+            display_name: None,
+        };
+        client.update_agent("off-bot", description).await.unwrap();
+        client
+            .headers
+            .insert("x-agent-name", HeaderValue::from_static("off-bot"));
+        let named = UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: None,
+        };
+        client.update_agent("off-bot", named).await.unwrap_err();
+        let requests = served.join().unwrap();
+        assert!(
+            requests[0].starts_with("put /api/agents/off-bot "),
+            "{}",
+            requests[0]
+        );
+        assert!(
+            requests[0].contains("x-wenlan-caller: person"),
+            "{}",
+            requests[0]
+        );
+        assert!(requests[0].contains(&key), "{}", requests[0]);
+        assert!(!requests[0].contains("x-agent-name"), "{}", requests[0]);
+        for asked in &requests[..2] {
+            assert!(asked.contains("x-wenlan-caller: person"), "{asked}");
+            assert!(asked.contains(&key), "{asked}");
+        }
+        assert!(!requests[2].contains("x-wenlan-caller"), "{}", requests[2]);
+        assert!(!requests[2].contains(&key), "{}", requests[2]);
     }
 
     fn client_for(base_url: &str) -> WenlanClient {

@@ -13,7 +13,7 @@ or unchanged save. The additive `projection_status` is:
 | Value | Meaning |
 |---|---|
 | `synced` | The latest loaded DB row was projected (or its exact rendered bytes already existed). |
-| `pending` | DB saved; Markdown repair failed or external edits were preserved. `projection_error` gives the reason. |
+| `pending` | DB saved; Markdown repair failed or an external edit that could not be taken in was preserved. `projection_error` gives the reason. |
 | `hidden` | The existing truth gate does not permit automatic projection. |
 | `not_configured` | This server state has no projection root. |
 
@@ -31,12 +31,32 @@ is preserved unless it matches the last written bytes or has already been
 adopted as canonical Page prose. Legacy entries without a digest establish one
 when their prose matches DB; unknown differing prose stays intact.
 
+A write that finds such an edit takes it into the page first and starts over: a
+write made on a named version is then refused as a conflict, and any other lands
+with the edit kept in the page's history.
+
+The page watcher reads an edit made on an older version (the stamp is behind and
+the bytes are not the ones last written) by merging it line by line with the page,
+from the version it was made on. Where both changed the same lines the file's text
+becomes the page and the replaced text stays in its history. A recorded file whose
+front matter is broken or gone is still its page, known by its path. If history does
+not hold the version the edit was made on, the file is left alone. A file one version
+ahead that holds Wenlan's own bytes is a write that stopped before the database had
+it; its text is taken in, recorded as an edit from the folder. Page write requests
+run to the end when the client goes away.
+
+A copy of a page's file does not affect the page: the recorded file stays the page's.
+Once the person writes in the copy, Wenlan's front matter is removed from it and it
+becomes a page of its own. Copies left unedited, and copies of notes the person put
+in the folder, are left alone.
+
 Before replacement, the writer moves the old inode into
 `.wenlan/projection-recovery/`, validates the inode actually moved, and installs
 the new file with a create-only hard link. An external editor recreating the old
 pathname cannot be overwritten. Editors still writing through an open old
-handle keep a reachable recovery file. These recovery copies are retained; this
-change does not automatically merge them or delete them. A reader can briefly
+handle keep a reachable recovery file. These recovery copies are retained and
+never merged; only deleting the page permanently removes that page's copies
+here and in `archive/`. A reader can briefly
 observe a missing pathname during installation, but never partial new prose.
 Filesystems without hard-link support report `pending` and preserve the DB save.
 

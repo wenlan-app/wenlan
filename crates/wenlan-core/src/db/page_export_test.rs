@@ -496,3 +496,217 @@ async fn page_export_non_indexed_references_are_not_newly_historical() {
         );
     }
 }
+
+/// A memory deleted for good leaves none of its words in what outlives it: the
+/// saved exports of a page that cited it, a link read from it, the history.
+/// The same goes, a day later, for one an earlier version deleted.
+#[tokio::test]
+async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
+    for earlier_version in [false, true] {
+        let (db, dir) = test_db().await;
+        db.create_space("Research", None, false).await.unwrap();
+        db.upsert_documents(vec![crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "mem_pay".into(),
+            title: "Alice zebra salary".into(),
+            content: "Alice zebra salary".into(),
+            space: Some("Research".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let mut entities = Vec::new();
+        for name in ["Alice", "Acme"] {
+            let id = db
+                .store_entity(name, "person", Some("Research"), Some("test"), Some(0.9))
+                .await
+                .unwrap();
+            entities.push(id);
+        }
+        db.create_relation_with_span(
+            &entities[0],
+            &entities[1],
+            "works_on",
+            Some("test"),
+            Some(0.9),
+            Some("Alice zebra salary"),
+            Some("mem_pay"),
+            Some("zebra salary"),
+            Some("Alice zebra salary"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        // What an earlier version kept of a link, and of one that was replaced.
+        db.export_fixture_sql(
+            "INSERT INTO relations (id, from_entity, to_entity, relation_type, created_at,
+                                    explanation, source_memory_id)
+             VALUES ('old', 'a', 'b', 'knows', 1, 'zebra salary', ?1)",
+            "mem_pay",
+        )
+        .await;
+        db.export_fixture_sql(
+            "INSERT INTO vocab_heal_ledger (id, kind, old_value, new_value, pre_image, created_at)
+             VALUES ('renamed', 'relation', 'a', 'b', ?1, 1)",
+            r#"[{"explanation":"zebra salary","source_memory_id":"mem_pay"},{"explanation":"kept","source_memory_id":"mem_team"}]"#,
+        )
+        .await;
+        let replaced =
+            r#"{"archived":{"explanation":"zebra salary","source_memory_id":"mem_pay"}}"#;
+        db.log_agent_activity("test", "relation_supersede_auto", &[], None, replaced)
+            .await
+            .unwrap();
+        let mut cited = citation();
+        cited.locator = "mem_pay".into();
+        {
+            let conn = db.conn.lock().await;
+            conn.execute("INSERT INTO pages(id,title,content,source_memory_ids,version,status,created_at,last_compiled,last_modified,space,workspace,citations,incarnation) VALUES('page','Pay','Claim [1]','[\"mem_pay\"]',1,'active','2026-01-01','2026-01-01','2026-01-01','Research','Research',?1,'incarnation1')",[serde_json::to_string(&vec![cited]).unwrap()]).await.unwrap();
+        }
+        let before = db.capture_page_export("page", &scope()).await.unwrap();
+        assert_eq!(before.sources[0].title, "Alice zebra salary");
+        // Forgetting can be undone, so it takes nothing.
+        db.forget_memory("mem_pay", "person", "forgot \"Alice zebra salary\"")
+            .await
+            .unwrap();
+        db.erase_deleted_memory_words().await.unwrap();
+        let kept = db
+            .page_export_bundle("page", &before.id, &scope())
+            .await
+            .unwrap();
+        assert_eq!(kept.sources[0].title, "Alice zebra salary");
+
+        if earlier_version {
+            db.delete_by_source_id("memory", "mem_pay").await.unwrap();
+            let gone = ["mem_pay".to_string()];
+            db.log_agent_activity(
+                "person",
+                "forget",
+                &gone,
+                None,
+                "destroyed \"Alice zebra salary\"",
+            )
+            .await
+            .unwrap();
+            assert!(db.erase_deleted_memory_words().await.unwrap() > 0);
+            assert_eq!(db.erase_deleted_memory_words().await.unwrap(), 0);
+        } else {
+            db.delete_memory_permanently("mem_pay").await.unwrap();
+        }
+        // Another memory states the link again: it is that memory's now, so the
+        // daily pass leaves its words alone.
+        db.create_relation_with_span(
+            &entities[0],
+            &entities[1],
+            "works_on",
+            Some("test"),
+            Some(0.95),
+            Some("Alice leads Acme"),
+            Some("mem_team"),
+            Some("leads Acme"),
+            Some("Alice leads Acme"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        db.erase_deleted_memory_words().await.unwrap();
+        {
+            let conn = db.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM edges WHERE valid_until IS NULL
+                      AND json_extract(payload, '$.source_memory_id') = 'mem_team'
+                      AND json_extract(payload, '$.explanation') = 'Alice leads Acme'",
+                    (),
+                )
+                .await
+                .unwrap();
+            let live: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            assert_eq!(live, 1);
+        }
+        // The export still opens, and keeps its reference.
+        let after = db
+            .page_export_bundle("page", &before.id, &scope())
+            .await
+            .unwrap();
+        assert_eq!(after.sources[0].source_id, "mem_pay");
+        assert_eq!(after.sources[0].title, "Deleted memory");
+        assert_eq!(after.content, "Claim [1]");
+
+        let conn = db.conn.lock().await;
+        for (table, column) in [
+            ("app_metadata", "value"),
+            ("edges", "payload"),
+            ("relations", "explanation"),
+            ("vocab_heal_ledger", "pre_image"),
+            ("agent_activity", "detail"),
+        ] {
+            let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} LIKE '%zebra%'");
+            let mut rows = conn.query(&sql, ()).await.unwrap();
+            let left: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            drop(rows);
+            assert_eq!(left, 0, "{table}, earlier version: {earlier_version}");
+        }
+        let mut rows = conn
+            .query(
+                "SELECT pre_image FROM vocab_heal_ledger WHERE id = 'renamed'",
+                (),
+            )
+            .await
+            .unwrap();
+        let renamed: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        assert_eq!(
+            renamed,
+            r#"[{"source_memory_id":"mem_pay"},{"explanation":"kept","source_memory_id":"mem_team"}]"#
+        );
+        drop(rows);
+        drop(conn);
+        drop(dir);
+    }
+}
+
+/// An export that cannot be read is removed when it names a memory deleted for
+/// good, or is cut off so that nobody can tell; one about other memories stays.
+#[tokio::test]
+async fn a_memory_deleted_for_good_takes_the_unreadable_exports_that_may_name_it() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_pay".into(),
+        title: "Alice zebra salary".into(),
+        content: "Alice zebra salary".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    for (key, value) in [
+        (
+            "names_it",
+            r#"{"sources":[{"title":"Alice zebra salary","source_id":"mem_pay"}]}"#,
+        ),
+        ("cut_off", r#"{"sources":[{"title":"Alice zebra sal"#),
+        (
+            "other",
+            r#"{"sources":[{"title":"Lunch","source_id":"mem_pay_10"}]}"#,
+        ),
+    ] {
+        db.export_fixture_sql(
+            &format!("INSERT INTO app_metadata(key,value) VALUES('export_v1:bundle:{key}',?1)"),
+            value,
+        )
+        .await;
+    }
+    db.delete_memory_permanently("mem_pay").await.unwrap();
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT key FROM app_metadata WHERE key LIKE 'export_v1:bundle:%'",
+            (),
+        )
+        .await
+        .unwrap();
+    let left: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+    assert_eq!(left, "export_v1:bundle:other");
+    assert!(rows.next().await.unwrap().is_none());
+}

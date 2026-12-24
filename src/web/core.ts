@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Production browser implementation of @tauri-apps/api/core.
 
-import { liveInvoke } from "./live-invoke";
+import { liveInvoke, pageFileUrl } from "./live-invoke";
 
 export async function invoke(
   command: string,
-  args?: Record<string, unknown>,
+  args?: Record<string, unknown> | Uint8Array,
+  options?: { headers?: Record<string, string> },
 ): Promise<unknown> {
+  if (args instanceof Uint8Array) {
+    // A raw body, as the app sends one: its file name rides in a header.
+    return liveInvoke(command, { bytes: args, name: decodeURIComponent(options?.headers?.["x-file-name"] ?? "") });
+  }
   return liveInvoke(command, args);
 }
 
+/** The page cannot open files by path: Wenlan serves the ones a page shows. */
 export function convertFileSrc(path: string): string {
-  return path;
+  return path.startsWith("/api/") ? path : pageFileUrl(path);
 }
 
 export const isTauri = () => false;

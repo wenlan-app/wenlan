@@ -15,7 +15,7 @@ fn page(id: &str, title: &str, space: Option<&str>, body: &str) -> CopyPage {
 }
 
 fn run(dir: &Path, pages: &[CopyPage], state: &mut CopyState) -> CopyResult {
-    write_reading_copy(dir, pages, state, "2026-11-11", UNFILED).unwrap()
+    write_reading_copy(dir, pages, &HashSet::new(), state, "2026-11-11", UNFILED).unwrap()
 }
 
 fn read(dir: &Path, rel: &str) -> String {
@@ -131,7 +131,7 @@ fn unsafe_names_are_sanitized() {
     run(tmp.path(), &pages, &mut st);
     assert!(tmp.path().join("Spacex/abcdefghij.md").exists());
     assert!(tmp.path().join("W/CON_.md").exists());
-    assert!(tmp.path().join("W/nul.txt_.md").exists());
+    assert!(tmp.path().join("W/nul_.txt.md").exists());
     assert!(tmp.path().join("W/d4.md").exists());
     for rel in st.files.keys() {
         let name = rel.rsplit('/').next().unwrap();
@@ -168,6 +168,15 @@ fn mass_removal_is_held_back() {
     assert_eq!(r.removed, 0);
     assert_eq!(st.files.len(), 30);
     assert!(tmp.path().join("W/P0.md").exists());
+
+    // What the person deleted for good goes all the same; the rest stays.
+    let deleted: HashSet<String> = pages[..5].iter().map(|page| page.id.clone()).collect();
+    let r = write_reading_copy(tmp.path(), &[], &deleted, &mut st, "2026-11-11", UNFILED).unwrap();
+    assert_eq!((r.removed, r.removal_held_back), (5, true));
+    assert!(!tmp.path().join("W/P0.md").exists());
+    assert!(tmp.path().join("W/P29.md").exists());
+    let r = run(tmp.path(), &pages[5..], &mut st);
+    assert_eq!((r.removed, r.removal_held_back), (0, false));
 
     // 21 of 100 is more than 20 but not more than half: allowed.
     let tmp = tempfile::tempdir().unwrap();
@@ -240,20 +249,36 @@ fn instructions_written_once_and_on_change() {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = CopyState::default();
     let pages = vec![page("a1", "A", Some("W"), "x")];
-    write_reading_copy(tmp.path(), &pages, &mut st, "T1", UNFILED).unwrap();
+    write_reading_copy(tmp.path(), &pages, &HashSet::new(), &mut st, "T1", UNFILED).unwrap();
     let text = read(tmp.path(), INSTRUCTIONS_FILE);
     assert!(text.contains("T1") && text.contains("收件匣"));
     assert!(!tmp.path().join("收件匣").exists());
-    write_reading_copy(tmp.path(), &pages, &mut st, "T2", UNFILED).unwrap();
+    write_reading_copy(tmp.path(), &pages, &HashSet::new(), &mut st, "T2", UNFILED).unwrap();
     assert!(
         read(tmp.path(), INSTRUCTIONS_FILE).contains("T1"),
         "no change, no rewrite"
     );
     let changed = vec![page("a1", "A", Some("W"), "y")];
-    write_reading_copy(tmp.path(), &changed, &mut st, "T3", UNFILED).unwrap();
+    write_reading_copy(
+        tmp.path(),
+        &changed,
+        &HashSet::new(),
+        &mut st,
+        "T3",
+        UNFILED,
+    )
+    .unwrap();
     assert!(read(tmp.path(), INSTRUCTIONS_FILE).contains("T3"));
     fs::remove_file(tmp.path().join(INSTRUCTIONS_FILE)).unwrap();
-    write_reading_copy(tmp.path(), &changed, &mut st, "T4", UNFILED).unwrap();
+    write_reading_copy(
+        tmp.path(),
+        &changed,
+        &HashSet::new(),
+        &mut st,
+        "T4",
+        UNFILED,
+    )
+    .unwrap();
     assert!(read(tmp.path(), INSTRUCTIONS_FILE).contains("T4"));
 }
 

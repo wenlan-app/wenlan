@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page as BrowserPage } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { openWikiNote, sectionList } from "./helpers/wikiWorkspace";
+import { docsTree, openWikiNote, showWikiFolders } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 const evidenceDirectory = process.env.WENLAN_UI_EVIDENCE_DIR || "/tmp/wenlan-wiki-ui-evidence";
@@ -41,12 +42,8 @@ async function openWiki(page: BrowserPage, locale: "en" | "zh-Hant", theme: "dar
   });
   await page.goto("/");
 
-  if ((page.viewportSize()?.width ?? 0) < 900) {
-    await page.getByTitle(locale === "zh-Hant" ? "顯示側邊欄" : "Show sidebar").click();
-  }
-  const primaryNavigation = page.getByRole("navigation", { name: locale === "zh-Hant" ? "主要導覽" : "Primary navigation" });
-  await primaryNavigation.getByRole("button", { name: locale === "zh-Hant" ? "文件" : "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: locale === "zh-Hant" ? "文件" : "Docs", exact: true })).toBeVisible();
+  await openPrimaryDestination(page, locale === "zh-Hant" ? "文件" : "Docs");
+  await expect(page.getByRole("heading", { level: 1, name: locale === "zh-Hant" ? "頁面" : "Pages", exact: true })).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 900) await page.waitForTimeout(250);
   return browserErrors;
 }
@@ -57,7 +54,9 @@ async function openWiki(page: BrowserPage, locale: "en" | "zh-Hant", theme: "dar
 // detail-info-content.spec.ts and spaces-navigation.visual.spec.ts.
 for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as const)for(const width of [1280,375])test(`Wiki reading workspace ${locale} ${theme} ${width}`,async({page},info)=>{
  await page.setViewportSize({width,height:900});const errors=await openWiki(page,locale,theme,"cards");
- const right=page.locator(".wiki-workspace-reading"),tree=sectionList(page,"docs");
+ const right=page.locator(".wiki-workspace-reading"),tree=docsTree(page);
+ // In a narrow window the tree waits behind its button.
+ if(width===375) await showWikiFolders(page);
  await expect(right.locator(".wiki-table, .asset-card, .wiki-folder-lenses")).toHaveCount(0);
  await expect(page.locator(".note-tab-create")).toBeVisible();
  await expect(tree).toBeVisible();
@@ -65,10 +64,9 @@ for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as co
  await tree.getByRole("button",{name:"Research",exact:true}).click();
  await expect(tree.getByTitle("Memory provenance",{exact:true})).toBeVisible();
  await expect(tree.getByTitle("Local-first architecture",{exact:true})).toHaveCount(0);
- // The list names the page once; only the Docs folder tree beside it (UX-FIND-4) may name it again.
+ // The tree is the one list: it names the page once (UX-FIND-4).
  await expect(tree.getByText("Memory provenance",{exact:true})).toHaveCount(1);
- await expect(page.locator(".wiki-workspace-directory").getByText("Memory provenance",{exact:true})).toHaveCount(1);
- await tree.getByRole("button",{name:"Pages",exact:true}).click();
+ await tree.getByRole("button",{name:"Pages",exact:true}).and(tree.locator(".notes-inventory-scope")).click();
  await expect(tree.getByTitle("Local-first architecture",{exact:true})).toBeVisible();
  await expect(tree.getByTitle("Nash Su",{exact:true})).toHaveCount(0);
  await expect(tree.getByTitle("Grace Hopper",{exact:true})).toHaveCount(0);

@@ -35,8 +35,8 @@ Wenlan reads the Markdown pages in `pages/` and `journals/`. Outlines become pla
 1. Request an export from your AI account:
    - **ChatGPT:** Settings → Data controls → Export data. [Official instructions](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data).
    - **Claude:** Settings → Privacy → Export data. [Official instructions](https://support.claude.com/en/articles/9450526-export-your-claude-data).
-2. Download the export, then drop the ZIP into **Import chat history**, or choose the file there. You do not need to unzip it.
-3. Check the import result. Previously imported conversations are skipped; further processing may continue in the background.
+2. Download the export, then drop the ZIP into **Import chat history**, or choose the file there. In a terminal, run `wenlan sources add <file>.zip`. You do not need to unzip it.
+3. Check the import result. A conversation you imported before gets only the messages it does not have yet, in the Space it is in now, and is skipped when there are none. A conversation whose text you replaced in Wenlan is left as it is. Further processing may continue in the background.
 
 This imports paired user and assistant text, not attachments or other multimodal content. If Claude provides a manifest JSON, download the conversation ZIPs listed in it and import each ZIP; the manifest itself cannot be imported. This is a snapshot import, not a live connection to your AI account.
 

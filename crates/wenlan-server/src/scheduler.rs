@@ -2065,6 +2065,14 @@ pub fn spawn_scheduler(
                         external_llm.as_ref(),
                         llm.as_ref(),
                     );
+                    // Background AI off resolves no provider either.
+                    let prep_only = everyday_provider.is_none();
+                    if prep_only {
+                        write_signal.import_priority_keep_preparing_documents();
+                    }
+                    let import_snapshot = write_signal
+                        .import_priority_snapshot()
+                        .unwrap_or(import_snapshot);
                     let turn = plan_import_lane_turn(
                         &import_snapshot,
                         chrono::Utc::now().timestamp(),
@@ -2107,29 +2115,50 @@ pub fn spawn_scheduler(
                                     };
                                     let processing_generation = current.generation;
                                     if turn == ImportLaneTurn::DocumentPrep {
-                                        let report = run_import_document_prep_slice(
+                                        let (prepared, report) = run_import_document_prep_turn(
                                             &db,
                                             &prompts,
                                             &knowledge_path,
                                             &mut document_prep_claim_log,
+                                            IMPORT_DOCUMENT_PREP_TURN,
+                                            &shutdown,
                                         )
                                         .await;
+                                        if prepared > 0
+                                            && report.outcome != DocumentPrepOutcome::Prepared
+                                        {
+                                            write_signal.import_priority_note_document(
+                                                processing_generation,
+                                                DocumentPrepOutcome::Prepared,
+                                                chrono::Utc::now().timestamp(),
+                                            );
+                                        }
                                         write_signal.import_priority_note_document(
                                             processing_generation,
                                             report.outcome,
                                             chrono::Utc::now().timestamp(),
                                         );
-                                        import_work_ran = !matches!(
-                                            report.outcome,
-                                            DocumentPrepOutcome::Idle
-                                                | DocumentPrepOutcome::ClaimFailed
-                                        );
+                                        import_work_ran = prepared > 0
+                                            || !matches!(
+                                                report.outcome,
+                                                DocumentPrepOutcome::Idle
+                                                    | DocumentPrepOutcome::ClaimFailed
+                                            );
                                         // A prepared document is material the
                                         // page writer has not seen yet: keep
                                         // the lane open for it, up to its
-                                        // hard cap. On demand has no page
-                                        // writer, so its lane is unchanged.
-                                        if prep_extends_import_lane(report.outcome, synthesis_pin) {
+                                        // hard cap. So does prep that runs
+                                        // alone (see `prep_extends_import_lane`).
+                                        let turn_outcome = if prepared > 0 {
+                                            DocumentPrepOutcome::Prepared
+                                        } else {
+                                            report.outcome
+                                        };
+                                        if prep_extends_import_lane(
+                                            turn_outcome,
+                                            synthesis_pin,
+                                            prep_only,
+                                        ) {
                                             match write_signal
                                                 .extend_import_priority(
                                                     &db,
@@ -2148,7 +2177,7 @@ pub fn spawn_scheduler(
                                         }
                                         if import_work_ran {
                                             tracing::info!(
-                                            "[scheduler] import priority document_prep done outcome={:?} slice={} panicked={} elapsed_ms={}",
+                                            "[scheduler] import priority document_prep done prepared={prepared} outcome={:?} slice={} panicked={} elapsed_ms={}",
                                             report.outcome,
                                             current.ambient_slices.saturating_add(1),
                                             report.panicked,
@@ -2726,10 +2755,11 @@ pub fn spawn_scheduler(
                     }
                     let report = wenlan_core::housekeeping::run_housekeeping(&db, now_epoch).await;
                     tracing::info!(
-                        "[scheduler] housekeeping: decayed={} promoted={} rejections_pruned={} orphaned_page_sources={} hub_links_removed={} archived_primaries_refiled={} evicted={} errors={:?}",
+                        "[scheduler] housekeeping: decayed={} promoted={} rejections_pruned={} search_words_erased={} orphaned_page_sources={} hub_links_removed={} archived_primaries_refiled={} evicted={} errors={:?}",
                         report.memories_decayed,
                         report.memories_promoted,
                         report.rejections_pruned,
+                        report.search_words_erased,
                         report.orphaned_page_sources,
                         report.hub_links_removed,
                         report.archived_primaries_refiled,

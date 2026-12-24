@@ -9,7 +9,7 @@ async fn global_routes_enforce_scope_contracts() {
 }
 
 #[tokio::test]
-async fn refinery_queue_filters_research_payloads_and_preserves_legacy_generic_scope() {
+async fn refinery_queue_filters_research_payloads_and_lists_generic_cards_only_unscoped() {
     space_scoping::record_cases::refinery_queue_research_payloads_are_scoped().await;
 }
 

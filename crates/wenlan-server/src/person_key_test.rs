@@ -502,6 +502,81 @@ async fn team_library_draft_and_spaces_are_routed_person_only() {
         .members
         .values()
         .any(|open| open[0].space == "Product"));
+
+    // The owner's own app lists and opens what lives only in the team library.
+    let owner = wenlan_core::team::read_team(&wenlan_core::team::team_path())
+        .unwrap()
+        .members[0]
+        .id
+        .clone();
+    let publish = |title: &str, space_id: Option<String>| {
+        let preview = library
+            .preview(
+                &owner,
+                wenlan_types::team_library::TeamPublication {
+                    kind: wenlan_types::team_library::TeamItemKind::Page,
+                    title: title.into(),
+                    body: "Shared words.".into(),
+                    authorship: None,
+                    space_id,
+                    item_id: None,
+                    expected_revision: None,
+                    memories: Vec::new(),
+                    private_source: false,
+                    brief: false,
+                },
+            )
+            .unwrap();
+        library.publish(&owner, preview).unwrap()
+    };
+    let space = library.reader(&owner, None).unwrap().space("Product");
+    let whole = publish("For everyone", None);
+    publish("For Product", space);
+    let read = |path: String, agent: bool| {
+        let app = app.clone();
+        async move {
+            let mut request = HttpRequest::builder()
+                .uri(path)
+                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                .header(PERSON_KEY_HEADER, key);
+            if agent {
+                request = request.header("x-agent-name", "claude-code");
+            }
+            let response = app
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
+            )
+        }
+    };
+    let (_, listed) = read("/api/team/joined/library".into(), false).await;
+    assert_eq!(listed["teams"].as_array().unwrap().len(), 1);
+    let team = &listed["teams"][0];
+    assert_eq!(team["library"]["state"], "ready");
+    assert_eq!(team["library"]["team_pages"][0]["title"], "For everyone");
+    assert_eq!(team["library"]["spaces"][0]["space"]["name"], "Product");
+    assert_eq!(
+        team["library"]["spaces"][0]["pages"][0]["title"],
+        "For Product"
+    );
+    let page_path = format!("/api/team/joined/{}/pages/{}", whole.team_id, whole.item_id);
+    let (_, opened) = read(page_path.clone(), false).await;
+    assert_eq!(opened["state"], "ready");
+    assert_eq!(opened["page"]["body"], "Shared words.");
+    let (_, gone) = read(
+        format!("/api/team/joined/{}/pages/no-such-page", whole.team_id),
+        false,
+    )
+    .await;
+    assert_eq!(gone["state"], "not_shared");
+    assert_eq!(read(page_path, true).await.0, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -1536,6 +1611,25 @@ async fn team_member_routes_refuse_an_ai_tool() {
             r#"{"admin":true}"#,
         ),
         ("DELETE", format!("/api/team/members/{id}"), ""),
+        // Running the team, and this person's own place in one.
+        ("PUT", "/api/team".to_string(), r#"{"name":"New"}"#),
+        (
+            "POST",
+            "/api/team/spaces".to_string(),
+            r#"{"space":"Notes"}"#,
+        ),
+        (
+            "POST",
+            "/api/team/start".to_string(),
+            r#"{"name":"New","person":"Owner"}"#,
+        ),
+        ("POST", "/api/team/stop".to_string(), ""),
+        ("DELETE", "/api/team/my-tools/x".to_string(), ""),
+        (
+            "DELETE",
+            "/api/team/membership?url=http%3A%2F%2Fteam.test%3A7879".to_string(),
+            "",
+        ),
         // Joining a team, both ways.
         (
             "POST",
@@ -1585,6 +1679,12 @@ async fn team_member_routes_refuse_an_ai_tool() {
             let changed = std::fs::read(&path).unwrap() != before;
             let expected = if uri.ends_with("/admin") {
                 crate::team_routes::ONLY_THE_PERSON_GRANTS_ADMIN
+            } else if ["/team", "/spaces", "/start", "/stop", "/my-tools/x"]
+                .iter()
+                .any(|end| uri.ends_with(end))
+                || *method == "DELETE" && uri.contains("/membership?")
+            {
+                crate::team_routes::ONLY_THE_PERSON_RUNS_THE_TEAM
             } else if uri.ends_with("/membership") || uri.ends_with("/shared/sync") {
                 crate::team_routes::ONLY_THE_PERSON_JOINS
             } else {
@@ -1616,6 +1716,7 @@ async fn team_member_routes_refuse_an_ai_tool() {
     assert_eq!(response.status(), StatusCode::OK);
     // The person changes the team as before, and makes Amy an admin.
     for (method, uri, body) in [
+        ("PUT", "/api/team".to_string(), r#"{"name":"New"}"#),
         (
             "PUT",
             format!("/api/team/members/{id}"),

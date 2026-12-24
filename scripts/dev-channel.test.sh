@@ -8,6 +8,8 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP_ROOT=$(mktemp -d)
+# The product check refuses a home reached through a link, and macOS's temp folder is one.
+TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
 
 VERSION=0.22.10
@@ -217,6 +219,7 @@ run() {
     ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
     ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
     WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
+    ${PRODUCT_CHECK_KEEP:+PRODUCT_CHECK_KEEP="$PRODUCT_CHECK_KEEP"} \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -301,6 +304,43 @@ run "$root" update >"$root/out" 2>&1 || true
 check "a port taken mid-swap is reported" 'grep -q "was taken by $STABLE_EXE" "$root/out"'
 check "a port taken mid-swap leaves data alone" '[ "$(db "$root")" = "after a" ] && ! ls -d "$(dev "$root")"/broken-* >/dev/null 2>&1'
 check "a port taken mid-swap is retried (not marked failed)" '[ ! -f "$(dev "$root")/failed-cccccccc" ]'
+
+# 7b. The old build is started again while the data is copied: it is stopped,
+# the data is copied again, and the update still goes through.
+root=$(make_fixture restarted)
+echo aaaaaaaa11 >"$root/state/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+cat >"$root/fake-bin/cp" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -cRH ] && [ -s "$root/state/restarts" ]; then
+  sed -i.bak 1d "$root/state/restarts"
+  serve 7878 $VERSION+gaaaaaaaa "$(dev "$root")/builds/aaaaaaaa/wenlan-server"
+  [ ! -f "$root/state/copy-fails" ] || exit 1
+fi
+[ "\$1" != -RH ] || [ ! -f "$root/state/copy-fails" ] || [ ! -s "$root/state/7878" ] || exit 1
+exec /bin/cp "\$@"
+EOF
+chmod +x "$root/fake-bin/cp"
+echo bbbbbbbb22 >"$root/state/main_sha"
+echo 1 >"$root/state/restarts"
+before=$(nbackups "$root")
+run "$root" update >"$root/out" 2>&1 || true
+check "a daemon started during the backup does not stop the update" \
+  'grep -q "copying again" "$root/out" && [ "$(served_by "$root")" = "$(dev "$root")/builds/bbbbbbbb/wenlan-server" ]'
+check "the copy made while it ran is not kept" '[ "$(nbackups "$root")" -eq "$((before + 1))" ]'
+echo cccccccc33 >"$root/state/main_sha"
+echo 1 >"$root/state/restarts"
+touch "$root/state/copy-fails"
+run "$root" update >"$root/out" 2>&1 || true
+check "a copy that failed because a daemon started is taken again" \
+  '[ "$(served "$root")" = "$VERSION+gcccccccc" ] && [ "$(nbackups "$root")" -eq "$((before + 2))" ]'
+rm -f "$root/state/copy-fails"
+echo dddddddd44 >"$root/state/main_sha"
+seq 1 20 >"$root/state/restarts"
+run "$root" update >"$root/out" 2>&1 || true
+check "a daemon started again every time leaves the live build serving" \
+  'grep -q "three times; nothing changed" "$root/out" && [ "$(served "$root")" = "$VERSION+gcccccccc" ] && [ ! -f "$(dev "$root")/failed-dddddddd" ]'
+check "none of its copies is kept" '[ "$(nbackups "$root")" -eq "$((before + 2))" ]'
 
 # 8. A daemon that keeps running after stop: nothing changes.
 root=$(make_fixture sticky)
@@ -610,7 +650,7 @@ check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 # main's own copy of the script, on main's build, in the background.
 rm -f "$(dev "$root")/previews.off"
 mkdir -p "$(dev "$root")/src/scripts"
-for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
   echo "# $f" >"$(dev "$root")/src/scripts/$f"
 done
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"
@@ -619,7 +659,7 @@ check "the product check does not start in the day" '[ ! -e "$root/state/product
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --embed-cache " "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
 check "the product check runs from its own copy of main's scripts" \
   '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
@@ -654,6 +694,21 @@ rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-d
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
 check "a build without every check script skips the night" '[ ! -e "$root/state/product-check.log" ]'
+# The real check scripts take what the nightly passes them and get as far as the
+# page. The daemons are the fixture's fakes, and product_check.py stays a stub.
+rm -rf "$(dev "$root")/product-check"
+for f in product-check.sh real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
+  cp "$REPO_ROOT/scripts/$f" "$(dev "$root")/src/scripts/$f"
+done
+mkdir -p "$root/home/Library/Application Support/wenlan/memorydb/fastembed_cache"
+# A fake gh, so the publish step can never reach the real one.
+printf '#!/usr/bin/env bash\n' >"$root/fake-bin/gh"; chmod +x "$root/fake-bin/gh"
+# Kept, so that the seal of a setup can be read here.
+PRODUCT_CHECK_KEEP=1 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+night="$(dev "$root")/product-check/$(date +%Y-%m-%d)/nightly.log"
+for _ in $(seq 60); do grep -q " page: " "$night" 2>/dev/null && break; /bin/sleep 0.5; done
+check "the real check scripts run as the nightly starts them" \
+  'grep -q " page: " "$night" && ls "$root"/home/wenlan-real-copy/product-check/*/setups/fresh.*/.sealed >/dev/null'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

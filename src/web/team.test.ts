@@ -16,6 +16,7 @@ import {
   teamProviders,
 } from "./team";
 import { teamAccessFor } from "./teamAccess";
+import { markPageShown, pageLastShown } from "../lib/lastLooked";
 
 function at(path: string) {
   window.history.pushState({}, "", path);
@@ -175,7 +176,9 @@ describe("team-member mode", () => {
     window.localStorage.setItem(TEAM_KEY_STORAGE, "key-123");
     const assign = vi.fn();
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign } as Location);
+    window.localStorage.setItem("wenlan:recent-pages:v1", "[]");
     forgetTeamKey();
+    expect(window.localStorage.getItem("wenlan:recent-pages:v1")).toBeNull();
     expect(window.localStorage.getItem(TEAM_KEY_STORAGE)).toBeNull();
     expect(readTeamKey()).toBeNull();
     expect(assign).toHaveBeenCalledWith("/app");
@@ -255,6 +258,14 @@ describe("who this browser is", () => {
     at("/");
   });
 
+  it("does not send a member's files to the owner's address", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(liveInvoke("page_attachments_dir")).resolves.toBeNull();
+    await expect(liveInvoke("attach_bytes_to_page", { bytes: new Uint8Array([1]), name: "a.png" })).rejects.toThrow(TeamCallUnavailable);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("tries the browser session when there is no key, and a 401 means signed out", async () => {
     const fetch = vi.fn(async () => new Response("", { status: 401 }));
     vi.stubGlobal("fetch", fetch);
@@ -312,7 +323,16 @@ describe("who this browser is", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     const assign = vi.fn();
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, assign } as Location);
+    const opened = ["wenlan:recent-pages:v1", "wenlan:recent-places:v1", "wenlan:recent-spaces:v1"];
+    for (const key of opened) window.localStorage.setItem(key, "[]");
+    markPageShown("private", "page-a", 3);
+    markPageShown("team:one", "page-b", 5);
+    window.localStorage.setItem("wenlan-theme", "dark");
     await signOutBrowser();
+    // The next person here does not see what this one opened; settings stay.
+    expect(opened.map((key) => window.localStorage.getItem(key))).toEqual([null, null, null]);
+    expect([pageLastShown("private", "page-a"), pageLastShown("team:one", "page-b")]).toEqual([undefined, undefined]);
+    expect(window.localStorage.getItem("wenlan-theme")).toBe("dark");
     expect(asked(fetch)[asked(fetch).length - 1]).toMatchObject({ url: "/auth/logout", init: { method: "POST", credentials: "same-origin" } });
     expect(assign).toHaveBeenCalledWith("/app");
     await teamMe();

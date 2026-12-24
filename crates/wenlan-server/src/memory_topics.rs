@@ -171,8 +171,8 @@ pub(crate) async fn waits_for(state: &SharedState) -> Option<MemoryTopicProblem>
     if !wenlan_core::config::load_config().background_ai_enabled() {
         return Some(MemoryTopicProblem::OnDemand);
     }
-    let model = crate::things_intake::group_model(state).await;
-    model.is_none().then_some(MemoryTopicProblem::NoModel)
+    let ready = crate::things_intake::group_model_ready(state).await;
+    (!ready).then_some(MemoryTopicProblem::NoModel)
 }
 
 async fn run(
@@ -268,6 +268,12 @@ async fn sort_next_project(
     let failed = sorts
         .of(&project)
         .is_some_and(|sort| sort.problem.is_some());
+    if failed && !model.is_available() {
+        // A background model reads as unavailable once background AI is
+        // off: refused, so as if never asked.
+        sorts.lock().remove(&project);
+        return Ok(false);
+    }
     if failed {
         sorts.first_sort_failed(&project);
     }

@@ -15,6 +15,254 @@ use wenlan_types::responses::{
     PendingRevisionItem, RevisionTargetKind,
 };
 
+#[tokio::test]
+async fn recent_changes_default_bytes_and_per_version_envelope() {
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    let page_id = common::create_page_fixture(
+        &db,
+        "Recent change contract",
+        "A fixed body.",
+        None,
+        &[],
+        "authored",
+    )
+    .await;
+    let fixture = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap();
+    fixture.connect().unwrap().execute(
+        "UPDATE pages SET created_at = '2024-01-02T03:04:05Z', last_modified = '2024-01-02T03:04:05Z' WHERE id = ?1",
+        libsql::params![page_id.as_str()],
+    ).await.unwrap();
+
+    let (status, bytes) = request_bytes(&router, "/api/pages/recent-changes", false, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, format!(
+        "[{{\"page_id\":\"{page_id}\",\"title\":\"Recent change contract\",\"change_kind\":\"created\",\"changed_at_ms\":1704164645000,\"edited_by\":\"agent_create\"}}]"
+    ).as_bytes());
+
+    let (status, body): (StatusCode, serde_json::Value) = request_typed(
+        &router,
+        "/api/pages/recent-changes?per_version=true&limit=10",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["cut_short"], false);
+    assert_eq!(body["changes"][0]["page_id"], page_id);
+}
+
+#[tokio::test]
+async fn per_version_limit_goes_above_the_default_cap_up_to_the_maximum() {
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    let page_id = common::create_page_fixture(&db, "T", "body", None, &[], "authored").await;
+    libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n(v) AS (VALUES(2) UNION ALL SELECT v + 1 FROM n WHERE v < 1200) \
+             INSERT INTO page_history (page_id, version, content, edited_by, created_at) \
+             SELECT ?1, v, '', 'manual_edit', v FROM n",
+            libsql::params![page_id.as_str()],
+        )
+        .await
+        .unwrap();
+
+    for (asked, expected) in [(150, 150), (5000, 1000), (0, 1), (-5, 1)] {
+        let (status, body): (StatusCode, serde_json::Value) = request_typed(
+            &router,
+            &format!("/api/pages/recent-changes?per_version=true&limit={asked}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["changes"].as_array().unwrap().len(), expected);
+        assert_eq!(body["cut_short"], true);
+    }
+}
+
+#[tokio::test]
+async fn per_version_feed_drops_pages_the_truth_gate_hides() {
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    db.set_truth_cutover_generation(1).await.unwrap();
+    db.set_app_metadata("claim_promoter_enforcement", "1")
+        .await
+        .unwrap();
+    let hidden_id =
+        common::create_page_fixture(&db, "Hidden history", "body", None, &[], "authored").await;
+    for version in 1..=5 {
+        db.update_page_content(&hidden_id, &format!("hidden body {version}"), &[], "human")
+            .await
+            .unwrap();
+    }
+    let hidden = db.get_page(&hidden_id).await.unwrap().unwrap();
+    let visible_id =
+        common::create_page_fixture(&db, "Visible history", "visible", None, &[], "authored").await;
+    let conn = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    conn.execute(
+        "INSERT INTO page_truth_state(page_id,page_version,support_status,human_reviewed,updated_at,evaluated_at) VALUES(?1,?2,'provisional',0,1,1)",
+        libsql::params![hidden_id.as_str(), hidden.version],
+    ).await.unwrap();
+    conn.execute(
+        "INSERT INTO claim_derivation_markers(page_id,page_version,page_version_digest,extractor_version,inventory_count,created_at) VALUES(?1,?2,?3,1,0,1)",
+        libsql::params![hidden_id.as_str(), hidden.version, wenlan_core::provenance::revision_content_digest(&hidden.content)],
+    ).await.unwrap();
+    conn.execute(
+        "UPDATE page_history SET created_at = 10000 + version WHERE page_id = ?1",
+        libsql::params![hidden_id.as_str()],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE page_history SET created_at = 1 WHERE page_id = ?1",
+        libsql::params![visible_id.as_str()],
+    )
+    .await
+    .unwrap();
+
+    let (status, body): (StatusCode, serde_json::Value) = request_typed(
+        &router,
+        "/api/pages/recent-changes?per_version=true&limit=100",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["changes"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["changes"][0]["page_id"], visible_id);
+
+    // Hidden versions use up no limit and leave no `cut_short`: the six newest
+    // are hidden, and the one visible row still comes back.
+    let (_, body): (StatusCode, serde_json::Value) = request_typed(
+        &router,
+        "/api/pages/recent-changes?per_version=true&limit=6",
+        None,
+    )
+    .await;
+    assert_eq!(body["changes"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["changes"][0]["page_id"], visible_id);
+    assert_eq!(body["cut_short"], false);
+}
+
+/// The `(page_id, version)` rows of the person's own saves, and `cut_short`.
+async fn own_saves(router: &common::AppRouter, limit: i64) -> (Vec<(String, i64)>, bool) {
+    let (status, body): (StatusCode, serde_json::Value) = request_typed(
+        router,
+        &format!("/api/pages/recent-changes?per_version=true&person_only=true&limit={limit}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut rows = body["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["page_id"].as_str().unwrap().to_string(),
+                row["version"].as_i64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    rows.sort();
+    (rows, body["cut_short"].as_bool().unwrap())
+}
+
+#[tokio::test]
+async fn per_version_person_only_leaves_out_other_writers() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    // An AI tool makes a page, you edit it, the tool edits it again.
+    let edited = common::create_page_fixture(&db, "Theirs", "one", None, &[], "authored").await;
+    for (body, writer) in [("two", "manual_edit"), ("three", "agent_refresh")] {
+        db.update_page_content(&edited, body, &[], writer)
+            .await
+            .unwrap();
+    }
+    // A page you create names no tool, and is stored as `person_create`.
+    let created = wenlan_core::post_write::create_page(
+        &db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "Yours".into(),
+            content: "one".into(),
+            summary: None,
+            entity_id: None,
+            space: None::<String>.into(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("authored".into()),
+            workspace: None,
+        },
+        "unknown",
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+
+    let mut yours = vec![(edited, 2), (created, 1)];
+    yours.sort();
+    assert_eq!(own_saves(&router, 100).await, (yours, false));
+}
+
+#[tokio::test]
+async fn per_version_person_only_leaves_out_archived_pages() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let live = common::create_page_fixture(&db, "Live", "one", None, &[], "authored").await;
+    let gone = common::create_page_fixture(&db, "Gone", "one", None, &[], "authored").await;
+    for id in [&live, &gone] {
+        db.update_page_content(id, "two", &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    db.archive_page(&gone).await.unwrap();
+
+    assert_eq!(own_saves(&router, 100).await, (vec![(live, 2)], false));
+}
+
+#[tokio::test]
+async fn per_version_person_only_limit_counts_your_saves_alone() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let page = common::create_page_fixture(&db, "Busy", "one", None, &[], "authored").await;
+    for (body, writer) in [
+        ("two", "manual_edit"),
+        ("three", "agent_refresh"),
+        ("four", "page_growth"),
+    ] {
+        db.update_page_content(&page, body, &[], writer)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        own_saves(&router, 1).await,
+        (vec![(page.clone(), 2)], false)
+    );
+
+    // Two more saves right away are one run: one row, naming where it starts.
+    for body in ["five", "six"] {
+        db.update_page_content(&page, body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    assert_eq!(own_saves(&router, 1).await, (vec![(page.clone(), 6)], true));
+    let (_, body): (StatusCode, serde_json::Value) = request_typed(
+        &router,
+        "/api/pages/recent-changes?per_version=true&person_only=true&limit=2",
+        None,
+    )
+    .await;
+    assert_eq!(body["changes"][0]["first_version"], 5, "{body}");
+    assert!(body["changes"][1].get("first_version").is_none(), "{body}");
+    assert_eq!(body["cut_short"], false);
+}
+
 #[derive(Debug, Deserialize)]
 struct ErrorEnvelope {
     error: String,

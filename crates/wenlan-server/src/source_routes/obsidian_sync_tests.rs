@@ -48,7 +48,9 @@ fn long_note(topic: &str) -> String {
 }
 
 fn write(root: &Path, rel: &str, text: &str) -> PathBuf {
-    let path = root.join(rel);
+    let path = rel
+        .split('/')
+        .fold(root.to_owned(), |path, part| path.join(part));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, text).unwrap();
     // Push the mtime forward so a rewrite inside the same clock tick is
@@ -185,7 +187,7 @@ async fn vault_sync_follows_edits_new_notes_renames_and_deletions() {
     assert!(stored_ids(&db).await.contains(&chunk_id(&gamma, 0)));
 
     // Rename: stored once, at the new path only.
-    let renamed = vault.path().join("notes/beta-renamed.md");
+    let renamed = vault.path().join("notes").join("beta-renamed.md");
     std::fs::rename(&beta, &renamed).unwrap();
     sync(&db).await;
     let ids = stored_ids(&db).await;
@@ -388,7 +390,7 @@ async fn a_pages_folder_inside_the_vault_is_not_read_as_notes() {
     .unwrap();
 
     assert_eq!(
-        super::scan_notes(&SourceType::Obsidian, vault.path()),
+        super::scan_notes(&SourceType::Obsidian, vault.path()).files,
         vec![mine]
     );
 }

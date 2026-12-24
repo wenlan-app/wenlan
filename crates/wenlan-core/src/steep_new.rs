@@ -1128,7 +1128,8 @@ pub async fn links_new(db: &MemoryDB, token: &str) -> Result<SteepNewLinksRespon
 /// never one. Each comes as the label a `[[link]]` in a note born in `space`
 /// resolves with: the bare title when that reaches this exact note, otherwise
 /// `Space/Title` for a note in a named Space. Entity pages are not offered: a
-/// wikilink never resolves to one. Best effort: a failed read offers none.
+/// wikilink never resolves to one. A note in a Space shared with other people
+/// is offered only that Space's titles. Best effort: a failed read offers none.
 async fn link_targets(
     db: &MemoryDB,
     scope: &ReadScope,
@@ -1184,6 +1185,11 @@ async fn link_targets(
         ),
         Err(error) => log::warn!("[steep-new] link targets: {error}"),
     }
+    // Reads the sharing settings: not on the async thread. A failure leaves
+    // every Space counted as shared.
+    let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+        .await
+        .unwrap_or_default();
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for (page_id, title, page_space) in candidates {
@@ -1193,6 +1199,7 @@ async fn link_targets(
         if existing == Some(page_id.as_str())
             || !seen.insert(page_id.clone())
             || !scope.matches(page_space.as_deref())
+            || !facts.may_mix(existing, space, page_space.as_deref())
         {
             continue;
         }

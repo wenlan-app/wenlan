@@ -166,6 +166,73 @@ async fn lifecycle_cas_keeps_prose_and_references_across_repeated_null_invalidat
 }
 
 #[tokio::test]
+async fn a_renamed_source_keeps_its_citations_and_their_trust() {
+    let (db, _temp) = test_db().await;
+    seed(&db).await;
+    // An earlier change of paper-b that a recheck has since cleared: the page
+    // holds its verified citations again, and the rename must keep them.
+    capture_on(
+        &*db.conn.lock().await,
+        "review",
+        &["paper-b".into()],
+        "changed",
+    )
+    .await
+    .unwrap();
+    db.rebind_source_id("file", "paper-a", "paper-renamed")
+        .await
+        .unwrap();
+    let mut view = db.get_page("review").await.unwrap().unwrap();
+    let conn = db.conn.lock().await;
+    apply_on(&conn, &mut view).await.unwrap();
+    let cited: Vec<(&str, &str, bool)> = view
+        .citations
+        .iter()
+        .map(|c| (c.locator.as_str(), c.status.as_str(), c.historical))
+        .collect();
+    assert_eq!(
+        cited,
+        [
+            ("paper-renamed", "verified", false),
+            ("paper-b", "verified", false),
+            ("paper-b", "verified", false),
+        ]
+    );
+}
+
+/// The source changed, and a recheck that could not run left the page without
+/// citations: a rename says nothing about that change.
+#[tokio::test]
+async fn a_renamed_source_keeps_the_warning_of_an_earlier_change() {
+    let (db, _temp) = test_db().await;
+    seed(&db).await;
+    capture_on(
+        &*db.conn.lock().await,
+        "review",
+        &["paper-a".into()],
+        "changed",
+    )
+    .await
+    .unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE pages SET citations='[]', source_revision=COALESCE(source_revision,0)+1 WHERE id='review'",
+            (),
+        )
+        .await
+        .unwrap();
+    db.rebind_source_id("file", "paper-a", "paper-renamed")
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    let (_, saved) = preserved_on(&conn, "review").await.unwrap().unwrap();
+    assert_eq!(saved.impacts.len(), 1);
+    assert!(saved.affected_locators.contains("paper-renamed"));
+}
+
+#[tokio::test]
 async fn member_projected_edit_restores_unchanged_citations_in_the_page_transaction() {
     let (db, _temp) = test_db().await;
     let _space_id = seed(&db).await;

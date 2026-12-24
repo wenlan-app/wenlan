@@ -242,20 +242,6 @@ pub async fn global_routes_enforce_scope_contracts() {
         ("/api/memory/stats", "/api/memory/stats"),
         ("/api/spaces", "/api/spaces"),
         ("/api/spaces/default", "/api/spaces/default"),
-        ("/api/sources", "/api/sources"),
-        (
-            "/api/sources/missing-source/ai-changes?path=Plan.md",
-            "/api/sources/{id}/ai-changes",
-        ),
-        (
-            "/api/sources/missing-source/unreadable-files",
-            "/api/sources/{id}/unreadable-files",
-        ),
-        ("/api/notes/proposals", "/api/notes/proposals"),
-        (
-            "/api/notes/proposals/missing-proposal",
-            "/api/notes/proposals/{id}",
-        ),
         ("/api/profile/narrative", "/api/profile/narrative"),
         ("/api/knowledge/count", "/api/knowledge/count"),
         ("/api/onboarding/milestones", "/api/onboarding/milestones"),
@@ -265,7 +251,6 @@ pub async fn global_routes_enforce_scope_contracts() {
             "/api/import/batches/missing-batch/status",
             "/api/import/batches/{batch_id}/status",
         ),
-        ("/api/memory/rejections", "/api/memory/rejections"),
         ("/api/capture-stats", "/api/capture-stats"),
         ("/api/activity", "/api/activity"),
         ("/api/trust/scan", "/api/trust/scan"),

@@ -1001,11 +1001,18 @@ pub(crate) fn render_page_file(
     title_owner: &TitleOwners,
     concept_paths: &ConceptPathMap,
     code_bases: &[CodeBasisLocator],
+    for_repository: bool,
 ) -> String {
+    // A repository may be public: its files do not name the person's Space.
+    // The body below still resolves its links within that Space.
+    let head = Page {
+        space: page.space.clone().filter(|_| !for_repository),
+        ..page.clone()
+    };
     let mut out = String::new();
     out.push_str("---\n");
     out.push_str(&crate::export::knowledge::page_frontmatter(
-        page, false, code_bases,
+        &head, false, code_bases,
     ));
     out.push_str("---\n\n");
     out.push_str(&convert_body(
@@ -1042,8 +1049,13 @@ pub(crate) fn render_source_stub(memory_id: &str) -> String {
 }
 
 /// Bundle `index.md`: the same renderer as the projection index, with bundle
-/// links (`/pages/<file>`). `files` maps page ids to bundle filenames.
-pub(crate) fn render_bundle_index(pages: &[Page], files: &HashMap<String, String>) -> String {
+/// links (`/pages/<file>`). `files` maps page ids to bundle filenames. For a
+/// repository every page sits under "Pages", without the Space's name.
+pub(crate) fn render_bundle_index(
+    pages: &[Page],
+    files: &HashMap<String, String>,
+    for_repository: bool,
+) -> String {
     let rows: Vec<(String, String, String, Option<String>)> = pages
         .iter()
         .filter_map(|page| {
@@ -1052,7 +1064,11 @@ pub(crate) fn render_bundle_index(pages: &[Page], files: &HashMap<String, String
                     page.title.clone(),
                     file.clone(),
                     page.summary.clone().unwrap_or_default(),
-                    page.space.clone(),
+                    if for_repository {
+                        Some("Pages".to_owned())
+                    } else {
+                        page.space.clone()
+                    },
                 )
             })
         })
@@ -1432,6 +1448,7 @@ fn export_okf_inner(
                 &title_owner,
                 concept_paths,
                 page_code_bases,
+                relative_links,
             );
             planned_bytes.insert(format!("{PAGES_DIR}/{file}"), body.into_bytes());
         }
@@ -1445,7 +1462,7 @@ fn export_okf_inner(
     }
     planned_bytes.insert(
         INDEX_FILE.to_string(),
-        render_bundle_index(pages, &id_to_file).into_bytes(),
+        render_bundle_index(pages, &id_to_file, relative_links).into_bytes(),
     );
     if readme {
         planned_bytes.insert(
@@ -1627,7 +1644,7 @@ fn export_okf_inner(
         .filter(|page| written_ids.contains(page.id.as_str()))
         .cloned()
         .collect();
-    let mut index = render_bundle_index(&written_pages, &id_to_file);
+    let mut index = render_bundle_index(&written_pages, &id_to_file, relative_links);
     if relative_links {
         index = relative_bundle_links(INDEX_FILE, &index);
     }
@@ -2014,6 +2031,7 @@ mod tests {
             &title_owner,
             &ConceptPathMap::new(),
             &[],
+            false,
         );
         assert!(file.contains("[mem_1](/sources/mem_1.md)"), "{file}");
         assert!(file.contains("[Beta](/pages/beta.md)"), "{file}");
@@ -2035,6 +2053,7 @@ mod tests {
             &title_owner,
             &ConceptPathMap::new(),
             &[],
+            false,
         );
         assert!(!file.contains("## Sources"), "{file}");
         assert!(file.ends_with("plain body\n"), "{file}");
@@ -2160,6 +2179,7 @@ mod tests {
             &title_owner,
             &ConceptPathMap::new(),
             &[locator("src/lib.rs", 10, 20)],
+            false,
         );
         assert!(
             file.contains(
@@ -2226,6 +2246,7 @@ mod tests {
             &title_owner,
             &ConceptPathMap::new(),
             &[],
+            false,
         );
         let expected_head = format!(
             "---\n{}---\n\n",
@@ -2257,7 +2278,7 @@ mod tests {
         unfiled.space = None;
         let pages = vec![filed, unfiled];
         let id_to_file: HashMap<String, String> = plan_page_filenames(&pages).into_iter().collect();
-        let index = render_bundle_index(&pages, &id_to_file);
+        let index = render_bundle_index(&pages, &id_to_file, false);
         assert!(
             index.starts_with("---\nokf_version: \"0.2\"\n---\n\n"),
             "{index}"
@@ -2280,7 +2301,7 @@ mod tests {
         bare.summary = None;
         let pages = vec![described, bare];
         let id_to_file: HashMap<String, String> = plan_page_filenames(&pages).into_iter().collect();
-        let index = render_bundle_index(&pages, &id_to_file);
+        let index = render_bundle_index(&pages, &id_to_file, false);
         assert!(
             index.contains("* [Described](/pages/described.md) - Described summary\n"),
             "{index}"

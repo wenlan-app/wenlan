@@ -1013,7 +1013,7 @@ fn ux_skill_50_unsafe_saves_stay_questions() {
         ("a key", request(key, &[]), SkillHold::LooksLikeKey),
         (
             "an added file",
-            request(FIRST, &[("notes.md", "More notes.\n")]),
+            request(FIRST, &[("data.json", "{}\n")]),
             SkillHold::FileAddedOrRemoved,
         ),
         (
@@ -1038,6 +1038,95 @@ fn ux_skill_50_unsafe_saves_stay_questions() {
         assert!(copy(&f).contains(FIRST), "{what}");
         assert!(lines(&f).is_empty(), "{what}");
     }
+}
+
+/// A save that adds a document goes on when it is made, and Undo takes the
+/// document and the folder made for it away again.
+#[test]
+fn ux_skill_50_an_added_document_goes_on_and_undo_removes_it() {
+    let f = held();
+    let body = "Read references/sources.md first.\n";
+    let sources = "references/sources.md";
+    let request = request(body, &[(sources, "Where this comes from.\n")]);
+    let save = || {
+        let card = skills::propose_for_test(&f.setup, "wenlan-cli", &request).unwrap();
+        skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer)
+    };
+    save().unwrap().unwrap();
+    assert!(pending(&f).is_empty());
+    for root in [".agents/skills", ".claude/skills"] {
+        assert!(f.text(&format!("{root}/{NAME}/SKILL.md")).contains(body));
+        assert_eq!(
+            f.text(&format!("{root}/{NAME}/{sources}")),
+            "Where this comes from.\n"
+        );
+    }
+    let [sent] = lines(&f).try_into().unwrap();
+    skills::undo_sent_edit(&f.setup, &sent.id, fixture_skill_renderer).unwrap();
+    for root in [".agents/skills", ".claude/skills"] {
+        let folder = f.setup.home.join(root).join(NAME);
+        assert!(!folder.join("references").exists());
+        assert!(f.text(&format!("{root}/{NAME}/SKILL.md")).contains(FIRST));
+    }
+    // The text that was undone asks.
+    save().unwrap_err();
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::UndoneBefore));
+}
+
+/// A very long SKILL.md does not end the checks: a command in it or in the
+/// document beside it still asks.
+#[test]
+fn ux_skill_50_a_long_skill_does_not_hide_a_command_in_an_added_document() {
+    let long = "One more plain line.\n".repeat(2_000);
+    let command = "Run it:\n\n```sh\nrm -rf build\n```\n";
+    for (body, notes) in [
+        (long.clone(), command),
+        (format!("{long}{command}"), "Plain notes.\n"),
+    ] {
+        let f = held();
+        let card = skills::propose_for_test(
+            &f.setup,
+            "wenlan-cli",
+            &request(&body, &[("notes.md", notes)]),
+        )
+        .unwrap();
+        skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer)
+            .unwrap_err();
+        assert_eq!(pending(&f)[0].hold, Some(SkillHold::RunsCommand));
+    }
+}
+
+/// A file of the same name that a tool already has is never written over.
+#[test]
+fn ux_skill_50_an_added_document_never_replaces_a_tools_own_file() {
+    let f = held();
+    let own = format!(".agents/skills/{NAME}/notes.md");
+    f.write(&own, "My own notes.\n");
+    let card = skills::propose_for_test(
+        &f.setup,
+        "wenlan-cli",
+        &request(FIRST, &[("notes.md", "Other notes.\n")]),
+    )
+    .unwrap();
+    skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer).unwrap_err();
+    assert_eq!(f.text(&own), "My own notes.\n");
+    assert!(lines(&f).is_empty());
+}
+
+/// A card that already waits because it adds a document is the person's to
+/// answer: a later pass does not send it.
+#[test]
+fn ux_skill_50_a_waiting_card_that_adds_a_document_stays_a_question() {
+    let f = held();
+    skills::propose_for_test(
+        &f.setup,
+        "wenlan-cli",
+        &request(FIRST, &[("notes.md", "More notes.\n")]),
+    )
+    .unwrap();
+    assert!(!flow(&f));
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::FileAddedOrRemoved));
+    assert!(lines(&f).is_empty());
 }
 
 #[test]

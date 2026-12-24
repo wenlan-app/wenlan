@@ -778,6 +778,75 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
     .map_err(sql)?;
     Ok(())
 }
+/// The person deleted memories `ids` for good: saved exports of the pages that
+/// cited one keep the reference, not its title, which can be its whole text.
+/// An export that cannot be read is removed when it names one of them or is
+/// too broken to tell.
+pub(super) async fn drop_source_titles_on(
+    conn: &libsql::Connection,
+    ids: &std::collections::HashSet<String>,
+) -> Result<u64, WenlanError> {
+    let mut rows = conn
+        .query(
+            "SELECT key, value FROM app_metadata
+              WHERE key >= 'export_v1:bundle:' AND key < 'export_v1:bundle;'",
+            (),
+        )
+        .await
+        .map_err(sql)?;
+    let mut changed = Vec::new();
+    let mut unreadable = Vec::new();
+    while let Some(row) = rows.next().await.map_err(sql)? {
+        let key: String = row.get(0).map_err(sql)?;
+        let value: String = row.get(1).map_err(sql)?;
+        let Ok(mut bundle) = serde_json::from_str::<PageExportBundle>(&value) else {
+            if may_name(&value, ids) {
+                unreadable.push(key);
+            }
+            continue;
+        };
+        let mut named = false;
+        for source in &mut bundle.sources {
+            if source.source_kind == "memory"
+                && ids.contains(&source.source_id)
+                && source.title != DELETED_SOURCE
+            {
+                source.title = DELETED_SOURCE.into();
+                named = true;
+            }
+        }
+        if named {
+            // Its id stays, so whatever points at the export still finds it.
+            bundle.digest = content_digest(&bundle)?;
+            changed.push((key, bundle));
+        }
+    }
+    drop(rows);
+    for (key, bundle) in &changed {
+        save(conn, key, bundle).await?;
+    }
+    for key in &unreadable {
+        log::warn!("[page_export] {key} cannot be read; removed with a deleted memory");
+        conn.execute("DELETE FROM app_metadata WHERE key=?1", [key.as_str()])
+            .await
+            .map_err(sql)?;
+    }
+    Ok((changed.len() + unreadable.len()) as u64)
+}
+/// Whether an export that cannot be read names a memory in `ids`. One that is
+/// not even JSON may have lost the id and kept the title.
+fn may_name(value: &str, ids: &std::collections::HashSet<String>) -> bool {
+    match serde_json::from_str::<serde_json::Value>(value) {
+        Ok(json) => {
+            let text = json.to_string();
+            // Quoted, so that `import_b_1` is not found in `import_b_10`.
+            ids.iter()
+                .any(|id| text.contains(&serde_json::Value::from(id.as_str()).to_string()))
+        }
+        Err(_) => true,
+    }
+}
+const DELETED_SOURCE: &str = "Deleted memory";
 #[cfg(test)]
 #[path = "page_export_test.rs"]
 mod tests;

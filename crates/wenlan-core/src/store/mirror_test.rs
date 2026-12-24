@@ -223,8 +223,17 @@ fn manifest_paths(files: &Path) -> Vec<String> {
 async fn a_refresh_writes_only_what_changed_and_removes_what_is_gone() {
     let (db, dir) = fixture().await;
     let db_file = dir.path().join("origin_memory.db");
+    // Page "a" was deleted for good and made again: the refresh only reads.
+    db.export_fixture_sql(
+        "INSERT INTO permanent_deletes (kind, id, deleted_at) VALUES ('page', ?1, 1)",
+        "a",
+    )
+    .await;
     let data_root = tempfile::tempdir().unwrap();
     let mirror = mirror_root(data_root.path());
+    db.log_agent_activity("codex", "search", &[], Some("zebra salary"), "")
+        .await
+        .unwrap();
 
     let first = refresh(&db_file, &pages(), data_root.path(), &mirror)
         .await
@@ -246,7 +255,15 @@ async fn a_refresh_writes_only_what_changed_and_removes_what_is_gone() {
     assert_eq!((again.written, again.removed), (0, 0));
     assert_eq!(manifest_paths(&files), before);
 
-    // One page changes, one is deleted, and a refresh that stopped part
+    let searched = || {
+        manifest_paths(&files).iter().any(|path| {
+            std::fs::read_to_string(files.join(path))
+                .is_ok_and(|text| text.contains("zebra salary"))
+        })
+    };
+    assert!(searched());
+
+    // One page changes, one is deleted, old search words are erased, and a refresh that stopped part
     // way left a temporary file behind.
     db.export_fixture_sql(
         "UPDATE pages SET content = 'The launch moved to 2026-04-01.' WHERE id = ?1",
@@ -255,6 +272,8 @@ async fn a_refresh_writes_only_what_changed_and_removes_what_is_gone() {
     .await;
     db.export_fixture_sql("DELETE FROM pages WHERE id = ?1", "x")
         .await;
+    let later = chrono::Utc::now().timestamp() + 91 * 86_400;
+    assert_eq!(db.erase_old_search_words(later).await.unwrap(), 1);
     let leftover = files.join("visible").join("half.md.wenlan-tmp");
     std::fs::write(&leftover, "half").unwrap();
     let changed = refresh(&db_file, &pages(), data_root.path(), &mirror)
@@ -268,6 +287,7 @@ async fn a_refresh_writes_only_what_changed_and_removes_what_is_gone() {
     assert_eq!(after.len(), before.len() - 1);
     let alpha = std::fs::read_to_string(files.join("visible").join("Alpha.md")).unwrap();
     assert!(alpha.contains("2026-04-01"), "{alpha}");
+    assert!(!searched(), "the file copy forgets the words too");
     // Every file the manifest lists is there; nothing else is.
     for path in &after {
         assert!(files.join(path).is_file(), "{path}");
@@ -403,6 +423,15 @@ async fn an_emptied_database_does_not_empty_the_files() {
             kept,
             "nothing written"
         );
+        // Memories the person deleted for good are not lost ones.
+        if file_type == "memory" {
+            for n in 0..n {
+                db.delete_memory_permanently(&format!("gone-{n}"))
+                    .await
+                    .unwrap();
+            }
+            refuse_a_collapse(&db, &files).await.unwrap();
+        }
     }
     // A small copy is not compared: a new database grows past it.
     assert!(refuse_a_collapse(&db, &mirror.join("nothing-here"))

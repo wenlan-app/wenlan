@@ -1170,6 +1170,26 @@ fn log_write_outcome(page_id: &str, edited_by: &str, agent: Option<&str>, result
     }
 }
 
+/// Takes in an edit waiting in the page's file, so a write never lands
+/// beside it. Returns whether the page changed. Boxed because taking an edit
+/// in is itself a page write.
+fn take_in_waiting_edit<'a>(
+    db: &'a MemoryDB,
+    page_id: &'a str,
+    path: &'a Path,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+    Box::pin(async move {
+        crate::sources::page_watcher::take_in_waiting_edit(db, path, page_id)
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!(
+                    "[update_page] {page_id}: the edit in its file was not taken in: {error}"
+                );
+                false
+            })
+    })
+}
+
 async fn project_latest_page(db: &MemoryDB, page_id: &str, path: &Path) {
     let result = async {
         let page = db
@@ -1265,9 +1285,12 @@ async fn update_page_db_impl(
         }
         None => {}
     }
-    if basis.restored_from.is_some() && !matches!(edited_by, "agent_refresh" | PERSON_ASKED) {
+    if basis.restored_from.is_some()
+        && !matches!(edited_by, "agent_refresh" | PERSON_ASKED)
+        && Writer::classify(edited_by).is_machine()
+    {
         return Err(WenlanError::Validation(
-            "restored_from rides only an agent's version-checked write".into(),
+            "restored_from rides only an agent's version-checked write or a person's save".into(),
         ));
     }
     // Local machine writers declare the sources they used. A hosted agent
@@ -1565,6 +1588,14 @@ async fn update_page_db_impl(
                 && writer.is_machine()
                 && !page_is_human_owned(&current)
                 && crate::sentences::holds_person_sentences(db, &current).await?;
+            // `authored` alone does not make a page the person's: a page an AI
+            // tool wrote from few sources is rebuilt in place.
+            let forced_over_ais_own = user_forced
+                && writer.is_machine()
+                && !current.review_required
+                && !selection_review_pending(&current)
+                && page_is_human_owned(&current)
+                && !crate::sentences::is_the_persons(db, &current).await?;
             // A forced rebuild that comes back byte-identical, from the same
             // sources, proposes nothing: it is acknowledged below like any
             // no-op compile, with no card.
@@ -1581,6 +1612,7 @@ async fn update_page_db_impl(
                         .collect::<std::collections::HashSet<_>>();
             if !lock_proposes
                 && !forced_identical
+                && !forced_over_ais_own
                 && machine_write_requires_review(
                     writer,
                     &current,
@@ -2146,6 +2178,15 @@ async fn update_page_db_impl(
                     Err(WenlanError::Conflict(reason))
                         if reason.starts_with("page_projection_external_edit") =>
                     {
+                        // Any other write takes that edit in first and starts
+                        // over on the page as it is then: a write made on a
+                        // named version is refused as a conflict.
+                        if edited_by != "fs_edit"
+                            && attempt < MAX_CAS_ATTEMPTS
+                            && take_in_waiting_edit(db, page_id, path).await
+                        {
+                            continue;
+                        }
                         log::info!("[update_page] baseline pending for {page_id}: {reason}");
                     }
                     Err(error) => {
@@ -2207,6 +2248,13 @@ async fn update_page_db_impl(
                         // overwritten; the write lands in the database and
                         // the file is brought up to it afterwards, as before.
                         Err(error) => {
+                            // Saved since the check above.
+                            if edited_by != "fs_edit"
+                                && attempt < MAX_CAS_ATTEMPTS
+                                && take_in_waiting_edit(db, page_id, path).await
+                            {
+                                continue;
+                            }
                             log::info!("[update_page] {page_id}: file first skipped: {error}");
                             None
                         }

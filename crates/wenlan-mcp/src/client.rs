@@ -14,6 +14,7 @@ const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 /// Mirrors the daemon's `X-Wenlan-Space` constant (daemon dual-reads the legacy x-origin-space).
 /// HTTP normalises to lowercase.
 const SPACE_HEADER: &str = "x-wenlan-space";
+const SPACE_ID_HEADER: &str = "x-wenlan-space-id";
 
 #[cfg(feature = "in-process-test")]
 type InProcessTransport = Arc<
@@ -231,10 +232,18 @@ impl WenlanClient {
         let Some(session) = resolved.session else {
             return self.clone();
         };
-        self.announce_session(&session, use_env).await;
         let mut client = self.clone();
-        client.session = Some(session);
+        client.session = Some(session.clone());
+        client.announce_session(&session, use_env).await;
         client
+    }
+
+    /// Carry the session the environment names on every request, those no
+    /// tool call stamps too. For a local stdio server only: a remote-facing
+    /// one must not take its own host's session for the caller's.
+    pub fn with_env_session(mut self) -> Self {
+        self.session = session_context::resolve_session_from_env(None).session;
+        self
     }
 
     async fn announce_session(&self, session: &SessionRef, with_context: bool) {
@@ -264,8 +273,7 @@ impl WenlanClient {
             return;
         };
         let sent = self
-            .client
-            .post(format!("{}/api/sessions", self.base_url))
+            .attach_common_headers(self.client.post(format!("{}/api/sessions", self.base_url)))
             .json(&request)
             .timeout(Duration::from_secs(3))
             .send()
@@ -435,6 +443,9 @@ impl WenlanClient {
         }
         if let Some(space) = crate::lock_state::locked_space() {
             req = req.header(SPACE_HEADER, space);
+            if let Some(id) = crate::lock_state::locked_space_id() {
+                req = req.header(SPACE_ID_HEADER, id);
+            }
         }
         req
     }
@@ -707,8 +718,7 @@ impl WenlanClient {
         // or hung daemon would be worse UX than a silent skip. 2s timeout bounds
         // the worst case where the daemon socket accepts but the handler stalls.
         let resp = self
-            .client
-            .get(&url)
+            .attach_common_headers(self.client.get(&url))
             .timeout(Duration::from_secs(2))
             .send()
             .await
@@ -777,6 +787,13 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
+    // Two refusals the daemon gives as a sentence.
+    if reason.starts_with("source_memory_ids must not be empty for a page that has sources") {
+        return Some("page_sources_required".to_owned());
+    }
+    if reason == "page title already exists" {
+        return Some("page_space_title_taken".to_owned());
+    }
     // Fixed personal-rule waits, and the fixed refusals of choosing a team,
     // hold no submitted text or paths.
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
@@ -784,11 +801,13 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     {
         return Some(reason);
     }
-    // The fixed refusals of deciding a held memory hold no submitted text.
+    // The fixed refusals of deciding a held memory, and of saving a link, hold
+    // no submitted text.
     if matches!(
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
+            | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"
     ) {
         return Some(reason);
     }
@@ -871,6 +890,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "page_space_not_movable"
             | "page_space_unknown"
             | "unknown Space"
+            | "web_access_space_gone"
             | "page_space_needs_global_scope"
             | "look_refused"
             | "rule_save_refused"
@@ -1018,6 +1038,25 @@ mod tests {
     }
 
     #[test]
+    fn refusals_given_as_a_sentence_become_codes() {
+        for (body, code) in [
+            (
+                r#"{"error":"source_memory_ids must not be empty for a page that has sources; pass them"}"#,
+                "page_sources_required",
+            ),
+            (
+                r#"{"error":"page title already exists"}"#,
+                "page_space_title_taken",
+            ),
+        ] {
+            assert_eq!(
+                parse_api_error_reason(body.as_bytes()).as_deref(),
+                Some(code)
+            );
+        }
+    }
+
+    #[test]
     fn a_refused_save_reaches_the_agent_with_its_reason_in_fixed_words() {
         use wenlan_types::save_refusal::*;
         let bad_type = "nonsense".parse::<wenlan_types::MemoryType>().unwrap_err();
@@ -1148,6 +1187,7 @@ mod tests {
         // Share ENV_LOCK with lock_state::tests to prevent env var races.
         let _guard = crate::lock_state::ENV_LOCK.blocking_lock();
         std::env::set_var("WENLAN_SPACE", "career");
+        std::env::set_var("WENLAN_SPACE_ID", "id-1");
         crate::lock_state::init_from_env();
 
         let client = Client::new();
@@ -1156,8 +1196,10 @@ mod tests {
         let req = builder.build().unwrap();
         let header = req.headers().get(SPACE_HEADER).unwrap();
         assert_eq!(header.to_str().unwrap(), "career");
+        assert_eq!(req.headers().get(SPACE_ID_HEADER).unwrap(), "id-1");
 
         // Clean up.
+        std::env::remove_var("WENLAN_SPACE_ID");
         std::env::remove_var("WENLAN_SPACE");
         crate::lock_state::init_from_env();
     }

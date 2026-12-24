@@ -272,8 +272,9 @@ wenlan steep run
 
 `run` does one full pass now instead of waiting for the background: it
 organizes what came in and writes new pages from it with the page model chosen
-in `configure`, then says how many pages it made. With no page model chosen it
-writes nothing and says so.
+in `configure`, then says how many pages it made. It also adds short recaps of
+recent work and logs of decisions, one Space at a time; the background does not
+write those. With no page model chosen it writes no page and says so.
 
 `configure` shows what each job does and discloses cloud cost/data transfer or
 on-device CPU/GPU/RAM use before confirmation. An unavailable hard pin pauses;
@@ -330,11 +331,12 @@ When `wenlan-mcp` is installed next to the `wenlan` CLI, the generated config po
 
 **`wenlan sources add <path>`**
 
-Register or resync a file or folder source.
+Register or resync a file or folder source, or import the chats of a ChatGPT or Claude export ZIP.
 
 ```bash
 wenlan sources add ~/Notes
 wenlan sources add ~/Notes/project.md
+wenlan sources add ~/Downloads/chatgpt-export.zip
 ```
 
 **`wenlan outbox <status|drain>`**
@@ -1149,8 +1151,8 @@ Arguments:
 Options:
 
 - `--as <YOUR NAME>`: Your own name, as the team sees what you write. Left out, the name you already have in Wenlan.
-- `--url <URL>`: The address others reach this computer at, put in every invite link. Left out, Wenlan picks one: its Tailscale address first, else its address on the local network. A loopback address (`http://127.0.0.1:<PORT>`, `localhost`) keeps the team on this computer only: nothing else on the network can reach it.
-- `--port <PORT>`: The port the team listens on. Left out, 7879.
+- `--url <URL>`: The address others reach this computer at, put in every invite link. Left out, the team's last one, else Wenlan picks one: its Tailscale address first, else its address on the local network. A loopback address (`http://127.0.0.1:<PORT>`, `localhost`) keeps the team on this computer only: nothing else on the network can reach it.
+- `--port <PORT>`: The port the team listens on. Left out, the team's last one, else 7879.
 
 #### `wenlan team stop`
 
@@ -1199,7 +1201,7 @@ Options:
 
 #### `wenlan team update`
 
-Rename a member or replace the Spaces they can use.
+Rename a member or replace what they can use.
 
 ```text
 wenlan team update [OPTIONS] <MEMBER>
@@ -1212,7 +1214,7 @@ Arguments:
 Options:
 
 - `--name <NAME>`: The new name.
-- `--access <SPACE[:read]>`: A Space the member can use, `Space` or `Space:read`. Repeat for more; the list replaces the current one.
+- `--access <SPACE[:read]>`: A Space the member can use, `Space` or `Space:read`. Repeat for more; the list replaces the current one, team-wide access too (`wenlan team grant` gives that back).
 
 #### `wenlan team remove`
 
@@ -1930,7 +1932,7 @@ Options:
 
 #### `wenlan sources add`
 
-Add a folder or file source and sync it now.
+Add a folder or file source and sync it now. A ChatGPT or Claude export (.zip) brings in its chats instead; chats already in get only their new messages.
 
 ```text
 wenlan sources add [OPTIONS] <PATH>
@@ -1938,7 +1940,7 @@ wenlan sources add [OPTIONS] <PATH>
 
 Arguments:
 
-- `<PATH>`: Path to a directory or file to add as a source.
+- `<PATH>`: Path to a directory or file to add as a source, or to a chat export ZIP.
 
 Options:
 
@@ -2506,7 +2508,7 @@ wenlan steep disable [OPTIONS]
 
 #### `wenlan steep run`
 
-Steep once now: organize what came in and write new pages from it.
+Steep once now: organize what came in, write new pages from it, and add recaps.
 
 ```text
 wenlan steep run [OPTIONS]

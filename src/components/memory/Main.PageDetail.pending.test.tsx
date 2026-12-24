@@ -70,7 +70,12 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
   deleteFileChunks: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("./ActivityFeed", () => ({ default: () => <div /> }));
+// Only what Main hands it.
+const feedHarness = vi.hoisted(() => ({ openBackground: undefined as unknown }));
+vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: unknown; newVisit?: boolean }) => {
+  feedHarness.openBackground = props.openBackground;
+  return <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />;
+} }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
 vi.mock("./MemoryStream", () => ({ default: () => <div /> }));
 vi.mock("./AtlasView", () => ({ default: () => <div /> }));
@@ -138,18 +143,34 @@ vi.mock("./PageDetail", async () => {
     </section>
   ); },
 }); });
-vi.mock("./DistillReviewPanel", () => ({ default: () => <div /> }));
-vi.mock("./SettingsPage", () => ({ default: () => <div /> }));
+// The links to Activity: Review's and Settings' own, and the writing card's "See progress on Activity".
+vi.mock("./DistillReviewPanel", async () => {
+  const { useOrganizeActions } = await import("./askAi/TurnIntoPages");
+  return { default: (props: { onOpenActivity?: () => void }) => {
+    const actions = useOrganizeActions();
+    return <>
+      <button type="button" onClick={props.onOpenActivity}>Review's Activity link</button>
+      <button type="button" onClick={actions?.onOpenActivity}>See progress on Activity</button>
+    </>;
+  } };
+});
+vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void }) => (
+  <div data-testid="settings-page"><button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button></div>
+) }));
 vi.mock("../SetupWizard", () => ({ SetupWizard: () => <div /> }));
 vi.mock("./Sidebar", () => ({
   default: (props: {
     onNavigatePages: () => void;
     onNavigateHome: () => void;
+    onActivityRow?: () => void;
+    onNavigateActivity?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
+    switcher?: (compact: boolean) => React.ReactNode;
   }) => (
     <aside>
+      {props.switcher?.(false)}
       <button
         aria-expanded={props.searchOpen ?? false}
         disabled={props.searchDisabled}
@@ -163,6 +184,12 @@ vi.mock("./Sidebar", () => ({
       </button>
       <button type="button" onClick={props.onNavigatePages}>
         Sidebar Wiki
+      </button>
+      <button type="button" onClick={props.onActivityRow}>
+        Sidebar Activity
+      </button>
+      <button type="button" onClick={props.onNavigateActivity}>
+        Unreachable source's Activity link
       </button>
     </aside>
   ),
@@ -314,6 +341,7 @@ function renderMain(props: RenderMainProps = { initialPageId: "page-one" }, acce
   };
   const rendered = render(tree(props));
   return {
+    client,
     user: userEvent.setup(),
     ...rendered,
     rerenderMain: (nextProps: RenderMainProps) => rendered.rerender(tree(nextProps)),
@@ -322,6 +350,8 @@ function renderMain(props: RenderMainProps = { initialPageId: "page-one" }, acce
 
 describe("Main published PageDetail navigation guards", () => {
   beforeEach(() => {
+    // Most of these walk the old sidebar; a test of the new one turns it on.
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
     vi.clearAllMocks();
     vi.mocked(listShares).mockResolvedValue([]);
     vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] } as never);
@@ -350,6 +380,77 @@ describe("Main published PageDetail navigation guards", () => {
     const right = screen.getByRole("region", { name: "Right pages" });
     expect(within(right).getByTestId("page-detail")).toBeInTheDocument();
     expect(within(right).getByRole("button", { name: "New page" })).toBeDisabled();
+  });
+
+  it.each([
+    [{ kind: "distill-review" }, "Review's Activity link"],
+    [{ kind: "distill-review" }, "See progress on Activity"],
+    [{ kind: "settings", section: "diagnostics" }, "Settings' Activity link"],
+    [{ kind: "distill-review" }, "Unreachable source's Activity link"],
+  ] as const)("opens Activity with its fold open from a link that promises it: %o, %s", async (initialView, link) => {
+    const { user } = renderMain({ initialView });
+    await user.click(await screen.findByRole("button", { name: link }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "true");
+  });
+
+  it("opens the fold from a link while Activity is already open, each time", async () => {
+    const { user } = renderMain({ initialView: { kind: "activity" } });
+    const feed = await screen.findByTestId("activity-feed");
+    expect(feed).toHaveAttribute("data-open-background", "false");
+
+    await user.click(screen.getByRole("button", { name: "Unreachable source's Activity link" }));
+    expect(feed).toHaveAttribute("data-open-background", "true");
+    // Each click is its own arrival, so a fold closed since opens again.
+    const first = feedHarness.openBackground;
+    await user.click(screen.getByRole("button", { name: "Unreachable source's Activity link" }));
+    expect(feedHarness.openBackground).not.toBe(first);
+  });
+
+  it("does not bring a link's open fold back with Back or Forward", async () => {
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
+  });
+
+  it("does not bring a link's open fold back with Forward", async () => {
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.forward") }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
+  });
+
+  it("asks for a new visit only from the sidebar's Activity row, even while teams load", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockReturnValue(new Promise(() => {}));
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    const feed = () => screen.findByTestId("activity-feed");
+
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    // Already there, the row opens nothing.
+    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "false");
+
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "true");
+
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "false");
+  });
+
+  it.each([false, true])("leads private Activity with the asks only where there is no Home (no Home: %s)", async (retired) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    homeHarness.retired = retired;
+    const { user } = renderMain({ initialView: { kind: "pages" } });
+    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    const feed = await screen.findByTestId("activity-feed");
+    await waitFor(() => expect(feed).toHaveAttribute("data-private", "true"));
+    expect(feed).toHaveAttribute("data-lead", String(retired));
   });
 
   it("archive browse requests open the directory each time", async () => {
@@ -718,6 +819,113 @@ describe("Main published PageDetail navigation guards", () => {
       expect(within(central).getAllByRole("tab")).toHaveLength(1);
       await user.click(within(central).getAllByRole("tab")[0]!);
       expect(within(central).getAllByRole("tab")).toHaveLength(1);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  const pickSide = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(await screen.findByRole("button", { name: /^Showing .*Switch$/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: new RegExp(`${name}$`) }));
+  };
+
+  it("each side keeps its own tabs, in both groups, and gives them back on return", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      await moveToRightGroup(user);
+      expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
+      expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
+      await pickSide(user, "Private");
+      await screen.findByRole("region", { name: "Right pages" });
+      expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a new page in the right group comes back with the draft its save made", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(true);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      const right = await moveToRightGroup(user);
+      await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      await within(right).findByTestId("draft-editor");
+      flushHarness.draftIdentity = { draftId: "draft-right", version: 1 };
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("draft-editor")).toBeNull());
+      await pickSide(user, "Private");
+      expect(await screen.findByTestId("draft-editor")).toHaveTextContent("Unhydrated draft");
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a page deleted while its side was set aside does not come back with it", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
+      await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+      await user.click(await screen.findByRole("button", { name: "Delete second page from directory" }));
+      await pickSide(user, "Private");
+      expect(await screen.findByTestId("page-detail")).toHaveTextContent("Pending page");
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a team that becomes the shown side by itself does not take the tabs when their save is refused", async () => {
+    // Chosen last time, but not loaded yet: it joins the window late.
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue([]);
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(false);
+    try {
+      const { client } = renderMain({ initialPageId: "page-one" });
+      const central = document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!;
+      await waitFor(() => expect(within(central).getByRole("button", { name: "New page" })).toBeEnabled());
+      vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+      await act(async () => { await client.invalidateQueries(); });
+      await waitFor(() => expect(flushHarness.flush).toHaveBeenCalled());
+      expect(await screen.findByRole("button", { name: "Showing Private. Switch" })).toBeInTheDocument();
+      expect(screen.getByTestId("page-detail")).toBeInTheDocument();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a team that starts while Settings is open leaves Settings open", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue([]);
+    try {
+      const { client } = renderMain({ initialView: { kind: "settings", section: "team" } as never });
+      const settings = await screen.findByTestId("settings-page");
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      localStorage.removeItem("wenlan-scope");
+      vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+      await act(async () => { await client.invalidateQueries(); });
+      // Written again once the tabs have followed to the team.
+      await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("team:t1"));
+      expect(settings).toBeInTheDocument();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a refused save keeps the person on the side they are on", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(false);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(flushHarness.flush).toHaveBeenCalled());
+      expect(screen.getByTestId("page-detail")).toBeInTheDocument();
+      expect(localStorage.getItem("wenlan-scope")).not.toBe("team:t1");
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

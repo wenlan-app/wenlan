@@ -12,7 +12,7 @@ import type { MarkdownEditorSelection } from "../editor/MarkdownEditor";
 import { ReferenceNavigationProvider } from "../links/ReferenceNavigationContext";
 import { useViewScroll } from "../navigation/useViewScroll";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
-import { recordRecentPageVisit } from "../../../lib/recentPages";
+import { recordRecentPageVisit, renameRecentPage } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { scopeBlocked, useScope } from "../team/scope";
 
@@ -20,7 +20,18 @@ import { scopeBlocked, useScope } from "../team/scope";
 const upsertPageTab = (tabs: readonly PageTab[], view: NoteView) => upsertTab(tabs, view) as PageTab[];
 const promotePageTab = (tabs: readonly PageTab[], source: NoteView, next: NoteView) => promoteTab(tabs, source, next) as PageTab[];
 
+/** What the right group holds, set aside while the window shows another side. */
+export interface ParkedNoteGroup {
+  readonly tabs: PageTab[];
+  readonly view: NoteView | null;
+  readonly drafts: ReadonlyMap<string, string>;
+}
+
 export interface SecondaryNoteGroupHandle {
+  /** What is open now. Flush first: this only copies. */
+  park: () => ParkedNoteGroup;
+  /** Replaces what is open, without flushing it; nothing given closes the group. */
+  restore: (parked?: ParkedNoteGroup) => void;
   flush: () => Promise<boolean>;
   contains: (view: NoteView) => boolean;
   open: (view: NoteView, tab?: PageTab, commit?: () => boolean, beforeKey?: string | null) => Promise<boolean>;
@@ -182,7 +193,21 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
       show(remaining[Math.min(index, remaining.length - 1)]?.view ?? null);
     }
   };
-  useImperativeHandle(ref, () => ({ flush, open, contains: next => !!findTab(next),
+  const restore = (parked?: ParkedNoteGroup) => {
+    intent.current = null;
+    dirty.current = false;
+    saving.current = false;
+    draftIdentityByTab.current = new Map(parked?.drafts);
+    updateTabs(parked?.tabs ?? []);
+    show(parked?.view ?? null);
+  };
+  useImperativeHandle(ref, () => ({ flush, open, restore,
+    park: () => {
+      // The tab's copy knows the draft a save just made; the open view may not.
+      const current = viewRef.current;
+      const view = (current && tabsRef.current.find(tab => matchesNote(tab, current))?.view) ?? current;
+      return { tabs: tabsRef.current, view, drafts: new Map(draftIdentityByTab.current) };
+    }, contains: next => !!findTab(next),
     reorder: (key, beforeKey) => updateTabs(reorderNoteTab(tabsRef.current, key, beforeKey)),
     move: async (key, beforeKey) => { const tab = tabsRef.current.find(item => item.key === key); if (tab) await transfer(tab, beforeKey); },
     removePage,
@@ -244,13 +269,14 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     const current = viewRef.current;
     if (current && tabsRef.current.some(tab => matchesNote(tab, current) && tab.title !== title)) updateTabs(tabsRef.current.map(tab => matchesNote(tab, current) ? { ...tab, title } : tab));
   };
-  const pageLoaded = useCallback((page: Parameters<NonNullable<React.ComponentProps<typeof PageDetail>["onPageLoaded"]>>[0]) => {
+  const pageLoaded = useCallback((page: Parameters<NonNullable<React.ComponentProps<typeof PageDetail>["onPageLoaded"]>>[0], notShown?: boolean) => {
     const current = viewRef.current;
     if (current && tabsRef.current.some(tab => matchesNote(tab, current) && tab.title !== page.title)) {
       const updated = tabsRef.current.map(tab => matchesNote(tab, current) ? { ...tab, title: page.title } : tab);
       tabsRef.current = updated; setTabs(updated);
     }
-    recordRecentPageVisit(page);
+    if (notShown) renameRecentPage(page.id, page.title);
+    else recordRecentPageVisit(page);
   }, []);
   const globalNavigate = async (next: View) => {
     if (movingNote) return;

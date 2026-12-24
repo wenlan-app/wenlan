@@ -2,10 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import * as tauri from "../../../lib/tauri";
 import { LinkedVaultAsk, vaultToAsk } from "./LinkedVaultAsk";
 
 vi.mock("../../../lib/tauri");
+vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 const yesterday = Math.floor(Date.now() / 1000) - 26 * 3600;
 const justNow = Math.floor(Date.now() / 1000);
@@ -45,6 +47,14 @@ describe("LinkedVaultAsk", () => {
     fireEvent.click(await screen.findByRole("button", { name: "No" }));
     await vi.waitFor(() => expect(screen.queryByRole("group")).not.toBeInTheDocument());
     expect(tauri.setLinkedVaultAiEdits).toHaveBeenCalledExactlyOnceWith("/Users/me/travel", false);
+  });
+
+  it("says so when the answer is refused", async () => {
+    vi.mocked(tauri.listLinkedVaults).mockResolvedValue({ vaults: [{ path: "/Users/me/travel", folder: "travel", linked_at: yesterday }] });
+    vi.mocked(tauri.setLinkedVaultAiEdits).mockRejectedValue(new Error("refused"));
+    renderAsk();
+    fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("Could not change this setting."));
   });
 
   it("shows nothing when linked vaults cannot be read", async () => {

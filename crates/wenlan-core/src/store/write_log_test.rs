@@ -112,3 +112,35 @@ fn lines_round_trip_and_a_cut_tail_is_dropped() {
     assert_eq!(other.len(), 2);
     assert_eq!(last_committed(dir.path()).unwrap().unwrap().seq, second);
 }
+
+#[test]
+fn a_closed_segment_can_be_pruned_and_a_restart_goes_on_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let change = |id: &str| Change {
+        table: "pages".into(),
+        op: RowOp::Insert,
+        key: Vec::new(),
+        row: vec![("id".into(), Value::Text(id.into()))],
+    };
+    let log = WriteLog::open(dir.path()).unwrap();
+    log.arm(HashMap::new(), 7);
+    let (_, first) = log.append(&[change("ERASED")]).unwrap();
+    log.close_segment().unwrap();
+    log.close_segment().unwrap();
+    assert_eq!(segments(dir.path()).unwrap().len(), 2);
+    // The closed segment still answers until a copy holds it.
+    assert_eq!(last_committed(dir.path()).unwrap().unwrap().seq, first);
+    drop(log);
+
+    let log = WriteLog::open(dir.path()).unwrap();
+    log.arm(HashMap::new(), 7);
+    let position = log.position();
+    assert_eq!(position.seq, first);
+    assert_eq!(log.prune_through(&position).unwrap(), 1);
+    let (tx, _) = log.append(&[change("later")]).unwrap();
+    assert_eq!(tx, first + 1);
+    let (txs, problems) = read_after(dir.path(), Some(&position)).unwrap();
+    assert!(problems.is_empty());
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].changes, vec![change("later")]);
+}

@@ -6,7 +6,7 @@ import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openTopicContext } from "./helpers/topicTools";
 
 const copies = [
-  { locale: "en", more: "More", topics: "Topics", actions: "Topic actions", close: "Close", expand: "Full screen", edit: "Edit information", confirm: "Confirm topic" },
+  { locale: "en", topics: "Topics", actions: "Topic actions", close: "Close", expand: "Full screen", edit: "Edit information", confirm: "Confirm topic" },
 ] as const;
 
 async function ensureTopicContext(page: import("@playwright/test").Page) {
@@ -40,7 +40,7 @@ for (const copy of copies) for (const width of [1280, 375]) {
       fixture: createSpacesNavigationFixture(), locale: copy.locale, rawActions: [],
     });
     await page.goto("/");
-    await openPrimaryDestination(page, copy.topics, copy.more);
+    await openPrimaryDestination(page, copy.topics);
     await page.getByRole("button", { name: "Ada Lovelace", exact: true }).click();
     const title = page.getByRole("heading", { name: "Ada Lovelace", exact: true, level: 1 });
     const actions = page.getByRole("button", { name: copy.actions, exact: true });
@@ -98,7 +98,7 @@ for (const width of [1280, 375]) test(`Atlas Display menu stays visible and Esca
   const errors = collectBrowserErrors(page);
   await installTauriMock(page, { fixture: createSpacesNavigationFixture(), locale: "en", rawActions: [] });
   await page.goto("/");
-  await openPrimaryDestination(page, "Topics", "More");
+  await openPrimaryDestination(page, "Topics");
   await page.getByRole("button", { name: "Ada Lovelace", exact: true }).click();
   const context = await ensureTopicContext(page);
   await context.getByRole("button", { name: "Full screen", exact: true }).click();

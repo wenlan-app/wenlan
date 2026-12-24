@@ -402,6 +402,122 @@ async fn ux_who_7_only_the_person_can_delete_a_page_for_good() {
     assert_eq!(db.get_page(&id).await.unwrap().unwrap().status, "active");
 }
 
+/// Keep an SVG over the keep route as an AI tool calls it, with only its name.
+async fn keep_original(app: &common::AppRouter, title: &str, content: &str) -> String {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/originals")
+                .header("x-agent-name", "claude-code")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"title": title, "content": content, "format": "svg"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{value}");
+    value["page_id"].as_str().unwrap().to_string()
+}
+
+/// Deleting a page for good takes the copies Wenlan kept of it: set-aside and
+/// archived page files, the original it was made from, and the text left in
+/// the database file. A neighbouring page keeps all of its own.
+#[tokio::test]
+async fn a_page_deleted_for_good_leaves_no_kept_copy() {
+    let _lock = data_dir_lock().lock().await;
+    let data = ScratchDataDir::new();
+    let root = data._tmp.path();
+    let (app, tmp, db) = common::test_app().await;
+    let mut kept = Vec::new();
+    for (title, marker) in [
+        ("Gone note", "quartz lantern erased"),
+        ("Near note", "quartz lantern stays"),
+    ] {
+        let content = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- {marker} --></svg>");
+        let id = keep_original(&app, title, &content).await;
+        let original = root.join(db.get_original(&id).await.unwrap().unwrap().file_path);
+        let recovery = root.join("pages/.wenlan/projection-recovery");
+        let archive = root.join("pages/archive");
+        std::fs::create_dir_all(&recovery).unwrap();
+        std::fs::create_dir_all(&archive).unwrap();
+        let set_aside = recovery.join(format!("{id}.0b0c4bd8-52e2-4b52-a7a5-0a4a7a0a4a7a.md"));
+        std::fs::write(&set_aside, marker).unwrap();
+        let archived = archive.join(format!("{title}.md"));
+        std::fs::write(
+            &archived,
+            format!("---\norigin_id: {id}\norigin_version: 1\n---\n{marker}\n"),
+        )
+        .unwrap();
+        kept.push((id, [original, set_aside, archived]));
+    }
+    let own_note = root.join("pages/archive/mine.md");
+    std::fs::write(&own_note, "a note of the person's").unwrap();
+
+    let (gone, near) = (&kept[0], &kept[1]);
+    let (status, value) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/pages/{}?permanent=true", gone.0),
+        Caller::Person,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    for file in &gone.1 {
+        assert!(!file.exists(), "{}", file.display());
+    }
+    for file in near.1.iter().chain([&own_note]) {
+        assert!(file.exists(), "{}", file.display());
+    }
+    for (id, expected) in [(&gone.0, StatusCode::NOT_FOUND), (&near.0, StatusCode::OK)] {
+        let uri = format!("/api/pages/{id}/original");
+        let (status, value) = send(&app, Method::GET, &uri, Caller::Person, None).await;
+        assert_eq!(status, expected, "{value}");
+    }
+    let holds = |marker: &str| {
+        std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().unwrap().is_file())
+            .filter(|entry| {
+                let bytes = std::fs::read(entry.path()).unwrap();
+                bytes
+                    .windows(marker.len())
+                    .any(|part| part == marker.as_bytes())
+            })
+            .count()
+    };
+    assert_eq!(holds("quartz lantern erased"), 0);
+    assert!(holds("quartz lantern stays") > 0);
+
+    // A stop right after the database let the page go leaves all its files;
+    // the next start removes them, the page's own file included.
+    let projection =
+        wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root.join("pages"), &db);
+    let page = db.get_page(&near.0).await.unwrap().unwrap();
+    projection.write_page_gated(&db, &page).await.unwrap();
+    let own_file = root.join("pages").join(&projection.page_files()[&near.0]);
+    assert!(own_file.exists());
+    let audit = wenlan_core::db::PageRemovalAudit {
+        agent: "person",
+        title: "",
+    };
+    db.delete_page_recorded(&near.0, Some(audit)).await.unwrap();
+    let deleted = db.permanently_deleted_pages().await.unwrap();
+    wenlan_server::page_routes::clear_kept_copies(&db, &projection, &deleted).await;
+    for file in near.1.iter().chain([&own_file]) {
+        assert!(!file.exists(), "{}", file.display());
+    }
+    assert!(own_note.exists());
+}
+
 /// A diagram an AI tool kept by itself in a live session is the AI's own
 /// work: the AI may archive it (the person can restore it), never delete it
 /// for good. What the person imported stays theirs.
@@ -421,27 +537,7 @@ async fn ux_who_7_an_ai_may_archive_an_original_it_kept_but_not_delete_it_for_go
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle/></svg>",
         ),
     ] {
-        // The keep route as an AI tool calls it, with only its name.
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::POST)
-                    .uri("/api/originals")
-                    .header("x-agent-name", "claude-code")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({"title": title, "content": content, "format": "svg"}).to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(status, StatusCode::OK, "{value}");
-        kept.push(value["page_id"].as_str().unwrap().to_string());
+        kept.push(keep_original(&app, title, content).await);
     }
 
     let (status, value) = send(
@@ -605,6 +701,18 @@ async fn ux_who_7_the_persons_memory_delete_from_the_app_still_destroys_it() {
         1,
     )
     .await;
+    let details = || async {
+        let rows = db.list_agent_activity(10, None, None).await.unwrap();
+        rows.into_iter()
+            .filter(|row| row.action == "forget")
+            .map(|row| row.detail.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    // Forgotten first: that can be undone, so the history names it.
+    let path = "/api/memory/delete/mem-destroy";
+    let (status, value) = send(&app, Method::DELETE, path, Caller::Person, None).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(details().await, ["forgot \"title-mem-destroy\""]);
     let (status, value) = send(
         &app,
         Method::DELETE,
@@ -617,10 +725,8 @@ async fn ux_who_7_the_persons_memory_delete_from_the_app_still_destroys_it() {
     let destroyed: ForgetMemoryResponse = serde_json::from_value(value).unwrap();
     assert!(destroyed.deleted && !destroyed.restorable);
     assert!(memory_modes(&tmp, "mem-destroy").await.is_empty());
-    assert_eq!(
-        common::count_activity_for_action_and_agent(&db, "forget", "person").await,
-        1
-    );
+    // Gone for good: neither record keeps its title, which can be its whole text.
+    assert_eq!(details().await, ["destroyed a memory", "forgot a memory"]);
 }
 
 /// The `supersede_mode` of every row memory `source_id` has.

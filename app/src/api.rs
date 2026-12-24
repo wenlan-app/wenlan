@@ -2331,7 +2331,22 @@ impl WenlanClient {
         session_id: &str,
     ) -> Result<Option<wenlan_types::SessionDetailResponse>, String> {
         let path = format!("/api/sessions/{}", percent_encode_path_segment(session_id));
-        self.get_optional_json(&path).await
+        let resp = person_key_client()
+            .get(self.url(&path))
+            .headers(person_headers())
+            .send()
+            .await
+            .map_err(|e| format!("HTTP GET {path}: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Err(format!("HTTP GET {path} returned {}", resp.status()));
+        }
+        resp.json()
+            .await
+            .map(Some)
+            .map_err(|e| format!("Parse {path}: {e}"))
     }
 
     /// `GET /api/things`: things with the newest activity first.
@@ -2350,7 +2365,7 @@ impl WenlanClient {
     /// `GET /api/things/{id}`: one thing with its conversations and pages.
     pub async fn get_thing(&self, id: &str) -> Result<wenlan_types::ThingDetailResponse, String> {
         let path = format!("/api/things/{}", percent_encode_path_segment(id));
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `GET /api/things/{id}/map`: the thing's map of points (UX-VIEW-7); empty
@@ -2383,7 +2398,7 @@ impl WenlanClient {
             "/api/conversations/search?q={}&limit={limit}",
             percent_encode_path_segment(query)
         );
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `GET /api/sessions/{id}/lines`: the whole conversation (UX-FIND-2).
@@ -2395,7 +2410,7 @@ impl WenlanClient {
             "/api/sessions/{}/lines",
             percent_encode_path_segment(session_id)
         );
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `GET /api/memories/{source_id}/said`: the lines of its conversation a
@@ -2408,7 +2423,7 @@ impl WenlanClient {
             "/api/memories/{}/said",
             percent_encode_path_segment(source_id)
         );
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `PATCH /api/things/{id}`: the person renames a thing (person marker).
@@ -2806,6 +2821,34 @@ impl WenlanClient {
             &wenlan_types::authorship::SentenceDecisionRequest::default(),
         )
         .await
+    }
+
+    /// Your own page saves, one entry per stored version, newest first, from
+    /// every Space: no Space header. Private Activity shows them.
+    pub async fn list_recent_version_changes(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<wenlan_types::memory::PageVersionChange>, String> {
+        #[derive(serde::Deserialize)]
+        struct Versions {
+            changes: Vec<wenlan_types::memory::PageVersionChange>,
+        }
+        let path =
+            format!("/api/pages/recent-changes?limit={limit}&per_version=true&person_only=true");
+        Ok(self.get_json::<Versions>(&path).await?.changes)
+    }
+
+    /// One stored version's whole text, as `{ version, text }`.
+    pub async fn get_page_version(
+        &self,
+        page_id: &str,
+        version: i64,
+    ) -> Result<serde_json::Value, String> {
+        let path = format!(
+            "/api/pages/{}/revisions?include=text&version={version}",
+            percent_encode_path_segment(page_id)
+        );
+        self.get_json(&path).await
     }
 
     /// `include_text` puts each version's whole text on its history entry,
@@ -3745,6 +3788,47 @@ mod tests {
         (format!("http://{}", addr), handle)
     }
 
+    #[tokio::test]
+    async fn list_recent_version_changes_asks_for_one_entry_per_version() {
+        let (base_url, request) = serve_json_once(
+            r#"{"changes":[{"page_id":"p1","title":"T","version":2,"at":10,"edited_by":"manual_edit"}],"cut_short":false}"#,
+        )
+        .await;
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+
+        let changes = client.list_recent_version_changes(100).await.unwrap();
+
+        assert_eq!((changes[0].page_id.as_str(), changes[0].version), ("p1", 2));
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with(
+                "GET /api/pages/recent-changes?limit=100&per_version=true&person_only=true "
+            ),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_page_version_asks_for_one_version_with_its_text() {
+        let (base_url, request) = serve_json_once(r#"{"version":2,"text":"body"}"#).await;
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+
+        let answer = client.get_page_version("p 1", 2).await.unwrap();
+
+        assert_eq!(answer["text"], "body");
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("GET /api/pages/p%201/revisions?include=text&version=2 "),
+            "{request}"
+        );
+    }
+
     async fn read_complete_http_request(stream: &mut tokio::net::TcpStream) -> String {
         let mut request = Vec::new();
         let header_end = loop {
@@ -4052,6 +4136,7 @@ mod tests {
             },
             minor: None,
             confirm_basis: None,
+            restored_from: None,
         };
 
         let response = client
@@ -4096,6 +4181,7 @@ mod tests {
             },
             minor: None,
             confirm_basis: None,
+            restored_from: None,
         };
 
         let error = client
@@ -4165,6 +4251,7 @@ mod tests {
                 basis_page_id: "pricing".to_string(),
                 version: 5,
             }),
+            restored_from: None,
         };
 
         let response = client_at(base_url)

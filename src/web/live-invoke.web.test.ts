@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isZoteroUnreachable } from "../lib/zoteroError";
+import { convertFileSrc, invoke } from "./core";
 import { liveInvoke } from "./live-invoke";
 
 describe("production browser adapter", () => {
@@ -18,6 +19,28 @@ describe("production browser adapter", () => {
     const part = await liveInvoke("list_pages", { status: "active", limit: 500, offset: 1000 }) as { id: string }[];
     expect(part.map((page) => page.id)).toEqual(Array.from({ length: 200 }, (_, index) => `page_${1000 + index}`));
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends files as bytes and shows a page's pictures from the daemon", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => url.includes("resolve")
+      ? new Response(JSON.stringify({ path: "/home/me/pages/trips/cat.png" }))
+      : new Response(JSON.stringify({ path: "_attachments/a b.png" })));
+    vi.stubGlobal("fetch", fetch);
+    await invoke("attach_bytes_to_page", new Uint8Array([1, 2]), { headers: { "x-file-name": "a%20b.png" } });
+    const zip = new File(["zip"], "chats.zip");
+    await invoke("import_chat_export_file", { file: zip });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/attachments/upload?name=a%20b.png", "/api/import/chat-export/upload?name=chats.zip"]);
+    expect((fetch.mock.calls[0][1]?.body as Blob).size).toBe(2);
+    expect(fetch.mock.calls[1][1]?.body).toBe(zip);
+
+    // Where the file is on disk never reaches the page's address.
+    const embed = await invoke("resolve_page_embed", { name: "trips/cat.png", pageId: "page_1" });
+    expect(convertFileSrc(String(embed))).toBe("/api/attachments/file?name=trips%2Fcat.png&page_id=page_1");
+    expect(convertFileSrc(`${await invoke("page_attachments_dir")}/a b.png`)).toBe("/api/attachments/file?name=_attachments%2Fa%20b.png");
+
+    fetch.mockImplementation(async () => new Response(JSON.stringify({ error: "attachment_content_mismatch" }), { status: 422 }));
+    await expect(invoke("attach_bytes_to_page", new Uint8Array([1]), { headers: { "x-file-name": "x.png" } })).rejects.toThrow("attachment_content_mismatch");
   });
 
   it("calls the daemon at the same origin", async () => {
@@ -156,6 +179,24 @@ describe("owner web settings mappings", () => {
     };
   }
 
+  it("reads the per-version change list and one exact version", async () => {
+    const change = { page_id: "p1", version: 2 };
+    const last = stubDaemon({ changes: [change], cut_short: false });
+    await expect(liveInvoke("list_recent_version_changes", { limit: 100 })).resolves.toEqual([change]);
+    expect(last().url).toBe("/api/pages/recent-changes?limit=100&per_version=true&person_only=true");
+    await liveInvoke("get_page_version", { page_id: "p 1", version: 2 });
+    expect(last().url).toBe("/api/pages/p%201/revisions?include=text&version=2");
+  });
+
+  it("shows a team's side nothing from a daemon that ignores its Spaces", async () => {
+    const event = { id: 1, action: "page_read" };
+    stubDaemon({ activities: [event] });
+    await expect(liveInvoke("list_agent_activity", { limit: 10, spaces: ["alpha"] })).resolves.toEqual([]);
+    stubDaemon({ activities: [event], spaces: ["alpha"] });
+    await expect(liveInvoke("list_agent_activity", { limit: 10, spaces: ["alpha"] })).resolves.toEqual([event]);
+    await expect(liveInvoke("list_agent_activity", { limit: 10 })).resolves.toEqual([event]);
+  });
+
   it("previews and removes only the folders the person confirmed", async () => {
     const last = stubDaemon({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
     await expect(liveInvoke("skills_remove_preview", { name: "a", tool: "codexcli" })).resolves.toEqual({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
@@ -221,6 +262,9 @@ describe("owner web settings mappings", () => {
     });
     await expect(liveInvoke("delete_agent", { name: "a b" })).resolves.toBeUndefined();
     expect(last()).toMatchObject({ url: "/api/agents/a%20b", method: "DELETE" });
+    // Only the person turns a tool on or off, renames or removes it.
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls;
+    for (const [, init] of calls.slice(-2)) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
   it("lists pending imports and registered sources from the daemon", async () => {
@@ -232,11 +276,17 @@ describe("owner web settings mappings", () => {
   });
 
   it("syncs a registered source for real instead of the preview simulation", async () => {
-    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0 });
+    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0, left_out: 4, queued_files: 5 });
     await expect(liveInvoke("sync_registered_source", { id: "src/1" })).resolves.toEqual({
-      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [],
+      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [], left_out: 4, queued_files: 5,
     });
     expect(last()).toMatchObject({ url: "/api/sources/src%2F1/sync", method: "POST" });
+  });
+
+  it("asks the daemon which files of a source it could not read", async () => {
+    const last = stubDaemon([{ path: "/notes/big.md", reason: "too_large_kept" }]);
+    await expect(liveInvoke("list_unreadable_files", { id: "src/1" })).resolves.toEqual([{ path: "/notes/big.md", reason: "too_large_kept" }]);
+    expect(last()).toMatchObject({ url: "/api/sources/src%2F1/unreadable-files", method: "GET" });
   });
 
   it("checks a typed folder path as the person, with the key", async () => {
@@ -332,6 +382,17 @@ describe("person key (UX-SKILL-13)", () => {
     const calls = fetch.mock.calls as unknown as [string, RequestInit][];
     expect(calls).toHaveLength(2);
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("declining a suggested note change goes out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("dismiss_note_proposal", { id: "n1" });
+    const [[path, init]] = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect([path, init.method]).toEqual(["/api/notes/proposals/n1", "DELETE"]);
+    expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
   it("joining a team, and following one of its Spaces, goes out as the person", async () => {

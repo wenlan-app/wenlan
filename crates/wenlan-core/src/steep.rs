@@ -153,18 +153,16 @@ fn is_code_work(reason: &str) -> bool {
     reason == STEEP_REASON_CODE_CHANGED || reason == STEEP_REASON_CODE_CHECK
 }
 
-/// Whether steep's rewrite of `page` goes to the user as a revision card.
-/// For work from sources that is every human-owned page. For code work it is
-/// a page a person edited, or one locked for review: a note an agent wrote
-/// from code has no sources and so lands as `authored`, but it is Wenlan's
-/// own and is kept up to date like one.
-fn owned(page: &crate::pages::Page, code_work: bool) -> bool {
-    page.review_required
-        || if code_work {
-            page.user_edited
-        } else {
-            crate::post_write::page_is_human_owned(page)
-        }
+/// Whether steep's rewrite of `page` for changed code goes to the user as a
+/// revision card: a page they edited, or one locked for review.
+fn owned_for_code(page: &crate::pages::Page) -> bool {
+    page.review_required || page.user_edited
+}
+
+/// Whether steep's rewrite of `page` from its sources goes to the user as a
+/// revision card: a page that is theirs, or one locked for review.
+async fn owned(db: &MemoryDB, page: &crate::pages::Page) -> Result<bool, WenlanError> {
+    Ok(page.review_required || crate::sentences::is_the_persons(db, page).await?)
 }
 
 #[derive(Debug, Clone)]
@@ -582,8 +580,10 @@ pub async fn list_work(
         let needs_you = over_cap || (!code_work && !has_basis && source_count == 0);
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
             page.review_required
+        } else if code_work {
+            owned_for_code(page)
         } else {
-            owned(page, code_work)
+            owned(db, page).await?
         };
         items.push(SteepWorkItem {
             page_id: page.id.clone(),
@@ -763,7 +763,7 @@ async fn claim_as(
     let human_owned = if basis_work {
         page.review_required
     } else {
-        owned(&page, false)
+        owned(db, &page).await?
     };
     // Read before the hold, so a failed read leaves no hold behind.
     let keep_note = if human_owned {
@@ -860,6 +860,25 @@ async fn basis_changed(db: &MemoryDB, page: &crate::pages::Page) -> Result<bool,
         .any(|basis| basis.state == crate::db::BASIS_STATE_PENDING))
 }
 
+/// Whether text of the pages in `contexts` may go into `page`, whose readers
+/// may be other people.
+async fn may_read_bases(page: &crate::pages::Page, contexts: &[crate::db::BasisContext]) -> bool {
+    if contexts.is_empty() {
+        return true;
+    }
+    // Reads the sharing settings: not on the async thread.
+    let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+        .await
+        .unwrap_or_default();
+    contexts.iter().all(|context| {
+        facts.may_mix(
+            Some(&page.id),
+            page.space.as_deref(),
+            context.space.as_deref(),
+        )
+    })
+}
+
 /// The pages `page` relies on, as the claim shows them, and the
 /// `(page id, version)` a commit checks; or the answer that leaves the note
 /// to the user when one of them is outside the caller's Space.
@@ -871,7 +890,16 @@ async fn claim_bases(
     let rows = db.list_page_basis(&page.id).await?;
     let mut bases = Vec::new();
     let mut snap = Vec::new();
-    for context in db.list_basis_context(&page.id).await? {
+    let contexts = db.list_basis_context(&page.id).await?;
+    if !may_read_bases(page, &contexts).await {
+        return Ok(Err(needs_you(
+            page,
+            "This page relies on another page, and Wenlan cannot confirm that everyone who can \
+             read this one may read that one. Update it yourself, so nothing from the other page is shared by mistake."
+                .into(),
+        )));
+    }
+    for context in contexts {
         let id = context.snapshot.basis_page_id.clone();
         let pending = rows
             .iter()
@@ -1090,7 +1118,7 @@ async fn claim_code(
         if snaps.is_empty() {
             return Err(not_waiting());
         }
-        let human_owned = owned(&page, true);
+        let human_owned = owned_for_code(&page);
         let keep_note = if human_owned {
             user_lines_note(db, &page).await?
         } else {
@@ -1270,8 +1298,8 @@ fn replayed(stored: &str) -> Result<SteepCommit, WenlanError> {
     })
 }
 
-const CHANGED: &str = "the page or its sources changed since you claimed it, so nothing was \
-                       written; claim it again and work from the new snapshot";
+const CHANGED: &str = "the page, its sources or its sharing changed since you claimed it, so \
+                       nothing was written; claim it again and work from the new snapshot";
 
 /// The code bases a `code_changed` claim is about, while each still is what
 /// the claim saw: the same stored anchor, still `pending`, still judged
@@ -1542,6 +1570,14 @@ pub async fn commit(
         release();
         return Err(SteepError::Changed(CHANGED.into()));
     }
+    // Nor was the page shared since, with people who may not read them.
+    if action == STEEP_ACTION_REWRITE && !snapshot.bases.is_empty() {
+        let page = page.as_ref().expect("page was checked above");
+        if !may_read_bases(page, &db.list_basis_context(&page_id).await?).await {
+            release();
+            return Err(SteepError::Changed(CHANGED.into()));
+        }
+    }
     let basis_work = snapshot.stale_reason == STEEP_REASON_BASIS_CHANGED;
 
     if judging {
@@ -1761,7 +1797,7 @@ pub async fn commit(
         } else {
             // A note rewritten for its code is not stale by its sources, and
             // is a card only when a person edited it.
-            (!code_rows.is_empty()).then(|| page.as_ref().is_some_and(|page| owned(page, true)))
+            (!code_rows.is_empty()).then(|| page.as_ref().is_some_and(owned_for_code))
         },
         knowledge_path,
         // A note that cites no memory (one rewritten only for its code) has

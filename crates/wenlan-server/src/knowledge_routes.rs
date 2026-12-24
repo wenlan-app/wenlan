@@ -85,14 +85,29 @@ pub struct ResolveEmbedQuery {
 /// pages folder, else (with `page_id`) the same path from that page's folder,
 /// else a file of that name, in the page's folder first, then the one with
 /// the shortest path. Never a hidden folder, a symbolic link, or anything
-/// outside the pages folder. 404 when nothing matches, or when `page_id` names
-/// a page the caller cannot see.
+/// outside the pages folder. 404 when nothing matches, when `page_id` names a
+/// page the caller cannot see, or when the caller is limited to one Space.
 pub async fn handle_resolve_embed(
     axum::extract::State(state): axum::extract::State<SharedState>,
-    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    space: crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(query): axum::extract::Query<ResolveEmbedQuery>,
 ) -> Result<Json<wenlan_types::responses::ResolveEmbedResponse>, ServerError> {
+    let resolved = find_embed(&state, space, view, query).await?;
+    Ok(Json(wenlan_types::responses::ResolveEmbedResponse {
+        path: resolved.absolute.to_string_lossy().to_string(),
+        relative: resolved.relative,
+        kind: resolved.kind.as_str().to_string(),
+    }))
+}
+
+/// The file [`handle_resolve_embed`] names; `NotFound` for every other case.
+pub(crate) async fn find_embed(
+    state: &SharedState,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
+    query: ResolveEmbedQuery,
+) -> Result<wenlan_core::page_markdown::ResolvedEmbed, ServerError> {
     let (db, root) = {
         let s = state.read().await;
         (
@@ -103,9 +118,13 @@ pub async fn handle_resolve_embed(
     let root =
         root.unwrap_or_else(|| wenlan_core::config::load_config().knowledge_path_or_default());
     let not_found = || ServerError::NotFound("embed not found".to_string());
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    // Files belong to no Space, and the search takes a same-named one from any
+    // folder, so a caller limited to one Space gets none.
+    if scope != wenlan_core::read_scope::ReadScope::Global {
+        return Err(not_found());
+    }
     if let Some(id) = query.page_id.as_deref() {
-        let scope =
-            crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
         let ids = [id.to_string()];
         let visible = crate::page_basis_routes::visible_ids(&db, &view.grant, &scope, &ids).await?;
         match db.get_page(id).await? {
@@ -113,7 +132,7 @@ pub async fn handle_resolve_embed(
             _ => return Err(not_found()),
         }
     }
-    let resolved = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let page_file = query.page_id.as_deref().and_then(|id| {
             wenlan_core::export::knowledge::KnowledgeWriter::new(root.clone(), &db)
                 .live_page_filenames(&[id])
@@ -136,12 +155,7 @@ pub async fn handle_resolve_embed(
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))?
-    .ok_or_else(not_found)?;
-    Ok(Json(wenlan_types::responses::ResolveEmbedResponse {
-        path: resolved.absolute.to_string_lossy().to_string(),
-        relative: resolved.relative,
-        kind: resolved.kind.as_str().to_string(),
-    }))
+    .ok_or_else(not_found)
 }
 
 fn knowledge_path_response(cfg: &wenlan_core::config::Config) -> KnowledgePathResponse {
@@ -195,15 +209,26 @@ fn linked_vaults_response(
     cfg: &wenlan_core::config::Config,
     notes_added: Option<u64>,
 ) -> LinkedVaultsResponse {
+    let pages = cfg.knowledge_path_or_default();
     LinkedVaultsResponse {
         vaults: cfg
             .linked_vaults
             .iter()
-            .map(|link| LinkedVaultEntry {
-                path: link.path.to_string_lossy().into_owned(),
-                folder: link.folder.clone(),
-                ai_edits: link.ai_edits,
-                linked_at: link.linked_at,
+            .map(|link| {
+                let (kept_pages, kept_notes) = wenlan_core::linked_vault::held_notes(
+                    link,
+                    &pages,
+                    &wenlan_core::linked_vault::state_dir(),
+                )
+                .unwrap_or_default();
+                LinkedVaultEntry {
+                    path: link.path.to_string_lossy().into_owned(),
+                    folder: link.folder.clone(),
+                    ai_edits: link.ai_edits,
+                    linked_at: link.linked_at,
+                    kept_pages,
+                    kept_notes,
+                }
             })
             .collect(),
         notes_added,
@@ -212,10 +237,12 @@ fn linked_vaults_response(
 
 /// GET /api/linked-vaults
 pub async fn handle_list_linked_vaults() -> Result<Json<LinkedVaultsResponse>, ServerError> {
-    Ok(Json(linked_vaults_response(
-        &wenlan_core::config::load_config(),
-        None,
-    )))
+    let response = tokio::task::spawn_blocking(|| {
+        linked_vaults_response(&wenlan_core::config::load_config(), None)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?;
+    Ok(Json(response))
 }
 
 /// POST /api/linked-vaults

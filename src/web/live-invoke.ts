@@ -141,8 +141,8 @@ function withSpacePaths(value: any): any {
 }
 const get = (p: string, headers?: Record<string, string>) => http("GET", p, undefined, headers);
 const post = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("POST", p, b, headers);
-const put = (p: string, b: unknown = {}) => http("PUT", p, b);
-const del = (p: string) => http("DELETE", p);
+const put = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("PUT", p, b, headers);
+const del = (p: string, headers?: Record<string, string>) => http("DELETE", p, undefined, headers);
 // The marker app/src/api.rs sends on the person's own gestures: deleting and
 // archiving, accepting a revision card, answering a sentence or map proposal,
 // and correcting a thing (`wenlan_types::requests::CALLER_HEADER`). Without it
@@ -206,6 +206,27 @@ async function themeWrite(call: () => Promise<any>): Promise<any> {
     }
     throw error;
   }
+}
+
+/** Where the daemon serves a picture or video a page shows. */
+export function pageFileUrl(name: string, pageId?: string): string {
+  return `/api/attachments/file${qs({ name, page_id: pageId })}`;
+}
+
+/** `MAX_IMPORT_ZIP_SIZE` in the daemon's import_routes.rs. */
+const MAX_CHAT_EXPORT_BYTES = 512 * 1024 * 1024;
+
+/** Send one file's bytes as they are, however big. */
+async function sendFile(path: string, file: Blob): Promise<any> {
+  if (isTeamMemberMode()) throw new TeamCallUnavailable(`POST ${path.split("?")[0]}`);
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: file,
+  });
+  const text = await res.text();
+  if (!res.ok) throw new HttpError(res.status, text || `HTTP ${res.status}`, text);
+  return JSON.parse(text);
 }
 
 async function fileDataUrl(path: string): Promise<string | null> {
@@ -760,7 +781,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     "create space",
     post("/api/team/library/terminal", { action: "create_space", name: String(a.name), restricted: Boolean(a.restricted) }, AS_PERSON),
   ),
-  team_rename: (a) => put("/api/team", { name: String(a.name) }),
+  team_rename: (a) => http("PUT", "/api/team", { name: String(a.name) }, AS_PERSON),
   team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }, AS_PERSON),
   team_update_member: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }, AS_PERSON),
   team_remove_member: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}`, undefined, AS_PERSON),
@@ -772,20 +793,20 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_member_compromised: (a) => post(`/api/team/members/${enc(String(a.id))}/compromised${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}, AS_PERSON),
   team_member_tools: (a) => get(`/api/team/members/${enc(String(a.id))}/keys`),
   team_remove_member_tool: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}/keys/${enc(String(a.key))}`, undefined, AS_PERSON),
-  team_host_space: (a) => post("/api/team/spaces", { space: String(a.space), ...(a.everyone ? { everyone: a.everyone } : {}) }),
+  team_host_space: (a) => post("/api/team/spaces", { space: String(a.space), ...(a.everyone ? { everyone: a.everyone } : {}) }, AS_PERSON),
   team_joined_library: () => get("/api/team/joined/library", AS_PERSON),
   team_joined_page: (a) => get(`/api/team/joined/${enc(String(a.teamId))}/pages/${enc(String(a.pageId))}`, AS_PERSON),
   team_join: (a) => post("/api/team/join", { code: String(a.code), key: a.key ?? undefined }),
-  team_start: (a) => post("/api/team/start", { name: String(a.name), person: String(a.person), url: a.url ?? undefined }),
-  team_stop: () => post("/api/team/stop", {}),
+  team_start: (a) => post("/api/team/start", { name: String(a.name), person: String(a.person), url: a.url ?? undefined }, AS_PERSON),
+  team_stop: () => post("/api/team/stop", {}, AS_PERSON),
   team_firewall: () => get("/api/team/firewall"),
   // Windows' administrator prompt has no browser stand-in.
   team_firewall_allow: () => Promise.reject(new Error("declined")),
   team_remember_membership: (a) => post("/api/team/membership", { code: String(a.code) }, AS_PERSON),
-  team_forget_membership: (a) => del(`/api/team/membership?url=${encodeURIComponent(String(a.url))}`),
+  team_forget_membership: (a) => http("DELETE", `/api/team/membership?url=${encodeURIComponent(String(a.url))}`, undefined, AS_PERSON),
   join_team_space: (a) => post(`/api/spaces/${enc(String(a.localSpace))}/shared/sync`, { folder: "", member_name: null, member_id: null, host: { code: String(a.code), key: null, space: String(a.serverSpace) } }, AS_PERSON),
   share_page: (a) => post(`/api/pages/${enc(String(a.id))}/shared/sync`, { folder: String(a.folder) }),
-  stop_sharing_space: (a) => del(`/api/spaces/${enc(String(a.space))}/shared`),
+  stop_sharing_space: (a) => http("DELETE", `/api/spaces/${enc(String(a.space))}/shared`, undefined, AS_PERSON),
   share_library: (a) =>
     post("/api/library/shared/sync", {
       folder: String(a.folder),
@@ -1076,6 +1097,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       `/api/pages/recent-changes${qs({ limit: a?.limit, space: isTeamMemberMode() ? a?.space : undefined })}`,
       a?.space ? { "x-wenlan-space": a.space } : undefined,
     ).then((r) => r.changes ?? r),
+  // An answer without `changes` is one entry per page: no versions to show.
+  list_recent_version_changes: (a) =>
+    get(`/api/pages/recent-changes${qs({ limit: a?.limit, per_version: true, person_only: true })}`).then((r) => r.changes ?? []),
   get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources?links=true`).then((r) => r?.sources ?? r),
   get_page_links: (a) => get(`/api/pages/${enc(a.pageId)}/links`),
   get_page_sessions: (a) => get(`/api/pages/${enc(a.pageId)}/sessions`),
@@ -1091,7 +1115,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   remove_page_look: (a) => del(`/api/pages/${enc(a.pageId)}/look`),
   restore_page_look: (a) => post(`/api/pages/${enc(a.pageId)}/look/restore`, { id: a.version ?? null }),
   report_page_look_error: (a) => post(`/api/pages/${enc(a.pageId)}/look/error`, { message: a.message }),
-  get_session_detail: (a) => get(`/api/sessions/${enc(a.sessionId)}`),
+  get_session_detail: (a) => get(`/api/sessions/${enc(a.sessionId)}`, AS_PERSON),
   set_page_review_required: (a) =>
     put(`/api/pages/${enc(a.pageId)}/review-required`, { required: a.required }),
   get_page_sentences: (a) => get(`/api/pages/${enc(a.pageId)}/sentences`),
@@ -1203,6 +1227,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   remove_page_code_basis: (a) => http("DELETE", `/api/pages/${enc(a.pageId)}/code-basis`, a.locator),
   get_page_code_basis_lines: (a) => post(`/api/pages/${enc(a.pageId)}/code-basis/lines`, { locator: a.locator, extra: a.extra }),
   get_page_revisions: (a) => get(`/api/pages/${enc(a.pageId)}/revisions${a.includeText ? "?include=text" : ""}`),
+  get_page_version: (a) => get(`/api/pages/${enc(a.page_id)}/revisions?include=text&version=${enc(a.version)}`),
   redistill_page: (a) => post(`/api/distill/${enc(a.pageId)}`, {}),
   // Mirrors app/src/search.rs `export_pages_okf_checked`: an older daemon
   // gets no export request, and no Space header means every Space.
@@ -1275,6 +1300,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
         operation_id: a.operationId,
         ...(a.minor ? { minor: true } : undefined),
         ...(a.confirmBasis ? { confirm_basis: a.confirmBasis } : undefined),
+        ...(a.restoredFrom ? { restored_from: a.restoredFrom } : undefined),
       });
       if (!response?.ok) {
         return {
@@ -1449,11 +1475,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   accept_note_proposal: (a) =>
     http("POST", `/api/notes/proposals/${enc(a.id)}/accept`, undefined, AS_PERSON),
   dismiss_note_proposal: async (a) => {
-    await del(`/api/notes/proposals/${enc(a.id)}`);
+    await http("DELETE", `/api/notes/proposals/${enc(a.id)}`, undefined, AS_PERSON);
   },
   count_knowledge_files: () => get("/api/knowledge/count").then((r) => r.total ?? r.count ?? 0),
   // Images and videos in pages. The daemon copies a file it can read by path;
-  // pasted bytes go through a temp file only the native app can write.
+  // WEB_HANDLERS sends pasted bytes instead.
   page_attachments_dir: () =>
     get("/api/knowledge/path").then((r) => (r?.path ? `${String(r.path).replace(/\/+$/, "")}/_attachments` : null)),
   // An `![[name]]` embed: the daemon finds the file anywhere in the pages folder.
@@ -1467,6 +1493,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   attach_image_url_to_page: async (): Promise<never> => {
     throw new Error("Pasting web images requires the native Wenlan app.");
+  },
+  // Preview must not bring real chats in; WEB_HANDLERS sends the ZIP.
+  import_chat_export_file: async (): Promise<never> => {
+    throw new Error("Preview does not import chats. Use Wenlan in the browser or the app.");
   },
 
   // Saving a pasted link as a source (PageDetail). Mirrors app/src/api.rs:
@@ -1615,7 +1645,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     return daemonSentence(() => post("/api/skills/registry/remove/preview", { name: a.name, ...(a.tool ? { tool: a.tool } : {}) }, AS_PERSON));
   },
   create_space: (a) => { requireSourcePreview(); return post("/api/spaces", { name: a.name, description: a.description }); },
-  delete_space: (a) => del(`/api/spaces/${encodeURIComponent(a.name)}`).then(() => undefined),
+  delete_space: (a) => http("DELETE", `/api/spaces/${encodeURIComponent(a.name)}`, undefined, AS_PERSON).then(() => undefined),
   confirm_space: (a) => post(`/api/spaces/${encodeURIComponent(a.name)}/confirm`, {}).then(() => undefined),
   reorder_space: (a) => post("/api/spaces/reorder", { name: a.name, new_order: a.newOrder }).then(() => undefined),
   toggle_space_starred: async (a) => Boolean((await post(`/api/spaces/${encodeURIComponent(a.name)}/star`, {})).starred),
@@ -1637,14 +1667,14 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // falls back to Brief items.
   list_things: () => get("/api/things").then((r) => r?.things ?? []).catch(() => []),
   list_thing_night_points: () => get("/api/things/points").then((r) => r?.things ?? []).catch(() => []),
-  get_thing: (a) => get(`/api/things/${enc(String(a?.id ?? ""))}`),
+  get_thing: (a) => get(`/api/things/${enc(String(a?.id ?? ""))}`, AS_PERSON),
   get_thing_map: (a) => get(`/api/things/${enc(String(a?.id ?? ""))}/map`),
   // Conversation words (UX-FIND-1/2). An older daemon has no route: no hits.
   search_conversations: (a) =>
-    get(`/api/conversations/search?q=${enc(String(a?.query ?? ""))}&limit=${Number(a?.limit ?? 5)}`)
+    get(`/api/conversations/search?q=${enc(String(a?.query ?? ""))}&limit=${Number(a?.limit ?? 5)}`, AS_PERSON)
       .then((r) => r?.hits ?? []).catch(() => []),
-  get_conversation_lines: (a) => get(`/api/sessions/${enc(String(a?.sessionId ?? ""))}/lines`),
-  get_memory_said: (a) => get(`/api/memories/${enc(String(a?.sourceId ?? ""))}/said`),
+  get_conversation_lines: (a) => get(`/api/sessions/${enc(String(a?.sessionId ?? ""))}/lines`, AS_PERSON),
+  get_memory_said: (a) => get(`/api/memories/${enc(String(a?.sourceId ?? ""))}/said`, AS_PERSON),
   rename_thing: (a) =>
     patch(`/api/things/${enc(String(a?.id ?? ""))}`, { title: a?.title }, AS_PERSON),
   hide_thing: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/hide`, {}, AS_PERSON),
@@ -1697,10 +1727,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const newName = normalizedSpace(a?.newName);
     if (!name || !newName) throw new Error("A Space name is required");
     if (isWebBuild()) {
-      return put(`/api/spaces/${enc(name)}`, {
+      return http("PUT", `/api/spaces/${enc(name)}`, {
         new_name: newName,
         description: typeof a?.description === "string" ? a.description : null,
-      });
+      }, AS_PERSON);
     }
     const spaces = await listPreviewSpaces();
     const current = spaces.find((space) => space.name === name);
@@ -1740,8 +1770,13 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // TagData shape: the UI reads both r.tags and r.document_tags — no unwrap.
   list_all_tags: () => get("/api/tags"),
   list_agents: () => get("/api/agents"),
-  list_agent_activity: (a) =>
-    get(`/api/activities${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.activities ?? r),
+  list_agent_activity: (a) => {
+    // Each Space name is encoded on its own so the daemon splits on the literal commas.
+    const spaces = Array.isArray(a?.spaces) ? `&spaces=${a.spaces.map(enc).join(",")}` : "";
+    return get(`/api/activities${qs({ limit: a?.limit ?? 50, changes_only: a?.changesOnly ? "true" : undefined, reads_only: a?.readsOnly ? "true" : undefined })}${spaces}`)
+      // An older daemon ignores `spaces` and lists the whole library: show none.
+      .then((r) => (spaces && !Array.isArray(r?.spaces) ? [] : r.activities ?? r));
+  },
   list_activities: (a) =>
     get(`/api/activities${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.activities ?? r),
   list_recent_retrievals: (a) => get(`/api/retrievals/recent${qs({ limit: a?.limit ?? 20 })}`),
@@ -1975,8 +2010,6 @@ export const DEFAULTS: Record<string, unknown> = {
   uploads_folder: "",
   delete_uploaded_file: null,
   disconnect_client: null,
-  // Preview sources have no files Wenlan failed to read.
-  list_unreadable_files: [],
   should_show_wizard: false,
   local_setup_completed: false,
   // Preview has no native LaunchAgent preflight. Its local app startup is
@@ -2006,6 +2039,7 @@ export const DEFAULTS: Record<string, unknown> = {
   list_watch_paths: [],
   list_sources: [],
   list_registered_sources: [],
+  list_unreadable_files: [],
   list_pending_imports: [],
   get_index_status: {
     indexing: false,
@@ -2130,13 +2164,13 @@ const NATIVE_ONLY_COMMANDS = new Set([
   "quit_wenlan_full", "restart_daemon", "restart_daemon_to_move_pages", "set_editor_composing",
   "set_run_at_login", "set_traffic_lights_visible", "start_daemon_sidecar", "take_open_link",
   "take_remote_pairing_link", "active_theme_image", "add_source", "add_watch_path",
-  "attach_bytes_to_page", "attach_file_to_page", "attach_image_url_to_page", "connect_source",
+  "attach_file_to_page", "attach_image_url_to_page", "connect_source",
   "delete_uploaded_file", "detect_obsidian_vaults", "disconnect_source", "get_avatar_data_url",
   "get_index_status", "get_system_info", "import_chat_export", "import_theme_image",
   "list_external_models", "list_sources", "list_watch_paths", "open_file", "open_search_result",
-  "open_themes_folder", "open_tool_with_prompt", "page_attachments_dir", "problem_report",
+  "open_themes_folder", "open_tool_with_prompt", "problem_report",
   "read_source_dir", "read_text_file", "reindex",
-  "remove_avatar", "remove_watch_path", "resolve_page_embed", "reveal_shared_folder", "save_temp_file",
+  "remove_avatar", "remove_watch_path", "reveal_shared_folder", "save_temp_file",
   "set_avatar", "set_source_follow_changes", "suggest_library_folder", "sync_source", "theme_image",
   "upload_source_files", "uploads_folder", "detect_mcp_clients_cmd", "disconnect_client",
   "get_wenlan_mcp_entry", "install_client_plugin", "install_client_skills", "remove_legacy_mcp_entry",
@@ -2161,6 +2195,23 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // A browser has bytes, not paths: they go up as they are, and a page's
+  // pictures come back from the daemon by the name the page gives them.
+  attach_bytes_to_page: (a) =>
+    daemonSentence(() => sendFile(`/api/attachments/upload${qs({ name: a.name })}`, new Blob([a.bytes]))),
+  import_chat_export_file: async (a) => {
+    // The daemon refuses it too, but closes the connection mid-send, which a
+    // browser reports as a failed connection.
+    if (a.file.size > MAX_CHAT_EXPORT_BYTES) throw new Error("This file is too big. The most Wenlan takes here is 512 MB.");
+    return daemonSentence(() => sendFile(`/api/import/chat-export/upload${qs({ name: a.file.name })}`, a.file));
+  },
+  page_attachments_dir: async () => (isTeamMemberMode() ? null : "_attachments"),
+  resolve_page_embed: async (a) => {
+    const name = String(a?.name ?? "");
+    const pageId = a?.pageId ? String(a.pageId) : undefined;
+    const found = await get(`/api/attachments/resolve${qs({ name, page_id: pageId })}`).catch(() => null);
+    return found?.path ? pageFileUrl(name, pageId) : null;
+  },
   // The model on this computer and the Anthropic key go through the daemon,
   // as the app's commands do. The daemon never hands a key back, so a saved
   // one shows as dots; the download has no byte count to read from a browser.
@@ -2235,6 +2286,7 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     return put("/api/config", { setup_completed: a.completed }).then(() => undefined);
   },
   // app/src/search.rs `update_agent` / `delete_agent`
+  // Turning a tool on or off, renaming and removing it are the person's alone.
   update_agent: (a) =>
     put(`/api/agents/${enc(String(a?.name ?? ""))}`, {
       agent_type: optional(a?.agent_type),
@@ -2242,14 +2294,16 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       enabled: optional(a?.enabled),
       trust_level: optional(a?.trust_level),
       display_name: optional(a?.display_name),
-    }).then(() => undefined),
-  delete_agent: (a) => del(`/api/agents/${enc(String(a?.name ?? ""))}`).then(() => undefined),
+    }, AS_PERSON).then(() => undefined),
+  delete_agent: (a) => del(`/api/agents/${enc(String(a?.name ?? ""))}`, AS_PERSON).then(() => undefined),
   // app/src/search.rs `list_registered_sources`: the daemon's sources (the
   // app also lists folders only its own config file remembers).
   list_registered_sources: () => get("/api/sources"),
   // app/src/search.rs `list_pending_imports`
   list_pending_imports: () => get("/api/import/state"),
   // app/src/search.rs `sync_registered_source`: every source syncs through the daemon.
+  // app/src/search.rs `list_unreadable_files`
+  list_unreadable_files: (a) => get(`/api/sources/${enc(String(a?.id ?? ""))}/unreadable-files`),
   sync_registered_source: (a) =>
     post(`/api/sources/${enc(String(a?.id ?? ""))}/sync`).then((stats) => ({
       files_found: stats?.files_found ?? 0,
@@ -2258,6 +2312,8 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       errors: stats?.errors ?? 0,
       error_detail: stats?.error_detail ?? null,
       skipped_files: stats?.skipped_files ?? [],
+      left_out: stats?.left_out,
+      queued_files: stats?.queued_files,
     })),
 };
 

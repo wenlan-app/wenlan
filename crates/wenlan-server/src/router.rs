@@ -16,6 +16,7 @@ use crate::{
     skill_grow, snapshot_routes, source_annotation_routes, source_routes, spaces_routes,
     steep_new_routes, steep_routes, telemetry_routes, things_routes, truth_guard, websocket,
 };
+use axum::response::IntoResponse;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use wenlan_core::truth_manifest::Builder;
 
@@ -102,6 +103,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = snapshot_routes::register(router);
     let router = page_routes::register_manual_edit(router);
     let router = knowledge_routes::register(router);
+    let router = crate::file_bytes::register(router);
     let router = crate::note_routes::register(router);
     let router = onboarding_routes::register(router);
     let router = websocket::register(router);
@@ -141,14 +143,47 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
             state.clone(),
             crate::team_actor::guard_private_memory,
         ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::space_header::guard_space_id,
+        ))
+        // After the person gate has said who is asking: a tool the person
+        // turned off gets no answer and changes nothing.
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::agent_presence::refuse_a_tool_turned_off,
+        ))
         // The person marker counts only next to the person key; the key
         // itself never reaches a handler.
         .layer(axum::middleware::from_fn(crate::person_key::gate))
+        .layer(axum::middleware::from_fn(finish_page_writes))
         .layer(cors)
         // Outermost: reject cross-origin browser traffic before CORS/handlers.
         .layer(axum::middleware::from_fn(security::guard_local_only))
         .layer(axum::Extension(shutdown))
         .with_state(state)
+}
+
+/// Runs a page write in its own task, so it finishes when the client goes
+/// away (a reload during a save). Stopped halfway, the database could hold
+/// the new text while the page's file was put back to the old.
+async fn finish_page_writes(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    let writes_page = !req.method().is_safe()
+        && (path.starts_with("/api/pages")
+            || path.ends_with("/update-page")
+            || path.starts_with("/api/memory/revision/"));
+    if !writes_page {
+        return next.run(req).await;
+    }
+    match tokio::spawn(next.run(req)).await {
+        Ok(response) => response,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// Build the fail-closed router used while one exact repair owns the writer
@@ -184,6 +219,11 @@ pub fn build_repair_router(state: SharedState) -> AppRouter {
             builder: Builder::Repair,
         },
         truth_guard::guard,
+    ))
+    // A tool the person turned off gets nothing from the repair routes either.
+    .route_layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        crate::agent_presence::refuse_a_tool_turned_off,
     ))
     .layer(axum::middleware::from_fn(crate::person_key::gate))
     .layer(cors)

@@ -201,10 +201,12 @@ pub fn earlier_versions(rows: &[crate::db::PageHistoryEntry], current: &str) -> 
     out
 }
 
-/// Make `dir` match `pages`. See the module docs for the rules.
+/// Make `dir` match `pages`. See the module docs for the rules. The files of
+/// `deleted_for_good`, pages the person deleted permanently, always go.
 pub fn write_reading_copy(
     dir: &Path,
     pages: &[CopyPage],
+    deleted_for_good: &HashSet<String>,
     state: &mut CopyState,
     now: &str,
     space_label_unfiled: &str,
@@ -275,24 +277,27 @@ pub fn write_reading_copy(
     state.history_seen.retain(|id, _| ids.contains(id.as_str()));
 
     // Files Wenlan wrote earlier whose page no longer lands there.
-    let stale: Vec<String> = state
+    let (mut remove, missing): (Vec<String>, Vec<String>) = state
         .files
         .keys()
         .filter(|rel| !keep.contains(*rel))
         .cloned()
-        .collect();
-    if stale.len() > MASS_REMOVAL_MIN && stale.len() * 2 > state_len_before {
+        .partition(|rel| deleted_for_good.contains(&state.files[rel].page_id));
+    let compared = state_len_before.saturating_sub(remove.len());
+    if missing.len() > MASS_REMOVAL_MIN && missing.len() * 2 > compared {
         log::warn!(
-            "[reading_copy] holding back removal of {} of {} files",
-            stale.len(),
-            state_len_before
+            "[reading_copy] holding back removal of {} of {compared} files",
+            missing.len(),
         );
         result.removal_held_back = true;
     } else {
+        remove.extend(missing);
+    }
+    if !remove.is_empty() {
         // On a case-insensitive disk a case-only rename writes over the old
         // file, so deleting the old name would delete the new page.
         let desired_lower: HashSet<String> = keep.iter().map(|k| k.to_lowercase()).collect();
-        for rel in stale {
+        for rel in remove {
             let path = dir.join(rel_to_path(&rel));
             if !plainly_inside(dir, &path) {
                 // Never follow a link out of the reading copy; forget the file.
@@ -580,9 +585,10 @@ fn sanitize_name(raw: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
+    // Windows takes everything before the first dot as the device's name.
     let stem = name.split('.').next().unwrap_or("").trim_end();
     if is_windows_reserved(stem) {
-        name.push('_');
+        name.insert(stem.len(), '_');
     }
     Some(name)
 }

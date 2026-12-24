@@ -269,7 +269,10 @@ export interface SyncStats {
   errors: number;
   error_detail?: SyncErrorDetail | null;
   skipped_files?: Array<{ path: string; reason: string }>;
-  /** okf sources only: queued files not yet prepared after this sync. */
+  /** Folder sources only: files left out for their kind or size. */
+  left_out?: number;
+  /** Queued files not yet prepared after this sync. For a folder, set only
+   *  when the sync ran out of time to read them all. */
   queued_files?: number;
   /** okf sources only: files not yet handed to the queue after this sync. */
   waiting_files?: number;
@@ -314,8 +317,16 @@ export async function syncRegisteredSource(id: string): Promise<SyncStats> {
   return invoke("sync_registered_source", { id });
 }
 
-/** Files in a source that Wenlan could not read (no text, corrupt), by full path. */
-export async function listUnreadableFiles(id: string): Promise<string[]> {
+/** `reason` of a file that was read, but has no page until an AI model makes one. */
+export const PAGE_WAITS_FOR_MODEL = "page_waits_for_model";
+
+export interface UnreadableFile {
+  path: string;
+  reason: string;
+}
+
+/** Files in a source that Wenlan could not read (no text, corrupt), or has no page for yet, by full path. */
+export async function listUnreadableFiles(id: string): Promise<UnreadableFile[]> {
   return invoke("list_unreadable_files", { id });
 }
 
@@ -1881,6 +1892,9 @@ export interface TeamMember {
   /** How they sign in. Left out for someone who has only a key, and by an
    *  older server. */
   sign_in?: TeamMemberSignIn | null;
+  /** Everything open to the whole team, besides `spaces`. Left out for
+   *  someone without it, and by an older server. */
+  library_access?: TeamAccess | null;
 }
 
 /** How a member signs in, as the owner sees it: never a whole email. */
@@ -5417,6 +5431,31 @@ export async function getPageRevisions(
   return invoke("get_page_revisions", { pageId, includeText });
 }
 
+/** One stored page version, from the per-version list of recent changes. */
+export interface PageVersionChange {
+  page_id: string;
+  title: string;
+  version: number;
+  /** Unix seconds. */
+  at: number;
+  edited_by: string;
+  /** Your saves listed as one change (UX-HIST-3): the run's first version; `version` is its last. */
+  first_version?: number;
+  /** For such a run: when its first save was made. */
+  first_at?: number;
+}
+
+/** Your own page saves, newest first, from every Space; a run of saves is one entry. */
+export async function listRecentVersionChanges(limit: number): Promise<PageVersionChange[]> {
+  return invoke("list_recent_version_changes", { limit });
+}
+
+/** One stored version's whole text; null where none is kept. */
+export async function getPageVersion(pageId: string, version: number): Promise<string | null> {
+  const answer = await invoke<{ text?: string | null }>("get_page_version", { page_id: pageId, version });
+  return answer.text ?? null;
+}
+
 export async function listPendingRevisions(limit?: number): Promise<PendingRevisionItem[]> {
   return invoke("list_pending_revisions", { limit: limit ?? null });
 }
@@ -5715,6 +5754,8 @@ export interface UpdatePageInput {
   operationId: string;
   /** Also confirm one basis of this note, if it is still at `version`. */
   confirmBasis?: { basis_page_id: string; version: number };
+  /** The earlier version this save puts back; `content` is that version's text. */
+  restoredFrom?: number;
 }
 
 export type UpdatePageFailureKind =
@@ -6024,6 +6065,13 @@ export async function setKnowledgePath(path: string): Promise<KnowledgePathInfo>
   return invoke("set_knowledge_path", { path });
 }
 
+/** Notes a linked vault keeps on one side after many went from the other. */
+export interface KeptNotes {
+  notes: string[];
+  /** When the latest of them went, in seconds since the epoch. */
+  since: number;
+}
+
 export interface LinkedVault {
   path: string;
   folder: string;
@@ -6031,6 +6079,10 @@ export interface LinkedVault {
   ai_edits?: boolean;
   /** When it was linked, in seconds since the epoch. */
   linked_at?: number;
+  /** Notes gone from the vault whose pages were kept, because many went at once. */
+  kept_pages?: KeptNotes;
+  /** Notes whose pages are gone, kept in the vault for the same reason. */
+  kept_notes?: KeptNotes;
 }
 
 export interface LinkedVaults {
@@ -6236,6 +6288,8 @@ export async function listPinnedMemories(): Promise<MemoryItem[]> {
 export interface ImportResult {
   imported: number;
   skipped: number;
+  /** Every line counted in `skipped`, with why. */
+  skipped_lines?: { text: string; reason: "too_short" | "heading" | "repeated" | "already_saved" | "empty" }[];
   breakdown: Record<string, number>;
   entities_created: number;
   observations_added: number;
@@ -6324,6 +6378,9 @@ export interface ImportChatExportResponse {
   vendor: string;
   conversations_total: number;
   conversations_new: number;
+  /** Chats imported before that went on since and got their new messages. */
+  conversations_updated?: number;
+  conversations_unreadable?: number;
   conversations_skipped_existing: number;
   memories_stored: number;
 }
@@ -6332,6 +6389,11 @@ export async function importChatExport(
   path: string,
 ): Promise<ImportChatExportResponse> {
   return invoke<ImportChatExportResponse>("import_chat_export", { path });
+}
+
+/** The browser's way: it has the file itself, not a path. */
+export async function importChatExportFile(file: File): Promise<ImportChatExportResponse> {
+  return invoke<ImportChatExportResponse>("import_chat_export_file", { file });
 }
 
 export async function saveTempFile(bytes: Uint8Array, filename: string): Promise<string> {
@@ -6807,11 +6869,18 @@ export async function listAgentActivity(
   limit?: number,
   agentName?: string,
   since?: number,
+  only?: "changes" | "reads",
+  /** Only these Spaces' events; undefined lists the whole library, an empty list none. */
+  spaces?: readonly string[],
 ): Promise<AgentActivityItem[]> {
   return invoke("list_agent_activity", {
     limit: limit ?? 50,
     agentName: agentName ?? null,
     since: since ?? null,
+    // Leaves reads, or changes, out before the limit, so one never pushes the other out.
+    changesOnly: only === "changes" || null,
+    readsOnly: only === "reads" || null,
+    spaces: spaces ?? null,
   });
 }
 

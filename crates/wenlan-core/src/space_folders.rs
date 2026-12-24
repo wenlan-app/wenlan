@@ -815,6 +815,21 @@ pub async fn arrange(
             {
                 Ok(_) => {
                     stats.renamed += 1;
+                    // Its folder share goes with it. One already under the new
+                    // name was left by a Space that is gone.
+                    let moved = crate::shared_space::leave_at(
+                        settings_path,
+                        &crate::shared_space::Scope::Space(folder.clone()),
+                    )
+                    .and_then(|_| {
+                        crate::shared_space::rename_share(settings_path, &space, &folder)
+                    });
+                    if let Err(error) = moved {
+                        log::warn!("[space-folders] the share of {space} did not follow its new name {folder}: {error}");
+                    }
+                    if let Err(error) = crate::config::rename_source_space(&space, &folder) {
+                        log::warn!("[space-folders] the sources of {space} did not follow its new name {folder}: {error}");
+                    }
                     log::info!(
                         "[space-folders] Space {space} renamed to {folder}, as its folder was"
                     );

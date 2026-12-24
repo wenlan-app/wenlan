@@ -242,6 +242,35 @@ fn ux_thing_1_a_claude_code_conversation_keeps_the_files_and_rules_it_worked_on(
 }
 
 #[test]
+fn a_windows_conversation_keeps_the_files_it_worked_on() {
+    let mut touched = Touched::default();
+    for path in [
+        r"C:\work\app\src\home.tsx",
+        r"src\list.tsx",
+        r"C:\temp\scratch.txt",
+    ] {
+        touched.file(path);
+    }
+    assert_eq!(
+        touched.finish(Some(r"C:\work\app")),
+        ["src/home.tsx", "src/list.tsx"]
+    );
+    // Codex's patches, on their own and inside a script's string.
+    for patch in [
+        "*** Begin Patch\n*** Update File: src\\new.tsx\n*** End Patch",
+        r#"apply("*** Begin Patch\n*** Update File: C:\\work\\app\\src\\new.tsx\n*** End Patch")"#,
+    ] {
+        let mut touched = Touched::default();
+        assert!(patched_files(patch, &mut touched));
+        assert_eq!(
+            touched.finish(Some(r"C:\work\app")),
+            ["src/new.tsx"],
+            "{patch}"
+        );
+    }
+}
+
+#[test]
 fn ux_thing_1_a_codex_conversation_keeps_the_files_its_patches_changed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sessions/2026/11/01/rollout-p.jsonl");

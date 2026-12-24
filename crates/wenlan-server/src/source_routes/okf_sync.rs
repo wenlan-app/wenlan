@@ -10,6 +10,8 @@
 //! - An `INSTRUCTIONS.md` that cannot be read or parsed right now is neither
 //!   a concept nor confirmed untyped. It keeps whatever it last imported and
 //!   counts as a file error until it reads again.
+//! - A folder that cannot be read is a file error, and what its concepts
+//!   imported stays: they were not seen, not deleted.
 //! - A deprecated concept is removed like a vanished file and its hash is
 //!   recorded, so it is not read again until it changes.
 //! - New and changed concepts go to the document queue in batches: nothing
@@ -87,6 +89,7 @@ pub(super) async fn sync_okf_source_in_batches(
     let okf::ConceptScan {
         concepts,
         unresolved,
+        unreadable,
     } = match scan {
         BundleScan::Unavailable => {
             mark_source_unavailable(&id, "bundle folder is missing or unreadable");
@@ -134,6 +137,12 @@ pub(super) async fn sync_okf_source_in_batches(
                 tracked_unresolved.insert(tracked_path);
                 continue;
             }
+            if unreadable
+                .iter()
+                .any(|blocked| Path::new(&tracked_path).starts_with(blocked))
+            {
+                continue;
+            }
             if let Ok(Some(sync_state)) = db.get_sync_state(&id, &tracked_path).await {
                 let doc_source_id =
                     document_source_id(&id, Path::new(&tracked_path), Some(&knowledge_path));
@@ -156,8 +165,8 @@ pub(super) async fn sync_okf_source_in_batches(
     let mut ingested: usize = 0;
     let mut newly_queued: usize = 0;
     let mut skipped: usize = 0;
-    let mut errors: usize = 0;
-    let mut file_errors: usize = 0;
+    let mut errors: usize = unreadable.len();
+    let mut file_errors: usize = unreadable.len();
     let mut gdrive_errors: usize = 0;
     let mut waiting: usize = 0;
     let mut renamed_files: HashSet<String> = HashSet::new();
@@ -476,6 +485,7 @@ fn blocked_outcome() -> DirectorySyncOutcome {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         },
         newly_queued: 0,
         queued_paths: Vec::new(),

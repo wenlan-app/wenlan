@@ -21055,11 +21055,16 @@ async fn test_log_rejection_and_query() {
         Some("heartbeat"),
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
 
-    let rejections = db.get_rejections(10, None).await.unwrap();
+    let rejections = db
+        .get_rejections(10, None, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
     assert_eq!(rejections.len(), 1);
     assert_eq!(rejections[0].content, "heartbeat ok");
     assert_eq!(rejections[0].rejection_reason, "noise_pattern");
@@ -21077,6 +21082,8 @@ async fn test_rejection_filter_by_reason() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
@@ -21088,13 +21095,63 @@ async fn test_rejection_filter_by_reason() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
 
-    let noise_only = db.get_rejections(10, Some("noise_pattern")).await.unwrap();
+    let noise_only = db
+        .get_rejections(
+            10,
+            Some("noise_pattern"),
+            &crate::read_scope::ReadScope::Global,
+        )
+        .await
+        .unwrap();
     assert_eq!(noise_only.len(), 1);
     assert_eq!(noise_only[0].id, "rej_001");
+}
+
+/// A capture refused for holding a credential never keeps it: not when it is
+/// recorded, and not in a row an earlier version wrote.
+#[tokio::test]
+async fn credential_rejections_keep_no_text() {
+    let (db, _dir) = test_db().await;
+    db.log_rejection(
+        "rej_new",
+        "key ghp_secret",
+        None,
+        "credential_leak",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute_batch(
+            "ALTER TABLE rejected_memories DROP COLUMN memory_id;
+             ALTER TABLE rejected_memories DROP COLUMN space_id;
+             INSERT INTO rejected_memories (id, content, rejection_reason, created_at)
+             VALUES ('rej_old', 'key ghp_secret', 'credential_leak', 1),
+                    ('rej_other', 'heartbeat ok', 'noise_pattern', 2);",
+        )
+        .await
+        .unwrap();
+    }
+    db.migrate_177_deletion_records(176).await.unwrap();
+    let rows = db
+        .get_rejections(10, None, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
+    let text = |id: &str| rows.iter().find(|r| r.id == id).unwrap().content.clone();
+    assert_eq!(text("rej_new"), "");
+    assert_eq!(text("rej_old"), "");
+    assert_eq!(text("rej_other"), "heartbeat ok");
 }
 
 #[tokio::test]
@@ -21117,12 +21174,17 @@ async fn test_prune_old_rejections() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
     db.prune_rejections(30).await.unwrap();
 
-    let all = db.get_rejections(100, None).await.unwrap();
+    let all = db
+        .get_rejections(100, None, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].id, "new_rej");
 }
@@ -39003,12 +39065,15 @@ async fn entity_selector_retries_terminal_receipt_from_older_generation() {
 async fn ambient_entity_commit_preserves_minhash_resolution() {
     temp_env::async_with_vars([("WENLAN_ENABLE_ENTITY_MINHASH", Some("1"))], async {
         let (db, _dir) = test_db().await;
+        // The topic is in the memory's Space: a name from another one is not
+        // stored on it.
+        db.create_space("work", None, false).await.unwrap();
         let canonical = crate::post_write::create_entity(
             &db,
             wenlan_types::requests::CreateEntityRequest {
                 name: "Vorpalblade Jabberwock Inc".to_string(),
                 entity_type: "project".to_string(),
-                space: None.into(),
+                space: Some("work".to_string()).into(),
                 source_agent: Some("test".to_string()),
                 confidence: None,
             },
@@ -50035,6 +50100,454 @@ async fn list_recent_changes_includes_entity_kind_shadow() {
 }
 
 #[tokio::test]
+async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page("saves", "Saves", None, "One.", None, None, &[], &now)
+        .await
+        .unwrap();
+    // You save twice, an AI tool saves, you save twice more, then again
+    // eleven minutes after that run started.
+    for (body, writer) in [
+        ("Two.", "manual_edit"),
+        ("Three.", "manual_edit"),
+        ("Four.", "agent_refresh"),
+        ("Five.", "manual_edit"),
+        ("Six.", "manual_edit"),
+        ("Seven.", "manual_edit"),
+    ] {
+        db.update_page_content("saves", body, &[], writer)
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = CASE version WHEN 1 THEN 0 WHEN 2 THEN 100 \
+             WHEN 3 THEN 200 WHEN 4 THEN 250 WHEN 5 THEN 300 WHEN 6 THEN 400 ELSE 961 END, \
+             edited_by = CASE version WHEN 1 THEN 'agent_create' ELSE edited_by END \
+             WHERE page_id = 'saves'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    let rows = |changes: Vec<wenlan_types::PageVersionChange>| {
+        changes
+            .into_iter()
+            .map(|c| (c.version, c.first_version, c.first_at))
+            .collect::<Vec<_>>()
+    };
+
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(3, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert!(!cut_short);
+    assert_eq!(
+        rows(changes),
+        vec![
+            (7, None, None),
+            (6, Some(5), Some(300)),
+            (3, Some(2), Some(100))
+        ]
+    );
+
+    // The limit counts runs: two runs fill it, and a third is left.
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(2, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert!(cut_short);
+    assert_eq!(
+        rows(changes),
+        vec![(7, None, None), (6, Some(5), Some(300))]
+    );
+}
+
+#[tokio::test]
+async fn person_only_version_feed_lists_a_draft_the_person_published() {
+    let (db, _dir) = test_db().await;
+    let draft = db
+        .create_page_draft("From a draft", "Body.", None, None)
+        .await
+        .unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![page.id.clone()]);
+    let (changes, _, _) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|c| (c.version, c.edited_by.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(page.version, "publish")]
+    );
+}
+
+#[tokio::test]
+async fn person_only_version_feed_leaves_out_a_publish_the_changelog_names_as_a_members() {
+    let (db, _dir) = test_db().await;
+    let draft = db
+        .create_page_draft("From a team", "", None, None)
+        .await
+        .unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    // How 0.24.2 stored a team share's title-only page: `publish`, the member
+    // named only in the changelog.
+    assert!(db
+        .record_page_writer(&page.id, page.version, "shared_person:member-1")
+        .await
+        .unwrap());
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert!(ids.is_empty(), "{ids:?}");
+
+    // A member Wenlan could not tell apart is not you either.
+    let unknown =
+        [serde_json::json!({ "version": page.version, "edited_by": "shared_unknown:member-2" })];
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET changelog = ?2 WHERE id = ?1",
+        libsql::params![page.id.as_str(), serde_json::to_string(&unknown).unwrap()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert!(db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // A changelog that is not JSON leaves the publish yours, and the feed still loads.
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET changelog = 'not json' WHERE id = ?1",
+        libsql::params![page.id.as_str()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert_eq!(
+        db.list_versioned_page_ids_scoped(&scope, true)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn person_only_version_feed_keeps_your_publish_another_writer_notes() {
+    let (db, _dir) = test_db().await;
+    let draft = db.create_page_draft("Mine", "", None, None).await.unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    // A citation job and your own other device note the same version: still yours.
+    for writer in ["citation_backfill", "own_device"] {
+        assert!(db
+            .record_page_writer(&page.id, page.version, writer)
+            .await
+            .unwrap());
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+}
+
+#[tokio::test]
+async fn person_only_version_feed_keeps_a_put_back_its_own_row() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page("back", "Back", None, "One.", None, None, &[], &now)
+        .await
+        .unwrap();
+    // You save, put version 1 back, and save again, all within a minute.
+    for body in ["Two.", "One.", "Three."] {
+        db.update_page_content("back", body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = version * 10 WHERE page_id = 'back'",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET changelog = '[{\"version\":3,\"at\":30,\"edited_by\":\"manual_edit\",\"restored_from\":1}]' \
+             WHERE id = 'back'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    let (changes, _, _) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        changes
+            .into_iter()
+            .map(|c| (c.version, c.first_version))
+            .collect::<Vec<_>>(),
+        vec![(4, None), (3, None), (2, None)]
+    );
+}
+
+#[tokio::test]
+async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for (id, space) in [("recent-work", "work"), ("recent-other", "other")] {
+        db.insert_page(id, id, None, "One.", None, Some(space), &[], &now)
+            .await
+            .unwrap();
+    }
+    for body in ["One. Two.", "One. Two. Three."] {
+        db.update_page_content("recent-work", body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = version * 10 WHERE page_id = 'recent-work'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scope = crate::read_scope::ReadScope::Space("work".into());
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, false)
+        .await
+        .unwrap();
+
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(3, &scope, &ids, false)
+        .await
+        .unwrap();
+    assert!(!cut_short);
+    assert_eq!(
+        changes.iter().map(|c| c.version).collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+    assert!(changes.iter().all(|c| c.page_id == "recent-work"));
+
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(2, &scope, &ids, false)
+        .await
+        .unwrap();
+    assert!(cut_short);
+    assert_eq!(
+        changes.iter().map(|c| c.version).collect::<Vec<_>>(),
+        vec![3, 2]
+    );
+
+    // A tie at the cutoff breaks by page id, not by which was written last.
+    db.insert_page(
+        "recent-zz",
+        "Tie",
+        None,
+        "One.",
+        None,
+        Some("work"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = 30 WHERE page_id = 'recent-zz'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, false)
+        .await
+        .unwrap();
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(1, &scope, &ids, false)
+        .await
+        .unwrap();
+    assert!(cut_short);
+    assert_eq!(
+        (changes[0].page_id.as_str(), changes[0].version),
+        ("recent-work", 3)
+    );
+}
+
+#[tokio::test]
+async fn scoped_version_snapshot_rejects_a_page_move_or_version_change() {
+    let (db, _dir) = test_db().await;
+    db.create_space("feed-a", None, false).await.unwrap();
+    db.create_space("feed-b", None, false).await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "moving-feed",
+        "Moving",
+        None,
+        "Body",
+        None,
+        Some("feed-a"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.insert_page(
+        "versioned-feed",
+        "Versioned",
+        None,
+        "Body",
+        None,
+        Some("feed-a"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let scope = crate::read_scope::ReadScope::Space("feed-a".into());
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, false)
+        .await
+        .unwrap();
+    let (_, _, captured) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, false)
+        .await
+        .unwrap();
+    assert!(captured.contains_key("moving-feed"));
+    let page = db.get_page("moving-feed").await.unwrap().unwrap();
+    db.set_page_space(
+        "moving-feed",
+        Some("feed-b"),
+        page.version,
+        &crate::read_scope::ReadScope::Global,
+    )
+    .await
+    .unwrap();
+    let versioned = db.get_page("versioned-feed").await.unwrap().unwrap();
+    db.update_page_content("versioned-feed", "Changed", &[], "manual_edit")
+        .await
+        .unwrap();
+    let current = db
+        .scoped_page_versions(
+            &["moving-feed".to_string(), "versioned-feed".to_string()],
+            &scope,
+        )
+        .await
+        .unwrap();
+    assert_ne!(captured.get("moving-feed"), current.get("moving-feed"));
+    assert!(!current.contains_key("moving-feed"));
+    assert_ne!(
+        captured.get("versioned-feed").unwrap().version,
+        current.get("versioned-feed").unwrap().version
+    );
+    assert_eq!(
+        versioned.version + 1,
+        current.get("versioned-feed").unwrap().version
+    );
+}
+
+#[tokio::test]
+async fn scoped_version_snapshot_rejects_recreated_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "feed-aba",
+        "Old",
+        None,
+        "body",
+        None,
+        Some("work"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let scope = crate::read_scope::ReadScope::Space("work".into());
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, false)
+        .await
+        .unwrap();
+    let (_, _, captured) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, false)
+        .await
+        .unwrap();
+    db.delete_page("feed-aba").await.unwrap();
+    db.insert_page(
+        "feed-aba",
+        "New",
+        None,
+        "body",
+        None,
+        Some("work"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let current = db
+        .scoped_page_versions(&["feed-aba".into()], &scope)
+        .await
+        .unwrap();
+    assert_eq!(captured["feed-aba"].version, current["feed-aba"].version);
+    assert_eq!(
+        captured["feed-aba"].workspace,
+        current["feed-aba"].workspace
+    );
+    assert_ne!(captured["feed-aba"], current["feed-aba"]);
+}
+
+#[tokio::test]
 async fn list_recent_changes_scoped_includes_entity_kind_shadow() {
     let (db, _dir) = test_db().await;
     db.store_entity(
@@ -60815,6 +61328,44 @@ async fn an_unreadable_document_is_finished_with_its_reason_and_listed() {
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn a_document_without_a_page_until_a_model_is_ready_says_so() {
+    let (db, _dir) = test_db().await;
+    db.enqueue_document("folder-notes", "/notes/a.md", Some("hash"))
+        .await
+        .unwrap();
+    db.claim_next_pending().await.unwrap().unwrap();
+    db.defer_document_enrichment_until_provider(
+        "folder-notes",
+        "/notes/a.md",
+        1,
+        "hash",
+        Some(crate::document_enrichment::SOURCE_PAGE_NOT_WRITTEN),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        db.list_unreadable_documents_for_source("folder-notes")
+            .await
+            .unwrap(),
+        vec![(
+            "/notes/a.md".to_string(),
+            wenlan_types::sources::PAGE_WAITS_FOR_MODEL.to_string()
+        )]
+    );
+
+    // Its page exists, kept as the person left it: nothing to say.
+    let page_id = crate::document_enrichment::source_page_id("folder-notes", "/notes/a.md");
+    db.insert_page(&page_id, "a", None, "Mine.", None, None, &[], "2026-01-01")
+        .await
+        .unwrap();
+    assert!(db
+        .list_unreadable_documents_for_source("folder-notes")
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

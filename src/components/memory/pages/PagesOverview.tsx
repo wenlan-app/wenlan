@@ -214,9 +214,9 @@ export function PagesOverview({
       data-home="true"
     >
       {/* A changed source shows on the pages that cite it, never on Home (UX-HOME-4). */}
-      {onOpenNoteSuggestion && !team && <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} />}
+      {onOpenNoteSuggestion && !team && !isTeamMemberMode() && <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} />}
       {/* Asks once, the day after a vault is linked, whether the AI may change its notes. */}
-      {web || example || team ? null : <LinkedVaultAsk />}
+      {example || team || isTeamMemberMode() ? null : <LinkedVaultAsk />}
       {/* The open checklist carries the same offer as a step; one place at a time. */}
       {web || onboarding || team ? null : (
         <WritePagesLine
@@ -266,7 +266,7 @@ export function PagesOverview({
         {lookShown ? null : newPages}
         {/* A joined team's pages live on its server, not in this library. */}
         <JoinedTeamPages variant="home" onOpenPage={onOpenTeamPage} />
-        {team ? <TeamChanges group={team} /> : !teamAccess.teamLibrary && memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} /> : null}
+        {team ? <TeamChanges group={team} onOpenPage={onSelectPage} /> : !teamAccess.teamLibrary && memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} onOpenPage={onSelectPage} /> : null}
         {/* With no AI tool connected there is nothing to be working on yet:
             the pages lead, and one line says what connecting adds. Only
             while "what you're working on" is on: it is what the line names. */}

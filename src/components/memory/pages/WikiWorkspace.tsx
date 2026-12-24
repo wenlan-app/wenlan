@@ -44,7 +44,7 @@ export interface WikiWorkspaceProps {
   readonly onCreatePage: (folderPath?: string) => void;
   readonly onCreationFolderPathChange?: (path: string | null) => void;
   readonly onOpenDraft: (draftId: string, space: string | null) => void;
-  readonly onOpenPage: (page: Page) => void;
+  readonly onOpenPage: (page: Page, newTab?: boolean) => void;
   /** Called after a note was deleted from the directory so its tab closes. */
   readonly onDeletePage?: (pageId: string) => void;
   /** Hand an archive request to the editor that has this page open. Resolves

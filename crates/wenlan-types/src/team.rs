@@ -86,6 +86,10 @@ pub struct TeamMember {
     /// is a key (and by an older server).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<TeamMemberSignIn>,
+    /// Their team-wide access: everything open to the whole team, besides
+    /// `spaces`. Left out when they have none (and by an older server).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_access: Option<TeamAccess>,
 }
 
 /// How a member signs in, as the owner sees it. Never a subject id and
@@ -284,6 +288,10 @@ pub struct TeamUpdateMemberRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<Vec<TeamSpaceAccess>>,
+    /// `spaces` is all they can use from now on, so their team-wide access
+    /// ends too. Left out by a change to one Space's own people.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_these: bool,
 }
 
 /// Who on the team has a hosted Space without being added to it one by one.

@@ -5,8 +5,8 @@
 //! section "Format details — ChatGPT" for the schema reference.
 
 use crate::chat_import::types::{
-    ChatExportParser, ImportError, MessageRole, ParsedArtifact, ParsedConversation, ParsedMessage,
-    Vendor,
+    readable_chats, ChatExportParser, ImportError, MessageRole, ParsedArtifact, ParsedConversation,
+    ParsedMessage, Vendor,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
@@ -68,6 +68,7 @@ impl ChatExportParser for ChatGptParser {
     fn parse(
         &self,
         archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+        unreadable: &mut usize,
     ) -> Result<Vec<ParsedConversation>, ImportError> {
         let files = conversation_files(archive)?;
         let mut out = Vec::new();
@@ -87,11 +88,7 @@ impl ChatExportParser for ChatGptParser {
                 })?;
             drop(entry);
 
-            let raw: Vec<RawChatGptConversation> =
-                serde_json::from_str(&buf).map_err(|source| ImportError::Json {
-                    path: path.clone(),
-                    source,
-                })?;
+            let raw: Vec<RawChatGptConversation> = readable_chats(&buf, &path, unreadable)?;
             for raw_conv in raw {
                 if !seen_ids.insert(raw_conv.id.clone()) {
                     return Err(ImportError::InvalidFormat {
@@ -618,7 +615,7 @@ mod tests {
     fn parse_zip(zip_bytes: &[u8]) -> Result<Vec<ParsedConversation>, ImportError> {
         let cursor = Cursor::new(zip_bytes);
         let mut archive = zip::ZipArchive::new(cursor).expect("valid zip");
-        ChatGptParser::new().parse(&mut archive)
+        ChatGptParser::new().parse(&mut archive, &mut 0)
     }
 
     fn can_parse_zip(zip_bytes: &[u8]) -> bool {
@@ -1028,6 +1025,28 @@ mod tests {
             ("conversations-001.json", b"{"),
         ]);
         assert!(matches!(parse_zip(&zip), Err(ImportError::Json { .. })));
+    }
+
+    #[test]
+    fn one_malformed_chat_is_counted_and_the_others_are_kept() {
+        let mut chats: Vec<serde_json::Value> =
+            serde_json::from_str(&min_chatgpt_conversations_json()).unwrap();
+        let good = chats.len();
+        let bad = serde_json::json!({"id": "bad", "title": "No mapping"});
+        let zip = |chats: &[serde_json::Value]| {
+            make_zip(&[
+                ("message_feedback.json", b"[]"),
+                (
+                    "conversations.json",
+                    serde_json::to_string(chats).unwrap().as_bytes(),
+                ),
+            ])
+        };
+        chats.insert(0, bad.clone());
+        let batch = crate::chat_import::dispatch_parse(&zip(&chats)).expect("the rest imports");
+        assert_eq!(batch.conversations.len(), good);
+        assert_eq!(batch.conversations_unreadable, 1);
+        assert!(crate::chat_import::dispatch_parse(&zip(&[bad])).is_err());
     }
 
     #[test]

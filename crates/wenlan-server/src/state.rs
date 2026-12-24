@@ -94,6 +94,8 @@ pub struct ServerState {
     pub bound_port: u16,
     pub db: Option<Arc<MemoryDB>>,
     pub topic_sorts: Arc<crate::memory_topics::TopicSorts>,
+    /// Fires when a tool is turned off, so its open WebSockets close.
+    pub tool_switched_off: Arc<tokio::sync::watch::Sender<()>>,
     /// One-way, human-readable projection of the daemon-owned Space Brief.
     /// `None` disables projection without affecting the authoritative DB state.
     pub brief_status_root: Option<PathBuf>,
@@ -235,6 +237,7 @@ impl Default for ServerState {
             bound_port: 0,
             db: None,
             topic_sorts: Arc::default(),
+            tool_switched_off: Arc::default(),
             brief_status_root: None,
             brief_projection_lock: Arc::new(Mutex::new(())),
             outbox_drain_lock: Arc::new(Mutex::new(())),

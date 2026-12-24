@@ -5,8 +5,8 @@
 //! section "Format details — Claude" for the schema reference.
 
 use crate::chat_import::types::{
-    ChatExportParser, ImportError, MessageRole, ParsedArtifact, ParsedConversation, ParsedMessage,
-    Vendor,
+    readable_chats, ChatExportParser, ImportError, MessageRole, ParsedArtifact, ParsedConversation,
+    ParsedMessage, Vendor,
 };
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -46,6 +46,7 @@ impl ChatExportParser for ClaudeParser {
     fn parse(
         &self,
         archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+        unreadable: &mut usize,
     ) -> Result<Vec<ParsedConversation>, ImportError> {
         let mut entry =
             archive
@@ -63,10 +64,7 @@ impl ChatExportParser for ClaudeParser {
         drop(entry);
 
         let raw: Vec<RawClaudeConversation> =
-            serde_json::from_str(&buf).map_err(|source| ImportError::Json {
-                path: "conversations.json".into(),
-                source,
-            })?;
+            readable_chats(&buf, "conversations.json", unreadable)?;
 
         let mut out = Vec::with_capacity(raw.len());
         for raw_conv in raw {
@@ -442,7 +440,7 @@ mod tests {
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
         let parser = ClaudeParser::new();
-        let conversations = parser.parse(&mut archive).expect("parse succeeds");
+        let conversations = parser.parse(&mut archive, &mut 0).expect("parse succeeds");
         assert_eq!(conversations.len(), 1);
         let conv = &conversations[0];
         assert_eq!(conv.external_id, "conv-1");
@@ -510,7 +508,7 @@ mod tests {
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
         let parser = ClaudeParser::new();
-        let conversations = parser.parse(&mut archive).expect("parse succeeds");
+        let conversations = parser.parse(&mut archive, &mut 0).expect("parse succeeds");
         assert_eq!(conversations.len(), 1);
         let conv = &conversations[0];
         // The current branch should contain the USER + *latest* assistant
@@ -549,7 +547,7 @@ mod tests {
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
         let parser = ClaudeParser::new();
-        let conv = &parser.parse(&mut archive).unwrap()[0];
+        let conv = &parser.parse(&mut archive, &mut 0).unwrap()[0];
         assert_eq!(conv.messages.len(), 2);
         let contents: Vec<&str> = conv.messages.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(
@@ -606,7 +604,7 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conv = &ClaudeParser::new().parse(&mut archive).unwrap()[0];
+        let conv = &ClaudeParser::new().parse(&mut archive, &mut 0).unwrap()[0];
         assert_eq!(conv.messages.len(), 1);
         // Thinking and tool_use blocks must be skipped; text blocks concatenated.
         // User + assistant are combined into a single paired message.
@@ -660,7 +658,7 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conv = &ClaudeParser::new().parse(&mut archive).unwrap()[0];
+        let conv = &ClaudeParser::new().parse(&mut archive, &mut 0).unwrap()[0];
         // The user message falls back to top-level text; paired with assistant.
         assert_eq!(conv.messages.len(), 1);
         assert_eq!(
@@ -711,7 +709,7 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conversations = ClaudeParser::new().parse(&mut archive).unwrap();
+        let conversations = ClaudeParser::new().parse(&mut archive, &mut 0).unwrap();
         // Empty-content assistant message is filtered out, leaving a lone
         // user message. Pairing keeps it on its own: it is the user's words.
         assert_eq!(conversations.len(), 1);
@@ -730,7 +728,7 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conv = &ClaudeParser::new().parse(&mut archive).unwrap()[0];
+        let conv = &ClaudeParser::new().parse(&mut archive, &mut 0).unwrap()[0];
         // MIN_CLAUDE_CONVERSATIONS_JSON has one user + one assistant message.
         // After pairing, it should be ONE message with content combining both.
         assert_eq!(conv.messages.len(), 1);
@@ -769,7 +767,7 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conversations = ClaudeParser::new().parse(&mut archive).unwrap();
+        let conversations = ClaudeParser::new().parse(&mut archive, &mut 0).unwrap();
         // A user message nobody replied to is still the user's own words.
         assert_eq!(conversations.len(), 1);
         assert_eq!(conversations[0].messages.len(), 1);
@@ -823,7 +821,7 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conversations = ClaudeParser::new().parse(&mut archive).unwrap();
+        let conversations = ClaudeParser::new().parse(&mut archive, &mut 0).unwrap();
         // Cyclic chain never reaches root sentinel — conversation must be skipped.
         assert_eq!(conversations.len(), 0);
     }
@@ -848,7 +846,7 @@ mod tests {
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
         let parser = ClaudeParser::new();
-        let conversations = parser.parse(&mut archive).expect("parse succeeds");
+        let conversations = parser.parse(&mut archive, &mut 0).expect("parse succeeds");
         assert_eq!(conversations.len(), 0);
     }
 
@@ -860,7 +858,7 @@ mod tests {
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
         ClaudeParser::new()
-            .parse(&mut archive)
+            .parse(&mut archive, &mut 0)
             .expect("parse succeeds")
     }
 

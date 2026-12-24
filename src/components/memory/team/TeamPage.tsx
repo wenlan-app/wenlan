@@ -137,11 +137,11 @@ export function TeamWaiting({ group, onOpenPage }: { readonly group: TeamGroup; 
 }
 
 /** Who changed what lately in the shown team's Spaces. */
-export function TeamChanges({ group }: { readonly group: TeamGroup }) {
+export function TeamChanges({ group, onOpenPage }: { readonly group: TeamGroup; readonly onOpenPage: (id: string) => void }) {
   const shares = useShares();
   const status = useTeamStatus();
   const spaces = spacesOfTeam(group, group.hosted ? status.data?.spaces : undefined);
-  return <SpaceRecentChanges space={spaces} shares={shares.data} />;
+  return <SpaceRecentChanges space={spaces} shares={shares.data} onOpenPage={onOpenPage} />;
 }
 
 /** The team's people, opened from the switch at the top left. */
@@ -248,8 +248,9 @@ export function useLeaveTeam(group: TeamGroup | null): () => Promise<boolean> {
     const name = teamLabel(t, group.team);
     const ok = await confirmAction(t("team.page.leaveConfirm", { team: name }), { confirm: t("team.page.leaveTeam", { team: name }), cancel: t("sharing.cancel") });
     if (!ok) return false;
-    for (const share of group.shares) await stopSharingSpace(share.target);
+    // First, because only the person may: a refusal leaves every Space syncing.
     if (group.host) await teamForgetMembership(group.host);
+    for (const share of group.shares) await stopSharingSpace(share.target);
     if (group.team?.id) {
       await queryClient.cancelQueries({ queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY });
       queryClient.setQueryData<{ teams: Array<{ team: TeamInfo | null }> }>(JOINED_TEAM_LIBRARY_QUERY_KEY, (current) =>
@@ -466,6 +467,7 @@ function PeopleBox({ teamName, people, members, owner, inviteFirst, signIn, url,
                     <>
                       {member.admin === true && <span className="team-people-tag" data-testid="team-member-admin">{t("team.adminTag")}</span>}
                       <span className="team-people-tag" data-testid="team-member-tag">{memberTag(t, member)}</span>
+                      {member.library_access && <span className="team-people-tag" data-testid="team-member-wide">{t(member.library_access === "write" ? "team.wideWrite" : "team.wideRead")}</span>}
                       {member.sign_in?.waiting_email && (
                         <button type="button" className="share-primary team-people-letin" aria-label={t("team.signIn.letInName", { name: member.name })} onClick={() => void letIn(member)}>{t("team.signIn.letIn")}</button>
                       )}

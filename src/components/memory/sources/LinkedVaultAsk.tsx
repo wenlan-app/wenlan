@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { listLinkedVaults, setLinkedVaultAiEdits, type LinkedVault } from "../../../lib/tauri";
 import "../page/NoteReviewNotice.css";
 
@@ -28,6 +29,7 @@ export function LinkedVaultAsk() {
   const answer = useMutation({
     mutationFn: ({ path, allow }: { path: string; allow: boolean }) => setLinkedVaultAiEdits(path, allow),
     onSuccess: (data) => qc.setQueryData(LINKED_VAULTS_QUERY_KEY, data),
+    onError: (error) => { console.warn("[sources] vault answer failed", error); toast(t("sourceContainer.aiSaveFailed")); },
   });
   const vault = vaultToAsk(vaults.data?.vaults ?? []);
   if (!vault) return null;

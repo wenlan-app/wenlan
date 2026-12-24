@@ -173,6 +173,38 @@ describe("NoteTabs", () => {
     expect(screen.queryByRole("menuitem", { name: "Keep open" })).not.toBeInTheDocument();
   });
 
+  it("closes a tab with the middle button, and only that button", () => {
+    const { props } = renderTabs();
+    const tab = screen.getByRole("tab", { name: "Second page" });
+    fireEvent(tab, new MouseEvent("auxclick", { button: 2, bubbles: true }));
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent(tab, new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    expect(props.onClose).toHaveBeenCalledExactlyOnceWith(tabs[1]);
+  });
+
+  it.each(["Second page", "First page"])("leaves the cursor in the text when the middle button closes %s", (name) => {
+    const { rerender, props } = renderTabs();
+    const text = document.body.appendChild(document.createElement("textarea"));
+    text.focus();
+    fireEvent(screen.getByRole("tab", { name }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    const left = tabs.filter(tab => tab.title !== name);
+    rerender(<NoteTabs {...props} tabs={left} activeKey={left[0].key} />);
+    expect(text).toHaveFocus();
+    text.remove();
+  });
+
+  it.each(["textarea", "button"])("moves to the next tab when the middle button closes the page holding a focused %s", (control) => {
+    const { rerender, props } = renderTabs();
+    const content = document.body.appendChild(document.createElement("div"));
+    // A page's own buttons (its info pane) can sit outside its content; its text never does.
+    if (control === "textarea") content.id = "wiki-note-content";
+    content.appendChild(document.createElement(control)).focus();
+    fireEvent(screen.getByRole("tab", { name: "First page" }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    rerender(<NoteTabs {...props} tabs={[tabs[1]]} activeKey={tabs[1].key} />);
+    expect(screen.getByRole("tab", { name: "Second page" })).toHaveFocus();
+    content.remove();
+  });
+
   it("uses a unique content target and supplied tab list label", () => {
     renderTabs({ contentId: "group-two-content", tabListLabel: "Pages in second group" });
 
@@ -230,7 +262,26 @@ describe("NoteTabs", () => {
     }
   });
 
+  it("in a team member's browser closes tabs as before, though the new sidebar is on", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const user = userEvent.setup();
+    try {
+      const { props, rerender } = renderTabs({ tabs: [tabs[0]], onHome: vi.fn(), onCreate: undefined });
+      screen.getByRole("button", { name: "Close First page" }).focus();
+      await user.keyboard("{Enter}");
+      rerender(<NoteTabs {...props} tabs={[]} activeKey={undefined} />);
+      expect(screen.getByRole("button", { name: "Home" })).not.toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+      localStorage.removeItem("wenlan-experiment-new-sidebar");
+    }
+  });
+
   it("with the new sidebar off, leaves focus where it falls when the last tab closes and there is no New page, as before", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
     const user = userEvent.setup();
     const content = document.createElement("div");
     content.id = "wiki-note-content";

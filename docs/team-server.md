@@ -568,11 +568,18 @@ Spaces gets no team-wide Rules, and the computer that hosts the team keeps
 none of its own team's received Rules, so its owner's shared rules are not
 written twice.
 
-`wenlan team update Amy --access Product` changes what someone can use,
+`wenlan team update Amy --access Product` makes that all someone can use
+(team-wide access and Spaces given to everyone end too; `wenlan team grant
+Amy read` gives them back; an admin has to stop being one first),
 `wenlan team remove Amy` removes them, and `wenlan team new-key Amy` replaces
 a lost link. People are named by their name; when two people have the same
 name the command says so and lists their ids. `wenlan team stop` turns the
-listener off and keeps the team, its people and Spaces. Renaming a hosted
+listener off and keeps the team, its people and Spaces; starting it again
+uses the same address and port unless you give others. Pages sent to a
+hosted Space leave the team only when you delete that Space or take it off
+the team. If this computer's library is replaced and the Space is gone, or
+another one has its name, the team cannot open the Space, but its pages and
+people are kept. Renaming a hosted
 Space renames it for the whole team: access goes with it, and members'
 copies follow by themselves. A desktop install can also set
 `WENLAN_TEAM_ADDR` for the background service instead of `wenlan team start`.

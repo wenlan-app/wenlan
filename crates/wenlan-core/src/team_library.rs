@@ -232,6 +232,8 @@ struct Data {
     info: TeamInfo,
     path: PathBuf,
     manifest: Manifest,
+    /// The ids of hosted Spaces that are paused.
+    paused: BTreeSet<String>,
 }
 
 impl Data {
@@ -276,6 +278,31 @@ impl Data {
         })
     }
 
+    /// Memories a revision cites that the person did not select this time.
+    /// Empty where the team takes no memories: nothing could be selected.
+    fn dropped_memories(
+        &self,
+        prior: &Record,
+        memories: &[TeamText],
+        enabled: bool,
+    ) -> Vec<String> {
+        prior
+            .citations
+            .iter()
+            .filter(|_| enabled)
+            .filter(|citation| {
+                self.revisions(&citation.id)
+                    .and_then(|revisions| revisions.last())
+                    .is_some_and(|cited| {
+                        !memories.iter().any(|memory| {
+                            cited.item.title == memory.title && cited.item.body == memory.body
+                        })
+                    })
+            })
+            .map(|citation| citation.id.clone())
+            .collect()
+    }
+
     fn retire(&mut self, id: &str) {
         let Some(record) = self
             .manifest
@@ -300,6 +327,23 @@ impl Data {
             record.citations.retain(|citation| citation.id != id);
             record.private_source |= before != record.citations.len();
         }
+    }
+
+    /// Takes out a hosted Space and everything sent to it, so a later Space
+    /// of the same name starts empty.
+    fn retire_group(&mut self, id: &str) -> bool {
+        if self.manifest.groups.remove(id).is_none() {
+            return false;
+        }
+        let pages: Vec<String> = self
+            .heads()
+            .filter(|record| record.item.space_id.as_deref() == Some(id))
+            .map(|record| record.item.item_id.clone())
+            .collect();
+        for page in pages {
+            self.retire(&page);
+        }
+        true
     }
 
     fn import_legacy_space(&mut self, space: &mut LegacySpace) -> Result<bool> {
@@ -408,6 +452,7 @@ impl Data {
 
     fn access(&self, member: &Member, space_id: Option<&str>) -> Option<TeamAccess> {
         match self.group(space_id).ok()? {
+            Some(group) if self.paused.contains(&group.id) => None,
             Some(group) if group.restricted => member.access(&group.name),
             Some(group) if member.space_only => member.spaces.get(&group.name).copied(),
             _ => member.library_access(),
@@ -451,6 +496,11 @@ impl Data {
     ) -> Result<TeamPublicationPreview> {
         let member = self.member(actor)?;
         let space = self.group(draft.space_id.as_deref())?;
+        if space.is_some_and(|group| self.paused.contains(&group.id)) {
+            return Err(LibraryError::Conflict(
+                "This Space is paused for the team: the Space it came from is not on this computer now. Choose another Space.",
+            ));
+        }
         if self.access(member, draft.space_id.as_deref()) != Some(TeamAccess::Write) {
             return Err(LibraryError::Denied);
         }
@@ -485,6 +535,9 @@ impl Data {
                         && prior.item.body == draft.body
                         && prior.brief == draft.brief
                         && self.new_memories(prior, &draft.memories).next().is_none()
+                        && self
+                            .dropped_memories(prior, &draft.memories, memories)
+                            .is_empty()
                 })
         });
         let now = self
@@ -592,7 +645,16 @@ fn read_manifest(path: &std::path::Path) -> Result<Manifest> {
     Ok(manifest)
 }
 
-/// The library's Spaces, read without the team lock. The manifest is replaced
+/// The library ids of the hosted Spaces that are paused.
+fn paused_ids(team_path: &std::path::Path) -> std::result::Result<BTreeSet<String>, WenlanError> {
+    let settings = team_path.with_file_name(crate::shared_space::SETTINGS_FILE);
+    Ok(team::paused_spaces(&settings)?
+        .iter()
+        .filter_map(|(_, folder)| team::hosted_space_id(folder))
+        .collect())
+}
+
+/// The library's Spaces but the paused ones, read without the team lock. The manifest is replaced
 /// atomically, and callers that already hold the shared grant lock would
 /// deadlock on `team::lock_team`.
 pub(crate) fn groups_in(
@@ -606,7 +668,14 @@ pub(crate) fn groups_in(
         return Ok(Vec::new());
     };
     match read_manifest(&dir.join("library.json")) {
-        Ok(manifest) => Ok(manifest.groups.into_values().collect()),
+        Ok(manifest) => {
+            let paused = paused_ids(team_path)?;
+            Ok(manifest
+                .groups
+                .into_values()
+                .filter(|group| !paused.contains(&group.id))
+                .collect())
+        }
         Err(LibraryError::Storage(error)) => Err(error),
         Err(error) => Err(WenlanError::Validation(error.to_string())),
     }
@@ -638,6 +707,7 @@ impl Library {
             info,
             path,
             manifest,
+            paused: paused_ids(&self.team_path)?,
         })
     }
 
@@ -741,6 +811,9 @@ impl Library {
                 memory_ids: Vec::new(),
             });
         }
+        let dropped = previous.map_or_else(Vec::new, |previous| {
+            data.dropped_memories(previous, &draft.memories, self.memories)
+        });
         let memories: Vec<TeamText> = match previous {
             Some(previous) => data
                 .new_memories(previous, &draft.memories)
@@ -812,7 +885,8 @@ impl Library {
                 .contributor
                 .clone_from(&previous.item.contributor);
             record.item.publisher.clone_from(&previous.item.publisher);
-            // Earlier citations stay; newly approved memories are added.
+            // Citations still selected stay; newly approved memories are
+            // added. The ones not selected any more are retired below.
             let added = std::mem::take(&mut record.citations);
             record.citations.clone_from(&previous.citations);
             record.citations.extend(added);
@@ -854,6 +928,9 @@ impl Library {
             .entry(item_id)
             .or_default()
             .push(record);
+        for id in dropped {
+            data.retire(&id);
+        }
         data.manifest.receipts.insert(
             approved.id,
             Receipt {
@@ -925,6 +1002,25 @@ impl Library {
             .values()
             .find(|group| group.name.eq_ignore_ascii_case(name))
         {
+            // A Space hosted once and not now (an earlier version deleted it,
+            // or it is paused) never comes back under a new one's name.
+            let settings = self
+                .team_path
+                .with_file_name(crate::shared_space::SETTINGS_FILE);
+            let hosted = team::hosted_spaces(&settings)?
+                .iter()
+                .any(|(_, folder)| team::hosted_space_id(folder).as_deref() == Some(&group.id));
+            if data.manifest.migrated.contains(&group.id)
+                && !hosted
+                && (data.paused.contains(&group.id)
+                    || data
+                        .heads()
+                        .any(|record| record.item.space_id.as_deref() == Some(&group.id)))
+            {
+                return Err(LibraryError::Conflict(
+                    "The team library still keeps pages of an earlier Space with this name. Choose another name.",
+                ));
+            }
             return if group.restricted == restricted {
                 Ok(group.clone())
             } else {
@@ -954,6 +1050,24 @@ impl Library {
         Ok(group)
     }
 
+    /// The Space hosted in `folder` is deleted or taken off the team: its
+    /// group and pages leave the library with it.
+    pub fn end_hosted_space(&self, folder: &std::path::Path) -> Result<()> {
+        let Some(id) = team::hosted_space_id(folder) else {
+            return Ok(());
+        };
+        let _lock = team::lock_team(&self.team_path)?;
+        let file = team::read_team(&self.team_path)?;
+        if file.info().is_none() {
+            return Ok(());
+        }
+        let mut data = self.open(file)?;
+        if data.retire_group(&id) {
+            data.save()?;
+        }
+        Ok(())
+    }
+
     pub fn needs_migration(&self, group: &TeamGroup) -> Result<bool> {
         Ok(!self.read()?.manifest.migrated.contains(&group.id))
     }
@@ -974,6 +1088,15 @@ impl Library {
             let Some(record) = revisions.last_mut().filter(|record| record.migrated_page) else {
                 continue;
             };
+            // A paused Space is closed to everyone, and kept as it is.
+            if record
+                .item
+                .space_id
+                .as_ref()
+                .is_some_and(|id| data.paused.contains(id))
+            {
+                continue;
+            }
             let Some(space) = record.item.space_id.as_ref().and_then(|id| current.get(id)) else {
                 removed.push(id.clone());
                 continue;
@@ -1185,6 +1308,13 @@ impl Reader {
         Ok(self.page_record(id)?.item.clone())
     }
 
+    /// Whether this page only mirrors one in a Space the host shares from its
+    /// own library, rather than a copy that lives in the team library.
+    pub fn mirrors_host_page(&self, id: &str) -> bool {
+        self.page_record(id)
+            .is_ok_and(|record| record.migrated_page)
+    }
+
     pub fn memory(&self, id: &str) -> Result<TeamItem> {
         self.data
             .revisions(id)
@@ -1196,8 +1326,16 @@ impl Reader {
             .ok_or(LibraryError::Absent)
     }
 
+    /// Every version sent, for the owner and the page's publisher. Anyone
+    /// else gets the current one only: an earlier version can hold a line
+    /// that was taken out before the page was sent again.
     pub fn history(&self, id: &str) -> Result<TeamPageHistory> {
-        self.page_record(id)?;
+        let head = &self.page_record(id)?.item;
+        let every = self.data.member(&self.actor)?.role == TeamRole::Owner
+            || head
+                .publisher
+                .as_ref()
+                .is_some_and(|publisher| publisher.id == self.actor);
         Ok(TeamPageHistory {
             revisions: self
                 .data
@@ -1205,6 +1343,7 @@ impl Reader {
                 .unwrap_or_default()
                 .iter()
                 .rev()
+                .take(if every { usize::MAX } else { 1 })
                 .filter(|record| self.can_read_item(&record.item, None))
                 .map(|record| record.item.clone())
                 .collect(),
@@ -1473,6 +1612,7 @@ mod tests {
             },
             path,
             manifest,
+            paused: BTreeSet::new(),
         };
         data.save().unwrap();
         let json: serde_json::Value =
@@ -1490,6 +1630,79 @@ mod tests {
         assert!(base.receipts.is_empty());
         assert_eq!(base.records["page"].len(), 1);
         assert_eq!(base.records["page"][0].item.item_id, "page");
+    }
+
+    /// `team update --access` makes someone what `team invite --access` does:
+    /// the Spaces named, open or not, and nothing given to everyone.
+    #[test]
+    fn a_member_limited_later_uses_the_same_spaces_as_a_guest() {
+        let dir = tempfile::tempdir().unwrap();
+        let team_path = dir.path().join(crate::team::TEAM_FILE);
+        let owner = crate::team::ensure_owner(&team_path, "Owner").unwrap();
+        let library = Library::new(team_path.clone(), false);
+        let group = |name: &str, restricted| {
+            library
+                .create_group(&owner.id, name, restricted)
+                .unwrap()
+                .id
+        };
+        let spaces = [
+            group("Open", false),
+            group("Other", false),
+            group("Handbook", true),
+        ];
+        crate::team::set_everyone(&team_path, "Handbook", Some(TeamAccess::Read)).unwrap();
+        let only = [wenlan_types::team::TeamSpaceAccess {
+            space: "Open".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }];
+        let (amy, _) = crate::team::invite_with_key(&team_path, "Amy", &[]).unwrap();
+        let (gus, _) = crate::team::invite_with_key(&team_path, "Gus", &only).unwrap();
+        let reads = |id: &str| {
+            let reader = library.reader(id, None).unwrap();
+            spaces.each_ref().map(|space| reader.can_read(Some(space)))
+        };
+        assert_eq!(reads(&amy.id), [true, true, true]);
+        crate::team::update_member(&team_path, &amy.id, None, Some(&only), true).unwrap();
+        assert_eq!(reads(&gus.id), [true, false, false]);
+        assert_eq!(reads(&amy.id), reads(&gus.id));
+        let wide = Some(TeamAccess::Read);
+        crate::team::set_library_access(&team_path, &owner.id, &amy.id, wide).unwrap();
+        assert_eq!(reads(&amy.id), [true, true, true]);
+    }
+
+    /// A Space an earlier version deleted left its group and the pages sent
+    /// to it: they are kept, and a new Space of the name never gets them.
+    #[test]
+    fn pages_of_an_earlier_hosted_space_are_kept_and_not_given_to_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let team_path = dir.path().join(crate::team::TEAM_FILE);
+        let owner = crate::team::ensure_owner(&team_path, "Owner").unwrap();
+        let library = Library::new(team_path.clone(), false);
+        let old = library.create_group(&owner.id, "Design", true).unwrap();
+        let empty = library.create_group(&owner.id, "Empty", true).unwrap();
+        let mut data = library.read().unwrap();
+        data.manifest.migrated = [old.id.clone(), empty.id.clone()].into();
+        data.save().unwrap();
+        let draft = serde_json::from_value(serde_json::json!({
+            "kind": "page", "title": "Sent", "body": "Body", "space_id": old.id,
+        }))
+        .unwrap();
+        let review = library.preview(&owner.id, draft).unwrap();
+        let sent = library.publish(&owner.id, review).unwrap();
+
+        library.reconcile_legacy_spaces(Vec::new()).unwrap();
+        assert!(library.current(&sent.item_id).unwrap().is_some());
+        assert!(matches!(
+            library.create_group(&owner.id, "Design", true),
+            Err(LibraryError::Conflict(reason)) if reason.contains("Choose another name")
+        ));
+        // Control: with no page left behind the name is free to use.
+        assert_eq!(
+            library.create_group(&owner.id, "Empty", true).unwrap(),
+            empty
+        );
     }
 
     #[test]

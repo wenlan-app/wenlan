@@ -5,7 +5,8 @@
   position: fixed;
   bottom: 24px;
   left: 50%;
-  z-index: 41;
+  /* Under the phone drawer (40), whose last row is Settings. */
+  z-index: 38;
   transform: translateX(-50%);
 }
 
@@ -40,7 +41,16 @@ body:has(.example-wiki-anchor) [data-sonner-toaster] {
   min-width: 0;
 }
 
+.example-wiki-banner p > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.example-wiki-banner p strong { flex: 0 1 auto; }
+
 .example-wiki-banner p span {
+  flex: 1 1000 0;
   overflow: hidden;
   color: var(--mem-text-secondary);
   text-overflow: ellipsis;

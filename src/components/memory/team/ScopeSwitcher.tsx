@@ -19,12 +19,14 @@ function Mark({ name }: { readonly name: string | null }) {
   );
 }
 
-export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJoined }: {
+export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onPick, onJoined }: {
   readonly compact?: boolean;
   /** The new sidebar: a long name is cut, so its full name shows on hover. */
   readonly titled?: boolean;
   /** After picking a side: the shell opens that side's home. */
   readonly onSwitched: () => void;
+  /** The new sidebar: the shell switches the side itself, once what is open has saved. */
+  readonly onPick?: (key: string) => void;
   /** After joining a team from here, with its key. */
   readonly onJoined: (teamKey: string) => void;
 }) {
@@ -47,11 +49,14 @@ export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJ
   const leave = useLeaveTeam(scope.team);
   const blocked = scopeBlocked(scope);
   if (scope.teams.length === 0 && !blocked) return null;
+  // The sidebar says it could not load, with Retry; there is no side to name yet.
+  if (blocked && scope.teamData?.error) return null;
 
   const current = scope.team;
-  const currentName = blocked ? t(scope.teamData?.error ? "sidebar.scopeLoadFailed" : "sidebar.loadingSpaces") : current ? teamLabel(t, current.team) : t("team.scope.private");
+  const currentName = blocked ? t("sidebar.loadingSpaces") : current ? teamLabel(t, current.team) : t("team.scope.private");
   const pick = (key: string) => {
     setOpen(false);
+    if (onPick) { onPick(key); return; }
     scope.setScope(key);
     onSwitched();
   };

@@ -1,4 +1,5 @@
 use super::tests::test_db;
+use super::ActivityOnly;
 use crate::read_scope::ReadScope;
 use crate::sources::RawDocument;
 
@@ -391,6 +392,7 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
             None,
             &ReadScope::Space("work".into()),
             Some(&["search".to_owned()]),
+            ActivityOnly::All,
         )
         .await
         .unwrap();
@@ -405,6 +407,7 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
             None,
             &ReadScope::Global,
             Some(&["search".to_owned()]),
+            ActivityOnly::All,
         )
         .await
         .unwrap();
@@ -737,4 +740,345 @@ async fn indexed_inventory_keeps_cross_kind_metadata_within_read_scope() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn changes_only_fills_the_limit_with_changes_and_keeps_their_titles() {
+    let (db, _temp) = test_db().await;
+    let mut memory = activity_memory("mem-a", "work");
+    memory.title = "Memory A".into();
+    db.upsert_documents(vec![memory]).await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "the-page",
+        "The page",
+        None,
+        "changes only test",
+        None,
+        None,
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("work"),
+        None,
+    )
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    let insert =
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                  VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
+    for at in 0..100i64 {
+        let (action, id) = if at % 2 == 0 {
+            ("page_update", "the-page")
+        } else {
+            ("store", "mem-a")
+        };
+        conn.execute(insert, libsql::params![1_000 + at, action, id])
+            .await
+            .unwrap();
+    }
+    conn.execute(insert, libsql::params![1_100, "skill_reported", "the-page"])
+        .await
+        .unwrap();
+    let reads = [
+        "search",
+        "read",
+        "page_read",
+        "skill_read",
+        "personal_rules_read",
+        "held_skill_read",
+    ];
+    for at in 0..300i64 {
+        let action = reads[at as usize % reads.len()];
+        conn.execute(insert, libsql::params![2_000 + at, action, "the-page"])
+            .await
+            .unwrap();
+    }
+    drop(conn);
+
+    let everything = db
+        .list_agent_activity_filtered_scoped(
+            100,
+            None,
+            None,
+            &ReadScope::Global,
+            None,
+            ActivityOnly::All,
+        )
+        .await
+        .unwrap();
+    assert!(everything
+        .iter()
+        .all(|row| reads.contains(&row.action.as_str())));
+
+    for scope in [ReadScope::Global, ReadScope::Space("work".into())] {
+        let changes = db
+            .list_agent_activity_filtered_scoped(
+                100,
+                None,
+                None,
+                &scope,
+                None,
+                ActivityOnly::Changes,
+            )
+            .await
+            .unwrap();
+        assert_eq!(changes.len(), 100, "{scope:?}");
+        assert_eq!(changes[0].action, "skill_reported");
+        assert!(changes
+            .iter()
+            .all(|row| !reads.contains(&row.action.as_str())));
+        for row in &changes {
+            let (kind, id, title) = if row.action == "store" {
+                (wenlan_types::ActivityOpenKind::Memory, "mem-a", "Memory A")
+            } else {
+                (wenlan_types::ActivityOpenKind::Page, "the-page", "The page")
+            };
+            assert_eq!(
+                row.opens,
+                vec![wenlan_types::ActivityOpenItem {
+                    kind,
+                    id: id.into(),
+                    title: title.into(),
+                }],
+                "{scope:?} {}",
+                row.action
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn reads_only_fills_the_limit_with_reads_and_keeps_their_titles() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-a", "work")])
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "the-page",
+        "The page",
+        None,
+        "reads only test",
+        None,
+        None,
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("work"),
+        None,
+    )
+    .await
+    .unwrap();
+    db.insert_page_with_kind(
+        "other-page",
+        "Other page",
+        None,
+        "reads only test",
+        None,
+        None,
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("other"),
+        None,
+    )
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    let insert =
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                  VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
+    // 120 reads, so the oldest 20 fall outside the limit.
+    for at in 0..120i64 {
+        conn.execute(insert, libsql::params![1_000 + at, "page_read", "the-page"])
+            .await
+            .unwrap();
+    }
+    // Newer reads of a page in another Space.
+    for at in 0..10i64 {
+        conn.execute(
+            insert,
+            libsql::params![1_500 + at, "page_read", "other-page"],
+        )
+        .await
+        .unwrap();
+    }
+    // Newer changes, three times as many as the limit.
+    for at in 0..300i64 {
+        conn.execute(insert, libsql::params![2_000 + at, "store", "mem-a"])
+            .await
+            .unwrap();
+    }
+    drop(conn);
+
+    // Global: the 10 other-Space reads plus the newest 90 of this page.
+    // Space "work": the newest 100 of this page, none from "other".
+    for (scope, other, oldest) in [
+        (ReadScope::Global, 10, 1_030),
+        (ReadScope::Space("work".into()), 0, 1_020),
+    ] {
+        let reads = db
+            .list_agent_activity_filtered_scoped(100, None, None, &scope, None, ActivityOnly::Reads)
+            .await
+            .unwrap();
+        assert_eq!(reads.len(), 100, "{scope:?}");
+        let others = reads
+            .iter()
+            .filter(|row| row.memory_ids.as_deref() == Some("other-page"))
+            .count();
+        assert_eq!(others, other, "{scope:?}");
+        let oldest_here = reads.iter().map(|row| row.timestamp).min().unwrap();
+        assert_eq!(oldest_here, oldest, "{scope:?}");
+        for row in reads
+            .iter()
+            .filter(|row| row.memory_ids.as_deref() == Some("the-page"))
+        {
+            assert_eq!(row.action, "page_read", "{scope:?}");
+            assert_eq!(
+                row.opens,
+                vec![wenlan_types::ActivityOpenItem {
+                    kind: wenlan_types::ActivityOpenKind::Page,
+                    id: "the-page".into(),
+                    title: "The page".into(),
+                }],
+                "{scope:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn paging_and_skipping_give_the_same_rows_as_one_unpaged_read() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![
+        activity_memory("mem-work", "work"),
+        activity_memory("mem-home", "home"),
+    ])
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    let insert =
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                  VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
+    let ids = ["mem-work", "mem-home", "mem-work,mem-home", "elsewhere", ""];
+    let actions = ["store", "search", "skill_read", "skill_read"];
+    // Three rows share each timestamp, so batch edges fall inside a timestamp.
+    for at in 0..60i64 {
+        conn.execute(
+            insert,
+            libsql::params![
+                1_000 + at / 3,
+                actions[at as usize % actions.len()],
+                ids[at as usize % ids.len()]
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+
+    let work = ReadScope::Space("work".into());
+    let home = ReadScope::Space("home".into());
+    for scopes in [vec![work.clone()], vec![work, home]] {
+        for only in [ActivityOnly::All, ActivityOnly::Changes] {
+            let read = |skip: bool, batch: Option<i64>| {
+                db.list_agent_activity_in_scopes_with(
+                    100, None, None, &scopes, None, only, skip, batch,
+                )
+            };
+            let ids_of = |rows: Vec<wenlan_types::AgentActivityRow>| {
+                rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+            };
+            let unpaged = ids_of(read(false, Some(10_000)).await.unwrap());
+            assert!(!unpaged.is_empty(), "{scopes:?} {only:?}");
+            for skip in [false, true] {
+                for batch in [1, 2, 4] {
+                    let paged = ids_of(read(skip, Some(batch)).await.unwrap());
+                    assert_eq!(
+                        paged, unpaged,
+                        "{scopes:?} {only:?} skip {skip} batch {batch}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_text_time_at_a_batch_edge_is_a_controlled_error() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-work", "work")])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES ('soon', 'codex', 'store', 'mem-work', NULL, NULL),
+                (5, 'codex', 'store', 'elsewhere', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = db
+        .list_agent_activity_in_scopes_with(
+            10,
+            None,
+            None,
+            &[ReadScope::Space("work".into())],
+            None,
+            ActivityOnly::All,
+            false,
+            Some(1),
+        )
+        .await;
+
+    let error = result.expect_err("a cursor that is not a number must fail safely");
+    assert!(
+        !error.to_string().contains("soon"),
+        "the error must not carry the row's value: {error}"
+    );
+}
+
+#[tokio::test]
+async fn a_time_that_is_not_utf8_at_a_batch_edge_is_a_controlled_error() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-work", "work")])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (CAST(X'FF' AS TEXT), 'codex', 'store', 'mem-work', NULL, NULL),
+                (5, 'codex', 'store', 'elsewhere', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = db
+        .list_agent_activity_in_scopes_with(
+            10,
+            None,
+            None,
+            &[ReadScope::Space("work".into())],
+            None,
+            ActivityOnly::All,
+            false,
+            Some(1),
+        )
+        .await;
+
+    let error = result.expect_err("a cursor that is not a number must fail safely");
+    assert!(
+        !error.to_string().contains('\u{fffd}'),
+        "the error must not carry the row's value: {error}"
+    );
 }

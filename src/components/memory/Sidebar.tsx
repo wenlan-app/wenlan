@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
@@ -13,7 +12,7 @@ import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus, { brokenSources } from "./activity/ActivityStatus";
-import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
+import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource } from "../../lib/tauri";
 import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
@@ -25,10 +24,10 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { historyRows } from "./page/historyItems";
-import { sharedWriter } from "./sharing/sharing";
-import { WENLAN_WRITERS, writerAgentName } from "./sharing/teamPeople";
-import { useScope, scopeBlocked } from "./team/scope";
+import { latestPageChange } from "./page/latestPageChange";
+import { sharesForRow } from "./sharing/sharing";
+import { pageLastShown, subscribeLastLooked } from "../../lib/lastLooked";
+import { SCOPE_PRIVATE, useScope, scopeBlocked } from "./team/scope";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | "activity" | null;
@@ -38,6 +37,8 @@ interface SidebarProps {
   readonly onNavigateEntities?: () => void;
   readonly onNavigateGraph?: () => void;
   readonly onNavigateActivity?: () => void;
+  /** The new sidebar's Activity row itself, where it differs from the other links there. */
+  readonly onActivityRow?: () => void;
  /** Opens a source Activity reports as unreachable. */
  onOpenSource?: (source: RegisteredSource | null) => void;
   readonly activityCurrent?: boolean;
@@ -93,34 +94,13 @@ function closeAfterNavigation<Arguments extends readonly unknown[]>(
   };
 }
 
-const PERSON_EDITORS = new Set(["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]);
-
 export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boolean {
   return enabled && !teamMember;
 }
 
-export function changedByAfterVisit(
-  visitedAt: number, revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
-  t: TFunction, shares?: readonly SharedStatus[],
-): string | undefined {
-  if (!revisions) return undefined;
-  for (const change of historyRows(revisions.history, revisions.entries)) {
-    if ((change.kind !== "person_edit" && change.kind !== "ai_edit") || change.at * 1000 <= visitedAt) continue;
-    const actor = change.edited_by ?? "";
-    if (shares?.some(share => actor === `shared_person:${share.member_id}`)) continue;
-    const member = sharedWriter(actor, shares, t);
-    if (member) return member;
-    if (actor.startsWith("shared_person:")) return undefined;
-    if (change.kind === "person_edit" || PERSON_EDITORS.has(actor)) continue;
-    if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
-    return writerAgentName(t, change.agent) ?? undefined;
-  }
-  return undefined;
-}
-
-function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
+function PageChange({ id, space }: { id: string; space?: string | null }) {
   const { t } = useTranslation();
-  const { teamData } = useScope();
+  const { team, teamData } = useScope();
   const client = useQueryClient();
   const { data } = useQuery({
     queryKey: ["page-revisions", id],
@@ -134,9 +114,12 @@ function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
       void client.invalidateQueries({ queryKey: ["page-revisions", id] });
     }
   }), [client, id]);
-  const name = changedByAfterVisit(visitedAt, data, t, teamData?.shares);
-  if (!name) return null;
-  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name })}</span>;
+  // The page line's change, while it is newer than the version last opened in the main view; a page never opened shows none.
+  const change = latestPageChange(data, t, sharesForRow(teamData?.shares, space));
+  const side = team?.key ?? SCOPE_PRIVATE;
+  const lastOpened = useSyncExternalStore(subscribeLastLooked, () => pageLastShown(side, id));
+  if (!change || lastOpened === undefined || change.item.version <= lastOpened) return null;
+  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }
 
 /** The old sidebar's Activity row, shown only while a source cannot be
@@ -160,6 +143,7 @@ export default function Sidebar({
   onNavigateEntities,
   onNavigateGraph,
   onNavigateActivity,
+  onActivityRow = onNavigateActivity,
   onOpenSource,
   activityCurrent = false,
   activityNeedsYou = false,
@@ -226,7 +210,6 @@ export default function Sidebar({
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
   const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
   const recentPageRows = useRecentSectionPages(sections.pages, useNewSidebar ? Math.max(3, sections.pages.length) : SIDEBAR_RECENT_LISTED, sections.sectionOf);
-  const visits = useMemo(() => new Map(recentPageRows.map(page => [page.id, page.visitedAt])), [recentPageRows]);
   const sidebarRecentPages: RecentNavigationPage[] = useNewSidebar
     ? recentPageRows.map(recent => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section }))
     : [
@@ -309,7 +292,7 @@ export default function Sidebar({
       >
         {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
           {switcher?.(compact)}
-          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
+          {onCreatePage && <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>}
         </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>
@@ -317,8 +300,8 @@ export default function Sidebar({
           </div>
         )}
         <div className="notes-icon-rail">
-          {useNewSidebar && teamData?.error && <div role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
-          {useNewSidebar && blocked && !teamData?.error && <div role="status">{t("sidebar.loadingSpaces")}</div>}
+          {useNewSidebar && teamData?.error && <div className="scope-notice" role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && blocked && !teamData?.error && <div className="scope-notice" role="status">{t("sidebar.loadingSpaces")}</div>}
           <PrimaryNavigation
             active={activeNavigation}
             compact={compact}
@@ -333,26 +316,24 @@ export default function Sidebar({
               plugins: t("sections.plugins"),
               rules: t("sidebar.rules"),
               spaces: t("sidebar.spaces"),
-              pinned: useNewSidebar ? t("sidebar.starredPages") : t("sidebar.pinnedPages"),
+              pinned: t("sidebar.pinnedPages"),
               recent: t("sidebar.recentPages"),
               unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}
             newSidebar={useNewSidebar}
-            onNavigateActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+            onNavigateActivity={closeAfterNavigation(onActivityRow, closeOverlay)}
             activityNeedsYou={activityNeedsYou}
             spacesSection={useNewSidebar && showLists && (
               <NewSidebarSpaces
                 spaces={spaces ?? []}
                 activeSpaceId={activeSpaceId}
+                current={activeNavigation === "spaces"}
                 compact={compact}
                 onOpen={closeAfterNavigation(onOpenSpace, closeOverlay)}
                 onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}
               />
             )}
-            pageChange={useNewSidebar && sidebarVisible && !compact ? id => {
-              const visitedAt = visits.get(id);
-              return visitedAt === undefined ? null : <PageChange id={id} visitedAt={visitedAt} />;
-            } : undefined}
+            pageChange={useNewSidebar && sidebarVisible && !compact ? id => <PageChange id={id} space={recentPageRows.find(row => row.id === id)?.page.space} /> : undefined}
             recentPages={showLists ? sidebarRecentPages : []}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={showLists ? pinnedPages : []}
@@ -456,7 +437,7 @@ export const SidebarToggleButton = forwardRef<HTMLButtonElement, { readonly coll
       title={collapsed ? t("sidebar.show") : t("sidebar.hide")}
       type="button"
     >
-      <SidebarSimple aria-hidden="true" size={18} />
+      <SidebarSimple aria-hidden="true" size={22} />
     </button>
   );
 });

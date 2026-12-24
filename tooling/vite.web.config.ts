@@ -30,7 +30,11 @@ function externalizeWebBootstrap(): Plugin {
         source = match[1];
         // Vite only bundles module scripts. `vite-ignore` suppresses its
         // classic-script warning and is removed from the emitted HTML.
-        return html.replace(classicScript, `<script vite-ignore src="/${fileName}"></script>`);
+        // The old-WebKit notice is dropped: it tells a macOS app user what to
+        // update, and this policy would block it as inline script anyway.
+        return html
+          .replace(/<script id="webkit-guard">[\s\S]*?<\/script>/u, "")
+          .replace(classicScript, `<script vite-ignore src="/${fileName}"></script>`);
       },
     },
     generateBundle() {

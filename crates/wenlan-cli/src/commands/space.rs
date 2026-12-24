@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `wenlan spaces list/add/default/move/show/share-sync` — manage memory spaces.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::Subcommand;
 
 use wenlan_types::shared_space::SharedKind;
@@ -78,17 +78,26 @@ pub async fn run(
     client: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
+    strict_space: Option<&str>,
     cmd: SpaceCmd,
 ) -> Result<()> {
+    if strict_space.is_some() && !matches!(cmd, SpaceCmd::List | SpaceCmd::Show { .. }) {
+        bail!("WENLAN_SPACE limits this terminal to one Space. Run `wenlan spaces` commands other than `list` and `show` without WENLAN_SPACE.");
+    }
     match cmd {
-        SpaceCmd::List => list(client, format, quiet).await,
+        SpaceCmd::List => list(client, format, quiet, strict_space).await,
         SpaceCmd::Add { name, default } => add(client, format, quiet, &name, default).await,
         SpaceCmd::Default { name, clear } => {
             default_cmd(client, format, quiet, name.as_deref(), clear).await
         }
         SpaceCmd::Delete { name, yes } => delete(client, quiet, &name, yes).await,
         SpaceCmd::Move { from, to } => move_cmd(client, format, quiet, &from, &to).await,
-        SpaceCmd::Show { name } => show(client, format, quiet, &name).await,
+        SpaceCmd::Show { name } => {
+            if let Some(strict) = strict_space.filter(|strict| *strict != name) {
+                bail!("WENLAN_SPACE limits this terminal to the Space '{strict}'. Run `wenlan spaces show` without WENLAN_SPACE to see another one.");
+            }
+            show(client, format, quiet, &name).await
+        }
         SpaceCmd::ShareSync {
             space_name,
             folder,
@@ -97,8 +106,19 @@ pub async fn run(
     }
 }
 
-async fn list(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
-    let spaces = client.list_spaces().await?;
+async fn list(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    strict_space: Option<&str>,
+) -> Result<()> {
+    let mut spaces = client.list_spaces().await?;
+    if let Some(strict) = strict_space {
+        spaces.retain(|space| space.name == strict);
+        if spaces.is_empty() {
+            bail!("WENLAN_SPACE limits this terminal to the Space '{strict}', which does not exist. Run `wenlan spaces list` without WENLAN_SPACE to see the ones there are.");
+        }
+    }
     if quiet {
         return Ok(());
     }
@@ -167,11 +187,12 @@ async fn add(
 }
 /// The question before a Space goes: what stays, and who loses access.
 fn delete_question(name: &str, hosted: bool) -> String {
-    let mut question = format!("Delete the Space '{name}'? The pages in it stay.");
     if hosted {
-        question.push_str(" Your teammates lose access to the Space.");
+        return format!(
+            "Delete the Space '{name}'? Your own pages in it stay. Pages sent to it leave the team, and your teammates lose access."
+        );
     }
-    question
+    format!("Delete the Space '{name}'? The pages in it stay.")
 }
 
 async fn delete(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Result<()> {
@@ -205,7 +226,11 @@ async fn delete(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Re
         }
         return Ok(());
     }
-    client.delete_space(&space.name).await?;
+    if hosted {
+        client.delete_team_space(&space.name).await?;
+    } else {
+        client.delete_space(&space.name).await?;
+    }
     if !quiet {
         println!("Deleted the Space '{}'. The pages in it stay.", space.name);
     }

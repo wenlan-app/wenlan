@@ -9,7 +9,8 @@ import { i18n } from "../../i18n";
 import { setExperiment } from "../../lib/experiments";
 import { setServiceFallback } from "../../lib/serviceNotices";
 import { ScopeProvider, useShownScope } from "./team/scope";
-import Sidebar, { changedByAfterVisit, shouldShowNewSidebar, SidebarToggleButton } from "./Sidebar";
+import Sidebar, { shouldShowNewSidebar, SidebarToggleButton } from "./Sidebar";
+import { markPageShown } from "../../lib/lastLooked";
 import { pinPage } from "./navigation/pinnedPages";
 import { invoke } from "@tauri-apps/api/core";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
@@ -98,7 +99,7 @@ describe("Sidebar workspace", () => {
     render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
 
     expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -125,6 +126,19 @@ describe("Sidebar workspace", () => {
     expect(openSource).toHaveBeenCalledWith(broken);
   });
 
+  it("keeps the Activity row's click apart from the other links to Activity", async () => {
+    const broken = { id: "gone", path: "/Volumes/Backup/Research/", status: { Unavailable: "missing" } };
+    vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" ? [broken] : command === "list_spaces" ? [] : undefined);
+    const row = vi.fn();
+    const link = vi.fn();
+    renderSidebar({ newSidebar: true, onActivityRow: row, onNavigateActivity: link, onOpenSource: vi.fn() });
+    await userEvent.click(await screen.findByRole("button", { name: "1 source can't be reached" }));
+    await userEvent.click(screen.getByTestId("activity-summary-open"));
+    expect([row.mock.calls.length, link.mock.calls.length]).toEqual([0, 1]);
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    expect([row.mock.calls.length, link.mock.calls.length]).toEqual([1, 1]);
+  });
+
   it("with the new sidebar, shows no Activity row of its own while every source can be reached", async () => {
     vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" || command === "list_spaces" ? [] : undefined);
     renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: vi.fn() });
@@ -133,6 +147,7 @@ describe("Sidebar workspace", () => {
   });
 
   it("shows a retry on missing team data and retains lists after a failed refetch", async () => {
+    setExperiment("new-sidebar", false);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     let fail = true;
     vi.mocked(invoke).mockImplementation(async command => {
@@ -158,26 +173,60 @@ describe("Sidebar workspace", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows a known non-person editor only for an edit after the page was visited", () => {
-    const revisions = (kind: "ai_edit" | "person_edit", at: number, actor: string, agent: string) => ({
-      page_id: "p1", current_version: 2, user_edited: false, entries: [],
-      history: [{ kind, at, edited_by: actor, agent }],
-    }) as NonNullable<Parameters<typeof changedByAfterVisit>[1]>;
-    const shares = [{ kind: "space" as const, target: "Work", folder: "", member_id: "me", member_name: "Dee",
-      members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }];
-    const writer = (kind: "ai_edit" | "person_edit", actor: string, at = 101) =>
-      changedByAfterVisit(100_000, revisions(kind, at, actor, "cursor@team.ben"), i18n.t, shares);
-    expect(writer("ai_edit", "agent_refresh")).toBe("Cursor");
-    expect(writer("ai_edit", "agent_refresh", 99)).toBeUndefined();
-    expect(writer("person_edit", "manual_edit")).toBeUndefined();
-    expect(writer("person_edit", "shared_person:me")).toBeUndefined();
-    expect(writer("person_edit", "shared_person:ben")).toBe("Ben");
-    const mixed = { ...revisions("person_edit", 103, "shared_person:me", ""), history: [
-      ...revisions("person_edit", 103, "shared_person:me", "").history ?? [],
-      ...revisions("person_edit", 102, "shared_person:ben", "").history ?? [],
-      ...revisions("ai_edit", 101, "agent_refresh", "cursor@team.ben").history ?? [],
-    ] };
-    expect(changedByAfterVisit(100_000, mixed, i18n.t, shares)).toBe("Ben");
+  it("names a change in Recent as the shared writer does, for an edit after the page was last shown", async () => {
+    setExperiment("new-sidebar", true);
+    activePages.mockResolvedValue([{ id: "p1", title: "Pricing", status: "active", storage_path: "Pricing.md" }]);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }],
+    }));
+    markPageShown("private", "p1", 1);
+    vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions"
+      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "ai:claude-code", changed_sentences: 1 }] }
+      : undefined);
+    renderSidebar({ newSidebar: true, onOpenPinnedPage: vi.fn() });
+    expect(await within(await screen.findByRole("group", { name: "Recent" })).findByText("Changed by Claude Code")).toBeVisible();
+  });
+
+  it("shows a change in Recent only while it is newer than the version last opened, and none when it is not clear who made it", async () => {
+    setExperiment("new-sidebar", true);
+    activePages.mockResolvedValue([{ id: "p1", title: "Pricing", status: "active", storage_path: "Pricing.md" }]);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }],
+    }));
+    let agent = "claude-code";
+    vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions"
+      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent, changed_sentences: 1 }] }
+      : undefined);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onOpenPinnedPage={vi.fn()} />
+      </QueryClientProvider>
+    );
+    render(view());
+    const recent = await screen.findByRole("group", { name: "Recent" });
+    // A page never opened in the main view has no record to be newer than.
+    await waitFor(() => expect(client.getQueryData(["page-revisions", "p1"])).toBeDefined());
+    expect(within(recent).queryByText(/Changed/)).toBeNull();
+    act(() => markPageShown("private", "p1", 1));
+    expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
+    // The same version by a writer nobody can be sure of is not announced.
+    agent = "";
+    await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
+    await waitFor(() => expect(within(recent).queryByText(/Changed/)).toBeNull());
+    // A teammate's tool or an id nothing names never prints the id.
+    for (const raw of ["123456@team.ben", "123456"]) {
+      agent = raw;
+      await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
+      await waitFor(() => expect(client.getQueryData<{ history: { agent: string }[] }>(["page-revisions", "p1"])?.history[0].agent).toBe(raw));
+      expect(within(recent).queryByText(/123456/)).toBeNull();
+    }
+    agent = "claude-code";
+    await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
+    expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
+    // Opening the page in the main view records that version, and Recent stops announcing it, with no other render.
+    act(() => markPageShown("private", "p1", 2));
+    expect(within(recent).queryByText(/Changed/)).toBeNull();
   });
 
   it("ignores the experiment for a team member in the browser", () => {
@@ -198,8 +247,10 @@ describe("Sidebar workspace", () => {
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }, { id: "p2", title: "Notes", visitedAt: Date.now() - 5000 }],
     }));
+    markPageShown("private", "p1", 1);
+    markPageShown("private", "p2", 1);
     let agent = "cursor";
-    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), edited_by: "agent_refresh", agent }] }));
+    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent, changed_sentences: 1 }] }));
     vi.mocked(invoke).mockImplementation(async command => {
       if (command === "get_page_revisions") return revisions();
       if (command === "rules_setup_status") return { enabled: false };
@@ -240,11 +291,12 @@ describe("Sidebar workspace", () => {
       if (command === "rules_setup_status") return { enabled: false };
       return undefined;
     });
-    renderSidebar({ newSidebar: true, activeSpaceId: "Shared", onNavigateActivity: vi.fn(), onNavigateSpaces: openSpaces, onNavigateSettings: vi.fn() });
+    renderSidebar({ newSidebar: true, activeNavigation: "spaces", activeSpaceId: "Shared", onNavigateActivity: vi.fn(), onNavigateSpaces: openSpaces, onNavigateSettings: vi.fn() });
     const more = await screen.findByRole("button", { name: "More (2)" });
     expect(screen.getByTitle("Shared")).toBeVisible();
     expect(screen.getByTitle("Shared")).toHaveAttribute("aria-current", "page");
     expect(screen.getByTitle("Shared")).toHaveAttribute("data-active", "true");
+    expect(more).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("button", { name: "Pages" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Skills" })).toBeVisible();
     expect(screen.getAllByRole("button").pop()).toBe(screen.getByRole("button", { name: "Settings" }));
@@ -258,8 +310,9 @@ describe("Sidebar workspace", () => {
       if (command === "list_spaces") return [{ id: "1", name: "First" }, { id: "2", name: "Second" }];
       return undefined;
     });
-    renderSidebar({ newSidebar: true });
-    expect(await screen.findByRole("button", { name: "More (2)" })).toBeVisible();
+    // An open Space with no row of its own is marked on the last row.
+    renderSidebar({ newSidebar: true, activeNavigation: "spaces", activeSpaceId: "2" });
+    expect(await screen.findByRole("button", { name: "More (2)" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByTitle("First")).toBeNull();
     expect(calls.mock.calls.map(([command]) => command).filter(command =>
       ["rules_setup_status", "rules_setup_personal_overview", "rules_setup_held_skills"].includes(command))).toEqual([]);

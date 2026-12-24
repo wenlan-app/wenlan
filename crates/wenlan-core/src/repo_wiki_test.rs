@@ -330,7 +330,10 @@ fn bind_stores_the_top_level_and_keeps_daily_when_not_named() {
         Some(daily.clone()),
     )
     .unwrap();
-    assert_eq!(bound.repo_root, clone.to_string_lossy());
+    assert_eq!(
+        bound.repo_root,
+        crate::folder_check::plain_path(clone.to_string_lossy().into_owned())
+    );
     assert_eq!(bound.folder, "wenlan");
     assert!(bound.remote_url.is_some());
     let again = bind_at(&store, "site", &clone, Some("docs/wiki"), None).unwrap();
@@ -434,7 +437,25 @@ fn publish_pushes_the_wiki_branch_without_touching_the_working_copy() {
         &origin,
         &["show", &format!("{REPO_WIKI_BRANCH}:wiki/index.md")],
     );
-    assert!(index.contains("](pages/"), "{index}");
+    assert!(
+        index.contains("## Pages\n\n* [Module map](pages/"),
+        "{index}"
+    );
+    // UX-SKILL-7: no file names the Space ("site").
+    assert!(
+        !body.contains("\nspace:") && !body.contains("\ntags:"),
+        "{body}"
+    );
+    let named = std::process::Command::new("git")
+        .current_dir(&origin)
+        .args(["grep", "-w", "site", REPO_WIKI_BRANCH])
+        .output()
+        .unwrap();
+    assert!(
+        named.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&named.stdout)
+    );
     assert!(!index.contains("](/pages/"), "{index}");
     // GitHub shows the folder's README.md: the pages in reading order.
     let readme = sh(
@@ -627,6 +648,16 @@ fn publish_with_no_selected_pages_does_nothing() {
     assert_eq!(result.status, RepoWikiPublishStatus::NothingToPublish);
     assert_eq!(result.left_out, 4);
     assert!(!dir.path().join("wt").exists());
+}
+
+#[test]
+fn one_repository_folder_is_the_same_however_it_is_written() {
+    assert!(same_root("/src/repo", "/src/repo/"));
+    assert!(!same_root("/src/repo", "/src/other"));
+    #[cfg(windows)]
+    for spelled in [r"\\?\C:\src\repo", "C:/src/repo/", r"c:\src\repo"] {
+        assert!(same_root(r"C:\src\repo", spelled), "{spelled}");
+    }
 }
 
 #[test]
@@ -1346,7 +1377,8 @@ fn a_merged_refresh_is_told_apart_from_a_persons_edit() {
             .find(|file| {
                 std::fs::read_to_string(clone.join(file))
                     .unwrap()
-                    .contains(&format!("origin_id: {id}\n"))
+                    .lines()
+                    .any(|line| line == format!("origin_id: {id}"))
             })
             .unwrap()
             .to_owned()
@@ -1830,6 +1862,93 @@ fn merge_wiki_branch(clone: &Path) {
     sh(clone, &["push", "--quiet", "origin", "main"]);
 }
 
+/// The last page taken away in Wenlan leaves the repository, like the last
+/// rule: from the default branch once merged, and from a pull request that
+/// is still open.
+#[test]
+fn a_removed_last_page_leaves_the_repository() {
+    for merged in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (origin, clone) = repo_with_origin(dir.path());
+        let store = dir.path().join("data/repo-wiki.json");
+        bind_at(&store, "site", &clone, None, None).unwrap();
+        let files = || sh(&origin, &["ls-tree", "-r", "--name-only", REPO_WIKI_BRANCH]);
+        assert_eq!(
+            publish_site(dir.path(), &store, Some(&["Rule A."]), true),
+            RepoWikiPublishStatus::Pushed
+        );
+        assert!(files().contains("wenlan/pages/"), "{}", files());
+        if merged {
+            merge_wiki_branch(&clone);
+        }
+
+        // The rule stays, the page and what lists it go.
+        assert_eq!(
+            publish_site(dir.path(), &store, Some(&["Rule A."]), false),
+            RepoWikiPublishStatus::Pushed
+        );
+        assert!(!files().contains("wenlan/"), "{}", files());
+        let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+        assert!(agents.contains("- Rule A."), "{agents}");
+        assert!(!agents.contains("## Wiki"), "{agents}");
+        if merged {
+            merge_wiki_branch(&clone);
+        }
+
+        // With nothing else left, and settled after that.
+        assert_eq!(
+            publish_site(dir.path(), &store, Some(&[]), false),
+            RepoWikiPublishStatus::Pushed
+        );
+        if merged {
+            merge_wiki_branch(&clone);
+        }
+        assert_eq!(
+            publish_site(dir.path(), &store, Some(&[]), false),
+            RepoWikiPublishStatus::NothingToPublish
+        );
+    }
+
+    // A page alone, no rules: the same, and a README a person wrote stays.
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    publish_site(dir.path(), &store, Some(&[]), true);
+    merge_wiki_branch(&clone);
+    std::fs::write(clone.join("wenlan/README.md"), "Ours.\n").unwrap();
+    sh(&clone, &["commit", "--quiet", "-am", "readme"]);
+    sh(&clone, &["push", "--quiet", "origin", "main"]);
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    let files = sh(&origin, &["ls-tree", "-r", "--name-only", REPO_WIKI_BRANCH]);
+    let left: Vec<&str> = files.lines().filter(|f| f.starts_with("wenlan/")).collect();
+    assert_eq!(
+        left,
+        ["wenlan/.wenlan-okf-export.json", "wenlan/README.md"],
+        "{files}"
+    );
+    assert!(!files.lines().any(|f| f == "AGENTS.md"), "{files}");
+
+    // Settled after that, and a new page goes in beside the person's file.
+    merge_wiki_branch(&clone);
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), false),
+        RepoWikiPublishStatus::NothingToPublish
+    );
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), true),
+        RepoWikiPublishStatus::Pushed
+    );
+    let readme = sh(
+        &origin,
+        &["show", &format!("{REPO_WIKI_BRANCH}:wenlan/README.md")],
+    );
+    assert_eq!(readme.trim(), "Ours.");
+}
+
 /// Rules that could not be read are not "no rules": the repository keeps
 /// the ones it has, with and without pages.
 #[test]
@@ -2194,7 +2313,7 @@ fn ux_skill_7_rules_survive_a_crlf_checkout() {
 
     // Every rule removed: they leave, the pointer and the person's text stay.
     assert_eq!(
-        publish_site(dir.path(), &store, Some(&[]), false),
+        publish_site(dir.path(), &store, Some(&[]), true),
         RepoWikiPublishStatus::Pushed
     );
     let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
@@ -2280,6 +2399,7 @@ fn ux_skill_7_pull_request_description_names_no_space() {
             kept: 0,
             rules,
             rules_removed,
+            pages_removed: false,
             agents_linked: false,
             project_paths: &[],
             project_adoptions: &[],
@@ -2615,6 +2735,7 @@ fn ux_skill_7_pull_request_description_says_a_linked_agents_md_was_left_alone() 
         kept: 0,
         rules: 0,
         rules_removed: false,
+        pages_removed: false,
         agents_linked: true,
         project_paths: &[],
         project_adoptions: &[],

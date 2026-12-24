@@ -67,6 +67,9 @@ impl Phase {
             ] {
                 expected.insert(format!("pub:entity_graph:{item}"));
             }
+            // Extraction names the memory a fact was learnt from, which a
+            // caller limited to a Space needs to read it.
+            expected.insert("pub(crate):entity_graph:add_observation_from".to_string());
             for item in [
                 "accept_pending_revision",
                 "accept_pending_revision_with_knowledge_path",
@@ -525,6 +528,7 @@ mod page_update;
 #[path = "post_write/post_write_tests.rs"]
 mod tests;
 pub use self::entity_graph::{create_entity, create_relation, create_relation_with_span, add_observation};
+pub(crate) use self::entity_graph::add_observation_from;
 pub use self::page_dispatch::{PageWrite, page_write, page_write_with_citation_snapshot, create_page, create_page_with_floor, create_page_with_tuning, update_page, update_page_at_source_revision, update_page_preserving_sources, steep_update_page, steep_update_page_with_bases};
 pub(crate) use self::page_dispatch::update_page_growth_at_versions;
 pub use self::page_revision::{accept_pending_revision, accept_pending_revision_edited_with_knowledge_path, accept_pending_revision_with_knowledge_path, dismiss_pending_revision, dismiss_contradiction, PAGE_REVISION_OUTDATED};

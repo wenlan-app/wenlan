@@ -583,17 +583,28 @@ pub(super) async fn carry_bases_into_survivor(
 /// renamed): the rows it holds and the rows that rely on it follow it, in the
 /// caller's transaction. Content and digests are unchanged, so confirmations
 /// stay valid; `basis_incarnation` is re-pointed at the clone's own generation
-/// (the clone is a new row, so it has a new one).
+/// (the clone is a new row, so it has a new one). Rows about an earlier page
+/// at the old id do not follow: they were never about this note. A note that
+/// relied on both this note and an earlier page at the new id keeps only its
+/// row about this note.
 pub(super) async fn retarget_page_identity(
     conn: &libsql::Connection,
     old_page_id: &str,
     new_page_id: &str,
 ) -> Result<(), libsql::Error> {
     conn.execute(
+        "DELETE FROM page_basis WHERE basis_page_id = ?2 \
+           AND page_id IN (SELECT page_id FROM page_basis WHERE basis_page_id = ?1 \
+                             AND basis_incarnation = (SELECT incarnation FROM pages WHERE id = ?1))",
+        libsql::params![old_page_id, new_page_id],
+    )
+    .await?;
+    conn.execute(
         "UPDATE page_basis SET basis_page_id = ?2, \
              basis_incarnation = COALESCE((SELECT incarnation FROM pages WHERE id = ?2), \
                                           basis_incarnation) \
-         WHERE basis_page_id = ?1",
+         WHERE basis_page_id = ?1 \
+           AND basis_incarnation = (SELECT incarnation FROM pages WHERE id = ?1)",
         libsql::params![old_page_id, new_page_id],
     )
     .await?;
@@ -975,6 +986,7 @@ pub struct StagedBasisMark {
 pub struct BasisContext {
     pub title: String,
     pub content: String,
+    pub space: Option<String>,
     pub snapshot: BasisSnapshotEntry,
 }
 
@@ -1356,7 +1368,8 @@ impl MemoryDB {
     }
 
     /// R9: the bases a note may read when it is updated from its sources: state
-    /// `ok` or `pending`, active (in any Space), and still the same
+    /// `ok` or `pending`, active (in any Space: the caller decides whether a
+    /// base from another Space may be used), and still the same
     /// incarnation that was marked. Each carries the text and the snapshot a
     /// revision card records. One consistent read per basis (text, version and
     /// incarnation come from the same row). Oldest first.
@@ -1367,7 +1380,8 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT p.id, p.title, p.content, p.version, COALESCE(p.incarnation, '') \
+                "SELECT p.id, p.title, p.content, p.version, COALESCE(p.incarnation, ''), \
+                        p.space \
                  FROM page_basis b \
                  JOIN pages p ON p.id = b.basis_page_id AND p.incarnation = b.basis_incarnation \
                  WHERE b.page_id = ?1 AND b.state IN ('ok', 'pending') \
@@ -1388,6 +1402,7 @@ impl MemoryDB {
             let content: String = row.get(2).map_err(decode)?;
             out.push(BasisContext {
                 title: row.get(1).map_err(decode)?,
+                space: row.get(5).map_err(decode)?,
                 snapshot: BasisSnapshotEntry {
                     basis_page_id: row.get(0).map_err(decode)?,
                     incarnation: row.get(4).map_err(decode)?,
@@ -1910,6 +1925,7 @@ impl MemoryDB {
                    AND julianday(t.last_modified) > \
                        MAX(julianday(c.last_modified), julianday(t.created_at)) \
                    AND COALESCE(h.edited_by, '') <> 'publish' \
+                   AND h.draft_published_by IS NULL \
                  ORDER BY lower(t.title), t.id",
                 libsql::params![page_id],
             )

@@ -26,6 +26,7 @@ pub mod decisions_routes;
 pub mod embedding_backfill;
 pub mod entity_graph_routes;
 pub mod error;
+pub mod file_bytes;
 pub mod files_mirror;
 pub mod folder_check_routes;
 mod host_activity;
@@ -144,6 +145,9 @@ mod truth_error_seam_test;
 #[cfg(test)]
 #[path = "presence_review_test.rs"]
 mod presence_review_test;
+
+#[cfg(test)]
+mod space_limit_test;
 
 #[cfg(test)]
 #[path = "truth_status_test.rs"]

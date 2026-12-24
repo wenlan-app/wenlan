@@ -15,8 +15,9 @@
 //! Chats imported before this existed cannot be given their originals back:
 //! the import kept text only and did not keep the export, so the artifacts
 //! are not anywhere Wenlan can read them. Importing the same export again
-//! does not help either, because a conversation that is already imported is
-//! skipped whole. Only conversations imported from now on keep originals.
+//! does not help either, because a conversation with no new messages is
+//! skipped whole. A newer export of a chat that went on keeps the artifacts
+//! that are new in it.
 
 use std::path::{Path, PathBuf};
 
@@ -692,6 +693,94 @@ pub async fn page_original(
         newer,
         older,
     }))
+}
+
+/// Remove what was kept for `page_id`, a page the person deleted for good:
+/// its file, its line in the conversation's manifest, and last its row, so a
+/// crash half-way leaves the row and the next start finishes. The file stays
+/// while another original names it. A page made from no original is a no-op.
+pub async fn remove_original_of_deleted_page(
+    db: &MemoryDB,
+    data_root: &Path,
+    page_id: &str,
+) -> Result<(), WenlanError> {
+    let Some(record) = db.get_original(page_id).await? else {
+        return Ok(());
+    };
+    let shared = db.original_file_has_other_page(&record).await?;
+    match original_file(data_root, &record.file_path)? {
+        Some(file) => {
+            if !shared {
+                remove_if_present(&file)?;
+            }
+            if let Some(dir) = file.parent() {
+                forget_in_manifest(dir, page_id)?;
+            }
+        }
+        None => log::warn!("[originals] the file of deleted page {page_id} is not in its folder"),
+    }
+    db.delete_original(&record).await
+}
+
+/// Where a recorded file is, or `None` when the record does not name a plain
+/// path inside the originals folder or the folder it names is gone.
+fn original_file(data_root: &Path, file_path: &str) -> Result<Option<PathBuf>, WenlanError> {
+    let plain = Path::new(file_path)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+    if !plain || !file_path.starts_with(&format!("{ORIGINALS_DIR}/")) {
+        return Ok(None);
+    }
+    let file = data_root.join(file_path);
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
+        return Ok(None);
+    };
+    let dir = match dir.canonicalize() {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    // A folder linked to somewhere else is not Wenlan's to clear.
+    if !dir.starts_with(data_root.join(ORIGINALS_DIR).canonicalize()?) {
+        return Ok(None);
+    }
+    Ok(Some(dir.join(name)))
+}
+
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Drop the page's line from the conversation's manifest, and the manifest
+/// with the last line. A manifest that cannot be read is left as it is.
+fn forget_in_manifest(dir: &Path, page_id: &str) -> Result<(), WenlanError> {
+    let path = dir.join("manifest.json");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(());
+    };
+    let Ok(mut manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        log::warn!("[originals] a manifest could not be read; left as it is");
+        return Ok(());
+    };
+    let Some(artifacts) = manifest["artifacts"].as_array_mut() else {
+        return Ok(());
+    };
+    let before = artifacts.len();
+    artifacts.retain(|entry| entry["page_id"] != page_id);
+    if artifacts.len() == before {
+        return Ok(());
+    }
+    if artifacts.is_empty() {
+        remove_if_present(&path)?;
+        // Only an empty folder goes.
+        let _ = std::fs::remove_dir(dir);
+        return Ok(());
+    }
+    write_atomically(&path, &serde_json::to_vec_pretty(&manifest)?)?;
+    Ok(())
 }
 
 #[cfg(test)]

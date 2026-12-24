@@ -479,6 +479,14 @@ fn parse_cli() -> anyhow::Result<Option<Cli>> {
     ))
 }
 
+/// The one Space `WENLAN_SPACE` limits this terminal to.
+fn strict_space() -> Option<String> {
+    std::env::var("WENLAN_SPACE")
+        .ok()
+        .map(|space| space.trim().to_string())
+        .filter(|space| !space.is_empty())
+}
+
 fn main() -> anyhow::Result<ExitCode> {
     // Debug clap derive builders nest and grow with every subcommand
     // (measured 2026-11 on macOS debug: Commands::augment_subcommands 446 KB,
@@ -539,6 +547,10 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     let environment_agent = std::env::var("WENLAN_AGENT_NAME").ok();
     let agent_name = resolve_agent_name(cli.agent_name.as_deref(), environment_agent.as_deref());
+    client::set_run_agent(agent_name.as_deref());
+    client::set_run_session(
+        wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session,
+    );
     if let Commands::Rules {
         command: Some(commands::skills::RulesCmd::Personal(command)),
     } = &cli.command
@@ -641,6 +653,12 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
     }
+    let resolved_session =
+        wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
+    for warning in &resolved_session.warnings {
+        eprintln!("wenlan: {warning}");
+    }
+    let session = resolved_session.session;
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
     // not the daemon client below, so they behave as they do in an AI tool.
     let tool_backed = matches!(
@@ -681,6 +699,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 .filter(|host| !host.is_empty()),
             agent_name,
             space: cli.space.clone(),
+            session,
         };
         let (format, quiet) = (cli.format.resolve(), cli.quiet);
         let ok = match cli.command {
@@ -701,11 +720,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 action: Some(commands::pages::PagesAction::Tool(action)),
                 ..
             } => {
-                let session =
-                    wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
-                let has_ai_identity = caller.agent_name.is_some() || session.session.is_some();
-                commands::page_tools::run_pages(action, &caller, has_ai_identity, format, quiet)
-                    .await?;
+                commands::page_tools::run_pages(action, &caller, format, quiet)?;
                 true
             }
             Commands::Memories {
@@ -749,16 +764,10 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             | Commands::Connect(_)
             | Commands::Login(_)
     );
-    let resolved_session =
-        wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
-    for warning in &resolved_session.warnings {
-        eprintln!("wenlan: {warning}");
-    }
     let project_rules = match &cli.command {
         Commands::Wiki { command } if command.is_project_rules() => Some(command),
         _ => None,
     };
-    let session = resolved_session.session;
     let rules_checkout = project_rules.is_some_and(commands::wiki::WikiCommand::is_rules_checkout);
     let base_client = if let Some(command) = project_rules {
         if cli.all_spaces {
@@ -1022,9 +1031,20 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space =
             resolve_native_read_space(strict_space.as_deref(), cli.space.as_deref(), false)?;
+        // `sources save` names a `--space` in its request, so that only
+        // `WENLAN_SPACE` limits what it may replace.
+        let save_with_space_flag = strict_space.is_none_or(|space| space.trim().is_empty())
+            && matches!(
+                &cli.command,
+                Commands::Sources {
+                    command: commands::ingest::SourcesCommand::Save { .. }
+                }
+            );
         client::WenlanClient::from_env_with_context(
             agent_name.as_deref(),
-            effective_cli_space.as_deref(),
+            effective_cli_space
+                .as_deref()
+                .filter(|_| !save_with_space_flag),
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
@@ -1046,7 +1066,25 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         if !team_rules && (cli.space.is_some() || cli.all_spaces) {
             anyhow::bail!("--space/--all-spaces are not supported by this command");
         }
-        base_client
+        match (strict_space(), &cli.command) {
+            // These read rules, skills and pages of every Space at once.
+            (Some(_), Commands::Activity { .. } | Commands::Undo { .. }) => anyhow::bail!(
+                "WENLAN_SPACE limits this terminal to one Space. Run `wenlan activity` and `wenlan undo` without WENLAN_SPACE."
+            ),
+            // The daemon holds these requests to the Space they carry.
+            (
+                Some(space),
+                Commands::Curate { .. }
+                | Commands::Entities { .. }
+                | Commands::Pages { .. }
+                | Commands::Sources {
+                    command: commands::ingest::SourcesCommand::Remove { .. },
+                },
+            ) => client::WenlanClient::from_env_with_context(agent_name.as_deref(), Some(&space))?
+                .with_session(session.clone())?
+                .with_recovery(recovery_enabled),
+            _ => base_client,
+        }
     };
     if matches!(
         &cli.command,
@@ -1084,6 +1122,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     .filter(|host| !host.is_empty()),
                 agent_name,
                 space: None,
+                session: session.clone(),
             };
             commands::undo::run(
                 &client,
@@ -1261,8 +1300,20 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 .await?
         }
         Commands::Sources { command } => {
+            // `--space` says where a new source goes. Only `WENLAN_SPACE` is a
+            // limit, so without it a source added before is found and read in
+            // whichever Space it is.
+            let registered = match strict_space() {
+                Some(_) => None,
+                None => Some(
+                    client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
+                        .with_session(session.clone())?
+                        .with_recovery(recovery_enabled),
+                ),
+            };
             commands::ingest::run_sources(
                 &client,
+                registered.as_ref().unwrap_or(&client),
                 format,
                 cli.quiet,
                 command,
@@ -1329,7 +1380,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::curate::run(&client, format, cli.quiet, action).await?
         }
         Commands::Agents { cmd } => commands::agents::run(&client, format, cli.quiet, cmd).await?,
-        Commands::Spaces { cmd } => commands::space::run(&client, format, cli.quiet, cmd).await?,
+        Commands::Spaces { cmd } => {
+            commands::space::run(&client, format, cli.quiet, strict_space().as_deref(), cmd).await?
+        }
         Commands::Team { cmd } => commands::team::run(&client, format, cli.quiet, cmd).await?,
         Commands::Login(args) => commands::login::run(args, cli.quiet).await?,
         Commands::Outbox { command } => {

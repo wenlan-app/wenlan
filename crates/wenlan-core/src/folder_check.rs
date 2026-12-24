@@ -85,7 +85,7 @@ fn display_path(path: &Path) -> String {
     plain_path(path.to_string_lossy().into_owned())
 }
 
-fn plain_path(text: String) -> String {
+pub fn plain_path(text: String) -> String {
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}");
     }

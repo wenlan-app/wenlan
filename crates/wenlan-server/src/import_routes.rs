@@ -119,6 +119,7 @@ pub async fn handle_import_memories(
     Ok(Json(ImportMemoriesResponse {
         imported: result.imported,
         skipped: result.skipped,
+        skipped_lines: result.skipped_lines,
         breakdown: result.breakdown,
         entities_created: result.entities_created,
         observations_added: result.observations_added,
@@ -134,7 +135,7 @@ pub async fn handle_import_memories(
 // ---------------------------------------------------------------------------
 
 /// Maximum ZIP file size we accept (512 MB).
-const MAX_IMPORT_ZIP_SIZE: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_IMPORT_ZIP_SIZE: u64 = 512 * 1024 * 1024;
 
 /// Serializes chat-export ingest across the daemon. The per-conversation dedup
 /// reads committed rows once, before the import writes anything, so a retry
@@ -151,8 +152,19 @@ static CHAT_EXPORT_INGEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::con
 /// later by the global ambient scheduler.
 pub async fn handle_chat_export_import(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<ImportChatExportRequest>,
 ) -> Result<Json<ImportChatExportResponse>, ServerError> {
+    // Imported chats are filed in no Space, so a caller limited to one may
+    // not bring them in.
+    if header_space.is_some_and(|space| !space.trim().is_empty()) {
+        return Err(ServerError::ValidationError(
+            "This connection is limited to one Space, and imported chats belong to none. \
+             Import them in Wenlan or from a connection without a Space limit."
+                .into(),
+        ));
+    }
+
     // 1. Validate file size before reading (I4).
     let meta = tokio::fs::metadata(&req.path)
         .await
@@ -385,6 +397,8 @@ async fn ingest_chat_export(
         vendor: vendor_str,
         conversations_total: batch.conversations.len(),
         conversations_new: result.conversations_ingested,
+        conversations_updated: result.conversations_updated,
+        conversations_unreadable: batch.conversations_unreadable,
         conversations_skipped_existing: result.conversations_skipped_existing,
         memories_stored: result.memories_stored,
         originals_kept: result.originals_kept,
@@ -612,7 +626,8 @@ mod chat_export_route_tests {
         state.read().await.maintenance_coordinator.finish_recovery();
 
         let response = super::handle_chat_export_import(
-            axum::extract::State(state),
+            axum::extract::State(state.clone()),
+            Default::default(),
             axum::Json(wenlan_types::import::ImportChatExportRequest {
                 path: archive_path.to_string_lossy().into_owned(),
             }),
@@ -662,6 +677,25 @@ mod chat_export_route_tests {
             "chat import must leave enrichment to the ambient scheduler"
         );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+
+        // A browser sends the ZIP itself, and it is the same import.
+        let again = crate::router::build_router(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/import/chat-export/upload?name=claude-export.zip")
+                    .body(Body::from(std::fs::read(&archive_path).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.status(), 200);
+        let bytes = axum::body::to_bytes(again.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let again: wenlan_types::import::ImportChatExportResponse =
+            serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(again.conversations_skipped_existing, 1);
     }
 
     /// A Claude export whose one conversation made an HTML artifact.
@@ -851,6 +885,7 @@ mod chat_export_route_tests {
     ) -> impl std::future::Future<Output = ChatExportResult> + Send + 'static {
         super::handle_chat_export_import(
             axum::extract::State(state.clone()),
+            Default::default(),
             axum::Json(wenlan_types::import::ImportChatExportRequest {
                 path: archive_path.to_string_lossy().into_owned(),
             }),

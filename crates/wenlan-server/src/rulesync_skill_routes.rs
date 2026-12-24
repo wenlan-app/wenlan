@@ -120,9 +120,7 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
     if crate::memory_routes::caller_is_person(headers) {
         return Ok(Submitter::Person);
     }
-    headers
-        .get("x-agent-name")
-        .and_then(|name| name.to_str().ok())
+    crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|name| {
             !name.is_empty() && name.len() <= 128 && skill_registry::printable(name) == *name
@@ -2380,7 +2378,7 @@ impl SkillState<Vec<u8>> {
         }
         // A check that cannot be read shows no reason; the send refuses it.
         if !from_tool {
-            proposal.hold = sent::save_hold(setup, self, id, draft, files).unwrap_or(None);
+            proposal.hold = sent::waiting_hold(setup, self, id, draft, files).unwrap_or(None);
         }
         let held;
         let current = self

@@ -997,10 +997,22 @@ pub struct PageLinkInbound {
 
 // ===== Import =====
 
+/// A pasted line an import did not store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedLine {
+    pub text: String,
+    /// `too_short`, `heading`, `repeated` (twice in this paste),
+    /// `already_saved`, or `empty` (a tag with nothing after it).
+    pub reason: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ImportMemoriesResponse {
     pub imported: usize,
     pub skipped: usize,
+    /// Every line counted in `skipped`, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_lines: Vec<SkippedLine>,
     pub breakdown: HashMap<String, usize>,
     pub entities_created: usize,
     pub observations_added: usize,
@@ -1456,6 +1468,10 @@ pub struct TagsResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ActivityResponse {
     pub activities: Vec<crate::memory::AgentActivityRow>,
+    /// The Spaces a `spaces` request was limited to, so a client can tell a
+    /// daemon that honoured it from an older one that listed everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spaces: Option<Vec<String>>,
 }
 
 // ===== Decisions =====
@@ -1568,11 +1584,27 @@ pub struct LinkedVaultEntry {
     /// When it was linked, in seconds since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_at: Option<i64>,
+    /// Notes gone from the vault whose pages Wenlan kept, because many went
+    /// at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_pages: Option<KeptNotes>,
+    /// Notes whose pages are gone, kept in the vault for the same reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_notes: Option<KeptNotes>,
+}
+
+/// Notes a linked vault keeps on one side after many went from the other.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct KeptNotes {
+    /// Paths in the vault.
+    pub notes: Vec<String>,
+    /// When the latest of them went, in seconds since the epoch.
+    pub since: u64,
 }
 
 /// `GET`/`POST`/`DELETE /api/linked-vaults` response: every linked vault,
 /// and after a link, how many notes its first pass brought in.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct LinkedVaultsResponse {
     pub vaults: Vec<LinkedVaultEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

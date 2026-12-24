@@ -3,10 +3,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { resources } from "../../src/i18n/resources";
 
 const SECTION_LABELS = {
-  docs: Object.values(resources).map(({ translation: t }) => t.sidebar.pages),
-  skills: Object.values(resources).map(({ translation: t }) => t.sections.plugins),
+  docs: Object.values(resources).map(({ translation: t }) => t.sidebar.notes),
+  skills: Object.values(resources).map(({ translation: t }) => t.sidebar.skills),
   rules: Object.values(resources).map(({ translation: t }) => t.sidebar.rules),
 } as const;
+
+const LOADING_LABEL = labelPattern(Object.values(resources).map(({ translation: t }) => t.pages.overview.loading));
 
 export type SidebarSection = keyof typeof SECTION_LABELS;
 
@@ -19,10 +21,16 @@ export function sectionList(page: Page, section?: SidebarSection): Locator {
   return page.locator(`.section-list[aria-busy="false"]${section ? `[data-section="${section}"]` : ""}`);
 }
 
+/** The folder tree beside the pages: the one list of Docs folders and pages (UX-FIND-4). */
+export function docsTree(page: Page): Locator {
+  return page.locator(".notes-inventory-panel--file-tree");
+}
+
 /**
- * The left side lists no pages (UX-FIND-4): Docs, Skills and Rules each open
- * a list page in the main area. This opens one from the sidebar, in any app
- * language, and waits for the list.
+ * Click a section's row in the sidebar, in any app language. Skills and Rules
+ * open a list page in the main area. Docs opens the page read last, or a start
+ * when there is none, beside the folder tree; this returns the tree, opened
+ * from its button in a narrow window.
  */
 export async function openSection(page: Page, section: SidebarSection = "docs") {
   await expect(page.locator(".wiki-workspace, .notes-rail-nav").first()).toBeAttached();
@@ -32,6 +40,7 @@ export async function openSection(page: Page, section: SidebarSection = "docs") 
   await expect.poll(async () => await row.isVisible() || await toggle.first().isVisible()).toBe(true);
   if (!(await row.isVisible())) await toggle.first().click();
   await row.click();
+  if (section === "docs") return showDocsTree(page);
   const list = sectionList(page, section);
   await expect(list).toBeVisible();
   if (section === "skills") {
@@ -41,57 +50,69 @@ export async function openSection(page: Page, section: SidebarSection = "docs") 
   return list;
 }
 
-/** A journey that browses pages from Home goes to the Docs list first. */
+async function showDocsTree(page: Page): Promise<Locator> {
+  const tree = docsTree(page);
+  await expect(tree).toBeAttached();
+  const button = page.locator(".wiki-workspace-folders-toggle");
+  if (!(await tree.isVisible()) && await button.getAttribute("aria-expanded") === "false") await button.click();
+  await expect(tree).toBeVisible();
+  await expect(tree.getByText(LOADING_LABEL)).toHaveCount(0);
+  return tree;
+}
+
+/** A journey that browses pages from Home goes to Docs first. */
 export async function leaveHomeForWiki(page: Page) {
   await openSection(page, "docs");
 }
 
-/** Show the Docs list: folders as cards, then the pages in no folder. */
+/** Show the Docs folder tree. */
 export async function showWikiFolders(page: Page) {
   return openSection(page, "docs");
 }
 
-/** Open the folder at `path` ("Work/Projects") from the top of Docs, one card at a time. */
+async function expandFolder(folder: Locator) {
+  const disclosure = folder.locator("> .notes-inventory-collection-row > .notes-inventory-disclosure");
+  if (await disclosure.count() && await disclosure.getAttribute("aria-expanded") === "false") await disclosure.click();
+}
+
+/** Open the folder at `path` ("Work/Projects") in the Docs tree, one folder at a time. Returns its row and what is in it. */
 export async function openDocsFolder(page: Page, path: string) {
-  await openSection(page, "docs");
+  const tree = await openSection(page, "docs");
   let current = "";
+  let folder = tree;
   for (const name of path.split("/")) {
     current = current ? `${current}/${name}` : name;
-    await sectionList(page, "docs").locator(`.section-list-folders > li[data-folder-path="${current}"] > button`).click();
-    await expect(sectionList(page, "docs").locator(".section-list-back")).toBeVisible();
-    await expect(sectionList(page, "docs").getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+    folder = tree.locator(`li[data-folder-path="${current}"]:not([data-page-id])`);
+    await expect(folder).toBeVisible();
+    await expandFolder(folder);
   }
-  return sectionList(page, "docs");
+  return folder;
+}
+
+async function findTreePage(page: Page, title: string): Promise<Locator | null> {
+  const tree = docsTree(page);
+  const closed = tree.locator('.notes-inventory-disclosure[aria-expanded="false"]');
+  while (await closed.count()) await closed.first().click();
+  const note = tree.locator(".notes-page-title").getByText(title, { exact: true });
+  return await note.count() ? note.first() : null;
 }
 
 async function findListedNote(page: Page, title: string): Promise<Locator | null> {
   const list = sectionList(page);
   await expect(list).toBeVisible();
   const note = list.locator(".section-list-page-title").getByText(title, { exact: true });
-  if (await note.count()) return note.first();
-  const paths = await list.locator(".section-list-folders > li[data-folder-path]").evaluateAll(
-    (items) => items.map((item) => item.getAttribute("data-folder-path") ?? ""),
-  );
-  for (const path of paths) {
-    await list.locator(`.section-list-folders > li[data-folder-path="${path}"] > button`).click();
-    await expect(page.locator(`.section-list-folders > li[data-folder-path="${path}"]`)).toHaveCount(0);
-    const found = await findListedNote(page, title);
-    if (found) return found;
-    await sectionList(page).locator(".section-list-back").click();
-    await expect(sectionList(page).locator(`.section-list-folders > li[data-folder-path="${path}"]`)).toBeVisible();
-  }
-  return null;
+  return await note.count() ? note.first() : null;
 }
 
 /**
- * Find a page's row, looking through Docs folders as a person would, then
+ * Find a page's row, looking through the Docs tree as a person would, then
  * Rules and Skills. The list that holds it stays on screen; null when no
  * list has it.
  */
 export async function findWikiNote(page: Page, title: string): Promise<Locator | null> {
   for (const section of ["docs", "rules", "skills"] as const) {
     await openSection(page, section);
-    const found = await findListedNote(page, title);
+    const found = section === "docs" ? await findTreePage(page, title) : await findListedNote(page, title);
     if (found) return found;
   }
   return null;
@@ -119,5 +140,5 @@ export async function openWikiNote(page: Page, title: string, options: { preview
 /** Open the page titled `title` from the Docs folder at `folder` (null: the top of Docs). */
 export async function openDocsPage(page: Page, folder: string | null, title: string) {
   const list = folder === null ? await openSection(page, "docs") : await openDocsFolder(page, folder);
-  await list.locator(".section-list-page-title").getByText(title, { exact: true }).click();
+  await list.locator(".notes-page-title").getByText(title, { exact: true }).click();
 }

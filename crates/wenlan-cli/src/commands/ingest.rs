@@ -16,18 +16,21 @@
 use anyhow::{Context, Result};
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
+use wenlan_core::folder_check::plain_path;
 
 use crate::client::{SyncStats, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
-use wenlan_types::sources::Source;
+use wenlan_types::sources::{Source, PAGE_WAITS_FOR_MODEL};
 
 #[derive(clap::Subcommand)]
 pub enum SourcesCommand {
     /// Print the text of one saved file or webpage (the read_source tool). Needs --space.
     Read(super::page_tools::ReadSourceArgs),
-    /// Add a folder or file source and sync it now.
+    /// Add a folder or file source and sync it now. A ChatGPT or Claude export
+    /// (.zip) brings in its chats instead; chats already
+    /// in get only their new messages.
     Add {
-        /// Path to a directory or file to add as a source.
+        /// Path to a directory or file to add as a source, or to a chat export ZIP.
         path: PathBuf,
         /// Kind of source. `okf` imports an OKF bundle (for example an
         /// OpenWiki folder). Pass --space to put the pages in one Space.
@@ -190,8 +193,11 @@ async fn remove_source(client: &WenlanClient, quiet: bool, wanted: &str, yes: bo
     Ok(())
 }
 
+/// `registered` is the client without `--space`, for what is not filed by it:
+/// finding and reading sources already added, and importing past chats.
 pub async fn run_sources(
     client: &WenlanClient,
+    registered: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
     command: SourcesCommand,
@@ -201,8 +207,18 @@ pub async fn run_sources(
         SourcesCommand::Read(_) => {
             unreachable!("sources read returns before a daemon client is made")
         }
+        SourcesCommand::Add { path, source_type } if is_zip(&path) => {
+            if source_type == SourceKind::Okf {
+                anyhow::bail!(
+                    "An OKF bundle is a folder. Unzip {} and add the folder.",
+                    path.display()
+                );
+            }
+            // Past chats go in no Space, so `--space` is not sent with them.
+            import_chats(registered, format, quiet, &path, space).await
+        }
         SourcesCommand::Add { path, source_type } => {
-            run_in_space(client, format, quiet, path, source_type, space).await
+            run_in_space(client, registered, format, quiet, path, source_type, space).await
         }
         SourcesCommand::Remove { source, yes } => remove_source(client, quiet, &source, yes).await,
         SourcesCommand::AiMemory { action } => {
@@ -232,7 +248,12 @@ pub async fn run_sources(
                     text
                 }
             };
-            let req = save_request(url, title, label, content, create_only)?;
+            let mut req = save_request(url, title, label, content, create_only)?;
+            // Named in the request, not only in the header: the header alone
+            // says this terminal is limited to that Space (`WENLAN_SPACE`).
+            if let Some(space) = space {
+                req.space = wenlan_types::WriteSpaceTarget::Named(space.to_string());
+            }
             let resp = client.save_source(&req).await.map_err(|error| {
                 if create_only && is_conflict(&error) {
                     anyhow::anyhow!(
@@ -289,7 +310,6 @@ fn save_request(
         .map(|label| label.trim().to_ascii_lowercase())
         .filter(|label| !label.is_empty())
         .map(|label| std::collections::HashMap::from([("source_label".to_string(), label)]));
-    // The Space travels in the client's Space header, like `capture`.
     Ok(wenlan_types::requests::IngestWebpageRequest {
         url,
         title,
@@ -304,6 +324,89 @@ fn is_conflict(error: &anyhow::Error) -> bool {
     crate::client::refusal_status(error) == Some(reqwest::StatusCode::CONFLICT)
 }
 
+fn is_zip(path: &std::path::Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+}
+
+/// Bring in the chats of a ChatGPT or Claude export.
+async fn import_chats(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    path: &std::path::Path,
+    space: Option<&str>,
+) -> Result<()> {
+    let abs = std::fs::canonicalize(path)
+        .with_context(|| format!("resolving path: {}", path.display()))?;
+    let result = client
+        .import_chat_export(&abs.to_string_lossy())
+        .await
+        .map_err(|error| {
+            // Any other refusal already says what to do.
+            if error.to_string().contains("No parser could handle") {
+                anyhow::anyhow!("This ZIP is not a ChatGPT or Claude export. If it holds documents, unzip it and add the folder.")
+            } else if is_conflict(&error) {
+                anyhow::anyhow!("Wenlan is busy with a repair. Try again in a minute.")
+            } else {
+                error
+            }
+        })?;
+    if space.is_some_and(|space| !space.trim().is_empty()) {
+        eprintln!("wenlan: past chats are not filed in a Space, so --space was not used");
+    }
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => print_json(&result)?,
+        ResolvedFormat::Table => {
+            println!("{}", chats_line(&result));
+            if result.conversations_new + result.conversations_updated > 0 {
+                print_next_step(client).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String {
+    let chats = |count: usize| format!("{count} chat{}", if count == 1 { "" } else { "s" });
+    let (new, updated) = (result.conversations_new, result.conversations_updated);
+    let known = result.conversations_skipped_existing;
+    let unreadable = match result.conversations_unreadable {
+        0 => String::new(),
+        n => format!("; {} left out because Wenlan could not read them", chats(n)),
+    };
+    if new + updated == 0 && known > 0 {
+        return format!(
+            "Nothing new: {} already in Wenlan{unreadable}.",
+            chats(known)
+        );
+    }
+    let mut line = format!("Imported {}", chats(new));
+    if updated > 0 {
+        line.push_str(&format!("; new messages added to {}", chats(updated)));
+    }
+    if known > 0 {
+        line.push_str(&format!("; {} already in Wenlan", chats(known)));
+    }
+    line.push_str(&unreadable);
+    line.push('.');
+    line
+}
+
+/// Best effort: a failed count prints no hint, never an error.
+async fn print_next_step(client: &WenlanClient) {
+    let waiting = client.new_material_total().await.ok();
+    let background = wenlan_core::config::load_config().background_ai_enabled();
+    if let Some(line) = next_step_line(background, waiting) {
+        println!("{line}");
+    }
+}
+
 pub async fn run(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -311,7 +414,7 @@ pub async fn run(
     path: PathBuf,
     source_type: SourceKind,
 ) -> Result<()> {
-    run_in_space(client, format, quiet, path, source_type, None).await
+    run_in_space(client, client, format, quiet, path, source_type, None).await
 }
 
 /// [`run`] for a client that sends `space` as its Space header, so a
@@ -319,6 +422,7 @@ pub async fn run(
 /// pages stay.
 async fn run_in_space(
     client: &WenlanClient,
+    registered: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
     path: PathBuf,
@@ -329,14 +433,14 @@ async fn run_in_space(
     // and an idempotent re-run matches the existing registration.
     let abs = std::fs::canonicalize(&path)
         .with_context(|| format!("resolving path: {}", path.display()))?;
-    let abs_str = abs.to_string_lossy().to_string();
+    let abs_str = plain_path(abs.to_string_lossy().into_owned());
 
-    let source = register_source(client, source_type, &abs_str).await?;
+    let source = register_source(client, registered, source_type, &abs_str).await?;
     if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
         eprintln!("wenlan: {line}");
     }
     let id = source.id;
-    let stats = client.sync_source(&id).await?;
+    let stats = registered.sync_source(&id).await?;
 
     if quiet {
         return Ok(());
@@ -345,13 +449,8 @@ async fn run_in_space(
         ResolvedFormat::Json => print_json(&stats)?,
         ResolvedFormat::Table => {
             print!("{}", format_stats(&id, &stats));
-            if stats.ingested > 0 {
-                // Best effort: a failed count prints no hint, never an error.
-                let waiting = client.new_material_total().await.ok();
-                let background = wenlan_core::config::load_config().background_ai_enabled();
-                if let Some(line) = next_step_line(background, waiting) {
-                    println!("{line}");
-                }
+            if stats.ingested > 0 || stats.queued_files.is_some_and(|queued| queued > 0) {
+                print_next_step(client).await;
             }
         }
     }
@@ -398,16 +497,17 @@ fn earlier_space_line(requested: Option<&str>, registered: Option<&str>) -> Opti
 /// because the list will not contain the path.
 async fn register_source(
     client: &WenlanClient,
+    registered: &WenlanClient,
     source_type: SourceKind,
     abs_path: &str,
 ) -> Result<Source> {
     match client.add_source(source_type.as_str(), abs_path).await {
         Ok(source) => Ok(source),
         Err(add_err) => {
-            let existing = client.list_sources().await.ok().and_then(|sources| {
+            let existing = registered.list_sources().await.ok().and_then(|sources| {
                 sources
                     .into_iter()
-                    .find(|s| s.path.to_string_lossy() == abs_path)
+                    .find(|s| plain_path(s.path.to_string_lossy().into_owned()) == abs_path)
             });
             match existing {
                 Some(s) => Ok(s),
@@ -428,13 +528,62 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
     if let Some(paused) = &stats.paused {
         out.push_str(&format!("  steep paused: {}\n", paused));
     }
-    if let (Some(queued), Some(waiting)) = (stats.queued_files, stats.waiting_files) {
-        out.push_str(&format!(
+    match (stats.queued_files, stats.waiting_files) {
+        (Some(queued), Some(waiting)) => out.push_str(&format!(
             "  {} file(s) queued for preparation, {} waiting for the next batch\n",
             queued, waiting
+        )),
+        (Some(queued), None) => out.push_str(&format!(
+            "  {queued} file(s) still to be read in the background\n"
+        )),
+        _ => {}
+    }
+    let is_left_out = |reason: &str| matches!(reason, "unsupported" | "too_large");
+    if let Some(total) = stats.left_out.filter(|total| *total > 0) {
+        let named: Vec<String> = stats
+            .skipped_files
+            .iter()
+            .filter(|file| is_left_out(&file.reason))
+            .map(|file| match file.reason.as_str() {
+                "too_large" => format!("{} (too large)", file.path),
+                _ => file.path.clone(),
+            })
+            .collect();
+        out.push_str(&format!(
+            "  {total} file(s) left out. Wenlan reads .md and .txt up to 1 MB, .pdf and .docx up to 10 MB: {}",
+            named.join(", ")
+        ));
+        match total.saturating_sub(named.len() as u64) {
+            0 => out.push('\n'),
+            more => out.push_str(&format!(" and {more} more\n")),
+        }
+    }
+    for file in &stats.skipped_files {
+        if is_left_out(&file.reason) {
+            continue;
+        }
+        out.push_str(&format!(
+            "  {}: {}\n",
+            file.path,
+            skip_reason_text(&file.reason)
         ));
     }
     out
+}
+
+/// Why a sync stored nothing from a file, in words. The daemon sends a code;
+/// a reason it already wrote out is shown as it is.
+fn skip_reason_text(code: &str) -> &str {
+    match code {
+        "unreadable" => "could not be opened, so nothing from it was changed; check its permissions and sync again",
+        "too_large_kept" => "is now too large to read, so Wenlan keeps the text it read before; split the file to update it",
+        "link_index" => "is a list of links; the notes it links to are read instead",
+        PAGE_WAITS_FOR_MODEL => "was read and can be searched, but has no page until an AI model is ready to make one; see `wenlan steep status`",
+        "wenlan_page" => "is one of Wenlan's own pages",
+        "empty" => "has no text",
+        "too_short" => "has too little text",
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -458,6 +607,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_chat_export_says_what_came_in() {
+        let line = |new, updated, known, unreadable| {
+            chats_line(&wenlan_types::import::ImportChatExportResponse {
+                import_id: "i".into(),
+                vendor: "claude".into(),
+                conversations_total: new + updated + known + unreadable,
+                conversations_new: new,
+                conversations_updated: updated,
+                conversations_skipped_existing: known,
+                conversations_unreadable: unreadable,
+                memories_stored: new,
+                originals_kept: 0,
+            })
+        };
+        assert_eq!(line(1, 0, 0, 0), "Imported 1 chat.");
+        assert_eq!(
+            line(2, 0, 3, 0),
+            "Imported 2 chats; 3 chats already in Wenlan."
+        );
+        assert_eq!(
+            line(0, 1, 3, 0),
+            "Imported 0 chats; new messages added to 1 chat; 3 chats already in Wenlan."
+        );
+        assert_eq!(line(0, 0, 3, 0), "Nothing new: 3 chats already in Wenlan.");
+        assert_eq!(
+            line(1, 0, 0, 2),
+            "Imported 1 chat; 2 chats left out because Wenlan could not read them."
+        );
+    }
+
     fn stats(found: usize, ingested: usize, skipped: usize, errors: usize) -> SyncStats {
         SyncStats {
             files_found: found,
@@ -468,6 +648,8 @@ mod tests {
             paused: None,
             queued_files: None,
             waiting_files: None,
+            skipped_files: Vec::new(),
+            left_out: None,
         }
     }
 
@@ -547,6 +729,32 @@ mod tests {
         assert!(out.contains("file_read_errors"));
         assert!(out.contains("llm backoff"));
         assert!(!out.contains("queued"), "no batch line for a folder: {out}");
+    }
+
+    #[test]
+    fn format_stats_says_why_a_file_was_not_read() {
+        let s = SyncStats {
+            skipped_files: [
+                ("/notes/journal.md", "too_large_kept"),
+                ("/notes/pic.png", "unsupported"),
+            ]
+            .map(
+                |(path, reason)| wenlan_types::responses::SkippedSourceFile {
+                    path: path.to_string(),
+                    reason: reason.to_string(),
+                },
+            )
+            .to_vec(),
+            left_out: Some(3),
+            ..stats(1, 0, 1, 0)
+        };
+        let out = format_stats("directory-notes", &s);
+        assert!(
+            out.contains("/notes/journal.md: is now too large to read"),
+            "{out}"
+        );
+        assert!(out.contains("3 file(s) left out"), "{out}");
+        assert!(out.contains("/notes/pic.png and 2 more"), "{out}");
     }
 
     #[test]

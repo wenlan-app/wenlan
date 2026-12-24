@@ -21,6 +21,7 @@ Wenlan runs across several layers. The split is driven by three questions: **(1)
 | **L4 CI on PR/queue/main** | Fail-closed differential plan: affected lib, integration, contract, platform, and HTTP smoke owners only; aggregate `conclusion` verifies every expected job. Each merge queue entry (`merge_group`) reruns the plan on the exact commit `main` will become, planned like a PR from the files that differ from the queue base; see [`ci-flake-policy.md`](ci-flake-policy.md#multiple-merge-ready-prs). Pushes to `main` reuse the same source-owned routing and skip each Linux lane the merge queue already passed on the same commit (`scripts/ci_queue_tested.py`); release-sensitive pushes retain the Windows release-profile cache warmer, while CI-only pushes skip it. Manual dispatch is the full backstop. Browser e2e (`app-e2e`) and `release-preflight` skip ordinary PR pushes and run in the merge queue, on main, on manual runs and on the Release PR; run `gh workflow run ci.yml --ref <branch>` to check them on a branch before queueing. An exact same-repository Release PR whose current-main diff passes the semantic validator omits duplicate base-tree Rust/platform lanes only after independently proving that base's main CI succeeded; release-managed plugin/npm/docs checks and all four shipped-target preflights remain. | GitHub (`ci.yml`) | Every PR, merge queue entry, and main push | target ≤20min | Yes (required) |
 | **L5 coverage** | `cargo llvm-cov` on wenlan-core + wenlan-server only | GitHub (`coverage.yml`) | Relevant source-owner push to `main`, or manual dispatch | ~30min | **No (informational)** |
 | **L6 main canary** | Exact retrieval-quality + ranking-drift pair (`test_run_quality_cost_eval_basic`, `ranking_drift_vs_golden`) | GitHub (`main-canary.yml`) | Relevant core/eval-owner push to `main`, or manual dispatch | <20min | No (post-merge) |
+| **L6b Windows unit tests** | Every `--lib` and `--bins` unit test of the core, server, CLI and MCP crates on `windows-2022`. A red run opens or updates one issue, "Unit tests fail on Windows"; a green one closes it | GitHub (`windows-unit.yml`) | Daily on `main`, or manual dispatch on any branch | about 75min, nobody waits | No (post-merge) |
 | **L7 manual local** | `bash scripts/coverage.sh` (HTML coverage), GPU eval suite (`cargo test -- --ignored`), Anthropic batch judge (`ANTHROPIC_API_KEY=... cargo test ...`), live smokes with a real on-device judge (`bash scripts/live-smoke-doc-reconcile.sh`, `bash scripts/live-smoke-page-citations.sh`, `bash scripts/live-smoke-distill.sh`) — run the matching live smoke before merging a feature whose e2e stubs the LLM or never boots the daemon | Your laptop | On demand | minutes-hours | No |
 | **L7b first-run gauntlet** | Installs the *published* release artifacts (DMG, `npx wenlan setup`, Homebrew tap, `npx wenlan-mcp`, Linux tarball, Windows zip + NSIS, `cargo install`, Claude Code plugin) on clean hosted runners the way a new user would; every channel reports a `findings.tsv` and the summary job turns the run red on any FAIL. Scripts under `scripts/first-run/` run by hand with the same env. | GitHub (`first-run-gauntlet.yml`) | Manual dispatch, after a release is published | ~30min | No (findings) |
 | **L8 pre-release** | Full eval suite vs saved baseline. Commit a **curated, env-stamped snapshot** of headline numbers to a results doc/README (single-run tagged "scaffold"; headline claims need N≥3 + stddev). Raw per-run baselines + history series stay gitignored. See "Commit policy" under Eval Citation Discipline. | Your laptop | Per release | hours | Soft gate |
@@ -29,7 +30,7 @@ Windows release preflight treats cache availability as an optimization: a measur
 
 The ignored tests that call the real pinned rulesync binary run in the `rulesync real renderer` job whenever a `rulesync_*` source file in `wenlan-core` or `wenlan-server`, or `scripts/rulesync-real-renderer-tests.sh`, changes. The script downloads the pinned Linux release asset, checks its SHA-256 against `rulesync_renderer.rs`, and fails unless every listed test ran and passed; `drift_guard` keeps that list equal to the ignored tests that read `WENLAN_TEST_RULESYNC_BINARY`. The macOS Seatbelt variants and the copied-real-home and manual Codex checks stay local.
 
-Tests of what a long-used setup holds (dead links, folders without a `SKILL.md`, a skill of hundreds of files, folded descriptions) build their home with the shared skills-shapes helper `crates/wenlan-server/src/rulesync_routes/real_setup_home.rs` (the rules journey keeps its own shapes in `personal_rules/tests/real_shapes.rs`): every name and line in it is made up, and it also writes the three homes a new user has. `scripts/real-setup-shapes.py` prints the structure of a copy made by `scripts/real-data-copy.sh` (counts, sizes, link kinds, never a name or a line), which is how a new shape is found and added to the helper. The journeys on that home are in `real_setup_tests.rs` beside it and run in the workspace-lib suite; the full-size run (668 files, 19 MB) is `#[ignore]`d and stays local.
+Tests of what a long-used setup holds (dead links, folders without a `SKILL.md`, a skill of hundreds of files, folded descriptions) build their home with the shared skills-shapes helper `crates/wenlan-server/src/rulesync_routes/real_setup_home.rs` (the rules journey keeps its own shapes in `personal_rules/tests/real_shapes.rs`): every name and line in it is made up, and it also writes the three homes a new user has. `scripts/real-setup-shapes.py` prints the structure of an AI-tool home given to it (counts and sizes, never a name or a line), which is how a new shape is found and added to the helper; a copy made by `scripts/real-data-copy.sh` holds only the AI tools' rule and skill files, as plain files, so it shows no link or settings file there. The journeys on that home are in `real_setup_tests.rs` beside it and run in the workspace-lib suite; the full-size run (668 files, 19 MB) is `#[ignore]`d and stays local.
 
 Every L4 plan for a Rust source under `crates/` or a workflow file also runs `wenlan-core`'s `drift_guard::` tests on Linux, inside the workspace-lib archive. The guard reads text across the workspace (a `cfg!` in a server file must appear in the native path lists in `ci.yml`), so selecting packages by dependency alone missed it: a server-only change never builds `wenlan-core`'s tests, and #1492 left main red until an unrelated PR ran the guard. It adds `wenlan-core`'s lib test binary to the archive but does not widen Clippy, `wenlan-core`'s integration tests, or the native lanes.
 
@@ -145,7 +146,7 @@ same rule on PRs: it runs for the app, updater, dependency graph, build scripts
 and packaging, not for frontend source or crate source alone.
 
 **Focused Windows unit coverage.** `workspace-lib-required` runs on Linux and
-macOS; the full Windows workspace lib suite remains skipped. The required
+macOS; on Windows the full suite runs once a day (L6b), not in CI. The required
 `native-platform-contracts` matrix now executes selected platform behavior on
 Windows, macOS, and Linux without compiling Tauri or the ML runtime. Its standalone
 manifest imports the actual production modules for process ownership, service XML,
@@ -159,8 +160,7 @@ scripts/platform-contracts/Cargo.toml --locked`. This does not replace the
 CLI/server integration and actual schtasks round-trip, nor does it cover every
 Windows-only workspace test. For example,
 `projection_state_mode_tracks_windows_readonly_attribute` is outside this focused
-lane; expanding coverage still requires selecting more production modules or
-paying for the full Windows lib suite.
+lane and runs only in the daily suite.
 
 ### Why pre-push no longer compiles
 
@@ -177,7 +177,7 @@ routine `--no-verify` is a hook defect, not developer misconduct. The heavy
 affected-closure run stays available on demand via `WENLAN_PUSH_FULL=1`.
 
 
-### Build output and disk (helpers and previews)
+### Build output and disk (workers and previews)
 
 Rust build output is the biggest thing that fills a disk (about 20 GB for one
 full build of the four binaries, measured on the Linux container).
@@ -187,10 +187,10 @@ full build of the four binaries, measured on the Linux container).
   `WENLAN_DEV_CARGO_TARGET`). Before each build it drops Wenlan's own crates
   from that folder, and after it Cargo's incremental data; it keeps the outside
   crates, which are the part worth sharing. That folder belongs to the dev
-  channel: a helper never points `CARGO_TARGET_DIR` at it, because the trim
-  would break a helper's build running at the same time, and two branches'
+  channel: a worker never points `CARGO_TARGET_DIR` at it, because the trim
+  would break a worker's build running at the same time, and two branches'
   builds would overwrite each other's.
-- A helper builds into its own worktree's `target/` (the default). Before it
+- A worker builds into its own worktree's `target/` (the default). Before it
   ends it deletes `<worktree>/target` together with its test output and preview
   builds, and then the worktree itself after the only-copy check in
   `AGENTS.md`. When a worktree is kept, `<worktree>/target` is still deleted: a

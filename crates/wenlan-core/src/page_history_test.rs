@@ -321,6 +321,26 @@ fn ux_hist_3_a_run_ends_after_ten_minutes_or_at_another_writer() {
 }
 
 #[test]
+fn ux_hist_3_a_version_put_back_is_its_own_change() {
+    let mut back = save(4, 20, "manual_edit");
+    back.restored_from = Some(1);
+    let folded = fold_save_runs(
+        vec![
+            save(2, 0, "manual_edit"),
+            save(3, 10, "manual_edit"),
+            back,
+            save(5, 30, "manual_edit"),
+        ],
+        &[],
+        &HashSet::new(),
+    );
+    assert_eq!(
+        listed(&folded),
+        vec![(Some(2), Some(3)), (None, Some(4)), (None, Some(5))]
+    );
+}
+
+#[test]
 fn ux_hist_3_a_missing_version_or_a_kept_version_breaks_the_run() {
     // Version 3 is not in the changelog: 2 and 4 are not consecutive.
     let gap = fold_save_runs(

@@ -210,6 +210,76 @@ pub(crate) async fn holds_person_sentences(
         .any(|row| row.author == SentenceAuthor::Person))
 }
 
+/// The writers whose change nobody asked for or accepted.
+const AI_OWN_WRITERS: [&str; 6] = [
+    "agent_refresh",
+    "distill",
+    "re_distill",
+    "page_growth",
+    "link_rename",
+    "citation_backfill",
+];
+
+/// Does a rewrite of the whole of `page` wait for the person because the page is
+/// theirs? A page with few or no sources is `authored` whoever wrote it, so that
+/// kind alone does not say. It is an AI tool's own only when its history says a
+/// tool made it, every sentence is known to be the AI's and no other member's,
+/// and every change in its log is this person's AI's own. The lock is the
+/// caller's to ask about.
+pub(crate) async fn is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
+    if page.user_edited || !crate::post_write::page_is_human_owned(page) {
+        return Ok(page.user_edited);
+    }
+    let history = db.list_page_history(&page.id, HISTORY_LIMIT).await?;
+    let only_ai_versions = history.iter().all(|entry| {
+        entry.version == 1 && entry.edited_by == "agent_create"
+            || AI_OWN_WRITERS.contains(&entry.edited_by.as_str())
+    });
+    let made_by_a_tool = db
+        .page_birth_agent(&page.id)
+        .await?
+        .is_some_and(|tool| is_an_ai_tool(&tool));
+    if !made_by_a_tool || !only_ai_versions || !only_ai_changes_logged(page) {
+        return Ok(true);
+    }
+    Ok(page_authorship(db, page)
+        .await?
+        .iter()
+        .any(|row| row.author != SentenceAuthor::Ai || row.shared))
+}
+
+/// Is `name` one of this person's AI tools? Not when nobody is named; when a
+/// person may be typing, in the terminal or in a note file older Wenlans filed
+/// as a tool's; not Wenlan itself (once named Origin), which writes some pages
+/// on the person's yes, such as a Space's accepted rules; and not a team
+/// member's tool.
+fn is_an_ai_tool(name: &str) -> bool {
+    !matches!(name, "" | "unknown" | "human" | "fs_edit")
+        && !name.starts_with("wenlan")
+        && !name.starts_with("origin")
+        && wenlan_types::team::split_team_agent(name).is_none()
+}
+
+/// Sentences do not show who took text out, so the change log must name only
+/// AI writes nobody asked for: not a save, an accepted change, a request in
+/// chat, a synced or restored version, or a member's tool. The log keeps its
+/// newest entries, so a full or unreadable one may have lost such a line.
+fn only_ai_changes_logged(page: &Page) -> bool {
+    const LOG_CAP: usize = 20;
+    let raw = page.changelog.as_deref().unwrap_or("[]");
+    let Ok(log) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
+        return false;
+    };
+    log.len() < LOG_CAP
+        && log.iter().all(|entry| {
+            let field = |name: &str| entry[name].as_str().unwrap_or_default();
+            let by = field("edited_by");
+            AI_OWN_WRITERS.contains(&by)
+                && (by != "agent_refresh" || is_an_ai_tool(field("agent")))
+                && entry["restored_from"].is_null()
+        })
+}
+
 /// The machine-write gate. The plan is `None` when the write lands as
 /// written: nothing the person owns is touched. The flag says the page holds protected sentences at all, which a
 /// forced rebuild uses to keep the page marked as the person's.

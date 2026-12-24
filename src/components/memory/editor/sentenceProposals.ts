@@ -66,6 +66,8 @@ class ProposalWidget extends WidgetType {
     const root = document.createElement("div");
     root.className = "cm-sentence-proposal";
     root.dataset.testid = "sentence-proposal";
+    // The space around it is no text: a click there leaves the caret alone.
+    root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
     root.setAttribute("role", "group");
     root.setAttribute("aria-label", proposal.after ? settings.labels.suggests : settings.labels.suggestsRemoving);
 
@@ -157,10 +159,14 @@ export function sentenceProposals(initial: SentenceProposalSettings | null): Ext
         flexWrap: "wrap",
         alignItems: "baseline",
         gap: "4px 10px",
-        margin: "6px 0 12px",
+        // The space around it as borders: CodeMirror does not count margins.
+        "--space-above": "6px",
+        "--space-below": "12px",
+        borderTop: "var(--space-above) solid transparent",
+        borderBottom: "var(--space-below) solid transparent",
         padding: "8px 12px",
-        borderRadius: "var(--mem-r-8)",
-        background: "color-mix(in srgb, var(--mem-accent-indigo) 7%, transparent)",
+        borderRadius: "var(--mem-r-8) / calc(var(--mem-r-8) + var(--space-above)) calc(var(--mem-r-8) + var(--space-above)) calc(var(--mem-r-8) + var(--space-below)) calc(var(--mem-r-8) + var(--space-below))",
+        background: "color-mix(in srgb, var(--mem-accent-indigo) 7%, transparent) padding-box",
         fontSize: "var(--mem-text-sm)",
         lineHeight: "1.6",
       },

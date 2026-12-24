@@ -1871,6 +1871,41 @@ async fn linked_changed_ignores_a_target_that_was_only_published_from_a_draft() 
     );
 }
 
+/// A teammate's new page is published as theirs, not as `publish`: it is new too.
+#[tokio::test]
+async fn linked_changed_ignores_a_teammates_page_published_from_a_draft() {
+    let (db, _dir) = test_db().await;
+    page(&db, "m", "Module map", "See [[Their note]].", "sp").await;
+    let draft = db
+        .create_page_draft("Their note", "", Some("sp"), None)
+        .await
+        .unwrap();
+    let d = draft.id.as_str();
+    db.replace_page_links(
+        "m",
+        &[crate::synthesis::wikilinks::Wikilink {
+            label: "Their note".into(),
+            target_page_id: Some(d.into()),
+        }],
+    )
+    .await
+    .unwrap();
+    match db
+        .publish_shared_page_draft(
+            d,
+            1,
+            "shared_person:member-1",
+            &crate::read_scope::ReadScope::Global,
+        )
+        .await
+        .unwrap()
+    {
+        crate::pages::PageDraftPublishOutcome::Published(_) => {}
+        other => panic!("expected Published, got {other:?}"),
+    }
+    assert!(db.linked_changed("m").await.unwrap().is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // Arc 2 review: the diff read carries the caller's scope (finding 2)
 // ---------------------------------------------------------------------------

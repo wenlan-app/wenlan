@@ -2860,7 +2860,22 @@ pub async fn import_chat_export(
     path: String,
 ) -> Result<wenlan_types::import::ImportChatExportResponse, String> {
     let client = daemon_client(&state).await;
-    client.import_chat_export(&path).await
+    let result = client.import_chat_export(&path).await;
+    // A dropped file was copied for this import only (`save_temp_file`). The
+    // daemon has read it by now, whether the import worked or not; a retry
+    // makes a new copy.
+    let copy = std::path::Path::new(&path);
+    if copy.parent() == Some(chat_import_temp_dir().as_path()) {
+        if let Err(e) = std::fs::remove_file(copy) {
+            log::warn!("[chat_import] temporary copy not removed: {e}");
+        }
+    }
+    result
+}
+
+/// Where a chat export dropped onto the window is copied for its import.
+fn chat_import_temp_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("origin-chat-import")
 }
 
 #[tauri::command]
@@ -2910,7 +2925,7 @@ pub async fn reset_onboarding_milestones(state: tauri::State<'_, State>) -> Resu
 
 #[tauri::command]
 pub async fn save_temp_file(bytes: Vec<u8>, filename: String) -> Result<String, String> {
-    let dir = std::env::temp_dir().join("origin-chat-import");
+    let dir = chat_import_temp_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir temp: {e}"))?;
     let safe: String = filename
         .chars()
@@ -2924,7 +2939,17 @@ pub async fn save_temp_file(bytes: Vec<u8>, filename: String) -> Result<String, 
     // Add UUID prefix to prevent overwrites between concurrent imports.
     let unique_name = format!("{}_{}", uuid::Uuid::new_v4(), safe);
     let path = dir.join(&unique_name);
-    std::fs::write(&path, &bytes).map_err(|e| format!("write temp: {e}"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            format!("write temp: {e}")
+        })?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -3203,7 +3228,7 @@ pub async fn get_profile(state: tauri::State<'_, State>) -> Result<Option<Profil
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn update_profile(
     state: tauri::State<'_, State>,
     _id: String,
@@ -3277,7 +3302,7 @@ pub async fn get_agent(
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn update_agent(
     state: tauri::State<'_, State>,
     name: String,
@@ -3295,13 +3320,22 @@ pub async fn update_agent(
         trust_level,
         display_name,
     };
-    let _resp: responses::AgentResponse = client
-        .put_json(
-            &format!("/api/agents/{}", percent_encode_path_segment(&name)),
-            &req,
-        )
-        .await?;
+    let _resp = update_agent_response(&client, &name, &req).await?;
     Ok(())
+}
+
+/// Turning a tool on or off and renaming it are the person's alone.
+async fn update_agent_response(
+    client: &crate::api::WenlanClient,
+    name: &str,
+    req: &requests::UpdateAgentRequest,
+) -> Result<responses::AgentResponse, String> {
+    client
+        .put_json_as_person(
+            &format!("/api/agents/{}", percent_encode_path_segment(name)),
+            req,
+        )
+        .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -3314,7 +3348,7 @@ async fn delete_agent_response(
     name: &str,
 ) -> Result<DeleteAgentResponse, String> {
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/agents/{}",
             percent_encode_path_segment(name)
         ))
@@ -3667,9 +3701,27 @@ pub async fn list_agent_activity(
     limit: Option<usize>,
     agent_name: Option<String>,
     since: Option<i64>,
+    changes_only: Option<bool>,
+    reads_only: Option<bool>,
+    spaces: Option<Vec<String>>,
 ) -> Result<Vec<AgentActivityRow>, String> {
     let client = daemon_client(&state).await;
     let mut path = format!("/api/activities?limit={}", limit.unwrap_or(50));
+    // Only these Spaces' events; an empty list lists none.
+    let asked_spaces = spaces.is_some();
+    if let Some(spaces) = spaces {
+        let names: Vec<String> = spaces
+            .iter()
+            .map(|space| percent_encode_path_segment(space))
+            .collect();
+        path.push_str(&format!("&spaces={}", names.join(",")));
+    }
+    if changes_only == Some(true) {
+        path.push_str("&changes_only=true");
+    }
+    if reads_only == Some(true) {
+        path.push_str("&reads_only=true");
+    }
     if let Some(name) = agent_name {
         path.push_str(&format!(
             "&agent_name={}",
@@ -3680,6 +3732,10 @@ pub async fn list_agent_activity(
         path.push_str(&format!("&since={}", since_val));
     }
     let resp: responses::ActivityResponse = client.get_json(&path).await?;
+    // An older daemon ignores `spaces` and lists the whole library: show none.
+    if asked_spaces && resp.spaces.is_none() {
+        return Ok(Vec::new());
+    }
     Ok(resp.activities)
 }
 
@@ -3756,7 +3812,7 @@ pub async fn stop_sharing_space(
 ) -> Result<responses::SuccessResponse, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/spaces/{}/shared",
             percent_encode_path_segment(&space)
         ))
@@ -3893,7 +3949,7 @@ pub async fn team_rename(
 ) -> Result<team::TeamInfo, String> {
     let client = daemon_client(&state).await;
     client
-        .put_json("/api/team", &team::TeamRenameRequest { name })
+        .put_json_as_person("/api/team", &team::TeamRenameRequest { name })
         .await
 }
 
@@ -3926,7 +3982,11 @@ pub async fn team_update_member(
     client
         .put_json_as_person(
             &format!("/api/team/members/{}", percent_encode_path_segment(&id)),
-            &team::TeamUpdateMemberRequest { name, spaces },
+            &team::TeamUpdateMemberRequest {
+                name,
+                spaces,
+                only_these: false,
+            },
         )
         .await
 }
@@ -4093,7 +4153,7 @@ pub async fn team_host_space(
 ) -> Result<shared_space::SharedSyncCounts, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/spaces",
             &team::TeamHostSpaceRequest {
                 space,
@@ -4440,7 +4500,7 @@ pub async fn team_start(
 ) -> Result<team::TeamStatus, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/start",
             &team::TeamStartRequest {
                 name,
@@ -4473,7 +4533,7 @@ pub async fn team_firewall_allow(program: String, public_network: bool) -> Resul
 #[tauri::command]
 pub async fn team_stop(state: tauri::State<'_, State>) -> Result<team::TeamStatus, String> {
     let client = daemon_client(&state).await;
-    client.post_empty("/api/team/stop").await
+    client.post_empty_as_person("/api/team/stop").await
 }
 
 /// Keeps the team an invite link is for, even before a Space is open.
@@ -4499,7 +4559,7 @@ pub async fn team_forget_membership(
 ) -> Result<serde_json::Value, String> {
     let client = daemon_client(&state).await;
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/team/membership?url={}",
             percent_encode_path_segment(&url)
         ))
@@ -5331,7 +5391,7 @@ async fn delete_space_response(
     name: &str,
 ) -> Result<DeleteSpaceResponse, String> {
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/spaces/{}",
             percent_encode_path_segment(name)
         ))
@@ -5374,7 +5434,7 @@ pub async fn update_space(
         description,
     };
     client
-        .put_json(
+        .put_json_as_person(
             &format!("/api/spaces/{}", percent_encode_path_segment(&name)),
             &req,
         )
@@ -6728,6 +6788,7 @@ pub async fn update_page(
     caller_id: String,
     operation_id: String,
     confirm_basis: Option<wenlan_types::page_basis::ConfirmBasisInput>,
+    restored_from: Option<i64>,
 ) -> Result<UpdatePageOutcome, String> {
     if caller_id != "wenlan-app" {
         return Err("Unsupported page-update caller identity".to_string());
@@ -6757,6 +6818,7 @@ pub async fn update_page(
         },
         minor: None,
         confirm_basis,
+        restored_from,
     };
     map_page_update_result(client.post_page_update(&id, &req).await)
 }
@@ -6929,6 +6991,46 @@ mod page_status_command_type_tests {
         assert_eq!(response.status, wenlan_types::SavedRuleStatus::Removed);
         assert!(
             request.starts_with("POST /api/skills/rules/rule%201/remove HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-wenlan-caller: person\r\n"), "{request}");
+        assert!(!lower.contains("x-agent-name"), "{request}");
+    }
+
+    /// Turning a tool on or off, renaming it and removing it go out as the
+    /// person's own press, with the person marker and no tool name.
+    #[tokio::test]
+    async fn turning_a_tool_on_or_off_and_removing_it_carry_the_person_marker() {
+        let (client, request) = serve_status_once(
+            "200 OK",
+            r#"{"id":"a1","name":"off-bot","agent_type":"api","description":null,"enabled":true,"trust_level":"full","last_seen_at":null,"memory_count":0,"created_at":1,"updated_at":2}"#,
+        )
+        .await;
+        let req = requests::UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: Some("Off Bot".into()),
+        };
+        update_agent_response(&client, "off bot", &req)
+            .await
+            .unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("PUT /api/agents/off%20bot HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-wenlan-caller: person\r\n"), "{request}");
+        assert!(!lower.contains("x-agent-name"), "{request}");
+
+        let (client, request) = serve_status_once("200 OK", r#"{"deleted":"off-bot"}"#).await;
+        delete_agent_response(&client, "off bot").await.unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("DELETE /api/agents/off%20bot HTTP/1.1\r\n"),
             "{request}"
         );
         let lower = request.to_ascii_lowercase();
@@ -7692,6 +7794,16 @@ pub async fn get_page_revisions(
     client
         .get_page_revisions(&page_id, include_text.unwrap_or(false))
         .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_page_version(
+    state: tauri::State<'_, State>,
+    page_id: String,
+    version: i64,
+) -> Result<serde_json::Value, String> {
+    let client = daemon_client(&state).await;
+    client.get_page_version(&page_id, version).await
 }
 
 #[tauri::command]
@@ -8535,20 +8647,18 @@ pub async fn sync_registered_source(
     sync_registered_source_for_state(&state, &id).await
 }
 
-/// Paths in a source that Wenlan could not read, so the folder view says so
-/// instead of showing them as still being indexed. Only the paths go to the
-/// UI; the daemon's reason stays in the log.
+/// Files in a source that Wenlan could not read or make a page of, and why, so
+/// the folder view says so instead of showing them as still being indexed.
 #[tauri::command]
 pub async fn list_unreadable_files(
     state: tauri::State<'_, State>,
     id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<wenlan_types::sources::UnreadableFile>, String> {
     let client = {
         let s = state.read().await;
         s.client.clone()
     };
-    let files = client.list_unreadable_files(&id).await?;
-    Ok(files.into_iter().map(|file| file.path).collect())
+    client.list_unreadable_files(&id).await
 }
 
 /// The whole body of `sync_registered_source`, kept apart from the Tauri
@@ -9111,6 +9221,15 @@ pub async fn list_recent_changes(
     client
         .list_recent_changes(limit.unwrap_or(10), space.as_deref())
         .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_recent_version_changes(
+    state: tauri::State<'_, State>,
+    limit: i64,
+) -> Result<Vec<wenlan_types::memory::PageVersionChange>, String> {
+    let client = daemon_client(&state).await;
+    client.list_recent_version_changes(limit).await
 }
 
 #[tauri::command]
@@ -9687,6 +9806,107 @@ mod register_connected_agent_tests {
         assert!(!registered);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         held.abort();
+    }
+
+    /// Goes through Tauri's IPC, which expects camelCase argument keys unless
+    /// the command says otherwise; `updateAgent` in tauri.ts sends snake_case.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn update_agent_receives_the_snake_case_arguments_the_frontend_sends() {
+        let (client, request) = serve_status_once("200 OK", AGENT_JSON).await;
+        let state: State = Arc::new(RwLock::new(AppState {
+            client,
+            ..AppState::default()
+        }));
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![super::update_agent])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "update_agent".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: origin.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "name": "x",
+                    "agent_type": "cli",
+                    "trust_level": "review",
+                    "display_name": "My agent",
+                })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .expect("update_agent succeeds");
+
+        let sent = body_of(&request.await.unwrap());
+        assert_eq!(sent["agent_type"], "cli");
+        assert_eq!(sent["trust_level"], "review");
+        assert_eq!(sent["display_name"], "My agent");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn update_profile_receives_the_snake_case_arguments_the_frontend_sends() {
+        let (client, request) = serve_status_once(
+            "200 OK",
+            r#"{"id":"p1","name":"x","display_name":null,"email":null,"bio":null,"avatar_path":null,"created_at":1,"updated_at":1}"#,
+        )
+        .await;
+        let state: State = Arc::new(RwLock::new(AppState {
+            client,
+            ..AppState::default()
+        }));
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![super::update_profile])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "update_profile".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: origin.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "id": "p1",
+                    "display_name": "Lux",
+                    "avatar_path": "/tmp/me.png",
+                })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .expect("update_profile succeeds");
+
+        let request = request.await.unwrap();
+        assert_eq!(
+            request.lines().next().unwrap_or_default(),
+            "PUT /api/profile HTTP/1.1"
+        );
+        let sent = body_of(&request);
+        assert_eq!(sent["display_name"], "Lux");
+        assert_eq!(sent["avatar_path"], "/tmp/me.png");
     }
 }
 

@@ -33,6 +33,35 @@ pub fn sentence_spans(body: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+/// Sentence starts after `。！？` (and any closing quotes or brackets right
+/// after them) that the ASCII boundary does not see.
+///
+/// Kept apart from [`sentence_spans`] because stored claim identity is
+/// addressed by that boundary: adding these to it would cut every saved
+/// Chinese claim differently under the same extractor version.
+pub(crate) fn cjk_sentence_starts(bare: &str) -> Vec<usize> {
+    const ENDS: &[char] = &['。', '！', '？'];
+    const CLOSERS: &[char] = &['」', '』', '”', '’', '）', ')', '】', '"', '\''];
+    let mut starts = Vec::new();
+    let mut chars = bare.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        if !ENDS.contains(&ch) {
+            continue;
+        }
+        while let Some(&(_, next)) = chars.peek() {
+            if ENDS.contains(&next) || CLOSERS.contains(&next) || next.is_whitespace() {
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if let Some(&(start, _)) = chars.peek() {
+            starts.push(start);
+        }
+    }
+    starts
+}
+
 /// Split a page body into sentences, dropping blank ones. Boundaries come from
 /// [`sentence_spans`]; this is the offset-free view for scoring callers.
 pub fn split_sentences(body: &str) -> Vec<&str> {

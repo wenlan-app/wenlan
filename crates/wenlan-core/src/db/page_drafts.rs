@@ -489,6 +489,11 @@ impl MemoryDB {
             .as_deref()
             .or(normalized_space.as_deref())
             .unwrap_or(super::UNFILED_SPACE_ID);
+        super::page_reuse::clear_on(&tx, id)
+            .await
+            .map_err(|error| {
+                WenlanError::VectorDb(format!("create Page draft earlier rows: {error}"))
+            })?;
         tx.execute(
             "INSERT INTO pages (
                     id, title, summary, content, entity_id, space, source_memory_ids,
@@ -847,14 +852,16 @@ impl MemoryDB {
 
     /// Publish a draft imported from a team share. Like a member's publish,
     /// its title is compared only with pages the share's members may see,
-    /// and the library-wide link sweep is skipped.
+    /// and the library-wide link sweep is skipped. The version is stored as
+    /// `edited_by`'s (the member who wrote it), never as the person's publish.
     pub(crate) async fn publish_shared_page_draft(
         &self,
         id: &str,
         expected_version: i64,
+        edited_by: &str,
         scope: &ReadScope,
     ) -> Result<PageDraftPublishOutcome, WenlanError> {
-        self.publish_page_draft_in(id, expected_version, "publish", scope, None, true)
+        self.publish_page_draft_in(id, expected_version, edited_by, scope, None, true)
             .await
     }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useQuery } from "@tanstack/react-query";
-import { NoteSuggestionsSummary, useAllNoteProposals } from "../sources/VaultNotes";
+import { NoteSuggestionsSummary, useListedNoteProposals } from "../sources/VaultNotes";
 import { LINKED_VAULTS_QUERY_KEY, LinkedVaultAsk, vaultToAsk } from "../sources/LinkedVaultAsk";
+import { LinkedVaultKept } from "../sources/LinkedVaultKept";
 import { useWritePages, WritePagesLine } from "../askAi/WritePages";
 import { HomeNightLines } from "../pages/HomeNightLines";
 import { SkillHomeLine } from "../skills/SkillHomeLine";
@@ -16,9 +17,11 @@ import type { SourceContainerLocation } from "../sources/SourceContainer";
  * of Activity: last night's steep with Replay, what waits for the person (an
  * AI's suggested note edit, the linked-vault question), the line about
  * writing pages, and the "how I work" line. Each part shows nothing when it
- * has nothing to say.
+ * has nothing to say. `waitingTitle` heads what waits, and only that.
  */
-export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
+export function ActivityAsks({ waitingTitle, onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
+  /** Private Activity's "Waiting for you", given only while something waits; suggestions then list newest first. */
+  readonly waitingTitle?: string;
   readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
   readonly onConnectTool?: () => void;
   readonly onOpenIntelligence?: () => void;
@@ -29,10 +32,20 @@ export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntell
   const { pages } = useLibraryInventory();
   const writePages = useWritePages(pages);
   const howIWork = pages.filter(isHowIWorkPage);
+  const waiting = <>
+    {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} newestFirst={!!waitingTitle} /> : null}
+    <LinkedVaultAsk />
+  </>;
+  const headed = waitingTitle ? (
+    <section className="mem-activity-asks">
+      <h2 className="mem-activity-section-title">{waitingTitle}</h2>
+      {waiting}
+    </section>
+  ) : waiting;
   return (
     <div className="mem-activity-asks" data-testid="activity-asks">
-      {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} /> : null}
-      {web ? null : <LinkedVaultAsk />}
+      {headed}
+      <LinkedVaultKept />
       {web ? null : (
         <WritePagesLine state={writePages} pages={pages} onConnectTool={onConnectTool} onUseLocalModel={onOpenIntelligence} />
       )}
@@ -42,13 +55,12 @@ export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntell
   );
 }
 
-/** Something on Activity waits for the person, so its sidebar row says so. */
+/** Something Activity lists waits for the person, so its sidebar row says so. */
 export function useActivityNeedsYou(enabled: boolean): boolean {
-  const web = isWebBuild();
-  const proposals = useAllNoteProposals(enabled && !web);
-  const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled: enabled && !web });
+  const listed = useListedNoteProposals(enabled);
+  const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled });
   if (!enabled) return false;
-  const suggestion = !web && (proposals.data ?? []).length > 0;
-  const vault = !web && vaultToAsk(vaults.data?.vaults ?? []) !== null;
+  const suggestion = listed.length > 0;
+  const vault = vaultToAsk(vaults.data?.vaults ?? []) !== null;
   return suggestion || vault;
 }

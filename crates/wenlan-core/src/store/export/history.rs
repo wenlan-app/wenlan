@@ -139,6 +139,12 @@ pub const HISTORY_TABLES: &[HistoryTable] = &[
         Some("ts"),
     ),
     table("thing_history", Log::Main, None, Some("ts")),
+    table(
+        "permanent_deletes",
+        Log::Main,
+        Some("delete.permanent"),
+        Some("deleted_at"),
+    ),
     // The stable export key stays `preference.seen_again` although the table
     // now also holds gotchas and lessons.
     table(
@@ -636,6 +642,12 @@ fn entry_of(
             entry.target = text_of(&row, "memory_id").map(|id| Target::new("memory", id));
             None
         }
+        "permanent_deletes" => {
+            if let (Some(kind), Some(id)) = (text_of(&row, "kind"), text_of(&row, "id")) {
+                entry.target = Some(Target::new(kind, id));
+            }
+            None
+        }
         "thing_history" => {
             entry.target = text_of(&row, "thing_id").map(|id| Target::new("thing", id));
             None
@@ -726,6 +738,7 @@ fn actor_of(table: &str, row: &Map<String, Value>, first_kinds: &HashMap<String,
             Some("ai") => Actor::new(ActorKind::Ai),
             _ => Actor::new(ActorKind::Unknown),
         },
+        "permanent_deletes" => Actor::new(ActorKind::Person),
         "rejected_memories" => named(ActorKind::Ai, text("source_agent")),
         "agent_activity" => named(ActorKind::Ai, text("agent_name")),
         "page_truth_state" if row.get("human_reviewed").and_then(Value::as_i64) == Some(1) => {
