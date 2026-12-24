@@ -35,6 +35,8 @@ export type ScopeState = {
   readonly inScope: (space: string | null | undefined) => boolean;
   /** The shown team's Spaces this person may write in; empty on Private. */
   readonly teamWritable: readonly string[];
+  /** Every Space of the shown team; empty on Private. */
+  readonly teamShown?: readonly string[];
   /** Personal web sidebar experiment waits for team inventory before showing pages. */
   readonly blocked?: boolean;
 };
@@ -82,7 +84,8 @@ export function useScopeState(): ScopeState {
   }, []);
   const hostedSpaces = statusData?.spaces;
   const teamSpaces = useMemo(() => new Set(teams.flatMap((group) => spacesOfTeam(group, hostedSpaces))), [teams, hostedSpaces]);
-  const shown = useMemo(() => new Set(team ? spacesOfTeam(team, hostedSpaces) : []), [team, hostedSpaces]);
+  const teamShown = useMemo(() => (team ? spacesOfTeam(team, hostedSpaces) : []), [team, hostedSpaces]);
+  const shown = useMemo(() => new Set(teamShown), [teamShown]);
   const inScope = useCallback(
     (space: string | null | undefined) => (team ? Boolean(space && shown.has(space)) : !(space && teamSpaces.has(space))),
     [team, shown, teamSpaces],
@@ -97,7 +100,7 @@ export function useScopeState(): ScopeState {
   const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
   const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
   const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);
-  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamData };
+  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamShown, teamData };
 }
 
 const everything: ScopeState = {
@@ -107,6 +110,7 @@ const everything: ScopeState = {
   teamSpaces: new Set(),
   inScope: () => true,
   teamWritable: [],
+  teamShown: [],
   blocked: false,
 };
 

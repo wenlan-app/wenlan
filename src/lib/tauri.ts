@@ -6868,6 +6868,8 @@ export async function listAgentActivity(
   agentName?: string,
   since?: number,
   only?: "changes" | "reads",
+  /** Only these Spaces' events; undefined lists the whole library, an empty list none. */
+  spaces?: readonly string[],
 ): Promise<AgentActivityItem[]> {
   return invoke("list_agent_activity", {
     limit: limit ?? 50,
@@ -6876,6 +6878,7 @@ export async function listAgentActivity(
     // Leaves reads, or changes, out before the limit, so one never pushes the other out.
     changesOnly: only === "changes" || null,
     readsOnly: only === "reads" || null,
+    spaces: spaces ?? null,
   });
 }
 

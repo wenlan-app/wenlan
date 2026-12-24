@@ -3,7 +3,7 @@ use crate::error::ServerError;
 use crate::route_registry::{delete, get, put, TrackedRouter};
 use crate::state::{ServerState, SharedState};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, RawQuery, State},
     response::Json,
 };
 use serde::Deserialize;
@@ -33,6 +33,7 @@ pub async fn handle_list_activities(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+    RawQuery(raw_query): RawQuery,
 ) -> Result<Json<wenlan_types::responses::ActivityResponse>, ServerError> {
     let db = {
         let s = state.read().await;
@@ -72,17 +73,56 @@ pub async fn handle_list_activities(
         wenlan_core::db::ActivityOnly::All
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let activities = db
-        .list_agent_activity_filtered_scoped(
-            limit,
-            agent_name.as_deref(),
-            since,
-            &scope,
-            filtered.then_some(actions.as_slice()),
-            only,
-        )
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let actions = filtered.then_some(actions.as_slice());
+    let activities = match activity_spaces(raw_query.as_deref()) {
+        None => db
+            .list_agent_activity_filtered_scoped(
+                limit,
+                agent_name.as_deref(),
+                since,
+                &scope,
+                actions,
+                only,
+            )
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?,
+        Some(spaces) => {
+            // A Space header never widens: only the listed Spaces equal to it stay.
+            let header = header_space
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty());
+            let mut merged = Vec::new();
+            for space in spaces
+                .iter()
+                .filter(|space| header.is_none_or(|h| h == space.as_str()))
+            {
+                // A team Space this library does not hold has nothing to list.
+                let scope = match wenlan_core::read_scope::resolve_read_scope(&db, Some(space))
+                    .await
+                {
+                    Err(wenlan_core::read_scope::ReadScopeResolveError::Unknown(_)) => continue,
+                    _ => crate::read_scope::effective_read_scope(&db, Some(space), None).await?,
+                };
+                merged.extend(
+                    db.list_agent_activity_filtered_scoped(
+                        limit,
+                        agent_name.as_deref(),
+                        since,
+                        &scope,
+                        actions,
+                        only,
+                    )
+                    .await
+                    .map_err(|e| ServerError::Internal(e.to_string()))?,
+                );
+            }
+            merged.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
+            merged.dedup_by_key(|activity| activity.id);
+            merged.truncate(limit);
+            merged
+        }
+    };
     let activities =
         wenlan_core::truth_adapter::redact_page_activity_detail(&db, &view.grant, activities)
             .await
@@ -90,6 +130,26 @@ pub async fn handle_list_activities(
     Ok(Json(wenlan_types::responses::ActivityResponse {
         activities,
     }))
+}
+
+/// The `spaces` query value, split on its literal commas before each name is
+/// decoded, so a Space named with a comma stays one name. `None` when absent;
+/// present but empty is no Spaces at all.
+fn activity_spaces(raw_query: Option<&str>) -> Option<Vec<String>> {
+    let raw = raw_query?.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (key == "spaces").then_some(value)
+    })?;
+    Some(
+        raw.split(',')
+            .filter_map(|piece| {
+                url::form_urlencoded::parse(format!("v={piece}").as_bytes())
+                    .next()
+                    .map(|(_, value)| value.trim().to_string())
+            })
+            .filter(|space| !space.is_empty())
+            .collect(),
+    )
 }
 
 /// GET /api/tags

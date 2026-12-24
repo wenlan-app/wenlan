@@ -2544,6 +2544,7 @@ export default function Main({
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               privateActivity={privateActivity}
+              spaces={teamSide ? scope.teamShown ?? [] : undefined}
               openBackground={view.openBackground}
               newVisit={view.newVisit}
               lead={noHome ? (

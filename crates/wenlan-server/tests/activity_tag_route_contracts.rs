@@ -288,3 +288,92 @@ async fn moved_activity_and_tag_handlers_preserve_typed_contracts() {
         assert_eq!(error.error, "Database not initialized");
     }
 }
+
+#[tokio::test]
+async fn activities_spaces_param_lists_only_those_spaces_newest_first() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    for space in ["alpha", "beta", "other"] {
+        db.create_space(space, None, false).await.unwrap();
+        let source_id = format!("{space}-activity-source");
+        common::insert_memory(
+            &db,
+            &source_id,
+            &format!("A memory kept in the {space} Space."),
+            "memory",
+            Some("activity-tag-route-contract"),
+            None,
+            false,
+            100,
+        )
+        .await;
+        db.update_memory_space(&source_id, space).await.unwrap();
+    }
+    let log = |id: &'static str, detail: &'static str| {
+        let db = db.clone();
+        async move {
+            let ids: Vec<String> = if id.is_empty() {
+                Vec::new()
+            } else {
+                vec![format!("{id}-activity-source")]
+            };
+            db.log_agent_activity("codex", "read", &ids, None, detail)
+                .await
+                .unwrap();
+        }
+    };
+    log("alpha", "alpha first").await;
+    log("beta", "beta first").await;
+    log("other", "other first").await;
+    log("", "no ids").await;
+    log("alpha", "alpha second").await;
+
+    let details = |activities: ActivityResponse| {
+        activities
+            .activities
+            .into_iter()
+            .map(|activity| activity.detail.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    let (status, listed): (StatusCode, ActivityResponse) = request_typed(
+        &router,
+        Method::GET,
+        "/api/activities?limit=10&spaces=alpha,beta,not-here",
+        Body::empty(),
+    )
+    .await;
+    // A team Space this library does not hold lists nothing and fails nothing.
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        details(listed),
+        ["alpha second", "beta first", "alpha first"]
+    );
+
+    let (_, limited): (StatusCode, ActivityResponse) = request_typed(
+        &router,
+        Method::GET,
+        "/api/activities?limit=2&spaces=alpha,beta",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(details(limited), ["alpha second", "beta first"]);
+
+    let (status, none): (StatusCode, ActivityResponse) = request_typed(
+        &router,
+        Method::GET,
+        "/api/activities?limit=10&spaces=",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(none.activities.is_empty());
+
+    let (_, narrowed): (StatusCode, ActivityResponse) = request_typed_in_space(
+        &router,
+        Method::GET,
+        "/api/activities?limit=10&spaces=alpha,beta",
+        Body::empty(),
+        "beta",
+    )
+    .await;
+    assert_eq!(details(narrowed), ["beta first"]);
+}

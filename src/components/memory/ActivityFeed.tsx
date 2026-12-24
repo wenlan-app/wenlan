@@ -41,6 +41,8 @@ interface ActivityFeedProps {
   lead?: ReactNode;
   /** The person's own side under the new sidebar: new and earlier, and who did each. */
   privateActivity?: boolean;
+  /** A team's side: only events in these Spaces. Undefined lists the whole library. */
+  spaces?: readonly string[];
   /** Reached by a link that promises the background work: its fold opens. */
   openBackground?: true;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
@@ -613,6 +615,7 @@ export default function ActivityFeed({
   onOpenIntelligence,
   lead,
   privateActivity = false,
+  spaces,
   openBackground,
   newVisit,
 }: ActivityFeedProps) {
@@ -642,24 +645,24 @@ export default function ActivityFeed({
   const visitStart = readView ? visit.reads : visit.start;
   // Changes alone, so newer reads cannot push one past the newest 100.
   const changesQuery = useQuery({
-    queryKey: ["agentActivity", "changes"],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "changes"),
+    queryKey: ["agentActivity", "changes", spaces ?? null],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "changes", spaces),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
   });
   // Reads alone, for Action's Read entry: the newest 100 of them.
   const readsQuery = useQuery({
-    queryKey: ["agentActivity", "reads"],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "reads"),
+    queryKey: ["agentActivity", "reads", spaces ?? null],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "reads", spaces),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
   });
   // Every event: a team's side, and the person's while changes alone fail.
   const activityQuery = useQuery({
-    queryKey: ["agentActivity"],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS),
+    queryKey: ["agentActivity", "all", spaces ?? null],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, undefined, spaces),
     enabled: !privateActivity || changesQuery.isError,
     refetchInterval: 15000,
     staleTime: 30000,
