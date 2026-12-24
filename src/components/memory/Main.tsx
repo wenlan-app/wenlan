@@ -416,6 +416,7 @@ export default function Main({
   // Not yet known counts as no home, so a big library's first start never
   // shows a Home row that is about to go; the team side answers at once.
   const noHome = useHomeRetired() !== false;
+  const activityNeedsYou = useActivityNeedsYou(noHome);
   viewRef.current = view;
   const primaryDraftTabKey = view.kind === "page-draft"
     ? noteTabsRef.current.find(item => matchesNote(item, view))?.key
@@ -830,8 +831,8 @@ export default function Main({
   const teamSide = scope.team;
   // Private Activity shows wherever the new sidebar does, on the person's own side.
   const privateActivity = newSidebarOn && !teamSide && !!scope.teamData?.ready;
-  // It says what waits even where Home is kept; the sidebar's dot does not.
-  const activityNeedsYou = useActivityNeedsYou(noHome || privateActivity);
+  // It says what waits even where Home is kept, above what it lists.
+  const privateAsks = useActivityNeedsYou(privateActivity, true);
   // A page started on a team's side belongs to that team: it goes in the
   // Space being looked at, else the team's first Space the person can edit.
   // Never in Private, where the team's side would lose it.
@@ -1931,7 +1932,7 @@ export default function Main({
               navigateTo({ kind: "sources" });
             }}
             activityCurrent={view.kind === "activity"}
-            activityNeedsYou={noHome && activityNeedsYou}
+            activityNeedsYou={activityNeedsYou}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
             onNavigatePages={() => navigateSection("docs")}
@@ -2407,7 +2408,7 @@ export default function Main({
               lead={noHome || privateActivity ? (
                 <ActivityAsks
                   waitingOnly={!noHome}
-                  waitingTitle={privateActivity && activityNeedsYou ? t("activityStatus.waitingForYou") : undefined}
+                  waitingTitle={privateAsks ? t("activityStatus.waitingForYou") : undefined}
                   onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
                   onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
                   onConnectTool={web ? undefined : () => navigateTo({ kind: "connect-agent" })}

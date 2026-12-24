@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
@@ -618,6 +618,20 @@ describe("private Activity", () => {
     await screen.findByText(/“Fresh”/);
 
     expect(pageLastShown("private", "activity")).toBe((now - 100) * 1000);
+  });
+
+  it("puts every writer that would read as You under the one You entry", async () => {
+    agentsMock.mockResolvedValue([agent("codex", "Codex"), agent("bot-x", "You")]);
+    activityMock.mockResolvedValue([read(1, 10, "A", "manual_edit"), read(2, 20, "B", "you"), read(3, 30, "C", "bot-x"), read(4, 40, "D")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText(/“A”/);
+    const who = screen.getByRole("combobox", { name: "Who" });
+    await waitFor(() => expect(options(who)).toEqual(["Who", "You", "Codex"]));
+    await userEvent.selectOptions(who, "You");
+    for (const title of [/“A”/, /“B”/, /“C”/]) expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.queryByText(/“D”/)).toBeNull();
   });
 
   it("records a visit that showed nothing, so what comes later is new", async () => {

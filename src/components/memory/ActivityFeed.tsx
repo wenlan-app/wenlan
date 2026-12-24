@@ -560,9 +560,12 @@ export default function ActivityFeed({
     `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
 
   // Private Activity filters by writer: you and the app have an entry each,
-  // beside the tools, and a writer it cannot place has none.
+  // beside the tools, and a writer it cannot place has none. A tool whose entry
+  // would read "You" too goes under yours.
+  const readsAsYou = (name: string) =>
+    isThePerson(name) || toolKey(name) === `tool:${t("activityStatus.you").toLowerCase()}`;
   const listed = (name: string) =>
-    !isFallbackAgent(name) && !(privateActivity && (isAppActor(name) || isUnplaced(name)));
+    !isFallbackAgent(name) && !(privateActivity && (isAppActor(name) || isUnplaced(name) || readsAsYou(name)));
 
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
@@ -604,12 +607,12 @@ export default function ActivityFeed({
       .map(({ name }) => toolFamily(name));
     if (!privateActivity) return tools;
     return [
-      ...(activities.some((a) => isThePerson(a.agent_name)) ? [YOU] : []),
+      ...(activities.some((a) => readsAsYou(a.agent_name)) ? [YOU] : []),
       ...tools,
       ...(activities.some((a) => isAppActor(a.agent_name)) ? ["wenlan"] : []),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents, privateActivity]);
+  }, [activities, connectedAgents, privateActivity, t]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -647,7 +650,7 @@ export default function ActivityFeed({
     a === b || (!teammateKey(a) && !teammateKey(b) && identity(a) === identity(b));
 
   const byWriter = (name: string, who: string) =>
-    privateActivity && who === YOU ? isThePerson(name)
+    privateActivity && who === YOU ? readsAsYou(name)
     : privateActivity && who === "wenlan" ? isAppActor(name)
     : sameTool(name, who);
   const writerName = (id: string) =>
