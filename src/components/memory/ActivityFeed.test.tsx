@@ -1077,7 +1077,7 @@ describe("private Activity", () => {
   it("shows See what changed on updated and grown pages and your own saves, never on a created page", async () => {
     activityMock.mockResolvedValue([
       change(3, 10, "codex", "p1"),
-      { ...change(2, 20, "codex", "p2"), action: "page_grow" },
+      { ...change(2, 20, "cursor", "p2"), action: "page_grow" },
       { ...change(1, 30, "codex", "p3"), action: "page_create" },
     ]);
     versionsMock.mockResolvedValue([save("p4", 2, 40), save("p5", 1, 50, "person_create")]);
@@ -1093,7 +1093,7 @@ describe("private Activity", () => {
     // Wenlan wrote the growth; the tool only saved what started it.
     // Rows newest first: p1 by the tool, p2 grown by Wenlan from its memory, p3.
     expect(screen.getAllByText(/^by /).map((node) => node.textContent))
-      .toEqual(["by Codex", "by Wenlan, from Codex", "by Codex", "by you", "by you"]);
+      .toEqual(["by Codex", "by Wenlan, from Cursor", "by Codex", "by you", "by you"]);
   });
 
   it("See what changed on a save compares the version it carries with the one before", async () => {
