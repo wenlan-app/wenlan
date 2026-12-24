@@ -255,7 +255,9 @@
    every folder and page, so this side holds only a start. Where the tree is
    behind its button (a narrow window) or absent, the lists show instead. */
 .section-list-start { display: none; }
-@container wiki-main (min-width: 901px) {
+@container wiki-main (width > 900px) {
+  /* The tree's header has the graph. */
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list-graph-button { display: none; }
   .wiki-workspace:not([data-directory-hidden="true"]) .section-list[data-beside-tree="true"] {
     min-height: 100%;
     align-items: center;

@@ -23,8 +23,12 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
    await expect(start.getByRole("button",{name:copy.newPage,exact:true})).toBeVisible();
    await expect(page.locator(".section-list-folders")).toBeHidden();
   } else {
-   await expect(page.locator(".section-list-folders")).toBeAttached();
    await expect(start).toBeHidden();
+   // The narrow window keeps the folder cards; an empty folder says so.
+   await page.locator(".wiki-workspace-folders-toggle").click();
+   await page.locator('.section-list-folders > li[data-folder-path="Empty"] > button').click();
+   await expect(page.getByText("This folder has no pages yet.",{exact:true})).toBeVisible();
+   await showWikiFolders(page);
   }
   await tree.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
   const editor=page.locator(".cm-content[contenteditable=true]");
@@ -32,6 +36,13 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
   // The open page lights its own row under Recent (the wide window shows the left side).
   if(width===1280) await expect(page.locator('.notes-rail-nav [aria-current="page"]')).toHaveText(/Fixture architecture/);
   await expect(page.locator(".notes-rail-nav .notes-inventory-page")).toHaveCount(0);
+  if(width===375){
+   // In a narrow window the row itself brings the waiting tree in.
+   await expect(tree).toBeHidden();
+   await page.locator("[data-sidebar-toggle]").first().click();
+   await page.locator(".notes-rail-nav").getByRole("button",{name:"Pages",exact:true}).click();
+   await expect(tree).toBeVisible();
+  }
   // Leaving for Rules and clicking Pages again opens the same page.
   await openSection(page,"rules");await openSection(page,"docs");
   await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
@@ -170,6 +181,26 @@ test("actual file-save failure survives Main navigation and safely replays the s
   if (!internals) throw new Error("Expected the installed Tauri mock before reading the saved Page");
   return internals.invoke("get_page",{id});
  },args.id)).toMatchObject({id:args.id,version:args.expectedVersion+1,storage_path:`Work/${args.id}.md`});
+});
+
+test("Pages clicked before the pages have listed still opens the page read last",async({page})=>{
+  await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders"),preserveLocalStorage:true});
+  await page.goto("/");
+  const work=await openDocsFolder(page,"Work");
+  await work.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
+  await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Fixture architecture");
+  await openSection(page,"rules");
+  await page.addInitScript(()=>{
+    // Hold the list of pages back until the test lets it go.
+    const waiting=new Promise<void>(done=>{(window as any).__listPages=done;});
+    const internals=window.__TAURI_INTERNALS__ as any,invoke=internals.invoke;
+    internals.invoke=async(command:string,...rest:unknown[])=>{if(command==="list_pages") await waiting;return invoke(command,...rest);};
+  });
+  await page.reload();
+  await page.locator(".notes-rail-nav").getByRole("button",{name:"Pages",exact:true}).click();
+  await expect(page.locator(".section-list-start")).toBeVisible();
+  await page.evaluate(()=>(window as any).__listPages());
+  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
 });
 
 test("browsing folders in the Docs tree keeps a page open beside it in the same editor session", async ({ page }) => {
