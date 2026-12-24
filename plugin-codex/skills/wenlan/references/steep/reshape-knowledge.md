@@ -88,7 +88,9 @@ Choose the mix the goal calls for:
   pages. Re-read on version conflicts. Never present planned work as applied.
 - **Folders:** create only useful folders grounded in the material. Under a
   Space lock, `create_folder` is unavailable; reuse an existing folder or
-  report blocked. Move active pages with their current `page_id` and
+  report blocked. Rename one with `rename_folder` when the request asks for
+  it; its pages follow. Delete one with `delete_folder` only when the person
+  asks. Move active pages with their current `page_id` and
   `storage_path`; preserve ID, body, version, sources, and Space. Draft and
   archived page moves are unsupported: skip them before calling `move_page`.
   That route can return NotFound for a known inactive page; do not report it

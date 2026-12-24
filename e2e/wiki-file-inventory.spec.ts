@@ -262,3 +262,49 @@ test("a folder opens from the keyboard and lists its pages in place", async ({ p
   await expect(page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true})).toHaveAttribute("aria-selected","true");
   await expect(page.locator(".cm-content")).toContainText("Decision: keep review fixtures deterministic.");
 });
+test("a folder is renamed and deleted, a page dragged into it and back, and the column made wider",async({page})=>{
+ const errors=collectBrowserErrors(page);
+ await page.setViewportSize({width:1280,height:800});
+ const runtime=await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
+ await page.goto("/");const tree=await showWikiFolders(page);
+ await openDocsFolder(page,"Work");
+ const folder=(name:string)=>tree.getByRole("button",{name,exact:true});
+ const row=tree.getByRole("button",{name:"Open Fixture architecture",exact:true});
+ // Drag onto a folder, then Undo.
+ await row.dragTo(folder("Empty"));
+ await expect(page.getByText("Moved to Empty",{exact:true})).toBeVisible();
+ await expect(tree.locator('li[data-folder-path="Work"] ul').getByRole("button",{name:"Open Fixture architecture",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"Undo",exact:true}).click();
+ await expect(row).toBeVisible();
+ expect(runtime.calls().filter(call=>call.command==="page_move")).toMatchObject([{args:{folderPath:"Empty"}},{args:{folderPath:"Work"}}]);
+ // Rename in the row; the open folder stays open with its page.
+ await row.click();
+ await folder("Work").click({button:"right"});
+ await page.getByRole("menuitem",{name:"Rename",exact:true}).click();
+ const name=tree.getByRole("textbox",{name:"Folder name",exact:true});
+ await name.fill("Empty");await name.press("Enter");
+ await expect(tree.getByRole("alert")).toHaveText("“Empty” is already there. Pick another name.");
+ await name.fill("Projects");await name.press("Enter");
+ await expect(folder("Projects")).toBeFocused();
+ await expect(row).toBeVisible();
+ // An empty folder goes at once; one with pages asks, and its pages are archived.
+ await folder("Empty").click({button:"right"});
+ await page.getByRole("menuitem",{name:"Delete folder",exact:true}).click();
+ await expect(folder("Empty")).toHaveCount(0);
+ await folder("Projects").click({button:"right"});
+ await page.getByRole("menuitem",{name:"Delete folder",exact:true}).click();
+ const ask=page.getByRole("alertdialog").or(page.getByRole("dialog"));
+ await expect(ask).toContainText("Delete “Projects”?");
+ await ask.getByRole("button",{name:"Delete folder",exact:true}).click();
+ await expect(folder("Projects")).toHaveCount(0);
+ await expect(row).toHaveCount(0);
+ // The column follows the mouse and keeps its width.
+ const column=page.locator(".wiki-workspace-directory");
+ const edge=page.getByRole("separator",{name:"Resize the folder column",exact:true});
+ const before=(await column.boundingBox())!.width;
+ const box=(await edge.boundingBox())!;
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
+ await page.mouse.move(box.x+box.width/2+80,box.y+box.height/2,{steps:4});await page.mouse.up();
+ expect((await column.boundingBox())!.width).toBeCloseTo(before+80,0);
+ expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
+});

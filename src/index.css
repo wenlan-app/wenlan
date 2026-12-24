@@ -4263,6 +4263,8 @@ p.entity-error {
 [data-sonner-toast][data-type="warning"] .mem-toast-icon { color: var(--mem-status-warning-text); }
 [data-sonner-toast][data-type="error"] .mem-toast-icon { color: var(--mem-danger); }
 .mem-toast-icon svg { width: 14px; height: 14px; }
+.mem-toast-action { flex-shrink: 0; padding: 0; border: 0; background: none; color: inherit; font: 600 13px/1.4 var(--mem-font-body); cursor: pointer; }
+.mem-toast-action:hover { text-decoration: underline; }
 
 /* Quick Capture: the Markdown editor scrolls inside the fixed window; state
    lines sit between it and the bottom bar. */

@@ -1764,3 +1764,47 @@ async fn a_member_publish_names_the_member_as_a_person_edit() {
     assert_eq!(own.last_edited_by, None);
     assert_eq!(own.human_edited_at, None);
 }
+
+#[tokio::test]
+async fn drafts_follow_a_renamed_folder_and_its_neighbours_stay() {
+    let (db, _tmp) = test_db().await;
+    let cases = [
+        ("page_00000000-0000-4000-8000-000000000fb1", "Work_1", "Job"),
+        (
+            "page_00000000-0000-4000-8000-000000000fb2",
+            "Work_1/Deep",
+            "Job/Deep",
+        ),
+        (
+            "page_00000000-0000-4000-8000-000000000fb3",
+            "WorkX1/Deep",
+            "WorkX1/Deep",
+        ),
+        (
+            "page_00000000-0000-4000-8000-000000000fb4",
+            "Work_10",
+            "Work_10",
+        ),
+    ];
+    for (id, folder, _) in cases {
+        db.create_page_draft_with_id_in_registered_space_and_folder(
+            id, folder, "Body", None, folder,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        db.rename_initial_folder_paths("Work_1", "Job")
+            .await
+            .unwrap(),
+        2
+    );
+    for (id, _, after) in cases {
+        assert_eq!(db.page_initial_folder_path(id).await.unwrap(), after);
+    }
+    assert_eq!(db.clear_initial_folder_paths("Job").await.unwrap(), 2);
+    for (id, _, after) in cases {
+        let kept = if after.starts_with("Job") { "" } else { after };
+        assert_eq!(db.page_initial_folder_path(id).await.unwrap(), kept);
+    }
+}

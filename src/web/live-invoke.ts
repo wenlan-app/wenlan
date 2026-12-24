@@ -735,6 +735,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       // they may edit that Space.
       ...(isTeamMemberMode() ? { space: String(a.parentPath ?? "").split("/")[0] } : undefined),
     }),
+  knowledge_folder_rename: (a) =>
+    post("/api/knowledge/folders/rename", { path: a.path, name: a.name }),
+  knowledge_folder_delete: (a) =>
+    post("/api/knowledge/folders/delete", { path: a.path, archive_pages: a.archivePages }, AS_PERSON),
   // --- pages (mirrors search.rs exactly) ---
   get_page: (a) => getPageVia(a),
   // M5 truth axes: same lookup, marked as a human-initiated wiki browse so
@@ -846,6 +850,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       title: a.title ?? null,
     }, EXPLICIT_BROWSE_HEADERS);
   },
+  page_set_space: (a) =>
+    post(`/api/pages/${enc(String(a.id))}/space`, { space: a.space, expected_version: a.expectedVersion }),
   page_move: (a) => {
     if (PREVIEW_AUTHORED_PAGES.has(String(a.id))) {
       return Promise.reject(new Error(

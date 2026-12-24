@@ -1330,6 +1330,197 @@ pub fn create_knowledge_folder(
     })
 }
 
+/// Renames one folder where it is, and every recorded path under it. The
+/// directory moves in one step; after a crash before the record is saved,
+/// [`follow_external_moves`] finds the pages again, as after a rename in Finder. Refused while a
+/// page's archive is unfinished, since that names an old path.
+pub fn rename_knowledge_folder(
+    path: &Path,
+    folder_path: &str,
+    name: &str,
+) -> Result<String, WenlanError> {
+    if folder_path.is_empty() {
+        return Err(invalid_path());
+    }
+    validate_component(name)?;
+    let (parent_path, old_name) = folder_path.rsplit_once('/').unwrap_or(("", folder_path));
+    let renamed = if parent_path.is_empty() {
+        name.to_string()
+    } else {
+        format!("{parent_path}/{name}")
+    };
+    validate_existing_folder_path(&renamed)?;
+    validate_existing_folder_path(folder_path)?;
+    // Restoring an archived team page looks for this folder by its name.
+    if [folder_path, renamed.as_str()].iter().any(|path| {
+        path.split('/')
+            .any(|part| part == super::MEMBER_ARCHIVE_DIR)
+    }) {
+        return Err(invalid_path());
+    }
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let mut state = read_state_strict(&capabilities.wenlan)?;
+        if !state.pending_archives.is_empty() {
+            return Err(WenlanError::Conflict("knowledge_folder_busy".into()));
+        }
+        // Opened without following links: a linked folder is not ours to rename.
+        open_named_folder(&capabilities.root, folder_path)?;
+        if old_name == name {
+            return Ok(renamed);
+        }
+        let parent = open_existing_folder(&capabilities.root, parent_path)?;
+        // A change of capitals alone meets its own old name; that is no clash.
+        if collision_key(old_name) != collision_key(name) {
+            ensure_case_available(&parent, name, false)?;
+        }
+        let under = format!("{folder_path}/");
+        let follow = |file: &mut String| {
+            if let Some(rest) = file.strip_prefix(&under) {
+                *file = format!("{renamed}/{rest}");
+            }
+        };
+        state
+            .pages
+            .values_mut()
+            .for_each(|entry| follow(&mut entry.file));
+        state.archived_from.values_mut().for_each(follow);
+        state.member_archived_files.values_mut().for_each(follow);
+        state.pending_adoptions.values_mut().for_each(follow);
+        parent.rename(old_name, &parent, name)?;
+        if let Err(error) =
+            sync_dir_capability(&parent).and_then(|()| save_state(&capabilities.wenlan, &state))
+        {
+            // The caller is told it failed, so it must not have happened.
+            parent.rename(name, &parent, old_name)?;
+            return Err(error);
+        }
+        if let Err(error) = KnowledgeWriter::regenerate_index_cap(capabilities, &state) {
+            log::warn!("[knowledge] renamed a folder but index regeneration failed: {error}");
+        }
+        Ok(renamed)
+    })
+}
+
+/// What a folder holds, all levels down, apart from its folders and the
+/// files an operating system leaves in every folder it shows.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct KnowledgeFolderContents {
+    /// Ids of the pages recorded at a file in it.
+    pub pages: Vec<String>,
+    /// Every other file, by path: pictures, links, notes not taken in yet.
+    pub others: Vec<String>,
+}
+
+const SYSTEM_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+/// Files under `directory` and its folders, innermost folders first.
+fn walk_folder(
+    directory: &Dir,
+    path: &str,
+    depth: usize,
+    folders: &mut Vec<String>,
+    files: &mut Vec<String>,
+) -> Result<(), WenlanError> {
+    if depth > DEPTH_LIMIT {
+        return Err(WenlanError::Conflict("knowledge_tree_limit".into()));
+    }
+    for entry in directory.entries()? {
+        if folders.len() + files.len() >= TREE_LIMIT {
+            return Err(WenlanError::Conflict("knowledge_tree_limit".into()));
+        }
+        let name = entry?.file_name();
+        let shown = format!("{path}/{}", name.to_string_lossy());
+        if directory.symlink_metadata(&name)?.is_dir() {
+            walk_folder(
+                &directory.open_dir_nofollow(&name)?,
+                &shown,
+                depth + 1,
+                folders,
+                files,
+            )?;
+            folders.push(shown);
+        } else if !SYSTEM_FILES.iter().any(|system| name == *system) {
+            files.push(shown);
+        }
+    }
+    Ok(())
+}
+
+fn open_named_folder(root: &Dir, path: &str) -> Result<Dir, WenlanError> {
+    if path.is_empty() {
+        return Err(invalid_path());
+    }
+    open_existing_folder(root, path).map_err(|error| match error {
+        WenlanError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            WenlanError::NotFound("folder".into())
+        }
+        WenlanError::Conflict(code) if code == "knowledge_path_collision" => {
+            WenlanError::NotFound("folder".into())
+        }
+        error => error,
+    })
+}
+
+pub fn knowledge_folder_contents(
+    path: &Path,
+    folder_path: &str,
+) -> Result<KnowledgeFolderContents, WenlanError> {
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let folder = open_named_folder(&capabilities.root, folder_path)?;
+        let state = read_state_strict(&capabilities.wenlan)?;
+        let recorded: std::collections::HashMap<&str, &String> = state
+            .pages
+            .iter()
+            .map(|(id, entry)| (entry.file.as_str(), id))
+            .collect();
+        let mut files = Vec::new();
+        walk_folder(&folder, folder_path, 0, &mut Vec::new(), &mut files)?;
+        files.sort();
+        let mut contents = KnowledgeFolderContents::default();
+        for file in files {
+            match recorded.get(file.as_str()) {
+                Some(id) => contents.pages.push((*id).clone()),
+                None => contents.others.push(file),
+            }
+        }
+        Ok(contents)
+    })
+}
+
+/// Removes a folder and the folders in it once no file is left there.
+/// Anything that arrived meanwhile keeps the whole folder: nothing is
+/// deleted but empty folders and an operating system's own files.
+pub fn delete_empty_knowledge_folder(path: &Path, folder_path: &str) -> Result<(), WenlanError> {
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let folder = open_named_folder(&capabilities.root, folder_path)?;
+        let (mut folders, mut files) = (Vec::new(), Vec::new());
+        walk_folder(&folder, folder_path, 0, &mut folders, &mut files)?;
+        if !files.is_empty() {
+            return Err(WenlanError::Conflict("knowledge_folder_not_empty".into()));
+        }
+        drop(folder);
+        folders.push(folder_path.to_string());
+        for folder in folders {
+            let (parent, name) = folder.rsplit_once('/').unwrap_or(("", &folder));
+            let parent = open_existing_folder(&capabilities.root, parent)?;
+            let directory = parent.open_dir_nofollow(name)?;
+            for system in SYSTEM_FILES {
+                match directory.remove_file(system) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into())
+                    }
+                    _ => {}
+                }
+            }
+            drop(directory);
+            // Refuses a folder that is not empty, whatever the walk saw.
+            parent.remove_dir(name)?;
+            sync_dir_capability(&parent)?;
+        }
+        Ok(())
+    })
+}
+
 #[derive(Serialize, Deserialize)]
 struct MoveJournal {
     version: u32,

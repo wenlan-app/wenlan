@@ -5,14 +5,15 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
-import { archivePage, deletePage, discardPageDraft, getPage, knowledgeFoldersList, knowledgeFolderCreate, type Page } from "../../../lib/tauri";
+import { archivePage, deletePage, discardPageDraft, getPage, knowledgeFoldersList, knowledgeFolderCreate, knowledgeFolderRename, knowledgeFolderDelete, pageMove, pageSetSpace, type KnowledgeFolder, type Page, type SharedStatus } from "../../../lib/tauri";
 import { PageInventoryPanel, clearTreePlaces } from "./PageInventoryPanel";
+import { canDragBetween, undoPageMove } from "./movePage";
 import { WikiWorkspace } from "./WikiWorkspace";
 import { SectionListPage } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 const { active, drafts } = vi.hoisted(() => ({ active:vi.fn(), drafts:vi.fn() }));
 vi.mock("./listAllPages", async original => ({ ...await original<typeof import("./listAllPages")>(), EXPLICIT_BROWSE_QUERY_POLICY:{},listAllActivePages:active,listAllDraftPages:drafts,listAllActivePagesExplicitBrowse:active,listAllDraftPagesExplicitBrowse:drafts,listAllArchivedPagesExplicitBrowse:vi.fn().mockResolvedValue([]) }));
-vi.mock("../../../lib/tauri", async original => ({...await original<typeof import("../../../lib/tauri")>(),getSpaceFolders:vi.fn().mockResolvedValue(null),listSpaces:vi.fn().mockResolvedValue([{name:"Work",suggested:false}]),knowledgeFoldersList:vi.fn(),knowledgeFolderCreate:vi.fn(),archivePage:vi.fn(),deletePage:vi.fn(),discardPageDraft:vi.fn(),getPage:vi.fn()}));
+vi.mock("../../../lib/tauri", async original => ({...await original<typeof import("../../../lib/tauri")>(),getSpaceFolders:vi.fn().mockResolvedValue(null),listSpaces:vi.fn().mockResolvedValue([{name:"Work",suggested:false}]),knowledgeFoldersList:vi.fn(),knowledgeFolderCreate:vi.fn(),knowledgeFolderRename:vi.fn(),knowledgeFolderDelete:vi.fn(),pageMove:vi.fn(),pageSetSpace:vi.fn(),listShares:vi.fn().mockResolvedValue([]),archivePage:vi.fn(),deletePage:vi.fn(),discardPageDraft:vi.fn(),getPage:vi.fn()}));
 const page = (id:string, overrides:Partial<Page>={}):Page => ({id,title:id,summary:null,content:"",entity_id:null,domain:null,source_memory_ids:[],version:1,status:"active",created_at:"2026-07-16",last_modified:"2026-07-16",last_compiled:"2026-07-16",...overrides});
 function setup(props:Partial<React.ComponentProps<typeof PageInventoryPanel>>={}) { const client=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={client}><PageInventoryPanel onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()} {...props}/></QueryClientProvider>); }
 beforeEach(async () => { clearTreePlaces();await i18n.changeLanguage("en");active.mockReset().mockResolvedValue([page("Direct",{storage_path:"Work/direct.md"}),page("Nested",{storage_path:"Work/Research/nested.md"}),page("Legacy")]);drafts.mockReset().mockResolvedValue([]);vi.mocked(knowledgeFoldersList).mockReset().mockResolvedValue({folders:[{path:"Work",name:"Work",parent_path:""},{path:"Work/Research",name:"Research",parent_path:"Work"},{path:"Empty",name:"Empty",parent_path:""}],truncated:false});vi.mocked(knowledgeFolderCreate).mockReset();vi.mocked(archivePage).mockReset().mockResolvedValue();vi.mocked(deletePage).mockReset().mockResolvedValue();vi.mocked(discardPageDraft).mockReset().mockResolvedValue();vi.mocked(getPage).mockReset();});
@@ -185,7 +186,106 @@ describe("page deletion",()=>{
  it("ignores Delete with a modifier and on folder rows",async()=>{const confirmSpy=vi.spyOn(window,"confirm").mockReturnValue(true);setup({fileTree:true});const {user,row}=await openDirect();row.focus();await user.keyboard("{Shift>}{Delete}{/Shift}");screen.getByRole("button",{name:"Work"}).focus();await user.keyboard("{Delete}");expect(confirmSpy).not.toHaveBeenCalled();expect(deletePage).not.toHaveBeenCalled();confirmSpy.mockRestore();});
  it("reads the draft version again when an autosave lands before the discard",async()=>{const confirmSpy=vi.spyOn(window,"confirm").mockReturnValue(true);drafts.mockResolvedValue([page("Draft",{status:"draft",folder_path:"Work",version:2})]);vi.mocked(getPage).mockResolvedValueOnce(page("Draft",{status:"draft",version:5})).mockResolvedValueOnce(page("Draft",{status:"draft",version:6}));vi.mocked(discardPageDraft).mockRejectedValueOnce({code:"draft_version_conflict"});const onDeletePage=vi.fn();setup({fileTree:true,onDeletePage});const {user}=await openDirect();await user.pointer({keys:"[MouseRight]",target:screen.getByRole("button",{name:"Open Draft"})});await user.click(await screen.findByRole("menuitem",{name:"Delete page"}));await waitFor(()=>expect(onDeletePage).toHaveBeenCalledWith("Draft"));expect(discardPageDraft).toHaveBeenLastCalledWith({id:"Draft",expectedVersion:6});expect(discardPageDraft).toHaveBeenCalledTimes(2);confirmSpy.mockRestore();});
  it("discards a draft at its latest version instead of deleting a page",async()=>{const confirmSpy=vi.spyOn(window,"confirm").mockReturnValue(true);drafts.mockResolvedValue([page("Draft",{status:"draft",folder_path:"Work",version:2})]);vi.mocked(getPage).mockResolvedValue(page("Draft",{status:"draft",version:5}));const onDeletePage=vi.fn();setup({fileTree:true,onDeletePage});const {user}=await openDirect();await user.pointer({keys:"[MouseRight]",target:screen.getByRole("button",{name:"Open Draft"})});await user.click(await screen.findByRole("menuitem",{name:"Delete page"}));await waitFor(()=>expect(onDeletePage).toHaveBeenCalledWith("Draft"));expect(discardPageDraft).toHaveBeenCalledWith({id:"Draft",expectedVersion:5});expect(deletePage).not.toHaveBeenCalled();confirmSpy.mockRestore();});
- it("right-clicking a folder still shows the folder menu",async()=>{setup({fileTree:true});const user=userEvent.setup();await user.pointer({keys:"[MouseRight]",target:await screen.findByRole("button",{name:"Work"})});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["New folder in Work"]);});
+ it("right-clicking a folder still shows the folder menu",async()=>{setup({fileTree:true});const user=userEvent.setup();await user.pointer({keys:"[MouseRight]",target:await screen.findByRole("button",{name:"Work"})});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["New folder in Work","Rename","Delete folder"]);});
+ it("renames a folder in its row, keeps a refused name to fix, and Escape leaves it", async () => {
+  setup({ fileTree: true });
+  const user = userEvent.setup();
+  const openRename = async () => {
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "Work" }));
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    return screen.getByRole("textbox", { name: "Folder name" });
+  };
+  await user.click(await screen.findByRole("button", { name: "Work" }));
+  let field = await openRename();
+  expect(field).toHaveFocus();
+  await user.type(field, "x{Escape}");
+  expect(knowledgeFolderRename).not.toHaveBeenCalled();
+
+  vi.mocked(knowledgeFolderRename).mockRejectedValueOnce(new Error('409: {"error":"no","code":"folder_name_taken"}')).mockResolvedValueOnce({ path: "Job" });
+  field = await openRename();
+  await user.clear(field);
+  await user.type(field, "Empty{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("“Empty” is already there. Pick another name.");
+  vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [{ path: "Job", name: "Job", parent_path: "" }], truncated: false });
+  active.mockResolvedValue([page("Direct", { storage_path: "Job/direct.md" })]);
+  await user.clear(field);
+  await user.type(field, "Job{Enter}");
+  expect(knowledgeFolderRename).toHaveBeenLastCalledWith("Work", "Job");
+  expect(await screen.findByRole("button", { name: "Job" })).toBeInTheDocument();
+  // The folder stays open under its new name.
+  expect(await screen.findByRole("button", { name: "Open Direct" })).toBeInTheDocument();
+ });
+ it("moves a page dragged onto a folder", async () => {
+  vi.mocked(pageMove).mockReset().mockResolvedValueOnce({ storage_path: "Empty/direct.md" }).mockResolvedValueOnce({ storage_path: "Work/direct.md" });
+  setup({ fileTree: true });
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Work" }));
+  const row = (await screen.findByRole("button", { name: "Open Direct" })).closest("li")!;
+  const dataTransfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+  const work = screen.getByRole("button", { name: "Work" });
+  const empty = screen.getByRole("button", { name: "Empty" });
+  fireEvent.dragStart(row, { dataTransfer });
+  // Its own folder takes no drop.
+  expect(fireEvent.dragOver(work, { dataTransfer })).toBe(true);
+  expect(fireEvent.dragOver(empty, { dataTransfer })).toBe(false);
+  expect(empty.closest("[data-drop]")).not.toBeNull();
+  fireEvent.drop(empty, { dataTransfer });
+  await waitFor(() => expect(pageMove).toHaveBeenCalledExactlyOnceWith("Direct", "Work/direct.md", "Empty", expect.any(String)));
+  expect(empty.closest("[data-drop]")).toBeNull();
+ });
+ it("never drags a page into or out of a place other people or AI tools follow", () => {
+  const folder = (path: string, kept_by?: KnowledgeFolder["kept_by"], kept_name?: string): KnowledgeFolder => ({ path, name: path.split("/").pop()!, parent_path: "", kept_by, kept_name });
+  const folders = [folder("Plain"), folder("Mine", "space", "Mine"), folder("Mine/Deep"), folder("Shared", "space", "Shared Space"), folder("Acme", "team", "Acme"), folder("Acme/Product", "space", "Product"), folder("Acme/Product/Plans"), folder("Vault", "vault"), folder("Plain/Rules", "section")];
+  const shares = [{ kind: "space", target: "Shared Space" }] as SharedStatus[];
+  const may = (from: string, to: string, known: SharedStatus[] | undefined = shares) => canDragBetween(folders, known, from, to);
+  expect([may("", "Plain"), may("Plain", "Mine/Deep"), may("Mine", ""), may("Acme/Product", "Acme/Product/Plans")]).toEqual([true, true, true, true]);
+  expect([may("Plain", "Plain"), may("Plain", "Shared"), may("Shared", ""), may("Mine", "Acme/Product"), may("Acme/Product", "Mine"), may("", "Vault"), may("Plain", "Plain/Rules")]).toEqual(Array(7).fill(false));
+  expect(canDragBetween(folders, undefined, "Plain", "Mine")).toBe(false);
+  // Its file sits in a plain folder, but others still see the page.
+  expect(canDragBetween(folders, shares, "Plain", "Mine", "Shared Space")).toBe(false);
+ });
+ it("puts an undone drag back into the Space the page was in", async () => {
+  const client = new QueryClient();
+  vi.mocked(pageMove).mockReset().mockResolvedValue({ storage_path: "direct.md" });
+  vi.mocked(getPage).mockReset().mockResolvedValueOnce(page("Direct")).mockResolvedValueOnce(page("Direct", { space: "Mine", version: 4 }));
+  await undoPageMove(client, page("Direct"), "Mine/direct.md", "");
+  expect(pageMove).toHaveBeenCalledWith("Direct", "Mine/direct.md", "", expect.any(String));
+  expect(pageSetSpace).not.toHaveBeenCalled();
+  await undoPageMove(client, page("Direct"), "Mine/direct.md", "");
+  expect(pageSetSpace).toHaveBeenCalledExactlyOnceWith("Direct", null, 4);
+ });
+ it("deletes an empty folder at once and asks before one that holds pages", async () => {
+  const onSaveOpenPages = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  setup({ fileTree: true, onSaveOpenPages });
+  const user = userEvent.setup();
+  const remove = async (name: string) => {
+    fireEvent.contextMenu(await screen.findByRole("button", { name }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete folder" }));
+  };
+  vi.mocked(knowledgeFolderDelete).mockReset().mockResolvedValue({ path: "Empty", archived_pages: 0 });
+  await remove("Empty");
+  expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Empty", false]]);
+
+  const holds = new Error('409: {"error":"no","code":"folder_has_pages","pages":2}');
+  vi.mocked(knowledgeFolderDelete).mockReset().mockRejectedValueOnce(holds).mockRejectedValueOnce(holds).mockRejectedValueOnce(holds).mockResolvedValue({ path: "Work", archived_pages: 2 });
+  const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  await remove("Work");
+  await waitFor(() => expect(ask).toHaveBeenCalledExactlyOnceWith("Delete “Work”? Its 2 pages move to Archived pages, where you can restore them."));
+  expect(knowledgeFolderDelete).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Work" })).toHaveFocus());
+  // Unsaved words that cannot be saved keep the folder.
+  await remove("Work");
+  await waitFor(() => expect(onSaveOpenPages).toHaveBeenCalledTimes(1));
+  expect(knowledgeFolderDelete).toHaveBeenCalledTimes(2);
+  await remove("Work");
+  await waitFor(() => expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Work", false], ["Work", false], ["Work", false], ["Work", true]]));
+  ask.mockRestore();
+ });
+ it("offers no rename or delete on a folder that belongs to a Space", async () => {
+  vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [{ path: "Work", name: "Work", parent_path: "", kept_by: "space" }], truncated: false });
+  setup({ fileTree: true });
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "Work" }));
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["New folder in Work"]);
+ });
  it("right-clicking empty space still shows the root folder menu",async()=>{setup({fileTree:true});const user=userEvent.setup();await screen.findByRole("button",{name:"Work"});await user.pointer({keys:"[MouseRight]",target:screen.getByRole("group",{name:"Folders"})});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["New folder in Folders"]);});
  it("a team member's page menu only opens and pins, with no folder menu, archive or delete",async()=>{const client=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<TeamAccessProvider value={teamAccessFor({member_id:"m",name:"Amy",spaces:[{space:"Work",access:"write"}]})}><QueryClientProvider client={client}><PageInventoryPanel fileTree onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()}/></QueryClientProvider></TeamAccessProvider>);const {user,row}=await openDirect();await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Open in new tab","Star"]);await user.keyboard("{Escape}");await user.pointer({keys:"[MouseRight]",target:screen.getByRole("button",{name:"Work"})});expect(screen.queryByRole("menu")).not.toBeInTheDocument();row.focus();await user.keyboard("{Delete}");expect(deletePage).not.toHaveBeenCalled();});
  it("opens the page menu from the keyboard on a focused page",async()=>{setup({fileTree:true});const {user,row}=await openDirect();row.focus();await user.keyboard("{ContextMenu}");const menu=await screen.findByRole("menu");expect(within(menu).getByRole("menuitem",{name:"Delete page"})).toBeInTheDocument();await user.keyboard("{Escape}");await waitFor(()=>expect(row).toHaveFocus());});

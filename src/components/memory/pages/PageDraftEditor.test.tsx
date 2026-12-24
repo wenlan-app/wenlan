@@ -15,6 +15,7 @@ import {
 } from "../../../lib/tauri";
 import { WorkspaceDocumentToolsHostContext } from "../navigation/WorkspacePaneHost";
 import { RECENT_PAGES_CHANGED_EVENT, RECENT_PAGES_STORAGE_KEY, readRecentPageHistory } from "../../../lib/recentPages";
+import { announceFolderMove } from "./folderMoves";
 import {
   PageDraftEditor,
   type PageDraftEditorHandle,
@@ -247,6 +248,17 @@ describe("PageDraftEditor", () => {
     await act(async () => expect(await ref.current!.flush()).toBe(true));
 
     expect(publishPageDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["Job", "Job/Plans"], [null, ""]])("starts in the folder's new place after it moved to %s", async (to, folderPath) => {
+    vi.mocked(createPageDraft).mockResolvedValue(page({ version: 1, title: "Quick page", content: "" }));
+    vi.mocked(publishPageDraft).mockResolvedValue(page({ title: "Quick page", status: "active", version: 2 }));
+    const ref = createRef<PageDraftEditorHandle>();
+    renderEditor({ ref, folderPath: "Work/Plans" });
+    act(() => announceFolderMove({ from: "Work", to }));
+    await userEvent.type(await screen.findByRole("textbox", { name: "Title" }), "Quick page");
+    await act(async () => expect(await ref.current!.flush()).toBe(true));
+    expect(createPageDraft).toHaveBeenCalledWith(expect.objectContaining({ folderPath }));
   });
 
   it("does not create or publish an exactly empty page", async () => {

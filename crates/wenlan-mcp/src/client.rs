@@ -778,15 +778,43 @@ pub enum WenlanError {
     NoAnswer,
 }
 
+/// The refusals of `/api/knowledge/folders/rename` and `/delete`.
+const FOLDER_REFUSALS: [&str; 14] = [
+    "folder_space_limited",
+    "folder_is_space",
+    "folder_is_team",
+    "folder_is_vault",
+    "folder_is_section",
+    "folder_missing",
+    "folder_busy",
+    "folder_name_taken",
+    "folder_name_invalid",
+    "folder_name_reserved",
+    "folder_has_files",
+    "folder_has_pages",
+    "folder_has_persons_pages",
+    "folder_page_stays",
+];
+
 pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct ApiErrorBody {
         error: Option<String>,
         reason: Option<String>,
+        code: Option<String>,
     }
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
+    // Why a folder was not renamed or deleted, for the two tools that run
+    // only on the person's own computer: names `list_folders` gives as well,
+    // counts, and one file that keeps the folder.
+    if body
+        .code
+        .is_some_and(|code| FOLDER_REFUSALS.contains(&code.as_str()))
+    {
+        return Some(reason);
+    }
     // Two refusals the daemon gives as a sentence.
     if reason.starts_with("source_memory_ids must not be empty for a page that has sources") {
         return Some("page_sources_required".to_owned());

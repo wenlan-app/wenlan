@@ -1167,6 +1167,23 @@ impl WenlanClient {
             .await
     }
 
+    pub(crate) async fn delete_folder_as_person(
+        &self,
+        path: &str,
+        archive_pages: bool,
+    ) -> Result<wenlan_types::responses::DeleteKnowledgeFolderResponse> {
+        self.post_url_as_person(
+            &format!("{}/api/knowledge/folders/delete", self.base_url),
+            &wenlan_types::requests::DeleteKnowledgeFolderRequest {
+                path: path.to_string(),
+                archive_pages,
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn decide_newer_memory(
         &self,
         id: &str,

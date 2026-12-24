@@ -359,3 +359,44 @@ fn a_path_given_inside_a_space_folder_stays_inside_it() {
     }
     assert!(in_space("", "Q3").is_err());
 }
+
+#[test]
+fn a_folder_that_is_a_spaces_teams_vaults_or_sections_is_not_renamed_on_its_own() {
+    let layout = BTreeMap::from([
+        ("Work".to_string(), "Work".to_string()),
+        ("Product".to_string(), "Acme/Product".to_string()),
+    ]);
+    let vaults = vec!["Vault".to_string()];
+    let ask = |folder: &str| refusal(folder, &layout, &vaults);
+    assert_eq!(ask("work"), Some(FolderRefusal::Space("Work".into())));
+    assert_eq!(ask("Acme"), Some(FolderRefusal::Team("Acme".into())));
+    assert_eq!(
+        ask("Acme/Product"),
+        Some(FolderRefusal::Space("Product".into()))
+    );
+    assert_eq!(
+        ask("Vault/Daily"),
+        Some(FolderRefusal::Vault("Vault".into()))
+    );
+    assert_eq!(ask("Vault"), Some(FolderRefusal::Vault("Vault".into())));
+    assert_eq!(
+        ask("Notes/rules"),
+        Some(FolderRefusal::Section("rules".into()))
+    );
+    assert_eq!(ask("技能"), Some(FolderRefusal::Section("技能".into())));
+    assert_eq!(ask("Work/Drafts"), None);
+    assert_eq!(ask("Projects"), None);
+}
+
+#[test]
+fn a_teams_folder_stays_its_teams_while_spaces_keep_no_folders() {
+    let input = LayoutInput {
+        spaces: vec!["Product".into(), "Work".into()],
+        teams: BTreeMap::from([("Product".to_string(), Some("Acme".to_string()))]),
+        top_folders: vec!["Acme".into()],
+        skip: vec![],
+    };
+    let off = kept_layout(&input, false);
+    assert_eq!(off.keys().collect::<Vec<_>>(), ["Product"]);
+    assert_eq!(kept_layout(&input, true).len(), 2);
+}

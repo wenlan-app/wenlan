@@ -1512,11 +1512,18 @@ describe("physical folder bridge", () => {
     await expect(tauri.knowledgeFoldersList()).resolves.toMatchObject({ truncated: false });
     mockInvoke.mockResolvedValueOnce({ path: "Work/Research" });
     await tauri.knowledgeFolderCreate("Work", "Research");
+    mockInvoke.mockResolvedValueOnce({ path: "Work/Study" });
+    await tauri.knowledgeFolderRename("Work/Research", "Study");
+    mockInvoke.mockRejectedValueOnce('HTTP 409: {"error":"no","code":"folder_has_pages","pages":3}');
+    const refused = await tauri.knowledgeFolderDelete("Work", false).catch((error: unknown) => error);
+    expect([tauri.folderPageCount(refused), tauri.folderPageCount(new Error("other"))]).toEqual([3, null]);
     mockInvoke.mockResolvedValueOnce({ storage_path: "Work/Research/real-name.md" });
     await expect(tauri.pageMove("note", "real-name.md", "Work/Research", "move-id")).resolves.toEqual({ storage_path: "Work/Research/real-name.md" });
     expect(mockInvoke.mock.calls).toEqual([
       ["knowledge_folders_list"],
       ["knowledge_folder_create", { parentPath: "Work", name: "Research" }],
+      ["knowledge_folder_rename", { path: "Work/Research", name: "Study" }],
+      ["knowledge_folder_delete", { path: "Work", archivePages: false }],
       ["page_move", { id: "note", expectedStoragePath: "real-name.md", folderPath: "Work/Research", operationId: "move-id" }],
     ]);
   });
