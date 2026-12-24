@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
 import { ActivityAsks } from "./activity/ActivityAsks";
-import { markPageShown, moveActivityVisit, pageLastShown } from "../../lib/lastLooked";
+import { activityVisitStart, markPageShown, moveActivityVisit, pageLastShown } from "../../lib/lastLooked";
 import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
 
 const activityMock = vi.hoisted(() => vi.fn());
@@ -578,12 +578,36 @@ describe("private Activity", () => {
     const again = renderActivityFeed(undefined, { privateActivity: true });
     expect(await screen.findByRole("heading", { name: "New since you were last here" })).toBeInTheDocument();
 
-    // The sidebar row starts the next visit, which has seen all of it.
+    // The sidebar row asks for the next visit, which has seen all of it.
     again.unmount();
-    moveActivityVisit();
-    renderActivityFeed(undefined, { privateActivity: true });
+    renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
     expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+  });
+
+  it("starts the visit the row asked for once this is known to be the person's side", async () => {
+    // This tab's visit saw one event; the next was seen later in it.
+    markPageShown("private", "activity-id", 1);
+    moveActivityVisit();
+    markPageShown("private", "activity-id", 2);
+    activityMock.mockResolvedValue([read(2, 10, "Later"), read(1, 50, "Seen")]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const feed = (privateActivity: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <ActivityFeed onNavigateMemory={vi.fn()} privateActivity={privateActivity} newVisit />
+      </QueryClientProvider>
+    );
+
+    // Teams still loading, or a team's side: the row's ask moves nothing.
+    const { rerender } = render(feed(false));
+    await screen.findByText(/“Later”/);
+    expect(activityVisitStart()).toBe(1);
+
+    rerender(feed(true));
+
+    expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+    expect(activityVisitStart()).toBe(2);
   });
 
   it("splits nothing into new and earlier before any visit was recorded", async () => {
@@ -605,11 +629,11 @@ describe("private Activity", () => {
   };
 
   it.each([
-    ["organizing", true, "Running", true],
-    ["blocked", true, "Blocked", true],
-    ["up_to_date", true, "Up to date", false],
-    ["waiting_for_idle", false, "Page updates paused. No AI model is chosen.", false],
-  ] as const)("says on the fold's line how %s steeping is, and opens it for work under way or stopped", async (state, model, words, opens) => {
+    ["organizing", true, "Running"],
+    ["blocked", true, "Blocked"],
+    ["up_to_date", true, "Up to date"],
+    ["waiting_for_idle", false, "Page updates paused. No AI model is chosen."],
+  ] as const)("says on the fold's line how %s steeping is", async (state, model, words) => {
     getActivityMock.mockResolvedValue(steeping(state, model));
     activityMock.mockResolvedValue([]);
 
@@ -617,71 +641,33 @@ describe("private Activity", () => {
 
     const line = await screen.findByText(words, { selector: "summary *" });
     expect(line.closest("summary")).toHaveTextContent("Steeping and suggestions");
-    expect(line.closest("details")!.open).toBe(opens);
   });
 
-  it("opens the fold for a link that promised the background work", async () => {
+  it("opens the fold for a link, never for a status", async () => {
+    getActivityMock.mockResolvedValue(steeping("organizing", true));
     activityMock.mockResolvedValue([]);
+    const { queryClient, container, unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("Running", { selector: "summary *" });
+    expect(container.querySelector("details")!.open).toBe(false);
+
+    getActivityMock.mockResolvedValue(steeping("blocked", true));
+    await act(() => queryClient.invalidateQueries({ queryKey: ["activity"] }));
+    await screen.findByText("Blocked", { selector: "summary *" });
+    expect(container.querySelector("details")!.open).toBe(false);
+    unmount();
 
     renderActivityFeed(undefined, { privateActivity: true, openBackground: true });
-
     expect((await screen.findByText("Steeping and suggestions")).closest("details")!.open).toBe(true);
   });
 
-  it("says running on the fold's line and in the open section for an import with no AI model", async () => {
+  it("says running on the fold's line and in the section for an import with no AI model", async () => {
     getActivityMock.mockResolvedValue(steeping("organizing", false));
     activityMock.mockResolvedValue([]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
-    const line = await screen.findByText("Running", { selector: "summary *" });
-    expect(line.closest("details")!.open).toBe(true);
+    await screen.findByText("Running", { selector: "summary *" });
     expect(screen.getByTestId("activity-now-running")).toBeInTheDocument();
-  });
-
-  it("leaves a fold the person closed closed through a failed read, a status change and the knowledge check", async () => {
-    getActivityMock.mockResolvedValue(steeping("organizing", true));
-    activityMock.mockResolvedValue([]);
-    const { queryClient, container } = renderActivityFeed(undefined, { privateActivity: true });
-    const read = async (words: string) => {
-      await act(() => queryClient.invalidateQueries({ queryKey: ["activity"] }));
-      await screen.findByText(words, { selector: "summary *" });
-    };
-    const fold = () => container.querySelector("details")!;
-    await screen.findByText("Running", { selector: "summary *" });
-    expect(fold().open).toBe(true);
-
-    await userEvent.click(screen.getByText("Steeping and suggestions"));
-    await waitFor(() => expect(fold().open).toBe(false));
-
-    getActivityMock.mockRejectedValue(new Error("away"));
-    await read(i18n.t("activityStatus.nowError"));
-    getActivityMock.mockResolvedValue(steeping("organizing", true));
-    await read("Running");
-    expect(fold().open).toBe(false);
-
-    getActivityMock.mockResolvedValue(steeping("up_to_date", true));
-    await read("Up to date");
-    getActivityMock.mockResolvedValue(steeping("blocked", true));
-    await read("Blocked");
-    expect(fold().open).toBe(false);
-
-    await userEvent.click(screen.getByRole("button", { name: i18n.t("knowledgeCheck.title") }));
-    await userEvent.click(await screen.findByRole("button", { name: "Check back" }));
-    expect(fold().open).toBe(false);
-  });
-
-  it("opens the fold by itself only on the way in", async () => {
-    getActivityMock.mockResolvedValue(steeping("up_to_date", true));
-    activityMock.mockResolvedValue([]);
-    const { queryClient, container } = renderActivityFeed(undefined, { privateActivity: true });
-    await screen.findByText("Up to date", { selector: "summary *" });
-
-    getActivityMock.mockResolvedValue(steeping("organizing", true));
-    await act(() => queryClient.invalidateQueries({ queryKey: ["activity"] }));
-    await screen.findByText("Running", { selector: "summary *" });
-
-    expect(container.querySelector("details")!.open).toBe(false);
   });
 
   it("says who did each row and never calls a writer it cannot place You", async () => {

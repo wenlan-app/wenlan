@@ -91,19 +91,16 @@ const STATE_WORDS = {
   idle: "activityStatus.state.up_to_date",
 } as const;
 
-/** The same state in a few words, for a closed fold's line. `busy`: running or blocked. */
-export function useActivityLine(): { words?: string; busy: boolean } {
+/** The same state in a few words, for a closed fold's line. */
+export function useActivityLine(): string | undefined {
   const { t } = useTranslation();
   const { data, isError } = useActivity();
-  if (isError) return { words: t("activityStatus.nowError"), busy: false };
-  if (data === undefined) return { busy: false };
+  if (isError) return t("activityStatus.nowError");
+  if (data === undefined) return undefined;
   const summary = activitySummary(data);
   // Like the section, running work is said to run: an import's first steps need no model.
   const noModel = summary === "running" ? "none" : noModelUsable(data);
-  return {
-    words: t(noModel === "down" ? "activityStatus.summary.modelDown" : noModel === "unset" ? "activityStatus.summary.noModel" : STATE_WORDS[summary]),
-    busy: summary === "running" || summary === "blocked",
-  };
+  return t(noModel === "down" ? "activityStatus.summary.modelDown" : noModel === "unset" ? "activityStatus.summary.noModel" : STATE_WORDS[summary]);
 }
 
 export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenIntelligence?: () => void }) {

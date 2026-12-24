@@ -4,8 +4,9 @@ import type { SettingsSection } from "../settings/SettingsSidebar";
 import type { PageSection } from "../pages/pageSections";
 
 export type View =
-  /** `openBackground`: reached by a link that promises the background work, so its fold opens. */
-  | { readonly kind: "activity"; readonly openBackground?: true }
+  /** `openBackground`: reached by a link that promises the background work, so its fold opens.
+   *  `newVisit`: reached by the sidebar's Activity row, which starts a new visit. */
+  | { readonly kind: "activity"; readonly openBackground?: true; readonly newVisit?: true }
   | { readonly kind: "connect-agent" }
   | { readonly kind: "distill-review"; readonly reviewItemId?: string }
   | { readonly kind: "entities" }

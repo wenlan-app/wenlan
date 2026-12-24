@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Main from "./Main";
-import { activityVisitStart, forgetPagesShown, markPageShown, moveActivityVisit } from "../../lib/lastLooked";
 import { toast } from "sonner";
 import { i18n } from "../../i18n";
 import { clearPendingPairingCode, setPendingPairingCode } from "../../lib/pairingLink";
@@ -72,8 +71,8 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
 }));
 
 // Only what Main hands it.
-vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: boolean }) => (
-  <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} />
+vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: boolean; newVisit?: boolean }) => (
+  <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />
 ) }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
 vi.mock("./MemoryStream", () => ({ default: () => <div /> }));
@@ -401,25 +400,24 @@ describe("Main published PageDetail navigation guards", () => {
     expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
   });
 
-  it("moves the Activity visit on only when the sidebar row opens Activity", async () => {
+  it("asks for a new visit only from the sidebar's Activity row, even while teams load", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
-    forgetPagesShown();
-    markPageShown("private", "activity-id", 1);
-    moveActivityVisit();
-    markPageShown("private", "activity-id", 5);
+    vi.mocked(listShares).mockReturnValue(new Promise(() => {}));
     const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    const feed = () => screen.findByTestId("activity-feed");
 
     await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
-    const feed = await screen.findByTestId("activity-feed");
-    await waitFor(() => expect(feed).toHaveAttribute("data-private", "true"));
     // Already there, the row opens nothing.
     await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
-    expect(activityVisitStart()).toBe(1);
+    expect(await feed()).toHaveAttribute("data-new-visit", "false");
 
     await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
     await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
-    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
-    expect(activityVisitStart()).toBe(5);
+    expect(await feed()).toHaveAttribute("data-new-visit", "true");
+
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await feed()).toHaveAttribute("data-new-visit", "false");
   });
 
   it.each([false, true])("leads private Activity with the asks only where there is no Home (no Home: %s)", async (retired) => {
@@ -743,23 +741,6 @@ describe("Main published PageDetail navigation guards", () => {
       await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
       await user.click(within(right).getByRole("button", { name: "New page" }));
       expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", "Team Space");
-    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
-  });
-
-  it("leaves the Private visit where it is when the row opens a team's Activity", async () => {
-    localStorage.setItem("wenlan-scope", "team:t1");
-    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
-    vi.mocked(listShares).mockResolvedValue(teamShares("Team Space"));
-    forgetPagesShown();
-    markPageShown("private", "activity-id", 1);
-    moveActivityVisit();
-    markPageShown("private", "activity-id", 5);
-    try {
-      const { user } = renderMain({ initialView: { kind: "pages" } });
-      await waitFor(() => expect(listShares).toHaveBeenCalled());
-      await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
-      expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-private", "false");
-      expect(activityVisitStart()).toBe(1);
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
@@ -11,7 +11,7 @@ import {
   type AgentActivityItem,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
-import { activityVisitStart, markPageShown } from "../../lib/lastLooked";
+import { activityVisitStart, markPageShown, moveActivityVisit } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
@@ -38,6 +38,8 @@ interface ActivityFeedProps {
   privateActivity?: boolean;
   /** Reached by a link that promises the background work: its fold opens. */
   openBackground?: true;
+  /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
+  newVisit?: true;
 }
 
 type TimeGroup = "today" | "yesterday" | "thisWeek" | "older";
@@ -512,17 +514,24 @@ export default function ActivityFeed({
   lead,
   privateActivity = false,
   openBackground,
+  newVisit,
 }: ActivityFeedProps) {
   const { t, i18n } = useTranslation();
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
-  // The fold that holds steeping opens by itself only on the way in: for a link
-  // that promises it, or work under way or stopped when first read. From then
-  // on it stays as the person leaves it, until they leave Activity.
+  // The fold that holds steeping opens by itself only for a link that promises
+  // it. Otherwise it is as the person leaves it, until they leave Activity.
   const steeping = useActivityLine();
-  const [foldOpen, setFoldOpen] = useState<boolean | undefined>(openBackground);
-  if (foldOpen === undefined && steeping.words) setFoldOpen(steeping.busy);
+  const [foldOpen, setFoldOpen] = useState<boolean>(openBackground ?? false);
   // Events after the visit's start are new. Ids only grow.
-  const [visitStart] = useState(activityVisitStart);
+  const [visitStart, setVisitStart] = useState(activityVisitStart);
+  // The row's new visit starts once, as soon as this is known to be the
+  // person's side, and before what is shown counts as seen.
+  const visitAsked = useRef(newVisit);
+  useLayoutEffect(() => {
+    if (!visitAsked.current || !privateActivity) return;
+    visitAsked.current = undefined;
+    setVisitStart(moveActivityVisit());
+  }, [privateActivity]);
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
     queryFn: () => listAgentActivity(NEWEST_EVENTS),
@@ -975,11 +984,11 @@ export default function ActivityFeed({
         {activityQuery.isLoading && activityQuery.data === undefined ? eventsLoading
           : activities.length > 0 ? feed
           : activityQuery.isError ? null : noHistory}
-        <details className="mem-activity-background-details" open={foldOpen ?? false}
+        <details className="mem-activity-background-details" open={foldOpen}
           onToggle={(event) => setFoldOpen(event.currentTarget.open)}>
           <summary>
             {t("activityStatus.background")}
-            {steeping.words && <span className="mem-activity-background-state">{steeping.words}</span>}
+            {steeping && <span className="mem-activity-background-state">{steeping}</span>}
           </summary>
           {background}
         </details>

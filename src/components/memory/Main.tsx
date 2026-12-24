@@ -75,7 +75,6 @@ import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMem
 import { useHomeRetired } from "./pages/homeRetired";
 import { pruneStalePages, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
-import { moveActivityVisit } from "../../lib/lastLooked";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
 import { listAllActivePages } from "./pages/listAllPages";
@@ -434,7 +433,7 @@ export default function Main({
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
-    // A link's open fold answers one arrival: Back and Forward show Activity without it.
+    // A link's open fold and the row's new visit answer one arrival: Back and Forward show Activity without them.
     const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : entry;
     viewHistoryRef.current = past.map(plain);
     viewForwardRef.current = forward.map(plain);
@@ -1930,9 +1929,8 @@ export default function Main({
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}
             onNavigateActivity={() => navigateTo({ kind: "activity" })}
-            // Only the private Activity row starts a new visit.
-            onActivityRow={() => navigateTo({ kind: "activity" }, undefined, undefined,
-              privateActivity && viewRef.current.kind !== "activity" ? moveActivityVisit : undefined)}
+            // Only the Activity row starts a new visit.
+            onActivityRow={() => navigateTo({ kind: "activity", newVisit: true })}
             onOpenSource={(source) => {
               setSourceLibraryState((state) => ({ ...state, container: source ? { sourceId: source.id, path: source.path } : null }));
               navigateTo({ kind: "sources" });
@@ -2412,6 +2410,7 @@ export default function Main({
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               privateActivity={privateActivity}
               openBackground={view.openBackground}
+              newVisit={view.newVisit}
               lead={noHome ? (
                 <ActivityAsks
                   waitingTitle={privateAsks ? t("activityStatus.waitingForYou") : undefined}
