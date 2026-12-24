@@ -1273,6 +1273,9 @@ pub struct RecentChangesQuery {
     pub limit: Option<i64>,
     #[serde(default)]
     pub per_version: bool,
+    /// Per version only: the person's own saves, on pages not archived.
+    #[serde(default)]
+    pub person_only: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -1424,7 +1427,7 @@ pub async fn handle_recent_page_changes(
         // Hidden pages are dropped before the limit is applied, so they neither
         // use up rows nor leave a `cut_short` that says more rows exist.
         let candidates = db
-            .list_versioned_page_ids_scoped(&scope)
+            .list_versioned_page_ids_scoped(&scope, q.person_only)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let visible =
@@ -1434,7 +1437,7 @@ pub async fn handle_recent_page_changes(
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let (changes, cut_short, snapshot) = db
-            .list_recent_version_changes_scoped(limit, &scope, &visible)
+            .list_recent_version_changes_scoped(limit, &scope, &visible, q.person_only)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let changes =
@@ -1707,7 +1710,7 @@ mod recent_endpoints_tests {
         }
         let scope = wenlan_core::read_scope::ReadScope::Global;
         let (changes, _, snapshot) = db
-            .list_recent_version_changes_scoped(10, &scope, &ids)
+            .list_recent_version_changes_scoped(10, &scope, &ids, false)
             .await
             .unwrap();
         assert_eq!(changes.len(), 2);
@@ -1792,6 +1795,7 @@ mod recent_endpoints_tests {
                 axum::extract::Query(super::RecentChangesQuery {
                     limit: None,
                     per_version,
+                    person_only: false,
                 }),
             )
             .await

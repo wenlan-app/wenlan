@@ -5441,7 +5441,7 @@ export interface PageVersionChange {
   edited_by: string;
 }
 
-/** One entry per stored page version, newest first, from every Space. */
+/** Your own page saves, one entry per stored version, newest first, from every Space. */
 export async function listRecentVersionChanges(limit: number): Promise<PageVersionChange[]> {
   return invoke("list_recent_version_changes", { limit });
 }

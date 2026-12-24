@@ -832,27 +832,42 @@ describe("private Activity", () => {
   it("shows your own saves as rows by you, after a later AI edit of the page too", async () => {
     activityMock.mockResolvedValue([change(1, 10, "codex")]);
     // A page's first version, when you created it, is stored as `person_create`.
-    versionsMock.mockResolvedValue([save("p1", 3, 10, "agent_refresh"), save("p1", 2, 100), save("p1", 1, 200, "person_create")]);
+    versionsMock.mockResolvedValue([save("p1", 2, 100), save("p1", 1, 200, "person_create")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
     expect(await screen.findAllByText("by you")).toHaveLength(2);
-    // The AI tool's version is its event's row alone.
+    // The AI tool's later edit is an event, and hides neither save.
     expect(writers()).toEqual(["by Codex", "by you", "by you"]);
-    expect(versionsMock).toHaveBeenCalledWith(1000);
+    expect(versionsMock).toHaveBeenCalledWith(100);
   });
 
-  it("never shows two rows for one save", async () => {
-    // The app creates a page without a name, so its event reads "unknown".
+  it("shows one row for a save and its event, and never hides an unnamed edit or another writer's event", async () => {
     activityMock.mockResolvedValue([change(4, 9, "codex"), change(3, 10, "person"), change(2, 30, "unknown", "p3"), change(1, 500, "person")]);
     versionsMock.mockResolvedValue([save("p1", 2, 12), save("p3", 1, 30, "person_create")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
     await screen.findAllByRole("button", { name: "See what changed" });
-    // Yours or a nameless one within a minute of the save is that save; an AI tool's, and yours from long before, are not.
-    expect(writers()).toEqual(["by Codex", "by you", "by you", "by you"]);
+    // Only your event within a minute of the save is that save.
+    expect(writers()).toEqual(["by Codex", "by you", "by a tool with no name", "by you", "by you"]);
     expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(2);
+  });
+
+  it("shows a page you created once: its nameless create event is the first save, however far apart", async () => {
+    const created = (id: number, ago: number, agent_name: string, page: string) =>
+      ({ ...change(id, ago, agent_name, page), action: "page_create" });
+    // p1's first version is your creation, p2's is not, and p3 has no save listed.
+    activityMock.mockResolvedValue([
+      created(4, 10, "codex", "p1"), created(3, 20, "unknown", "p2"),
+      created(2, 30, "unknown", "p3"), created(1, 900, "unknown", "p1"),
+    ]);
+    versionsMock.mockResolvedValue([save("p1", 1, 100, "person_create"), save("p2", 1, 200, "fs_edit")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findAllByRole("button", { name: "See what changed" });
+    expect(writers()).toEqual(["by Codex", "by a tool with no name", "by a tool with no name", "by you", "by you"]);
   });
 
   it("merges saves with events by time, newest first, and keeps the newest 100", async () => {
@@ -932,9 +947,9 @@ describe("private Activity", () => {
   });
 
   it("lets a save stand for one event at most, the closest in time on its page", async () => {
-    // An unnamed growth of the page, then your own edit half a minute before it was logged.
+    // Your growth of the page, then your own edit half a minute before it was logged.
     activityMock.mockResolvedValue([
-      activity({ id: 2, timestamp: now - 70, agent_name: "unknown", action: "page_grow", opens: [{ kind: "page", id: "p1", title: "Page p1" }] }),
+      activity({ id: 2, timestamp: now - 70, agent_name: "person", action: "page_grow", opens: [{ kind: "page", id: "p1", title: "Page p1" }] }),
       change(1, 100, "person"),
     ]);
     versionsMock.mockResolvedValue([save("p1", 2, 101)]);
@@ -946,14 +961,17 @@ describe("private Activity", () => {
     expect(screen.getAllByText("Updated a page")).toHaveLength(1);
   });
 
-  it("finds your save behind more than a hundred versions by others", async () => {
-    const others = Array.from({ length: 120 }, (_, i) => save("p9", 200 - i, 10 + i, "agent_refresh"));
-    versionsMock.mockImplementation(async (limit: number) => [...others, save("p1", 2, 500)].slice(0, limit));
-    activityMock.mockResolvedValue([]);
+  it("marks a save seen when it arrives while Who shows You", async () => {
+    activityMock.mockResolvedValue([read(1, 100, "Tool's")]);
+    versionsMock.mockResolvedValue([save("p1", 2, 50)]);
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Who" }), "You");
 
-    renderActivityFeed(undefined, { privateActivity: true });
+    versionsMock.mockResolvedValue([save("p1", 3, 10), save("p1", 2, 50)]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["recentPageVersions"] }));
+    await waitFor(() => expect(writers()).toEqual(["by you", "by you"]));
 
-    expect(await screen.findByText("by you")).toBeInTheDocument();
+    await waitFor(() => expect(pageLastShown("private", "p1:3")).toBeDefined());
   });
 
   it("marks the saves it shows as seen when the events could not be read", async () => {

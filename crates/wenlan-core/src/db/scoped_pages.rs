@@ -18,6 +18,11 @@ pub struct PageSourceSet {
 
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
+/// Narrows the per-version feed to the person's own saves on pages not
+/// archived: the writers the app reads as you, and `person_create`.
+const PERSON_SAVES_SQL: &str = " AND p.status = 'active' \
+    AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create')";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedPageVersion {
     pub workspace: Option<String>,
@@ -275,11 +280,13 @@ impl MemoryDB {
     pub async fn list_versioned_page_ids_scoped(
         &self,
         scope: &ReadScope,
+        person_only: bool,
     ) -> Result<Vec<String>, WenlanError> {
         let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 1);
         let sql = format!(
             "SELECT DISTINCT h.page_id FROM page_history h JOIN pages p ON p.id = h.page_id \
-             WHERE p.status IN ('active', 'archived'){scope_sql}"
+             WHERE p.status IN ('active', 'archived'){person_sql}{scope_sql}",
+            person_sql = if person_only { PERSON_SAVES_SQL } else { "" }
         );
         let conn = self.conn.lock().await;
         let mut rows = conn
@@ -305,6 +312,7 @@ impl MemoryDB {
         limit: i64,
         scope: &ReadScope,
         page_ids: &[String],
+        person_only: bool,
     ) -> Result<
         (
             Vec<wenlan_types::PageVersionChange>,
@@ -317,9 +325,10 @@ impl MemoryDB {
         let sql = format!(
             "SELECT h.page_id, p.title, h.version, h.created_at, h.edited_by, p.workspace, p.version, p.incarnation \
              FROM page_history h JOIN pages p ON p.id = h.page_id \
-             WHERE p.status IN ('active', 'archived') \
+             WHERE p.status IN ('active', 'archived'){person_sql} \
              AND h.page_id IN (SELECT CAST(value AS TEXT) FROM json_each(?2)){scope_sql} \
-             ORDER BY h.created_at DESC, h.page_id ASC, h.version DESC LIMIT ?1"
+             ORDER BY h.created_at DESC, h.page_id ASC, h.version DESC LIMIT ?1",
+            person_sql = if person_only { PERSON_SAVES_SQL } else { "" }
         );
         let ids_json = serde_json::to_string(page_ids)
             .map_err(|e| WenlanError::VectorDb(format!("serialize feed page ids: {e}")))?;

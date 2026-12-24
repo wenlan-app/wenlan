@@ -2823,8 +2823,8 @@ impl WenlanClient {
         .await
     }
 
-    /// One entry per stored page version, newest first, from every Space: no
-    /// Space header. Private Activity takes your own saves from it.
+    /// Your own page saves, one entry per stored version, newest first, from
+    /// every Space: no Space header. Private Activity shows them.
     pub async fn list_recent_version_changes(
         &self,
         limit: i64,
@@ -2833,7 +2833,8 @@ impl WenlanClient {
         struct Versions {
             changes: Vec<wenlan_types::memory::PageVersionChange>,
         }
-        let path = format!("/api/pages/recent-changes?limit={limit}&per_version=true");
+        let path =
+            format!("/api/pages/recent-changes?limit={limit}&per_version=true&person_only=true");
         Ok(self.get_json::<Versions>(&path).await?.changes)
     }
 
@@ -3803,7 +3804,9 @@ mod tests {
         assert_eq!((changes[0].page_id.as_str(), changes[0].version), ("p1", 2));
         let request = request.await.unwrap();
         assert!(
-            request.starts_with("GET /api/pages/recent-changes?limit=100&per_version=true "),
+            request.starts_with(
+                "GET /api/pages/recent-changes?limit=100&per_version=true&person_only=true "
+            ),
             "{request}"
         );
     }

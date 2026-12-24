@@ -152,6 +152,97 @@ async fn per_version_feed_drops_pages_the_truth_gate_hides() {
     assert_eq!(body["cut_short"], false);
 }
 
+/// The `(page_id, version)` rows of the person's own saves, and `cut_short`.
+async fn own_saves(router: &common::AppRouter, limit: i64) -> (Vec<(String, i64)>, bool) {
+    let (status, body): (StatusCode, serde_json::Value) = request_typed(
+        router,
+        &format!("/api/pages/recent-changes?per_version=true&person_only=true&limit={limit}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut rows = body["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["page_id"].as_str().unwrap().to_string(),
+                row["version"].as_i64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    rows.sort();
+    (rows, body["cut_short"].as_bool().unwrap())
+}
+
+#[tokio::test]
+async fn per_version_person_only_leaves_out_other_writers() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    // An AI tool makes a page, you edit it, the tool edits it again.
+    let edited = common::create_page_fixture(&db, "Theirs", "one", None, &[], "authored").await;
+    for (body, writer) in [("two", "manual_edit"), ("three", "agent_refresh")] {
+        db.update_page_content(&edited, body, &[], writer)
+            .await
+            .unwrap();
+    }
+    // A page you create names no tool, and is stored as `person_create`.
+    let created = wenlan_core::post_write::create_page(
+        &db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "Yours".into(),
+            content: "one".into(),
+            summary: None,
+            entity_id: None,
+            space: None::<String>.into(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("authored".into()),
+            workspace: None,
+        },
+        "unknown",
+        None,
+    )
+    .await
+    .unwrap()
+    .id;
+
+    let mut yours = vec![(edited, 2), (created, 1)];
+    yours.sort();
+    assert_eq!(own_saves(&router, 100).await, (yours, false));
+}
+
+#[tokio::test]
+async fn per_version_person_only_leaves_out_archived_pages() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let live = common::create_page_fixture(&db, "Live", "one", None, &[], "authored").await;
+    let gone = common::create_page_fixture(&db, "Gone", "one", None, &[], "authored").await;
+    for id in [&live, &gone] {
+        db.update_page_content(id, "two", &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    db.archive_page(&gone).await.unwrap();
+
+    assert_eq!(own_saves(&router, 100).await, (vec![(live, 2)], false));
+}
+
+#[tokio::test]
+async fn per_version_person_only_limit_counts_your_saves_alone() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let page = common::create_page_fixture(&db, "Busy", "one", None, &[], "authored").await;
+    for (body, writer) in [
+        ("two", "manual_edit"),
+        ("three", "agent_refresh"),
+        ("four", "page_growth"),
+    ] {
+        db.update_page_content(&page, body, &[], writer)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(own_saves(&router, 1).await, (vec![(page, 2)], false));
+}
+
 #[derive(Debug, Deserialize)]
 struct ErrorEnvelope {
     error: String,

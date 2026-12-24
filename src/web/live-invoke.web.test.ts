@@ -183,7 +183,7 @@ describe("owner web settings mappings", () => {
     const change = { page_id: "p1", version: 2 };
     const last = stubDaemon({ changes: [change], cut_short: false });
     await expect(liveInvoke("list_recent_version_changes", { limit: 100 })).resolves.toEqual([change]);
-    expect(last().url).toBe("/api/pages/recent-changes?limit=100&per_version=true");
+    expect(last().url).toBe("/api/pages/recent-changes?limit=100&per_version=true&person_only=true");
     await liveInvoke("get_page_version", { page_id: "p 1", version: 2 });
     expect(last().url).toBe("/api/pages/p%201/revisions?include=text&version=2");
   });

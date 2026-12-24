@@ -472,9 +472,6 @@ function writerText(
 
 type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
 
-// `person_create` is the first version of a page you created.
-const isOwnSave = (save: PageVersionChange) => save.edited_by === "person_create" || isThePerson(save.edited_by);
-
 const saveId = (save: PageVersionChange) => `${save.page_id}:${save.version}`;
 
 function saveRow(save: PageVersionChange): ActivityRow {
@@ -492,23 +489,27 @@ function saveRow(save: PageVersionChange): ActivityRow {
   };
 }
 
-// The most versions the daemon gives in one request. It takes no writer filter,
-// so your saves are picked from these.
-const MOST_VERSIONS = 1000;
-
-// An event that may stand for this save: a change to that page within a minute
-// of it, by you or with no name (the app sends none when it creates a page).
-// A tool that names itself keeps its row.
+// An event that may stand for this save: your change to that page within a
+// minute of it. Another writer's event, or one with no name, keeps its row.
 const isSameSave = (item: AgentActivityItem, save: PageVersionChange) =>
   ["page_create", "page_grow", "page_update"].includes(item.action)
-  && (isThePerson(item.agent_name) || isUnnamedAgent(item.agent_name))
+  && isThePerson(item.agent_name)
   && Math.abs(item.timestamp - save.at) <= 60
   && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id);
 
-// The events the save rows stand for, at most one a save: the closest in time.
-// Events carry no version to match by; the version's row is the one kept.
+// Creating a page in the app logs an event with no writer name beside the first
+// version, stored as `person_create`. A page is created once, so no time window.
+const isNamelessCreate = (item: AgentActivityItem, saves: PageVersionChange[]) =>
+  item.action === "page_create"
+  && isUnnamedAgent(item.agent_name)
+  && saves.some((save) => save.version === 1 && save.edited_by === "person_create"
+    && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id));
+
+// The events the save rows stand for: those creates, and at most one more a
+// save, the closest in time. Events carry no version to match by; the version's
+// row is the one kept.
 function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): Set<AgentActivityItem> {
-  const taken = new Set<AgentActivityItem>();
+  const taken = new Set(events.filter((item) => isNamelessCreate(item, saves)));
   for (const save of saves) {
     const apart = (item: AgentActivityItem) => Math.abs(item.timestamp - save.at);
     const [closest] = events
@@ -598,12 +599,12 @@ export default function ActivityFeed({
   });
   const savesQuery = useQuery({
     queryKey: ["recentPageVersions"],
-    queryFn: () => listRecentVersionChanges(MOST_VERSIONS),
+    queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
   });
-  const saves = privateActivity ? (savesQuery.data ?? []).filter(isOwnSave) : [];
+  const saves = privateActivity ? savesQuery.data ?? [] : [];
   const events = activityQuery.data ?? [];
   const stoodFor = savedEvents(events, saves);
   const activities: ActivityRow[] = !privateActivity ? events : [
@@ -622,14 +623,6 @@ export default function ActivityFeed({
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
   }, [newestShownId]);
-  // Save rows are on screen once the events are read, or could not be.
-  const eventsPending = activityQuery.isLoading && activityQuery.data === undefined;
-  const shownSaves = unfiltered && !eventsPending && savesQuery.data
-    ? activities.flatMap((item) => (item.save ? [saveId(item.save)] : [])).join("\n")
-    : undefined;
-  useEffect(() => {
-    if (shownSaves !== undefined) markSavesShown(shownSaves.split("\n").filter(Boolean));
-  }, [shownSaves]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,
@@ -795,6 +788,15 @@ export default function ActivityFeed({
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
+  // Every save row on screen counts as seen, whatever is filtered. Rows are up
+  // once the events are read, or could not be.
+  const eventsPending = activityQuery.isLoading && activityQuery.data === undefined;
+  const shownSaves = privateActivity && !knowledgeOpen && !eventsPending && savesQuery.data
+    ? visibleActivities.flatMap((item) => (item.save ? [saveId(item.save)] : [])).join("\n")
+    : undefined;
+  useEffect(() => {
+    if (shownSaves !== undefined) markSavesShown(shownSaves.split("\n").filter(Boolean));
+  }, [shownSaves]);
   const isNew = (item: ActivityRow) =>
     visitStart !== undefined && (item.save ? isNewSave(saveId(item.save)) : item.id > visitStart);
   // New and earlier fold apart, so a read from before the last visit keeps its row.

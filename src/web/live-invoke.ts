@@ -1099,7 +1099,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     ).then((r) => r.changes ?? r),
   // An answer without `changes` is one entry per page: no versions to show.
   list_recent_version_changes: (a) =>
-    get(`/api/pages/recent-changes${qs({ limit: a?.limit, per_version: true })}`).then((r) => r.changes ?? []),
+    get(`/api/pages/recent-changes${qs({ limit: a?.limit, per_version: true, person_only: true })}`).then((r) => r.changes ?? []),
   get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources?links=true`).then((r) => r?.sources ?? r),
   get_page_links: (a) => get(`/api/pages/${enc(a.pageId)}/links`),
   get_page_sessions: (a) => get(`/api/pages/${enc(a.pageId)}/sessions`),
