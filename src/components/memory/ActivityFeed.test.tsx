@@ -1091,7 +1091,9 @@ describe("private Activity", () => {
     // A created page and a save need no history.
     expect(revisionsMock.mock.calls).toEqual([["p1"], ["p2"]]);
     // Wenlan wrote the growth; the tool only saved what started it.
-    expect(screen.getAllByText(/^by Wenlan, from /)).toHaveLength(1);
+    // Rows newest first: p1 by the tool, p2 grown by Wenlan from its memory, p3.
+    expect(screen.getAllByText(/^by /).map((node) => node.textContent))
+      .toEqual(["by Codex", "by Wenlan, from Codex", "by Codex", "by you", "by you"]);
   });
 
   it("See what changed on a save compares the version it carries with the one before", async () => {
