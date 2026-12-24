@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { rememberCurrentView } from "../../lib/currentView";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -154,8 +155,8 @@ vi.mock("./DistillReviewPanel", async () => {
     </>;
   } };
 });
-vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void }) => (
-  <div data-testid="settings-page"><button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button></div>
+vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void; onBack?: () => void }) => (
+  <div data-testid="settings-page"><button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button><button type="button" onClick={props.onBack}>Settings back</button></div>
 ) }));
 vi.mock("../SetupWizard", () => ({ SetupWizard: () => <div /> }));
 vi.mock("./Sidebar", () => ({
@@ -164,6 +165,7 @@ vi.mock("./Sidebar", () => ({
     onNavigateHome: () => void;
     onActivityRow?: () => void;
     onNavigateActivity?: () => void;
+    onNavigateSettings?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
@@ -190,6 +192,9 @@ vi.mock("./Sidebar", () => ({
       </button>
       <button type="button" onClick={props.onNavigateActivity}>
         Unreachable source's Activity link
+      </button>
+      <button type="button" onClick={props.onNavigateSettings}>
+        Sidebar Settings
       </button>
     </aside>
   ),
@@ -839,9 +844,107 @@ describe("Main published PageDetail navigation guards", () => {
       await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
       expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull();
       expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
+      // A team shown for the first time in this window opens on its Activity.
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      const shell = document.querySelector<HTMLElement>(".memory-shell")!;
+      expect(shell.dataset.side).toBe("team");
+      await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+      await waitFor(() => expect(screen.queryByTestId("activity-feed")).toBeNull());
       await pickSide(user, "Private");
       await screen.findByRole("region", { name: "Right pages" });
       expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(shell.dataset.side).toBeUndefined();
+      // Shown before in this window: the team goes back to what it showed.
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryAllByTestId("page-detail")).toHaveLength(0));
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(shell.dataset.side).toBe("team");
+      await pickSide(user, "Private");
+      expect(await screen.findAllByTestId("page-detail")).toHaveLength(2);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("Back on Private after a visit to a team ends where it did, not on the team's Activity", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(true);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await screen.findByTestId("page-detail");
+      await pickSide(user, "Acme");
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      await pickSide(user, "Private");
+      await screen.findByTestId("page-detail");
+      await user.click(screen.getByRole("button", { name: "PageDetail back" }));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it.each([
+    ["Private shown before", true],
+    ["an app start on the team", false],
+  ])("leaving a team through Settings (%s), Back opens Private's own screen, not Activity", async (_, privateFirst) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    if (!privateFirst) localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { user, client } = renderMain(privateFirst ? { initialPageId: "page-one" } : {});
+      if (privateFirst) {
+        await screen.findByTestId("page-detail");
+        await pickSide(user, "Acme");
+      }
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Sidebar Settings" }));
+      await screen.findByTestId("settings-page");
+      // Leaving the team in Settings puts the person back on Private.
+      vi.mocked(listShares).mockResolvedValue([]);
+      await act(async () => { await client.invalidateQueries(); });
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "Settings back" }));
+      await waitFor(() => expect(screen.queryByTestId("settings-page")).toBeNull());
+      if (privateFirst) expect(screen.getByTestId("page-detail")).toBeInTheDocument();
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("an app start on a team opens its Activity, while a link or Private opens as before", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { unmount } = renderMain({});
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      unmount();
+      const link = renderMain({ initialPageId: "page-one" });
+      expect(await screen.findByTestId("page-detail")).toBeInTheDocument();
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      // A refresh of this browser tab keeps what it showed (UX-HOME-8).
+      link.unmount();
+      const refreshed = renderMain({});
+      expect(await screen.findByTestId("page-detail")).toBeInTheDocument();
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      // Also when what it showed was the team's home.
+      refreshed.unmount();
+      rememberCurrentView({ kind: "home" });
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Acme/ });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("with the new sidebar off, an app start on a team opens as before and wears no team tint", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Acme/ });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBeUndefined();
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
@@ -912,6 +1015,11 @@ describe("Main published PageDetail navigation guards", () => {
       // Written again once the tabs have followed to the team.
       await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("team:t1"));
       expect(settings).toBeInTheDocument();
+      // Settings keeps its own untinted sidebar, so the strip above it stays untinted too.
+      expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBeUndefined();
+      // Back from Settings opens the new team's Activity, not Private's last screen.
+      fireEvent.click(screen.getByRole("button", { name: "Settings back" }));
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

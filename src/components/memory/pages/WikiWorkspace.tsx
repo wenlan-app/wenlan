@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Folder } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import type { Page } from "../../../lib/tauri";
 import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./WikiDirectory";
 import type { WikiInventoryScope } from "./pageInventory";
 import { NoteGroupFrame } from "./NoteGroupFrame";
-import { useReportWorkspaceDemand, WIKI_LIST_DOCKED_WIDTH } from "../navigation/workspaceDemand";
+import { useReportWorkspaceDemand, WIKI_LIST_MARGIN } from "../navigation/workspaceDemand";
+import { FolderColumnResizeHandle, useFolderColumnWidth } from "./FolderColumnResizeHandle";
 import "./wikiWorkspace.css";
 
 export interface WikiWorkspaceProps {
@@ -51,6 +52,8 @@ export interface WikiWorkspaceProps {
    *  true when that owner took it (or refused it as busy); false when no open
    *  editor owns the page and the list should archive it itself. */
   readonly onArchiveOpenPage?: (pageId: string) => Promise<boolean>;
+  /** Saves whatever is being edited; false when it could not. */
+  readonly onSaveOpenPages?: () => Promise<boolean>;
   /** Called after an archived page was restored from the Archived pages list. */
   readonly onRestorePage?: (pageId: string) => void;
 }
@@ -81,6 +84,7 @@ export function WikiWorkspace({
   onOpenPage,
   onDeletePage,
   onArchiveOpenPage,
+  onSaveOpenPages,
   onRestorePage,
   directoryOpenRequest = 0,
   externalDirectory = false,
@@ -133,7 +137,8 @@ export function WikiWorkspace({
     };
   }, [sharedToolsElement]);
   const id = useId();
-  useReportWorkspaceDemand("list", WIKI_LIST_DOCKED_WIDTH);
+  const column = useFolderColumnWidth();
+  useReportWorkspaceDemand("list", column.width + WIKI_LIST_MARGIN);
   const closeDrawer = useCallback(() => setFolderOpen(false), []);
   const openDrawer = useCallback(() => setFolderOpen(true), []);
 
@@ -149,7 +154,7 @@ export function WikiWorkspace({
         <Folder aria-hidden="true" size={16} />
         <span>{t("sidebar.notes")}</span>
       </button>
-      <div className={`wiki-workspace-body${folderOpen ? " is-folder-open" : ""}`}>
+      <div className={`wiki-workspace-body${folderOpen ? " is-folder-open" : ""}`} style={{ "--wiki-directory-width": `${column.width}px` } as CSSProperties}>
         {externalDirectory ? (
           <div className="wiki-workspace-directory-slot" ref={onDirectoryHost} />
         ) : (
@@ -170,11 +175,13 @@ export function WikiWorkspace({
             onOpenPage={onOpenPage}
             onDeletePage={onDeletePage}
             onArchiveOpenPage={onArchiveOpenPage}
+            onSaveOpenPages={onSaveOpenPages}
             onRestorePage={onRestorePage}
             onNavigate={closeDrawer}
             onRevealRequest={openDrawer}
           />
         )}
+        <FolderColumnResizeHandle width={column.width} onPreview={column.preview} onCommit={column.commit} />
         <div className={`wiki-workspace-reading${secondaryOpen ? " is-split" : ""}`} ref={setReadingRoot}>
           <div className={`wiki-primary-note-group${fullBleed ? " is-full-bleed" : ""}`}>
             <NoteGroupFrame id="primary" label={t("pages.groups.central")} tabs={tabs} onGlobalToolsHost={onGlobalToolsHost} contentId="wiki-note-content" onFocus={onGroupFocus}>

@@ -599,7 +599,7 @@ async fn stage_page_revision_card_inner(
     let staged_at = chrono::Utc::now().timestamp();
     // Why this write needed review, so the card can say so: the review lock
     // first, then Wenlan's own background lanes, else the page has the
-    // person's edits. A locked page the person wrote is `authored` (pages
+    // person's edits, or its records cannot rule them out. A locked page the person wrote is `authored` (pages
     // auto-locked before "Lock pages I've written" was removed are such
     // pages), and the card says they wrote it rather than that they asked to
     // review every change. A pipeline write
@@ -626,8 +626,10 @@ async fn stage_page_revision_card_inner(
         && proposer.as_deref() == Some("wenlan")
     {
         "background"
-    } else {
+    } else if page.user_edited || crate::sentences::holds_person_sentences(db, page).await? {
         "owned"
+    } else {
+        "maybe_owned"
     };
     let page_incarnation = db
         .try_get_page_fence(&page.id)

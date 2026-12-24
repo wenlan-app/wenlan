@@ -78,7 +78,7 @@ export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onP
   ];
 
   return (
-    <div className={`scope-switcher${compact ? " scope-switcher--compact" : ""}`} ref={ref}>
+    <div className={`scope-switcher${compact ? " scope-switcher--compact" : ""}`} data-new-sidebar={titled ? "true" : undefined} ref={ref}>
       <button
         type="button"
         className="scope-switcher-button"

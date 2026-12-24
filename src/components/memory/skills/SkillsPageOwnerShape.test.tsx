@@ -73,6 +73,14 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
 });
 
+it("UX-SKILL-50: an AI-added skill says added and offers Undo", () => {
+  const client = new QueryClient();
+  const line = { id: "sent:new", name: "Example", at: 1, from_ai_tool: true, added: true };
+  render(<QueryClientProvider client={client}><TileUpdate line={line} onNote={vi.fn()} /></QueryClientProvider>);
+  expect(screen.getByText(/Example added/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Undo the AI tool adding Example" })).toBeVisible();
+});
+
 it.each([
   ["accepted", "Example updated"],
   ["dismissed", "Left Example out"],

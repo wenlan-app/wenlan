@@ -518,3 +518,118 @@ fn nofollow_nested_symlink_never_reads_or_writes_outside_root() {
         b"private outside data"
     );
 }
+
+#[test]
+fn a_renamed_folder_keeps_its_pages_files_and_records() {
+    let (dir, writer, page, source) = seeded();
+    create_knowledge_folder(dir.path(), "", "Work").unwrap();
+    create_knowledge_folder(dir.path(), "Work", "Deep").unwrap();
+    // A sibling that only starts with the same letters stays put.
+    create_knowledge_folder(dir.path(), "", "Workshop").unwrap();
+    move_projected_page(dir.path(), &page.id, &source, "Work/Deep", "op").unwrap();
+    std::fs::write(dir.path().join("Work/photo.png"), b"theirs").unwrap();
+    let before = std::fs::read(dir.path().join(format!("Work/Deep/{source}"))).unwrap();
+
+    assert_eq!(
+        rename_knowledge_folder(dir.path(), "Work", "Job").unwrap(),
+        "Job"
+    );
+
+    let file = format!("Job/Deep/{source}");
+    assert_eq!(
+        writer.page_filename(&page.id).as_deref(),
+        Some(file.as_str())
+    );
+    assert_eq!(std::fs::read(dir.path().join(&file)).unwrap(), before);
+    assert_eq!(
+        std::fs::read(dir.path().join("Job/photo.png")).unwrap(),
+        b"theirs"
+    );
+    assert!(!dir.path().join("Work").exists());
+    assert!(dir.path().join("Workshop").is_dir());
+    // Capitals alone, and one level down.
+    assert_eq!(
+        rename_knowledge_folder(dir.path(), "Job/Deep", "deep").unwrap(),
+        "Job/deep"
+    );
+    assert_eq!(
+        writer.page_filename(&page.id).unwrap(),
+        format!("Job/deep/{source}")
+    );
+}
+
+#[test]
+fn a_folder_rename_that_is_not_safe_changes_nothing() {
+    let (dir, writer, page, source) = seeded();
+    create_knowledge_folder(dir.path(), "", "Work").unwrap();
+    create_knowledge_folder(dir.path(), "", "Taken").unwrap();
+    move_projected_page(dir.path(), &page.id, &source, "Work", "op").unwrap();
+    for name in [
+        "taken",
+        "archive",
+        "_sources",
+        ".hidden",
+        "a/b",
+        "",
+        "CON",
+        super::super::MEMBER_ARCHIVE_DIR,
+    ] {
+        assert!(
+            rename_knowledge_folder(dir.path(), "Work", name).is_err(),
+            "accepted {name:?}"
+        );
+    }
+    assert!(rename_knowledge_folder(dir.path(), "", "Root").is_err());
+    assert!(rename_knowledge_folder(dir.path(), "Missing", "Other").is_err());
+    assert_eq!(
+        writer.page_filename(&page.id).unwrap(),
+        format!("Work/{source}")
+    );
+}
+
+#[test]
+fn a_rename_cut_off_before_its_record_heals_itself() {
+    let (dir, writer, page, source) = seeded();
+    create_knowledge_folder(dir.path(), "", "Work").unwrap();
+    move_projected_page(dir.path(), &page.id, &source, "Work", "op").unwrap();
+    std::fs::rename(dir.path().join("Work"), dir.path().join("Job")).unwrap();
+    assert_eq!(follow_external_moves(dir.path()).unwrap(), 1);
+    assert_eq!(
+        writer.page_filename(&page.id).unwrap(),
+        format!("Job/{source}")
+    );
+}
+
+#[test]
+fn a_folder_goes_only_when_no_file_of_the_persons_is_left_in_it() {
+    let (dir, _writer, page, source) = seeded();
+    create_knowledge_folder(dir.path(), "", "Work").unwrap();
+    create_knowledge_folder(dir.path(), "Work", "Deep").unwrap();
+    move_projected_page(dir.path(), &page.id, &source, "Work/Deep", "op").unwrap();
+    std::fs::write(dir.path().join("Work/Deep/.DS_Store"), b"x").unwrap();
+    std::fs::write(dir.path().join("Work/photo.png"), b"theirs").unwrap();
+
+    let contents = knowledge_folder_contents(dir.path(), "Work").unwrap();
+    assert_eq!(contents.pages, std::slice::from_ref(&page.id));
+    assert_eq!(contents.others, ["Work/photo.png"]);
+    assert!(delete_empty_knowledge_folder(dir.path(), "Work").is_err());
+    assert!(dir.path().join(format!("Work/Deep/{source}")).is_file());
+    assert!(dir.path().join("Work/Deep/.DS_Store").is_file());
+
+    std::fs::remove_file(dir.path().join("Work/photo.png")).unwrap();
+    move_projected_page(
+        dir.path(),
+        &page.id,
+        &format!("Work/Deep/{source}"),
+        "",
+        "op2",
+    )
+    .unwrap();
+    delete_empty_knowledge_folder(dir.path(), "Work").unwrap();
+    assert!(!dir.path().join("Work").exists());
+    assert!(delete_empty_knowledge_folder(dir.path(), "").is_err());
+    assert!(matches!(
+        delete_empty_knowledge_folder(dir.path(), "Work"),
+        Err(WenlanError::NotFound(_))
+    ));
+}

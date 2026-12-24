@@ -129,6 +129,8 @@ wenlan pages write --title "Project roadmap" --file roadmap.md
 wenlan pages write "project roadmap" --file roadmap.md   # replace the text
 wenlan pages rename "project roadmap" "Roadmap 2027"
 wenlan pages move "Roadmap 2027" plans/2027               # folders are created as needed
+wenlan pages rename-folder plans/2027 2027-roadmap        # its pages follow
+wenlan pages delete-folder plans/2027-roadmap             # asks; its pages go to Archived pages
 wenlan pages history "Roadmap 2027"
 wenlan pages restore "Roadmap 2027" <version>
 wenlan pages links "Roadmap 2027"
@@ -971,6 +973,35 @@ Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
 - `<FOLDER>`: Destination folder path.
+
+#### `wenlan pages rename-folder`
+
+Rename a folder; its pages, drafts and files follow (the rename_folder tool).
+
+```text
+wenlan pages rename-folder [OPTIONS] <FOLDER> <NAME>
+```
+
+Arguments:
+
+- `<FOLDER>`: The folder's path, such as guides/mac.
+- `<NAME>`: The new name: one name, not a path.
+
+#### `wenlan pages delete-folder`
+
+Delete a folder; its pages move to Archived pages (the delete_folder tool). Asks first.
+
+```text
+wenlan pages delete-folder [OPTIONS] <FOLDER>
+```
+
+Arguments:
+
+- `<FOLDER>`: The folder's path, such as guides/mac.
+
+Options:
+
+- `-y, --yes`: Do not ask. A folder with pages you wrote is then left alone.
 
 #### `wenlan pages history`
 

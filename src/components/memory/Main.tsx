@@ -130,6 +130,7 @@ import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext"
 import "./navigation/navigation-shell.css";
 import "./assets/collectionToolbar.css";
 import { folderScope, inventoryFolderPath, pageFolderPath } from "./pages/pageInventory";
+import { followFolderInView, onFolderMove } from "./pages/folderMoves";
 import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
 import { isTeamMemberMode } from "../../web/team";
@@ -253,6 +254,8 @@ interface ParkedSide {
   readonly past: View[];
   readonly forward: View[];
   readonly right?: ParkedNoteGroup;
+  /** Where Back goes with no history left on that side. */
+  readonly tab: "home" | "pages" | "activity";
 }
 type PageDraft = Extract<View, { kind: "page-draft" }>;
 
@@ -375,6 +378,7 @@ export default function Main({
   // The example wiki is a wiki to browse, so it opens on its pages.
   const [restoredView] = useState<View | null>(() =>
     initialMemoryId || initialPageId || initialView || exampleWikiActive() ? null : readCurrentView());
+  const [startsFresh] = useState(() => !initialMemoryId && !initialPageId && !initialView && !exampleWikiActive() && restoredView === null);
   const [view, setView] = useState<View>(
     initialMemoryId ? { kind: "memory", sourceId: initialMemoryId }
     : initialPageId ? { kind: "page", pageId: initialPageId }
@@ -528,6 +532,8 @@ export default function Main({
     (item): item is Extract<View, { kind: "space" }> => item.kind === "space",
   );
   const [activeTab, setActiveTab] = useState<"home" | "pages" | "activity">(view.kind === "activity" || view.kind === "pages" ? view.kind : "home");
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const [aboutOpen, setAboutOpen] = useState(false);
   const [pageSavePending, setPageSavePending] = useState(false);
   const [pageEditDirty, setPageEditDirty] = useState(false);
@@ -583,8 +589,8 @@ export default function Main({
     };
   };
 
-  const prepareForQuit = useCallback(async (): Promise<boolean> => {
-    if (movingNoteRef.current || (secondaryGroupRef.current && !await secondaryGroupRef.current.flush())) return false;
+  const saveOpenWork = useCallback(async (publishDraft: boolean): Promise<boolean> => {
+    if (movingNoteRef.current || (secondaryGroupRef.current && !await secondaryGroupRef.current.flush(publishDraft))) return false;
     if (viewRef.current.kind === "memory" && memoryFlushRef.current) {
       try { return await memoryFlushRef.current(); } catch { return false; }
     }
@@ -602,7 +608,7 @@ export default function Main({
     }
     if (pageSavePendingRef.current || pageEditDirtyRef.current) return false;
     const editor = pageDraftEditorRef.current;
-    if (viewRef.current.kind !== "page-draft" || !editor) return true;
+    if (viewRef.current.kind !== "page-draft" || !editor || !publishDraft) return true;
     const source = viewRef.current;
     const saved = await editor.flush();
     if (saved && source.kind === "page-draft" && viewRef.current === source) {
@@ -615,6 +621,19 @@ export default function Main({
     }
     return saved;
   }, []);
+  const prepareForQuit = useCallback(() => saveOpenWork(true), [saveOpenWork]);
+  // Deleting a folder archives its pages, never a page still being started: that one saves itself.
+  const saveOpenPages = useCallback(() => saveOpenWork(false), [saveOpenWork]);
+  useEffect(() => onFolderMove(move => {
+    updateNoteTabs(noteTabsRef.current.map(tab => ({ ...tab, view: followFolderInView(tab.view, move) })));
+    const follow = (entry: View) => followFolderInView(entry, move);
+    const [past, now, forward] = [viewHistoryRef.current.map(follow), follow(viewRef.current), viewForwardRef.current.map(follow)];
+    // Entries that a delete made the same are one press of Back or Forward; the nearest is last in both.
+    const distinct = (entries: View[]) => entries.filter((entry, index) => !sameDestination(entry, entries[index + 1] ?? now));
+    updateHistory(distinct(past), distinct(forward));
+    viewRef.current = now;
+    setView(viewRef.current);
+  }), []);
 
   useEffect(() => {
     onRegisterQuitGuard?.(prepareForQuit);
@@ -1487,7 +1506,7 @@ export default function Main({
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
           view: trail[trail.length - 1] ?? noteTabsRef.current[0]?.view ?? { kind: "home" }, tabs: noteTabsRef.current, drafts: new Map(primaryDraftIdentityByTab.current),
-          past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(),
+          past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(), tab: activeTabRef.current,
         });
       }
       const kept = parkedSides.current.get(key);
@@ -1497,16 +1516,23 @@ export default function Main({
       workspaceSide.current = key;
       primaryDraftIdentityByTab.current = new Map(kept?.drafts);
       updateNoteTabs(left.tabs);
-      updateHistory([...(kept?.past ?? []), ...(inSettings && kept ? [kept.view] : [])].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
+      // Behind Settings: the screen that side showed, or a new team's Activity.
+      const behindSettings: View[] = !inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" }] : [];
+      updateHistory([...(kept?.past ?? []), ...behindSettings].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
       secondaryGroupRef.current?.restore(kept?.right && {
         ...kept.right, tabs: right.tabs,
         view: kept.right.view && !right.isGone(kept.right.view) ? kept.right.view : right.tabs[0]?.view ?? null,
       });
       setPageInventoryFilter("");
       scope.setScope(key);
+      // Back with no history left ends where it did on that side, not on the other side's Activity.
+      setActiveTab(kept?.tab ?? "home");
       if (!inSettings) {
         focusPrimaryGroup();
-        showView(kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
+        // A team shown for the first time in this window opens on its Activity;
+        // a side shown before goes back to what it showed.
+        showView(key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
+          : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
       }
       settled();
     }, () => { settled(); onRefused?.(); }, true);
@@ -1516,8 +1542,11 @@ export default function Main({
   // goes back to the side they belong to; if that side is gone, they stay open.
   useEffect(() => {
     if (!newSidebarOn || scopeBlocked(scope)) return;
-    if (workspaceSide.current === null) workspaceSide.current = side;
-    else if (workspaceSide.current !== side) {
+    if (workspaceSide.current === null) {
+      workspaceSide.current = side;
+      // An app start on a team opens its Activity; a link or a refresh keeps what it named.
+      if (side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
+    } else if (workspaceSide.current !== side) {
       const from = workspaceSide.current;
       switchSide(side, () => {
         if (from === SCOPE_PRIVATE || scope.teams.some(team => team.key === from)) scope.setScope(from);
@@ -1956,6 +1985,7 @@ export default function Main({
       onOpenPage={openWikiPage}
       onDeletePage={handleDirectoryNoteDeleted}
       onArchiveOpenPage={archiveOpenPage}
+      onSaveOpenPages={saveOpenPages}
       onRestorePage={handlePageRestored}
       onNavigate={() => setWikiDirectoryCloseRequest(request => request + 1)}
       onRevealRequest={() => setWikiDirectoryOpenRequest(request => request + 1)}
@@ -1979,6 +2009,7 @@ export default function Main({
     <div
       className="memory-shell h-screen w-full"
       data-new-sidebar={newSidebarOn || undefined}
+      data-side={newSidebarOn && teamSide && view.kind !== "settings" ? "team" : undefined}
       data-sidebar-layout={sidebarLayout}
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}
@@ -2234,6 +2265,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
               {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : view.kind === "pages" ? <SectionListPage
@@ -2403,6 +2435,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
             <PageDraftEditor
@@ -2460,6 +2493,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
             <PageDetail
@@ -2509,6 +2543,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
               {view.kind === "skill-tile"

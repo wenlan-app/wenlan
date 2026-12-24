@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import PageDetail from "../PageDetail";
@@ -15,6 +15,7 @@ import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWik
 import { recordRecentPageVisit, renameRecentPage } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { scopeBlocked, useScope } from "../team/scope";
+import { followFolderInView, onFolderMove } from "./folderMoves";
 
 // The second group holds pages only, so its tabs are never tile tabs.
 const upsertPageTab = (tabs: readonly PageTab[], view: NoteView) => upsertTab(tabs, view) as PageTab[];
@@ -32,7 +33,8 @@ export interface SecondaryNoteGroupHandle {
   park: () => ParkedNoteGroup;
   /** Replaces what is open, without flushing it; nothing given closes the group. */
   restore: (parked?: ParkedNoteGroup) => void;
-  flush: () => Promise<boolean>;
+  /** Saves what is open; a new page becomes a page unless `publishDraft` is false. */
+  flush: (publishDraft?: boolean) => Promise<boolean>;
   contains: (view: NoteView) => boolean;
   open: (view: NoteView, tab?: PageTab, commit?: () => boolean, beforeKey?: string | null) => Promise<boolean>;
   reorder: (key: string, beforeKey: string | null) => void;
@@ -121,11 +123,12 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     matchesNote(item, next)
     || (next.kind === "page-draft" && !!next.draftId && draftIdentityByTab.current.get(item.key) === next.draftId)
   );
-  const flush = async () => {
+  const flush = async (publishDraft = true) => {
     try {
       const current = viewRef.current;
       if (!current) return true;
       if (current.kind === "page") return pageFlush.current ? await pageFlush.current() : !dirty.current && !saving.current;
+      if (!publishDraft) return true;
       const editor = draft.current;
       // A load/error/missing wrapper has no hydrated editor and therefore no
       // local changes to save. A mounted dirty editor still owns its flush.
@@ -201,6 +204,10 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     updateTabs(parked?.tabs ?? []);
     show(parked?.view ?? null);
   };
+  useEffect(() => onFolderMove(move => {
+    updateTabs(tabsRef.current.map(tab => ({ ...tab, view: followFolderInView(tab.view, move) })));
+    if (viewRef.current) { viewRef.current = followFolderInView(viewRef.current, move); setView(viewRef.current); }
+  }), []);
   useImperativeHandle(ref, () => ({ flush, open, restore,
     park: () => {
       // The tab's copy knows the draft a save just made; the open view may not.

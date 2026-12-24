@@ -274,6 +274,7 @@ fn ux_skill_50_five_saves_in_a_row_are_one_item_and_one_line() {
     let listed = lines(&f);
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert!(listed[0].from_ai_tool && listed[0].name == NAME);
+    assert!(!listed[0].added);
     // An AI tool's read of the list does not show it.
     let mut queue = super::review_list::local_queue(&f.setup).unwrap();
     queue.sent = listed;
@@ -668,6 +669,8 @@ fn ux_skill_55_undo_new_skill_preserves_other_declined_text() {
     save(&f, "second", "Accepted text.\n");
     let card = pending(&f).remove(0);
     review(&f, &card.id, Accept);
+    // An answered card is never the AI tool's own add: undoing it reopens the card.
+    assert!(lines(&f).iter().all(|line| !line.added));
     let receipt = lines(&f)
         .into_iter()
         .find(|line| line.answer.as_deref() == Some("added"))
@@ -1143,6 +1146,7 @@ fn ux_skill_50_a_plain_new_shared_skill_flows_by_itself() {
     let [sent] = lines(&f).try_into().unwrap();
     assert!(sent.from_ai_tool);
     assert_eq!(sent.name, "flows-new");
+    assert!(sent.added);
     skills::undo_sent_edit(&f.setup, &sent.id, fixture_skill_renderer).unwrap();
     for root in [".agents/skills", ".claude/skills"] {
         assert!(!f.setup.home.join(root).join("flows-new").exists());

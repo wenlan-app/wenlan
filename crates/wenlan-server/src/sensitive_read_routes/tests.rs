@@ -79,6 +79,8 @@ fn canonical_matrix_is_unique_and_matches_observed_handler_contracts() {
 fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
     const GLOBAL: &[(Method, &str)] = &[
         (Method::Post, "/api/knowledge/folders"),
+        (Method::Post, "/api/knowledge/folders/rename"),
+        (Method::Post, "/api/knowledge/folders/delete"),
         (Method::Get, "/api/profile"),
         (Method::Get, "/api/agents"),
         (Method::Get, "/api/agents/{name}"),

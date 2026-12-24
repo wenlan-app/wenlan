@@ -346,6 +346,8 @@ repair|post|/api/repairs/prepare-operation/status|wenlan_server::repair_prepare_
 repair|post|/api/repairs/prepare-operation/cancel|wenlan_server::repair_prepare_operation_routes::handle_prepare_cancel
 main|get|/api/knowledge/folders|wenlan_server::knowledge_routes::handle_list_knowledge_folders
 main|post|/api/knowledge/folders|wenlan_server::knowledge_routes::handle_create_knowledge_folder
+main|post|/api/knowledge/folders/delete|wenlan_server::knowledge_routes::handle_delete_knowledge_folder
+main|post|/api/knowledge/folders/rename|wenlan_server::knowledge_routes::handle_rename_knowledge_folder
 main|post|/api/pages/{id}/move|wenlan_server::page_routes::handle_move_page
 main|get|/api/source-annotations|wenlan_server::source_annotation_routes::handle_get_source_annotation
 main|post|/api/source-annotations|wenlan_server::source_annotation_routes::handle_update_source_annotation

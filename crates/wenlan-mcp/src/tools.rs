@@ -412,6 +412,8 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "page_code_basis",
     "read_entity",
     "reject_refinement",
+    "delete_folder",
+    "rename_folder",
     "restore_page_version",
     "set_page_space",
     "theme",
@@ -520,9 +522,10 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
 /// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
-/// then by `read_memory`'s (101).
+/// then by `read_memory`'s (101),
+/// then by `rename_folder`'s (76) and `delete_folder`'s (140).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 25182;
+const DESCRIPTION_BUDGET_CHARS: usize = 25398;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -2320,6 +2323,25 @@ pub struct CreateFolderParams {
     pub parent_path: String,
     #[schemars(description = "Name of the new child folder.")]
     pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenameFolderParams {
+    #[schemars(description = "The folder's current path, as list_folders shows it.")]
+    pub path: String,
+    #[schemars(description = "The folder's new name: one name, not a path.")]
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteFolderParams {
+    #[schemars(description = "The folder's current path, as list_folders shows it.")]
+    pub path: String,
+    #[schemars(
+        description = "Leave out on the first call. True only after the person agreed that the folder's pages move to Archived pages."
+    )]
+    #[serde(default)]
+    pub archive_pages: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -7474,6 +7496,76 @@ impl WenlanMcpServer {
         Ok(CallToolResult::structured(value))
     }
 
+    pub async fn rename_folder_impl(
+        &self,
+        params: RenameFolderParams,
+    ) -> Result<CallToolResult, McpError> {
+        if self.transport == TransportMode::Http {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
+            )]));
+        }
+        let request = wenlan_types::requests::RenameKnowledgeFolderRequest {
+            path: params.path,
+            name: params.name,
+        };
+        let response: wenlan_types::responses::RenameKnowledgeFolderResponse = match self
+            .client
+            .post("/api/knowledge/folders/rename", &request)
+            .await
+        {
+            Ok(response) => response,
+            // The daemon's sentence already says why and what to do instead.
+            Err(WenlanError::Api {
+                status: 404 | 409 | 422,
+                reason: Some(reason),
+            }) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "The folder was not renamed. {reason}"
+                ))]))
+            }
+            Err(error) => return Ok(tool_error(error, "rename_folder")),
+        };
+        let value = serde_json::to_value(response)
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        Ok(CallToolResult::structured(value))
+    }
+
+    pub async fn delete_folder_impl(
+        &self,
+        params: DeleteFolderParams,
+    ) -> Result<CallToolResult, McpError> {
+        if self.transport == TransportMode::Http {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
+            )]));
+        }
+        let request = wenlan_types::requests::DeleteKnowledgeFolderRequest {
+            path: params.path,
+            archive_pages: params.archive_pages,
+        };
+        let response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match self
+            .client
+            .post("/api/knowledge/folders/delete", &request)
+            .await
+        {
+            Ok(response) => response,
+            // The daemon's sentence already says why and what to do instead.
+            Err(WenlanError::Api {
+                status: 404 | 409 | 422,
+                reason: Some(reason),
+            }) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "The folder was not deleted. {reason}"
+                ))]))
+            }
+            Err(error) => return Ok(tool_error(error, "delete_folder")),
+        };
+        let value = serde_json::to_value(response)
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        Ok(CallToolResult::structured(value))
+    }
+
     pub async fn move_page_impl(&self, params: MovePageParams) -> Result<CallToolResult, McpError> {
         if self.transport == TransportMode::Http {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -9397,6 +9489,40 @@ impl WenlanMcpServer {
     }
 
     #[tool(
+        description = "Rename a page folder; its pages, drafts and files follow. Local stdio only.",
+        annotations(
+            title = "Rename folder",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename_folder(
+        &self,
+        Parameters(params): Parameters<RenameFolderParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.rename_folder_impl(params).await
+    }
+
+    #[tool(
+        description = "Delete a page folder, only when the person asks. One with pages is refused with their number: ask, then pass archive_pages. Local stdio only.",
+        annotations(
+            title = "Delete folder",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_folder(
+        &self,
+        Parameters(params): Parameters<DeleteFolderParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.delete_folder_impl(params).await
+    }
+
+    #[tool(
         description = "Move one active file page into a page folder. Only active file pages can move; page content, Space, and entities do not change. Pass the current storage_path and a stable operation_id; after a conflict re-read the page. Local stdio only.",
         annotations(
             title = "Move page",
@@ -10107,6 +10233,8 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     "dismiss_revision",
     "propose_note_change",
     "create_folder",
+    "delete_folder",
+    "rename_folder",
     "move_page",
     "set_page_space",
     "theme",
@@ -11853,6 +11981,8 @@ mod tests {
             "write_page",
             "list_folders",
             "create_folder",
+            "delete_folder",
+            "rename_folder",
             "move_page",
             "get_page_links",
             "list_entities",
@@ -15439,6 +15569,34 @@ mod tests {
             .mount(&mock)
             .await;
         Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/rename"))
+            .and(body_json(
+                serde_json::json!({"path":"notes/work", "name":"job"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "path": "notes/job"
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/rename"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "error": "“home” is already there. Pick another name.",
+                "code": "folder_name_taken"
+            })))
+            .with_priority(9)
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/delete"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "error": "“notes/job” holds pages (2).",
+                "code": "folder_has_pages",
+                "pages": 2
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
             .and(path("/api/pages/page_1/move"))
             .and(body_json(serde_json::json!({
                 "expected_storage_path":"notes/page.md",
@@ -15484,6 +15642,30 @@ mod tests {
             .structured_content
             .unwrap();
         assert_eq!(created["path"], "notes/work");
+
+        for (name, says) in [("job", "notes/job"), ("home", "Pick another name.")] {
+            let result = server
+                .rename_folder_impl(RenameFolderParams {
+                    path: "notes/work".into(),
+                    name: name.into(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(result.is_error == Some(true), name == "home");
+            assert!(format!("{result:?}").contains(says), "{result:?}");
+            assert!(!format!("{result:?}").contains("HTTP"), "{result:?}");
+        }
+
+        // The number is what `wenlan pages delete-folder` asks with.
+        let held = server
+            .delete_folder_impl(DeleteFolderParams {
+                path: "notes/job".into(),
+                archive_pages: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(held.is_error, Some(true));
+        assert!(format!("{held:?}").contains("holds pages (2)"), "{held:?}");
 
         let moved = server
             .move_page_impl(MovePageParams {
@@ -15750,6 +15932,8 @@ mod tests {
                 for name in [
                     "list_folders",
                     "create_folder",
+                    "delete_folder",
+                    "rename_folder",
                     "move_page",
                     "get_page_links",
                     "list_entities",
@@ -15763,7 +15947,12 @@ mod tests {
             }
         }
 
-        for name in ["create_folder", "move_page"] {
+        for name in [
+            "create_folder",
+            "rename_folder",
+            "delete_folder",
+            "move_page",
+        ] {
             assert!(LOCAL_ONLY_TOOL_NAMES.contains(&name));
             let server = make_server(TransportMode::Http, "agent", None);
             let refusal = server.local_only_refusal(name).expect("HTTP write refused");
@@ -20320,6 +20509,8 @@ mod tests {
             ("propose_research_dispute", (false, false, false)),
             ("read_research_dispute", (true, false, false)),
             ("recall", (false, false, false)),
+            ("delete_folder", (false, true, false)),
+            ("rename_folder", (false, false, false)),
             ("rename_page", (false, true, false)),
             ("report_space_rule_use", (false, false, false)),
             ("restore_page_version", (false, true, false)),
@@ -20759,6 +20950,8 @@ mod tests {
             "propose_research_dispute",
             "read_research_dispute",
             "recall",
+            "delete_folder",
+            "rename_folder",
             "rename_page",
             "restore_page_version",
             "reject_refinement",
@@ -20852,6 +21045,8 @@ mod tests {
             "create_folder",
             "decide_held_memory",
             "propose_personal_rules",
+            "delete_folder",
+            "rename_folder",
             "set_page_space",
         ];
         // Shows and changes nothing that belongs to a Space.

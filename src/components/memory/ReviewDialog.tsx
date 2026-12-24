@@ -218,6 +218,7 @@ function revisionReasonText(
     case "locked": return t("review.reasonLocked");
     case "background": return t("review.reasonBackground");
     case "owned": return t("review.reasonOwned");
+    case "maybe_owned": return t("review.reasonMaybeOwned");
     case "source_selection_changed": return t("review.reasonSourceSelectionChanged");
     default: return null;
   }

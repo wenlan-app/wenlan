@@ -2471,6 +2471,7 @@ fn ux_skill_50_the_printed_undo_command_undoes_an_ai_tools_save() {
             tool: String::new(),
             tools: vec!["Codex".into(), "Cursor".into()],
             from_ai_tool: true,
+            added: false,
             answer: None,
             at: 0,
         }],
