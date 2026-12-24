@@ -954,7 +954,8 @@ export default function ActivityFeed({
   const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}</>;
   // The background work is the whole library's: a team's side leaves it out.
   const background = spaces ? null : <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
-  const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
+  // The heading parts the list from the background work; with none above it, the list follows Activity as on Private.
+  const recentTitle = background ? <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2> : null;
   // A failed read of either list says so; the rows that did load stay.
   // On the person's side, a failed read of what tools read says so too.
   const readFailed = spacesRetry !== undefined
@@ -1142,7 +1143,7 @@ export default function ActivityFeed({
           )}
           {hasAgentFilter && (
             <FilterSelect
-              label={t(privateActivity ? "activityStatus.who" : "activity.filters.agent")}
+              label={t(privateActivity || spaces ? "activityStatus.who" : "activity.filters.agent")}
               items={[...agents.keys()]}
               selected={agentFilter}
               renderLabel={(id) => agents.get(id) ?? id}

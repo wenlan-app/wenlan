@@ -163,6 +163,20 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
   });
 
+  it("lays a team's side out as Private: no heading over the list, and the filter asks Who", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: "shared_person:amy", action: "store", memory_titles: ["Amy wrote"] }),
+      activity({ id: 2, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
+    ]);
+
+    renderActivityFeed(undefined, { spaces: ["Work"] });
+
+    await screen.findByText(/Mine wrote/);
+    expect(screen.queryByRole("heading", { level: 2, name: i18n.t("activityDiscoveries.recent") })).toBeNull();
+    expect(screen.getByText(i18n.t("activityStatus.who"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("activity.filters.agent"))).toBeNull();
+  });
+
   it("puts Review page changes directly under Activity and keeps its callback", async () => {
     activityMock.mockResolvedValue([]);
     const onOpenReview = vi.fn();
