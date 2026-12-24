@@ -465,8 +465,9 @@ const isUnplaced = (name: string) =>
   isUnnamedAgent(name) || (!isThePerson(name) && isThePerson(name.replace(SESSION_ID_TAIL, "")));
 
 // The name a row shows after "by"; private Activity's Who filter offers the same.
-/** The one Who entry every member's tool through the team goes under. */
-const MEMBER_TOOLS = "\nteammate-tools";
+/** The one Who entry every member's tool through the team goes under: the
+ *  teammates' AI entry, so `shared_ai:amy` and `codex@team-amy` share it. */
+const MEMBER_TOOLS = teammateKey("shared_ai:")!;
 
 /** A tool through the team, stored as `codex@team-zed`: "own" with the bare
  *  tool for yours, "member" for anyone else's, null for no team ending. */
@@ -840,8 +841,8 @@ export default function ActivityFeed({
     if (teammate) return teammate;
     // Decided on the stored name, before a team ending is dropped below.
     // Yours goes on as its plain tool; a member's all go under one entry.
-    const team = privateActivity || name === MEMBER_TOOLS ? null : teamTool(name, ownTeamIds);
-    if (name === MEMBER_TOOLS || team === "member") return MEMBER_TOOLS;
+    const team = privateActivity ? null : teamTool(name, ownTeamIds);
+    if (team === "member") return MEMBER_TOOLS;
     if (team) return toolFamily(team.own);
     if (privateActivity && isTerminal(name)) return name;
     const connection = connectedAgents.find((agent) => agent.name === name);
@@ -912,7 +913,7 @@ export default function ActivityFeed({
     if (!privateActivity) {
       return new Map(entries.map(([, { name }]) => {
         const id = toolFamily(name);
-        return [id, id === MEMBER_TOOLS ? t("activity.teammateAi") : (teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents))];
+        return [id, teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)];
       }));
     }
     const others = entries.filter(([key]) => rank(key) === 1);
