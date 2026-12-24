@@ -1163,6 +1163,8 @@ and wait for evidence that people need them.
   load, not that the skill is gone`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
 - **UX-FIND-9** `shipped` Activity says what an AI tool read in plain words.
+  On your own side it lists changes, and what tools read is one choice away,
+  under Action's Read entry; reads never push a change out of the newest 100.
   A memory title is a link only when the daemon returned an address for that
   memory. A page tag on a created, grown or updated page is a link only when
   the daemon returned that page's address; otherwise it keeps its plain title.
@@ -1184,6 +1186,7 @@ and wait for evidence that people need them.
   a held skill only while it is held`, `UX-FIND-9 folds adjacent reads by the
   same tool`, and `UX-FIND-9 uses localized plain words for a rules read`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
+  Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
 - **UX-FIND-6** `shipped` Any page of your own can be starred from its More
   menu, or by right-clicking it in a section's list. Starred pages have their
   own section on the left, under Skills and above Recent, that folds and has no
@@ -5184,8 +5187,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 - **UX-CLI-20** `shipped` `wenlan activity` shows in the terminal what the web
-  Activity screen shows: Changed, Read, and Reported by a tool, newest first
-  in each, and a part with nothing is left out. An entry says what happened, the
+  Activity screen holds: Changed, Read, and Reported by a tool, newest first
+  in each, and a part with nothing is left out; reads never push a change out. An entry says what happened, the
   item's name in quotes, the tool as the person knows it and the time (a
   request that named no tool, from the bare `wenlan` command, a hook or a
   script alike, reads "a tool with no name" in the terminal and on the web,
@@ -5218,6 +5221,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_20_kind_shows_only_that_kind`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
+  Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
 
 ## Adding to Wenlan
 

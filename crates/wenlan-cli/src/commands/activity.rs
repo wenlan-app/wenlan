@@ -80,27 +80,13 @@ pub async fn run(
     format: ResolvedFormat,
     quiet: bool,
 ) -> Result<()> {
-    let since = since(days);
-    let actions = match kind {
-        Some(Kind::Rule) => "&actions=skill_read,personal_rules_read,skill_reported",
-        Some(Kind::Skill) => "&actions=held_skill_read",
-        _ => "",
-    };
-    let first = if actions.is_empty() {
-        "&changes_only=true"
-    } else {
-        actions
-    };
-    let mut rows = client.activities_since(since, ROWS, first).await?;
-    let (since, note) = cut(&rows, since, days, kind, "what happened");
-    let mut not_read: Vec<String> = note.into_iter().collect();
-    if actions.is_empty() {
-        // Reads far outnumber changes, so they come in a list of their own
-        // and cannot push a change past the row limit.
-        let all = client.activities_since(since, ROWS, "").await?;
-        not_read.extend(cut(&all, since, days, kind, "what AI tools read").1);
-        rows = with_reads(rows, all);
-    }
+    let (rows, since, mut not_read) = listed(
+        |since, query: String| async move { client.activities_since(since, ROWS, &query).await },
+        since(days),
+        days,
+        kind,
+    )
+    .await?;
     let was_cut = !not_read.is_empty();
     let tools = match client.list_agents().await {
         Ok(agents) => agents
@@ -156,6 +142,39 @@ pub async fn run(
         print!("{}", shown(&found, days, kind, format)?);
     }
     Ok(())
+}
+
+/// The rows to show, how far back they reach, and what could not be read.
+async fn listed<F, Fut>(
+    fetch: F,
+    since: i64,
+    days: u32,
+    kind: Option<Kind>,
+) -> Result<(Vec<AgentActivityRow>, i64, Vec<String>)>
+where
+    F: Fn(i64, String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<AgentActivityRow>>>,
+{
+    let actions = match kind {
+        Some(Kind::Rule) => "&actions=skill_read,personal_rules_read,skill_reported",
+        Some(Kind::Skill) => "&actions=held_skill_read",
+        _ => "",
+    };
+    // Reads far outnumber changes, so they come in a list of their own: they
+    // cannot push a change past the row limit, and only changes set the cutoff.
+    let rows = fetch(since, format!("{actions}&changes_only=true")).await?;
+    let (since, note) = cut(&rows, since, days, kind, "what happened");
+    let mut not_read: Vec<String> = note.into_iter().collect();
+    match fetch(since, actions.into()).await {
+        Ok(all) => {
+            not_read.extend(cut(&all, since, days, kind, "what AI tools read").1);
+            Ok((with_reads(rows, all), since, not_read))
+        }
+        Err(error) => {
+            not_read.push(format!("what AI tools read ({error:#})"));
+            Ok((rows, since, not_read))
+        }
+    }
 }
 
 /// The changes, then every row of `all` they do not already hold.
@@ -876,6 +895,52 @@ mod tests {
         assert!(
             out.contains("Kept change") && out.contains("Looked up"),
             "{out}"
+        );
+    }
+
+    /// A daemon that answers a changes-only list without reads.
+    fn daemon(
+        rows: Vec<AgentActivityRow>,
+        reads_fail: bool,
+    ) -> impl Fn(i64, String) -> std::future::Ready<Result<Vec<AgentActivityRow>>> {
+        move |since, query| {
+            let only = query.contains("changes_only=true");
+            if reads_fail && !only {
+                return std::future::ready(Err(anyhow::anyhow!("connection reset")));
+            }
+            std::future::ready(Ok(rows
+                .iter()
+                .filter(|row| row.timestamp >= since)
+                .filter(|row| !only || !row.action.ends_with("_read"))
+                .cloned()
+                .collect()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_kinds_reads_cannot_push_its_changes_out() {
+        let start = since(1);
+        let mut rows: Vec<_> = (0..ROWS as i64)
+            .map(|at| row(start + 10 + at, "codex", "skill_read", "page_r", "Rules"))
+            .collect();
+        rows.push(row(start + 1, "codex", "skill_reported", "page_r", "Rules"));
+        let (listed, cutoff, _) = listed(daemon(rows, false), start, 1, Some(Kind::Rule))
+            .await
+            .unwrap();
+        // The change, and every undo record from the day, are still listed.
+        assert_eq!(cutoff, start);
+        assert!(listed.iter().any(|row| row.action == "skill_reported"));
+    }
+
+    #[tokio::test]
+    async fn the_changes_stay_when_the_reads_cannot_be_read() {
+        let start = since(1);
+        let rows = vec![row(start + 1, "codex", "store", "mem_1", "Kept change")];
+        let (listed, _, not_read) = listed(daemon(rows, true), start, 1, None).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            not_read,
+            vec!["what AI tools read (connection reset)".to_string()]
         );
     }
 

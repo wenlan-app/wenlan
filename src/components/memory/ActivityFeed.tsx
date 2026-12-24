@@ -15,7 +15,7 @@ import {
   type PageVersionChange,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
-import { activityVisitStart, isNewSave, markPageShown, markSavesShown, moveActivityVisit } from "../../lib/lastLooked";
+import { activityVisitStart, isNewSave, markPageShown, markSavesShown, moveActivityVisit, READS_SEEN } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
@@ -399,6 +399,9 @@ function groupActivities<T extends AgentActivityItem>(items: T[]): [TimeGroup, T
   return order.filter((g) => groups.has(g)).map((g) => [g, groups.get(g)!]);
 }
 
+// What a tool only read. The person's side lists the rest, and these behind Action.
+const readActions = new Set(["search", "read", "page_read", "skill_read", "personal_rules_read", "held_skill_read"]);
+
 const foldableReadActions = new Set([
   "skill_read",
   "page_read",
@@ -609,22 +612,38 @@ export default function ActivityFeed({
   const [foldOpen, setFoldOpen] = useState<boolean>(openBackground ?? false);
   // Events after the visit's start are new. Ids only grow. An object, so a new
   // visit that starts at the same event still renders: save rows ask again.
-  const [visit, setVisit] = useState(() => ({ start: activityVisitStart() }));
-  const visitStart = visit.start;
+  // Reads have a start of their own: neither counts the other as seen.
+  const [visit, setVisit] = useState(() => ({ start: activityVisitStart(), reads: activityVisitStart(true) }));
   // The row's new visit starts once, as soon as this is known to be the
   // person's side, and before what is shown counts as seen.
   const visitAsked = useRef(newVisit);
   useLayoutEffect(() => {
     if (!visitAsked.current || !privateActivity) return;
     visitAsked.current = undefined;
-    setVisit({ start: moveActivityVisit() });
+    setVisit({ start: moveActivityVisit(), reads: activityVisitStart(true) });
   }, [privateActivity]);
+  const [agentFilter, setAgentFilter] = useState<string | null>(null);
+  const [actionFilter, setActionFilter] = useState<string | null>(null);
+  const readsLabel = t("activity.filters.reads");
+  // The person's side lists changes; Action's read entry lists what tools read.
+  const readView = privateActivity && actionFilter === readsLabel;
+  const visitStart = readView ? visit.reads : visit.start;
+  // Every event. On the person's side, only its reads are listed.
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
     queryFn: () => listAgentActivity(NEWEST_EVENTS),
     refetchInterval: 15000,
     staleTime: 30000,
   });
+  // Changes alone, so newer reads cannot push one past the newest 100.
+  const changesQuery = useQuery({
+    queryKey: ["agentActivity", "changes"],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, true),
+    enabled: privateActivity,
+    refetchInterval: 15000,
+    staleTime: 30000,
+  });
+  const listQuery = privateActivity && !readView ? changesQuery : activityQuery;
   const savesQuery = useQuery({
     queryKey: ["recentPageVersions"],
     queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
@@ -635,28 +654,37 @@ export default function ActivityFeed({
     refetchOnMount: "always",
   });
   const saves = privateActivity ? savesQuery.data ?? [] : [];
-  const events = activityQuery.data ?? [];
+  const events = (privateActivity ? changesQuery.data : activityQuery.data) ?? [];
+  const reads = privateActivity ? (activityQuery.data ?? []).filter((item) => readActions.has(item.action)) : [];
   const stoodFor = savedEvents(events, saves);
-  const activities: ActivityRow[] = !privateActivity ? events : [
+  const changeRows: ActivityRow[] = !privateActivity ? events : [
     ...events.filter((item) => !stoodFor.has(item)),
     ...saves.map(saveRow),
   ].sort((a, b) => b.timestamp - a.timestamp).slice(0, NEWEST_EVENTS);
+  const activities: ActivityRow[] = readView ? reads : changeRows;
   const [change, setChange] = useState<SeenChange | null>(null);
-  const [agentFilter, setAgentFilter] = useState<string | null>(null);
-  const [actionFilter, setActionFilter] = useState<string | null>(null);
-  // What this visit puts on screen counts as seen: the newest event shown, so
-  // an event not shown, or hidden by a filter, stays new next time. A visit
-  // that showed nothing is recorded too (0).
-  const unfiltered = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter;
-  // The list is up once the events are read, or could not be; on the person's
-  // side, once this visit's read of the saves has answered or failed too.
-  const listPending = (activityQuery.isLoading && activityQuery.data === undefined)
-    || (privateActivity && !savesQuery.isFetchedAfterMount);
-  const shown = unfiltered && !listPending ? activityQuery.data : undefined;
+  // What this visit puts on screen counts as seen: the newest change shown, or
+  // with Action's read entry the newest read, each in its own record. What is
+  // not shown, or hidden by a filter, stays new next time. A visit that showed
+  // nothing is recorded too (0).
+  const unfiltered = privateActivity && !knowledgeOpen && !agentFilter;
+  // The list is up once its events are read, or could not be; for changes on
+  // the person's side, once this visit's read of the saves has answered or failed too.
+  const listPending = (listQuery.isLoading && listQuery.data === undefined)
+    || (privateActivity && !readView && !savesQuery.isFetchedAfterMount);
+  // Only the events on screen: your own saves can push older ones off the list.
+  const shown = unfiltered && !actionFilter && !listPending && changesQuery.data
+    ? changeRows.filter((row) => !row.save)
+    : undefined;
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
   }, [newestShownId]);
+  const readsShown = unfiltered && readView && !listPending && activityQuery.data ? reads : undefined;
+  const newestReadId = readsShown && Math.max(0, ...readsShown.map((item) => item.id));
+  useEffect(() => {
+    if (newestReadId !== undefined) markPageShown("private", READS_SEEN, newestReadId);
+  }, [newestReadId]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,
@@ -784,14 +812,15 @@ export default function ActivityFeed({
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const a of activities) {
+    for (const a of changeRows) {
       const label = actionLabel(a.action, t);
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
-    return [...counts.entries()]
+    const labels = [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([label]) => label);
-  }, [activities, t]);
+    return reads.length > 0 ? [...labels, readsLabel] : labels;
+  }, [changeRows, reads.length, readsLabel, t]);
 
   // Reset filters if their selected value no longer appears in the feed
   // (e.g., paginated out after a refetch). The agent filter also clears once
@@ -819,11 +848,11 @@ export default function ActivityFeed({
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !byWriter(a.agent_name, agentFilter)) return false;
-    if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
+    if (actionFilter && !readView && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
   // Every save row on screen counts as seen, whatever is filtered.
-  const shownSaves = privateActivity && !knowledgeOpen && !listPending && savesQuery.data
+  const shownSaves = privateActivity && !readView && !knowledgeOpen && !listPending && savesQuery.data
     ? visibleActivities.flatMap((item) => (item.save ? [saveId(item.save)] : [])).join("\n")
     : undefined;
   useEffect(() => {
@@ -867,7 +896,9 @@ export default function ActivityFeed({
   const background = <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
   const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
   // A failed read of either list says so; the rows that did load stay.
-  const readFailed = activityQuery.isError || (privateActivity && savesQuery.isError);
+  // On the person's side, a failed read of what tools read says so too.
+  const readFailed = activityQuery.isError
+    || (privateActivity && !readView && (changesQuery.isError || savesQuery.isError));
   const eventsError = readFailed ? (
     <div role="alert" className="flex flex-col items-start gap-3">
       <p>{t("activityStatus.eventsError")}</p>
@@ -875,7 +906,10 @@ export default function ActivityFeed({
         type="button"
         onClick={() => {
           void activityQuery.refetch();
-          if (privateActivity) void savesQuery.refetch();
+          if (privateActivity && !readView) {
+            void changesQuery.refetch();
+            void savesQuery.refetch();
+          }
         }}
       >
         {t("activityStatus.readAgain")}
@@ -971,7 +1005,8 @@ export default function ActivityFeed({
       ? t("activity.empty.noAgent", { agent: agentLabelForMessage })
       : null;
 
-  const hasActionFilter = actions.length > 1;
+  // Reads stay one choice away even when nothing has changed.
+  const hasActionFilter = actions.length > 1 || (privateActivity && reads.length > 0);
   const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
@@ -1006,7 +1041,7 @@ export default function ActivityFeed({
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
-                feed={activityQuery}
+                feed={listQuery}
                 onSeeChange={setChange}
               />
             ))}
@@ -1080,7 +1115,7 @@ export default function ActivityFeed({
             {t("activity.filters.clear")}
           </button>
         </div>
-      ) : null}
+      ) : grouped.length === 0 ? noHistory : null}
       {privateActivity && visitStart !== undefined ? (
         <div className="flex flex-col gap-8">
           {([
@@ -1094,7 +1129,7 @@ export default function ActivityFeed({
           ))}
         </div>
       ) : timeSections(grouped)}
-      {grouped.length > 0 && activities.length >= NEWEST_EVENTS && (
+      {grouped.length > 0 && (readView ? activityQuery.data?.length ?? 0 : activities.length) >= NEWEST_EVENTS && (
         <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
           {t("activity.newestOnly", { events: NEWEST_EVENTS })}
         </p>
@@ -1109,7 +1144,7 @@ export default function ActivityFeed({
         {pageHeader}
         {eventsError}
         {listPending ? eventsLoading
-          : activities.length > 0 ? feed
+          : activities.length > 0 || reads.length > 0 ? feed
           : readFailed ? null : noHistory}
         <details className="mem-activity-background-details" open={foldOpen}
           onToggle={(event) => setFoldOpen(event.currentTarget.open)}>

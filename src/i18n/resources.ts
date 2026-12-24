@@ -3677,6 +3677,8 @@ const en = {
       action: "Action",
       agent: "Agent",
       clear: "Clear filters",
+      // The Action entry for what AI tools read, kept out of the list of changes.
+      reads: "Read",
     },
     actions: {
       store: "Remember",
@@ -8431,6 +8433,7 @@ const zhHans = {
       action: "动作",
       agent: "代理",
       clear: "清除筛选",
+      reads: "读取",
     },
     actions: {
       store: "记住",
@@ -13160,6 +13163,7 @@ const zhHant = {
       action: "動作",
       agent: "代理",
       clear: "清除篩選",
+      reads: "讀取",
     },
     actions: {
       store: "記住",
