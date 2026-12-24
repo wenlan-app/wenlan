@@ -16,9 +16,10 @@ shadow, few accent colors. The text is the loudest thing on the screen.
 ## Color
 
 Always use a token, never a color value in a component. People can install custom
-themes, which work by changing the tokens. `src/cssTokenGuard.test.ts` fails on a
-color written in a `.ts` or `.tsx` file, apart from black shadows and a short list
-of exceptions. It does not check colors in CSS files, so take care there.
+themes, which work by changing the tokens. `src/cssTokenGuard.test.ts` fails when
+a quoted value in a `.ts` or `.tsx` file is just a hex or rgb color, apart from
+black and a short list of exceptions. It misses a color inside a longer value
+(`"1px solid #abc"`, `bg-[#abc]`) and colors in CSS files, so take care there.
 
 | Use | Token | Dark | Light |
 |---|---|---|---|
@@ -28,7 +29,7 @@ of exceptions. It does not check colors in CSS files, so take care there.
 | Supporting text | `--mem-text-secondary` | `#C9C8D1` | `#586174` |
 | Borders | `--mem-border` | `#333A4B` | `#E3E7EE` |
 | Primary buttons, selected items | `--mem-accent-indigo` | `#A9AEF2` | `#5E58C8` |
-| Focus outlines, page highlights | `--mem-accent-page` | `#8FB3EA` | `#5E58C8` |
+| Page highlights, focus outlines on page and Wiki screens | `--mem-accent-page` | `#8FB3EA` | `#5E58C8` |
 | Text on the accent | `--mem-text-on-accent` | `#11131A` | `#FFFFFF` |
 | Links in reading text | `--mem-link` | `#9095D8` | `#5E58C8` |
 
@@ -37,6 +38,8 @@ of exceptions. It does not check colors in CSS files, so take care there.
 - The `--kg-*` colors name kinds of things (a person, a project) on the map and on
   their own pages. Do not use them as decoration.
 - For a lighter tint, mix a token with `color-mix(...)` instead of adding a color.
+- The shared settings controls use `--mem-focus-ring` for their focus outline. Match
+  the screen you are on.
 - Check both themes. The app follows the computer's setting until the person picks
   one.
 
@@ -82,7 +85,7 @@ Aim for an element not to share the corner size of the box it sits in.
 
 | Token | Size | For |
 |---|---|---|
-| `--mem-radius-lg` | 12px | Cards, panels, dialogs, toasts |
+| `--mem-radius-lg` | 12px | Cards, panels, most dialogs |
 | `--mem-radius-md` | 8px | Shared buttons and inputs, cards inside cards |
 | `--mem-radius-sm` | 6px | Badges, small buttons, menus, controls on Wiki, Space and page screens |
 | `--mem-radius-full` | round | Pills, dots, switches |
