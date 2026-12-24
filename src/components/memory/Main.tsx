@@ -1502,7 +1502,9 @@ export default function Main({
       workspaceSide.current = key;
       primaryDraftIdentityByTab.current = new Map(kept?.drafts);
       updateNoteTabs(left.tabs);
-      updateHistory([...(kept?.past ?? []), ...(inSettings && kept ? [kept.view] : [])].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
+      // Behind Settings: the screen that side showed, or a new team's Activity.
+      const behindSettings: View[] = !inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" }] : [];
+      updateHistory([...(kept?.past ?? []), ...behindSettings].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
       secondaryGroupRef.current?.restore(kept?.right && {
         ...kept.right, tabs: right.tabs,
         view: kept.right.view && !right.isGone(kept.right.view) ? kept.right.view : right.tabs[0]?.view ?? null,

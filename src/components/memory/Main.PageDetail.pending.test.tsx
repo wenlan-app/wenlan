@@ -155,8 +155,8 @@ vi.mock("./DistillReviewPanel", async () => {
     </>;
   } };
 });
-vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void }) => (
-  <div data-testid="settings-page"><button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button></div>
+vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void; onBack?: () => void }) => (
+  <div data-testid="settings-page"><button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button><button type="button" onClick={props.onBack}>Settings back</button></div>
 ) }));
 vi.mock("../SetupWizard", () => ({ SetupWizard: () => <div /> }));
 vi.mock("./Sidebar", () => ({
@@ -984,6 +984,9 @@ describe("Main published PageDetail navigation guards", () => {
       // Written again once the tabs have followed to the team.
       await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("team:t1"));
       expect(settings).toBeInTheDocument();
+      // Back from Settings opens the new team's Activity, not Private's last screen.
+      fireEvent.click(screen.getByRole("button", { name: "Settings back" }));
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

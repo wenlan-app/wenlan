@@ -9,8 +9,8 @@
   pointer-events: none;
 }
 
-/* The narrow sidebar drawer covers the content area: the intro waits behind it. */
-body:has(.memory-sidebar[data-sidebar-overlay="true"]) .tab-intro-anchor {
+/* A team's narrow sidebar drawer covers its Activity: the intro waits behind it. */
+body:has(.memory-sidebar[data-sidebar-overlay="true"][data-side="team"]) .tab-intro-anchor {
   visibility: hidden;
 }
 
