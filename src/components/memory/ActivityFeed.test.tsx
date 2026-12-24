@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
@@ -610,6 +610,61 @@ describe("private Activity", () => {
     expect(activityVisitStart()).toBe(2);
   });
 
+  it("forgets the seen mark and the visit once a list just read shows the library was reset or swapped", async () => {
+    // The mark and this tab's visit are another library's, far ahead of this one.
+    markPageShown("private", "activity-id", 100);
+    moveActivityVisit();
+    let answer!: (items: AgentActivityItem[]) => void;
+    activityMock.mockReturnValue(new Promise<AgentActivityItem[]>((resolve) => { answer = resolve; }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["agentActivity"], [read(2, 50, "Kept")], { updatedAt: 0 });
+    render(<QueryClientProvider client={queryClient}><ActivityFeed onNavigateMemory={vi.fn()} privateActivity /></QueryClientProvider>);
+
+    // A list kept from before says nothing yet.
+    await screen.findByText(/“Kept”/);
+    expect(pageLastShown("private", "activity-id")).toBe(100);
+
+    await act(async () => answer([read(3, 10, "Fresh"), read(2, 50, "Kept")]));
+
+    await waitFor(() => expect(pageLastShown("private", "activity-id")).toBe(3));
+    expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
+    expect(activityVisitStart()).toBe(3);
+  });
+
+  it.each(["while this tab's list is on its way", "after this tab read its list"] as const)("keeps the mark another tab moves on %s", async (when) => {
+    markPageShown("private", "activity-id", 5);
+    let answer!: (items: AgentActivityItem[]) => void;
+    activityMock.mockReturnValue(new Promise<AgentActivityItem[]>((resolve) => { answer = resolve; }));
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    if (when === "while this tab's list is on its way") markPageShown("private", "activity-id", 8);
+    await act(async () => answer([read(5, 10, "Mine", "person"), read(4, 50, "Tool's")]));
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    if (when === "after this tab read its list") markPageShown("private", "activity-id", 8);
+    // A filter shows the list already held, not one just read.
+    await userEvent.selectOptions(who, "Codex");
+    await userEvent.selectOptions(who, "Who");
+
+    expect(pageLastShown("private", "activity-id")).toBe(8);
+  });
+
+  it("drops this tab's visit start once another tab's reset left the seen mark below it", async () => {
+    markPageShown("private", "activity-id", 100);
+    moveActivityVisit();
+    activityMock.mockResolvedValue([read(100, 200, "Old")]);
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByRole("heading", { name: "Earlier" });
+
+    // Another tab read the swapped library: it forgot the mark and wrote its own.
+    localStorage.clear();
+    markPageShown("private", "activity-id", 3);
+    activityMock.mockResolvedValue([read(4, 10, "Fresh"), read(3, 50, "Kept")]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+
+    await screen.findByText(/“Fresh”/);
+    expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
+  });
+
   it("splits nothing into new and earlier before any visit was recorded", async () => {
     activityMock.mockResolvedValue([read(1, 10, "Plan")]);
 
@@ -658,6 +713,32 @@ describe("private Activity", () => {
 
     renderActivityFeed(undefined, { privateActivity: true, openBackground: true });
     expect((await screen.findByText("Steeping and suggestions")).closest("details")!.open).toBe(true);
+  });
+
+  it("opens the fold again for another link while Activity is open", async () => {
+    activityMock.mockResolvedValue([]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const feed = (openBackground?: object) => (
+      <QueryClientProvider client={queryClient}><ActivityFeed onNavigateMemory={vi.fn()} privateActivity openBackground={openBackground} /></QueryClientProvider>
+    );
+    const { rerender, container } = render(feed());
+    const fold = () => container.querySelector("details")!;
+    await screen.findByText("Steeping and suggestions");
+
+    rerender(feed({}));
+    expect(fold().open).toBe(true);
+
+    fold().open = false;
+    fireEvent(fold(), new Event("toggle"));
+    rerender(feed({}));
+    expect(fold().open).toBe(true);
+
+    // Knowledge check stands in the fold's place: the link closes it.
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("knowledgeCheck.title") }));
+    await screen.findByRole("button", { name: "Check back" });
+    rerender(feed({}));
+    expect(screen.queryByRole("button", { name: "Check back" })).toBeNull();
+    expect(fold().open).toBe(true);
   });
 
   it("says running on the fold's line and in the section for an import with no AI model", async () => {

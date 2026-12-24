@@ -366,6 +366,17 @@ describe("person key (UX-SKILL-13)", () => {
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
+  it("declining a suggested note change goes out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("dismiss_note_proposal", { id: "n1" });
+    const [[path, init]] = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect([path, init.method]).toEqual(["/api/notes/proposals/n1", "DELETE"]);
+    expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
   it("joining a team, and following one of its Spaces, goes out as the person", async () => {
     const { liveInvoke } = await import("./live-invoke");
     vi.stubGlobal("__WENLAN_WEB__", true);

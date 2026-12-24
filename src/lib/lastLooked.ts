@@ -67,6 +67,23 @@ export function activityVisitStart(): number | undefined {
   return moveActivityVisit();
 }
 
+/**
+ * A newest Activity event below the seen mark means the library was reset or
+ * swapped: forgets the mark and the tab's visit, and answers true. `seen` is
+ * the mark as it was before that list was asked for.
+ */
+export function forgetActivitySeenAbove(newest: number, seen: number): boolean {
+  if (newest >= seen) return false;
+  try {
+    globalThis.localStorage.removeItem(pageKey("private", "activity-id"));
+    globalThis.sessionStorage.removeItem(VISIT_KEY);
+    listeners.forEach((listener) => listener());
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+  return true;
+}
+
 /** Forgets every page's record, for the next person in this browser. */
 export function forgetPagesShown(): void {
   try {
