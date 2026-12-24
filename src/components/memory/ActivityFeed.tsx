@@ -621,9 +621,9 @@ export default function ActivityFeed({
   // that showed nothing is recorded too (0).
   const unfiltered = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter;
   // The list is up once the events are read, or could not be; on the person's
-  // side, once the saves have answered or failed too.
+  // side, once this visit's read of the saves has answered or failed too.
   const listPending = (activityQuery.isLoading && activityQuery.data === undefined)
-    || (privateActivity && !savesQuery.isFetched);
+    || (privateActivity && !savesQuery.isFetchedAfterMount);
   const shown = unfiltered && !listPending ? activityQuery.data : undefined;
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {

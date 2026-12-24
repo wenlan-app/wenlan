@@ -1015,6 +1015,31 @@ describe("private Activity", () => {
     expect(screen.queryByText("Page p1")).toBeNull();
   });
 
+  it("waits for the reread on a return visit before showing or marking cached saves", async () => {
+    activityMock.mockResolvedValue([]);
+    let answer!: (saves: ReturnType<typeof save>[]) => void;
+    versionsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // The list as the last visit left it; p1 has been archived since.
+    queryClient.setQueryData(["recentPageVersions"], [save("p1", 2, 100)]);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ActivityFeed onNavigateMemory={vi.fn()} privateActivity />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(queryClient.getQueryState(["agentActivity"])?.status).toBe("success"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(screen.getByText("Loading recent activity\u2026")).toBeInTheDocument();
+    expect(screen.queryByText("Page p1")).toBeNull();
+    expect(pageLastShown("private", "p1:2")).toBeUndefined();
+
+    await act(async () => answer([save("p2", 1, 5, "person_create")]));
+    expect(await screen.findByText("Page p2")).toBeInTheDocument();
+    await waitFor(() => expect(pageLastShown("private", "p2:1")).toBeDefined());
+    expect(pageLastShown("private", "p1:2")).toBeUndefined();
+  });
+
   it("shows loading, not an empty history, until your saves have answered", async () => {
     activityMock.mockResolvedValue([]);
     let answer!: (saves: never[]) => void;
