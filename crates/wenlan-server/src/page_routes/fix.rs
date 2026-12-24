@@ -43,6 +43,17 @@ pub async fn handle_fix_page_range(
     headers: HeaderMap,
     Json(req): Json<FixPageRangeRequest>,
 ) -> Result<Json<FixPageRangeResponse>, ServerError> {
+    // An unknown Space is answered as on every page route (422); a known
+    // one still means the call came through a Space's tools.
+    if header_space.is_some() {
+        let db = state
+            .read()
+            .await
+            .db
+            .clone()
+            .ok_or(ServerError::DbNotInitialized)?;
+        crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    }
     // The person check runs before Claude Code is looked for, so an AI tool
     // or a teammate never starts it.
     if actor.is_some() || header_space.is_some() || !is_local_person(&headers) {

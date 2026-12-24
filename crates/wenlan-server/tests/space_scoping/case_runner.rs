@@ -479,7 +479,8 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // listed and answered in the AI tool's question box adds two more.
     // Reading one memory whole adds one scoped reader. The Spaces the team
     // host's library holds, for its owner's status, add one more Global route.
-    assert_eq!(rows.len(), 239);
+    // Fix now on a selected stretch of a page adds one scoped writer.
+    assert_eq!(rows.len(), 240);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
@@ -490,7 +491,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        132
+        133
     );
     assert_eq!(
         rows.iter()

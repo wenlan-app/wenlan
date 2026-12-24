@@ -377,6 +377,7 @@ async fn a_page_changed_meanwhile_keeps_the_persons_edit_and_writes_no_fix() {
 #[tokio::test]
 async fn only_the_person_may_ask_and_a_refused_caller_starts_nothing() {
     let (scratch, id) = scratch().await;
+    scratch.db.create_space("Work", None, false).await.unwrap();
     let req = fix_of_first(&scratch, &id).await;
     let body = serde_json::to_value(&req).unwrap();
     let uri = format!("/api/pages/{id}/fix");
