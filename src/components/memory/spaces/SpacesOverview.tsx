@@ -98,8 +98,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const pendingRef = useRef(new Set<string>());
   const query = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
   const shares = useShares();
-  const listedTeams = useListedTeamLibraries();
-  const hasJoinedTeams = listedTeams.length > 0;
+  const hasJoinedTeams = useListedTeamLibraries(filter).length > 0;
   const scope = useScope();
   const pagesQuery = useQuery({
     queryKey: ["spaces-page-counts"],
@@ -198,9 +197,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
     ? { own: confirmed, groups: [] }
     : groupTeamSpaces(confirmed, shares.data);
   const hasFilter = filter.trim().length > 0;
-  const teamMatches = listedTeams.some(({ library }) => library.state === "ready"
-    && library.spaces.some(({ space }) => space.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())));
-  const noResults = hasFilter && suggested.length === 0 && confirmed.length === 0 && !teamMatches;
+  const noResults = hasFilter && suggested.length === 0 && confirmed.length === 0 && !hasJoinedTeams;
   const pendingCreate = pendingIds.includes("create");
 
   return (
@@ -278,9 +275,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
       {mutationFailed ? <p className="spaces-error" role="alert">{props.labels.mutationError}</p> : null}
       {query.isPending && lastGood === null ? null : (
         <>
-          {ownConfirmed.length > 0 || (teamGroups.length === 0 && !(scope.team && hasJoinedTeams && !noResults)) ? (
+          {ownConfirmed.length > 0 || (teamGroups.length === 0 && !(scope.team && hasJoinedTeams)) ? (
           <div className={teamGroups.length > 0 || hasJoinedTeams ? "spaces-team-group" : undefined}>
-            {teamGroups.length > 0 || hasJoinedTeams ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
+            {!scope.team && (teamGroups.length > 0 || hasJoinedTeams) ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
           <ConfirmedSpaces
             hostedSpaces={hostedSpaces}
             spaces={ownConfirmed}

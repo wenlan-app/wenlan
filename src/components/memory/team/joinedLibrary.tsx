@@ -31,17 +31,28 @@ export function teamName(team: JoinedTeamLibrary["team"], fallback: string): str
   return team?.name?.trim() || fallback;
 }
 
-/** The teams whose Spaces the Spaces list shows. The team this computer hosts
- *  shows on its own side only. */
-export function useListedTeamLibraries(): JoinedTeamLibraries["teams"] {
+/** The teams whose Spaces the Spaces list shows, with the filter's Spaces only.
+ *  The team this computer hosts shows on its own side only. On a team's side,
+ *  or under a filter, a team with nothing to list is left out. */
+export function useListedTeamLibraries(filter: string): JoinedTeamLibraries["teams"] {
   const query = useJoinedTeamLibrary();
   const scope = useScope();
+  const wanted = filter.trim().toLocaleLowerCase();
   const [newSidebar] = useExperiment("new-sidebar");
   const scopedWeb = isWebBuild() && !isTeamMemberMode() && newSidebar;
   return (query.data?.teams ?? []).filter(({ team }) => {
     const shown = !!scope.team && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id);
     const hosted = scope.teams.some((group) => group.hosted && group.team?.id === team?.id);
     return shown || (!hosted && !scopedWeb);
+  }).flatMap((joined) => {
+    if (joined.library.state !== "ready") return [joined];
+    const library = {
+      ...joined.library,
+      team_pages: wanted ? [] : joined.library.team_pages ?? [],
+      spaces: joined.library.spaces.filter(({ space }) => space.name.toLocaleLowerCase().includes(wanted)),
+    };
+    const empty = library.team_pages.length === 0 && library.spaces.length === 0;
+    return empty && (wanted || scope.team) ? [] : [{ ...joined, library }];
   });
 }
 
@@ -55,8 +66,8 @@ export function JoinedTeamLibraryGroups({
 }) {
   const { t } = useTranslation();
   const query = useJoinedTeamLibrary();
-  const groups = useListedTeamLibraries();
-  const wanted = filter.trim().toLocaleLowerCase();
+  const groups = useListedTeamLibraries(filter);
+  const scope = useScope();
 
   if (groups.length === 0) return null;
 
@@ -67,7 +78,7 @@ export function JoinedTeamLibraryGroups({
         const teamId = joined.team?.id ?? `joined-team-${index}`;
         return (
           <section className="spaces-team-group team-library-group" data-testid="team-joined-library" key={teamId}>
-            <h2 className="spaces-group-title team-library-group-title">{t("team.joinedGroup", { team: name })}</h2>
+            {scope.team?.hosted ? null : <h2 className="spaces-group-title team-library-group-title">{t("team.joinedGroup", { team: name })}</h2>}
             {linkEnded(joined.library) ? (
               <p className="team-library-unreachable" role="status">{t("team.joinedLinkEnded", { team: name })}</p>
             ) : joined.library.state === "unreachable" ? (
@@ -77,13 +88,13 @@ export function JoinedTeamLibraryGroups({
               </div>
             ) : (
               <div className="team-library-spaces">
-                {!wanted && (joined.library.team_pages?.length ?? 0) > 0 && (
+                {(joined.library.team_pages?.length ?? 0) > 0 && (
                   <section className="team-library-space" aria-label={t("team.joinedWholeTeam")}>
                     <h3 className="team-library-space-name">{t("team.joinedWholeTeam")}</h3>
                     <JoinedLibraryPages pages={joined.library.team_pages ?? []} teamId={teamId} onOpenPage={onOpenPage} />
                   </section>
                 )}
-                {joined.library.spaces.filter(({ space }) => space.name.toLocaleLowerCase().includes(wanted)).map((space) => (
+                {joined.library.spaces.map((space) => (
                   <JoinedLibrarySpace key={space.space.id} space={space} teamId={joined.team?.id} onOpenPage={onOpenPage} />
                 ))}
               </div>

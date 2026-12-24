@@ -76,6 +76,33 @@ describe("SpacesOverview team groups", () => {
     fireEvent.click(screen.getByRole("button", { name: "Launch plan" }));
     expect(open).toHaveBeenCalledWith("t1", "page-1");
     expect(select).not.toHaveBeenCalled();
+    // The side already says which team: no second title, and none says Private.
+    expect(screen.queryByRole("heading", { name: "Private" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Acme/ })).not.toBeInTheDocument();
+  });
+
+  it("UX-SHARE-5 adds nothing below the hosted team's Spaces while its library is empty", async () => {
+    api.listShares.mockResolvedValue([]);
+    api.teamJoinedLibrary.mockResolvedValue({
+      teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", team_pages: [], spaces: [] } }],
+    });
+    const scope: ScopeState = {
+      teams: [],
+      team: { key: "hosted", team: { id: "t1", name: "Acme" }, hosted: true, owner: true, host: null, shares: [] },
+      setScope: () => undefined,
+      teamSpaces: new Set(["Product"]),
+      inScope: (name) => name === "Product",
+      teamWritable: [],
+    };
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <ScopeProvider value={scope}><SpacesOverview labels={labels} onSelectSpace={() => undefined} /></ScopeProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Product");
+    await waitFor(() => expect(api.teamJoinedLibrary).toHaveBeenCalled());
+    expect(screen.queryByRole("heading", { name: "Private" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument();
   });
 
   it("titles the person's own Spaces only when a team group exists", async () => {

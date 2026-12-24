@@ -1249,7 +1249,7 @@ export default function Main({
       : recentSearchItems.slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
-    displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
+    displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && joinedSearch.isPending)
   );
   // Conversation words are best effort: an older daemon without the route,
   // or a transcript that moved, leaves that group empty rather than failing.
