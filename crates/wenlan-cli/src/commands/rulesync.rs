@@ -1725,6 +1725,18 @@ fn review_item(mut items: Vec<RulesReviewItem>, id: &str) -> Result<RulesReviewI
     }
 }
 
+/// The line a person named: the one with exactly this ID, else the only one
+/// whose ID starts with it. A full ID always finds its own line, also when a
+/// longer ID that starts the same (`eli5-zh` after `eli5`) is listed first.
+fn named<'a, T>(lines: &'a [T], id: &str, line_id: impl Fn(&T) -> &str) -> Option<&'a T> {
+    if let Some(exact) = lines.iter().find(|line| line_id(line) == id) {
+        return Some(exact);
+    }
+    let mut found = lines.iter().filter(|line| line_id(line).starts_with(id));
+    let line = found.next()?;
+    found.next().is_none().then_some(line)
+}
+
 /// The update Wenlan took by itself that a person named by its ID or the
 /// start of it, when nothing waiting for review is meant.
 fn updated_line<'a>(
@@ -1734,9 +1746,7 @@ fn updated_line<'a>(
     if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
         return None;
     }
-    let mut found = review.updated.iter().filter(|line| line.id.starts_with(id));
-    let line = found.next()?;
-    (line.id == id || found.next().is_none()).then_some(line)
+    named(&review.updated, id, |line| &line.id)
 }
 
 /// The change Wenlan made by itself that a person named, as [`updated_line`]
@@ -1745,9 +1755,7 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
     if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
         return None;
     }
-    let mut found = review.applied.iter().filter(|line| line.id.starts_with(id));
-    let line = found.next()?;
-    (line.id == id || found.next().is_none()).then_some(line)
+    named(&review.applied, id, |line| &line.id)
 }
 
 /// `3 rules added from your pages`, `Wenlan stopped sending 2 rules that weren't your own words`.
@@ -1920,9 +1928,7 @@ fn sent_line<'a>(
     if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
         return None;
     }
-    let mut found = review.sent.iter().filter(|line| line.id.starts_with(id));
-    let line = found.next()?;
-    (line.id == id || found.next().is_none()).then_some(line)
+    named(&review.sent, id, |line| &line.id)
 }
 
 /// The skill removal a person named, as [`updated_line`] finds an update.
@@ -1933,9 +1939,7 @@ fn removed_line<'a>(
     if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
         return None;
     }
-    let mut found = review.removed.iter().filter(|line| line.id.starts_with(id));
-    let line = found.next()?;
-    (line.id == id || found.next().is_none()).then_some(line)
+    named(&review.removed, id, |line| &line.id)
 }
 
 pub(super) fn updated_undo_question(line: &wenlan_types::rulesync::SkillUpdatedLine) -> String {
@@ -2115,12 +2119,7 @@ fn shared_line<'a>(
     if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
         return None;
     }
-    let mut found = review
-        .shared_lines
-        .iter()
-        .filter(|line| line.id.starts_with(id));
-    let line = found.next()?;
-    (line.id == id || found.next().is_none()).then_some(line)
+    named(&review.shared_lines, id, |line| &line.id)
 }
 
 /// `Codex`, `Codex and Cursor`, `Codex, Cursor and OpenCode`.
@@ -6489,6 +6488,18 @@ mod tests {
         );
         assert_eq!(sent_line(&review, "sent:a").unwrap().name, "standup");
         assert!(sent_line(&review, "").is_none());
+        // A full ID finds its own line when a longer one is listed first.
+        let mut two = review.clone();
+        two.sent.insert(
+            0,
+            wenlan_types::rulesync::ToolChangeSentLine {
+                id: "sent:abc-zh".into(),
+                name: "standup-zh".into(),
+                ..review.sent[0].clone()
+            },
+        );
+        assert_eq!(sent_line(&two, "sent:abc").unwrap().name, "standup");
+        assert!(sent_line(&two, "sent:a").is_none());
         assert!(updated_line(&review, "sent:a").is_none());
         assert_eq!(tool_names(&["Codex".into()]), "Codex");
         let mut dismissed = review.clone();
