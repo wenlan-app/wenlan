@@ -5136,7 +5136,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   naming the pages an AI wrote that need a look, each by its title with the
   reason in plain words, using the same check a new page must pass
   (UX-MEM-13), and says how to fix one. It changes no page, leaves out pages
-  the person wrote or edited, and says nothing when every page is fine. It
+  the person wrote or edited, tells two pages of one title apart by their Space, and says nothing when every page is fine. It
   does not count as a finding: the exit code stays as it was. What only a
   reader can tell, such as two subjects on one page, is not in this list.
   原文："It's a great way to fix the pages (lint) and meta improve the lint process itself from first principles"（2026-12-24 19:02Z）。

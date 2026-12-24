@@ -8,7 +8,7 @@
 //! thing is asked of the writer before it writes
 //! (`steep_new_automatic::pick_subject`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -83,26 +83,46 @@ impl PageProblem {
     }
 }
 
+const PAGES_PER_READ: usize = 100;
+
 /// The pages an AI wrote in this Space that fail the check, by title. Pages
 /// the person edited are theirs and are left out. Reads only.
 pub async fn odd_pages(db: &MemoryDB, scope: &ReadScope) -> Result<OddPagesResponse, WenlanError> {
     let mut found = OddPagesResponse::default();
-    for page in db.ai_written_pages(scope).await? {
-        found.checked += 1;
-        let texts = db.get_memory_contents_by_ids(&page.listed).await?;
-        // With a source missing, the page may rest on it: length is not judged.
-        let sources: Vec<&str> = if texts.len() < page.listed.len() {
-            Vec::new()
-        } else {
-            texts.iter().map(|(_, text)| text.as_str()).collect()
-        };
-        let problems = page_problems(&page.title, &page.content, &sources);
-        if !problems.is_empty() {
-            found.pages.push(OddPage {
-                page_id: page.id,
-                title: page.title,
-                reasons: problems.iter().map(|p| p.seen().to_string()).collect(),
-            });
+    let pages = db.ai_written_pages(scope).await?;
+    found.checked = pages.len();
+    // Sources in one read per batch, whole documents included: one read per
+    // page is slow in a large library.
+    for batch in pages.chunks(PAGES_PER_READ) {
+        let ids: HashSet<&String> = batch.iter().flat_map(|page| &page.listed).collect();
+        let ids: Vec<String> = ids.into_iter().cloned().collect();
+        let texts: HashMap<String, String> = db
+            .get_refresh_source_contents_by_ids(&ids)
+            .await?
+            .into_iter()
+            .collect();
+        for page in batch {
+            // With a source missing, the page may rest on it: length is not
+            // judged.
+            let sources: Vec<&str> = page
+                .listed
+                .iter()
+                .map(|id| texts.get(id).map(String::as_str))
+                .collect::<Option<_>>()
+                .unwrap_or_default();
+            let mut problems = page_problems(&page.title, &page.content, &sources);
+            if page.listed.is_empty() {
+                // An AI tool's own page has no sources to number.
+                problems.retain(|problem| *problem != PageProblem::MostlyUncited);
+            }
+            if !problems.is_empty() {
+                found.pages.push(OddPage {
+                    page_id: page.id.clone(),
+                    title: page.title.clone(),
+                    space: page.space.clone(),
+                    reasons: problems.iter().map(|p| p.seen().to_string()).collect(),
+                });
+            }
         }
     }
     Ok(found)

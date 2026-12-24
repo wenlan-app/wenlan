@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct OddPage {
     pub page_id: String,
     pub title: String,
+    /// Told only when another page in the list has the same title.
+    #[serde(default)]
+    pub space: Option<String>,
     /// Plain words, such as "most sentences name no source".
     pub reasons: Vec<String>,
 }
@@ -32,8 +35,13 @@ impl OddPagesResponse {
             self.checked
         );
         for page in &self.pages {
+            let twin = self.pages.iter().filter(|p| p.title == page.title).count() > 1;
+            let space = match &page.space {
+                Some(space) if twin => format!(" (in {space})"),
+                _ => String::new(),
+            };
             text.push_str(&format!(
-                "  - {}: {}\n",
+                "  - {}{space}: {}\n",
                 page.title,
                 page.reasons.join("; ")
             ));
@@ -57,6 +65,7 @@ mod tests {
             pages: vec![OddPage {
                 page_id: "page_1".into(),
                 title: "Overview".into(),
+                space: Some("bakery".into()),
                 reasons: vec!["the title says nothing".into(), "it is cut off".into()],
             }],
         }
@@ -64,5 +73,19 @@ mod tests {
         assert!(text.starts_with("Pages to look at (1 of 3 written by AI"));
         assert!(text.contains("  - Overview: the title says nothing; it is cut off\n"));
         assert!(!text.contains("page_1"));
+
+        let same = |space: &str| OddPage {
+            page_id: space.into(),
+            title: "Overview".into(),
+            space: Some(space.into()),
+            reasons: vec!["it is cut off".into()],
+        };
+        let text = OddPagesResponse {
+            checked: 2,
+            pages: vec![same("bakery"), same("garden")],
+        }
+        .render_text();
+        assert!(text.contains("  - Overview (in bakery): "));
+        assert!(text.contains("  - Overview (in garden): "));
     }
 }

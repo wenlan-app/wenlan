@@ -410,6 +410,19 @@ async fn odd_pages_names_ai_pages_only_and_changes_none() {
     page(&db, "p_odd", "concept", odd, 1, &["gone"]).await;
     page(&db, "p_mine", "authored", odd, 1, &[]).await;
     page(&db, "p_edited", "concept", odd, 1, &[]).await;
+    // An AI tool's own page has nothing to cite, but must not stop mid-sentence.
+    page(&db, "p_tool", "authored", odd, 1, &[]).await;
+    page(
+        &db,
+        "p_tool_cut",
+        "authored",
+        "The oven needs a new",
+        1,
+        &[],
+    )
+    .await;
+    history(&db, "p_tool", 1, "", "agent_create").await;
+    history(&db, "p_tool_cut", 1, "", "agent_create").await;
     {
         let conn = db.conn.lock().await;
         conn.execute("UPDATE pages SET user_edited = 1 WHERE id = 'p_edited'", ())
@@ -420,8 +433,13 @@ async fn odd_pages_names_ai_pages_only_and_changes_none() {
     let found = crate::page_check::odd_pages(&db, &crate::read_scope::ReadScope::Global)
         .await
         .unwrap();
-    assert_eq!(found.checked, 2);
-    assert_eq!(found.pages.len(), 1);
+    assert_eq!(found.checked, 4);
+    assert_eq!(found.pages.len(), 2);
+    assert_eq!(found.pages[1].title, "Title p_tool_cut");
+    assert_eq!(
+        found.pages[1].reasons,
+        ["stops in the middle of a sentence"]
+    );
     assert_eq!(found.pages[0].title, "Title p_odd");
     assert_eq!(found.pages[0].reasons, ["most sentences name no source"]);
     // Another Space sees none of them.

@@ -5075,7 +5075,11 @@ impl WenlanMcpServer {
             .await;
         // The report stands on its own when the pages could not be read.
         let odd = odd.map_or_else(
-            |_| "The pages' text could not be checked. Run lint again.\n".to_string(),
+            |_| {
+                "The pages' text could not be checked: Wenlan on this computer may be older than \
+                 this tool. Update or restart Wenlan, then run lint again.\n"
+                    .to_string()
+            },
             |odd| odd.render_text(),
         );
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(

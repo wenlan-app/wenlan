@@ -277,32 +277,37 @@ fn spawn_status_body(status: u16, body: &str) -> (String, Receiver<String>) {
     spawn_response(status, body, body.len())
 }
 
+const ODD_PAGES: &str = r#"{"checked":2,"pages":[{"page_id":"page_1","title":"Overview","space":null,"reasons":["the title does not say what it is about"]}]}"#;
+
 fn spawn_response(status: u16, body: &str, content_length: usize) -> (String, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
     let base = format!("http://{}", listener.local_addr().expect("fixture address"));
     let response_body = body.to_string();
     let (sent, received) = mpsc::channel();
+    // The report, then the odd pages the text output also asks for.
     thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("accept request");
-        let mut reader = BufReader::new(stream);
-        let mut request_line = String::new();
-        reader.read_line(&mut request_line).expect("request line");
-        let _ = sent.send(request_line);
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).expect("request header");
-            if line == "\r\n" || line.is_empty() {
-                break;
+        for (stream, _) in std::iter::from_fn(|| listener.accept().ok()) {
+            let mut reader = BufReader::new(stream);
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).expect("request line");
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("request header");
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
             }
+            let (status, length, body) = if request_line.starts_with("GET /api/pages/odd") {
+                (200, ODD_PAGES.len(), ODD_PAGES)
+            } else {
+                (status, content_length, response_body.as_str())
+            };
+            let _ = sent.send(request_line);
+            let response = format!(
+                "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}",
+            );
+            let _ = reader.get_mut().write_all(response.as_bytes());
         }
-        let response = format!(
-            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            content_length, response_body,
-        );
-        reader
-            .get_mut()
-            .write_all(response.as_bytes())
-            .expect("write response");
     });
     (base, received)
 }

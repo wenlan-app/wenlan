@@ -157,14 +157,17 @@ impl MemoryDB {
         self.scan_pages("").await
     }
 
-    /// Live pages an AI wrote and no person edited, in one Space or all.
+    /// Live pages an AI wrote and no person edited, in one Space or all: the
+    /// ones Wenlan wrote, and the ones an AI tool made.
     pub(crate) async fn ai_written_pages(
         &self,
         scope: &ReadScope,
     ) -> Result<Vec<ScanPage>, WenlanError> {
         let mut pages = self
             .scan_pages(
-                "AND creation_kind IN ('distilled', 'research') AND COALESCE(user_edited, 0) = 0",
+                "AND COALESCE(user_edited, 0) = 0 AND (creation_kind IN ('distilled', 'research')
+                   OR EXISTS (SELECT 1 FROM page_history h WHERE h.page_id = pages.id
+                      AND h.version = 1 AND h.edited_by = 'agent_create'))",
             )
             .await?;
         pages.retain(|page| scope.matches(page.space.as_deref()));

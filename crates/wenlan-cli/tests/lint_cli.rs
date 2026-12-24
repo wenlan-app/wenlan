@@ -231,6 +231,10 @@ fn lint_human_clean_report_summarizes_groups_and_exits_zero() {
         ))
         .stdout(predicates::str::contains("Findings: none"))
         .stdout(predicates::str::contains("Incomplete: none"))
+        // Odd pages are named, and do not change the exit code.
+        .stdout(predicates::str::contains(
+            "  - Overview: the title does not say what it is about",
+        ))
         .stderr("");
 }
 

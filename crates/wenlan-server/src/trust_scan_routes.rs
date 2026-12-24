@@ -51,6 +51,7 @@ pub struct OddPagesQuery {
 pub async fn handle_odd_pages(
     State(state): State<SharedState>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     Query(query): Query<OddPagesQuery>,
 ) -> Result<Json<OddPagesResponse>, ServerError> {
     let db = {
@@ -63,7 +64,13 @@ pub async fn handle_odd_pages(
         header_space.as_deref(),
     )
     .await?;
-    Ok(Json(wenlan_core::page_check::odd_pages(&db, &scope).await?))
+    let mut found = wenlan_core::page_check::odd_pages(&db, &scope).await?;
+    found.pages =
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, found.pages, |page| {
+            page.page_id.as_str()
+        })
+        .await?;
+    Ok(Json(found))
 }
 
 /// POST /api/pages/{id}/citations/requeue

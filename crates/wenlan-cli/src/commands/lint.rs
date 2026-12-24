@@ -79,7 +79,7 @@ pub async fn run(
                 match client.odd_pages(space.as_deref()).await {
                     Ok(odd) => print!("{}", odd.render_text()),
                     Err(error) => eprintln!(
-                        "wenlan lint: could not check the pages' text: {}",
+                        "wenlan lint: could not check the pages' text: {}. Update or restart Wenlan, then run it again.",
                         crate::client::recovery::display_error(&error)
                     ),
                 }
