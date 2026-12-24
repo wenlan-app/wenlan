@@ -126,6 +126,9 @@ function openable(state: EditorState): { from: number; to: number } | null {
 function openBox(view: EditorView, range: { from: number; to: number }) {
   const settings = view.state.field(fixNowField);
   view.dispatch({ effects: setOpen.of(range) });
+  // The box is drawn by now: give it the keys at once, so nothing typed
+  // right after opening lands on the selected text.
+  view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable")?.focus();
   // After a fix, opening a new box puts the "Fixed" strip away.
   if (settings?.done) settings.onClose();
 }
@@ -411,7 +414,18 @@ const settleWatcher = ViewPlugin.fromClass(class {
     const redrawn = update.docChanged && Date.now() < this.refocusUntil;
     if (opened || refused || redrawn) this.focusBox();
     // Fixed, or dropped: the box is gone, so the page takes the keys again.
-    if (before?.pinned && !after?.pinned) this.view.focus();
+    if (before?.pinned && !after?.pinned) {
+      this.view.focus();
+      // Dropped: the old selection now covers other words, so it goes too.
+      // After the page is drawn again, which can come a moment later.
+      if (!after?.done) {
+        const view = this.view;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const { head } = view.state.selection.main;
+          if (!view.state.selection.main.empty) view.dispatch({ selection: { anchor: head } });
+        }));
+      }
+    }
     if (before?.done && update.transactions.some(ownChange)) {
       const settings = before;
       queueMicrotask(() => settings.onClose());

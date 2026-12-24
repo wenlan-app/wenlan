@@ -1385,17 +1385,26 @@ export default function PageDetail({
   // The selection is of other words now, or it is not known what the page
   // holds: the box and the strip go, nothing is found again, and what the
   // person wrote waits for the next selection.
-  const dropFixNow = useCallback((id: string, notice: "changed" | "lost" | "undoChanged", draft: string) => {
+  // An editor started again for newer text begins where this one left off,
+  // not at the selection the parent passed down when it last drew.
+  const lastSelectionRef = useRef<{ pageId: string; selection: MarkdownEditorSelection } | null>(null);
+  const dropFixNow = useCallback((id: string, notice: "changed" | "lost" | "undoChanged", draft: string, at: number) => {
     setFixNowFor(id, draft ? { phase: "idle", pinned: null, error: null, draft, done: null } : null);
+    // The page is drawn again with the remembered selection, which would
+    // cover other words now: keep only a caret.
+    if (activePageIdRef.current === id) {
+      lastSelectionRef.current = { pageId: id, selection: { anchor: at, head: at } };
+      onSelectionChange?.({ anchor: at, head: at });
+    }
     toast(t(`pageDetail.fixNow.errors.${notice === "changed" ? "fix_page_changed" : notice}`));
-  }, [setFixNowFor, t]);
+  }, [onSelectionChange, setFixNowFor, t]);
   const runFixNow = useCallback(async (from: number, to: number, note: string) => {
     const originPageId = pageId;
     if (!originPageId) return;
     // The text the person selected in: the fix is of this, or of nothing.
     const shown = editDocumentRef.current;
     const prior = fixNowEntry(originPageId)?.pinned;
-    if (prior && prior.text !== shown) return dropFixNow(originPageId, "changed", note);
+    if (prior && prior.text !== shown) return dropFixNow(originPageId, "changed", note, from);
     const pinned = { from, to, text: shown };
     setFixNowFor(originPageId, { phase: "working", pinned, error: null, draft: note, done: null });
     const fail = (message: string) => {
@@ -1412,7 +1421,7 @@ export default function PageDetail({
       }
       // A change from elsewhere landed: the selection is of other words now.
       if (prepareMarkdownSource(current.content).editorDocument !== shown) {
-        return dropFixNow(originPageId, "changed", note);
+        return dropFixNow(originPageId, "changed", note, from);
       }
       const range = storedRangeForEditorRange(current.content, from, to);
       if (!range || range.text.trim() === "") return fail(t("pageDetail.fixNow.errors.other"));
@@ -1429,7 +1438,7 @@ export default function PageDetail({
       if (error instanceof FixPageRangeError && error.code !== "fix_page_changed") return fail(fixNowMessage(error));
       // The page moved on, or the answer never came back so it is not known
       // whether the fix was saved.
-      dropFixNow(originPageId, error instanceof FixPageRangeError ? "changed" : "lost", note);
+      dropFixNow(originPageId, error instanceof FixPageRangeError ? "changed" : "lost", note, from);
       void refreshFixedPage(originPageId);
     }
   }, [dropFixNow, fixNowMessage, flushEditor, pageId, refetchPage, refreshFixedPage, setFixNowFor, t]);
@@ -1445,7 +1454,7 @@ export default function PageDetail({
     }
     const latest = await refetchPage().catch(() => null);
     if (activePageIdRef.current !== id) return setFixNowFor(id, null);
-    if (latest?.data?.id === id && latest.data.version !== done.version) return dropFixNow(id, "undoChanged", "");
+    if (latest?.data?.id === id && latest.data.version !== done.version) return dropFixNow(id, "undoChanged", "", done.from);
     let outcome: Awaited<ReturnType<typeof updatePage>>;
     try {
       outcome = await updatePage({
@@ -1453,11 +1462,11 @@ export default function PageDetail({
         callerId: "wenlan-app", operationId: createPageOperationId(), restoredFrom: done.fromVersion,
       });
     } catch {
-      dropFixNow(id, "lost", "");
+      dropFixNow(id, "lost", "", done.from);
       return void refreshFixedPage(id);
     }
     if (outcome.outcome !== "saved") {
-      dropFixNow(id, "undoChanged", "");
+      dropFixNow(id, "undoChanged", "", done.from);
       return void refreshFixedPage(id);
     }
     await queryClient.invalidateQueries({ queryKey: ["page", id] });
@@ -2959,6 +2968,7 @@ export default function PageDetail({
     }
   };
   const handleEditorSelection = (selection: MarkdownEditorSelection) => {
+    if (pageId) lastSelectionRef.current = { pageId, selection };
     onSelectionChange?.(selection);
     // A refused fix stays until the person selects something else.
     const pinned = fixNowLive?.phase === "idle" && !fixNowLive.done ? fixNowLive.pinned : null;
@@ -3721,7 +3731,7 @@ export default function PageDetail({
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}
                   initialDocument={editInitialDocument}
-                  initialSelection={initialSelection}
+                  initialSelection={lastSelectionRef.current?.pageId === page.id ? lastSelectionRef.current.selection : initialSelection}
                   onSelectionChange={handleEditorSelection}
                   sessionId={editorSessionId}
                   disabled={storedActionPending || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly}

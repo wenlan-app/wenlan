@@ -138,6 +138,8 @@ test("a change from elsewhere drops the box, fixes nothing, and a new selection 
   await page.getByTestId("fix-now-button").click();
   await expect(page.getByText("The page changed, so nothing was fixed. Select the text again.")).toBeVisible();
   await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  // The old selection would cover other words now, so it is gone too.
+  await expect(page.getByTestId("fix-now-open")).toHaveCount(0);
   // Pressing Enter again changes nothing either.
   await page.keyboard.press("Enter");
   expect(fixRequests(mock)).toEqual([]);
@@ -230,9 +232,10 @@ test("keyboard only: select, open the box, fix", async ({ page }) => {
   await openFixturePage(page, [fixture()]);
   await selectLine(page);
   await expect(page.getByTestId("fix-now-open")).toHaveAttribute("aria-keyshortcuts", /\+Shift\+Enter$/);
+  // Typed at once, with no wait for the box: every key goes to the note.
   await page.keyboard.press("ControlOrMeta+Shift+Enter");
-  await expect(page.getByTestId("fix-now-note")).toBeFocused();
   await page.keyboard.type("Tuesday, south building");
+  await expect(page.getByTestId("fix-now-note")).toHaveValue("Tuesday, south building");
   await page.keyboard.press("Enter");
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
   await expect(page.getByTestId("fix-now-undo")).toBeVisible();
