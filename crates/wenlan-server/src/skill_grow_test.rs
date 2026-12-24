@@ -9545,3 +9545,55 @@ fn the_disk_answers_whether_folder_case_counts() {
     let ignores = std::fs::metadata(temp.path().join("SPACES")).is_ok();
     assert_eq!(folder_names_ignore_case(&spaces), ignores);
 }
+
+/// Refuses each call as a background model does once background AI is off.
+struct RefusesBackgroundAiOff;
+
+#[async_trait::async_trait]
+impl LlmProvider for RefusesBackgroundAiOff {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        Err(LlmError::BackgroundAiOff)
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "refuses"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+#[tokio::test]
+async fn a_call_refused_because_background_ai_is_off_is_not_charged_or_failed() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    scratch.db.create_space("Off", None, false).await.unwrap();
+    create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Off",
+        "Agreements",
+        SOURCE_QUOTE,
+    )
+    .await;
+    let report = refresh(&scratch, &RefusesBackgroundAiOff).await;
+    assert_eq!((report.failures, report.model_calls), (0, 0), "{report:?}");
+    let budget = scratch.db.nightly_skill_budget().await.unwrap();
+    assert!(
+        budget.as_ref().is_none_or(|budget| budget.calls == 0),
+        "{budget:?}"
+    );
+    let states = scratch.db.space_rules_states().await.unwrap();
+    assert!(
+        states
+            .iter()
+            .filter(|state| state.space_name == "Off")
+            .all(|state| state.failure_count == 0 && state.next_retry_at == 0),
+        "{states:?}"
+    );
+}

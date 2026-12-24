@@ -198,7 +198,7 @@ export default function SpaceDetail({
       <SpaceRulesAsk space={space} onOpenPage={onSelectPage} />
       <SpaceBrief spaceName={space.name} />
       {onOpenSection && <SpaceAppliesHere space={space.name} pages={pages} onOpenPage={onSelectPage} onOpenSection={onOpenSection} onOpenSkill={onOpenSkill ?? (() => onOpenSection("skills"))} />}
-      {((!web && share) || (isTeamMemberMode() && !teamAccess.teamLibrary)) && <SpaceRecentChanges space={space.name} shares={shares.data} />}
+      {((!web && share) || (isTeamMemberMode() && !teamAccess.teamLibrary)) && <SpaceRecentChanges space={space.name} shares={shares.data} onOpenPage={onSelectPage} />}
       <SpaceProjectContent
         key={`${space.id}:${space.name}`}
         copy={copy}

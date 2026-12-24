@@ -1194,3 +1194,34 @@ pub use wenlan_types::ai_memory_import::ImportCounts;
 #[cfg(test)]
 #[path = "ai_memory_import_test.rs"]
 mod tests;
+
+/// The pass's model, remembering whether background AI refused any call: a
+/// hold whose call was refused was not judged, even if AI is back on by the end.
+pub struct Watched<'a> {
+    pub inner: &'a dyn LlmProvider,
+    pub refused: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for Watched<'_> {
+    async fn generate(
+        &self,
+        request: crate::llm_provider::LlmRequest,
+    ) -> Result<String, crate::llm_provider::LlmError> {
+        let answer = self.inner.generate(request).await;
+        if matches!(answer, Err(crate::llm_provider::LlmError::BackgroundAiOff)) {
+            self.refused
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        answer
+    }
+    fn is_available(&self) -> bool {
+        self.inner.is_available()
+    }
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn backend(&self) -> crate::llm_provider::LlmBackend {
+        self.inner.backend()
+    }
+}

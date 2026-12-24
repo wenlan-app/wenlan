@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { isTileView, type NoteTab } from "./noteTabState";
 import { useExperiment } from "../../../lib/experiments";
+import { isTeamMemberMode } from "../../../web/team";
 import "./noteTabs.css";
 type NoteTabsProps<T extends NoteTab> = {
   readonly tabs: readonly T[];
@@ -52,7 +53,8 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
   const list = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const homeButton = useRef<HTMLButtonElement>(null);
-  const [newSidebar] = useExperiment("new-sidebar");
+  const [newSidebarChosen] = useExperiment("new-sidebar");
+  const newSidebar = newSidebarChosen && !isTeamMemberMode();
   const closing = useRef<{ key: string; index: number; keepFocus?: boolean } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);

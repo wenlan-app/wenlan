@@ -25,6 +25,7 @@ import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
 import { latestPageChange } from "./page/latestPageChange";
+import { sharesForRow } from "./sharing/sharing";
 import { pageLastShown, subscribeLastLooked } from "../../lib/lastLooked";
 import { SCOPE_PRIVATE, useScope, scopeBlocked } from "./team/scope";
 
@@ -95,7 +96,7 @@ export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boo
   return enabled && !teamMember;
 }
 
-function PageChange({ id }: { id: string }) {
+function PageChange({ id, space }: { id: string; space?: string | null }) {
   const { t } = useTranslation();
   const { team, teamData } = useScope();
   const client = useQueryClient();
@@ -112,7 +113,7 @@ function PageChange({ id }: { id: string }) {
     }
   }), [client, id]);
   // The page line's change, while it is newer than the version last opened in the main view; a page never opened shows none.
-  const change = latestPageChange(data, t, teamData?.shares);
+  const change = latestPageChange(data, t, sharesForRow(teamData?.shares, space));
   const side = team?.key ?? SCOPE_PRIVATE;
   const lastOpened = useSyncExternalStore(subscribeLastLooked, () => pageLastShown(side, id));
   if (!change || lastOpened === undefined || change.item.version <= lastOpened) return null;
@@ -329,7 +330,7 @@ export default function Sidebar({
                 onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}
               />
             )}
-            pageChange={useNewSidebar && sidebarVisible && !compact ? id => <PageChange id={id} /> : undefined}
+            pageChange={useNewSidebar && sidebarVisible && !compact ? id => <PageChange id={id} space={recentPageRows.find(row => row.id === id)?.page.space} /> : undefined}
             recentPages={showLists ? sidebarRecentPages : []}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={showLists ? pinnedPages : []}

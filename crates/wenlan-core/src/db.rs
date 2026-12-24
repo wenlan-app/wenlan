@@ -77,6 +77,7 @@ pub mod page_map;
 pub mod page_map_independent;
 mod page_rename;
 mod page_restore;
+mod page_reuse;
 mod page_space_move;
 mod permanent_deletes;
 mod removal;
@@ -260,6 +261,8 @@ mod page_looks_test;
 mod page_rename_test;
 #[cfg(test)]
 mod page_restore_test;
+#[cfg(test)]
+mod page_reuse_test;
 #[cfg(test)]
 mod page_space_move_test;
 #[cfg(test)]
@@ -35398,15 +35401,20 @@ impl MemoryDB {
         if old_page_id == new_page_id {
             return Ok(());
         }
+        if !page_reuse::follow_rename_on(conn, old_page_id, new_page_id)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page own rows: {e}")))?
+        {
+            return Ok(());
+        }
         // `kind` is re-derived rather than copied: migration 89 mapped only
         // `creation_kind='imported'` onto 'source', so a pre-89 SOURCE page still
         // carries kind='concept'. This clone is a NEW row with a new id and no
         // fold-ledger entry, so migration 107 will never revisit it -- copying the
         // old value would mint a fresh row that lies, which is the bug this whole
         // change exists to end. Frozen twin of `crate::pages::page_kind_for`.
-        let inserted = conn
-            .execute(
-                "INSERT INTO pages
+        conn.execute(
+            "INSERT INTO pages
                      (id,title,summary,content,entity_id,space,source_memory_ids,
                       version,status,embedding,created_at,last_compiled,last_modified,
                       sources_updated_count,stale_reason,user_edited,changelog,
@@ -35423,13 +35431,10 @@ impl MemoryDB {
                         lower(hex(randomblob(16)))
                  FROM pages
                  WHERE id = ?2 AND creation_kind = 'source'",
-                libsql::params![new_page_id, old_page_id],
-            )
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page clone: {e}")))?;
-        if inserted == 0 {
-            return Ok(());
-        }
+            libsql::params![new_page_id, old_page_id],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page clone: {e}")))?;
         // G6 Stage 2 PR 2b: the page_sources/page_evidence page_id rebind
         // stops here — `edges` is the sole live producer of `cites` edges;
         // `rebind_edges_identity(..., "page", ...)` (called by this
@@ -35490,6 +35495,8 @@ impl MemoryDB {
         code_basis::retarget_code_basis(conn, old_page_id, new_page_id)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page code basis: {e}")))?;
+        // The renamed page is a new generation; the old one's stored copies go.
+        page_export::purge_on(conn, old_page_id).await?;
         conn.execute(
             "DELETE FROM pages WHERE id = ?1",
             libsql::params![old_page_id],
@@ -56054,6 +56061,12 @@ impl MemoryDB {
         }
         let citations_json = stamped_citations.as_deref();
 
+        if let Err(e) = page_reuse::clear_on(&conn, id).await {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            return Err(WenlanError::VectorDb(format!(
+                "insert_page earlier rows: {e}"
+            )));
+        }
         let concept_result = match &embedding_sql {
             Some(emb) => {
                 conn.execute(
@@ -60176,6 +60189,12 @@ impl MemoryDB {
             )
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_page history: {e}")))?;
+            conn.execute(
+                "DELETE FROM sentence_history WHERE target_type = 'page' AND target_id = ?1",
+                libsql::params![id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("delete_page sentences: {e}")))?;
             // G4: the citation-backfill attempt counter is one row keyed by
             // this exact page id (`citations::attempt_key`). Without this, a
             // later page recreated at the same id would inherit a stale
