@@ -1,0 +1,51 @@
+/* A drawn table's handles, inside its own padding so they move nothing. */
+.cm-md-table-grip,
+.cm-md-table-add {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mem-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+.has-controls .cm-md-table-grip,
+.has-controls .cm-md-table-add { opacity: 1; pointer-events: auto; }
+.cm-md-table-add[hidden] { display: none; }
+.cm-md-table-grip::before {
+  content: "";
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mem-text-secondary) 38%, transparent);
+}
+.cm-md-table-grip:is(:hover, :focus-visible, [aria-expanded="true"])::before { background: var(--mem-accent-page); }
+.cm-md-table-grip--row { width: 10px; }
+.cm-md-table-grip--row::before { width: 4px; height: 18px; }
+.cm-md-table-grip--column { top: 0; height: 9px; }
+.cm-md-table-grip--column::before { width: 22px; height: 4px; }
+.cm-md-table-add { border-radius: var(--mem-r-4); }
+.cm-md-table-add::before { content: "+"; font: 500 13px/12px var(--mem-font-body); }
+.cm-md-table-add:is(:hover, :focus-visible) { background: var(--mem-hover); color: var(--mem-text); }
+.cm-md-table-add--row { bottom: 0; left: 0; height: 13px; }
+.cm-md-table-add--column { top: 6px; width: 14px; }
+
+.cm-md-table-menu { position: fixed; z-index: 1000; min-width: 176px; padding: 4px; }
+.cm-md-table-menu > [role="menuitem"] {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--mem-r-4);
+  background: transparent;
+  color: var(--mem-text);
+  font: 13px/18px var(--mem-font-body);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cm-md-table-menu > [role="menuitem"]:is(:hover, :focus-visible) { background: var(--mem-hover); outline: none; }
+.cm-md-table-menu > .is-danger { color: var(--mem-status-warning-text); }
