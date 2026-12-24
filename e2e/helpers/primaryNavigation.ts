@@ -28,8 +28,14 @@ export async function openActivity(page: Page): Promise<void> {
   await row.click();
 }
 
+/** On Activity, what Wenlan does on its own is folded on the person's side. */
+export async function openBackground(page: Page): Promise<void> {
+  const fold = page.locator(".mem-activity-background-details");
+  if ((await fold.getAttribute("open")) === null) await fold.locator("> summary").click();
+}
+
 /** Open a destination the way a person does, whatever the width. The graph
- *  opens from the Pages list, and the list of topics from the graph. */
+ *  opens from the top of the folder tree, and the list of topics from the graph. */
 export async function openPrimaryDestination(page: Page, name: string): Promise<void> {
   const topics = LANGUAGES.find(({ sidebar }) => sidebar.entities === name);
   if (topics) {
@@ -40,7 +46,9 @@ export async function openPrimaryDestination(page: Page, name: string): Promise<
   const graph = LANGUAGES.find(({ sidebar }) => sidebar.graph === name);
   if (graph) {
     await openPrimaryDestination(page, graph.sidebar.pages);
-    await page.locator(".section-list-graph-button").click();
+    // In a narrow window the tree, with the graph at its top, waits behind its button.
+    if (!await page.locator(".wiki-workspace-graph").isVisible()) await page.locator(".wiki-workspace-folders-toggle").click();
+    await page.locator(".wiki-workspace-graph").click();
     return;
   }
   await expect(page.getByRole("main").first()).toBeVisible();

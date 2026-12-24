@@ -9,7 +9,7 @@ import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 
 const TITLE = "Reading page";
 const SECOND = "Another page";
-const INTRO = `# ${TITLE}\n\n> This quoted passage stays readable.\n\n## Context\n\nA **bold phrase** and [guide](https://example.com/guide).\n\n`;
+const INTRO = `# ${TITLE}\n\n> This quoted passage stays readable.\n\n## Context\n\nA **bold phrase** and [guide](https://example.com/guide).\n\n\`\`\`js\nconst kept = 1;\nconst wide = [${"0, ".repeat(90)}];\nconst final = 3;\n\`\`\`\n\n| Name | Count |\n| --- | --- |\n| Apples | 3 |\n\n`;
 const SOURCE = INTRO + Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}: Keep the reading position when returning to this page.\n`).join("\n");
 function note(id: string, title: string, content: string): Note {
   return { id, title, content, summary: null, entity_id: null, domain: "Wenlan", source_memory_ids: [], version: 7, status: "active", creation_kind: "authored", review_status: "confirmed", created_at: "2026-10-07T12:00:00Z", last_compiled: "2026-10-07T12:00:00Z", last_modified: "2026-10-07T12:00:00Z" };
@@ -36,22 +36,26 @@ async function expectReading(editor: Locator) {
   await expect(editor.locator(".cm-writing-strong")).toHaveText("bold phrase");
 }
 // Use actual glyph coordinates, not editor.focus()/programmatic selection:
-// a first click must land at the visually clicked character before syntax expands.
-async function clickQuotedWord(page: Page, editor: Locator) {
-  const point = await editor.locator(".cm-writing-blockquote").evaluate(el => {
+// a first click must land at the visually clicked character.
+async function glyph(editor: Locator, word: string) {
+  return editor.evaluate((el, word) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let text: Node | null;
     while ((text = walker.nextNode())) {
-      const i = text.textContent!.indexOf("stays");
+      const i = text.textContent!.indexOf(word);
       if (i < 0) continue;
       const range = document.createRange(); range.setStart(text, i); range.setEnd(text, i + 1);
-      const rect = range.getBoundingClientRect();
-      return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+      const { left, top, height } = range.getBoundingClientRect();
+      return { left, top, height };
     }
-    throw new Error("Expected visible quoted word");
-  });
-  await page.mouse.click(point.x, point.y);
+    throw new Error(`Expected visible ${word}`);
+  }, word);
 }
+async function clickWord(page: Page, editor: Locator, word: string) {
+  const { left, top, height } = await glyph(editor, word);
+  await page.mouse.click(left + 1, top + height / 2);
+}
+const clickQuotedWord = (page: Page, editor: Locator) => clickWord(page, editor, "stays readable");
 
 test("existing page opens and hovers without focus, syntax reveal, or writes", async ({ page }) => {
   const { editor, runtime, errors } = await start(page);
@@ -65,12 +69,55 @@ test("existing page opens and hovers without focus, syntax reveal, or writes", a
   expect(errors.pageErrors).toEqual([]); expect(errors.consoleErrors).toEqual([]);
 });
 
-test("first pointer click edits at the clicked glyph, then blur restores typesetting", async ({ page }, info) => {
+test("clicking and composing move nothing, and typing lands at the clicked glyph", async ({ page }, info) => {
   const { editor, runtime, errors } = await start(page);
   await expectReading(editor);
-  await clickQuotedWord(page, editor);
-  await expect(editor).toBeFocused();
-  await expect(editor.locator(".cm-writing-blockquote")).toHaveText("> This quoted passage stays readable.");
+  const words = ["Context", "bold phrase", "guide", "kept", "final", "stays readable", "Paragraph 1:"];
+  const places = async () => Promise.all(words.map(word => glyph(editor, word)));
+  const before = await places();
+  const expectNothingMoved = async () => (await places()).forEach((place, i) => {
+    expect(Math.abs(place.left - before[i].left), `${words[i]} sideways`).toBeLessThan(1);
+    expect(Math.abs(place.top - before[i].top), `${words[i]} up or down`).toBeLessThan(1);
+  });
+  for (const word of ["Context", "bold phrase", "guide", "kept", "final", "wide", "stays readable"]) {
+    await clickWord(page, editor, word);
+    await expect(editor).toBeFocused();
+    await expectNothingMoved();
+  }
+  // The editor knows where its rows are drawn: a margin it does not count, as
+  // the table's was, sends clicks below to the wrong row.
+  expect(await editor.evaluate(el => {
+    const { view } = (el as HTMLElement & { cmTile: { root: { view: import("@codemirror/view").EditorView } } }).cmTile.root;
+    const pos = view.state.doc.toString().indexOf("Paragraph 5:");
+    const line = view.domAtPos(pos).node.parentElement!.closest(".cm-line")!;
+    return Math.abs(line.getBoundingClientRect().top - view.documentTop - view.lineBlockAt(pos).top);
+  })).toBeLessThan(1);
+  // End reaches the end of a code line wider than its box, and Home comes back.
+  const box = editor.locator(".cm-md-code");
+  await clickWord(page, editor, "wide");
+  await page.keyboard.press("End");
+  await expect.poll(() => box.evaluate(el => el.scrollLeft + el.clientWidth - el.scrollWidth)).toBeGreaterThan(-20);
+  await page.keyboard.press("Home");
+  await expect.poll(() => box.evaluate(el => el.scrollLeft)).toBe(0);
+  // Nor does a code block whose top is scrolled out of view.
+  await page.mouse.wheel(0, (await glyph(editor, "kept")).top - 30);
+  await expect.poll(async () => (await glyph(editor, "kept")).top).toBeLessThan(60);
+  const scrolled = (await glyph(editor, "Paragraph 1:")).top;
+  for (const word of ["final", "Paragraph 1:", "final"]) {
+    await clickWord(page, editor, word);
+    expect(Math.abs((await glyph(editor, "Paragraph 1:")).top - scrolled)).toBeLessThan(1);
+  }
+  await page.mouse.wheel(0, -5000);
+  await expect.poll(async () => Math.abs((await places())[0].top - before[0].top)).toBeLessThan(1);
+  await clickWord(page, editor, "stays readable");
+  // Half-typed Chinese adds its letters and leaves the rest of the page formatted.
+  const ime = await page.context().newCDPSession(page);
+  await ime.send("Input.imeSetComposition", { text: "wen", selectionStart: 3, selectionEnd: 3 });
+  await expect(editor.locator(".cm-writing-blockquote")).toHaveText("This quoted passage wenstays readable.");
+  await expect(editor.locator(".cm-writing-heading-1")).toHaveText(TITLE);
+  await expect(editor.locator(".cm-writing-strong")).toHaveText("bold phrase");
+  await ime.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+  await expectNothingMoved();
   await page.keyboard.insertText("HERE ");
   const expected = SOURCE.replace("passage stays", "passage HERE stays");
   await expect.poll(() => source(editor)).toBe(expected);
@@ -80,6 +127,19 @@ test("first pointer click edits at the clicked glyph, then blur restores typeset
   await expect(editor.locator(".cm-writing-blockquote")).toHaveText("This quoted passage HERE stays readable.");
   await page.screenshot({ path: info.outputPath("click-and-blur.png") });
   expect(errors.pageErrors).toEqual([]); expect(errors.consoleErrors).toEqual([]);
+});
+
+test("typing over a picked code line keeps the code block, and one undo takes it all back", async ({ page }) => {
+  const { editor } = await start(page);
+  const { left, top, height } = await glyph(editor, "final");
+  await page.mouse.click(left + 1, top + height / 2, { clickCount: 3 });
+  await page.keyboard.type("typed");
+  await expect.poll(() => source(editor)).toBe(SOURCE.replace("const final = 3;", "typed"));
+  await clickWord(page, editor, "wide");
+  await page.keyboard.press("End");
+  await page.keyboard.type("abcdefgh", { delay: 30 });
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => source(editor)).toBe(SOURCE.replace("const final = 3;", "typed"));
 });
 
 test("tab return preserves reading scroll independently of the remembered caret", async ({ page }, info) => {

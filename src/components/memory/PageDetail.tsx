@@ -143,6 +143,7 @@ import { PageProjectionNotice } from "./pages/PageProjectionNotice";
 import { finishRenameLinks } from "./pages/renameLinksNotice";
 import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewrite";
 import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInventory";
+import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { PageAutosave } from "./editor/pageAutosave";
 import { NoteReviewNotice } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
@@ -261,7 +262,6 @@ type MenuInitialFocus = "first" | "last";
 
 type PageEditGate =
   | { kind: "closed" }
-  | { kind: "checking" }
   | { kind: "unsupported"; version: string | null }
   | { kind: "normalize"; prepared: PreparedMarkdownSource }
   | { kind: "editor" };
@@ -567,6 +567,8 @@ export default function PageDetail({
       canvasSwitchAttemptRef.current += 1;
     };
   }, []);
+  // Fetched beside the page, so the first page opened does not wait for it.
+  useEffect(() => { void loadCodeMirrorEditor().catch(() => undefined); }, []);
   const showCanvas = canvasOpen && !editing;
   const editorRef = useRef<MarkdownEditorHandle>(null);
   const editDocumentRef = useRef("");
@@ -1130,7 +1132,8 @@ export default function PageDetail({
   }, [pageLength, choosePageLength, t, foldedProposals.ai, foldedProposals.short]);
   const pageHasTwoLengths = pageLayerOffsets(page?.content ?? "").sectionStart !== null;
 
-  useEffect(() => {
+  // Before the opening step below, which now runs in the same layout pass.
+  useLayoutEffect(() => {
     renameAttemptRef.current += 1;
     titleRenamePendingRef.current = false;
     setTitleRenamePending(false);
@@ -1767,9 +1770,13 @@ export default function PageDetail({
     setActionErrorMessage(null);
     setEditing(true);
     setActionMenuOpen(false);
-    setEditGate({ kind: "checking" });
     setEditValidation(null);
     updateSaveState({ phase: "idle" });
+    // The page is drawn at once and the daemon is checked beside it, so
+    // opening shows no waiting screen. A save checks the version again.
+    openPageSourceForEditing(queryClient.getQueryData<Page | null>(["page", originPageId]) ?? page, automatic);
+    // Text typed before the answer stays on screen, for the save to report on.
+    const typedMeanwhile = () => autosave.snapshot().dirty;
 
     let version: string;
     try {
@@ -1786,7 +1793,7 @@ export default function PageDetail({
         );
       }
     } catch {
-      if (!isActiveBeginEdit()) return;
+      if (!isActiveBeginEdit() || typedMeanwhile()) return;
 
       if (automatic) {
         closeEditor();
@@ -1804,7 +1811,7 @@ export default function PageDetail({
       }).catch(() => undefined);
       return;
     }
-    if (!isActiveBeginEdit()) return;
+    if (!isActiveBeginEdit() || typedMeanwhile()) return;
 
     if (!daemonMeetsFloor(version, PAGE_EDIT_DAEMON_FLOOR)) {
       if (automatic) {
@@ -1821,15 +1828,11 @@ export default function PageDetail({
         reportedVersion: version,
         requiredFloor: PAGE_EDIT_DAEMON_FLOOR,
       }).catch(() => undefined);
-      return;
     }
-
-    if (!isActiveBeginEdit()) return;
-    const latest = queryClient.getQueryData<Page | null>(["page", originPageId]) ?? page;
-    if (latest.id === originPageId) openPageSourceForEditing(latest, automatic);
   };
 
-  useEffect(() => {
+  // Before the first paint, so the page never shows in another form first.
+  useLayoutEffect(() => {
     if (initialMode === "read") {
       autoEditIntentRef.current = { pageId, mode: "read" };
       return;
@@ -1888,11 +1891,6 @@ export default function PageDetail({
       : editDocumentRef.current;
 
   useLayoutEffect(() => {
-    if (editing && editGate.kind === "checking" && canonicalPage?.status !== "active") {
-      // No document has been mounted yet; retire the opener, not a local draft.
-      if (!autosave.snapshot().dirty) closeEditor();
-      return;
-    }
     if (editing && editGate.kind === "editor" && canonicalPage !== undefined) {
       // An unchanged local document can yield to the archived canonical body.
       // A dirty document or live preedit stays mounted for copy/recovery.
@@ -3348,11 +3346,7 @@ export default function PageDetail({
         {howIWorkPage ? (
           <HowIWorkPage page={page} onOpenPage={(id) => onPageClick?.(id)} titleActionsHost={!pageLook.shown && !hideOuterTitleWhileEditing && !renaming ? howIWorkActionsHost : undefined} />
         ) : editing ? (
-          editGate.kind === "checking" ? (
-            <div role="status" className="page-editor-notice">
-              {t("pageDetail.editor.checking")}
-            </div>
-          ) : editGate.kind === "unsupported" ? (
+          editGate.kind === "unsupported" ? (
             <div className="flex flex-col gap-3">
               <div role="alert" className="page-editor-notice">
                 {t("pageDetail.editor.upgradeRequired", {

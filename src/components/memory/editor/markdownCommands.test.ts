@@ -88,6 +88,27 @@ describe("runMarkdownCommand", () => {
     expect(selectionPairs(view)).toEqual([[0, 5]]);
   });
 
+  it("works on the text when its hidden marks are picked along with it", () => {
+    const whole = makeView("a **bold** b", [[2, 10]]);
+    expect(runMarkdownCommand(whole, "bold")).toBe(true);
+    expect(whole.state.doc.toString()).toBe("a bold b");
+
+    for (const [command, doc, from, to] of [
+      ["bold", "a **bold** b", 2, 8],
+      ["bold", "a **bold** b", 4, 10],
+      ["italic", "a *bold* b", 2, 7],
+      ["inlineCode", "a `bold` b", 3, 8],
+    ] as const) {
+      const edge = makeView(doc, [[from, to]]);
+      expect(runMarkdownCommand(edge, command)).toBe(true);
+      expect(edge.state.doc.toString()).toBe("a bold b");
+    }
+
+    const half = makeView("a b **bold**", [[2, 8]]);
+    expect(runMarkdownCommand(half, "bold")).toBe(false);
+    expect(half.state.doc.toString()).toBe("a b **bold**");
+  });
+
   it("formats multiple ranges in one undoable transaction and preserves main selection", () => {
     const view = makeView("one two", [[0, 3], [4, 7]], 1);
 
