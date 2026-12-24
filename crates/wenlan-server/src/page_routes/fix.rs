@@ -63,7 +63,7 @@ pub async fn handle_fix_page_range(
     let checked = check(&state, &id, &view, &settings, &req).await?;
     #[cfg(test)]
     tests::LOOKED_FOR_CLAUDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find(
+    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find_claude_code(
         wenlan_core::agent_cli_llm::VERSION_WAIT,
     )
     .await

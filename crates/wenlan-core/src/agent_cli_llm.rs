@@ -51,20 +51,27 @@ enum Agent {
 impl AgentCliProvider {
     /// Claude Code, when one new enough to be asked is installed on this
     /// computer: an older one counts as missing, as every call would refuse
-    /// it. Only where Claude Code was never used, Codex, when it passed the self-test:
-    /// one that is old or slow to answer never sends the person's text to
-    /// another company. On Windows Codex was not tried yet, so it is not
-    /// offered there. A version is read
-    /// within `version_wait`: [`VERSION_WAIT`] before work,
+    /// it. Its version is read within `version_wait`.
+    pub async fn find_claude_code(version_wait: Duration) -> Option<Self> {
+        let program = crate::repo_wiki::find_agent(RepoWikiAgent::Claude)?;
+        let agent = Agent::Claude;
+        new_enough(&program, version_wait)
+            .await
+            .then_some(Self { program, agent })
+    }
+
+    /// The tool for background work: Claude Code, or, only where it was never
+    /// used, Codex, when it passed the self-test. A Claude Code that is old or
+    /// slow to answer never sends the person's text to another company. On
+    /// Windows Codex was not tried yet, so it is not offered there.
+    /// `version_wait` is [`VERSION_WAIT`] before work and
     /// [`STATUS_VERSION_WAIT`] for a status check, which also never waits for
-    /// a self-test.
+    /// a self-test. Work that names Claude Code to the person uses
+    /// [`Self::find_claude_code`].
     pub async fn find(version_wait: Duration) -> Option<Self> {
         let find = crate::repo_wiki::find_agent;
-        if let Some(program) = find(RepoWikiAgent::Claude) {
-            let agent = Agent::Claude;
-            return new_enough(&program, version_wait)
-                .await
-                .then_some(Self { program, agent });
+        if find(RepoWikiAgent::Claude).is_some() {
+            return Self::find_claude_code(version_wait).await;
         }
         if cfg!(windows) || uses_claude_code() {
             return None;
