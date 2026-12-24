@@ -8,6 +8,20 @@ import { revisionWriterLabel } from "./format";
 // The writers the daemon records for a person (app editor, vault file edit).
 const PERSON_WRITERS = new Set(["manual_edit", "fs_edit", "human", "own_device"]);
 
+// The writers whose version changes the page's text. A rename, a link rewrite, a citation run or a writer not listed is not a text change.
+// A `migration_` seed is the first text of a page that predates history.
+const TEXT_WRITERS = new Set([
+  "manual_edit", "fs_edit", "human", "own_device", "own_device_ai", "person_create", "revision_accept", "restore", "publish",
+  "person_asked", "rule_save", "agent_refresh", "agent_create", "create", "distill", "re_distill", "page_growth", "refinery_merge", "page_merge",
+]);
+const TEXT_WRITER_PREFIX = /^(shared[_-](person|ai):|ai:|tool:|migration_)/;
+
+/** Whether a version changed the page's text: written by a writer known to write text, with a count of changed sentences above zero. An unknown count is not a text change. */
+export function isTextChange(version: { edited_by?: string | null; changed_sentences?: number | null }): boolean {
+  const writer = version.edited_by ?? "";
+  return (TEXT_WRITERS.has(writer) || TEXT_WRITER_PREFIX.test(writer)) && (version.changed_sentences ?? 0) > 0;
+}
+
 /** Who archived or restored a page, as a name for a sentence: a member,
  * you, or an AI tool. `null` when nobody was recorded (an archive or restore
  * from before this was kept); the caller then uses its unnamed sentence. */

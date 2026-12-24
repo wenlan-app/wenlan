@@ -6364,6 +6364,11 @@ export async function importChatExport(
   return invoke<ImportChatExportResponse>("import_chat_export", { path });
 }
 
+/** The browser's way: it has the file itself, not a path. */
+export async function importChatExportFile(file: File): Promise<ImportChatExportResponse> {
+  return invoke<ImportChatExportResponse>("import_chat_export_file", { file });
+}
+
 export async function saveTempFile(bytes: Uint8Array, filename: string): Promise<string> {
   return invoke<string>("save_temp_file", { bytes: Array.from(bytes), filename });
 }

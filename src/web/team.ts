@@ -7,6 +7,7 @@
 
 import { isWebBuild } from "./runtime";
 import { forgetCurrentView } from "../lib/currentView";
+import { forgetPagesShown } from "../lib/lastLooked";
 import { RECENT_PAGES_STORAGE_KEY } from "../lib/recentPages";
 import { RECENT_PLACES_STORAGE_KEY } from "../lib/recentPlaces";
 import { RECENT_SPACES_STORAGE_KEY } from "../lib/recentSpaces";
@@ -34,6 +35,7 @@ export function readTeamKey(): string | null {
  *  they opened. */
 function forgetWhatWasOpened(): void {
   forgetCurrentView();
+  forgetPagesShown();
   try {
     for (const key of [RECENT_PAGES_STORAGE_KEY, RECENT_PLACES_STORAGE_KEY, RECENT_SPACES_STORAGE_KEY]) {
       window.localStorage.removeItem(key);

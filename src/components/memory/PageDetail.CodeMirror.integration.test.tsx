@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import PageDetail from "./PageDetail";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
+import { setExperiment } from "../../lib/experiments";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -421,6 +422,35 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     act(() => { view.dispatch({ changes: { from: 2, to: 7, insert: "Renamed here" }, selection: { anchor: 3 } }); });
     act(() => { view.dispatch({ selection: { anchor: view.state.doc.length } }); });
     await waitFor(() => expect(screen.queryByText("Another page already has this title. Choose a different title.")).toBeNull());
+  });
+
+  it("keeps the page line when the title is the document's own first heading", async () => {
+    // Earlier tests here open the same page: start with no recorded visit.
+    localStorage.clear();
+    tauriMocks.getPage.mockResolvedValue({ ...PAGE, content: `# ${PAGE.title}\n\nBody copy.\n` });
+    tauriMocks.getPageRevisions.mockResolvedValue({
+      page_id: PAGE.id, current_version: PAGE.version, user_edited: false, stale_reason: null, entries: [],
+      history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000) - 60, version: PAGE.version, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1 }],
+    });
+    setExperiment("new-sidebar", true);
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const user = userEvent.setup();
+      render(
+        <QueryClientProvider client={client}>
+          <PageDetail pageId={PAGE.id} onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("heading", { name: PAGE.title });
+      await user.click(screen.getByTestId("page-document-reading"));
+      await screen.findByRole("textbox", { name: "Page editor" });
+      // The page's own heading stands in for the title, and the line is still there.
+      expect(screen.queryByRole("button", { name: "Rename page" })).toBeNull();
+      expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "See what changed" })).toBeVisible();
+    } finally {
+      setExperiment("new-sidebar", false);
+    }
   });
 
   it("keeps the page name when its title line is emptied", async () => {

@@ -1291,6 +1291,22 @@ pub fn run_read_source(
     show(format, quiet, &text)
 }
 
+/// The numbers the page's text cites this source by. A source's place in the
+/// list is not its number: the text's numbers come from the page's citations.
+fn cited_numbers(page: &Value, source_id: &str) -> Vec<u64> {
+    let mut numbers: Vec<u64> = page
+        .get("citations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("locator").and_then(Value::as_str) == Some(source_id))
+        .filter_map(|c| c.get("marker").and_then(Value::as_u64))
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers
+}
+
 fn page_as_text(answer: &Value) -> String {
     let page = answer.get("page").unwrap_or(&Value::Null);
     let mut out = format!("# {}\n\n", title_of(page));
@@ -1308,53 +1324,67 @@ fn page_as_text(answer: &Value) -> String {
         .unwrap_or_default();
     // The daemon nests each source's memory (`source.memory`); the id is
     // `source.memory_source_id`. A source with nothing to print is left out.
-    let lines: Vec<String> = sources
+    let label = |source: &Value| -> Option<String> {
+        if source.get("memory").is_some_and(Value::is_null) {
+            let link = source
+                .get("reference")
+                .and_then(|r| serde_json::from_value(r.clone()).ok());
+            let next = source
+                .get("replacement")
+                .and_then(|r| serde_json::from_value(r.clone()).ok());
+            let text = super::pages::source_link_label(link.as_ref(), next.as_ref());
+            return Some(text.chars().take(100).collect());
+        }
+        let memory = source.get("memory").unwrap_or(&Value::Null);
+        let id = source.get("source").unwrap_or(&Value::Null);
+        let name = [source, memory, id]
+            .iter()
+            .flat_map(|from| {
+                ["title", "content", "source_id", "memory_source_id", "id"]
+                    .into_iter()
+                    .filter_map(|key| from.get(key).and_then(Value::as_str))
+            })
+            .map(str::trim)
+            .find(|name| !name.is_empty())?;
+        let name: String = name
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(100)
+            .collect();
+        // What Wenlan has is the memory's own text; the line names it
+        // beside what the tool now says, and no id (UX-MEM-7).
+        let held = memory.get("content").and_then(Value::as_str);
+        Some(match memory.get("on_hold").and_then(Value::as_str) {
+            Some(reason) => format!(
+                "{name}\n    {}",
+                wenlan_types::memory::on_hold_line(reason, held)
+            ),
+            None => name,
+        })
+    };
+    let mut lines: Vec<(Vec<u64>, String)> = sources
         .iter()
         .filter_map(|source| {
-            if source.get("memory").is_some_and(Value::is_null) {
-                let link = source
-                    .get("reference")
-                    .and_then(|r| serde_json::from_value(r.clone()).ok());
-                let next = source
-                    .get("replacement")
-                    .and_then(|r| serde_json::from_value(r.clone()).ok());
-                let label = super::pages::source_link_label(link.as_ref(), next.as_ref());
-                return Some(label.chars().take(100).collect());
-            }
-            let memory = source.get("memory").unwrap_or(&Value::Null);
-            let id = source.get("source").unwrap_or(&Value::Null);
-            let name = [source, memory, id]
-                .iter()
-                .flat_map(|from| {
-                    ["title", "content", "source_id", "memory_source_id", "id"]
-                        .into_iter()
-                        .filter_map(|key| from.get(key).and_then(Value::as_str))
-                })
-                .map(str::trim)
-                .find(|name| !name.is_empty())?;
-            let name: String = name
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(100)
-                .collect();
-            // What Wenlan has is the memory's own text; the line names it
-            // beside what the tool now says, and no id (UX-MEM-7).
-            let held = memory.get("content").and_then(Value::as_str);
-            Some(match memory.get("on_hold").and_then(Value::as_str) {
-                Some(reason) => format!(
-                    "{name}\n    {}",
-                    wenlan_types::memory::on_hold_line(reason, held)
-                ),
-                None => name,
-            })
+            let id = source
+                .pointer("/source/memory_source_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            Some((cited_numbers(page, id), label(source)?))
         })
         .collect();
+    // In the text's order, then the ones it does not cite.
+    lines.sort_by_key(|(numbers, _)| numbers.first().copied().unwrap_or(u64::MAX));
     if !lines.is_empty() {
         out.push_str("\nSources:\n");
-        for (index, line) in lines.iter().enumerate() {
-            out.push_str(&format!("  [{}] {line}\n", index + 1));
+        for (numbers, line) in &lines {
+            let mark = if numbers.is_empty() {
+                "-".to_string()
+            } else {
+                numbers.iter().map(|n| format!("[{n}]")).collect()
+            };
+            out.push_str(&format!("  {mark} {line}\n"));
         }
     }
     out
@@ -1554,14 +1584,42 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_page_prints_as_title_text_and_numbered_sources() {
+    fn a_page_prints_as_title_text_and_sources() {
         let text = page_as_text(&json!({
             "page": { "title": "Install notes", "content": "One line.\n" },
             "sources": [{ "title": "Release checklist" }],
         }));
         assert_eq!(
             text,
-            "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n"
+            "# Install notes\n\nOne line.\n\nSources:\n  - Release checklist\n"
+        );
+    }
+
+    #[test]
+    fn sources_carry_the_numbers_the_text_cites_them_by() {
+        let text = page_as_text(&json!({
+            "page": {
+                "title": "Launch plan",
+                "content": "Launch is January 12. [1] Palettes lead. [2] It costs $12. [3] So palettes. [2]",
+                "citations": [
+                    { "occurrence": 1, "marker": 1, "locator": "mem_date" },
+                    { "occurrence": 2, "marker": 2, "locator": "https://example.com/interviews" },
+                    { "occurrence": 3, "marker": 3, "locator": "mem_price" },
+                    { "occurrence": 4, "marker": 2, "locator": "https://example.com/interviews" },
+                ],
+            },
+            "sources": [
+                { "source": { "memory_source_id": "mem_unused" }, "memory": { "title": "Old idea" } },
+                { "source": { "memory_source_id": "https://example.com/interviews" }, "memory": { "title": "Customer interviews" } },
+                { "source": { "memory_source_id": "mem_price" }, "memory": { "title": "Price" } },
+                { "source": { "memory_source_id": "mem_date" }, "memory": { "title": "Launch date" } },
+            ],
+        }));
+        assert!(
+            text.ends_with(
+                "Sources:\n  [1] Launch date\n  [2] Customer interviews\n  [3] Price\n  - Old idea\n"
+            ),
+            "{text}"
         );
     }
 
@@ -1578,7 +1636,7 @@ pub(crate) mod tests {
             ],
         }));
         assert!(
-            text.ends_with("  [1] Source replaced · Policy update\n  [2] (source unavailable)\n  [3] Outside this Space · Earlier plan\n")
+            text.ends_with("  - Source replaced · Policy update\n  - (source unavailable)\n  - Outside this Space · Earlier plan\n")
         );
     }
 
@@ -1594,7 +1652,7 @@ pub(crate) mod tests {
         }));
         assert_eq!(
             text,
-            "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n  [2] mem_2\n"
+            "# Install notes\n\nOne line.\n\nSources:\n  - Release checklist\n  - mem_2\n"
         );
         let none =
             page_as_text(&json!({ "page": { "title": "T", "content": "x" }, "sources": [{}] }));
