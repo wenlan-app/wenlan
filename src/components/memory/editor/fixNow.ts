@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from "@codemirror/view";
+import { fixNowKeysFree } from "../page/fixNowStore";
 
 /**
  * Fix now: select a stretch of the page, say what is wrong, and the person's
@@ -32,6 +33,9 @@ export interface FixNowDone {
   readonly to: number;
   /** What stood there before the fix. */
   readonly before: string;
+  /** The keys were free (on the page itself or in the box) when the answer
+   * came, so Undo may take them once the fix shows. */
+  readonly takeKeys?: boolean;
 }
 
 export interface FixNowSettings {
@@ -132,6 +136,31 @@ function openable(state: EditorState): { from: number; to: number } | null {
   if (!settings || settings.pinned || settings.phase !== "idle" || open || !fresh) return null;
   if (selection.empty || state.sliceDoc(selection.from, selection.to).trim() === "") return null;
   return { from: selection.from, to: selection.to };
+}
+
+/** Focus this feature moves by itself only leaves the page or its own box:
+ * never another field, the Find panel or the page text. */
+function focusIsFree(view: EditorView): boolean {
+  return fixNowKeysFree(view.dom.ownerDocument);
+}
+
+
+/** When each Fixed strip first showed, so a key already down then does not press it. */
+const stripShownAt = new WeakMap<FixNowDone, number>();
+const EARLY_KEY_MS = 500;
+
+/** After a keyboard Undo, the held key goes nowhere until it is let go. */
+function swallowHeldKey(doc: Document, key: string) {
+  const down = (event: KeyboardEvent) => {
+    if (event.key === key && event.repeat) { event.preventDefault(); event.stopPropagation(); }
+  };
+  const up = (event: KeyboardEvent) => {
+    if (event.key !== key) return;
+    doc.removeEventListener("keydown", down, true);
+    doc.removeEventListener("keyup", up, true);
+  };
+  doc.addEventListener("keydown", down, true);
+  doc.addEventListener("keyup", up, true);
 }
 
 function openBox(view: EditorView, range: { from: number; to: number }) {
@@ -279,6 +308,15 @@ class BeforeWidget extends WidgetType {
     const { done, settings } = this;
     const root = document.createElement("div");
     root.className = "cm-fix-now-before";
+    if (!stripShownAt.has(done)) stripShownAt.set(done, Date.now());
+    // A key press on Undo or close counts only when it is a new press made
+    // after the strip appeared; a mouse click always counts.
+    let lastKey: { key: string; repeat: boolean } | null = null;
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") lastKey = { key: event.key, repeat: event.repeat };
+    }, true);
+    const keyIgnored = (event: MouseEvent) => event.detail === 0
+      && (Boolean(lastKey?.repeat) || Date.now() - (stripShownAt.get(done) ?? 0) < EARLY_KEY_MS);
     root.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && settings.phase !== "undoing") {
         event.preventDefault();
@@ -304,7 +342,9 @@ class BeforeWidget extends WidgetType {
     undo.addEventListener("mousedown", (event) => event.preventDefault());
     undo.addEventListener("click", (event) => {
       event.preventDefault();
-      if (settings.phase !== "undoing") settings.onUndo();
+      if (settings.phase === "undoing" || keyIgnored(event)) return;
+      if (event.detail === 0 && lastKey) swallowHeldKey(view.dom.ownerDocument, lastKey.key);
+      settings.onUndo();
     });
     const close = document.createElement("button");
     close.type = "button";
@@ -316,7 +356,7 @@ class BeforeWidget extends WidgetType {
     close.addEventListener("mousedown", (event) => event.preventDefault());
     close.addEventListener("click", (event) => {
       event.preventDefault();
-      if (settings.phase !== "undoing") settings.onClose();
+      if (settings.phase !== "undoing" && !keyIgnored(event)) settings.onClose();
     });
     root.append(old, label, undo, close);
     if (settings.error) {
@@ -398,7 +438,7 @@ const settleWatcher = ViewPlugin.fromClass(class {
     // The page was redrawn with newer text (a new editor state) just after a
     // refusal: the field keeps the person where they were.
     const settings = view.state.field(fixNowField, false);
-    if (settings?.phase === "idle" && settings.pinned && settings.error) this.focusBox();
+    if (settings?.phase === "idle" && settings.pinned && settings.error && focusIsFree(view)) this.focusBox();
     // Started for the fixed text: the fix just landed.
     if (settings?.phase === "idle" && settings.done) this.landed(settings.done);
   }
@@ -409,15 +449,13 @@ const settleWatcher = ViewPlugin.fromClass(class {
       const at = Math.min(done.to, view.state.doc.length);
       const { main } = view.state.selection;
       if (!main.empty || main.head !== at) view.dispatch({ selection: { anchor: at } });
-      const active = view.dom.ownerDocument.activeElement;
-      if (!active || active === view.dom.ownerDocument.body || view.dom.contains(active)) {
-        view.dom.querySelector<HTMLElement>(".cm-fix-now-undo")?.focus();
-      }
+      if (done.takeKeys !== false && focusIsFree(view)) view.dom.querySelector<HTMLElement>(".cm-fix-now-undo")?.focus();
     });
   }
 
   private focusBox() {
     requestAnimationFrame(() => {
+      if (!focusIsFree(this.view)) return;
       this.view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable")?.focus();
     });
   }
@@ -445,10 +483,11 @@ const settleWatcher = ViewPlugin.fromClass(class {
     // draws the box again: focus follows it for a moment.
     if (refused) this.refocusUntil = Date.now() + 1000;
     const redrawn = update.docChanged && Date.now() < this.refocusUntil;
-    if (opened || refused || redrawn) this.focusBox();
+    if (opened || ((refused || redrawn) && focusIsFree(this.view))) this.focusBox();
     // Fixed, or dropped: the box is gone, so the page takes the keys again.
     if (before?.pinned && !after?.pinned) {
-      if (!this.view.hasFocus) this.view.focus();
+      // A landed fix gives the keys to Undo instead (see landed).
+      if (!after?.done && focusIsFree(this.view)) this.view.focus();
       // Dropped: the old selection now covers other words, so it goes too.
       // After the page is drawn again, which can come a moment later.
       // A selection the person made since is theirs and stays.
@@ -467,10 +506,12 @@ const settleWatcher = ViewPlugin.fromClass(class {
     // Undone or put away: the page takes the keys back when they were on the strip.
     if (before?.done && !after?.done) {
       const view = this.view;
-      const onStrip = (active: Element | null) => !active || active === view.dom.ownerDocument.body || Boolean(active.closest(".cm-fix-now-before"));
-      if (onStrip(view.dom.ownerDocument.activeElement)) {
-        requestAnimationFrame(() => { if (onStrip(view.dom.ownerDocument.activeElement)) view.focus(); });
-      }
+      // Not from the box: opening a new box is what put the strip away.
+      const onStrip = () => {
+        const active = view.dom.ownerDocument.activeElement;
+        return !active || active === view.dom.ownerDocument.body || Boolean(active.closest(".cm-fix-now-before"));
+      };
+      if (onStrip()) requestAnimationFrame(() => { if (onStrip()) view.focus(); });
     }
     if (before?.done && update.docChanged) {
       const settings = before;

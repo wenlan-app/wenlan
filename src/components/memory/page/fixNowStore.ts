@@ -19,6 +19,7 @@ export interface FixNowEntry {
     readonly from: number;
     readonly to: number;
     readonly before: string;
+    readonly takeKeys?: boolean;
     readonly content: string;
     readonly fromVersion: number;
     readonly version: number;
@@ -57,4 +58,13 @@ export function useFixNowEntry(id: string | null): FixNowEntry | null {
 export function clearFixNowEntries(): void {
   entries.clear();
   for (const listener of listeners) listener();
+}
+
+/** The keys are on the page itself or in the Fix now box or strip: only
+ * then may Fix now move them by itself. Never from another field, the Find
+ * panel or the page text. */
+export function fixNowKeysFree(doc: Document): boolean {
+  const active = doc.activeElement;
+  return !active || active === doc.body
+    || Boolean(active.closest(".cm-fix-now-wrap, .cm-fix-now, .cm-fix-now-before"));
 }

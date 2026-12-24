@@ -79,7 +79,7 @@ import type { PageLayersSettings } from "./editor/pageLayersEditing";
 import type { SentenceProposalSettings } from "./editor/sentenceProposals";
 import type { FixNowSettings } from "./editor/fixNow";
 import { fixNowErrorKey } from "./editor/fixNowMessages";
-import { fixNowEntry, setFixNowEntry, useFixNowEntry } from "./page/fixNowStore";
+import { fixNowEntry, fixNowKeysFree, setFixNowEntry, useFixNowEntry } from "./page/fixNowStore";
 import type { AiChangeMarkSettings } from "./editor/aiChangeMarks";
 import type { SentenceAuthorshipSettings } from "./editor/sentenceAuthorship";
 import { proposalsInFolds } from "./page/proposalsInFolds";
@@ -1433,6 +1433,8 @@ export default function PageDetail({
       const range = storedRangeForEditorRange(current.content, from, to);
       if (!range || range.text.trim() === "") return fail(t("pageDetail.fixNow.errors.other"));
       const result = await fixPageRange(originPageId, { expectedVersion: current.version, ...range, note });
+      // Where the keys are now: the page drawn again for the fix loses them.
+      const takeKeys = fixNowKeysFree(document);
       const before = shown.slice(from, to);
       const after = prepareMarkdownSource(result.replacement).editorDocument;
       // Still working until the fixed version is the one on screen.
@@ -1445,7 +1447,7 @@ export default function PageDetail({
       }
       setFixNowFor(originPageId, {
         phase: "idle", pinned: null, error: null, draft: "",
-        done: { from, to: from + after.length, before, content: current.content, fromVersion: current.version, version: result.version },
+        done: { from, to: from + after.length, before, takeKeys, content: current.content, fromVersion: current.version, version: result.version },
       });
     } catch (error) {
       if (error instanceof FixPageRangeError && error.code !== "fix_page_changed") return fail(fixNowMessage(error));
@@ -1490,13 +1492,9 @@ export default function PageDetail({
     queryClient.invalidateQueries({ queryKey: ["page-revisions", id] });
     setFixNowFor(id, null);
     // Undo had the keys: the text takes them back, also in an editor drawn anew.
-    const active = document.activeElement;
-    if (activePageIdRef.current === id && (!active || active === document.body || active.closest(".cm-editor"))) {
-      requestAnimationFrame(() => {
-        const now = document.activeElement;
-        if (!now || now === document.body || now.closest(".cm-editor")) editorRef.current?.focus();
-      });
-    }
+    // Only from the page itself or the strip, never from another field.
+    const free = () => fixNowKeysFree(document);
+    if (activePageIdRef.current === id && free()) requestAnimationFrame(() => { if (free()) editorRef.current?.focus(); });
   }, [dropFixNow, fixNowLive, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
   // A later save moves the page on; the old text and Undo no longer apply.
   const fixNowDone = fixNowLive?.done && page?.version === fixNowLive.done.version ? fixNowLive.done : null;

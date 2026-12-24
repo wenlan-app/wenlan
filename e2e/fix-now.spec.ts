@@ -236,7 +236,8 @@ test("typing and every undo wait while Claude Code answers", async ({ page }) =>
 });
 
 test("keyboard only: select, open the box, fix", async ({ page }) => {
-  await openFixturePage(page, [fixture()]);
+  await openFixturePage(page, [fixture()], {}, { fix_page_range: 1200 });
+  const lines = await page.locator(".cm-line").count();
   await selectLine(page);
   await expect(page.getByTestId("fix-now-open")).toHaveAttribute("aria-keyshortcuts", /\+Shift\+Enter$/);
   // Typed at once, with no wait for the box: every key goes to the note.
@@ -250,10 +251,34 @@ test("keyboard only: select, open the box, fix", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("fix-now-close")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Enter");
+  // Enter held down undoes once and writes no blank lines. (A key press in
+  // the first half second after the strip appears counts for nothing.)
+  await page.waitForTimeout(600);
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
   await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
   await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
   await expect(page.locator(".cm-content")).toBeFocused();
+  await expect(page.locator(".cm-line")).toHaveCount(lines);
+
+  // Typing in Find while a fix runs: the keys stay there when it lands.
+  await selectLine(page);
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await page.keyboard.type("Tuesday");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("fix-now-button")).toBeDisabled();
+  await page.locator(".cm-line", { hasText: "Bring a laptop" }).click();
+  await page.keyboard.press("ControlOrMeta+f");
+  const find = page.locator(".cm-panel input[name=search]");
+  await expect(find).toBeFocused();
+  await page.keyboard.type("noon");
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
+  await page.keyboard.type(" x");
+  await expect(find).toBeFocused();
+  await expect(find).toHaveValue("noon x");
+  await expect(page.getByTestId("fix-now-before")).toBeVisible();
 });
 
 test("after a short fix, Fix now waits for a new selection, which sends exactly its words", async ({ page }) => {

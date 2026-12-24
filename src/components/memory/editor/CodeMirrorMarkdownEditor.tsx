@@ -14,7 +14,7 @@ import {
   undo,
   undoDepth,
 } from "@codemirror/commands";
-import { closeSearchPanel, findNext, findPrevious, openSearchPanel, search } from "@codemirror/search";
+import { closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, search, searchPanelOpen, setSearchQuery, type SearchQuery } from "@codemirror/search";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { ChangeSet, Compartment, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
@@ -58,6 +58,11 @@ import { headingKey } from "../../../lib/pageSection";
 type ExternalEdits = Parameters<MarkdownEditorHandle["applyExternalEdits"]>[0];
 
 // The writer's last choice between a saved link and its preview card, for the next paste.
+/** An open Find panel, kept for the editor drawn next for the same page:
+ * a newer version of the page draws a new editor at once. */
+let carriedFindState: { at: number; pageId: string | null; query: SearchQuery; focused: boolean; caret: number } | null = null;
+const CARRY_FIND_MS = 2000;
+
 const SOURCE_LINK_PREVIEW_KEY = "wenlan-source-link-preview";
 const sourceLinkPreviewChoice = {
   prefer(): boolean {
@@ -372,6 +377,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     if (!mount) return;
 
     let view: EditorView;
+    const carriedFind = props.pageId && carriedFindState?.pageId === props.pageId && Date.now() - carriedFindState.at < CARRY_FIND_MS
+      ? carriedFindState : null;
+    carriedFindState = null;
     compositionActiveRef.current = false;
     externalEditsRef.current = [];
     lastStatusRef.current = null;
@@ -787,7 +795,29 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     window.addEventListener("wenlan-native-history", onNativeHistory);
     publishStatus(view);
     if (focusRequestedRef.current) view.focus();
+    // The page drawn again for newer text keeps an open Find panel, its
+    // words, and the keys when they were there.
+    if (carriedFind) {
+      openSearchPanel(view);
+      view.dispatch({ effects: setSearchQuery.of(carriedFind.query) });
+      const field = view.dom.querySelector<HTMLInputElement>(".cm-search input[name=search]");
+      if (field && carriedFind.focused) {
+        field.focus();
+        field.setSelectionRange(carriedFind.caret, carriedFind.caret);
+      }
+    }
     return () => {
+      if (props.pageId && searchPanelOpen(view.state)) {
+        const active = view.dom.ownerDocument.activeElement;
+        const field = active instanceof HTMLInputElement && active.closest(".cm-search") && view.dom.contains(active) ? active : null;
+        carriedFindState = {
+          at: Date.now(),
+          pageId: props.pageId ?? null,
+          query: getSearchQuery(view.state),
+          focused: Boolean(field),
+          caret: field?.selectionStart ?? 0,
+        };
+      }
       window.removeEventListener("wenlan-native-history", onNativeHistory);
       if (viewRef.current === view) viewRef.current = null;
       compositionActiveRef.current = false;
