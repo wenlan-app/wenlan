@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useState } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { listUnreadableFiles, type RegisteredSource, type SyncStats } from "../../../lib/tauri";
 import { normalizeSourcePath } from "./sourceFileKind";
@@ -33,7 +33,7 @@ export function rememberSync(queryClient: QueryClient, sourceId: string, stats: 
 export function FilesNotRead({ source }: { source: RegisteredSource }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const { data: stats } = useQuery<SyncStats>({ queryKey: lastSyncKey(source.id), enabled: false });
+  const { data: stats } = useQuery<SyncStats>({ queryKey: lastSyncKey(source.id), queryFn: skipToken });
   // Zotero sends articles with its own sentences, shown where they were picked.
   const shown = !!stats && source.source_type !== "zotero";
   // A file read once and refused is named by that one sync only; this keeps it.
