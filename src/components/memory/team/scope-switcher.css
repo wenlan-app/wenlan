@@ -65,6 +65,12 @@
   color: var(--mem-text-on-accent);
 }
 
+/* The new sidebar: a team's letter wears the one team color, on the switch and in its menu. */
+.scope-switcher[data-new-sidebar] .scope-mark[data-team] {
+  background: var(--mem-accent-sage-text);
+  color: var(--mem-text-on-accent);
+}
+
 .scope-switcher-name {
   flex: 1;
   min-width: 0;

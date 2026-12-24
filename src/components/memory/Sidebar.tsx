@@ -177,6 +177,7 @@ export default function Sidebar({
   const { t } = useTranslation();
   const useNewSidebar = shouldShowNewSidebar(newSidebar, teamMember);
   const scope = useScope();
+  const teamSide = useNewSidebar && !!scope.team;
   const { teamData } = scope;
   const blocked = scopeBlocked(scope);
   const showLists = !useNewSidebar || teamData?.ready !== false;
@@ -272,11 +273,15 @@ export default function Sidebar({
         data-open={sidebarVisible}
         data-presentation={presentation}
         data-sidebar-overlay={overlay && open ? "true" : undefined}
+        data-side={teamSide ? "team" : undefined}
         inert={!sidebarVisible}
         onKeyDown={trapFocus}
         ref={asideRef}
         style={{
-          backgroundColor: "var(--workspace-sidebar-background, var(--mem-sidebar))",
+          // A team's side wears a very light tint of the team color, so it never looks like Private.
+          backgroundColor: teamSide
+            ? "color-mix(in srgb, var(--mem-accent-sage) 5%, var(--workspace-sidebar-background, var(--mem-sidebar)))"
+            : "var(--workspace-sidebar-background, var(--mem-sidebar))",
           borderRight: "none",
           boxSizing: "border-box",
           bottom: overlay ? 0 : undefined,

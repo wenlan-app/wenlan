@@ -104,6 +104,15 @@ describe("Sidebar workspace", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  it.each([[true, "team"], [false, undefined]])("with the new sidebar %s, a team's side wears the team tint: %s", (newSidebar, side) => {
+    const scope = { teams: [], team: { key: "team:t1", name: "Acme" }, setScope: () => {}, teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: false, teamData: { ready: true, error: false, retry: vi.fn(), shares: [] } } as unknown as import("./team/scope").ScopeState;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar={newSidebar} mode="labels" hidden={false} onEntityClick={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+    const aside = screen.getByRole("complementary", { hidden: true });
+    expect(aside.dataset.side).toBe(side);
+    expect(aside.style.backgroundColor.includes("accent-sage")).toBe(!!side);
+  });
+
   it("focuses an enabled drawer control when the switcher is disabled", () => {
     const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
