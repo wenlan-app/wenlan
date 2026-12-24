@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { pageMove, type Page } from "../../../lib/tauri";
+import type { Page } from "../../../lib/tauri";
+import { moveWikiPage } from "./movePage";
 import { inventoryPageFilename, pageFolderPath } from "./pageInventory";
 import { useKnowledgeFolders } from "./useKnowledgeFolders";
 import { useTeamAccess } from "../../../web/teamAccess";
@@ -35,9 +36,7 @@ export function MovePageDialog({ page, onClose, onMoved }: { readonly page: Page
     setPending(true); setError(false);
     if (operationRef.current?.destination !== destination) operationRef.current = { destination, id: crypto.randomUUID() };
     try {
-      const result = await pageMove(page.id, path, destination, operationRef.current.id);
-      queryClient.setQueryData(["page", page.id], { ...page, storage_path: result.storage_path });
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ["pages"] }), queryClient.invalidateQueries({ queryKey: ["page", page.id] }), queryClient.invalidateQueries({ queryKey: ["recent-pages"] })]);
+      await moveWikiPage(queryClient, page, destination, operationRef.current.id);
       onMoved?.(destination); onClose();
     } catch { setError(true); } finally { setPending(false); }
   };

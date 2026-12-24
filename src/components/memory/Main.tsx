@@ -130,6 +130,7 @@ import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext"
 import "./navigation/navigation-shell.css";
 import "./assets/collectionToolbar.css";
 import { folderScope, inventoryFolderPath, pageFolderPath } from "./pages/pageInventory";
+import { followFolderInView, onFolderMove } from "./pages/folderMoves";
 import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
 import { isTeamMemberMode } from "../../web/team";
@@ -588,8 +589,8 @@ export default function Main({
     };
   };
 
-  const prepareForQuit = useCallback(async (): Promise<boolean> => {
-    if (movingNoteRef.current || (secondaryGroupRef.current && !await secondaryGroupRef.current.flush())) return false;
+  const saveOpenWork = useCallback(async (publishDraft: boolean): Promise<boolean> => {
+    if (movingNoteRef.current || (secondaryGroupRef.current && !await secondaryGroupRef.current.flush(publishDraft))) return false;
     if (viewRef.current.kind === "memory" && memoryFlushRef.current) {
       try { return await memoryFlushRef.current(); } catch { return false; }
     }
@@ -607,7 +608,7 @@ export default function Main({
     }
     if (pageSavePendingRef.current || pageEditDirtyRef.current) return false;
     const editor = pageDraftEditorRef.current;
-    if (viewRef.current.kind !== "page-draft" || !editor) return true;
+    if (viewRef.current.kind !== "page-draft" || !editor || !publishDraft) return true;
     const source = viewRef.current;
     const saved = await editor.flush();
     if (saved && source.kind === "page-draft" && viewRef.current === source) {
@@ -620,6 +621,19 @@ export default function Main({
     }
     return saved;
   }, []);
+  const prepareForQuit = useCallback(() => saveOpenWork(true), [saveOpenWork]);
+  // Deleting a folder archives its pages, never a page still being started: that one saves itself.
+  const saveOpenPages = useCallback(() => saveOpenWork(false), [saveOpenWork]);
+  useEffect(() => onFolderMove(move => {
+    updateNoteTabs(noteTabsRef.current.map(tab => ({ ...tab, view: followFolderInView(tab.view, move) })));
+    const follow = (entry: View) => followFolderInView(entry, move);
+    const [past, now, forward] = [viewHistoryRef.current.map(follow), follow(viewRef.current), viewForwardRef.current.map(follow)];
+    // Entries that a delete made the same are one press of Back or Forward; the nearest is last in both.
+    const distinct = (entries: View[]) => entries.filter((entry, index) => !sameDestination(entry, entries[index + 1] ?? now));
+    updateHistory(distinct(past), distinct(forward));
+    viewRef.current = now;
+    setView(viewRef.current);
+  }), []);
 
   useEffect(() => {
     onRegisterQuitGuard?.(prepareForQuit);
@@ -1971,6 +1985,7 @@ export default function Main({
       onOpenPage={openWikiPage}
       onDeletePage={handleDirectoryNoteDeleted}
       onArchiveOpenPage={archiveOpenPage}
+      onSaveOpenPages={saveOpenPages}
       onRestorePage={handlePageRestored}
       onNavigate={() => setWikiDirectoryCloseRequest(request => request + 1)}
       onRevealRequest={() => setWikiDirectoryOpenRequest(request => request + 1)}
@@ -2250,6 +2265,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
               {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : view.kind === "pages" ? <SectionListPage
@@ -2419,6 +2435,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
             <PageDraftEditor
@@ -2476,6 +2493,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
             <PageDetail
@@ -2525,6 +2543,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
               {view.kind === "skill-tile"

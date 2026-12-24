@@ -1539,6 +1539,20 @@ pub struct CreateKnowledgeFolderRequest {
     pub parent_path: String,
     pub name: String,
 }
+/// Renames the folder at `path` where it is; `name` is one folder name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameKnowledgeFolderRequest {
+    pub path: String,
+    pub name: String,
+}
+/// Deletes the folder at `path`. One that holds pages is refused unless
+/// `archive_pages` says they move to Archived pages.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteKnowledgeFolderRequest {
+    pub path: String,
+    #[serde(default)]
+    pub archive_pages: bool,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MovePageRequest {
     pub expected_storage_path: String,

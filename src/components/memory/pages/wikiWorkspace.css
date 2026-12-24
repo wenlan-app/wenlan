@@ -54,9 +54,9 @@
 
 .wiki-workspace-directory {
   display: flex;
-  flex: 0 0 240px;
+  flex: 0 0 var(--wiki-directory-width, 240px);
   flex-direction: column;
-  width: 240px;
+  width: var(--wiki-directory-width, 240px);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -335,6 +335,12 @@ html[data-theme="light"] .wiki-shared-tools-rail { background: var(--mem-bg); }
 /* The shell renders the one directory into this slot while it is a column of
    the workspace; the slot itself takes no box, so the column keeps its rules. */
 .wiki-workspace-directory-slot { display: contents; }
+
+/* The edge between the folder column and the page; it takes no width. */
+.wiki-folder-resize { position: relative; z-index: 2; flex: 0 0 0; }
+.wiki-folder-resize > .sidebar-resize-handle { left: -4px; }
+.wiki-workspace[data-directory-hidden="true"] .wiki-folder-resize { display: none; }
+@container wiki-main (max-width: 900px) { .wiki-folder-resize { display: none; } }
 
 /* Asked once: keep each Space's pages in a folder of its own. */
 .wiki-space-folders-prompt {

@@ -7,6 +7,7 @@ import {
   updatePageDraft,
   type Page,
 } from "../../../lib/tauri";
+import { followFolder, onFolderMove } from "./folderMoves";
 
 export type PageDraftSnapshot = {
   readonly title: string;
@@ -115,6 +116,12 @@ export function usePageDraftAutosave({
 
   const mountedRef = useRef(true);
   const latestRef = useRef(snapshot);
+  // The folder may be renamed or deleted before the first word is saved.
+  const folderPathRef = useRef(folderPath);
+  useEffect(() => { folderPathRef.current = folderPath; }, [folderPath]);
+  useEffect(() => onFolderMove((move) => {
+    if (folderPathRef.current !== undefined) folderPathRef.current = followFolder(folderPathRef.current, move);
+  }), []);
   const composingRef = useRef(composing);
   composingRef.current = composing;
   const persistedRef = useRef(initial);
@@ -225,7 +232,7 @@ export function usePageDraftAutosave({
           if (pendingCreate) {
             const saved = await createPageDraft({
               clientDraftId: pendingCreate.clientDraftId,
-              ...(folderPath !== undefined ? { folderPath } : {}),
+              ...(folderPathRef.current !== undefined ? { folderPath: folderPathRef.current } : {}),
               ...pendingCreate.snapshot,
             });
             pendingCreateRef.current = null;
@@ -281,7 +288,7 @@ export function usePageDraftAutosave({
             };
             saved = await createPageDraft({
               clientDraftId,
-              ...(folderPath !== undefined ? { folderPath } : {}),
+              ...(folderPathRef.current !== undefined ? { folderPath: folderPathRef.current } : {}),
               ...next,
             });
             pendingCreateRef.current = null;
@@ -353,7 +360,7 @@ export function usePageDraftAutosave({
     } finally {
       if (loopRef.current === loop) loopRef.current = null;
     }
-  }, [enabled, folderPath, invalidateInventories, onDraftIdentity, onSpaceReconciled, updateState]);
+  }, [enabled, invalidateInventories, onDraftIdentity, onSpaceReconciled, updateState]);
 
   /** Save now. `latest` is what the fields hold when it is newer than the
    *  last render (an editor change and a tab switch in the same task). */

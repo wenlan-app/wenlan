@@ -46,6 +46,8 @@ export interface WikiDirectoryProps {
   readonly onOpenPage: (page: Page, newTab?: boolean) => void;
   readonly onDeletePage?: (pageId: string) => void;
   readonly onArchiveOpenPage?: (pageId: string) => Promise<boolean>;
+  /** Saves whatever is being edited; false when it could not. */
+  readonly onSaveOpenPages?: () => Promise<boolean>;
   readonly onRestorePage?: (pageId: string) => void;
   /** Runs before every navigation the directory starts (a narrow drawer closes). */
   readonly onNavigate?: () => void;
@@ -80,6 +82,7 @@ export function WikiDirectory({
   onOpenPage,
   onDeletePage,
   onArchiveOpenPage,
+  onSaveOpenPages,
   onRestorePage,
   onNavigate,
   onRevealRequest,
@@ -192,6 +195,7 @@ export function WikiDirectory({
           onOpenPage={closeForNavigation(onOpenPage)}
           onDeletePage={onDeletePage}
           onArchiveOpenPage={onArchiveOpenPage}
+          onSaveOpenPages={onSaveOpenPages}
           onNoteCountChange={setNoteCount}
         />
       )}
