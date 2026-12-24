@@ -7,7 +7,9 @@
 //! person's own (the daemon refuses them to an AI tool).
 
 use anyhow::Result;
-use wenlan_types::ai_memory_import::{AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryNotice};
+use wenlan_types::ai_memory_import::{
+    AiMemoryImportStatus, AiMemoryImportSummary, AiMemoryNotice, CODEX_REFUSED,
+};
 
 use crate::client::WenlanClient;
 use crate::output::{print_json, ResolvedFormat};
@@ -201,9 +203,9 @@ fn show(
     }
 }
 
-/// What reads the tools' memories, and how to set it up: only Claude Code or
-/// Anthropic group them, so a local model is not offered.
-const NO_MODEL_NEXT: &str = "Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on.";
+/// What reads the tools' memories, and how to set it up: only Claude Code,
+/// Codex or Anthropic group them, so a local model is not offered.
+const NO_MODEL_NEXT: &str = "Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, Codex (not on Windows yet), or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on.";
 
 /// What `wenlan sources ai-memory` prints: what each tool keeps, whether it
 /// is followed, and what came in from each tool with how to take it back.
@@ -309,7 +311,11 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
     // `wenlan status` points here whenever no AI can read, so say the way on
     // then too, whatever is waiting.
     if !status.ready {
-        let _ = writeln!(out, "No AI is set up to read them yet. {NO_MODEL_NEXT}");
+        let _ = writeln!(
+            out,
+            "No AI is set up to read them yet. {}",
+            no_model_next(status)
+        );
     }
     for tool in &import.stopped {
         let _ = writeln!(
@@ -324,6 +330,15 @@ fn status_text(status: &AiMemoryImportStatus) -> String {
     out
 }
 
+/// [`NO_MODEL_NEXT`], after why the Codex they have is not used, when it is not.
+fn no_model_next(status: &AiMemoryImportStatus) -> String {
+    if status.codex_refused {
+        format!("{CODEX_REFUSED} {NO_MODEL_NEXT}")
+    } else {
+        NO_MODEL_NEXT.into()
+    }
+}
+
 /// How to turn it off before it has read anything.
 const STOP_NEXT: &str = "`wenlan sources ai-memory stop` turns it off.";
 
@@ -335,14 +350,18 @@ fn not_on_text(status: &AiMemoryImportStatus) -> String {
             "What your AI tools remember: off. `wenlan sources ai-memory start` turns it on.\n"
                 .into()
         } else {
-            format!("What your AI tools remember: off, and no AI is set up to read them yet. {NO_MODEL_NEXT}\n")
+            format!(
+                "What your AI tools remember: off, and no AI is set up to read them yet. {}\n",
+                no_model_next(status)
+            )
         };
     }
     if status.found.is_empty() {
         format!("What your AI tools remember: on, with nothing to read yet. {STOP_NEXT}\n")
     } else if !status.ready {
         format!(
-            "What your AI tools remember: waiting for background AI. {NO_MODEL_NEXT} {STOP_NEXT}\n"
+            "What your AI tools remember: waiting for background AI. {} {STOP_NEXT}\n",
+            no_model_next(status)
         )
     } else {
         format!("What your AI tools remember: on, not read yet. Reading starts by itself in the background. {STOP_NEXT}\n")
@@ -587,7 +606,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("No AI is set up to read them yet. Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on."),
+            text.contains("No AI is set up to read them yet. Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, Codex (not on Windows yet), or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on."),
             "{text}"
         );
         // With a model set up they still wait for the next read; no setup step.
@@ -606,6 +625,12 @@ mod tests {
         import.waiting_by_tool.clear();
         let text = status_text(&status);
         assert!(text.contains("No AI is set up to read them yet. Reading them needs background AI on (`wenlan steep configure"), "{text}");
+        // A person with Codex is told why it is not used.
+        status.codex_refused = true;
+        assert!(
+            status_text(&status).contains("set up to read them yet. Codex is installed, but"),
+            "{status:?}"
+        );
     }
 
     /// A tool with some memories brought in and some still waiting for a
@@ -730,7 +755,7 @@ mod tests {
         assert!(!text.contains("start` turns"), "{text}");
         status.ready = false;
         let text = status_text(&status);
-        assert!(text.contains("What your AI tools remember: waiting for background AI. Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on. `wenlan sources ai-memory stop` turns it off."), "{text}");
+        assert!(text.contains("What your AI tools remember: waiting for background AI. Reading them needs background AI on (`wenlan steep configure --everyday <source> --synthesis <source>`) and Claude Code 2.1.299 or later, Codex (not on Windows yet), or Anthropic for page writing (`wenlan keys set anthropic`, then `--synthesis anthropic`). A local model cannot read them. `wenlan steep status` shows whether background AI is on. `wenlan sources ai-memory stop` turns it off."), "{text}");
 
         // On: how to turn it off is on the first line.
         status.import = Some(AiMemoryImportSummary::default());

@@ -4,11 +4,12 @@
 //! any project, keeps no conversation of its own, and spends that tool's
 //! own quota.
 //!
-//! Codex is not asked for this work: it cannot be told to offer no tools at
-//! all, only to turn off tools one by one, so Wenlan cannot know that its
-//! model only answers from the prompt.
+//! Without Claude Code, Codex is asked, once a self-test on this computer
+//! saw that its version stays out of the person's files (see [`codex`]).
 
-use std::path::PathBuf;
+mod codex;
+
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -35,25 +36,61 @@ const CLAUDE_PLAIN_MENTIONS_SINCE: Version = (2, 1, 299, true);
 /// `2.1.299-beta.1` comes before `2.1.299`.
 type Version = (u32, u32, u32, bool);
 
-/// Claude Code (`claude -p`, its small model).
+/// Claude Code (`claude -p`, its small model), or Codex.
 pub struct AgentCliProvider {
     program: PathBuf,
+    agent: Agent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Agent {
+    Claude,
+    Codex,
 }
 
 impl AgentCliProvider {
     /// Claude Code, when one new enough to be asked is installed on this
     /// computer: an older one counts as missing, as every call would refuse
-    /// it. Codex is not offered (see the module notes). Its version is read
+    /// it. Only where Claude Code was never used, Codex, when it passed the self-test:
+    /// one that is old or slow to answer never sends the person's text to
+    /// another company. On Windows Codex was not tried yet, so it is not
+    /// offered there. A version is read
     /// within `version_wait`: [`VERSION_WAIT`] before work,
-    /// [`STATUS_VERSION_WAIT`] for a status check.
+    /// [`STATUS_VERSION_WAIT`] for a status check, which also never waits for
+    /// a self-test.
     pub async fn find(version_wait: Duration) -> Option<Self> {
-        let program = crate::repo_wiki::find_agent(RepoWikiAgent::Claude)?;
-        new_enough(&program, version_wait)
-            .await
-            .then_some(Self { program })
+        let find = crate::repo_wiki::find_agent;
+        if let Some(program) = find(RepoWikiAgent::Claude) {
+            let agent = Agent::Claude;
+            return new_enough(&program, version_wait)
+                .await
+                .then_some(Self { program, agent });
+        }
+        if cfg!(windows) || uses_claude_code() {
+            return None;
+        }
+        let program = find(RepoWikiAgent::Codex)?;
+        let stays_out = if version_wait <= STATUS_VERSION_WAIT {
+            codex::known_to_stay_out(&program, version_wait).await
+        } else {
+            codex::stays_out(&program, version_wait).await.is_some()
+        };
+        let agent = Agent::Codex;
+        stays_out.then_some(Self { program, agent })
     }
 
-    /// The program's arguments; the prompt goes on standard input.
+    /// Whether an installed Codex is held back because Wenlan could not see it
+    /// stay out of the person's files. Said beside "no AI is set up", so the person knows
+    /// why the Codex they have is not used.
+    pub fn codex_refused() -> bool {
+        let find = crate::repo_wiki::find_agent;
+        !cfg!(windows)
+            && find(RepoWikiAgent::Claude).is_none()
+            && !uses_claude_code()
+            && find(RepoWikiAgent::Codex).is_some_and(|program| codex::refused(&program))
+    }
+
+    /// Claude Code's arguments; the prompt goes on standard input.
     fn args() -> Vec<String> {
         vec![
             "-p".into(),
@@ -80,13 +117,24 @@ impl AgentCliProvider {
     }
 }
 
+/// Whether Claude Code was ever used on this computer. The daemon does not see
+/// every folder it can be installed in (nvm, a custom npm prefix), and an
+/// update can leave it missing for a moment; the settings it writes stay.
+fn uses_claude_code() -> bool {
+    dirs::home_dir().is_some_and(|home| used_in(&home))
+}
+
+fn used_in(home: &Path) -> bool {
+    home.join(".claude.json").exists()
+}
+
 #[async_trait]
 impl LlmProvider for AgentCliProvider {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        run_agent(&self.program, &request, &|| true).await
+        run_agent(self, &request, &|| true).await
     }
 
-    /// Asked again once Claude Code has said its version, which can take a
+    /// Asked again once the tool has said its version, which can take a
     /// while: if `go_on` says no by then, the answer is not asked for.
     async fn generate_while(
         &self,
@@ -96,7 +144,7 @@ impl LlmProvider for AgentCliProvider {
         if !go_on() {
             return Err(LlmError::BackgroundAiOff);
         }
-        run_agent(&self.program, &request, go_on).await
+        run_agent(self, &request, go_on).await
     }
 
     fn is_available(&self) -> bool {
@@ -104,7 +152,10 @@ impl LlmProvider for AgentCliProvider {
     }
 
     fn name(&self) -> &str {
-        "claude-code"
+        match self.agent {
+            Agent::Claude => "claude-code",
+            Agent::Codex => "codex",
+        }
     }
 
     fn backend(&self) -> LlmBackend {
@@ -112,50 +163,51 @@ impl LlmProvider for AgentCliProvider {
     }
 }
 
-/// One answer from Claude Code, asked for only if `go_on` still says yes
-/// once its version is read.
+/// One answer from the tool, asked for only if `go_on` still says yes once
+/// its version is read.
 async fn run_agent(
-    program: &std::path::Path,
+    tool: &AgentCliProvider,
     request: &LlmRequest,
     go_on: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<String, LlmError> {
-    run_agent_within(program, request, ANSWER_TIMEOUT, go_on).await
+    run_agent_within(tool, request, ANSWER_TIMEOUT, go_on).await
+}
+
+/// A new empty folder, removed when dropped.
+fn private_folder() -> std::io::Result<tempfile::TempDir> {
+    let mut folder = tempfile::Builder::new();
+    // Only this user may look in, whatever the umask.
+    #[cfg(unix)]
+    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    folder.tempdir()
 }
 
 /// [`run_agent`], stopped after `timeout`. The tool runs in a new empty
 /// folder, removed when the answer is in.
 async fn run_agent_within(
-    program: &std::path::Path,
+    tool: &AgentCliProvider,
     request: &LlmRequest,
     timeout: Duration,
     go_on: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<String, LlmError> {
-    let mut folder = tempfile::Builder::new();
-    // Only this user may look in, whatever the umask.
-    #[cfg(unix)]
-    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    let dir = folder
-        .tempdir()
-        .map_err(|e| LlmError::InferenceFailed(format!("agent temp dir: {e}")))?;
+    let program = &tool.program;
+    let dir =
+        private_folder().map_err(|e| LlmError::InferenceFailed(format!("agent temp dir: {e}")))?;
     let prompt = match &request.system_prompt {
         Some(system) => format!("{system}\n\n{}", request.user_prompt),
         None => request.user_prompt.clone(),
     };
-    match claude_version(program).await {
-        Some(version) if version >= CLAUDE_PLAIN_MENTIONS_SINCE => {}
-        Some((major, minor, patch, release)) => {
-            let pre = if release { "" } else { " (a prerelease)" };
-            return Err(LlmError::InferenceFailed(format!(
-                "Claude Code {major}.{minor}.{patch}{pre} is older than 2.1.299, the first \
-                 that keeps mentions in the prompt as plain text: update it"
-            )));
-        }
-        None => {
-            return Err(LlmError::InferenceFailed(
-                "Claude Code did not say its version".into(),
-            ))
-        }
-    }
+    let codex_model =
+        match tool.agent {
+            Agent::Claude => {
+                claude_answers_only(program).await?;
+                None
+            }
+            // Asked again on every call: Codex can be updated while Wenlan runs.
+            Agent::Codex => Some(codex::stays_out(program, VERSION_WAIT).await.ok_or_else(
+                || LlmError::InferenceFailed("Codex did not pass Wenlan's self-test".into()),
+            )?),
+        };
     // Background AI went off while the version was read: the answer is
     // not asked for.
     if !go_on() {
@@ -163,26 +215,57 @@ async fn run_agent_within(
     }
     let mut command = tokio::process::Command::new(program);
     command
-        .args(AgentCliProvider::args())
         .current_dir(dir.path())
-        .env("WENLAN_NO_AUTOSTART", "1")
-        // Claude Code reads `@path` in the prompt as a file to attach: the
-        // prompt's mentions stay plain text.
-        .env("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1");
+        .env("WENLAN_NO_AUTOSTART", "1");
+    let (name, prompt) = match &codex_model {
+        None => {
+            command
+                .args(AgentCliProvider::args())
+                // Claude Code reads `@path` in the prompt as a file to
+                // attach: the prompt's mentions stay plain text.
+                .env("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1");
+            ("Claude", prompt)
+        }
+        Some(model) => {
+            command.args(codex::args(model));
+            ("Codex", codex::plain_mentions(&prompt))
+        }
+    };
     let output = match run_in_group(&mut command, prompt.as_bytes(), timeout).await {
         Ok(Some(output)) => output,
         Ok(None) => return Err(LlmError::Timeout),
-        Err(step) => return Err(LlmError::InferenceFailed(format!("Claude {step}"))),
+        Err(step) => return Err(LlmError::InferenceFailed(format!("{name} {step}"))),
     };
     if !output.status.success() {
         return Err(LlmError::InferenceFailed(format!(
-            "Claude exited {}: {}",
+            "{name} exited {}: {}",
             output.status,
             failure_text(&output.stderr, &output.stdout)
         )));
     }
     // Whitespace around the answer is trimmed, as it always was.
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let answer = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(match tool.agent {
+        Agent::Claude => answer,
+        Agent::Codex => codex::answer_text(&answer),
+    })
+}
+
+/// `Err` when the Claude Code at `program` is not one a call asks.
+async fn claude_answers_only(program: &std::path::Path) -> Result<(), LlmError> {
+    match claude_version(program).await {
+        Some(version) if version >= CLAUDE_PLAIN_MENTIONS_SINCE => Ok(()),
+        Some((major, minor, patch, release)) => {
+            let pre = if release { "" } else { " (a prerelease)" };
+            Err(LlmError::InferenceFailed(format!(
+                "Claude Code {major}.{minor}.{patch}{pre} is older than 2.1.299, the first \
+                 that keeps mentions in the prompt as plain text: update it"
+            )))
+        }
+        None => Err(LlmError::InferenceFailed(
+            "Claude Code did not say its version".into(),
+        )),
+    }
 }
 
 /// Run `command` in a process group of its own, `input` on its standard
@@ -264,6 +347,11 @@ async fn new_enough(program: &std::path::Path, version_wait: Duration) -> bool {
 
 /// [`claude_version`], given up after `timeout`.
 async fn claude_version_within(program: &std::path::Path, timeout: Duration) -> Option<Version> {
+    parse_version(&version_line(program, timeout).await?)
+}
+
+/// What `program --version` prints, given up after `timeout`.
+async fn version_line(program: &std::path::Path, timeout: Duration) -> Option<String> {
     let mut command = tokio::process::Command::new(program);
     command
         .arg("--version")
@@ -271,7 +359,8 @@ async fn claude_version_within(program: &std::path::Path, timeout: Duration) -> 
         .env("WENLAN_NO_AUTOSTART", "1");
     let output = run_in_group(&mut command, b"", timeout).await.ok()??;
     output.status.success().then_some(())?;
-    parse_version(&String::from_utf8_lossy(&output.stdout))
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!line.is_empty()).then_some(line)
 }
 
 /// `2.1.332` from `2.1.332 (Claude Code)`, or the prerelease
@@ -351,6 +440,13 @@ mod tests {
         }
     }
 
+    fn claude(program: &std::path::Path) -> AgentCliProvider {
+        AgentCliProvider {
+            program: program.to_path_buf(),
+            agent: Agent::Claude,
+        }
+    }
+
     /// A stand-in tool that says it is Claude Code 2.1.332, then runs `body`.
     #[cfg(unix)]
     fn fake_tool(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
@@ -378,9 +474,14 @@ mod tests {
         let user = "see @/tmp/x, a@b.com, $HOME and $5 \u{1F469}\u{200D}\u{1F4BB}";
         let read =
             |end: &str| std::fs::read_to_string(format!("{}.{end}", report.display())).unwrap();
-        let answer = run_agent_within(&tool, &request(user), Duration::from_secs(20), &|| true)
-            .await
-            .unwrap();
+        let answer = run_agent_within(
+            &claude(&tool),
+            &request(user),
+            Duration::from_secs(20),
+            &|| true,
+        )
+        .await
+        .unwrap();
         assert_eq!(answer, format!("Answer.\n\n{user}"));
         assert_eq!(read("stdin"), format!("Answer.\n\n{user}"));
         assert_eq!(read("ls"), "", "the folder starts empty");
@@ -422,6 +523,14 @@ mod tests {
         assert!(parse_version("2.10.0").unwrap() > CLAUDE_PLAIN_MENTIONS_SINCE);
     }
 
+    #[test]
+    fn a_claude_code_the_daemon_cannot_see_still_counts() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!used_in(home.path()));
+        std::fs::write(home.path().join(".claude.json"), "{}").unwrap();
+        assert!(used_in(home.path()));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn an_older_claude_code_is_not_asked() {
@@ -440,8 +549,13 @@ mod tests {
             )
             .unwrap();
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let result =
-                run_agent_within(&tool, &request("hi"), Duration::from_secs(20), &|| true).await;
+            let result = run_agent_within(
+                &claude(&tool),
+                &request("hi"),
+                Duration::from_secs(20),
+                &|| true,
+            )
+            .await;
             let Err(LlmError::InferenceFailed(text)) = result else {
                 panic!("{old}: {result:?}");
             };
@@ -456,12 +570,10 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let scratch = tempfile::tempdir().unwrap();
         let asked = scratch.path().join("asked");
-        let tool = AgentCliProvider {
-            program: fake_tool(
-                scratch.path(),
-                &format!("cat > '{}'\necho answer", asked.display()),
-            ),
-        };
+        let tool = claude(&fake_tool(
+            scratch.path(),
+            &format!("cat > '{}'\necho answer", asked.display()),
+        ));
         let checks = AtomicUsize::new(0);
         let on_before_the_version_only = || checks.fetch_add(1, Ordering::SeqCst) == 0;
         let answer = tool
@@ -520,8 +632,13 @@ mod tests {
         let tool = fake_tool(scratch.path(), "exec sleep 30");
         let long = "a long prompt line\n".repeat(200_000);
         let started = std::time::Instant::now();
-        let result =
-            run_agent_within(&tool, &request(&long), Duration::from_secs(2), &|| true).await;
+        let result = run_agent_within(
+            &claude(&tool),
+            &request(&long),
+            Duration::from_secs(2),
+            &|| true,
+        )
+        .await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
         assert!(
             started.elapsed() < Duration::from_secs(15),
@@ -542,7 +659,12 @@ mod tests {
         // A stuck write would hang here for good: fail instead.
         let answer = tokio::time::timeout(
             Duration::from_secs(40),
-            run_agent_within(&tool, &request(&long), Duration::from_secs(20), &|| true),
+            run_agent_within(
+                &claude(&tool),
+                &request(&long),
+                Duration::from_secs(20),
+                &|| true,
+            ),
         )
         .await
         .expect("the prompt and the answer did not both go through")
@@ -559,8 +681,13 @@ mod tests {
             scratch.path(),
             &format!("sleep 30 &\necho $! > '{}'\nsleep 30", pid_file.display()),
         );
-        let result =
-            run_agent_within(&tool, &request("hi"), Duration::from_secs(2), &|| true).await;
+        let result = run_agent_within(
+            &claude(&tool),
+            &request("hi"),
+            Duration::from_secs(2),
+            &|| true,
+        )
+        .await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
             .unwrap()
@@ -612,8 +739,13 @@ mod tests {
                 pid_file.display()
             ),
         );
-        let result =
-            run_agent_within(&tool, &request("hi"), Duration::from_secs(2), &|| true).await;
+        let result = run_agent_within(
+            &claude(&tool),
+            &request("hi"),
+            Duration::from_secs(2),
+            &|| true,
+        )
+        .await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
         assert!(gone_within(&pid_file, Duration::from_secs(5)).await);
     }
