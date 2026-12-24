@@ -430,8 +430,9 @@ function foldReadEvents(
   return folded;
 }
 
-// The filter value for your own rows: no stored tool name has a space.
+// The filter values for your own rows and the app's: no stored tool name has a space.
 const YOU = "the person";
+const APP = "the app";
 // `wenlan-cli` is a tool at the terminal, not the app, as `wenlan activity` names it.
 const isTerminal = (name: string) => name.replace(SESSION_ID_TAIL, "") === "wenlan-cli";
 // The app and its workers, by the same family rule the filter folds names with.
@@ -439,6 +440,24 @@ const isAppActor = (name: string) => !isTerminal(name) && toolFamilyOf({ name, a
 // A writer private Activity cannot place: no tool name, or "person:<id>", which is not you.
 const isUnplaced = (name: string) =>
   isUnnamedAgent(name) || (!isThePerson(name) && isThePerson(name.replace(SESSION_ID_TAIL, "")));
+
+// The name a row shows after "by"; private Activity's Who filter offers the same.
+function writerText(
+  name: string,
+  connectedAgents: import("../../lib/tauri").AgentConnection[],
+  privateActivity: boolean,
+  t: TFunction,
+): string {
+  // No tool name: the bare `wenlan` command, a hook or a script alike; the
+  // daemon cannot tell them apart.
+  return isThePerson(name)
+    ? t("activity.you")
+    : isUnnamedAgent(name) || (privateActivity && isUnplaced(name))
+    ? t("activity.unnamedTool")
+    : privateActivity && isAppActor(name)
+    ? t("activityStatus.wenlanApp")
+    : resolveAgentDisplayName(name, connectedAgents);
+}
 
 // ── Filter dropdown ───────────────────────────────────────────────────
 // Uses the shared `Select` primitive. `w-fit` wrapper is required: Select's
@@ -559,19 +578,30 @@ export default function ActivityFeed({
     teammateKey(name) ??
     `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
 
-  // Private Activity filters by writer: you and the app have an entry each,
-  // beside the tools, and a writer it cannot place has none. A tool whose entry
-  // would read "You" too goes under yours.
-  const readsAsYou = (name: string) =>
-    isThePerson(name) || toolKey(name) === `tool:${t("activityStatus.you").toLowerCase()}`;
-  const listed = (name: string) =>
-    !isFallbackAgent(name) && !(privateActivity && (isAppActor(name) || isUnplaced(name) || readsAsYou(name)));
+  // One label can cover several teammates: only the same actor folds. Private
+  // Activity also keeps apart tools that only share a display name, and folds
+  // by the stored id, a tool's built-in spellings as one.
+  const identity = privateActivity
+    ? (name: string) => resolveAgentActionName(toolFamily(name)).toLowerCase()
+    : toolKey;
 
+  // The filter entry a writer goes under, or null for none. Private Activity's
+  // Who goes by what the row shows; two stored writers that read the same keep
+  // an entry each.
+  const entryKey = (name: string) => {
+    if (!privateActivity) return isFallbackAgent(name) ? null : toolKey(name);
+    if (isUnplaced(name)) return null; // no name to pick
+    const text = writerText(name, connectedAgents, true, t);
+    if (text.toLowerCase() === t("activity.you").toLowerCase()) return YOU;
+    return isAppActor(name) ? APP : `${identity(name)}\n${text}`;
+  };
+
+  // Value to label.
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
     for (const a of activities) {
-      if (!listed(a.agent_name)) continue;
+      if (entryKey(a.agent_name) === null) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
     }
     // Union with registered agents — ensures agents you've explicitly set up
@@ -579,14 +609,16 @@ export default function ActivityFeed({
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
     for (const c of connectedAgents) {
-      if (!listed(c.name)) continue;
+      const key = entryKey(c.name);
+      // You and the app have an entry only when a row reads so.
+      if (key === null || key === YOU || key === APP) continue;
       if (!counts.has(c.name)) counts.set(c.name, 0);
     }
     // One chip per tool: identities that read the same to a person
     // ("codex", "codex-mcp-client") share one entry and add their counts.
     const byTool = new Map<string, { name: string; count: number; best: number }>();
     for (const [name, count] of counts) {
-      const key = toolKey(name);
+      const key = entryKey(name)!;
       const seen = byTool.get(key);
       if (!seen) byTool.set(key, { name, count, best: count });
       else {
@@ -597,20 +629,36 @@ export default function ActivityFeed({
         }
       }
     }
-    const tools = [...byTool.values()]
-      .sort((a, b) => {
-        // Agents with real activity sort first (by count desc), then zero-count
-        // registered agents alphabetically.
-        if (b.count !== a.count) return b.count - a.count;
-        return a.name.localeCompare(b.name);
-      })
-      .map(({ name }) => toolFamily(name));
-    if (!privateActivity) return tools;
-    return [
-      ...(activities.some((a) => readsAsYou(a.agent_name)) ? [YOU] : []),
-      ...tools,
-      ...(activities.some((a) => isAppActor(a.agent_name)) ? ["wenlan"] : []),
-    ];
+    const rank = (key: string) => (key === YOU ? 0 : key === APP ? 2 : 1);
+    const entries = [...byTool].sort(([aKey, a], [bKey, b]) => {
+      // You first and the app last. Agents with real activity sort first (by
+      // count desc), then zero-count registered agents alphabetically.
+      if (rank(aKey) !== rank(bKey)) return rank(aKey) - rank(bKey);
+      if (b.count !== a.count) return b.count - a.count;
+      return a.name.localeCompare(b.name);
+    });
+    if (!privateActivity) {
+      return new Map(entries.map(([, { name }]) => {
+        const id = toolFamily(name);
+        return [id, teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)];
+      }));
+    }
+    const text = (name: string) => writerText(name, connectedAgents, true, t);
+    // A tool's entry that would read like another entry adds its stored name.
+    const taken = [
+      t("activityStatus.who"),
+      t("activityStatus.you"),
+      t("activityStatus.wenlanApp"),
+      ...entries.filter(([key]) => rank(key) === 1).map(([, { name }]) => text(name)),
+    ].map((label) => label.toLowerCase());
+    return new Map(entries.map(([key, { name }]) => {
+      if (key === YOU) return [key, t("activityStatus.you")];
+      if (key === APP) return [key, t("activityStatus.wenlanApp")];
+      const label = text(name);
+      const lower = label.toLowerCase();
+      const clash = !teammateKey(name) && taken.indexOf(lower) !== taken.lastIndexOf(lower);
+      return [key, clash ? `${label} (${name.replace(SESSION_ID_TAIL, "")})` : label];
+    }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activities, connectedAgents, privateActivity, t]);
 
@@ -629,7 +677,7 @@ export default function ActivityFeed({
   // (e.g., paginated out after a refetch). The agent filter also clears once
   // its dropdown is hidden for want of a second choice: it could not be undone.
   useEffect(() => {
-    if (agentFilter !== null && (agents.length < 2 || !agents.includes(agentFilter))) {
+    if (agentFilter !== null && (agents.size < 2 || !agents.has(agentFilter))) {
       setAgentFilter(null);
     }
   }, [agentFilter, agents]);
@@ -640,23 +688,11 @@ export default function ActivityFeed({
   }, [actionFilter, actions]);
 
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
-  // One label can cover several teammates: only the same actor folds. Private
-  // Activity also keeps apart tools that only share a display name, and folds
-  // by the stored id, a tool's built-in spellings as one.
-  const identity = privateActivity
-    ? (name: string) => resolveAgentActionName(toolFamily(name)).toLowerCase()
-    : toolKey;
   const sameActor = (a: string, b: string) =>
     a === b || (!teammateKey(a) && !teammateKey(b) && identity(a) === identity(b));
 
   const byWriter = (name: string, who: string) =>
-    privateActivity && who === YOU ? readsAsYou(name)
-    : privateActivity && who === "wenlan" ? isAppActor(name)
-    : sameTool(name, who);
-  const writerName = (id: string) =>
-    privateActivity && id === YOU ? t("activityStatus.you")
-    : privateActivity && id === "wenlan" ? t("activityStatus.wenlanApp")
-    : undefined;
+    privateActivity ? entryKey(name) === who : sameTool(name, who);
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !byWriter(a.agent_name, agentFilter)) return false;
@@ -779,9 +815,11 @@ export default function ActivityFeed({
 
   const grouped = groupActivities(foldedActivities);
 
-  const agentLabelForMessage = agentFilter
-    ? (writerName(agentFilter) ?? teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents))
-    : null;
+  const agentLabelForMessage = !agentFilter
+    ? null
+    : privateActivity
+    ? agents.get(agentFilter)
+    : (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents));
   const emptyReason = actionFilter
     ? agentLabelForMessage
       ? t("activity.empty.noActionFrom", {
@@ -796,7 +834,7 @@ export default function ActivityFeed({
       : null;
 
   const hasActionFilter = actions.length > 1;
-  const hasAgentFilter = agents.length > 1;
+  const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
   const timeSections = (groups: ReturnType<typeof groupActivities>) => (
@@ -863,9 +901,9 @@ export default function ActivityFeed({
           {hasAgentFilter && (
             <FilterSelect
               label={t(privateActivity ? "activityStatus.who" : "activity.filters.agent")}
-              items={agents}
+              items={[...agents.keys()]}
               selected={agentFilter}
-              renderLabel={(id) => writerName(id) ?? teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)}
+              renderLabel={(id) => agents.get(id) ?? id}
               onSelect={setAgentFilter}
             />
           )}
@@ -999,15 +1037,7 @@ function ActivityEntry({
         ? () => onOpenPage(sentencePageTarget.id)
         : undefined;
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
-  // No tool name: the bare `wenlan` command, a hook or a script alike; the
-  // daemon cannot tell them apart.
-  const agentDisplay = isThePerson(item.agent_name)
-    ? t("activity.you")
-    : isUnnamedAgent(item.agent_name) || (privateActivity && isUnplaced(item.agent_name))
-    ? t("activity.unnamedTool")
-    : privateActivity && isAppActor(item.agent_name)
-    ? t("activityStatus.wenlanApp")
-    : resolveAgentDisplayName(item.agent_name, connectedAgents);
+  const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
 
   return (
     <div

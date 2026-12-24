@@ -595,7 +595,7 @@ describe("private Activity", () => {
     await userEvent.selectOptions(who, "You");
     expect(screen.getByText(/Mine/)).toBeInTheDocument();
     expect(screen.queryByText(/Tool's|Worker's/)).toBeNull();
-    await userEvent.selectOptions(who, "wenlan");
+    await userEvent.selectOptions(who, "Wenlan app");
     expect(screen.getByText(/Worker's/)).toBeInTheDocument();
     expect(screen.queryByText(/Mine|Tool's/)).toBeNull();
 
@@ -611,7 +611,7 @@ describe("private Activity", () => {
   it("does not count as seen what a filter hides", async () => {
     activityMock.mockResolvedValue([read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
-    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Who" }), "codex");
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Who" }), "Codex");
 
     activityMock.mockResolvedValue([read(3, 10, "Hidden", "person"), read(4, 50, "Fresh"), read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
     await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
@@ -620,18 +620,31 @@ describe("private Activity", () => {
     expect(pageLastShown("private", "activity")).toBe((now - 100) * 1000);
   });
 
-  it("puts every writer that would read as You under the one You entry", async () => {
-    agentsMock.mockResolvedValue([agent("codex", "Codex"), agent("bot-x", "You")]);
-    activityMock.mockResolvedValue([read(1, 10, "A", "manual_edit"), read(2, 20, "B", "you"), read(3, 30, "C", "bot-x"), read(4, 40, "D")]);
+  it("offers in Who the writers as the rows read, and shows exactly those rows", async () => {
+    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan app"), agent("bot-a", "Helper"), agent("bot-b", "Helper")]);
+    // The stored writer, how its row reads, and the Who option that shows it.
+    const writers = [
+      ["manual_edit", "by you", "You"],
+      ["codex", "by You", "You"],
+      ["daemon", "by Wenlan app", "Wenlan app"],
+      ["bot-n", "by Wenlan app", "Wenlan app (bot-n)"],
+      ["bot-w", "by Who", "Who (bot-w)"],
+      ["bot-a", "by Helper", "Helper (bot-a)"],
+      ["bot-b:01a10ab0-1111-4222-8333-444455556666", "by Helper", "Helper (bot-b)"],
+    ] as const;
+    activityMock.mockResolvedValue(writers.map(([name], i) => read(i + 1, i + 1, `Page ${i}`, name)));
 
     renderActivityFeed(undefined, { privateActivity: true });
 
-    await screen.findByText(/“A”/);
-    const who = screen.getByRole("combobox", { name: "Who" });
-    await waitFor(() => expect(options(who)).toEqual(["Who", "You", "Codex"]));
-    await userEvent.selectOptions(who, "You");
-    for (const title of [/“A”/, /“B”/, /“C”/]) expect(screen.getByText(title)).toBeInTheDocument();
-    expect(screen.queryByText(/“D”/)).toBeNull();
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    await waitFor(() => expect(options(who)).toEqual(
+      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan app (bot-n)", "Who (bot-w)", "Wenlan app"]));
+    expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(writers.map(([, row]) => row));
+    for (const [, , option] of writers) {
+      await userEvent.selectOptions(who, option);
+      expect(writers.flatMap((_, i) => (screen.queryByText(new RegExp(`“Page ${i}”`)) ? [i] : [])), option)
+        .toEqual(writers.flatMap(([, , other], i) => (other === option ? [i] : [])));
+    }
   });
 
   it("records a visit that showed nothing, so what comes later is new", async () => {
