@@ -115,6 +115,14 @@ describe("page history", () => {
     expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "One.", restoredFrom: 1, expectedVersion: 3 }));
   });
 
+  it("archiving and unarchiving after the newest change does not hide its way back", async () => {
+    const newest = saved(2, "Two.");
+    const moved = (kind: "archived" | "restored", version: number): PageHistoryItem => ({ ...saved(version, ""), kind, text: null });
+    const dialog = await openWithPutBack(newest, [moved("restored", 4), moved("archived", 3), newest, saved(1, "One.")]);
+    await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
+    expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: "One.", restoredFrom: 1 }));
+  });
+
   it("putting back a run of saves names the version before its first", async () => {
     const run = saved(3, "Three.", 2);
     const dialog = await openWithPutBack(run, [run, saved(1, "One.")]);
@@ -126,7 +134,7 @@ describe("page history", () => {
     const latest = saved(3, "Three.");
     const dialog = await openWithPutBack(latest, [latest, saved(2, "Two.")]);
     await userEvent.click(await within(dialog).findByRole("button", { name: PUT_BACK }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't put it back");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't put this text back");
   });
 
   it("UX-HIST-2: an edit compares with the edit before it, a source with its own earlier version", () => {

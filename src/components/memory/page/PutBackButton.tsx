@@ -26,9 +26,10 @@ export function PutBackButton({ pageId, item, onDone }: Props) {
   });
   const history = revisions.data?.history ?? [];
   const texts = historyTexts(history, item);
-  // The newest change to the text: only saves that kept its text, such as a rename, came after it.
+  // The newest change to the text: only archiving, unarchiving or saves that kept
+  // its text, such as a rename, came after it.
   const current = history.every((entry) =>
-    entry.kind === "source_update" || (entry.version ?? 0) <= (item.version ?? 0) || entry.text === texts.after);
+    entry.kind === "source_update" || entry.kind === "archived" || entry.kind === "restored" || (entry.version ?? 0) <= (item.version ?? 0) || entry.text === texts.after);
   // The page's own text now: a version that reads the same has nothing to restore.
   const now = history.find((entry) => entry.kind !== "source_update" && entry.version === revisions.data?.current_version)?.text;
   const earlier = current ? texts.before : texts.after;
@@ -53,10 +54,12 @@ export function PutBackButton({ pageId, item, onDone }: Props) {
       }
       onDone();
     },
+    // Opened again, the change compares with the page as it is by then.
+    onError: () => void queryClient.invalidateQueries({ queryKey: ["page-revisions-text", pageId], refetchType: "none" }),
   });
   if (text == null) return null;
   return <>
-    {revert.isError && <p className="space-recent-changes-error" role="alert">{t("team.changes.revertFailed")}</p>}
+    {revert.isError && <p className="space-recent-changes-error" role="alert">{t("pageHistory.putBackFailed")}</p>}
     <Button variant="secondary" disabled={revert.isPending} onClick={() => revert.mutate()}>{t(current ? "team.changes.revert" : "pageHistory.restoreVersion")}</Button>
   </>;
 }
