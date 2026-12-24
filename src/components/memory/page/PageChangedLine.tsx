@@ -33,6 +33,6 @@ export function PageChangedLine({ pageId, revisions, version, since, shares }: {
       }}>{t("sidebar.seeChange")}</button>
     </p>
     {/* A dialog left open for an older change does not come back with the next one. */}
-    {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} shares={shares} onClose={() => setOpened(null)} />}
+    {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} shares={shares} title={t("sidebar.pageChangedBy", { name })} onClose={() => setOpened(null)} />}
   </>;
 }

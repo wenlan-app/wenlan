@@ -18,6 +18,8 @@ interface HistoryChangeDialogProps {
   shares?: readonly SharedStatus[];
   /** Shown beside Close, such as a way back to the text before the change. */
   action?: ReactNode;
+  /** The title, when the opener already names who made the change: the page line's writer. */
+  title?: string;
 }
 
 function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
@@ -57,7 +59,7 @@ export function historyTexts(
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -132,7 +134,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
           }
         }}
       >
-        <h2 id={titleId} className="basis-diff__title">{historyItemLabel(t, item, shares)}</h2>
+        <h2 id={titleId} className="basis-diff__title">{title ?? historyItemLabel(t, item, shares)}</h2>
         <p className="basis-diff__versions">{when}</p>
         {historyItemQuote(item) && (
           <p className="basis-diff__versions">{t("pageHistory.yourWords", { quote: historyItemQuote(item) })}</p>

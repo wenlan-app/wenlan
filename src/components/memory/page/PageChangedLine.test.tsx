@@ -64,6 +64,17 @@ describe("PageChangedLine", () => {
     }
   });
 
+  it("names the same writer, an AI tool Wenlan doesn't know included, on the line and in the dialog's title", async () => {
+    for (const agent of ["codex", "Web AI"]) {
+      const { unmount } = render(line([aiEdit(2, { agent })]));
+      const name = agent === "codex" ? "ChatGPT / Codex" : "Web AI";
+      expect(screen.getByText(`Changed today by ${name}`)).toBeVisible();
+      await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
+      expect(await screen.findByRole("heading", { name: `Changed by ${name}` })).toBeVisible();
+      unmount();
+    }
+  });
+
   it("does not reopen the dialog of version 2 when version 4 arrives after your own version 3", async () => {
     const { rerender } = render(line([aiEdit(2)]));
     await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
