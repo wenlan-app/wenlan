@@ -5,21 +5,22 @@ shared wire types, business-logic core, MCP server, and Tauri desktop app.
 
 ## Start here
 
-| Work | Read |
+|Work|Read|
 |---|---|
-| Business logic, storage, retrieval, enrichment | `crates/wenlan-core/AGENTS.md` |
-| HTTP daemon and runtime workers | `crates/wenlan-server/AGENTS.md` |
-| Desktop app and frontend | `app/AGENTS.md` or the closest nested `AGENTS.md` |
-| Anything that changes what a person sees or how an AI tool behaves for them | `docs/ux/spec.md` (product goal first, then agreed UX rules with ids and tests) |
-| React frontend (Tauri UI) | `src/AGENTS.md` |
-| Browser e2e tests | `e2e/AGENTS.md` |
-| Browser-only preview harness | `preview/AGENTS.md` |
-| Release, sidecar, and repo-inventory scripts | `scripts/AGENTS.md` |
-| Eval fixtures and artifacts | `app/eval/AGENTS.md` |
-| Rust eval runners and experiment design | `crates/wenlan-core/src/eval/AGENTS.md` |
-| Test routing and CI layers | `docs/test-layers.md` |
-| Platform and release work | `docs/cross-platform.md`, `docs/RELEASING.md` |
-| Live daemon/app verification | `.claude/skills/run-wenlan/SKILL.md`, then the relevant verify/prove skill |
+|Business logic, storage, retrieval, enrichment|`crates/wenlan-core/AGENTS.md`|
+|HTTP daemon and runtime workers|`crates/wenlan-server/AGENTS.md`|
+|Desktop app and frontend|`app/AGENTS.md` or the closest nested `AGENTS.md`|
+|Anything that changes what a person sees or how an AI tool behaves for them|`docs/ux/spec.md` (product goal first, then agreed UX rules with ids and tests)|
+|Security review|`docs/threat-model.md`|
+|React frontend (Tauri UI)|`src/AGENTS.md`|
+|Browser e2e tests|`e2e/AGENTS.md`|
+|Browser-only preview harness|`preview/AGENTS.md`|
+|Release, sidecar, and repo-inventory scripts|`scripts/AGENTS.md`|
+|Eval fixtures and artifacts|`app/eval/AGENTS.md`|
+|Rust eval runners and experiment design|`crates/wenlan-core/src/eval/AGENTS.md`|
+|Test routing and CI layers|`docs/test-layers.md`|
+|Platform and release work|`docs/cross-platform.md`, `docs/RELEASING.md`|
+|Live daemon/app verification|`.claude/skills/run-wenlan/SKILL.md`, then the relevant verify/prove skill|
 
 Before the first task, read the person's Wenlan rules (`read_personal_rules`, layer `shared`);
 if you can't, say so in your first reply and carry on.
