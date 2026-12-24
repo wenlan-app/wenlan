@@ -513,7 +513,14 @@ class TableEditor {
 
   runAt(box: HTMLElement, action: TableAction, spot: TableSpot): void {
     const table = this.tableOf(box);
-    if (table) this.change(table, action, spot);
+    if (!table) return;
+    const at = this.spot();
+    // Undo goes back to where the caret was: that is here, not at the page's start.
+    if (editable(this.view.state) && (at?.table.from !== table.from || at.row !== spot.row)) {
+      const { cells } = table.rows[spot.row];
+      this.view.dispatch({ selection: { anchor: cells[Math.min(spot.column, cells.length - 1)].from }, filter: false });
+    }
+    this.change(table, action, spot);
   }
 
   private change(table: TableModel, action: TableAction, spot: TableSpot): boolean {

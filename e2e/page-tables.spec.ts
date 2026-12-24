@@ -124,6 +124,14 @@ test("the grips add, move and delete rows and columns, and /table starts one", a
   await expect.poll(() => source(editor)).toBe(BEFORE + TABLE);
   await page.getByRole("button", { name: "Add a row" }).click();
   await expect(cell(3, 0).locator(".cm-content")).toBeFocused();
+  // Undo stays at the table, also when only its buttons were used.
+  await page.reload();
+  await openWikiNote(page, TITLE);
+  await cell(2, 0).hover();
+  await page.getByRole("button", { name: "Add a column" }).click();
+  await expect(cell(2, 3).locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cell(2, 2).locator(".cm-content")).toBeFocused();
   // Under a table that ends the page, a click starts a line.
   const box = (await editor.locator(".cm-md-table-box").boundingBox())!;
   await page.mouse.click(box.x + 40, box.y + box.height + 30);

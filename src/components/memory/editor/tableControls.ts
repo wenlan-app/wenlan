@@ -43,10 +43,12 @@ export function createTableControls(box: HTMLElement, options: TableControlOptio
     element.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); press(element); });
     return element;
   };
+  /** The cell the grips stand at; a redrawn table drops the old one. */
+  const shownFor = () => near?.isConnected ? near : resting?.isConnected ? resting : null;
   const spotOf = (cell: HTMLTableCellElement): TableSpot => ({ row: (cell.parentElement as HTMLTableRowElement).rowIndex, column: cell.cellIndex });
 
   const openMenu = (grip: HTMLButtonElement, kind: "row" | "column") => {
-    const cell = near ?? resting;
+    const cell = shownFor();
     const labels = options.labels();
     if (!cell || !labels) return;
     const spot = spotOf(cell);
@@ -121,12 +123,13 @@ export function createTableControls(box: HTMLElement, options: TableControlOptio
     options.run("insertBelow", { row: options.size().rows - 1, column: 0 });
   });
   const addColumn = button("cm-md-table-add cm-md-table-add--column", box, () => {
-    options.run("insertRight", { row: 0, column: options.size().columns - 1 });
+    const cell = shownFor();
+    options.run("insertRight", { row: cell ? spotOf(cell).row : 0, column: options.size().columns - 1 });
   });
 
   const place = () => {
     if (menuOpen) return;
-    const cell = near?.isConnected ? near : resting?.isConnected ? resting : null;
+    const cell = shownFor();
     const labels = options.labels();
     box.classList.toggle("has-controls", !!cell && !!labels && box.classList.contains("is-editable"));
     if (!cell || !labels) return;
