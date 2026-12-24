@@ -1015,6 +1015,8 @@ describe("Main published PageDetail navigation guards", () => {
       // Written again once the tabs have followed to the team.
       await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("team:t1"));
       expect(settings).toBeInTheDocument();
+      // Settings keeps its own untinted sidebar, so the strip above it stays untinted too.
+      expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBeUndefined();
       // Back from Settings opens the new team's Activity, not Private's last screen.
       fireEvent.click(screen.getByRole("button", { name: "Settings back" }));
       expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();

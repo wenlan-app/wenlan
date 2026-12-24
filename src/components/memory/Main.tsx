@@ -1994,7 +1994,7 @@ export default function Main({
     <div
       className="memory-shell h-screen w-full"
       data-new-sidebar={newSidebarOn || undefined}
-      data-side={newSidebarOn && teamSide ? "team" : undefined}
+      data-side={newSidebarOn && teamSide && view.kind !== "settings" ? "team" : undefined}
       data-sidebar-layout={sidebarLayout}
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}

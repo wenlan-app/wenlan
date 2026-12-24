@@ -441,7 +441,6 @@
 .notes-new-sidebar-place .scope-switcher { flex: 1 1 auto; min-width: 0; padding: 0; }
 /* The mark and the name stand where every row's icon and label stand. */
 .notes-new-sidebar-place:not(.notes-new-sidebar-place--compact) .scope-switcher-button { min-width: 0; gap: 11px; padding-inline: 12px; }
-.notes-new-sidebar-place .scope-switcher-button .scope-mark[data-team="true"] { background: var(--mem-accent-page); }
 .scope-notice { margin: 0; padding: 24px; color: var(--mem-text-secondary); font-family: var(--mem-font-body); font-size: 14px; line-height: 1.5; }
 .notes-icon-rail > .scope-notice { padding: 8px 16px; font-size: 13px; }
 .scope-notice button { padding: 0; border: 0; background: transparent; color: var(--mem-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
