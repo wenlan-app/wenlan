@@ -20031,7 +20031,8 @@ fn create_label<'a>(creation_kind: &str, actor: &'a str) -> std::borrow::Cow<'a,
         // A note the person put in their pages folder, adopted as a page:
         // theirs, as every later edit of that file is (`fs_edit`).
         ("authored", "fs_edit") => Cow::Borrowed("person_create"),
-        ("authored", "") => Cow::Borrowed("create"),
+        // Neither says who wrote it.
+        ("authored", "" | crate::shared_space::OWN_DEVICE_UNKNOWN) => Cow::Borrowed("create"),
         ("authored", shared) if crate::shared_space::shared_writer(shared).is_some() => {
             Cow::Borrowed(shared)
         }
@@ -57983,7 +57984,9 @@ impl MemoryDB {
                 // consumed staleness land together or not at all. There is no
                 // `user_edited = 0` guard; the source-revision fence appended
                 // below is what stops a human edit that landed mid-generation
-                // from being overwritten. Authored pages never take this path.
+                // from being overwritten. An `authored` page takes this path only
+                // as an AI tool's own, which `update_page` decided and a
+                // person's edit undoes.
                 "UPDATE pages SET \
                    content = ?1, \
                    source_memory_ids = COALESCE(?2, source_memory_ids), \
@@ -58000,7 +58003,8 @@ impl MemoryDB {
                    source_revision = COALESCE(source_revision, 0) + 1 \
                  WHERE id = ?5 \
                    AND status = 'active' \
-                   AND COALESCE(creation_kind, 'distilled') <> 'authored'"
+                   AND (COALESCE(creation_kind, 'distilled') <> 'authored' \
+                        OR COALESCE(user_edited, 0) = 0)"
             } else if require_stale {
                 "UPDATE pages SET \
                    content = ?1, \
