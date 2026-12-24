@@ -682,10 +682,14 @@ pub async fn claim_new_on(
         ));
     }
     // A note needs something to say: two sources, or one long enough to
-    // stand alone (a long chat, a full vault note).
-    if sources.len() < MIN_SOURCES && total_chars < MIN_SINGLE_SOURCE_CHARS {
+    // stand alone (a long chat, a full vault note). Copies of one sentence are
+    // one source.
+    let texts: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
+    let distinct = crate::page_check::distinct_sources(&texts);
+    let distinct_chars: usize = distinct.iter().map(|text| text.chars().count()).sum();
+    if distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS {
         return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({total_chars} characters in one source). Group it with related items, or leave it for later"
+            "too little to make a note from ({distinct_chars} characters, all saying one thing). Group it with related items, or leave it for later"
         )));
     }
 
@@ -1910,6 +1914,19 @@ pub async fn commit_new(
              each claim with the number of the source that says it, like [1], and keep the \
              wording close to the source; then commit again with the same token",
             stats.summary()
+        )));
+    }
+    let texts: Vec<&str> = claim
+        .sources
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect();
+    let problems = crate::page_check::page_problems(title, &body, &texts);
+    if !problems.is_empty() {
+        let fixes: Vec<&str> = problems.iter().map(|problem| problem.fix()).collect();
+        return Err(SteepError::CitationGate(format!(
+            "the note was not saved: {}. Then commit again with the same token",
+            fixes.join(". Also, ")
         )));
     }
     let citations_json = serde_json::to_string(&cites).map_err(WenlanError::from)?;

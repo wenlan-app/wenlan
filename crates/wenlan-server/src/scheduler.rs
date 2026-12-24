@@ -1137,7 +1137,7 @@ struct AutomaticSteepBatch {
 /// - Detect: no model; at most `detect_max_candidates_per_tick` candidates a
 ///   turn, and the memberships it declined are kept in app metadata.
 /// - Emergence: one new page a turn through steep's new-page path
-///   (`steep_new::write_one_new_page`, at most two model calls); a written
+///   (`steep_new::write_one_new_page`, at most four model calls); a written
 ///   page's items are cited and leave the list, and items that did not
 ///   become a page are kept in app metadata until they change.
 /// - ReDistill: one page a turn through the stale-page cursor.

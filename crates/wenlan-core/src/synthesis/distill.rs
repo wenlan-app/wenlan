@@ -910,6 +910,12 @@ async fn distill_one_cluster_with_tuning(
             // a verified/unverified status via union-of-cited-sources overlap.
             let (content, cites, stats) =
                 crate::citations::process_citation_output(&content, &numbered);
+            let texts: Vec<&str> = cleaned_contents.iter().map(String::as_str).collect();
+            let problems = crate::page_check::page_problems(&title, &content, &texts);
+            if !problems.is_empty() {
+                log::warn!("[distill] page for topic='{topic}' not saved: {problems:?}");
+                return Ok(None);
+            }
             let citations_json = serde_json::to_string(&cites).unwrap_or_else(|_| "[]".into());
 
             let projection = knowledge_writer.map(|writer| writer.begin_projection_write());
@@ -4851,9 +4857,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             ..Default::default()
         };
         let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
-            "- Tokio is an asynchronous runtime for the Rust programming language.\n\
+            "- Tokio is an asynchronous runtime for the Rust programming language [1].\n\
              - It provides a multi-threaded work-stealing scheduler, an async TCP and UDP \
-             socket API, and a reactor backed by the operating system event queue.",
+             socket API, and a reactor backed by the operating system event queue [1].",
         ));
         let prompts = PromptRegistry::default();
 

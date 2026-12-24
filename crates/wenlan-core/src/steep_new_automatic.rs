@@ -8,8 +8,9 @@
 //! [`claim_new_on`] holds one group (the two-source / one-long-source floor,
 //! folder documents included), and the writer's text lands through
 //! [`commit_new`] (the citation check) or [`attach_new`] when a page on that
-//! subject exists. Only the model differs. A turn makes at most two model
-//! calls: one to group, one to write.
+//! subject exists. Only the model differs. A turn makes at most four model
+//! calls: one to group, one to read the sources and settle the subject
+//! ([`pick_subject`]), one to write, and one to fix a refused text.
 //!
 //! A group that does not become a note (too little to say, a citation
 //! refusal, a model error) is set aside: remembered in app metadata with its
@@ -70,6 +71,17 @@ Answer with exactly two lines and nothing else:\n\
 TOPIC: <a short page title for the group, in the items' language; reuse an existing page title when the group belongs to that page>\n\
 ITEMS: <the ids of the group's items, separated by commas>\n\
 If no items belong together, answer with the one item that has the most to say.";
+
+/// Grouping sees only titles and first lines, so the writer reads the sources
+/// in full before it writes: unrelated notes under one title make a page about
+/// nothing.
+const SUBJECT_SYSTEM: &str = "\
+You check a planned wiki page before it is written.\n\
+You get its planned title and the numbered sources it would be written from.\n\
+Decide the ONE subject most of the sources are about. A source belongs only if it says something about that subject itself; sharing a project, a tool or a date with the others is not enough.\n\
+Answer with exactly two lines and nothing else:\n\
+TITLE: <a short, plain name for that subject, in the sources' language; name the product, project or person it belongs to when the sources do; keep the planned title if it already fits>\n\
+SOURCES: <the numbers of the sources that belong, separated by commas>";
 
 /// New pages a paid page writer (the Anthropic or external API route) may
 /// write per local calendar day, across every automatic round and import
@@ -467,6 +479,30 @@ pub async fn write_one_new_page(
             }));
         }
     };
+    // An existing page takes the sources under its own title.
+    let (claim, topic, group) = if claim.existing_page.is_some() {
+        (claim, topic, group)
+    } else {
+        match pick_subject(db, llm, &scope, claim, &topic, &group).await {
+            Ok(picked) => picked,
+            Err((SteepError::Db(error), _)) => return Err(error),
+            Err((error, belongs)) => {
+                log::info!("[steep-new-auto] '{topic}' has too little on one subject: {error}");
+                let reason = match error {
+                    SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
+                    _ => SteepSetAsideReason::Other,
+                };
+                // Only the items on the subject are set aside; the ones that
+                // were in the wrong group are still to be placed.
+                remember_failed(db, &topic, reason, &belongs).await?;
+                return Ok(Some(NewPageTurn {
+                    outcome: NewPageOutcome::Failed,
+                    more: open.len() > belongs.len(),
+                }));
+            }
+        }
+    };
+    let more = open.len() > group.len();
     let outcome = land(db, llm, prompts, &claim, &topic, knowledge_path).await;
     // `commit_new` and `attach_new` end the claim; a turn that did neither
     // gives the items back.
@@ -490,6 +526,54 @@ pub async fn write_one_new_page(
     Ok(Some(NewPageTurn { outcome, more }))
 }
 
+/// The claim narrowed to one subject, with its title: the writer reads the
+/// sources in full and leaves out the items that are about something else.
+/// Those keep waiting. A reply that cannot be read changes nothing.
+async fn pick_subject<'a>(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    scope: &ReadScope,
+    claim: NewPageClaim,
+    topic: &str,
+    group: &[&'a NewMaterial],
+) -> Result<(NewPageClaim, String, Vec<&'a NewMaterial>), (SteepError, Vec<&'a NewMaterial>)> {
+    let reply = ask(
+        llm,
+        Some(SUBJECT_SYSTEM),
+        &sources_prompt("Planned title", &claim, topic),
+        256,
+        "steep_new_subject",
+    )
+    .await;
+    let Some((title, numbers)) = reply.and_then(|reply| {
+        parse_subject(
+            &crate::llm_provider::strip_think_tags(&reply),
+            claim.sources.len(),
+        )
+    }) else {
+        return Ok((claim, topic.to_string(), group.to_vec()));
+    };
+    let belongs: Vec<&'a NewMaterial> = group
+        .iter()
+        .copied()
+        .filter(|m| {
+            claim
+                .sources
+                .iter()
+                .any(|s| numbers.contains(&(s.n as usize)) && m.source_ids.contains(&s.memory_id))
+        })
+        .collect();
+    if belongs.is_empty() || belongs.len() == group.len() {
+        return Ok((claim, title, group.to_vec()));
+    }
+    let _ = release_new(&claim.token);
+    let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
+    match claim_new_on(db, scope, &ids, None, Some(&title)).await {
+        Ok(claim) => Ok((claim, title, belongs)),
+        Err(error) => Err((error, belongs)),
+    }
+}
+
 async fn land(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
@@ -504,17 +588,48 @@ async fn land(
             NewPageOutcome::Attached { page_id }
         }));
     }
-    let Some(reply) = ask(
+    let title: String = topic.chars().take(MAX_TITLE_CHARS).collect();
+    let prompt = write_prompt(claim, topic);
+    let Some(body) = write(llm, prompts, &prompt, topic).await else {
+        return Ok(NewPageOutcome::Failed);
+    };
+    let done = match commit_new(db, &claim.token, &title, &body, AGENT, knowledge_path).await {
+        // The refusal says what to change, and the hold is kept for it: the
+        // writer gets one try, as an AI tool would.
+        Err(SteepError::CitationGate(why)) => {
+            log::info!("[steep-new-auto] '{topic}' refused once: {why}");
+            let again = format!(
+                "{prompt}\nYour last text:\n{body}\n\nIt was refused: {why}\nWrite the whole page again."
+            );
+            let Some(body) = write(llm, prompts, &again, topic).await else {
+                return Err(SteepError::CitationGate(why));
+            };
+            commit_new(db, &claim.token, &title, &body, AGENT, knowledge_path).await?
+        }
+        done => done?,
+    };
+    Ok(match (done.outcome, done.page_id) {
+        ("attached", Some(page_id)) => NewPageOutcome::Attached { page_id },
+        (_, Some(page_id)) => NewPageOutcome::Written { page_id },
+        (_, None) => NewPageOutcome::Failed,
+    })
+}
+
+/// One page text from the writer, ready to commit.
+async fn write(
+    llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
+    prompt: &str,
+    topic: &str,
+) -> Option<String> {
+    let reply = ask(
         llm,
         Some(&prompts.distill_page),
-        &write_prompt(claim, topic),
+        prompt,
         llm.recommended_max_output(),
         "steep_new_write",
     )
-    .await
-    else {
-        return Ok(NewPageOutcome::Failed);
-    };
+    .await?;
     let body = without_title_heading(&crate::llm_provider::strip_think_tags(&reply));
     let (body, dropped) = crate::diagrams::drop_broken_diagrams(&crate::steep::unfence(&body));
     if dropped > 0 {
@@ -522,13 +637,7 @@ async fn land(
             "[steep-new-auto] '{topic}': dropped {dropped} diagram(s) Mermaid could not draw"
         );
     }
-    let title: String = topic.chars().take(MAX_TITLE_CHARS).collect();
-    let done = commit_new(db, &claim.token, &title, &body, AGENT, knowledge_path).await?;
-    Ok(match (done.outcome, done.page_id) {
-        ("attached", Some(page_id)) => NewPageOutcome::Attached { page_id },
-        (_, Some(page_id)) => NewPageOutcome::Written { page_id },
-        (_, None) => NewPageOutcome::Failed,
-    })
+    Some(body)
 }
 
 /// One model call; `None` for an error, a timeout or an empty reply.
@@ -599,6 +708,18 @@ fn group_prompt(items: &[&NewMaterial], page_titles: &[String]) -> String {
     prompt
 }
 
+/// The rest of the reply's `NAME: …` line.
+fn reply_field(reply: &str, name: &str) -> Option<String> {
+    reply.lines().find_map(|line| {
+        let line = line.trim().trim_start_matches(['-', '*', ' ']);
+        let (head, rest) = line.split_once(':')?;
+        head.trim()
+            .trim_matches('*')
+            .eq_ignore_ascii_case(name)
+            .then(|| rest.trim().to_string())
+    })
+}
+
 /// The group a reply names: its topic and the offered items its ids name
 /// (short ids or item ids), in the order offered. `None` without a topic or
 /// a known item.
@@ -606,23 +727,13 @@ fn parse_group<'a>(
     reply: &str,
     offered: &[&'a NewMaterial],
 ) -> Option<(String, Vec<&'a NewMaterial>)> {
-    let field = |name: &str| {
-        reply.lines().find_map(|line| {
-            let line = line.trim().trim_start_matches(['-', '*', ' ']);
-            let (head, rest) = line.split_once(':')?;
-            head.trim()
-                .trim_matches('*')
-                .eq_ignore_ascii_case(name)
-                .then(|| rest.trim().to_string())
-        })
-    };
-    let topic = field("TOPIC")?
+    let topic = reply_field(reply, "TOPIC")?
         .trim_matches(['"', '\'', '*', '`', ' '])
         .to_string();
     if topic.is_empty() {
         return None;
     }
-    let named: Vec<String> = field("ITEMS")?
+    let named: Vec<String> = reply_field(reply, "ITEMS")?
         .split([',', ' ', ';'])
         .map(|id| {
             id.trim()
@@ -644,11 +755,30 @@ fn parse_group<'a>(
     (!group.is_empty()).then_some((topic, group))
 }
 
-fn write_prompt(claim: &NewPageClaim, topic: &str) -> String {
-    let mut prompt = format!("Topic: {topic}\n\nNumbered sources (cite only these numbers):\n");
+/// The title and source numbers a subject reply names. `None` without a title
+/// or a number that is in the list.
+fn parse_subject(reply: &str, sources: usize) -> Option<(String, Vec<usize>)> {
+    let title = reply_field(reply, "TITLE")?
+        .trim_matches(['"', '\'', '*', '`', ' '])
+        .to_string();
+    let numbers: Vec<usize> = reply_field(reply, "SOURCES")?
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .filter(|n| (1..=sources).contains(n))
+        .collect();
+    (!title.is_empty() && !numbers.is_empty()).then_some((title, numbers))
+}
+
+fn sources_prompt(name: &str, claim: &NewPageClaim, topic: &str) -> String {
+    let mut prompt = format!("{name}: {topic}\n\nNumbered sources (cite only these numbers):\n");
     for source in &claim.sources {
         prompt.push_str(&format!("[{}] {}\n\n", source.n, source.text));
     }
+    prompt
+}
+
+fn write_prompt(claim: &NewPageClaim, topic: &str) -> String {
+    let mut prompt = sources_prompt("Topic", claim, topic);
     if !claim.link_targets.is_empty() {
         prompt.push_str("Existing pages you may link as [[Title]] where relevant:\n");
         for title in &claim.link_targets {
