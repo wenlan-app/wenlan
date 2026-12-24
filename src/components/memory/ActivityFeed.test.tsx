@@ -890,8 +890,10 @@ describe("private Activity", () => {
     expect(screen.getByText("This list covers only the newest 100 events.")).toBeInTheDocument();
   });
 
-  const edit = (version: number, ago: number, kind: "ai_edit" | "person_edit" = "ai_edit") =>
-    ({ kind, at: now - ago, version, edited_by: kind === "ai_edit" ? "agent_refresh" : "manual_edit" });
+  const edit = (version: number, ago: number, agent = "codex") =>
+    ({ kind: "ai_edit", at: now - ago, version, edited_by: "agent_refresh", agent });
+  const yourEdit = (version: number, ago: number) => ({ kind: "person_edit", at: now - ago, version, edited_by: "manual_edit" });
+  const growth = (version: number, ago: number) => ({ kind: "ai_edit", at: now - ago, version, edited_by: "page_growth" });
   // The link sits beside the row's page tag.
   const linkOf = (title: string) =>
     within(screen.getByText(title).parentElement!.parentElement!).queryByRole("button", { name: "See what changed" });
@@ -903,7 +905,7 @@ describe("private Activity", () => {
       { ...change(1, 30, "codex", "p3"), action: "page_create" },
     ]);
     versionsMock.mockResolvedValue([save("p4", 2, 40), save("p5", 1, 50, "person_create")]);
-    revisionsMock.mockResolvedValue({ history: [edit(2, 35)] });
+    revisionsMock.mockImplementation(async (page: string) => ({ history: [page === "p2" ? growth(2, 35) : edit(2, 35)] }));
 
     renderActivityFeed(undefined, { privateActivity: true });
 
@@ -936,7 +938,7 @@ describe("private Activity", () => {
       edit(4, 5),
       { kind: "source_update", at: now - 100, version: 3, source: { page_id: "p9", version: 2 } },
       edit(3, 101),
-      edit(2, 130),
+      edit(2, 170),
     ] });
     versionTextMock.mockImplementation(async (_page: string, version: number) => `text ${version}`);
 
@@ -950,13 +952,21 @@ describe("private Activity", () => {
   it("shows no See what changed on an event whose change is not certain", async () => {
     const histories: Record<string, unknown[]> = {
       control: [edit(2, 101)],
+      spelled: [edit(2, 101, "Codex")],
       later: [edit(2, 50)],
       stale: [edit(2, 161)],
       born: [edit(1, 101)],
-      yours: [edit(2, 101, "person_edit"), edit(1, 110)],
+      yours: [yourEdit(2, 101), edit(1, 110)],
+      another: [edit(2, 101, "claude-code")],
+      together: [edit(3, 101), edit(2, 101)],
+      twice: [edit(3, 101), edit(2, 130)],
+      updated: [growth(2, 101)],
+      grown: [edit(2, 101)],
     };
     const pages = [...Object.keys(histories), "unread"];
-    activityMock.mockResolvedValue(pages.map((page, i) => change(10 - i, 100, "codex", page)));
+    activityMock.mockResolvedValue(pages.map((page, i) => ({
+      ...change(20 - i, 100, "codex", page), ...(page === "grown" ? { action: "page_grow" } : {}),
+    })));
     revisionsMock.mockImplementation(async (page: string) => {
       if (page === "unread") throw new Error("history read failed");
       return { history: histories[page] };
@@ -964,9 +974,21 @@ describe("private Activity", () => {
 
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
 
-    await screen.findByRole("button", { name: "See what changed" });
+    await screen.findAllByRole("button", { name: "See what changed" });
     await waitFor(() => expect(queryClient.isFetching({ queryKey: ["page-revisions"] })).toBe(0));
-    expect(pages.filter((page) => linkOf(`Page ${page}`))).toEqual(["control"]);
+    expect(pages.filter((page) => linkOf(`Page ${page}`))).toEqual(["control", "spelled"]);
+  });
+
+  it("See what changed on an event never opens another writer's edit of the same second", async () => {
+    activityMock.mockResolvedValue([change(1, 100, "codex")]);
+    revisionsMock.mockResolvedValue({ history: [edit(3, 101, "claude-code"), edit(2, 101)] });
+    versionTextMock.mockImplementation(async (_page: string, version: number) => `text ${version}`);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
+    await within(await screen.findByRole("dialog")).findByTestId("history-change-text");
+    expect(versionTextMock.mock.calls).toEqual([["p1", 1], ["p1", 2]]);
   });
 
   it("does not take an event's change from a history read before the event appeared", async () => {
@@ -976,7 +998,7 @@ describe("private Activity", () => {
     versionTextMock.mockImplementation(async (_page: string, version: number) => `text ${version}`);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     // Cached before the change the event is about.
-    queryClient.setQueryData(["page-revisions", "p1"], { history: [edit(2, 130)] });
+    queryClient.setQueryData(["page-revisions", "p1"], { history: [edit(2, 130)] }, { updatedAt: Date.now() - 1000 });
     render(
       <QueryClientProvider client={queryClient}>
         <ActivityFeed onNavigateMemory={vi.fn()} privateActivity />
@@ -985,10 +1007,41 @@ describe("private Activity", () => {
 
     await screen.findByText("Page p1");
     expect(screen.queryByRole("button", { name: "See what changed" })).toBeNull();
-    await act(async () => answer({ history: [edit(3, 101), edit(2, 130)] }));
+    await act(async () => answer({ history: [edit(3, 101), edit(2, 170)] }));
     await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
     await within(await screen.findByRole("dialog")).findByTestId("history-change-text");
     expect(versionTextMock.mock.calls).toEqual([["p1", 2], ["p1", 3]]);
+  });
+
+  it("does not take an event's change from a read still out when the event appeared", async () => {
+    activityMock.mockResolvedValue([change(1, 130, "codex")]);
+    const answers: ((read: { history: unknown[] }) => void)[] = [];
+    revisionsMock.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    // The page changes again while that read is still out.
+    activityMock.mockResolvedValue([change(2, 100, "codex"), change(1, 130, "codex")]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+    await waitFor(() => expect(screen.getAllByText("Page p1")).toHaveLength(2));
+    await act(async () => answers[0]({ history: [edit(2, 130)] }));
+
+    // That read was begun too early for the second change: no row takes it.
+    expect(screen.queryByRole("button", { name: "See what changed" })).toBeNull();
+    expect(answers).toHaveLength(2);
+    // Two edits within its minute, so only the first change's row has a link.
+    await act(async () => answers[1]({ history: [edit(3, 101), edit(2, 130)] }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(1));
+  });
+
+  it("reads a page's history once for two of its rows", async () => {
+    activityMock.mockResolvedValue([change(2, 20, "codex"), change(1, 100, "codex")]);
+    revisionsMock.mockResolvedValue({ history: [edit(3, 21), edit(2, 101)] });
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(2));
+    expect(revisionsMock.mock.calls).toEqual([["p1"]]);
   });
 
   it("counts a save as new until it was shown on an earlier visit, by page and version", async () => {

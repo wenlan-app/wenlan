@@ -279,4 +279,28 @@ describe("See what changed", () => {
     rerender(dialog({ ...current }));
     expect(scrollIntoView.mock.calls.length).toBe(calls);
   });
+
+  it("keeps Tab and Shift+Tab inside the dialog, so Escape still closes it", async () => {
+    const onClose = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <button type="button">Behind</button>
+        <HistoryChangeDialog pageId="page-1" item={history[0]} action={<button type="button">Act</button>} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("history-change-text");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(dialog);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(close);
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Act" }));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(close);
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

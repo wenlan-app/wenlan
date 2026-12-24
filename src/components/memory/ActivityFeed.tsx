@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
@@ -525,16 +525,25 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): S
 // The change "See what changed" opens: one version of one page.
 type SeenChange = { pageId: string; item: PageHistoryItem };
 
-// An event carries no version. Its change is the newest edit logged at or before
-// it. It is not certainly the event's if it is over a minute older, or if it is
-// your edit and the event is an AI tool's. Version 1 changed nothing.
+// The page a row about a changed page names.
+const changedPage = (item: AgentActivityItem) => item.action === "page_update" || item.action === "page_grow"
+  ? item.opens?.find((target) => target.kind === "page")?.id
+  : undefined;
+
+// An event carries no version. Its change is the one edit by its writer logged
+// in the minute up to it; with none, or two, it is not certain. Version 1
+// changed nothing.
 function changeOfEvent(history: readonly PageHistoryItem[], event: AgentActivityItem) {
-  const found = history.find((entry) =>
-    (entry.kind === "ai_edit" || entry.kind === "person_edit")
+  // As the daemon spells a writer in Activity (canonicalize_agent_id).
+  const spelled = (name: string) => name.trim().toLowerCase().replace(/[ _.-]+/g, "-").replace(/^-|-$/g, "");
+  const found = history.filter((entry) =>
+    entry.kind === "ai_edit"
+    && (event.action === "page_grow"
+      ? entry.edited_by === "page_growth"
+      : spelled(entry.agent ?? "") === event.agent_name)
     && (entry.version ?? 0) > 1
-    && entry.at <= event.timestamp);
-  if (!found || event.timestamp - found.at > 60) return undefined;
-  return found.kind === "person_edit" && !isThePerson(event.agent_name) ? undefined : found;
+    && entry.at <= event.timestamp && event.timestamp - entry.at <= 60);
+  return found.length === 1 ? found[0] : undefined;
 }
 
 // ── Filter dropdown ───────────────────────────────────────────────────
@@ -614,6 +623,25 @@ export default function ActivityFeed({
     refetchInterval: 15000,
     staleTime: 30000,
   });
+  // A page's history is read anew when a change to it appears, once for all the
+  // new rows. A read already out is cancelled: it may not list the change.
+  const queryClient = useQueryClient();
+  const appeared = useRef(new Map<number, number>());
+  useLayoutEffect(() => {
+    if (!privateActivity) return;
+    const pages = new Set<string>();
+    for (const event of activityQuery.data ?? []) {
+      const page = changedPage(event);
+      if (!page || appeared.current.has(event.id)) continue;
+      appeared.current.set(event.id, Date.now());
+      pages.add(page);
+    }
+    for (const page of pages) {
+      const history = { queryKey: ["page-revisions", page], exact: true };
+      void queryClient.cancelQueries(history);
+      void queryClient.invalidateQueries(history);
+    }
+  }, [activityQuery.data, privateActivity, queryClient]);
   const savesQuery = useQuery({
     queryKey: ["recentPageVersions"],
     queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
@@ -995,6 +1023,7 @@ export default function ActivityFeed({
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
+                appeared={appeared.current}
                 onSeeChange={setChange}
               />
             ))}
@@ -1132,6 +1161,7 @@ function ActivityEntry({
   onOpenRules,
   heldSkillNames,
   privateActivity,
+  appeared,
   onSeeChange,
 }: {
   item: ActivityRow;
@@ -1143,6 +1173,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
+  appeared: ReadonlyMap<number, number>;
   onSeeChange: (change: SeenChange) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -1173,22 +1204,19 @@ function ActivityEntry({
         : undefined;
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
   // On the person's side, a row about a changed page can open that change.
-  const changedPageId = privateActivity && (item.action === "page_update" || item.action === "page_grow")
-    ? pageTarget?.id
-    : undefined;
-  // A save row knows its version. An event's is in the page's history, read
-  // anew when the row appears: an older read may not list the event's change.
+  const changedPageId = privateActivity ? changedPage(item) : undefined;
+  // A save row knows its version. An event's is in the page's history, as
+  // answered since its row appeared: an older answer may not list its change.
   const revisions = useQuery({
     queryKey: ["page-revisions", changedPageId],
     queryFn: () => getPageRevisions(changedPageId!),
     enabled: !!changedPageId && !item.save,
-    refetchOnMount: "always",
     staleTime: 30_000,
     retry: false,
   });
   const changed: PageHistoryItem | undefined = !changedPageId ? undefined
     : item.save ? { kind: "person_edit", at: item.save.at, version: item.save.version, edited_by: item.save.edited_by }
-    : revisions.isFetchedAfterMount && !revisions.isError ? changeOfEvent(revisions.data?.history ?? [], item)
+    : revisions.dataUpdatedAt >= (appeared.get(item.id) ?? Infinity) ? changeOfEvent(revisions.data?.history ?? [], item)
     : undefined;
   const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
 
