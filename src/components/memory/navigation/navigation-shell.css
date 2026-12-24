@@ -123,7 +123,7 @@ html[data-theme="light"] .memory-shell {
 .notes-search-entry:hover { background: var(--mem-hover); color: var(--mem-text); }
 .notes-search-entry:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
 .notes-search-entry > svg { color: currentColor; flex: 0 0 22px; width: 20px; height: 20px; }
-.notes-search-entry > svg path { stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.notes-search-entry > svg path { stroke-width: 1.4px; vector-effect: non-scaling-stroke; }
 .notes-search-entry-label { flex: 1; }
 .notes-search-entry-shortcut {
   align-items: center;
@@ -858,6 +858,8 @@ html[data-theme="light"] .memory-shell {
 /* Both panel controls share the surrounding header tools' glyph and ink. */
 .mem-icon-action.workspace-panel-toggle { color: var(--mem-text-secondary); }
 .mem-icon-action.workspace-panel-toggle svg { width: 18px; height: 18px; }
+/* The sidebar's own toggle is drawn as large as the sidebar's icons. */
+.mem-icon-action.workspace-panel-toggle[data-sidebar-toggle] svg { width: 22px; height: 22px; }
 
 /* Every icon button in the top bar is one size, one corner, one ink: a 32px
    square (narrow groups shrink the square, never the mix), an 18px glyph,

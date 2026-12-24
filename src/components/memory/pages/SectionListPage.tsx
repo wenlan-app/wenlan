@@ -471,6 +471,10 @@ export function SectionListPage({
   // "No skills yet" only after the skill lists answered: while they load (a real setup takes a while) the page says nothing wrong.
   const skillsPending = ownSkills && (heldSkills.isPending || localSkills.isPending);
   const empty = !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  // Beside the folder tree the lists would only repeat it, so the tree is the
+  // list and this side offers a start. The stylesheet picks one by whether the
+  // tree is on screen; a team this computer joined has no tree of its pages.
+  const besideTree = section === "docs" && !teamDocs && !empty && !sections.failed;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -480,7 +484,13 @@ export function SectionListPage({
 
   // The skill tiles are the "Skills" region; the page does not name a second one.
   return (
-    <section ref={directorySection} className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={(sections.pending && !showSkillList) || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
+    <section ref={directorySection} className="section-list" data-section={section} data-beside-tree={besideTree ? "true" : undefined} data-testid="section-list" data-keeps-group-focus="" aria-busy={(sections.pending && !showSkillList) || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
+      {besideTree && (
+        <div className="section-list-start">
+          <p>{t(canWrite ? "sections.pickOrStart" : "sections.pick")}</p>
+          {canWrite && <button type="button" className="section-list-new-button" onClick={() => void newPage()}>{t("pages.overview.newPage")}</button>}
+        </div>
+      )}
       {gone && <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}
       {folder !== null && (
         <button type="button" className="section-list-back" onClick={() => onBrowseFolder(parentPath)}>

@@ -17,7 +17,7 @@ const page = (id:string, overrides:Partial<Page>={}):Page => ({id,title:id,summa
 function setup(props:Partial<React.ComponentProps<typeof PageInventoryPanel>>={}) { const client=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={client}><PageInventoryPanel onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()} {...props}/></QueryClientProvider>); }
 beforeEach(async () => { clearTreePlaces();await i18n.changeLanguage("en");active.mockReset().mockResolvedValue([page("Direct",{storage_path:"Work/direct.md"}),page("Nested",{storage_path:"Work/Research/nested.md"}),page("Legacy")]);drafts.mockReset().mockResolvedValue([]);vi.mocked(knowledgeFoldersList).mockReset().mockResolvedValue({folders:[{path:"Work",name:"Work",parent_path:""},{path:"Work/Research",name:"Research",parent_path:"Work"},{path:"Empty",name:"Empty",parent_path:""}],truncated:false});vi.mocked(knowledgeFolderCreate).mockReset();vi.mocked(archivePage).mockReset().mockResolvedValue();vi.mocked(deletePage).mockReset().mockResolvedValue();vi.mocked(discardPageDraft).mockReset().mockResolvedValue();vi.mocked(getPage).mockReset();});
 describe("folder tree",()=>{
- it("shows the Space prompt and loose pages only in the Docs overview until the tree is filtered", async () => {
+ it("keeps the Space prompt in the main area and lists loose pages in the tree", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const handlers = { onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn() };
   render(<QueryClientProvider client={client}>
@@ -29,14 +29,48 @@ describe("folder tree",()=>{
   const tree = screen.getByRole("group", { name: "Folders" });
   await within(tree).findByRole("button", { name: "Work" });
   expect(docs).toContainElement(await screen.findByRole("group", { name: "Organize pages by Space?" }));
-  expect(docs).toContainElement(screen.getByRole("button", { name: "Open Legacy" }));
+  expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
   const filter = screen.getByRole("searchbox", { name: "Filter pages" });
   fireEvent.change(filter, { target: { value: "Legacy" } });
   expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
   fireEvent.change(filter, { target: { value: "" } });
-  expect(within(tree).queryByRole("button", { name: "Open Legacy" })).toBeNull();
+  expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
  });
  it("expands files from folder names without navigating the reading pane",async()=>{const onBrowse=vi.fn(),onOpenPage=vi.fn();setup({fileTree:true,browsing:true,onBrowse,onOpenPage});const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Work"}));expect(screen.getByRole("button",{name:"Open Direct"})).toBeInTheDocument();expect(screen.queryByRole("button",{name:"Open Nested"})).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"All pages"})).not.toBeInTheDocument();await user.click(screen.getByRole("button",{name:"Open Direct"}));expect(onOpenPage).toHaveBeenCalledWith(expect.objectContaining({id:"Direct"}));expect(onBrowse).not.toHaveBeenCalled();});
+ it("opens a page in a new tab with Cmd-click, Ctrl-click, the middle button and its menu", async () => {
+  const onOpenPage = vi.fn();
+  setup({ fileTree: true, onOpenPage });
+  const row = await screen.findByRole("button", { name: "Open Legacy" });
+  const newTab = [expect.objectContaining({ id: "Legacy" }), true];
+  fireEvent.click(row, { metaKey: true });
+  fireEvent.click(row, { ctrlKey: true });
+  fireEvent(row, new MouseEvent("auxclick", { button: 1, bubbles: true }));
+  fireEvent.contextMenu(row);
+  await userEvent.setup().click(screen.getByRole("menuitem", { name: "Open in new tab" }));
+  expect(onOpenPage.mock.calls).toEqual([newTab, newTab, newTab, newTab]);
+ });
+ it("leaves Ctrl-click to the menu on a Mac", async () => {
+  const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+  const onOpenPage = vi.fn();
+  setup({ fileTree: true, onOpenPage });
+  fireEvent.click(await screen.findByRole("button", { name: "Open Legacy" }), { ctrlKey: true });
+  expect(onOpenPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "Legacy" }));
+  agent.mockRestore();
+ });
+ it("opens a draft with the middle button too", async () => {
+  drafts.mockResolvedValue([page("Draft", { status: "draft", space: "Personal" })]);
+  const onOpenDraft = vi.fn();
+  setup({ fileTree: true, onOpenDraft });
+  fireEvent(await screen.findByRole("button", { name: "Open Draft" }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
+  expect(onOpenDraft).toHaveBeenCalledExactlyOnceWith("Draft", "Personal");
+ });
+ it("lists folders A to Z whatever their capitals, 2 before 10", async () => {
+  const names = ["Zoo", "apple", "Part 10", "part 2"];
+  vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: names.map(name => ({ path: name, name, parent_path: "" })), truncated: false });
+  setup({ fileTree: true });
+  await screen.findByRole("button", { name: "Zoo" });
+  expect([...document.querySelectorAll(".notes-inventory-scope")].map(row => row.textContent)).toEqual(["apple", "part 2", "Part 10", "Zoo"]);
+ });
  it("keeps open folders when the tree is shown again, but only for the same tree and scope",async()=>{const first=setup({fileTree:true,inventoryScope:"folder:Place"});const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Expand Work"}));expect(screen.getByRole("button",{name:"Open Direct"})).toBeInTheDocument();first.unmount();setup({fileTree:true,inventoryScope:"folder:Place"});expect(await screen.findByRole("button",{name:"Open Direct"})).toBeInTheDocument();cleanup();setup({fileTree:true,inventoryScope:"folder:Other"});await screen.findByRole("button",{name:"Expand Work"});expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();cleanup();setup({inventoryScope:"folder:Place"});await screen.findByRole("button",{name:"Work"});expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();});
  it("collapses the selected folder without clearing the open page",async()=>{const onBrowse=vi.fn();setup({fileTree:true,currentPageId:"Direct",onBrowse});const user=userEvent.setup();const note=await screen.findByRole("button",{name:"Open Direct"});expect(note).toHaveAttribute("aria-current","page");await user.click(screen.getByRole("button",{name:"Work"}));expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();expect(onBrowse).not.toHaveBeenCalled();});
  it("does not offer a fake disclosure for an empty directory",async()=>{setup({fileTree:true,inventoryScope:"folder:Empty"});const leaf=await screen.findByRole("button",{name:"Empty"});expect(screen.queryByRole("button",{name:"Expand Empty"})).not.toBeInTheDocument();expect(leaf.closest("li")?.querySelector("ul")).toBeNull();});
@@ -99,7 +133,7 @@ describe("folder tree",()=>{
 });
 describe("page deletion",()=>{
  const openDirect=async()=>{const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Work"}));return {user,row:screen.getByRole("button",{name:"Open Direct"})};};
- it("right-clicking a page opens the page menu instead of the folder menu",async()=>{setup({fileTree:true});const {user,row}=await openDirect();await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Star","Archive page","Delete page"]);expect(within(menu).queryByRole("menuitem",{name:/New folder in/})).not.toBeInTheDocument();expect(within(menu).getByRole("menuitem",{name:"Open"})).toHaveFocus();});
+ it("right-clicking a page opens the page menu instead of the folder menu",async()=>{setup({fileTree:true});const {user,row}=await openDirect();await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Open in new tab","Star","Archive page","Delete page"]);expect(within(menu).queryByRole("menuitem",{name:/New folder in/})).not.toBeInTheDocument();expect(within(menu).getByRole("menuitem",{name:"Open"})).toHaveFocus();});
  it("archive takes an active page out of the directory without deleting it",async()=>{
   const confirmSpy=vi.spyOn(window,"confirm").mockReturnValue(true);
   const onDeletePage=vi.fn();setup({fileTree:true,onDeletePage});const {user,row}=await openDirect();
@@ -153,7 +187,7 @@ describe("page deletion",()=>{
  it("discards a draft at its latest version instead of deleting a page",async()=>{const confirmSpy=vi.spyOn(window,"confirm").mockReturnValue(true);drafts.mockResolvedValue([page("Draft",{status:"draft",folder_path:"Work",version:2})]);vi.mocked(getPage).mockResolvedValue(page("Draft",{status:"draft",version:5}));const onDeletePage=vi.fn();setup({fileTree:true,onDeletePage});const {user}=await openDirect();await user.pointer({keys:"[MouseRight]",target:screen.getByRole("button",{name:"Open Draft"})});await user.click(await screen.findByRole("menuitem",{name:"Delete page"}));await waitFor(()=>expect(onDeletePage).toHaveBeenCalledWith("Draft"));expect(discardPageDraft).toHaveBeenCalledWith({id:"Draft",expectedVersion:5});expect(deletePage).not.toHaveBeenCalled();confirmSpy.mockRestore();});
  it("right-clicking a folder still shows the folder menu",async()=>{setup({fileTree:true});const user=userEvent.setup();await user.pointer({keys:"[MouseRight]",target:await screen.findByRole("button",{name:"Work"})});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["New folder in Work"]);});
  it("right-clicking empty space still shows the root folder menu",async()=>{setup({fileTree:true});const user=userEvent.setup();await screen.findByRole("button",{name:"Work"});await user.pointer({keys:"[MouseRight]",target:screen.getByRole("group",{name:"Folders"})});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["New folder in Folders"]);});
- it("a team member's page menu only opens and pins, with no folder menu, archive or delete",async()=>{const client=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<TeamAccessProvider value={teamAccessFor({member_id:"m",name:"Amy",spaces:[{space:"Work",access:"write"}]})}><QueryClientProvider client={client}><PageInventoryPanel fileTree onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()}/></QueryClientProvider></TeamAccessProvider>);const {user,row}=await openDirect();await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Star"]);await user.keyboard("{Escape}");await user.pointer({keys:"[MouseRight]",target:screen.getByRole("button",{name:"Work"})});expect(screen.queryByRole("menu")).not.toBeInTheDocument();row.focus();await user.keyboard("{Delete}");expect(deletePage).not.toHaveBeenCalled();});
+ it("a team member's page menu only opens and pins, with no folder menu, archive or delete",async()=>{const client=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<TeamAccessProvider value={teamAccessFor({member_id:"m",name:"Amy",spaces:[{space:"Work",access:"write"}]})}><QueryClientProvider client={client}><PageInventoryPanel fileTree onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()}/></QueryClientProvider></TeamAccessProvider>);const {user,row}=await openDirect();await user.pointer({keys:"[MouseRight]",target:row});const menu=await screen.findByRole("menu");expect(within(menu).getAllByRole("menuitem").map(item=>item.textContent)).toEqual(["Open","Open in new tab","Star"]);await user.keyboard("{Escape}");await user.pointer({keys:"[MouseRight]",target:screen.getByRole("button",{name:"Work"})});expect(screen.queryByRole("menu")).not.toBeInTheDocument();row.focus();await user.keyboard("{Delete}");expect(deletePage).not.toHaveBeenCalled();});
  it("opens the page menu from the keyboard on a focused page",async()=>{setup({fileTree:true});const {user,row}=await openDirect();row.focus();await user.keyboard("{ContextMenu}");const menu=await screen.findByRole("menu");expect(within(menu).getByRole("menuitem",{name:"Delete page"})).toBeInTheDocument();await user.keyboard("{Escape}");await waitFor(()=>expect(row).toHaveFocus());});
 });
 

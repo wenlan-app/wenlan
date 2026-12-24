@@ -52,6 +52,7 @@ quick-xml = "0.41"
 # On-device LLM inference (phase 3b)
 hf-hub = { workspace = true }
 encoding_rs = { workspace = true }
+chardetng = { workspace = true }
 
 # Memory DB (phase 3c)
 tokio = { workspace = true }

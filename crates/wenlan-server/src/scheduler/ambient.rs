@@ -864,6 +864,35 @@ pub(super) async fn run_import_document_prep_slice(
     }
 }
 
+/// One prep turn: documents one after another until `budget` is spent, a claim
+/// prepares nothing, or the daemon is stopping. Returns how many were prepared, and the last
+/// attempt with the whole turn's time.
+pub(super) async fn run_import_document_prep_turn(
+    db: &Arc<wenlan_core::db::MemoryDB>,
+    prompts: &wenlan_core::prompts::PromptRegistry,
+    knowledge_path: &std::path::Path,
+    claim_log: &mut DocumentPrepClaimLog,
+    budget: Duration,
+    shutdown: &tokio::sync::watch::Receiver<bool>,
+) -> (usize, DocumentPrepReport) {
+    let started = Instant::now();
+    let mut report = run_import_document_prep_slice(db, prompts, knowledge_path, claim_log).await;
+    let mut prepared = usize::from(report.outcome == DocumentPrepOutcome::Prepared);
+    for _ in 1..IMPORT_PRIORITY_MAX_AMBIENT_SLICES {
+        if report.outcome != DocumentPrepOutcome::Prepared
+            || report.panicked
+            || started.elapsed() >= budget
+            || crate::lifecycle::shutdown_requested(shutdown)
+        {
+            break;
+        }
+        report = run_import_document_prep_slice(db, prompts, knowledge_path, claim_log).await;
+        prepared += usize::from(report.outcome == DocumentPrepOutcome::Prepared);
+    }
+    report.elapsed = started.elapsed();
+    (prepared, report)
+}
+
 /// Claim at most one document and advance it by at most one LLM request.
 /// Paused rows retain their existing backoff through `claim_next_pending`.
 pub(super) async fn run_document_enrichment_slice_tick(

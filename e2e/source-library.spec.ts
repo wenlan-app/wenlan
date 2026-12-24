@@ -60,7 +60,6 @@ async function setup(page: Page, empty = false, dark = false) {
       annotations.set(req.source_id, next);
       return { source: "webpage", source_id: req.source_id, ...next, updated_at: 2, pages: [] };
     }
-    if (command === "list_pages") return [];
     if (command === "plugin:dialog|open") { nativeDialogCalls.push(args); return dialogPick; }
     if (command === "uploads_folder") return "/Users/me/.wenlan/sources";
     if (command === "upload_source_files") {
@@ -97,7 +96,7 @@ async function setup(page: Page, empty = false, dark = false) {
     const bridge = window.__TAURI_INTERNALS__!;
     const original = bridge.invoke;
     bridge.invoke = (command, args) => {
-      if (["list_registered_sources", "list_indexed_files", "get_chunks", "get_source_annotation", "update_source_annotation", "list_pages", "ingest_webpage", "open_search_result", "plugin:dialog|open", "uploads_folder", "upload_source_files", "delete_uploaded_file"].includes(command)) {
+      if (["list_registered_sources", "list_indexed_files", "get_chunks", "get_source_annotation", "update_source_annotation", "ingest_webpage", "open_search_result", "plugin:dialog|open", "uploads_folder", "upload_source_files", "delete_uploaded_file"].includes(command)) {
         return (window as unknown as { __sourceFixtureInvoke: (name: string, args?: unknown) => Promise<unknown> }).__sourceFixtureInvoke(command, args) as ReturnType<typeof original>;
       }
       return original(command, args);
@@ -262,10 +261,9 @@ test("navigation destinations keep one primary workspace and restore page contex
   await expect(page.getByRole("button", { name: "連結", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(sidebar).toHaveCSS("width", "240px");
 
-  // Docs opens its list (UX-FIND-4); the page waits in its tab, as it was left.
+  // Docs opens the page read last, as it was left (UX-FIND-4).
   await openPrimaryDestination(page, "文件");
-  await expect(page.getByTestId("section-list")).toBeVisible();
-  await page.getByRole("tab", { name: "History semantics", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "History semantics", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(editor).toBeVisible();
   await expect.poll(() => editor.evaluate(element => {
     const selection = (element as any).cmTile.root.view.state.selection.main;
@@ -326,8 +324,7 @@ test("a newly saved draft waits in its tab after browsing sources", async ({ pag
   await openSourceLibrary(page, HANT_SOURCE_LIBRARY);
   await expect(page.getByRole("heading", { name: "來源", exact: true })).toBeVisible();
   await openPrimaryDestination(page, "文件");
-  await expect(page.getByTestId("section-list")).toBeVisible();
-  await page.getByRole("tab", { name: "A page to return to", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "A page to return to", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "A page to return to", exact: true })).toBeVisible();
   await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Keep this draft when I look at sources.");
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);

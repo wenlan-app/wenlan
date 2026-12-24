@@ -30,6 +30,7 @@ fn stand_in(dir: &Path, replies: &[Value]) -> PathBuf {
 dir='{dir}'
 echo "$@" > "$dir/argv"
 echo "${{WENLAN_DEFAULT_SPACE:-}}" > "$dir/space"
+echo "${{WENLAN_SESSION:-}}" > "$dir/session"
 id=0
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$dir/received"
@@ -133,6 +134,30 @@ fn ux_cli_1_tool_call_sends_typed_arguments_and_the_daemon_address() {
             .unwrap()
             .trim(),
         "Product"
+    );
+}
+
+#[test]
+fn tool_call_passes_an_explicit_session_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(dir.path(), &[text("done")]);
+    cli(&mcp)
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .args([
+            "--session",
+            "claude-code:abc-123",
+            "tool",
+            "call",
+            "list_pages",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("session"))
+            .unwrap()
+            .trim(),
+        "claude-code:abc-123"
     );
 }
 

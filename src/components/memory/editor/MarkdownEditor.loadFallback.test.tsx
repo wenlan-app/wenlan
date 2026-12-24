@@ -6,7 +6,7 @@ import { MarkdownEditor } from "./MarkdownEditor";
 import { loadCodeMirrorEditor } from "./loadCodeMirrorEditor";
 import type { MarkdownEditorProps } from "./MarkdownEditor";
 
-vi.mock("./loadCodeMirrorEditor", () => ({ loadCodeMirrorEditor: vi.fn() }));
+vi.mock("./loadCodeMirrorEditor", () => ({ loadCodeMirrorEditor: vi.fn(), loadedCodeMirrorEditor: () => null }));
 
 beforeEach(() => {
   vi.mocked(loadCodeMirrorEditor).mockRejectedValue(

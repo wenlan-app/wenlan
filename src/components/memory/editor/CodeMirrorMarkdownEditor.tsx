@@ -381,7 +381,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         dispatchTransactions: (transactions, target) => {
           target.update(transactions.map(withExternalEditsReplayed));
         },
-        state: EditorState.create({
+        state: withSettledCaret(EditorState.create({
           doc: props.initialDocument,
           selection: props.initialSelection && {
             anchor: Math.max(0, Math.min(Math.trunc(props.initialSelection.anchor) || 0, props.initialDocument.length)),
@@ -762,7 +762,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             disabledCompartmentRef.current.of(disabledExtensions(props.disabled)),
             attributesCompartmentRef.current.of(contentAttributes(props)),
           ],
-        }),
+        })),
       });
     } catch {
       mount.replaceChildren();
@@ -840,6 +840,11 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     />
   );
 });
+
+/** The first caret, too, starts after a heading's hidden mark. */
+function withSettledCaret(state: EditorState): EditorState {
+  return state.update({ selection: state.selection }).state;
+}
 
 function disabledExtensions(disabled: boolean) {
   return [EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled)];

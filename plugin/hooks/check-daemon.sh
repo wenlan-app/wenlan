@@ -48,13 +48,30 @@ fi
 
 report_outbox
 
+# Say which AI tool and conversation is asking, so a tool the person turned
+# off is not answered and uses up no one-time notice. The health probe above
+# stays unnamed: refused, it would read as Wenlan not running.
+input=""
+if [ ! -t 0 ]; then
+  IFS= read -r -t 2 -d '' input 2>/dev/null || true
+fi
+sid=$(printf '%s' "$input" | tr -d '\r\n' |
+  sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+session="${WENLAN_SESSION:-}"
+case "$sid" in
+  '' | *[!A-Za-z0-9._-]*) ;;
+  *) session="claude-code:$sid" ;;
+esac
+me=(-H "x-agent-name: ${WENLAN_AGENT_NAME:-claude-code}")
+[ -z "$session" ] || me+=(-H "x-wenlan-session: $session")
+
 # Installing the plugin is how the user connected Claude Code, so tell the
 # daemon, as connecting a tool from the app does (POST /api/agents): its first
 # recall then sees the user's pages, not only search results. Idempotent; a
 # tool the user edited or turned off in Connections stays as it is. Silent.
 case "$URL" in
   */api/health)
-    curl -fsS -m 3 -o /dev/null -X POST -H 'Content-Type: application/json' \
+    curl -fsS -m 3 -o /dev/null -X POST -H 'Content-Type: application/json' "${me[@]}" \
       -d '{"name":"claude-code"}' "${URL%/api/health}/api/agents" 2>/dev/null || true
     ;;
 esac
@@ -65,7 +82,7 @@ esac
 # printed for the agent to pass on to the person. Silent on any error.
 tell_memory_notice() {
   command -v python3 >/dev/null 2>&1 || return 0
-  told=$(curl -fsS -m 3 -X POST -H 'Content-Type: application/json' -d '{}' \
+  told=$(curl -fsS -m 3 -X POST -H 'Content-Type: application/json' "${me[@]}" -d '{}' \
     "${URL%/api/health}/api/import/ai-memory/told" 2>/dev/null) || return 0
   printf '%s' "$told" | python3 -I -c '
 import json, sys

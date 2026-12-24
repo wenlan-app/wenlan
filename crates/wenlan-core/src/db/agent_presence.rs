@@ -172,10 +172,7 @@ impl MemoryDB {
         };
         let agent = self.register_agent(raw_agent.trim()).await?;
         if !agent.enabled {
-            return Err(WenlanError::AgentDisabled(format!(
-                "Agent '{}' is disabled",
-                raw_agent.trim()
-            )));
+            return Err(WenlanError::agent_disabled(raw_agent.trim()));
         }
         let trust_level = if agent.trust_level == "unknown" {
             self.promote_untouched_read_agent(&canonical).await?

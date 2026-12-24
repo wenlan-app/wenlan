@@ -1185,9 +1185,10 @@ pub async fn handle_list_memberships(
 }
 
 /// GET /api/team/joined/library — the member app's read-only view of every
-/// joined team's team library. Each team is isolated: the member key stays in
+/// joined team's team library, after the one this computer hosts. Each team is isolated: the member key stays in
 /// the request to that team's own URL and never enters the returned payload.
 pub(crate) async fn handle_joined_library(
+    State(shared): State<crate::state::SharedState>,
     headers: HeaderMap,
 ) -> crate::member_view::MemberResponse {
     if crate::rulesync_routes::require_local_person(&headers).is_err() {
@@ -1201,20 +1202,31 @@ pub(crate) async fn handle_joined_library(
         Err(ServerError::ValidationError(_)) => Vec::new(),
         Err(error) => return crate::member_view::MemberResponse::from_error(error),
     };
-    let result =
+    let (hosted, joined) = tokio::join!(
+        library::hosted_library(&shared, &headers),
         futures::future::join_all(teams.into_iter().map(|(url, key, cached_team)| async move {
             joined_library_for_team(url, key, cached_team).await
-        }))
-        .await;
+        })),
+    );
+    // A computer that also joined its own team reads it once.
+    let hosted_id = hosted
+        .as_ref()
+        .and_then(|hosted| hosted.team.as_ref())
+        .map(|team| team.id.clone());
+    let joined = joined.into_iter().filter(|joined| {
+        hosted_id.is_none() || joined.team.as_ref().map(|team| &team.id) != hosted_id.as_ref()
+    });
+    let teams = hosted.into_iter().chain(joined).collect();
     crate::member_view::MemberResponse::json(
         StatusCode::OK,
-        wenlan_types::team_library::JoinedTeamLibraries { teams: result },
+        wenlan_types::team_library::JoinedTeamLibraries { teams },
     )
 }
 
 /// GET /api/team/joined/{team_id}/pages/{page_id} — one read-only team page
 /// and the server-filtered citations that accompany it.
 pub(crate) async fn handle_joined_page(
+    State(shared): State<crate::state::SharedState>,
     headers: HeaderMap,
     Path((team_id, page_id)): Path<(String, String)>,
 ) -> crate::member_view::MemberResponse {
@@ -1223,6 +1235,9 @@ pub(crate) async fn handle_joined_page(
             StatusCode::FORBIDDEN,
             "Only the person can read joined team pages.",
         );
+    }
+    if let Some(page) = library::hosted_page(&shared, &headers, &team_id, &page_id).await {
+        return crate::member_view::MemberResponse::json(StatusCode::OK, page);
     }
     let teams = match joined(None).await {
         Ok(teams) => teams,
@@ -1382,7 +1397,7 @@ async fn joined_page_for_team(
             })
         }
     };
-    let mut sources = match sources {
+    let sources = match sources {
         Ok(Some(sources)) => sources,
         Ok(None) => return Some(wenlan_types::team_library::JoinedTeamPage::NotShared),
         Err(error) => {
@@ -1391,6 +1406,15 @@ async fn joined_page_for_team(
             })
         }
     };
+    Some(team_joined_page_ready(&info, page, sources))
+}
+
+/// A page as the member app opens it. A private source keeps no words.
+fn team_joined_page_ready(
+    info: &wenlan_types::team_library::TeamLibraryInfo,
+    page: wenlan_types::team_library::TeamItem,
+    mut sources: wenlan_types::team_library::TeamPageSources,
+) -> wenlan_types::team_library::JoinedTeamPage {
     sources.sources = sources
         .sources
         .into_iter()
@@ -1403,10 +1427,10 @@ async fn joined_page_for_team(
             source => source,
         })
         .collect();
-    Some(wenlan_types::team_library::JoinedTeamPage::Ready {
-        page: Box::new(team_joined_page_read(&info, page)),
+    wenlan_types::team_library::JoinedTeamPage::Ready {
+        page: Box::new(team_joined_page_read(info, page)),
         sources,
-    })
+    }
 }
 
 fn unreachable_library_reason(error: &str) -> String {

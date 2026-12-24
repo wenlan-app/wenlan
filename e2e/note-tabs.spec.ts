@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { openWikiNote, sectionList, showWikiFolders } from "./helpers/wikiWorkspace";
+import { docsTree, openWikiNote, showWikiFolders } from "./helpers/wikiWorkspace";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 async function start(page:Page,keepFirst=true) {
@@ -92,16 +92,16 @@ test("closing a pending destination does not reopen it after the current save fi
 });
 
 
-test("Docs keeps its folder tree beside the list and the page, and Home has none (UX-FIND-4)",async({page})=>{
+test("Docs keeps its folder tree beside the start and the page, and Home has none (UX-FIND-4)",async({page})=>{
  await page.setViewportSize({width:1280,height:900});
  const errors=collectBrowserErrors(page);
  const runtime=await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders"),localStorage:{"wenlan-wiki-view-mode":"cards"}});
  await page.goto("/");await showWikiFolders(page);
- const reading=page.locator(".wiki-workspace-reading"), tree=sectionList(page,"docs");
+ const reading=page.locator(".wiki-workspace-reading"), tree=docsTree(page);
  await expect(tree.getByRole("button",{name:"Work",exact:true})).toBeVisible();
  await expect(reading.getByRole("table")).toHaveCount(0);
  await expect(reading.locator(".asset-card, .wiki-folder-lenses")).toHaveCount(0);
- // Docs shows its folder tree beside the list, as in Obsidian.
+ // Docs shows its folder tree beside the page, as in Obsidian.
  const directory=page.locator(".wiki-workspace .wiki-workspace-directory");
  await expect(directory).toBeVisible();await expect(directory.getByText("Work",{exact:true})).toBeVisible();
  await tree.getByRole("button",{name:"Work",exact:true}).click();
@@ -173,10 +173,11 @@ test("one click previews in a single tab; double-click or an edit keeps it; Back
  await append(page,"\nEdited, so kept.");
  await openWikiNote(page,"Fixture architecture",{preview:true});
  await expect(tabs).toHaveCount(3);
+ // Finding the page opened every folder; close one, and Back leaves the tree as it is.
  const before=await page.locator(".notes-list-scroll [aria-expanded=\"true\"]").count();
- await page.getByRole("button",{name:/^Expand /}).first().click();
+ await page.getByRole("button",{name:/^Collapse /}).first().click();
  const expanded=await page.locator(".notes-list-scroll [aria-expanded=\"true\"]").count();
- expect(expanded).toBeGreaterThan(before);
+ expect(expanded).toBeLessThan(before);
  await page.getByRole("button",{name:"Back",exact:true}).click();
  await expect(page.locator(".notes-list-scroll [aria-expanded=\"true\"]")).toHaveCount(expanded);
  expect(errors.pageErrors).toEqual([]);

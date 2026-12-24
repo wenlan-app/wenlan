@@ -22,6 +22,7 @@ import {
   type TeamTerminalReply,
 } from "../../../lib/tauri";
 import { PAGE_FETCH_LIMIT } from "../space-detail/model";
+import { JOINED_TEAM_LIBRARY_QUERY_KEY } from "../team/joinedLibrary";
 import { TEAM_LIBRARY_SPACES_KEY, useTeamStatus } from "./team";
 import { teamLabel } from "./sharing";
 import "./sharing.css";
@@ -135,6 +136,7 @@ export function TeamReviewWindow({ pageId, team, spaces = [], initialSpaceId = n
       if (reply.result !== "published") throw new Error(t("team.sharePublishUnavailable"));
       toast.success(t("team.sharePublished", { team: teamLabel(t, resolvedTeam) }));
       void queryClient.invalidateQueries({ queryKey: TEAM_LIBRARY_SPACES_KEY });
+      void queryClient.invalidateQueries({ queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: TEAM_SENT_QUERY_KEY });
       if (onPublished) onPublished();
       else onClose();
@@ -255,6 +257,7 @@ export function TeamSpaceShareFlow({ spaceName, onClose }: TeamSpaceShareFlowPro
         const reply = await teamLibraryCreateSpace(spaceName, false);
         if (reply.result !== "space") throw new Error("team_unavailable");
         void queryClient.invalidateQueries({ queryKey: TEAM_LIBRARY_SPACES_KEY });
+        void queryClient.invalidateQueries({ queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY });
         const nextPages = await listPages("active", spaceName, PAGE_FETCH_LIMIT);
         if (!active) return;
         setTeamSpace(reply.space);

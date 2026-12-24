@@ -92,18 +92,20 @@ describe("A Space's page", () => {
     expect(result.onCreatePage).toHaveBeenCalledExactlyOnceWith(a.name);
   });
 
-  it("UX-SPACE-3 marks a page the AI changed in the last day, not one the person edited", async () => {
+  it("UX-SPACE-3 marks a page the AI changed in the last day, not one the person edited or moved", async () => {
     const recent = new Date(Date.now() - 3_600_000).toISOString();
     vi.mocked(listPages).mockResolvedValue([
       page("By AI", { last_modified: recent }),
       page("By me", { last_modified: recent, human_edited_at: Math.floor(Date.now() / 1000) - 3600 }),
       page("Old", { last_modified: new Date(Date.now() - 3 * 86_400_000).toISOString() }),
+      page("Moved", { last_modified: recent, last_edited_by: "space_move" }),
     ]);
     workspace();
     const ai = (await screen.findByText("By AI")).closest("button")!;
     expect(within(ai).getByText("Updated by AI")).toBeInTheDocument();
     expect(within(screen.getByText("By me").closest("button")!).queryByText("Updated by AI")).not.toBeInTheDocument();
     expect(within(screen.getByText("Old").closest("button")!).queryByText("Updated by AI")).not.toBeInTheDocument();
+    expect(within(screen.getByText("Moved").closest("button")!).queryByText("Updated by AI")).not.toBeInTheDocument();
   });
 
   it("keeps review only in the overflow menu", async () => {

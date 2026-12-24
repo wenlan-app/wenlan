@@ -547,6 +547,10 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     let environment_agent = std::env::var("WENLAN_AGENT_NAME").ok();
     let agent_name = resolve_agent_name(cli.agent_name.as_deref(), environment_agent.as_deref());
+    client::set_run_agent(agent_name.as_deref());
+    client::set_run_session(
+        wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session,
+    );
     if let Commands::Rules {
         command: Some(commands::skills::RulesCmd::Personal(command)),
     } = &cli.command
@@ -649,6 +653,12 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
     }
+    let resolved_session =
+        wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
+    for warning in &resolved_session.warnings {
+        eprintln!("wenlan: {warning}");
+    }
+    let session = resolved_session.session;
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
     // not the daemon client below, so they behave as they do in an AI tool.
     let tool_backed = matches!(
@@ -689,6 +699,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 .filter(|host| !host.is_empty()),
             agent_name,
             space: cli.space.clone(),
+            session,
         };
         let (format, quiet) = (cli.format.resolve(), cli.quiet);
         let ok = match cli.command {
@@ -753,16 +764,10 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             | Commands::Connect(_)
             | Commands::Login(_)
     );
-    let resolved_session =
-        wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
-    for warning in &resolved_session.warnings {
-        eprintln!("wenlan: {warning}");
-    }
     let project_rules = match &cli.command {
         Commands::Wiki { command } if command.is_project_rules() => Some(command),
         _ => None,
     };
-    let session = resolved_session.session;
     let rules_checkout = project_rules.is_some_and(commands::wiki::WikiCommand::is_rules_checkout);
     let base_client = if let Some(command) = project_rules {
         if cli.all_spaces {
@@ -1117,6 +1122,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     .filter(|host| !host.is_empty()),
                 agent_name,
                 space: None,
+                session: session.clone(),
             };
             commands::undo::run(
                 &client,

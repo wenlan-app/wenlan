@@ -242,6 +242,8 @@ const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
  *  header's start: the home's tab strip begins after them, never under them,
  *  when the sidebar is narrower than they are. */
 const HEADER_TOOLS_WIDTH = 32 + 12 + 66;
+/** The list of pages the sidebar, the open tabs and the Pages row share. */
+const SHELL_PAGES_QUERY_KEY = ["pages", "inventory", "passive", "active"] as const;
 
 /** What one side of the library had open, set aside while another side shows. */
 interface ParkedSide {
@@ -1240,14 +1242,14 @@ export default function Main({
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
   const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space)).slice(0, pagesBySide ? 5 : undefined);
-  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
+  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
   // A link the team server no longer accepts is not the server being away:
   // it says so, with no Retry (UX-TEAM-MEMBER-8).
   const joinedSide = newSidebarOn ? teamSide : null;
   const joinedLinkEnded = shownTeamsDown("link_ended", joinedSearch.data, joinedSide)[0];
-  const joinedUnavailable = !!joinedSide && !joinedSide.hosted
+  const joinedUnavailable = !!joinedSide
     && (joinedSearch.isError || shownTeamsDown("away", joinedSearch.data, joinedSide).length > 0);
   // The new sidebar keeps the side's newest six. Off, it takes the newest six,
   // then keeps the side's when this computer is on a team, as before.
@@ -1259,7 +1261,7 @@ export default function Main({
       : recentSearchItems.slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
-    displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
+    displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && joinedSearch.isPending)
   );
   // Conversation words are best effort: an older daemon without the route,
   // or a transcript that moved, leaves that group empty rather than failing.
@@ -1276,7 +1278,7 @@ export default function Main({
   };
   // The pages already loaded for Recent tell which section an open page
   // lights, and which folder a new page beside it lands in.
-  const { data: shellPages, isSuccess: shellPagesLoaded } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  const { data: shellPages, isSuccess: shellPagesLoaded, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
   restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
@@ -1329,10 +1331,57 @@ export default function Main({
       updateNoteTabs(noteTabsRef.current.map(tab => tab.key === `note:${last.id}` && !tab.title ? { ...tab, title: last.title } : tab));
     }
   };
-  const openWikiPage = (page: Page) => openWikiNote({
-    kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
-    inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
-  }, { title: page.title });
+  // Pages opens on the page read last, so its folders and pages show once, in
+  // the tree beside it (UX-FIND-4). The pages screen itself is for when there
+  // is no such page. A new page still open as a tab counts as the last one.
+  const pagesListed = shellPages !== undefined && !scopeBlocked(scope);
+  const pagesRowWaitingRef = useRef<View | null>(null);
+  const openPagesRow = () => {
+    setWikiInventoryMode("folders");
+    if (view.kind !== "pages" && docsTreeShown) {
+      // Already there: on a narrow window the tree waits behind its button.
+      setWikiDirectoryOpenRequest(request => request + 1);
+      return;
+    }
+    if (!pagesListed) {
+      // Which page to open is not known yet: wait on the pages screen, until the person moves on.
+      navigateTo({ kind: "pages" });
+      pagesRowWaitingRef.current = viewRef.current;
+      if (shellPages === undefined) void listShellPages();
+      return;
+    }
+    const pageById = new Map(shellPages.map(page => [page.id, page]));
+    // The right-hand group keeps its own pages; this row is for the main one.
+    const free = (note: View) => isNoteView(note) && !secondaryGroupRef.current?.contains(note);
+    const listed = (pageId: string) => {
+      const page = pageById.get(pageId);
+      return !!page && page.status === "active" && scope.inScope(page.space) && pageSection(page, shellLayout, savedRulesPages) === "docs";
+    };
+    const left = viewHistoryRef.current.slice().reverse().find(item => free(item) && findPrimaryNoteTab(item as NoteView)
+      && (item.kind === "page-draft" ? scope.inScope(item.space) && folderSection(item.folderPath ?? null, shellLayout) === "docs" : item.kind === "page" && listed(item.pageId)));
+    if (left) { focusPrimaryGroup(); navigateTo(left); return; }
+    const last = readRecentPageHistory({ pages: shellPages }).entries.find(entry => listed(entry.id) && free({ kind: "page", pageId: entry.id }));
+    if (last) { focusPrimaryGroup(); navigateTo({ kind: "page", pageId: last.id }, undefined, { title: last.title }); }
+    else navigateTo({ kind: "pages" });
+  };
+  useEffect(() => {
+    const stayed = pagesRowWaitingRef.current === view && wikiInventoryMode === "folders";
+    if (stayed && !pagesListed) return;
+    pagesRowWaitingRef.current = null;
+    if (stayed) openPagesRow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- finishes one waiting click, when the pages have listed
+  }, [pagesListed, view, wikiInventoryMode]);
+  const openWikiPage = (page: Page, newTab = false) => {
+    const next: NoteView = {
+      kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
+      inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
+    };
+    if (!newTab) { openWikiNote(next, { title: page.title }); return; }
+    // Asked for by name, so the tab stays: a preview of the same page is kept.
+    const open = findPrimaryNoteTab(next);
+    if (open) keepTab(open.key);
+    openWikiNote(next);
+  };
   // The menu bar panel hands over here once it has shown this window: a page
   // from its recent list, or the review list for an AI edit waiting on the
   // user. "Open Wenlan" sends Home, which keeps whatever was open.
@@ -1500,11 +1549,14 @@ export default function Main({
   const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">, notShown?: boolean) => {
     loadedPageStatusRef.current.set(page.id, page.status);
     if (page.status === "active") deletedPageIdsRef.current.delete(page.id);
+    // An AI tool wrote or archived this page since the list was read: read it again, so Pages and Recent agree with the page.
+    const listed = queryClient.getQueryData<Page[]>(SHELL_PAGES_QUERY_KEY);
+    if (listed && listed.some(item => item.id === page.id) !== (page.status === "active")) void queryClient.invalidateQueries({ queryKey: SHELL_PAGES_QUERY_KEY });
     if (notShown) renameRecentPage(page.id, page.title);
     else recordRecentPageVisit(page);
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
-  }, []);
+  }, [queryClient]);
   // A page that never loads names its tab "couldn't be loaded" (the failure may be a stopped daemon, not a deleted page) instead of staying blank.
   const handlePageLoadFailed = useCallback((pageId: string) => {
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.loadError") } : tab);
@@ -1882,8 +1934,12 @@ export default function Main({
     || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
   const wikiDirectoryShown = !scopeBlocked(scope) && (wikiInventoryMode === "archived" || docsTreeShown);
   const wikiDirectoryTarget = isWikiWorkspaceView && wikiDirectoryShown ? workspaceDirectoryHost : null;
+  const openGraph = newSidebarOn && !teamAccess.member && scope.teamData?.ready && !teamSide
+    ? () => navigateTo({ kind: "graph" }) : undefined;
   const wikiDirectory = (
     <WikiDirectory
+      onOpenGraph={openGraph}
+      archivedEntry={noHome && !exampleWiki && !teamAccess.member && !scope.team}
       key={exampleWiki ? "example" : "own"}
       id={WIKI_DIRECTORY_ID}
       inventoryMode={wikiInventoryMode}
@@ -1946,10 +2002,10 @@ export default function Main({
         <div className="workspace-history-navigation" role="group" aria-label={t("main.historyNavigation")}>
           <button type="button" aria-label={t("main.back")} title={t("main.back")}
             className="workspace-history-button" disabled={!canNavigateBack}
-            onClick={navigateBack}><ArrowLeft size={18} aria-hidden="true" /></button>
+            onClick={navigateBack}><ArrowLeft size={20} aria-hidden="true" /></button>
           <button type="button" aria-label={t("main.forward")} title={t("main.forward")}
             className="workspace-history-button" disabled={!viewForward.length}
-            onClick={navigateForward}><ArrowRight size={18} aria-hidden="true" /></button>
+            onClick={navigateForward}><ArrowRight size={20} aria-hidden="true" /></button>
         </div>
         {view.kind === "memory" && (
           <ContextBrowser
@@ -2022,7 +2078,7 @@ export default function Main({
             activityNeedsYou={activityNeedsYou}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
-            onNavigatePages={() => navigateSection("docs")}
+            onNavigatePages={openPagesRow}
             // The old sidebar names this row Plugins; the new one names it Skills.
             onNavigateSkills={() => openDirectory(newSidebarOn ? "skills" : "plugins")}
             onNavigateRules={() => navigateSection("rules")}
@@ -2201,8 +2257,7 @@ export default function Main({
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onAddSource={() => navigateTo({ kind: "sources" })}
-                onOpenGraph={newSidebarOn && !teamAccess.member && scope.teamData?.ready && !teamSide
-                  ? () => navigateTo({ kind: "graph" }) : undefined}
+                onOpenGraph={openGraph}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
                   setWikiDirectoryOpenRequest(request => request + 1);

@@ -46,12 +46,17 @@ class FoldLineWidget extends WidgetType {
     button.dataset.testid = this.kind === "ai" ? "page-ai-details-fold" : "page-short-fold";
     button.setAttribute("aria-expanded", "false");
     button.textContent = this.label;
-    button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", (event) => {
       event.preventDefault();
       this.onOpen(view);
     });
-    return button;
+    const row = document.createElement("div");
+    row.className = "cm-page-layer-row";
+    row.append(button);
+    // A click here leaves the caret in the text; otherwise the browser takes it
+    // out of the editor's sight, and what is typed next is lost.
+    row.addEventListener("mousedown", (event) => event.preventDefault());
+    return row;
   }
 
   ignoreEvent() {
@@ -128,9 +133,16 @@ export function pageLayersEditing(initial: PageLayersSettings | null): Extension
       decorations: buildDecorations(state, initial, false),
     })),
     EditorView.theme({
+      // Padding, not margin, which CodeMirror does not count.
+      ".cm-page-layer-row": {
+        padding: "12px 0",
+      },
+      ".cm-page-layer-row + .cm-page-layer-row": {
+        paddingTop: "0",
+      },
       ".cm-page-layer-fold": {
         display: "block",
-        margin: "12px 0",
+        margin: "0",
         padding: "0",
         border: "none",
         background: "none",

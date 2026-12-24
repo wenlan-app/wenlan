@@ -33,15 +33,14 @@ describe("markdown blocks", () => {
     expect(table).toMatchObject({ kind: "table", header: ["Rank", "Note"], align: [null, "center"], rows: [["1", "**full** weight"], ["3", "`a | b`"]] });
   });
 
-  it("shows a table as a table and a code block as its lines, not their Markdown", () => {
+  it("shows a table as a table and a code block as its lines in one box", () => {
     const view = make(`${TABLE}\n\n${CODE}`);
     const table = view.dom.querySelector("table.cm-md-table");
     expect(table?.querySelectorAll("th")).toHaveLength(2);
     expect(table?.querySelector("td strong")?.textContent).toBe("full");
     expect(view.contentDOM.textContent).not.toContain("|---|");
-    const code = view.dom.querySelector("pre.cm-md-code");
-    expect(code?.textContent).toBe("INTENT → WIREFRAME\n  brief    sketch");
-    expect(view.contentDOM.textContent).not.toContain("```");
+    const lines = view.dom.querySelectorAll(".cm-md-code > .cm-line");
+    expect([...lines].map((line) => line.textContent)).toEqual(["```", "INTENT → WIREFRAME", "  brief    sketch", "```"]);
   });
 
   it("shows the Markdown again while the caret is inside the block", async () => {
