@@ -209,8 +209,12 @@ pub(super) async fn fix_with(
         .generate(prompt(before, &req.text, after, req.note.trim()))
         .await
         .map_err(|error| fix_error(tool_failure(&error), current))?;
-    let rest_of_line = checked.content[req.end..].split('\n').next().unwrap_or("");
-    let replacement = usable_answer(&req.text, &answer, !rest_of_line.trim().is_empty())
+    let line_after = checked.content[req.end..].split('\n').next().unwrap_or("");
+    let line_before = checked.content[..req.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or("");
+    let replacement = usable_answer(&req.text, &answer, line_before, line_after)
         .map_err(|code| fix_error(code, current))?;
 
     // Claude Code can take minutes: everything is checked again now, so a
@@ -403,7 +407,8 @@ fn prompt(before: &str, selected: &str, after: &str, note: &str) -> LlmRequest {
          must read together as correct, complete sentences: if the stretch is part of a \
          sentence, keep the words it needs to fit there (\"on Monday\" becomes \"on \
          Tuesday\", not \"Tuesday\"). Keep every source number such as [1] exactly as it \
-         is and where it is, even if the note asks otherwise. Keep the Markdown formatting and \
+         is and where it is, even if the note asks otherwise. A source number in the text \
+         before or after the stretch stays where it is: never copy it into your text. Keep the Markdown formatting and \
          language the stretch uses unless the note asks otherwise."
     );
     let user = format!(
@@ -425,7 +430,12 @@ fn prompt(before: &str, selected: &str, after: &str, note: &str) -> LlmRequest {
 
 /// The answer as it goes on the page, keeping the selection's own leading
 /// and trailing white space; or why it cannot.
-fn usable_answer(selected: &str, answer: &str, followed: bool) -> Result<String, Code> {
+fn usable_answer(
+    selected: &str,
+    answer: &str,
+    line_before: &str,
+    line_after: &str,
+) -> Result<String, Code> {
     let core = selected.trim();
     let answer = answer.trim();
     if answer.is_empty() {
@@ -434,13 +444,34 @@ fn usable_answer(selected: &str, answer: &str, followed: bool) -> Result<String,
     if answer == core {
         return Err(Code::FixAnswerUnchanged);
     }
+    let followed = !line_after.trim().is_empty();
+    // Source numbers right next to the stretch that the answer copied in, in
+    // the same order, while the stretch itself had none: they stay where
+    // they are on the page, so they leave the answer (with a full stop the
+    // answer put after them). Any other number is left for the check.
+    let mut answer = answer.to_string();
+    if !core.contains('[') {
+        let (_, after_numbers) = leading_numbers(line_after);
+        let stop = answer.ends_with('.');
+        let (cut, copied) = trailing_numbers(answer.strip_suffix('.').unwrap_or(&answer));
+        if !after_numbers.is_empty() && copied == after_numbers {
+            // A stretch that ended its sentence keeps its full stop.
+            let keep = if stop && core.ends_with('.') { "." } else { "" };
+            answer = format!("{cut}{keep}");
+        }
+        let (_, before_numbers) = trailing_numbers(line_before);
+        let (rest, copied) = leading_numbers(&answer);
+        if !before_numbers.is_empty() && copied == before_numbers {
+            answer = rest.to_string();
+        }
+    }
     // A stretch with more text or a source number after it on its line keeps
     // going there: one full stop the answer adds at its end would split the
     // sentence and leave its source number behind. `!` and `?` are a change
     // the person may have asked for, so they stay.
     let answer = match answer.strip_suffix('.') {
         Some(cut) if followed && !core.ends_with('.') && !cut.ends_with('.') => cut.trim_end(),
-        _ => answer,
+        _ => answer.as_str(),
     };
     // Only that full stop changed: the answer does not fit the stretch.
     if answer.is_empty() || answer == core {
@@ -454,6 +485,34 @@ fn usable_answer(selected: &str, answer: &str, followed: bool) -> Result<String,
     let lead = &selected[..selected.len() - selected.trim_start().len()];
     let trail = &selected[selected.trim_end().len()..];
     Ok(format!("{lead}{answer}{trail}"))
+}
+
+/// The `[n]` numbers `text` ends with, and the text before them.
+fn trailing_numbers(text: &str) -> (&str, Vec<u32>) {
+    let mut rest = text.trim_end();
+    let mut numbers = Vec::new();
+    while let Some(open) = rest.strip_suffix(']').and_then(|r| r.rfind('[')) {
+        let Ok(n) = rest[open + 1..rest.len() - 1].trim().parse() else {
+            break;
+        };
+        numbers.insert(0, n);
+        rest = rest[..open].trim_end();
+    }
+    (rest, numbers)
+}
+
+/// The `[n]` numbers `text` starts with, and the text after them.
+fn leading_numbers(text: &str) -> (&str, Vec<u32>) {
+    let mut rest = text.trim_start();
+    let mut numbers = Vec::new();
+    while let Some(close) = rest.strip_prefix('[').and_then(|r| r.find(']')) {
+        let Ok(n) = rest[1..close + 1].trim().parse() else {
+            break;
+        };
+        numbers.push(n);
+        rest = rest[close + 2..].trim_start();
+    }
+    (rest, numbers)
 }
 
 /// Which plain sentence a failed call gets. The tool's own output is never
