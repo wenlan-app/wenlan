@@ -39,6 +39,20 @@ pub(super) async fn record_on(
     .map_err(db_err("record permanent delete"))
 }
 
+/// Takes the title out of the history rows that say memory was forgotten or
+/// destroyed: a short memory's title is its whole text. `?1` narrows it to one
+/// memory; NULL means every memory that is gone.
+const FORGET_TITLES_SQL: &str = "
+    UPDATE agent_activity
+       SET detail = CASE WHEN detail LIKE 'destroyed %' THEN 'destroyed a memory'
+                         ELSE 'forgot a memory' END
+     WHERE action = 'forget' AND detail LIKE '%\"%'
+       AND CASE WHEN ?1 IS NOT NULL THEN memory_ids = ?1
+                ELSE detail LIKE 'destroyed %' OR NOT EXISTS (
+                     SELECT 1 FROM memories m
+                      WHERE m.source = 'memory' AND m.source_id = agent_activity.memory_ids)
+           END";
+
 /// While `on`, SQLite overwrites what a statement deletes with zeros instead
 /// of leaving the text in the file's unused space.
 pub(super) async fn overwrite_deleted(conn: &libsql::Connection, on: bool) {
@@ -130,6 +144,20 @@ impl MemoryDB {
         Ok(ids)
     }
 
+    /// Take the titles of memories that are gone out of the history, for the
+    /// deletes made before a delete did it itself. Returns how many.
+    pub async fn erase_deleted_memory_titles(&self) -> Result<u64, WenlanError> {
+        let conn = self.conn.lock().await;
+        overwrite_deleted(&conn, true).await;
+        let done = conn.execute(FORGET_TITLES_SQL, [libsql::Value::Null]).await;
+        overwrite_deleted(&conn, false).await;
+        let erased = done.map_err(db_err("erase deleted memory titles"))?;
+        if erased > 0 {
+            drop_journals(&conn).await;
+        }
+        Ok(erased)
+    }
+
     /// The person deletes memory `source_id` for good.
     pub async fn delete_memory_permanently(&self, source_id: &str) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
@@ -144,6 +172,9 @@ impl MemoryDB {
                 self.delete_by_source_id_in_transaction(&conn, "memory", id, false)
                     .await?;
                 record_on(&conn, "memory", id).await?;
+                conn.execute(FORGET_TITLES_SQL, [id])
+                    .await
+                    .map_err(db_err("delete memory title"))?;
             }
             // The first-memory milestone quotes the memory it was fired for.
             conn.execute(

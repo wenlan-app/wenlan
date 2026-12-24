@@ -701,6 +701,18 @@ async fn ux_who_7_the_persons_memory_delete_from_the_app_still_destroys_it() {
         1,
     )
     .await;
+    let details = || async {
+        let rows = db.list_agent_activity(10, None, None).await.unwrap();
+        rows.into_iter()
+            .filter(|row| row.action == "forget")
+            .map(|row| row.detail.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    // Forgotten first: that can be undone, so the history names it.
+    let path = "/api/memory/delete/mem-destroy";
+    let (status, value) = send(&app, Method::DELETE, path, Caller::Person, None).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(details().await, ["forgot \"title-mem-destroy\""]);
     let (status, value) = send(
         &app,
         Method::DELETE,
@@ -713,10 +725,8 @@ async fn ux_who_7_the_persons_memory_delete_from_the_app_still_destroys_it() {
     let destroyed: ForgetMemoryResponse = serde_json::from_value(value).unwrap();
     assert!(destroyed.deleted && !destroyed.restorable);
     assert!(memory_modes(&tmp, "mem-destroy").await.is_empty());
-    assert_eq!(
-        common::count_activity_for_action_and_agent(&db, "forget", "person").await,
-        1
-    );
+    // Gone for good: neither record keeps its title, which can be its whole text.
+    assert_eq!(details().await, ["destroyed a memory", "forgot a memory"]);
 }
 
 /// The `supersede_mode` of every row memory `source_id` has.

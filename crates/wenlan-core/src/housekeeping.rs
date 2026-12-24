@@ -82,6 +82,11 @@ pub async fn run_housekeeping(db: &MemoryDB, now_epoch: i64) -> HousekeepingRepo
         Ok(count) => report.search_words_erased = count,
         Err(error) => report.errors.push(format!("old search words: {error}")),
     }
+    if let Err(error) = db.erase_deleted_memory_titles().await {
+        report
+            .errors
+            .push(format!("deleted memory titles: {error}"));
+    }
     match db.cleanup_orphaned_page_sources().await {
         Ok(count) => report.orphaned_page_sources = count,
         Err(error) => report
