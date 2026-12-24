@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page, type Locator } from "@playwright/test";
-import { openDocsPage, openWikiNote, sectionList, showWikiFolders } from "./helpers/wikiWorkspace";
+import { openDocsPage, openWikiNote, showWikiFolders } from "./helpers/wikiWorkspace";
 import { expectEditorSource } from "./helpers/markdownEditor";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
@@ -139,15 +139,11 @@ test("Back and Forward respect ownership and do not wait for the other group's f
  await group(page,"primary").getByRole("tab",{name:"Why fixtures stay deterministic",exact:true}).click();
  await openDocsPage(page,null,"Independent research");
  await expect(group(page,"primary").getByRole("tab",{name:"Independent research",exact:true})).toHaveAttribute("aria-selected","true");
- // Back passes the Docs list the page was opened from, then the earlier page.
- await page.getByRole("button",{name:"Back",exact:true}).click();
- await expect(sectionList(page,"docs")).toBeVisible();
+ // The tree beside the page is no stop of its own: Back goes straight to the earlier page.
  await page.getByRole("button",{name:"Back",exact:true}).click();
  await expect(group(page,"primary").getByRole("tab",{name:"Why fixtures stay deterministic",exact:true})).toHaveAttribute("aria-selected","true");
  await page.getByRole("button",{name:"Forward",exact:true}).click();
- await page.getByRole("button",{name:"Forward",exact:true}).click();
  await expect(group(page,"primary").getByRole("tab",{name:"Independent research",exact:true})).toHaveAttribute("aria-selected","true");
- await page.getByRole("button",{name:"Back",exact:true}).click();
  await page.getByRole("button",{name:"Back",exact:true}).click();
  await page.getByRole("button",{name:"Back",exact:true}).click();
  await expect(group(page,"primary").getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveCount(0);
@@ -186,8 +182,8 @@ test("opening a page owned by the other group requires an explicit action", asyn
  await left.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
  await openWikiNote(page,"Why fixtures stay deterministic",{preview:true});
  await expect(right.getByRole("tab",{name:"Independent research",exact:true})).toHaveAttribute("aria-selected","true");
- // The central group opened nothing: it still shows the list, with its own tab and no other.
- await expect(sectionList(page,"docs")).toBeVisible();
+ // The central group opened nothing: it still shows its own page, and no other tab.
+ await expect(left.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
  await expect(left.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveCount(1);
  await expect(left.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"Show page",exact:true}).click();

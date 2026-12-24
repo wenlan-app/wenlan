@@ -17,7 +17,7 @@ const page = (id:string, overrides:Partial<Page>={}):Page => ({id,title:id,summa
 function setup(props:Partial<React.ComponentProps<typeof PageInventoryPanel>>={}) { const client=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={client}><PageInventoryPanel onBrowse={vi.fn()} onOpenPage={vi.fn()} onOpenDraft={vi.fn()} {...props}/></QueryClientProvider>); }
 beforeEach(async () => { clearTreePlaces();await i18n.changeLanguage("en");active.mockReset().mockResolvedValue([page("Direct",{storage_path:"Work/direct.md"}),page("Nested",{storage_path:"Work/Research/nested.md"}),page("Legacy")]);drafts.mockReset().mockResolvedValue([]);vi.mocked(knowledgeFoldersList).mockReset().mockResolvedValue({folders:[{path:"Work",name:"Work",parent_path:""},{path:"Work/Research",name:"Research",parent_path:"Work"},{path:"Empty",name:"Empty",parent_path:""}],truncated:false});vi.mocked(knowledgeFolderCreate).mockReset();vi.mocked(archivePage).mockReset().mockResolvedValue();vi.mocked(deletePage).mockReset().mockResolvedValue();vi.mocked(discardPageDraft).mockReset().mockResolvedValue();vi.mocked(getPage).mockReset();});
 describe("folder tree",()=>{
- it("shows the Space prompt and loose pages only in the Docs overview until the tree is filtered", async () => {
+ it("keeps the Space prompt in the main area and lists loose pages in the tree", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const handlers = { onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn() };
   render(<QueryClientProvider client={client}>
@@ -29,12 +29,12 @@ describe("folder tree",()=>{
   const tree = screen.getByRole("group", { name: "Folders" });
   await within(tree).findByRole("button", { name: "Work" });
   expect(docs).toContainElement(await screen.findByRole("group", { name: "Organize pages by Space?" }));
-  expect(docs).toContainElement(screen.getByRole("button", { name: "Open Legacy" }));
+  expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
   const filter = screen.getByRole("searchbox", { name: "Filter pages" });
   fireEvent.change(filter, { target: { value: "Legacy" } });
   expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
   fireEvent.change(filter, { target: { value: "" } });
-  expect(within(tree).queryByRole("button", { name: "Open Legacy" })).toBeNull();
+  expect(within(tree).getByRole("button", { name: "Open Legacy" })).toBeInTheDocument();
  });
  it("expands files from folder names without navigating the reading pane",async()=>{const onBrowse=vi.fn(),onOpenPage=vi.fn();setup({fileTree:true,browsing:true,onBrowse,onOpenPage});const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Work"}));expect(screen.getByRole("button",{name:"Open Direct"})).toBeInTheDocument();expect(screen.queryByRole("button",{name:"Open Nested"})).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"All pages"})).not.toBeInTheDocument();await user.click(screen.getByRole("button",{name:"Open Direct"}));expect(onOpenPage).toHaveBeenCalledWith(expect.objectContaining({id:"Direct"}));expect(onBrowse).not.toHaveBeenCalled();});
  it("keeps open folders when the tree is shown again, but only for the same tree and scope",async()=>{const first=setup({fileTree:true,inventoryScope:"folder:Place"});const user=userEvent.setup();await user.click(await screen.findByRole("button",{name:"Expand Work"}));expect(screen.getByRole("button",{name:"Open Direct"})).toBeInTheDocument();first.unmount();setup({fileTree:true,inventoryScope:"folder:Place"});expect(await screen.findByRole("button",{name:"Open Direct"})).toBeInTheDocument();cleanup();setup({fileTree:true,inventoryScope:"folder:Other"});await screen.findByRole("button",{name:"Expand Work"});expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();cleanup();setup({inventoryScope:"folder:Place"});await screen.findByRole("button",{name:"Work"});expect(screen.queryByRole("button",{name:"Open Direct"})).not.toBeInTheDocument();});

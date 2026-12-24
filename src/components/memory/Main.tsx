@@ -1310,6 +1310,32 @@ export default function Main({
       updateNoteTabs(noteTabsRef.current.map(tab => tab.key === `note:${last.id}` && !tab.title ? { ...tab, title: last.title } : tab));
     }
   };
+  // Pages opens on the page read last, so its folders and pages show once, in
+  // the tree beside it (UX-FIND-4). The pages screen itself is for when there
+  // is no such page. A new page still open as a tab counts as the last one.
+  const openPagesRow = () => {
+    setWikiInventoryMode("folders");
+    if (view.kind !== "pages" && docsTreeShown) {
+      // Already there: on a narrow window the tree waits behind its button.
+      setWikiDirectoryOpenRequest(request => request + 1);
+      return;
+    }
+    const pageById = new Map((shellPages ?? []).map(page => [page.id, page]));
+    // The right-hand group keeps its own pages; this row is for the main one.
+    const free = (note: View) => isNoteView(note) && !secondaryGroupRef.current?.contains(note);
+    const listed = (pageId: string) => {
+      const page = pageById.get(pageId);
+      return !!page && page.status === "active" && scope.inScope(page.space) && pageSection(page, shellLayout, savedRulesPages) === "docs";
+    };
+    // A page saved a moment ago may not be in the list yet; its open tab is enough. An archived page opens to read only.
+    const open = (page: Extract<View, { kind: "page" }>) => pageById.has(page.pageId) ? listed(page.pageId) : page.mode !== "read";
+    const left = viewHistoryRef.current.slice().reverse().find(item => free(item) && findPrimaryNoteTab(item as NoteView)
+      && (item.kind === "page-draft" ? folderSection(item.folderPath ?? null, shellLayout) === "docs" : item.kind === "page" && open(item)));
+    if (left) { focusPrimaryGroup(); navigateTo(left); return; }
+    const last = readRecentPageHistory({ pages: shellPages ?? [] }).entries.find(entry => listed(entry.id) && free({ kind: "page", pageId: entry.id }));
+    if (last) { focusPrimaryGroup(); navigateTo({ kind: "page", pageId: last.id }, undefined, { title: last.title }); }
+    else navigateTo({ kind: "pages" });
+  };
   const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
     inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
@@ -1793,8 +1819,12 @@ export default function Main({
     || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
   const wikiDirectoryShown = !scopeBlocked(scope) && (wikiInventoryMode === "archived" || docsTreeShown);
   const wikiDirectoryTarget = isWikiWorkspaceView && wikiDirectoryShown ? workspaceDirectoryHost : null;
+  const openGraph = newSidebarOn && !teamAccess.member && scope.teamData?.ready && !teamSide
+    ? () => navigateTo({ kind: "graph" }) : undefined;
   const wikiDirectory = (
     <WikiDirectory
+      onOpenGraph={openGraph}
+      archivedEntry={noHome && !exampleWiki && !teamAccess.member && !scope.team}
       key={exampleWiki ? "example" : "own"}
       id={WIKI_DIRECTORY_ID}
       inventoryMode={wikiInventoryMode}
@@ -1931,7 +1961,7 @@ export default function Main({
             activityNeedsYou={activityNeedsYou}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
-            onNavigatePages={() => navigateSection("docs")}
+            onNavigatePages={openPagesRow}
             // The old sidebar names this row Plugins; the new one names it Skills.
             onNavigateSkills={() => openDirectory(newSidebarOn ? "skills" : "plugins")}
             onNavigateRules={() => navigateSection("rules")}
@@ -2109,8 +2139,7 @@ export default function Main({
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onAddSource={() => navigateTo({ kind: "sources" })}
-                onOpenGraph={newSidebarOn && !teamAccess.member && scope.teamData?.ready && !teamSide
-                  ? () => navigateTo({ kind: "graph" }) : undefined}
+                onOpenGraph={openGraph}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
                   setWikiDirectoryOpenRequest(request => request + 1);

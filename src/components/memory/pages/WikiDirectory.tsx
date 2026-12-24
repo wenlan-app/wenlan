@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { CaretLeft, FolderPlus, NotePencil, Plus, PuzzlePiece } from "@phosphor-icons/react";
+import { useQuery } from "@tanstack/react-query";
+import { Archive, CaretLeft, FolderPlus, NotePencil, Plus, PuzzlePiece, ShareNetwork } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { ArchivedNotesPanel } from "./ArchivedNotesPanel";
+import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./listAllPages";
 import { PageInventoryPanel } from "./PageInventoryPanel";
 import { WikiFolderCreationContext } from "./WikiFolderCreationContext";
 import type { WikiInventoryScope } from "./pageInventory";
@@ -47,6 +49,10 @@ export interface WikiDirectoryProps {
   readonly onRestorePage?: (pageId: string) => void;
   /** Runs before every navigation the directory starts (a narrow drawer closes). */
   readonly onNavigate?: () => void;
+  /** Opens the graph of every page. */
+  readonly onOpenGraph?: () => void;
+  /** Ends the tree with the way to archived pages, when there are any (UX-HOME-8). */
+  readonly archivedEntry?: boolean;
   /** Asks the narrow drawer to open, e.g. before a new folder form appears. */
   readonly onRevealRequest?: () => void;
   /** Rendered inside the folder-creation context, after the list (tests). */
@@ -77,6 +83,8 @@ export function WikiDirectory({
   onRestorePage,
   onNavigate,
   onRevealRequest,
+  onOpenGraph,
+  archivedEntry = false,
   children,
 }: WikiDirectoryProps) {
   const { t } = useTranslation();
@@ -149,6 +157,11 @@ export function WikiDirectory({
             <span className="sr-only">{t("pages.folders.noteCount", { count: docsCount })}</span>
           </span>
         )}
+        {inventoryMode === "folders" && onOpenGraph && (
+          <button type="button" className="wiki-workspace-new-folder wiki-workspace-graph" aria-label={t("sidebar.graph")} title={t("sidebar.graph")} onClick={() => closeForNavigation(onOpenGraph)()}>
+            <ShareNetwork aria-hidden="true" size={16} />
+          </button>
+        )}
         {/* One New button at the top of the list, as in Notion's sidebar: a page
             lands in the folder in view; a folder opens its name form. */}
         {inventoryMode === "folders" && (
@@ -182,9 +195,23 @@ export function WikiDirectory({
           onNoteCountChange={setNoteCount}
         />
       )}
+      {archivedEntry && inventoryMode === "folders" && <ArchivedEntry onOpen={() => changeInventoryMode("archived")} />}
       {children}
     </aside>
     </WikiFolderCreationContext.Provider>
+  );
+}
+
+/** The way to archived pages at the foot of the tree, only when there is one. No count beside it (UX-HOME-2). */
+function ArchivedEntry({ onOpen }: { readonly onOpen: () => void }) {
+  const { t } = useTranslation();
+  const archived = useQuery({ queryKey: ARCHIVED_PAGES_QUERY_KEY, queryFn: listAllArchivedPagesExplicitBrowse, ...EXPLICIT_BROWSE_QUERY_POLICY });
+  if (!(archived.data ?? []).some(isKnowledgePage)) return null;
+  return (
+    <button type="button" className="wiki-archive-entry wiki-archive-entry--tree" onClick={onOpen}>
+      <Archive aria-hidden="true" size={16} />
+      {t("pages.archive.title")}
+    </button>
   );
 }
 

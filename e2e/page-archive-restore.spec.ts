@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { findWikiNote, openWikiNote, sectionList } from "./helpers/wikiWorkspace";
+import { findWikiNote, openWikiNote, docsTree } from "./helpers/wikiWorkspace";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 
 const BANNER = "This page is archived. Restore it to edit.";
@@ -65,7 +65,7 @@ test("archive keeps the tab read only; Archived pages restores, through a title 
   // The page left the Docs list, which has no browse menu (UX-FIND-4).
   const directory = page.locator(".wiki-workspace-directory");
   expect(await listed(page, "History semantics")).toBe(false);
-  await expect(sectionList(page).getByRole("combobox")).toHaveCount(0);
+  await expect(docsTree(page).getByRole("combobox")).toHaveCount(0);
 
   // Search finds archived pages, in their own group.
   await page.locator(".notes-workspace-sidebar").getByRole("button", { name: "Search", exact: true }).click();
@@ -117,20 +117,20 @@ test("Archive from the Docs list, without deleting anything", async ({ page }) =
 
   // Docs list: right-click a page that is not on screen.
   expect(await listed(page, "Weekly fixture recap")).toBe(true);
-  await sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true }).click({ button: "right" });
+  await docsTree(page).locator(".notes-page-title").getByText("Weekly fixture recap", { exact: true }).click({ button: "right" });
   const treeMenu = page.getByRole("menu");
   await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Star", "Archive page", "Delete page"]);
   await treeMenu.getByRole("menuitem", { name: "Archive page" }).click();
   await confirm(page, "Archive page");
-  await expect(sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true })).toHaveCount(0);
+  await expect(docsTree(page).locator(".notes-page-title").getByText("Weekly fixture recap", { exact: true })).toHaveCount(0);
   expect(await stored(page, "page-keyboard")).toMatchObject({ status: "archived" });
 
   // The open page archives through its editor.
   expect(await listed(page, "Fixture architecture")).toBe(true);
-  await sectionList(page).locator(".section-list-page-title").getByText("Fixture architecture", { exact: true }).click({ button: "right" });
+  await docsTree(page).locator(".notes-page-title").getByText("Fixture architecture", { exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Archive page" }).click();
   await confirm(page, "Archive page");
-  await expect(sectionList(page).locator(".section-list-page-title").getByText("Fixture architecture", { exact: true })).toHaveCount(0);
+  await expect(docsTree(page).locator(".notes-page-title").getByText("Fixture architecture", { exact: true })).toHaveCount(0);
   await page.locator('[data-note-tab-group="primary"] [role="tab"]', { hasText: "Fixture architecture" }).click();
   await expect(page.getByText(BANNER)).toBeVisible();
   expect(errors.pageErrors).toEqual([]);

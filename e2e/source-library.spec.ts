@@ -262,10 +262,9 @@ test("navigation destinations keep one primary workspace and restore page contex
   await expect(page.getByRole("button", { name: "連結", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(sidebar).toHaveCSS("width", "240px");
 
-  // Docs opens its list (UX-FIND-4); the page waits in its tab, as it was left.
+  // Docs opens the page read last, as it was left (UX-FIND-4).
   await openPrimaryDestination(page, "文件");
-  await expect(page.getByTestId("section-list")).toBeVisible();
-  await page.getByRole("tab", { name: "History semantics", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "History semantics", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(editor).toBeVisible();
   await expect.poll(() => editor.evaluate(element => {
     const selection = (element as any).cmTile.root.view.state.selection.main;
@@ -326,8 +325,7 @@ test("a newly saved draft waits in its tab after browsing sources", async ({ pag
   await openSourceLibrary(page, HANT_SOURCE_LIBRARY);
   await expect(page.getByRole("heading", { name: "來源", exact: true })).toBeVisible();
   await openPrimaryDestination(page, "文件");
-  await expect(page.getByTestId("section-list")).toBeVisible();
-  await page.getByRole("tab", { name: "A page to return to", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "A page to return to", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "A page to return to", exact: true })).toBeVisible();
   await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Keep this draft when I look at sources.");
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
