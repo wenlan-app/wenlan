@@ -990,7 +990,8 @@ export default function ActivityFeed({
     </div>
   );
 
-  if (knowledgeOpen) {
+  // Knowledge check reads the whole library: never on a team's side, even left open.
+  if (knowledgeOpen && !spaces) {
     return <Suspense fallback={<p role="status">{t("activityStatus.eventsLoading")}</p>}>
       <KnowledgeCheck
         onBack={() => setKnowledgeOpen(false)}
