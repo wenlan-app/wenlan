@@ -780,6 +780,8 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
 }
 /// The person deleted memories `ids` for good: saved exports of the pages that
 /// cited one keep the reference, not its title, which can be its whole text.
+/// An export that cannot be read, so cannot be opened either, is removed when
+/// it names one of them or is too broken to tell.
 pub(super) async fn drop_source_titles_on(
     conn: &libsql::Connection,
     ids: &std::collections::HashSet<String>,
@@ -793,13 +795,14 @@ pub(super) async fn drop_source_titles_on(
         .await
         .map_err(sql)?;
     let mut changed = Vec::new();
+    let mut unreadable = Vec::new();
     while let Some(row) = rows.next().await.map_err(sql)? {
         let key: String = row.get(0).map_err(sql)?;
         let value: String = row.get(1).map_err(sql)?;
         let Ok(mut bundle) = serde_json::from_str::<PageExportBundle>(&value) else {
-            log::warn!(
-                "[page_export] {key} cannot be read; a deleted memory's title may stay in it"
-            );
+            if may_name(&value, ids) {
+                unreadable.push(key);
+            }
             continue;
         };
         let mut named = false;
@@ -822,7 +825,30 @@ pub(super) async fn drop_source_titles_on(
     for (key, bundle) in &changed {
         save(conn, key, bundle).await?;
     }
-    Ok(changed.len() as u64)
+    for key in &unreadable {
+        log::warn!("[page_export] {key} cannot be read; removed with a deleted memory");
+        conn.execute("DELETE FROM app_metadata WHERE key=?1", [key.as_str()])
+            .await
+            .map_err(sql)?;
+    }
+    Ok((changed.len() + unreadable.len()) as u64)
+}
+/// Whether an export that cannot be read names a memory in `ids`. One that is
+/// not even JSON may have lost the id and kept the title.
+fn may_name(value: &str, ids: &std::collections::HashSet<String>) -> bool {
+    match serde_json::from_str::<serde_json::Value>(value) {
+        Ok(json) => {
+            let text = json.to_string();
+            ids.iter().any(|id| {
+                text.contains(
+                    serde_json::Value::from(id.as_str())
+                        .to_string()
+                        .trim_matches('"'),
+                )
+            })
+        }
+        Err(_) => true,
+    }
 }
 const DELETED_SOURCE: &str = "Deleted memory";
 #[cfg(test)]

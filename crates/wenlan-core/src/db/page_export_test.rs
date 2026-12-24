@@ -665,3 +665,48 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
         drop(dir);
     }
 }
+
+/// An export that cannot be read is removed when it names a memory deleted for
+/// good, or is cut off so that nobody can tell; one about other memories stays.
+#[tokio::test]
+async fn a_memory_deleted_for_good_takes_the_unreadable_exports_that_may_name_it() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_pay".into(),
+        title: "Alice zebra salary".into(),
+        content: "Alice zebra salary".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    for (key, value) in [
+        (
+            "names_it",
+            r#"{"sources":[{"title":"Alice zebra salary","source_id":"mem_pay"}]}"#,
+        ),
+        ("cut_off", r#"{"sources":[{"title":"Alice zebra sal"#),
+        (
+            "other",
+            r#"{"sources":[{"title":"Lunch","source_id":"mem_lunch"}]}"#,
+        ),
+    ] {
+        db.export_fixture_sql(
+            &format!("INSERT INTO app_metadata(key,value) VALUES('export_v1:bundle:{key}',?1)"),
+            value,
+        )
+        .await;
+    }
+    db.delete_memory_permanently("mem_pay").await.unwrap();
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT key FROM app_metadata WHERE key LIKE 'export_v1:bundle:%'",
+            (),
+        )
+        .await
+        .unwrap();
+    let left: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+    assert_eq!(left, "export_v1:bundle:other");
+    assert!(rows.next().await.unwrap().is_none());
+}
