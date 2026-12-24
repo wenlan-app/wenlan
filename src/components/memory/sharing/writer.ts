@@ -37,7 +37,10 @@ const PERSON_ID = /^person:.+$/;
 // Any `wenlan-*` name is Wenlan's own job, whichever one it is. A team address never is: it is a member's AI tool.
 function isWenlanWriter(id: string): boolean {
   if (/@team[.-][A-Za-z0-9_-]+$/.test(id)) return false;
-  return WENLAN_WRITERS.has(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(id)
+  // Activity spells a job with hyphens: `link-rename` is `link_rename`.
+  const job = id.replace(/-/g, "_");
+  return WENLAN_WRITERS.has(id) || WENLAN_WRITERS.has(job)
+    || (WENLAN_WORKER_IDS as readonly string[]).includes(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(job)
     || id.startsWith("origin-") || (id.startsWith("wenlan-") && id !== TERMINAL_ID);
 }
 

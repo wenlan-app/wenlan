@@ -495,8 +495,11 @@ const YOU_CARD: PersonCard = { key: "you", id: null };
 function personCard(name: string, context: Parameters<typeof activityTeammate>[1]): PersonCard | null {
   const teammate = activityTeammate(name, context);
   if (teammate) return teammate;
+  if (isUnplaced(name)) return null;
   const read = (agent: string) => resolveWriter({ agent_name: agent }, context).kind;
   let kind = read(name);
+  // A session tail on a bare name is the same tool, a connected one included.
+  if (kind === "unnamed" && !/^(?:ai|tool):/.test(name.trim())) kind = read(name.trim().replace(SESSION_ID_TAIL, ""));
   // A session tail makes no Wenlan job: `wenlan-cli:<session>` is the terminal tool.
   if (kind === "wenlan") kind = read(name.trim().replace(SESSION_ID_TAIL, ""));
   // A known tool's other spellings (`codex:<session>`, `codex-mcp-client`) are that tool.

@@ -189,6 +189,8 @@ describe("ActivityFeed i18n", () => {
       activity({ id: 21, timestamp: now - 122, agent_name: "codex:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Codex session wrote"] }),
       activity({ id: 22, timestamp: now - 123, agent_name: "codex-mcp-client", action: "store", memory_titles: ["Codex client wrote"] }),
       activity({ id: 23, timestamp: now - 124, agent_name: "my-script", action: "store", memory_titles: ["Connected script wrote"] }),
+      activity({ id: 24, timestamp: now - 125, agent_name: "my-script:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Script session wrote"] }),
+      activity({ id: 25, timestamp: now - 126, agent_name: "ai:link-rename", action: "store", memory_titles: ["AI-marked job wrote"] }),
       activity({ id: 20, timestamp: now - 121, agent_name: "wenlan-cli:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Terminal command wrote"] }),
     ]);
     // Bob is named only by another team, which this side never reads.
@@ -208,9 +210,9 @@ describe("ActivityFeed i18n", () => {
     expect(within(amy).getByText(/Shared plan/)).toBeInTheDocument();
     const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
     // A tool that named itself like a teammate is still a tool on this computer.
-    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Self-named tool wrote", "Self-named terminal wrote", "Self-named Wenlan wrote", "Codex session wrote", "Codex client wrote", "Connected script wrote", "Terminal command wrote"]);
+    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Self-named tool wrote", "Self-named terminal wrote", "Self-named Wenlan wrote", "Codex session wrote", "Codex client wrote", "Connected script wrote", "Script session wrote", "Terminal command wrote"]);
     const other = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonOther") }).closest("section")!;
-    for (const text of [/^Job wrote/, /^Terminal wrote/, /Rename job wrote/, /^Person id wrote/, /AI person id wrote/]) expect(within(other).getByText(text)).toBeInTheDocument();
+    for (const text of [/^Job wrote/, /^Terminal wrote/, /Rename job wrote/, /^Person id wrote/, /AI person id wrote/, /AI-marked job wrote/]) expect(within(other).getByText(text)).toBeInTheDocument();
     // Everyone this team's list does not name shares one card.
     const teammates = screen.getAllByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") });
     expect(teammates).toHaveLength(1);
