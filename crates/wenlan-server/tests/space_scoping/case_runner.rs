@@ -94,6 +94,7 @@ pub const WAVE_3_PAGES: &[ExpectedContract] = &[
     page_header(Method::Get, "/api/pages/recent"),
     page_header(Method::Get, "/api/pages/recent-changes"),
     page_query(Method::Get, "/api/pages"),
+    page_query(Method::Get, "/api/pages/odd"),
     page_body(Method::Post, "/api/pages/search"),
     page_header(Method::Post, "/api/pages/export"),
     page_header(Method::Get, "/api/pages/orphan-links"),

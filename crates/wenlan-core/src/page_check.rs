@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one check of an AI-written page: does it say only what is behind it,
-//! and can a person read it? A new page passes it before it is saved.
+//! and can a person read it? A new page passes it before it is saved, and
+//! lint runs the same check over the pages already in the library
+//! ([`odd_pages`]).
 //!
 //! It only counts; it does not judge meaning. Whether a page is about one
 //! thing is asked of the writer before it writes
@@ -10,6 +12,11 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use wenlan_types::odd_pages::{OddPage, OddPagesResponse};
+
+use crate::db::MemoryDB;
+use crate::error::WenlanError;
+use crate::read_scope::ReadScope;
 
 use crate::refinery::helpers::{
     is_all_generic_tokens, looks_like_path, looks_like_short_hash, looks_like_uuid,
@@ -46,6 +53,17 @@ pub(crate) enum PageProblem {
 }
 
 impl PageProblem {
+    /// What a person is told about a page that has it.
+    fn seen(self) -> &'static str {
+        match self {
+            Self::Padded => "says far more than its few sources",
+            Self::MostlyUncited => "most sentences name no source",
+            Self::InternalIds => "shows internal ids",
+            Self::CutOff => "stops in the middle of a sentence",
+            Self::RawTitle => "the title does not say what it is about",
+        }
+    }
+
     /// What the writer should change.
     pub(crate) fn fix(self) -> &'static str {
         match self {
@@ -63,6 +81,31 @@ impl PageProblem {
             }
         }
     }
+}
+
+/// The pages an AI wrote in this Space that fail the check, by title. Pages
+/// the person edited are theirs and are left out. Reads only.
+pub async fn odd_pages(db: &MemoryDB, scope: &ReadScope) -> Result<OddPagesResponse, WenlanError> {
+    let mut found = OddPagesResponse::default();
+    for page in db.ai_written_pages(scope).await? {
+        found.checked += 1;
+        let texts = db.get_memory_contents_by_ids(&page.listed).await?;
+        // With a source missing, the page may rest on it: length is not judged.
+        let sources: Vec<&str> = if texts.len() < page.listed.len() {
+            Vec::new()
+        } else {
+            texts.iter().map(|(_, text)| text.as_str()).collect()
+        };
+        let problems = page_problems(&page.title, &page.content, &sources);
+        if !problems.is_empty() {
+            found.pages.push(OddPage {
+                page_id: page.id,
+                title: page.title,
+                reasons: problems.iter().map(|p| p.seen().to_string()).collect(),
+            });
+        }
+    }
+    Ok(found)
 }
 
 /// Everything wrong with a page. `sources` are the texts it was written from;

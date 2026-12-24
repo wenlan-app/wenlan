@@ -7,6 +7,7 @@
 //! JSON. It is derived: the next scan writes it again.
 
 use super::MemoryDB;
+use crate::read_scope::ReadScope;
 use crate::WenlanError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -38,6 +39,7 @@ pub struct ScanPage {
     pub content: String,
     /// The page's own `source_memory_ids`.
     pub listed: Vec<String>,
+    pub space: Option<String>,
 }
 
 /// The version before a page's current one.
@@ -152,11 +154,32 @@ impl MemoryDB {
 
     /// Every live page: id, title, kind, version, body and own source list.
     pub async fn trust_scan_pages(&self) -> Result<Vec<ScanPage>, WenlanError> {
+        self.scan_pages("").await
+    }
+
+    /// Live pages an AI wrote and no person edited, in one Space or all.
+    pub(crate) async fn ai_written_pages(
+        &self,
+        scope: &ReadScope,
+    ) -> Result<Vec<ScanPage>, WenlanError> {
+        let mut pages = self
+            .scan_pages(
+                "AND creation_kind IN ('distilled', 'research') AND COALESCE(user_edited, 0) = 0",
+            )
+            .await?;
+        pages.retain(|page| scope.matches(page.space.as_deref()));
+        pages.sort_by(|a, b| a.title.cmp(&b.title));
+        Ok(pages)
+    }
+
+    async fn scan_pages(&self, filter: &str) -> Result<Vec<ScanPage>, WenlanError> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT id, title, kind, version, content, COALESCE(source_memory_ids, '[]')
-                   FROM pages WHERE status = 'active' ORDER BY id",
+                &format!(
+                    "SELECT id, title, kind, version, content, COALESCE(source_memory_ids, '[]'), space
+                       FROM pages WHERE status = 'active' {filter} ORDER BY id"
+                ),
                 (),
             )
             .await
@@ -171,6 +194,7 @@ impl MemoryDB {
                 version: row.get(3).map_err(db_err("trust scan page version"))?,
                 content: row.get(4).map_err(db_err("trust scan page content"))?,
                 listed: serde_json::from_str(&listed).unwrap_or_default(),
+                space: row.get(6).map_err(db_err("trust scan page space"))?,
             });
         }
         Ok(out)

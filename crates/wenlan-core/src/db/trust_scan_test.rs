@@ -400,3 +400,32 @@ async fn trust_scan_on_a_copy() {
     .await;
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
+
+#[tokio::test]
+async fn odd_pages_names_ai_pages_only_and_changes_none() {
+    let (db, _dir) = test_db().await;
+    let fine = "The sourdough starter peaks four to six hours after feeding. [1]";
+    let odd = "Bakers value consistency. It supports planning. Many people enjoy bread.";
+    page(&db, "p_fine", "concept", fine, 1, &["gone"]).await;
+    page(&db, "p_odd", "concept", odd, 1, &["gone"]).await;
+    page(&db, "p_mine", "authored", odd, 1, &[]).await;
+    page(&db, "p_edited", "concept", odd, 1, &[]).await;
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("UPDATE pages SET user_edited = 1 WHERE id = 'p_edited'", ())
+            .await
+            .unwrap();
+    }
+
+    let found = crate::page_check::odd_pages(&db, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
+    assert_eq!(found.checked, 2);
+    assert_eq!(found.pages.len(), 1);
+    assert_eq!(found.pages[0].title, "Title p_odd");
+    assert_eq!(found.pages[0].reasons, ["most sentences name no source"]);
+    // Another Space sees none of them.
+    let elsewhere = crate::read_scope::ReadScope::Space("elsewhere".into());
+    let found = crate::page_check::odd_pages(&db, &elsewhere).await.unwrap();
+    assert_eq!(found.checked, 0);
+}

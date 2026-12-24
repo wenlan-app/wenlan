@@ -677,6 +677,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/outbox/drain` | main | no | not_applicable | `none` | — | drain report only |
 | `GET` | `/api/outbox/status` | main | no | not_applicable | `none` | — | outbox counts only |
 | `GET` | `/api/pages` | main | yes | automatic | **`collection`** | `handle_list_pages` | opaque response type — fail-closed |
+| `GET` | `/api/pages/odd` | main | yes | automatic | `none` | `handle_odd_pages` | OddPage.title |
 | `POST` | `/api/pages` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/pages/drafts` | main | yes | automatic | `none` | `handle_create_page_draft` | PageDraftResponse.page — filter_page on the echoed page |
 | `DELETE` | `/api/pages/drafts/{id}` | main | no | not_applicable | `none` | — | no prose fields |
@@ -1429,7 +1430,7 @@ carrying the authority of agreement.
 | `core/db/steep_new.rs::notes_sharing_entities` | `pub(crate)` | no | no | — | — |
 | `core/db/steep_new.rs::notes_titled` | `pub(crate)` | no | no | — | — |
 | `core/db/steep_new.rs::recent_notes` | `pub(crate)` | no | no | — | — |
-| `core/db/trust_scan.rs::trust_scan_pages` | `pub` | no | no | — | — |
+| `core/db/trust_scan.rs::scan_pages` | `private` | yes | no | — | — |
 | `core/db/trust_scan.rs::trust_scan_previous_versions` | `pub` | no | no | — | — |
 | `core/db/truth_exposure.rs::conflict_identity_snapshot` | `pub` | no | **yes** | `server/page_routes.rs::visible_conflict_identity` | — |
 | `core/db/truth_exposure.rs::page_truth_states_on_conn` | `pub(super)` | no | no | — | — |
@@ -1621,7 +1622,7 @@ carrying the authority of agreement.
 | `core/synthesis/distill.rs::resolve_distill_target` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner` | `core/db.rs::resolve_entity_by_name` |
 | `core/synthesis/overview.rs::refresh_overview_page` | `pub` | no | no | — | `core/db.rs::find_active_machine_overview_id` |
 | `core/synthesis/wikilinks.rs::resolve_against_pages` | `pub` | no | no | — | `core/db.rs::find_unique_active_page_id_by_title_scoped` |
-| `core/trust_scan.rs::run_trust_scan` | `pub` | no | no | — | `core/db/trust_scan.rs::trust_scan_pages`, `core/db/trust_scan.rs::trust_scan_previous_versions` |
+| `core/trust_scan.rs::run_trust_scan` | `pub` | no | no | — | `core/db/trust_scan.rs::trust_scan_previous_versions` |
 | `server/activity_routes.rs::add_review_waiting` | `private` | no | no | `server/activity_routes.rs::handle_activity` | `core/db.rs::list_pending_revisions_scoped` |
 | `server/cmd_backfill.rs::run` | `pub` | yes | no | — | `core/db.rs::find_stale_archived_pages` |
 | `server/entity_graph_routes.rs::handle_create_entity` | `pub` | no | no | — | `core/db.rs::get_entity_detail` |

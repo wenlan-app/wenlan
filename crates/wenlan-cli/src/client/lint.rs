@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use wenlan_types::lint::{
     LintAgentSubmission, LintErrorResponse, LintProfile, LintQuery, LintReport, LintRequestQuery,
 };
+use wenlan_types::odd_pages::OddPagesResponse;
 
 const MAX_LINT_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -39,6 +40,12 @@ pub fn normalize_origin_host(raw: &str) -> String {
 }
 
 impl WenlanClient {
+    /// The AI-written pages that need a look, for the lint text.
+    pub async fn odd_pages(&self, space: Option<&str>) -> Result<OddPagesResponse> {
+        let query: Vec<(&str, &str)> = space.map(|space| ("space", space)).into_iter().collect();
+        self.get_json_with_query("/api/pages/odd", &query).await
+    }
+
     pub async fn lint(
         &self,
         profile: Option<LintProfile>,
