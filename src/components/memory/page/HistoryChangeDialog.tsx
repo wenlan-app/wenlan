@@ -82,9 +82,12 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
     [textsQuery.data, item],
   );
 
-  // A long page opens at the start of its first change, not at its top; a change taller than the view still shows its first lines.
+  // A long page opens at the start of its first change, not at its top; when that change is taller than the view,
+  // its first changed word comes into view too.
   useEffect(() => {
-    textRef.current?.querySelector("[data-page-change]")?.scrollIntoView?.({ block: "start" });
+    const text = textRef.current;
+    (text?.querySelector("[data-page-change]") ?? text)?.scrollIntoView?.({ block: "start" });
+    text?.querySelector("ins, del")?.scrollIntoView?.({ block: "nearest" });
   }, [texts]);
 
   let body;

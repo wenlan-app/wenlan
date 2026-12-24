@@ -227,11 +227,25 @@ describe("See what changed", () => {
   it("opens at the first change, not at the top of the page", async () => {
     const text = await open(lines(), lines({ 6: "Line 6 stays as it was, and now says more." }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    const first = text.querySelector("[data-page-change]");
-    expect(first?.getAttribute("data-page-change")).toBe("changed");
-    expect(first?.querySelector("ins")?.textContent).toBe("Added: was, and now says more.");
-    expect(scrollIntoView.mock.contexts[0]).toBe(first);
+    const block = text.querySelector("[data-page-change]");
+    expect(block?.getAttribute("data-page-change")).toBe("changed");
+    expect(scrollIntoView.mock.contexts[0]).toBe(block);
     // At the start of the change, so one taller than the view does not open with its first lines above it.
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    expect(scrollIntoView.mock.calls[0]).toEqual([{ block: "start" }]);
+    // Then its first changed word, which moves nothing when it already shows.
+    const first = block?.querySelector("ins, del");
+    expect(first?.textContent).toBe("Removed: was.");
+    expect(scrollIntoView.mock.contexts[1]).toBe(first);
+    expect(scrollIntoView.mock.calls[1]).toEqual([{ block: "nearest" }]);
+  });
+
+  it("opens at the first changed word of a long block, not at the block's top", async () => {
+    // One paragraph of many lines, changed only in its last line.
+    const paragraph = (last: string) => [...Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the paragraph.`), last].join("\n");
+    const text = await open(paragraph("The end."), paragraph("The very end."));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const last = scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1] as Element;
+    expect(last).toBe(text.querySelector("ins, del"));
+    expect(last.textContent).toBe("Added: very ");
   });
 });
