@@ -75,12 +75,27 @@ describe("a joined team's pages on its Home and Docs", () => {
       ["Pricing notes", "Product", "team-1"],
       ["Release checklist", null, "team-1"],
     ]);
-    // Private, and the team this computer hosts (its pages are local), list none.
+    // Private lists none, and a team lists only its own.
     expect(shownJoinedTeamPages(library, null)).toEqual([]);
     expect(shownJoinedTeamPages(library, hosted)).toEqual([]);
     // A browser has no side switch: it shows every joined team's pages.
     expect(shownJoinedTeamPages(library, "every").map((row) => row.page.id)).toEqual(["p-space", "p-whole"]);
     expect(shownJoinedTeamPages({ teams: [{ team: { id: "team-1", name: "Acme" }, library: { state: "unreachable", reason: "x" } }] }, acme)).toEqual([]);
+  });
+
+  it("UX-TEAM-MEMBER-6 shows the pages published to the hosted team on its side only", async () => {
+    const mine: JoinedTeamLibraries = { teams: [{ team: hosted.team, library: library.teams[0].library }] };
+    expect(shownJoinedTeamPages(mine, hosted).map((row) => row.page.id)).toEqual(["p-space", "p-whole"]);
+    api.teamJoinedLibrary.mockResolvedValue(mine);
+    const teamSide = wrap(hosted, <JoinedTeamLibraryGroups filter="prod" />);
+    expect(await screen.findByRole("heading", { name: "Product" })).toBeInTheDocument();
+    expect(screen.queryByText("Release checklist")).not.toBeInTheDocument();
+    teamSide.unmount();
+    // Private, where the switch still offers the hosted team.
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><ScopeProvider value={{ ...scopeFor(null), teams: [hosted] }}><JoinedTeamLibraryGroups /></ScopeProvider></QueryClientProvider>);
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument();
   });
 
   it("UX-TEAM-MEMBER-6 shows the pages on the team's Home and opens the team's read-only copy", async () => {

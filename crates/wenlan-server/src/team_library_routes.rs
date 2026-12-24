@@ -25,10 +25,11 @@ use wenlan_types::team::{
     TeamRulesOfferReceipt,
 };
 use wenlan_types::team_library::{
-    TeamAuthorship, TeamDraft, TeamDraftOriginal, TeamGroup, TeamGroupCreate, TeamItem,
-    TeamItemKind, TeamLibraryGrant, TeamOriginal, TeamPublication, TeamPublicationConfirm,
-    TeamPublicationPreview, TeamPublicationReceipt, TeamSent, TeamSentPlace, TeamTerminalAction,
-    TeamTerminalReply, TeamText, TeamToolKeyCreate, TeamToolKeyReceipt, TeamToolScope,
+    JoinedTeamLibrary, JoinedTeamLibraryState, JoinedTeamPage, TeamAuthorship, TeamDraft,
+    TeamDraftOriginal, TeamGroup, TeamGroupCreate, TeamItem, TeamItemKind, TeamLibraryGrant,
+    TeamOriginal, TeamPublication, TeamPublicationConfirm, TeamPublicationPreview,
+    TeamPublicationReceipt, TeamSent, TeamSentPlace, TeamTerminalAction, TeamTerminalReply,
+    TeamText, TeamToolKeyCreate, TeamToolKeyReceipt, TeamToolScope,
 };
 
 use super::TeamState;
@@ -1606,57 +1607,61 @@ fn person_allowed(headers: &HeaderMap) -> bool {
 }
 
 /// Runs a read for the person at this computer, as the team owner, on the
-/// team this computer hosts.
+/// team this computer hosts. The caller has checked it is the person.
+/// `None` without a database.
+async fn owner_read<T>(
+    shared: &crate::state::SharedState,
+    read: impl FnOnce(&Host, &TeamState, &Reader) -> Result<T, LibraryError>,
+) -> Option<Result<T, LibraryError>> {
+    use std::sync::OnceLock;
+    static HOST: OnceLock<Host> = OnceLock::new();
+
+    let db = shared.read().await.db.clone()?;
+    let team_path = team::team_path();
+    let host =
+        HOST.get_or_init(|| Host::new(&team_path, wenlan_core::team_library::memories_enabled()));
+    let state = TeamState {
+        team_path,
+        db: Some(db),
+        settings_path: wenlan_core::shared_space::settings_path(),
+        library: None,
+        daemon_url: String::new(),
+        #[cfg(test)]
+        in_process_daemon: { None },
+        mcp: Arc::default(),
+        sessions: Arc::default(),
+        auth: Arc::default(),
+        device: Arc::default(),
+        cloud: None,
+    };
+    let result = async {
+        let owner = host.library.owner()?;
+        let file = team::read_team(&state.team_path)?;
+        let member = file
+            .members
+            .iter()
+            .find(|member| member.id == owner)
+            .ok_or(LibraryError::Denied)?;
+        let reader = host.reader(&state, member).await?;
+        read(host, &state, &reader)
+    }
+    .await;
+    Some(result)
+}
+
+/// [`owner_read`] as a route's answer.
 async fn person_read(
     shared: &crate::state::SharedState,
     headers: &HeaderMap,
     refusal: &'static str,
     read: impl FnOnce(&Host, &TeamState, &Reader) -> Result<Response, LibraryError>,
 ) -> Response {
-    use std::sync::OnceLock;
-    static HOST: OnceLock<Host> = OnceLock::new();
-
     let mut response = if !person_allowed(headers) {
         MemberResponse::problem(StatusCode::FORBIDDEN, refusal).into_response()
     } else {
-        let db = shared.read().await.db.clone();
-        match db {
-            Some(db) => {
-                let team_path = team::team_path();
-                let host = HOST.get_or_init(|| {
-                    Host::new(&team_path, wenlan_core::team_library::memories_enabled())
-                });
-                let state = TeamState {
-                    team_path,
-                    db: Some(db),
-                    settings_path: wenlan_core::shared_space::settings_path(),
-                    library: None,
-                    daemon_url: String::new(),
-                    #[cfg(test)]
-                    in_process_daemon: { None },
-                    mcp: Arc::default(),
-                    sessions: Arc::default(),
-                    auth: Arc::default(),
-                    device: Arc::default(),
-                    cloud: None,
-                };
-                match async {
-                    let owner = host.library.owner()?;
-                    let file = team::read_team(&state.team_path)?;
-                    let member = file
-                        .members
-                        .iter()
-                        .find(|member| member.id == owner)
-                        .ok_or(LibraryError::Denied)?;
-                    let reader = host.reader(&state, member).await?;
-                    read(host, &state, &reader)
-                }
-                .await
-                {
-                    Ok(response) => response,
-                    Err(error) => failure(error).into_response(),
-                }
-            }
+        match owner_read(shared, read).await {
+            Some(Ok(response)) => response,
+            Some(Err(error)) => failure(error).into_response(),
             None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         }
     };
@@ -1664,6 +1669,88 @@ async fn person_read(
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// The team this computer hosts, as its owner reads it: the Spaces and pages
+/// that live only in the team library. Pages the host shares from its own
+/// Spaces are left out, since its own lists already show them. `None` when
+/// this computer hosts no team.
+pub(super) async fn hosted_library(
+    shared: &crate::state::SharedState,
+    headers: &HeaderMap,
+) -> Option<JoinedTeamLibrary> {
+    if !person_allowed(headers) || !team::team_path().exists() {
+        return None;
+    }
+    let read = owner_read(shared, |_, _, reader| {
+        let info = reader.info();
+        let pages: Vec<_> = reader
+            .page_heads(None)
+            .filter(|page| !reader.mirrors_host_page(&page.item_id))
+            .cloned()
+            .collect();
+        let mut library = super::team_joined_library_ready(&info, &pages, false);
+        if let JoinedTeamLibraryState::Ready { spaces, .. } = &mut library {
+            spaces.retain(|space| {
+                !space.pages.is_empty() || reader.migrated_space(&space.space.id).is_none()
+            });
+        }
+        Ok(JoinedTeamLibrary {
+            team: Some(info.team),
+            library,
+        })
+    })
+    .await?;
+    match read {
+        Ok(library) => Some(library),
+        Err(LibraryError::Absent | LibraryError::Denied) => None,
+        Err(error) => {
+            tracing::warn!("the hosted team library could not be read: {error}");
+            let team = team::read_team(&team::team_path())
+                .ok()
+                .and_then(|file| file.info())?;
+            Some(JoinedTeamLibrary {
+                team: Some(team),
+                library: JoinedTeamLibraryState::Unreachable {
+                    reason: "the hosted team library could not be read".into(),
+                },
+            })
+        }
+    }
+}
+
+/// One page of the team this computer hosts. `None` when `team_id` is another
+/// team.
+pub(super) async fn hosted_page(
+    shared: &crate::state::SharedState,
+    headers: &HeaderMap,
+    team_id: &str,
+    page_id: &str,
+) -> Option<JoinedTeamPage> {
+    if !person_allowed(headers) || !team::team_path().exists() {
+        return None;
+    }
+    let read = owner_read(shared, |_, _, reader| {
+        let info = reader.info();
+        if info.team.id != team_id {
+            return Ok(None);
+        }
+        let page = match reader.page(page_id) {
+            Ok(page) => page,
+            Err(LibraryError::Absent) => return Ok(Some(JoinedTeamPage::NotShared)),
+            Err(error) => return Err(error),
+        };
+        let sources = reader.sources(page_id)?;
+        Ok(Some(super::team_joined_page_ready(&info, page, sources)))
+    })
+    .await?;
+    match read {
+        Ok(page) => page,
+        Err(error) => {
+            tracing::warn!("a hosted team page could not be read: {error}");
+            None
+        }
+    }
 }
 
 fn draft_failure(kind: TeamItemKind, error: LibraryError) -> MemberResponse {

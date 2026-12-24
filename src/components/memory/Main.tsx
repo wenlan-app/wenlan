@@ -1230,14 +1230,14 @@ export default function Main({
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
   const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space)).slice(0, pagesBySide ? 5 : undefined);
-  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
+  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
   // A link the team server no longer accepts is not the server being away:
   // it says so, with no Retry (UX-TEAM-MEMBER-8).
   const joinedSide = newSidebarOn ? teamSide : null;
   const joinedLinkEnded = shownTeamsDown("link_ended", joinedSearch.data, joinedSide)[0];
-  const joinedUnavailable = !!joinedSide && !joinedSide.hosted
+  const joinedUnavailable = !!joinedSide
     && (joinedSearch.isError || shownTeamsDown("away", joinedSearch.data, joinedSide).length > 0);
   // The new sidebar keeps the side's newest six. Off, it takes the newest six,
   // then keeps the side's when this computer is on a team, as before.

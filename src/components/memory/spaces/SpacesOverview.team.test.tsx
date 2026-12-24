@@ -37,8 +37,24 @@ beforeEach(async () => {
 });
 
 describe("SpacesOverview team groups", () => {
-  it("UX-SHARE-5 lists team-library Spaces returned by the person-only query", async () => {
-    api.teamLibrarySpaces.mockResolvedValue([{ id: "library-space", name: "Roadmap", restricted: false }]);
+  it("UX-SHARE-5 lists the hosted team's Spaces with their pages, and opens those", async () => {
+    api.listShares.mockResolvedValue([]);
+    api.listSpaces.mockResolvedValue([]);
+    api.teamJoinedLibrary.mockResolvedValue({
+      teams: [{
+        team: { id: "t1", name: "Acme" },
+        library: {
+          state: "ready",
+          team_pages: [],
+          spaces: [{
+            space: { id: "library-space", name: "Roadmap", restricted: false },
+            pages: [{ id: "page-1", title: "Launch plan", space: "library-space", published_by: null, published_at: null }],
+          }],
+        },
+      }],
+    });
+    const open = vi.fn();
+    const select = vi.fn();
     const teamScope: ScopeState = {
       teams: [],
       team: { key: "hosted", team: { id: "t1", name: "Acme" }, hosted: true, owner: true, host: null, shares: [] },
@@ -51,11 +67,15 @@ describe("SpacesOverview team groups", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <ScopeProvider value={teamScope}>
-          <SpacesOverview labels={labels} onSelectSpace={() => undefined} />
+          <SpacesOverview labels={labels} onSelectSpace={select} onOpenTeamPage={open} />
         </ScopeProvider>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("Roadmap")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Roadmap" })).toBeInTheDocument();
+    expect(screen.queryByText("No confirmed spaces")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Launch plan" }));
+    expect(open).toHaveBeenCalledWith("t1", "page-1");
+    expect(select).not.toHaveBeenCalled();
   });
 
   it("titles the person's own Spaces only when a team group exists", async () => {

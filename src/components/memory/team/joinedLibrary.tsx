@@ -31,18 +31,32 @@ export function teamName(team: JoinedTeamLibrary["team"], fallback: string): str
   return team?.name?.trim() || fallback;
 }
 
-export function JoinedTeamLibraryGroups({
-  onOpenPage,
-}: {
-  readonly onOpenPage?: (teamId: string, pageId: string) => void;
-}) {
-  const { t } = useTranslation();
+/** The teams whose Spaces the Spaces list shows. The team this computer hosts
+ *  shows on its own side only. */
+export function useListedTeamLibraries(): JoinedTeamLibraries["teams"] {
   const query = useJoinedTeamLibrary();
   const scope = useScope();
   const [newSidebar] = useExperiment("new-sidebar");
   const scopedWeb = isWebBuild() && !isTeamMemberMode() && newSidebar;
-  const groups = (query.data?.teams ?? []).filter(({ team }) => !scopedWeb
-    || (!!scope.team && !scope.team.hosted && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id)));
+  return (query.data?.teams ?? []).filter(({ team }) => {
+    const shown = !!scope.team && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id);
+    const hosted = scope.teams.some((group) => group.hosted && group.team?.id === team?.id);
+    return shown || (!hosted && !scopedWeb);
+  });
+}
+
+export function JoinedTeamLibraryGroups({
+  filter = "",
+  onOpenPage,
+}: {
+  /** What the Spaces list is filtered by: a Space's name. */
+  readonly filter?: string;
+  readonly onOpenPage?: (teamId: string, pageId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const query = useJoinedTeamLibrary();
+  const groups = useListedTeamLibraries();
+  const wanted = filter.trim().toLocaleLowerCase();
 
   if (groups.length === 0) return null;
 
@@ -63,13 +77,13 @@ export function JoinedTeamLibraryGroups({
               </div>
             ) : (
               <div className="team-library-spaces">
-                {(joined.library.team_pages?.length ?? 0) > 0 && (
+                {!wanted && (joined.library.team_pages?.length ?? 0) > 0 && (
                   <section className="team-library-space" aria-label={t("team.joinedWholeTeam")}>
                     <h3 className="team-library-space-name">{t("team.joinedWholeTeam")}</h3>
                     <JoinedLibraryPages pages={joined.library.team_pages ?? []} teamId={teamId} onOpenPage={onOpenPage} />
                   </section>
                 )}
-                {joined.library.spaces.map((space) => (
+                {joined.library.spaces.filter(({ space }) => space.name.toLocaleLowerCase().includes(wanted)).map((space) => (
                   <JoinedLibrarySpace key={space.space.id} space={space} teamId={joined.team?.id} onOpenPage={onOpenPage} />
                 ))}
               </div>
@@ -150,13 +164,14 @@ export interface ShownTeamPage {
 }
 
 /** The pages of the joined team the window shows ("every": all joined
- *  teams), newest send first. Empty on Private, on the team this computer
- *  hosts (its pages are local), and while the team's server is out of reach. */
+ *  teams), newest send first. Empty on Private and while the team's server is
+ *  out of reach. On the team this computer hosts, these are the pages sent to
+ *  the team; the ones in its own Spaces are in the local lists. */
 export function shownJoinedTeamPages(
   libraries: JoinedTeamLibraries | undefined,
   team: TeamGroup | "every" | null,
 ): ShownTeamPage[] {
-  if (!team || (team !== "every" && team.hosted)) return [];
+  if (!team) return [];
   const rows: ShownTeamPage[] = [];
   for (const joined of libraries?.teams ?? []) {
     const teamId = joined.team?.id;
@@ -184,7 +199,7 @@ export function shownTeamsDown(
   libraries: JoinedTeamLibraries | undefined,
   team: TeamGroup | "every" | null,
 ): JoinedTeamLibraries["teams"] {
-  if (!team || (team !== "every" && team.hosted)) return [];
+  if (!team) return [];
   return (libraries?.teams ?? []).filter(({ team: info, library }) =>
     Boolean(info?.id) && library.state === "unreachable" && linkEnded(library) === (why === "link_ended")
       && (team === "every" || team.key === `team:${info?.id}` || team.team?.id === info?.id));
@@ -195,7 +210,7 @@ export function shownTeamsDown(
 export function useShownJoinedSide(): TeamGroup | "every" | null {
   const scope = useScope();
   const [newSidebar] = useExperiment("new-sidebar");
-  if (scope.team) return scope.team.hosted ? null : scope.team;
+  if (scope.team) return scope.team;
   // A team member's browser reads the team's server itself: it joined none.
   return isWebBuild() && !isTeamMemberMode() && !newSidebar ? "every" : null;
 }
