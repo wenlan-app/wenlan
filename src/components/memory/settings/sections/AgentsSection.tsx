@@ -13,7 +13,7 @@ import {
 } from "../../../../lib/tauri";
 import { formatTimeAgo } from "../../../../lib/dateFormat";
 import { describeSetupError } from "../../../../lib/setupErrors";
-import { readingIsYes } from "../../../../lib/reading";
+import { readingIsNo, readingIsYes } from "../../../../lib/reading";
 import {
   describeTrustLevel,
   familyDisplayName,
@@ -219,6 +219,14 @@ export default function AgentsSection({
     setBusyFamily(row.family);
     setRowErrors((previous) => ({ ...previous, [row.family]: null }));
     try {
+      // Turning it off removed its setup, so turning it on puts that back first;
+      // if that fails the switch stays off and can be tried again. A tool that
+      // is not installed here has nothing to set up.
+      const { already_configured: configured, detected } = row.client;
+      if (!row.enabled && readingIsNo(configured) && !readingIsNo(detected)) {
+        await connectClient(row.client, "setup");
+        void queryClient.invalidateQueries({ queryKey: ["mcp-clients"] });
+      }
       // Removing the config alone does not make the daemon refuse the tool.
       await setEnabled(row.identities, !row.enabled);
       if (row.enabled) {

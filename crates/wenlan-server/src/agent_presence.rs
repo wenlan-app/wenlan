@@ -320,17 +320,24 @@ pub(crate) async fn refuse_changes_from_a_tool_turned_off(
             "could not tell whether the tool '{first}' is turned off, so nothing was changed"
         ))
     })?;
-    let off: Vec<String> = agents
+    let off: Vec<&str> = agents
         .iter()
         .filter(|agent| !agent.enabled)
-        .map(|agent| tool_family(&agent.name))
+        .map(|agent| agent.name.as_str())
         .collect();
-    match names.iter().find(|name| off.contains(&tool_family(name))) {
-        Some(name) => Err(crate::error::ServerError::AgentDisabled(format!(
-            "Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."
-        ))),
-        None => Ok(()),
+    for name in names {
+        let family = tool_family(name);
+        // Every name of that tool that is off, so one go turns it back on.
+        let rows: Vec<&str> = off
+            .iter()
+            .copied()
+            .filter(|row| tool_family(row) == family)
+            .collect();
+        if !rows.is_empty() {
+            return Err(WenlanError::agent_disabled(name, &rows).into());
+        }
     }
+    Ok(())
 }
 
 /// Log the outcome of a presence write. An error is never returned to the

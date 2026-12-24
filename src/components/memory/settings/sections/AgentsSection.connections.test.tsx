@@ -61,7 +61,7 @@ function client(client_type: string, name: string, configured = false): McpClien
 
 function renderSection() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <AgentsSection />
     </QueryClientProvider>,
@@ -139,6 +139,8 @@ describe("Connections settings layout", () => {
     await waitFor(() => expect(toggle()).toHaveAttribute("aria-pressed", "true"));
     expect(enabledByName()).toEqual([["codex", true], ["codex-mcp-client", true]]);
     expect(mocks.disconnectClient).not.toHaveBeenCalled();
+    // Its setup is still there, so nothing is set up again.
+    expect(mocks.installClientPlugin).not.toHaveBeenCalled();
 
     await userEvent.click(toggle());
     await waitFor(() => expect(mocks.disconnectClient).toHaveBeenCalledWith("codex_cli"));
@@ -147,6 +149,31 @@ describe("Connections settings layout", () => {
     // Connecting it again from "On this computer" turns it back on.
     await userEvent.click(await screen.findByRole("button", { name: "Connect ChatGPT / Codex" }));
     await waitFor(() => expect(enabledByName()).toEqual([["codex", true], ["codex-mcp-client", true]]));
+  });
+
+  it("puts the setup back when a tool turned off earlier is turned on after coming back", async () => {
+    let roster = [agent("codex")];
+    let configured = true;
+    mocks.listAgents.mockImplementation(async () => roster);
+    mocks.updateAgent.mockImplementation(async (name: string, updates: { enabled?: boolean }) => {
+      roster = roster.map((entry) => (entry.name === name ? { ...entry, ...updates } : entry));
+    });
+    mocks.detectMcpClients.mockImplementation(async () => [client("codex_cli", "ChatGPT / Codex", configured)]);
+    mocks.disconnectClient.mockImplementation(async () => { configured = false; });
+    mocks.installClientPlugin.mockImplementation(async () => { configured = true; });
+
+    const first = renderSection();
+    await userEvent.click(await screen.findByRole("button", { name: "Disconnect ChatGPT / Codex" }));
+    await waitFor(() => expect(mocks.disconnectClient).toHaveBeenCalledWith("codex_cli"));
+    first.unmount();
+
+    renderSection();
+    const toggle = await screen.findByRole("button", { name: "Disconnect ChatGPT / Codex" });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-pressed", "false"));
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-pressed", "true"));
+    expect(mocks.installClientPlugin).toHaveBeenCalledWith("codex_cli");
+    expect(roster[0].enabled).toBe(true);
   });
 
   it("uses the same row geometry in Connected and On this computer", async () => {

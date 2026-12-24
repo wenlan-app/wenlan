@@ -24,6 +24,14 @@ use crate::state::ServerState;
 
 const TOOL: &str = "off-bot";
 
+/// What a tool turned off is told: `name` is what it called itself, `row` the
+/// name that is off.
+fn refusal(name: &str, row: &str) -> String {
+    format!(
+        "Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with `wenlan agents edit {row} --enabled true` in your own terminal."
+    )
+}
+
 struct Fixture {
     app: AppRouter,
     state: crate::state::SharedState,
@@ -323,11 +331,7 @@ async fn a_tool_turned_off_changes_nothing_and_cannot_turn_itself_on() {
             Caller::Tool(name) => name,
             _ => unreachable!(),
         };
-        assert_eq!(
-            answer["error"],
-            format!("Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."),
-            "{what}: {answer}"
-        );
+        assert_eq!(answer["error"], refusal(name, name), "{what}: {answer}");
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
     }
 }
@@ -606,11 +610,7 @@ async fn a_tool_turned_off_is_refused_when_only_the_body_names_it() {
     for (what, uri, body) in tried(TOOL) {
         let (status, answer) = send(&f.app, Caller::Unnamed, Method::POST, &uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
-        assert_eq!(
-            answer["error"],
-            format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."),
-            "{what}"
-        );
+        assert_eq!(answer["error"], refusal(TOOL, TOOL), "{what}");
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
     }
     // The same requests from a tool that is on go through.
@@ -639,11 +639,7 @@ async fn an_ai_session_of_a_tool_turned_off_changes_nothing() {
     for (what, method, uri, body) in changes(&f).await {
         let (status, answer) = send(&f.app, Caller::Session(&session), method, &uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
-        assert_eq!(
-            answer["error"],
-            format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."),
-            "{what}"
-        );
+        assert_eq!(answer["error"], refusal(TOOL, TOOL), "{what}");
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
     }
     // A session of a tool that is on still writes.
@@ -705,10 +701,23 @@ async fn another_name_of_a_tool_turned_off_changes_nothing() {
     for (what, method, uri, body) in changes(&f).await {
         let (status, answer) = send(&f.app, Caller::Tool(alias), method, &uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
-        assert_eq!(answer["error"], format!("Agent '{alias}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
+        assert_eq!(answer["error"], refusal(alias, "codex"));
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
     }
     assert!(f.db.get_agent(alias).await.unwrap().is_none());
+
+    // With both names off, one refusal gives the command for each.
+    f.db.register_trusted_agent(alias).await.unwrap();
+    f.db.update_agent(alias, None, None, Some(false), None, None)
+        .await
+        .unwrap();
+    let (what, method, uri, body) = changes(&f).await.remove(0);
+    let (_, answer) = send(&f.app, Caller::Tool(alias), method, &uri, body).await;
+    let told = answer["error"].as_str().unwrap_or_default();
+    for row in ["codex", alias] {
+        let command = format!("`wenlan agents edit {row} --enabled true`");
+        assert!(told.contains(&command), "{what}: {told}");
+    }
 
     // A name that only starts with the same letters, and a teammate's Codex,
     // are other tools.
@@ -792,7 +801,7 @@ async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
         answers[0]["message"]
             .as_str()
             .unwrap_or_default()
-            .contains(&format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections.")),
+            .contains(&refusal(TOOL, TOOL)),
         "{}",
         answers[0]
     );
@@ -822,7 +831,7 @@ async fn a_tool_turned_off_gets_no_chat_check_for_the_session_in_its_body() {
     ] {
         let (status, answer) = send(&f.app, Caller::Unnamed, Method::POST, uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
-        assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
+        assert_eq!(answer["error"], refusal(TOOL, TOOL));
     }
 }
 
@@ -1019,7 +1028,7 @@ async fn the_repair_only_router_refuses_a_tool_turned_off_too() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
+    assert_eq!(answer["error"], refusal(TOOL, TOOL));
     let (status, answer) = send(
         &repair,
         Caller::Tool("on-bot"),
@@ -1172,7 +1181,7 @@ async fn a_tool_turned_off_cannot_write_a_team_page() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], format!("Agent '{off}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
+    assert_eq!(answer["error"], refusal(off, "off-bot@team-m1"));
     let (status, answer) = send_forwarded(
         &f.app,
         Some(off),
@@ -1273,5 +1282,5 @@ async fn a_tool_turned_off_does_not_learn_that_a_memory_is_kept() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
+    assert_eq!(answer["error"], refusal(TOOL, TOOL));
 }

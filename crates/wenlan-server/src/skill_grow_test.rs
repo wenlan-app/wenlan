@@ -7798,7 +7798,7 @@ async fn ux_skill_14_a_chinese_tool_name_saves_a_rule_until_it_is_turned_off() {
         .unwrap();
     let (status, answer) = save("Saved while turned off.").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], "Agent '文瀾助手' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections.", "{answer}");
+    assert_eq!(answer["error"], "Agent '文瀾助手' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with `wenlan agents edit 文瀾助手 --enabled true` in your own terminal.", "{answer}");
 }
 
 /// UX-SKILL-14: a tool that spells its name near the app's, the terminal's
