@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Daily housekeeping that needs no model: confidence decay, promotion of
-//! settled memories, old rejection pruning, orphaned page-source cleanup, hub
+//! settled memories, old rejection pruning, old search words, orphaned page-source cleanup, hub
 //! links on memories that have a specific topic and,
 //! when enabled, soft eviction.
 //!
@@ -32,6 +32,8 @@ pub struct HousekeepingReport {
     pub memories_decayed: u64,
     pub memories_promoted: usize,
     pub rejections_pruned: usize,
+    /// Searches whose words were erased for age.
+    pub search_words_erased: u64,
     pub orphaned_page_sources: usize,
     pub hub_links_removed: u64,
     /// Memories moved off an archived main topic (UX-GRAPH-8), each logged.
@@ -75,6 +77,15 @@ pub async fn run_housekeeping(db: &MemoryDB, now_epoch: i64) -> HousekeepingRepo
     match db.prune_rejections(REJECTION_RETENTION_DAYS).await {
         Ok(count) => report.rejections_pruned = count,
         Err(error) => report.errors.push(format!("prune rejections: {error}")),
+    }
+    match db.erase_old_search_words(now_epoch).await {
+        Ok(count) => report.search_words_erased = count,
+        Err(error) => report.errors.push(format!("old search words: {error}")),
+    }
+    if let Err(error) = db.erase_deleted_memory_titles().await {
+        report
+            .errors
+            .push(format!("deleted memory titles: {error}"));
     }
     match db.cleanup_orphaned_page_sources().await {
         Ok(count) => report.orphaned_page_sources = count,

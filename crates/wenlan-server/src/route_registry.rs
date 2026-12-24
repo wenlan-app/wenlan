@@ -487,7 +487,7 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/ingest/text", "/api/ingest/webpage", "/api/ingest/webpage/create", "/api/ingest/memory", "/api/documents/{source}/{source_id}",
     // Fetches external public text, never reads the user's source store.
     "/api/webpage/fetch",
-    "/api/import/memories", "/api/import/chat-export", "/api/memory/store", "/api/memory/confirm/{source_id}",
+    "/api/import/memories", "/api/import/chat-export", "/api/import/chat-export/upload", "/api/memory/store", "/api/memory/confirm/{source_id}",
     "/api/memory/delete/{source_id}", "/api/memory/restore/{source_id}", "/api/memory/reclassify/{source_id}", "/api/memory/revision/{id}/accept",
     "/api/memory/revision/{id}/dismiss", "/api/memory/contradiction/{source_id}/dismiss", "/api/memory/entities",
     "/api/memory/relations", "/api/memory/observations", "/api/memory/link-entity", "/api/spaces/{name}",
@@ -566,6 +566,10 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/attachments",
     // Finds the media file one `![[embed]]` names; returns its path only.
     "/api/attachments/resolve",
+    // The web app's twin of `/api/attachments`: takes the file's bytes.
+    "/api/attachments/upload",
+    // Returns the image or video itself, found the way `resolve` finds it.
+    "/api/attachments/file",
     // Keeps one session original as its own page; returns its id and title only.
     "/api/originals",
     // A page's look is saved, put back or given an error note by id; each

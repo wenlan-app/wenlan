@@ -258,6 +258,14 @@ describe("who this browser is", () => {
     at("/");
   });
 
+  it("does not send a member's files to the owner's address", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(liveInvoke("page_attachments_dir")).resolves.toBeNull();
+    await expect(liveInvoke("attach_bytes_to_page", { bytes: new Uint8Array([1]), name: "a.png" })).rejects.toThrow(TeamCallUnavailable);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("tries the browser session when there is no key, and a 401 means signed out", async () => {
     const fetch = vi.fn(async () => new Response("", { status: 401 }));
     vi.stubGlobal("fetch", fetch);

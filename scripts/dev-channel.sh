@@ -440,17 +440,24 @@ stop_service() {
   # a crash-looping build is not relaunched while the data is copied.
   launchctl bootout "gui/$(uid)/$LABEL" >>"$LOG" 2>&1 || true
   for _ in $(seq 1 30); do
-    rc=0; listener_exe >/dev/null || rc=$?
-    if [[ $rc -eq 1 ]]; then
-      rc=0; real_server_running || rc=$?
-      [[ $rc -eq 1 ]] && return 0
-      [[ $rc -eq 2 ]] && return 2
-    elif [[ $rc -eq 2 ]]; then
-      return 2
-    fi
+    rc=0; nothing_running || rc=$?
+    [[ $rc -eq 1 ]] || return "$rc"
     sleep 1
   done
   return 1
+}
+
+# 0 = nothing listens on the port or runs on the real data, 1 = something
+# does, 2 = could not measure.
+nothing_running() {
+  local rc=0
+  listener_exe >/dev/null || rc=$?
+  [[ $rc -eq 0 ]] && return 1
+  [[ $rc -eq 1 ]] || return 2
+  rc=0; real_server_running || rc=$?
+  [[ $rc -eq 0 ]] && return 1
+  [[ $rc -eq 1 ]] || return 2
+  return 0
 }
 
 # Copies directory $1 to $2 (which must not exist): an APFS clone when the
@@ -466,9 +473,19 @@ clone_dir() {
   [[ -d $to ]]
 }
 
+# Prints the new backup's folder; a copy that failed is removed again.
 backup_data() {
-  local dest pages
+  local dest
   dest="$BACKUPS/$(date '+%Y%m%d-%H%M%S')-$$"
+  if ! copy_data_to "$dest"; then
+    remove_tree "$dest" || say "could not remove the unfinished backup $dest"
+    return 1
+  fi
+  echo "$dest"
+}
+
+copy_data_to() {
+  local dest=$1 pages
   mkdir -p "$dest" || return 1
   clone_dir "$DATA_ROOT" "$dest/data" || return 1
   clone_dir "$HOME_STATE" "$dest/home-wenlan" || return 1
@@ -477,24 +494,20 @@ backup_data() {
     clone_dir "$pages" "$dest/pages" || return 1
     printf '%s\n' "$pages" >"$dest/pages.path"
   fi
-  if [[ -d $DATA_ROOT && ! -d $dest/data ]]; then return 1; fi
-  prune_backups "$dest"
-  echo "$dest"
+  [[ ! -d $DATA_ROOT || -d $dest/data ]]
 }
 
-# Keeps the newest $KEEP_BACKUPS backups (names sort by time) and $1, the one
-# just taken, or else the one written last (a clock that was wrong can name
-# old backups as newer); removes the rest. Only names this script gives a
+# Keeps the newest $KEEP_BACKUPS backups (names sort by time) and the one
+# written last (a clock that was wrong can name old backups as newer);
+# removes the rest. Slow, so never while Wenlan is stopped: `tidy` calls it. Only names this script gives a
 # backup count; anything else in the folder is left alone. macOS `head` has
 # no negative counts.
 prune_backups() {
-  local keep=${1:-} old removed=0 keep_n=$KEEP_BACKUPS
+  local keep="" old removed=0 keep_n=$KEEP_BACKUPS
   [[ $keep_n =~ ^[0-9]+$ && $keep_n -ge 1 ]] || keep_n=1
   [[ -d $BACKUPS ]] || return 0
-  if [[ -z $keep ]]; then
-    old=$(ls -1t "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } | sed -n 1p) || old=""
-    [[ -z $old ]] || keep="$BACKUPS/$old"
-  fi
+  old=$(ls -1t "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } | sed -n 1p) || old=""
+  [[ -z $old ]] || keep="$BACKUPS/$old"
   for old in $(ls -1 "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } \
     | sort -r | tail -n "+$((keep_n + 1))"); do
     [[ (-d $BACKUPS/$old || -L $BACKUPS/$old) && $BACKUPS/$old != "$keep" ]] || continue
@@ -606,16 +619,32 @@ cmd_update() {
     trim_target incremental
   fi
 
-  rc=0; stop_service "$HOME_STATE/bin/wenlan" || rc=$?
-  if [[ $rc -ne 0 ]]; then
-    start_live_again "$live"
-    die "a Wenlan daemon is still running on your data (or it could not be checked); nothing changed"
-  fi
-  local backup
-  backup=$(backup_data) || {
-    start_live_again "$live"
-    die "the backup failed (disk full?); nothing changed"
-  }
+  local backup try
+  for try in 1 2 3; do
+    rc=0; stop_service "$HOME_STATE/bin/wenlan" || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      start_live_again "$live"
+      die "a Wenlan daemon is still running on your data (or it could not be checked); nothing changed"
+    fi
+    backup=$(backup_data) || backup=""
+    # An AI tool, the app or `wenlan open` can start the old build again while
+    # the copy runs. That copy is not safe to go back to (or failed), and the
+    # new build would find the port taken: stop it and copy again.
+    rc=0; nothing_running || rc=$?
+    if [[ $rc -eq 0 ]]; then
+      [[ -z $backup ]] || break
+      start_live_again "$live"
+      die "the backup failed (disk full?); nothing changed"
+    fi
+    if [[ -n $backup ]]; then
+      remove_tree "$backup" || say "could not remove the unfinished backup $backup"
+    fi
+    if [[ $try -eq 3 ]]; then
+      start_live_again "$live"
+      die "Wenlan was started again during the backup (or it could not be checked) three times; nothing changed, will retry"
+    fi
+    say "Wenlan was started again during the backup; stopping it and copying again"
+  done
   say "backup: $backup"
   if [[ ! -d $STABLE/snapshot ]]; then
     # The copy from before the first dev build is never pruned.

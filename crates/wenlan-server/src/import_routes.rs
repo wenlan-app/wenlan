@@ -135,7 +135,7 @@ pub async fn handle_import_memories(
 // ---------------------------------------------------------------------------
 
 /// Maximum ZIP file size we accept (512 MB).
-const MAX_IMPORT_ZIP_SIZE: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_IMPORT_ZIP_SIZE: u64 = 512 * 1024 * 1024;
 
 /// Serializes chat-export ingest across the daemon. The per-conversation dedup
 /// reads committed rows once, before the import writes anything, so a retry
@@ -615,7 +615,7 @@ mod chat_export_route_tests {
         state.read().await.maintenance_coordinator.finish_recovery();
 
         let response = super::handle_chat_export_import(
-            axum::extract::State(state),
+            axum::extract::State(state.clone()),
             axum::Json(wenlan_types::import::ImportChatExportRequest {
                 path: archive_path.to_string_lossy().into_owned(),
             }),
@@ -665,6 +665,25 @@ mod chat_export_route_tests {
             "chat import must leave enrichment to the ambient scheduler"
         );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+
+        // A browser sends the ZIP itself, and it is the same import.
+        let again = crate::router::build_router(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/import/chat-export/upload?name=claude-export.zip")
+                    .body(Body::from(std::fs::read(&archive_path).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.status(), 200);
+        let bytes = axum::body::to_bytes(again.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let again: wenlan_types::import::ImportChatExportResponse =
+            serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(again.conversations_skipped_existing, 1);
     }
 
     /// A Claude export whose one conversation made an HTML artifact.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isZoteroUnreachable } from "../lib/zoteroError";
+import { convertFileSrc, invoke } from "./core";
 import { liveInvoke } from "./live-invoke";
 
 describe("production browser adapter", () => {
@@ -18,6 +19,28 @@ describe("production browser adapter", () => {
     const part = await liveInvoke("list_pages", { status: "active", limit: 500, offset: 1000 }) as { id: string }[];
     expect(part.map((page) => page.id)).toEqual(Array.from({ length: 200 }, (_, index) => `page_${1000 + index}`));
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends files as bytes and shows a page's pictures from the daemon", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => url.includes("resolve")
+      ? new Response(JSON.stringify({ path: "/home/me/pages/trips/cat.png" }))
+      : new Response(JSON.stringify({ path: "_attachments/a b.png" })));
+    vi.stubGlobal("fetch", fetch);
+    await invoke("attach_bytes_to_page", new Uint8Array([1, 2]), { headers: { "x-file-name": "a%20b.png" } });
+    const zip = new File(["zip"], "chats.zip");
+    await invoke("import_chat_export_file", { file: zip });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/attachments/upload?name=a%20b.png", "/api/import/chat-export/upload?name=chats.zip"]);
+    expect((fetch.mock.calls[0][1]?.body as Blob).size).toBe(2);
+    expect(fetch.mock.calls[1][1]?.body).toBe(zip);
+
+    // Where the file is on disk never reaches the page's address.
+    const embed = await invoke("resolve_page_embed", { name: "trips/cat.png", pageId: "page_1" });
+    expect(convertFileSrc(String(embed))).toBe("/api/attachments/file?name=trips%2Fcat.png&page_id=page_1");
+    expect(convertFileSrc(`${await invoke("page_attachments_dir")}/a b.png`)).toBe("/api/attachments/file?name=_attachments%2Fa%20b.png");
+
+    fetch.mockImplementation(async () => new Response(JSON.stringify({ error: "attachment_content_mismatch" }), { status: 422 }));
+    await expect(invoke("attach_bytes_to_page", new Uint8Array([1]), { headers: { "x-file-name": "x.png" } })).rejects.toThrow("attachment_content_mismatch");
   });
 
   it("calls the daemon at the same origin", async () => {

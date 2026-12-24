@@ -2726,10 +2726,11 @@ pub fn spawn_scheduler(
                     }
                     let report = wenlan_core::housekeeping::run_housekeeping(&db, now_epoch).await;
                     tracing::info!(
-                        "[scheduler] housekeeping: decayed={} promoted={} rejections_pruned={} orphaned_page_sources={} hub_links_removed={} archived_primaries_refiled={} evicted={} errors={:?}",
+                        "[scheduler] housekeeping: decayed={} promoted={} rejections_pruned={} search_words_erased={} orphaned_page_sources={} hub_links_removed={} archived_primaries_refiled={} evicted={} errors={:?}",
                         report.memories_decayed,
                         report.memories_promoted,
                         report.rejections_pruned,
+                        report.search_words_erased,
                         report.orphaned_page_sources,
                         report.hub_links_removed,
                         report.archived_primaries_refiled,

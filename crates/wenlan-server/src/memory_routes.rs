@@ -2204,22 +2204,20 @@ pub async fn handle_delete_memory(
 
     refuse_ai_deciding_hold(&db, &headers, &source_id).await?;
     let preference = crate::skill_grow::is_person_preference(&db, &source_id).await;
-    // Capture title before the delete so the activity log can name it.
-    let title = db
-        .get_memory_detail(&source_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|m| m.title)
-        .filter(|t| !t.is_empty());
-    let detail = match (title.as_deref(), query.permanent) {
-        (Some(t), false) => format!("forgot \"{t}\""),
-        (None, false) => "forgot a memory".to_string(),
-        (Some(t), true) => format!("destroyed \"{t}\""),
-        (None, true) => "destroyed a memory".to_string(),
-    };
 
     if !query.permanent {
+        // The history names what was forgotten, which can be brought back.
+        let title = db
+            .get_memory_detail(&source_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|m| m.title)
+            .filter(|t| !t.is_empty());
+        let detail = match title {
+            Some(title) => format!("forgot \"{title}\""),
+            None => "forgot a memory".to_string(),
+        };
         let outcome = db
             .forget_memory_by_caller(&source_id, &agent, &detail, is_person)
             .await
@@ -2253,7 +2251,8 @@ pub async fn handle_delete_memory(
     }
     let ids = vec![source_id.clone()];
     if let Err(e) = db
-        .log_agent_activity(&agent, "forget", &ids, None, &detail)
+        // No title: a short memory's title is its whole text.
+        .log_agent_activity(&agent, "forget", &ids, None, "destroyed a memory")
         .await
     {
         tracing::warn!("Failed to log agent forget activity: {}", e);
