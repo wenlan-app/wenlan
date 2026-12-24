@@ -636,6 +636,45 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             confirm_found_no_terminal = true;
         }
     }
+    // The person's own `wenlan pages delete-folder` may archive pages they
+    // wrote; an AI tool's, through the tool below, may not. Nor may `--yes`:
+    // it asks nobody, so it is not the person's yes.
+    if let Commands::Pages {
+        action:
+            Some(commands::pages::PagesAction::Tool(
+                commands::page_tools::PageToolAction::DeleteFolder { folder, yes },
+            )),
+        ..
+    } = &cli.command
+    {
+        use std::io::IsTerminal;
+        let session =
+            wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
+        let person = commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        );
+        if let Some(client) = client::WenlanClient::for_local_rules_with_identity(None, None)
+            .ok()
+            .filter(|_| {
+                person
+                    && !*yes
+                    && cli.space.is_none()
+                    && !cli.all_spaces
+                    && strict_space().is_none()
+            })
+        {
+            commands::page_tools::delete_folder_as_person(
+                &client,
+                folder,
+                cli.format.resolve(),
+                cli.quiet,
+            )
+            .await?;
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     // Forgetting a memory the daemon does not know is said before any question.
     if let Commands::Memories {
         action: Some(commands::page_tools::MemoryAction::Forget { id, .. }),

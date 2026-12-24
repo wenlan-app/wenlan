@@ -144,6 +144,13 @@ pub(super) async fn check(
     if page.review_required {
         return Err(fix_error(Code::FixPageLocked, current));
     }
+    // Records that do not match the numbers could not be kept right after
+    // the fix, so it is refused here, before Claude Code runs.
+    if !page.citations.is_empty()
+        && !wenlan_core::citations::citations_line_up(&page.content, &page.citations)
+    {
+        return Err(fix_error(Code::FixSourcesDontMatch, current));
+    }
     let chars = req.text.chars().count();
     if req.start >= req.end
         || page.content.get(req.start..req.end) != Some(req.text.as_str())
@@ -438,7 +445,7 @@ fn usable_answer(
 ) -> Result<String, Code> {
     let core = selected.trim();
     let answer = answer.trim();
-    if answer.is_empty() {
+    if !answer.chars().any(char::is_alphanumeric) {
         return Err(Code::FixAnswerEmpty);
     }
     if answer == core {
@@ -456,7 +463,7 @@ fn usable_answer(
         let (cut, copied) = trailing_numbers(answer.strip_suffix('.').unwrap_or(&answer));
         if !after_numbers.is_empty() && copied == after_numbers {
             // A stretch that ended its sentence keeps its full stop.
-            let keep = if stop && core.ends_with('.') { "." } else { "" };
+            let keep = if stop && ends_sentence(core) { "." } else { "" };
             answer = format!("{cut}{keep}");
         }
         let (_, before_numbers) = trailing_numbers(line_before);
@@ -464,13 +471,30 @@ fn usable_answer(
         if !before_numbers.is_empty() && copied == before_numbers {
             answer = rest.to_string();
         }
+        // The stretch as it was, with only a copied number: unchanged.
+        if answer == core {
+            return Err(Code::FixAnswerUnchanged);
+        }
     }
     // A stretch with more text or a source number after it on its line keeps
     // going there: one full stop the answer adds at its end would split the
-    // sentence and leave its source number behind. `!` and `?` are a change
-    // the person may have asked for, so they stay.
+    // sentence and leave its source number behind. A stretch that ends a
+    // sentence of its own ("?", "!", "。", before a closing bracket or
+    // quote) keeps the answer's full stop, and so does a last word with a
+    // dot inside ("U.S."). `!` and `?` are a change the person may have
+    // asked for, so they stay.
     let answer = match answer.strip_suffix('.') {
-        Some(cut) if followed && !core.ends_with('.') && !cut.ends_with('.') => cut.trim_end(),
+        Some(cut)
+            if followed
+                && !ends_sentence(core)
+                && !cut.ends_with('.')
+                && !cut
+                    .rsplit(char::is_whitespace)
+                    .next()
+                    .is_some_and(|word| word.contains('.')) =>
+        {
+            cut.trim_end()
+        }
         _ => answer.as_str(),
     };
     // Only that full stop changed: the answer does not fit the stretch.
@@ -485,6 +509,14 @@ fn usable_answer(
     let lead = &selected[..selected.len() - selected.trim_start().len()];
     let trail = &selected[selected.trim_end().len()..];
     Ok(format!("{lead}{answer}{trail}"))
+}
+
+/// Whether `text` ends a sentence: its last mark, past closing brackets,
+/// quotes and emphasis, is `.`, `!`, `?` or their full-width forms.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end()
+        .trim_end_matches([')', ']', '*', '_', '"', '\'', '\u{201d}', '\u{2019}'])
+        .ends_with(['.', '!', '?', '\u{3002}', '\u{ff01}', '\u{ff1f}'])
 }
 
 /// The `[n]` numbers `text` ends with, and the text before them.
@@ -559,6 +591,11 @@ fn fix_error(code: Code, current_version: Option<i64>) -> ServerError {
             S::UNPROCESSABLE_ENTITY,
             "This change would move a source number, so nothing was changed. Select text \
              without the number and try again.",
+        ),
+        Code::FixSourcesDontMatch => (
+            S::UNPROCESSABLE_ENTITY,
+            "This page's source numbers don't match its sources, so Fix now can't change it \
+             safely. Edit the line yourself, or ask Claude Code to update the page.",
         ),
         Code::FixSelectionInvalid => (
             S::UNPROCESSABLE_ENTITY,

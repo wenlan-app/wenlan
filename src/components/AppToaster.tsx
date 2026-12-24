@@ -74,6 +74,7 @@ export function AppToaster() {
           title: "mem-toast-title",
           description: "mem-toast-description",
           icon: "mem-toast-icon",
+          actionButton: "mem-toast-action",
         },
       }}
     />

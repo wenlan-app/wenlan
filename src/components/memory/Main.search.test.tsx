@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { rememberCurrentView } from "../../lib/currentView";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -2488,6 +2489,8 @@ describe("Main search", () => {
       { id: "private-page", title: "Private notes", visitedAt: Date.now() },
       { id: "team-page", title: "Team notes", visitedAt: Date.now() - 1 },
     ] }));
+    // A refresh of the team's Home: a fresh start would open the team's Activity, which has no tab bar.
+    rememberCurrentView({ kind: "home" });
     const user = userEvent.setup();
     renderMain();
     expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
@@ -2500,6 +2503,7 @@ describe("Main search", () => {
     expect(within(dialog).queryByRole("button", { name: "Open Page: Private notes" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
+    sessionStorage.clear();
   });
 
   it("opens URL-backed source search results through the file bridge", async () => {

@@ -1331,6 +1331,9 @@ pub enum FixPageRangeErrorCode {
     FixPageLocked,
     /// The answer would move, add or drop a source number (422).
     FixMarkersChanged,
+    /// The page's source numbers do not match its source records, so a
+    /// fix could not keep them right (422). Said before Claude Code runs.
+    FixSourcesDontMatch,
     /// The selection is not on the page at that place, or is empty or too
     /// long (422).
     FixSelectionInvalid,
@@ -1366,6 +1369,7 @@ impl FixPageRangeErrorCode {
             Self::FixSharedPage => "fix_shared_page",
             Self::FixPageLocked => "fix_page_locked",
             Self::FixMarkersChanged => "fix_markers_changed",
+            Self::FixSourcesDontMatch => "fix_sources_dont_match",
             Self::FixSelectionInvalid => "fix_selection_invalid",
             Self::FixNoteInvalid => "fix_note_invalid",
             Self::FixToolTurnedOff => "fix_tool_turned_off",
@@ -2478,7 +2482,8 @@ pub struct PendingRevisionItem {
     /// Why a page revision card needs review: `authored` (the review lock on
     /// a page the person wrote), `locked` (the page's review lock),
     /// `background` (Wenlan's own upkeep wrote to a page with your
-    /// edits), or `owned` (the page turned user-owned mid-write). Read from
+    /// edits), `owned` (the page holds the person's edits), or `maybe_owned`
+    /// (its records cannot rule them out). Read from
     /// structured_fields.review_reason; derived for older cards. None for
     /// memory-target revisions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3327,6 +3332,13 @@ pub struct KnowledgeFolderEntry {
     pub path: String,
     pub parent_path: String,
     pub name: String,
+    /// Why this folder keeps its name and place: `space`, `team`, `vault` or
+    /// `section` (Rules, Skills). Absent on a folder the person may rename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_by: Option<String>,
+    /// The name of that Space, team, vault or section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_name: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct KnowledgeFoldersResponse {
@@ -3336,6 +3348,17 @@ pub struct KnowledgeFoldersResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateKnowledgeFolderResponse {
     pub path: String,
+}
+/// Where the renamed folder is now.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RenameKnowledgeFolderResponse {
+    pub path: String,
+}
+/// The deleted folder, and how many of its pages went to Archived pages.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DeleteKnowledgeFolderResponse {
+    pub path: String,
+    pub archived_pages: usize,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovePageResponse {

@@ -2186,20 +2186,39 @@ pub const CARRIED_NOTE: &str = "The changed lines keep their sources and are not
 /// those of a sentence the stretch touches (and, for a record checked by its
 /// paragraph, that paragraph), which are set to not checked. `None` when the
 /// numbers moved or the records do not match them one for one.
+/// Whether `new` has the same `[n]` numbers as `old`, in the same order.
+pub fn same_marker_numbers(old: &str, new: &str) -> bool {
+    marker_numbers(&normalize_markers(old)) == marker_numbers(&normalize_markers(new))
+}
+
+/// Whether a page's source records line up one to one with its `[n]`
+/// numbers: one record for each number, in order, with that number.
+pub fn citations_line_up(body: &str, citations: &[PageCitation]) -> bool {
+    let markers = marker_numbers(&normalize_markers(body));
+    markers.len() == citations.len()
+        && markers.iter().enumerate().all(|(index, &marker)| {
+            let mut matching = citations
+                .iter()
+                .filter(|c| usize::try_from(c.occurrence).is_ok_and(|o| o == index + 1));
+            matching.next().is_some_and(|c| c.marker == marker) && matching.next().is_none()
+        })
+}
+
+fn marker_numbers(body: &str) -> Vec<u32> {
+    RE_MARKER
+        .captures_iter(body)
+        .map(|cap| cap[1].parse().unwrap_or(0))
+        .collect()
+}
+
 pub fn carry_citations_over_one_change(
     old: &str,
     citations: &[PageCitation],
     new: &str,
 ) -> Option<Vec<PageCitation>> {
     let (old, new) = (normalize_markers(old), normalize_markers(new));
-    let numbers = |body: &str| -> Vec<u32> {
-        RE_MARKER
-            .captures_iter(body)
-            .map(|cap| cap[1].parse().unwrap_or(0))
-            .collect()
-    };
-    let markers = numbers(&new);
-    if markers != numbers(&old) || markers.len() != citations.len() {
+    let markers = marker_numbers(&new);
+    if markers != marker_numbers(&old) || markers.len() != citations.len() {
         return None;
     }
     let mut records = Vec::with_capacity(markers.len());

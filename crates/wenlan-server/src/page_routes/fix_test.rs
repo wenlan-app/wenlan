@@ -539,4 +539,72 @@ fn only_one_added_full_stop_before_more_text_is_left_out() {
         ok("Buy milk", " Buy milk ", true),
         Err(Code::FixAnswerUnchanged)
     );
+    // A stretch that ends its own sentence keeps the answer's full stop,
+    // also past a closing quote or bracket.
+    assert_eq!(
+        ok("Is the launch on Monday?", "The launch is on Monday.", true).unwrap(),
+        "The launch is on Monday."
+    );
+    assert_eq!(
+        ok("(see the plan.)", "(See the plan.)", true).unwrap(),
+        "(See the plan.)"
+    );
+    // A last word with a dot inside keeps its dot.
+    assert_eq!(
+        ok("in America", "in the U.S.", true).unwrap(),
+        "in the U.S."
+    );
+    // The stretch as it was plus a copied source number: unchanged.
+    assert_eq!(
+        super::usable_answer("Buy milk.", "Buy milk. [2]", "", " [2] more"),
+        Err(Code::FixAnswerUnchanged)
+    );
+    // No letter or digit left: empty.
+    assert_eq!(ok("Buy milk", " ... ", true), Err(Code::FixAnswerEmpty));
+}
+
+#[tokio::test]
+async fn a_plain_number_on_a_page_with_no_sources_is_left_alone() {
+    let (scratch, id) = scratch().await;
+    let plain = format!("# Plan\n\n{FIRST} See step [3]. {SECOND}\n");
+    person_edit(&scratch, &id, &plain).await;
+    let req = fix_of_first(&scratch, &id).await;
+
+    run(
+        &scratch,
+        &id,
+        &req,
+        &Fake::answering("The launch is on Tuesday."),
+    )
+    .await
+    .unwrap();
+
+    let after = scratch.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(
+        after.content,
+        format!("# Plan\n\nThe launch is on Tuesday. See step [3]. {SECOND}\n")
+    );
+    assert!(after.citations.is_empty());
+}
+
+#[tokio::test]
+async fn sources_that_do_not_match_the_numbers_are_refused_before_claude_code() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let one = serde_json::json!([
+        {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "mem_day",
+         "score": 0.9, "status": "verified"},
+    ]);
+    scratch
+        .db
+        .set_page_citations(&id, Some(&one.to_string()))
+        .await
+        .unwrap();
+    let req = fix_of_first(&scratch, &id).await;
+    let model = Fake::answering("The launch is on Tuesday.");
+
+    let refused = run(&scratch, &id, &req, &model).await.unwrap_err();
+
+    assert_eq!(refused["code"], "fix_sources_dont_match", "{refused}");
+    assert!(model.asked.lock().unwrap().is_empty());
 }

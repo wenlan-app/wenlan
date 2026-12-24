@@ -480,12 +480,12 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // Reading one memory whole adds one scoped reader. The Spaces the team
     // host's library holds, for its owner's status, add one more Global route.
     // Fix now on a selected stretch of a page adds one scoped writer.
-    assert_eq!(rows.len(), 240);
+    assert_eq!(rows.len(), 242);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        107
+        109
     );
     assert_eq!(
         rows.iter()
@@ -529,7 +529,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 107, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 109, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

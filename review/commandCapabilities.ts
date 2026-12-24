@@ -130,10 +130,13 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     // Isolated in-memory folders; these never touch a native knowledge root.
     "knowledge_folders_list",
     "knowledge_folder_create",
+    "knowledge_folder_rename",
+    "knowledge_folder_delete",
     // The one-time "a folder per Space" question; the fixture says it was
     // already answered no, so nothing moves and no question shows.
     "get_space_folders",
     "page_move",
+    "page_set_space",
     "list_pages",
     "get_page",
     "list_pages_explicit_browse",

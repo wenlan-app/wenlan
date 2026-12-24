@@ -65,6 +65,10 @@ html[data-theme="light"] .memory-shell {
   background: var(--workspace-sidebar-background, var(--mem-sidebar));
 }
 .workspace-header-sidebar-backdrop { width: var(--workspace-sidebar-width, 240px); }
+/* A team's side: the same light tint as its sidebar (Sidebar.tsx). */
+.memory-shell[data-side="team"] .workspace-header-sidebar-backdrop {
+  background: color-mix(in srgb, var(--mem-accent-sage) 5%, var(--workspace-sidebar-background, var(--mem-sidebar)));
+}
 .memory-shell[data-sidebar-layout="icons"] .workspace-header-sidebar-backdrop,
 .workspace-header-sidebar-backdrop.is-sidebar-backdrop-zero,
 .workspace-header-sidebar-backdrop.is-sidebar-backdrop-overlay { width: 0; }

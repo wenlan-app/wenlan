@@ -406,7 +406,7 @@ fn manifest_counts_match_the_spec() {
     // rule review waiting and answer bring it to 493.
     assert_eq!(
         HTTP_READERS.len(),
-        502, // memory source readers; sorting a project into topics; +3 the web app's files as bytes; +1 Fix now
+        504, // +1 Fix now; +2: renaming and deleting a folder; memory source readers; sorting a project into topics; +3 the web app's files as bytes
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
@@ -414,8 +414,9 @@ fn manifest_counts_match_the_spec() {
     // the canonical `handoff` Brief writer, 67 with personal rule read and propose,
     // and 68 with `read_skill`; 70 with `ask_to_sync_rules` and the card's
     // `answer_rule_plan`; 71 with `offer_team_rule_change`; 72 with
-    // `offer_team_skill_change`; 74 with `ai_memory` and `decide_held_memory`; 75 with `withdraw_skill`.
-    assert_eq!(MCP_READERS.len(), 76, "#[tool( declarations");
+    // `offer_team_skill_change`; 74 with `ai_memory` and `decide_held_memory`; 75 with `withdraw_skill`;
+    // 78 with `rename_folder` and `delete_folder`.
+    assert_eq!(MCP_READERS.len(), 78, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.
@@ -423,7 +424,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        514, // memory source readers; sorting a project into topics; +1 Fix now
+        516, // +1 Fix now; +2: renaming and deleting a folder; memory source readers; sorting a project into topics
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -431,7 +432,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        497, // +1: the person asks their Claude Code to fix one stretch of a page; +3: files as bytes for the web app; +1: who may use the hosted team-library Spaces; +1: sort a project into topics; +1: whole-memory reader; +2: AI-tool rule review waiting and answer; +2: an AI tool and a web app taking back their own waiting skill suggestions;  +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in; +4: three personal skill share receipts and one Bring in rule Undo; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again; +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken; +5: Remote Link status, reload, stop, test and notice
+        499, // +1: the person asks their Claude Code to fix one stretch of a page; +2: renaming and deleting a folder; +3: files as bytes for the web app; +1: who may use the hosted team-library Spaces; +1: sort a project into topics; +1: whole-memory reader; +2: AI-tool rule review waiting and answer; +2: an AI tool and a web app taking back their own waiting skill suggestions;  +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in; +4: three personal skill share receipts and one Bring in rule Undo; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again; +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken; +5: Remote Link status, reload, stop, test and notice
         "main builder entries"
     );
     assert_eq!(
@@ -650,7 +651,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        491 // +1: sort a project into topics (counts only); +1: whole-memory reader; +2: AI-tool rule review waiting and answer; +2: an AI tool and a web app taking back their own waiting skill suggestions;  +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in (a count and tool names); +4: three personal skill share receipts and one Bring in rule Undo, which carry no page markers; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again (counts only); +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1 whether a tab counts as the person (a yes or no); +1 the person's folder check. The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent; +2 one tool using the shared rules again; +2 AI-tool waiting offers and answer; +2 AI-tool waiting skills and answer; +2 a skill's new version shown and taken; +5 Remote Link status, reload, stop, test and notice.
+        493 // +2: renaming and deleting a folder; +1: sort a project into topics (counts only); +1: whole-memory reader; +2: AI-tool rule review waiting and answer; +2: an AI tool and a web app taking back their own waiting skill suggestions;  +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in (a count and tool names); +4: three personal skill share receipts and one Bring in rule Undo, which carry no page markers; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again (counts only); +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1 whether a tab counts as the person (a yes or no); +1 the person's folder check. The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent; +2 one tool using the shared rules again; +2 AI-tool waiting offers and answer; +2 AI-tool waiting skills and answer; +2 a skill's new version shown and taken; +5 Remote Link status, reload, stop, test and notice.
     );
 }
 

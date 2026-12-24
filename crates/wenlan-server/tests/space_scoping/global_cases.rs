@@ -312,6 +312,52 @@ pub async fn global_routes_enforce_scope_contracts() {
     assert!(!fixture._tmp.path().join("pages/Forbidden-folder").exists());
 
     executed.push((Method::Post, "/api/knowledge/folders"));
+
+    for (space, status) in [
+        (Some("work"), StatusCode::UNPROCESSABLE_ENTITY),
+        (None, StatusCode::OK),
+    ] {
+        let renamed = response_parts(
+            fixture
+                .send(
+                    HttpMethod::POST,
+                    "/api/knowledge/folders/rename",
+                    Some(serde_json::json!({"path": "Global-folder", "name": "Renamed-folder"})),
+                    space,
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(renamed.0, status);
+        assert_eq!(
+            fixture._tmp.path().join("pages/Renamed-folder").is_dir(),
+            space.is_none()
+        );
+    }
+    executed.push((Method::Post, "/api/knowledge/folders/rename"));
+
+    for (space, status) in [
+        (Some("work"), StatusCode::UNPROCESSABLE_ENTITY),
+        (None, StatusCode::OK),
+    ] {
+        let deleted = response_parts(
+            fixture
+                .send(
+                    HttpMethod::POST,
+                    "/api/knowledge/folders/delete",
+                    Some(serde_json::json!({"path": "Renamed-folder"})),
+                    space,
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(deleted.0, status);
+        assert_eq!(
+            fixture._tmp.path().join("pages/Renamed-folder").is_dir(),
+            space.is_some()
+        );
+    }
+    executed.push((Method::Post, "/api/knowledge/folders/delete"));
     for (uri, catalog_path) in [
         (
             "/api/skills/suggestions/missing-suggestion/apply",

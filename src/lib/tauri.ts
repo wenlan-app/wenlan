@@ -1540,6 +1540,7 @@ export interface ToolChangeSentLine {
   tools: string[];
   /** An AI tool's save Wenlan sent on by itself (UX-SKILL-50): `tool` is empty. */
   from_ai_tool?: boolean;
+  added?: boolean;
   answer?: "accepted" | "added" | "dismissed";
   at: number;
 }
@@ -3437,7 +3438,7 @@ export interface PendingRevisionItem {
   last_modified: number;
   target_kind: RevisionTargetKind;
   /** Why a page revision card needs review: "authored", "locked",
-   * "background" or "owned". Absent when the daemon cannot say (memory revisions, old cards). */
+   * "background", "owned" or "maybe_owned". Absent when the daemon cannot say (memory revisions, old cards). */
   review_reason?: string | null;
   /** With review_reason "follows": the title of the page this locked page follows. */
   follows_title?: string | null;
@@ -4022,7 +4023,8 @@ export async function restorePage(
   }
 }
 
-export interface KnowledgeFolder { path: string; parent_path: string; name: string; }
+/** `kept_by`: the Space, team, linked vault or section (Rules, Skills) whose own folder this is, so it is not renamed here. */
+export interface KnowledgeFolder { path: string; parent_path: string; name: string; kept_by?: "space" | "team" | "vault" | "section"; kept_name?: string; }
 export interface KnowledgeFoldersResponse { folders: KnowledgeFolder[]; truncated: boolean; }
 export function knowledgeFoldersList(): Promise<KnowledgeFoldersResponse> {
   return invoke("knowledge_folders_list");
@@ -4030,8 +4032,24 @@ export function knowledgeFoldersList(): Promise<KnowledgeFoldersResponse> {
 export function knowledgeFolderCreate(parentPath: string, name: string): Promise<{ path: string }> {
   return invoke("knowledge_folder_create", { parentPath, name });
 }
+export function knowledgeFolderRename(path: string, name: string): Promise<{ path: string }> {
+  return invoke("knowledge_folder_rename", { path, name });
+}
+/** Deletes a folder. One that holds pages is refused unless `archivePages`; see {@link folderPageCount}. */
+export function knowledgeFolderDelete(path: string, archivePages: boolean): Promise<{ path: string; archived_pages: number }> {
+  return invoke("knowledge_folder_delete", { path, archivePages });
+}
+/** How many pages a refused folder delete says the folder holds, or null for any other failure. */
+export function folderPageCount(error: unknown): number | null {
+  if (daemonErrorCode(error) !== "folder_has_pages") return null;
+  const count = daemonErrorValue(error, "pages");
+  return typeof count === "number" ? count : null;
+}
 export function pageMove(id: string, expectedStoragePath: string, folderPath: string, operationId: string): Promise<{ storage_path: string }> {
   return invoke("page_move", { id, expectedStoragePath, folderPath, operationId });
+}
+export function pageSetSpace(id: string, space: string | null, expectedVersion: number): Promise<{ version: number }> {
+  return invoke("page_set_space", { id, space, expectedVersion });
 }
 
 export interface CreatePageInput {
@@ -4130,6 +4148,11 @@ export function daemonErrorCode(error: unknown): string | null {
 }
 
 function daemonErrorField(error: unknown, field: "error" | "code"): string | null {
+  const value = daemonErrorValue(error, field);
+  return typeof value === "string" ? value : null;
+}
+
+export function daemonErrorValue(error: unknown, field: string): unknown {
   const text = pageDraftErrorText(error);
   const objectStart = text.indexOf("{");
   if (objectStart < 0) return null;
@@ -4140,8 +4163,7 @@ function daemonErrorField(error: unknown, field: "error" | "code"): string | nul
     return null;
   }
   if (typeof payload !== "object" || payload === null) return null;
-  const value = Reflect.get(payload, field);
-  return typeof value === "string" ? value : null;
+  return Reflect.get(payload, field);
 }
 
 /** The daemon's refusal of a Bring in Undo because the rules changed after

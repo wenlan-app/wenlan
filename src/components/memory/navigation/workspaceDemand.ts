@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext, useId, useLayoutEffect } from "react";
 
-/** The docked note list: 240px plus its 8px leading margin in wikiWorkspace.css. */
-export const WIKI_LIST_DOCKED_WIDTH = 248;
+/** The docked note list's leading margin in wikiWorkspace.css; its width is the person's. */
+export const WIKI_LIST_MARGIN = 8;
 /** The wiki-main container width at which the list stacks into the Notes dropdown (wikiWorkspace.css). */
 export const WIKI_LIST_STACK_MAX_WIDTH = 900;
 

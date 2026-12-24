@@ -248,6 +248,7 @@ describe("ReviewDialog page-target revision card", () => {
     ["locked", "en", "Reason: this page is set to Ask me first"],
     ["background", "en", "Reason: Wenlan steeped this automatically"],
     ["owned", "en", "Reason: the page has your edits"],
+    ["maybe_owned", "en", "Reason: Wenlan can’t tell whether you changed this page"],
     ["locked", "zh-Hant", "原因：這一頁設成了先問我"],
     ["background", "zh-Hans", "原因：文澜自动沉淀"],
     ["owned", "zh-Hant", "原因：頁面有你的修改"],

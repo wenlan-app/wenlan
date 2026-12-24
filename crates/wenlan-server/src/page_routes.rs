@@ -853,6 +853,80 @@ fn page_removal_error(error: wenlan_core::post_write::PageRemovalError, id: &str
     }
 }
 
+/// Why deleting its folder must leave a page where it is.
+pub(crate) enum FolderPageKept {
+    /// It cannot be archived by anyone.
+    Stays,
+    /// Only the person may: it holds their writing (UX-WHO-2).
+    Persons,
+}
+
+/// Whether this caller may archive the page with its folder, asked for every
+/// page before the first is archived. A page already archived whose file is
+/// still there may go: its move is finished.
+pub(crate) async fn folder_page_kept(
+    db: &Arc<wenlan_core::db::MemoryDB>,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<Option<FolderPageKept>, ServerError> {
+    let Some(page) = db.get_page(id).await? else {
+        return Ok(Some(FolderPageKept::Stays));
+    };
+    if page.status == "archived" {
+        return Ok(None);
+    }
+    if !wenlan_core::pages::is_active_file_page(&page)
+        || reject_entity_page_mutation(db, id).await.is_err()
+    {
+        return Ok(Some(FolderPageKept::Stays));
+    }
+    let agent = extract_agent_name(headers, None);
+    let person = page_remover(headers, &agent) == wenlan_core::post_write::PageRemover::Person;
+    Ok(
+        (!person && wenlan_core::post_write::page_holds_persons_work(db, &page).await?)
+            .then_some(FolderPageKept::Persons),
+    )
+}
+
+/// Archives one page of a folder being deleted, as `POST /archive` would for
+/// the same caller, or finishes an archive whose file is still in the folder.
+/// `false`: its file could not be moved out yet.
+pub(crate) async fn archive_folder_page(
+    state: &SharedState,
+    db: &Arc<wenlan_core::db::MemoryDB>,
+    root: &std::path::Path,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<bool, ServerError> {
+    let _rules = crate::skill_grow::RulesPageWrite::begin(state, Some(id)).await;
+    let agent = extract_agent_name(headers, None);
+    let remover = page_remover(headers, &agent);
+    let actor = remover_actor(&remover);
+    let session = crate::session_routes::extract_session_ref(headers);
+    let root = root.to_path_buf();
+    let Json(archived) = archive_page_for(
+        db,
+        Some(root.clone()),
+        id,
+        remover,
+        &actor,
+        None,
+        session.as_ref(),
+    )
+    .await?;
+    if archived.version.is_some() {
+        return Ok(archived.projection_status == Some(PageProjectionStatus::Synced));
+    }
+    let _lifecycle = PAGE_LIFECYCLE.lock().await;
+    let Some(page) = db.get_page(id).await? else {
+        return Ok(false);
+    };
+    wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root, db)
+        .archive_page_if_still_archived(db, id, page.version)
+        .await?;
+    Ok(page.status == "archived")
+}
+
 /// The archive both `POST /archive` and `DELETE` run.
 async fn archive_page_for(
     db: &Arc<wenlan_core::db::MemoryDB>,
@@ -3259,7 +3333,15 @@ async fn handle_refresh_page_inner(
     // A Fix now keeps the page's citation records instead of checking every
     // number again: nothing outside the stretch moved, so their sources and
     // checks still hold, and only the sentences it touched are not checked.
+    // A page with no source records at all (any "[3]" on it is plain text)
+    // keeps that: the fix writes no records and runs no check, as long as
+    // the numbers stay as they were.
+    let no_records = person_fix.is_some() && existing.citations.is_empty();
+    if no_records && !wenlan_core::citations::same_marker_numbers(&existing.content, &req.content) {
+        return Err(fix::markers_changed(Some(existing.version)));
+    }
     let carried = match person_fix {
+        _ if no_records => None,
         Some(_) => match wenlan_core::citations::carry_citations_over_one_change(
             &existing.content,
             &existing.citations,
@@ -3272,6 +3354,7 @@ async fn handle_refresh_page_inner(
         None => None,
     };
     let (checked_citations, citation_snapshots) = match carried {
+        _ if no_records => (None, Vec::new()),
         Some(records) => {
             let summary = wenlan_core::citations::carried_citation_summary(&records);
             let json = serde_json::to_string(&records).map_err(wenlan_core::WenlanError::from)?;

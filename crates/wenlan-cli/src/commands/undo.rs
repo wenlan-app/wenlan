@@ -478,7 +478,11 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             &line.id.clone(),
             line.at,
             UNDO_KEPT_SECS,
-            "skill change sent",
+            if line.from_ai_tool && line.added {
+                "skill added"
+            } else {
+                "skill change sent"
+            },
             name,
             (!line.tool.is_empty()).then(|| line.tool.clone()),
             Change::SkillSent(line),
@@ -667,8 +671,14 @@ async fn undo(
                         return Ok(None);
                     }
                     let undone = client.undo_rules_skill_update(&line.id).await?;
-                    let said = rulesync::sent_undone(line.from_ai_tool, &undone);
-                    (Some(skill(&undone.name)), said)
+                    let said = rulesync::sent_undone(line.from_ai_tool, line.added, &undone);
+                    let item = if line.from_ai_tool && line.added {
+                        // The skill is gone, so there is nothing to open.
+                        receipt(UpdatedKind::Skill, undone.name.clone(), "removed", None)
+                    } else {
+                        skill(&undone.name)
+                    };
+                    (Some(item), said)
                 }
                 Change::SkillRemoved(line) => {
                     if !rulesync::confirm(&rulesync::removed_undo_question(line))? {

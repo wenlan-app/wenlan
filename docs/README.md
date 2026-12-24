@@ -33,3 +33,4 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 - Windows Vulkan development and live verification: `windows-vulkan.md`
 - Eval sweep results and receipts: `eval-sweep-results.md`
 - Code signing and notarization for the desktop app: `code-signing.md`
+- What Wenlan protects and from whom, for security review (draft): `threat-model.md`

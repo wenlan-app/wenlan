@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 76 tools. The table below calls
+The local stdio surface is locked at exactly 78 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -70,6 +70,8 @@ queue.
 | --- | --- |
 | `list_folders` | Inspect physical wiki folders within the caller's scope |
 | `create_folder` | Create a navigation folder; local stdio only and unavailable to scoped connections |
+| `rename_folder` | Rename a folder where it is; its pages, drafts and files follow. A Space's, team's or linked vault's own folder is refused; local stdio only |
+| `delete_folder` | Delete a folder; one with pages asks first, and they move to Archived pages. A folder holding other files stays; local stdio only |
 | `move_page` | Move an active page with an expected-path guard, preserving identity and content; local stdio only |
 | `set_page_space` | Move one written page into a Space, or into no Space, with a version guard; names the sources it can no longer read; local stdio only |
 | `get_page_links` | Check incoming links and resolved outgoing target IDs |

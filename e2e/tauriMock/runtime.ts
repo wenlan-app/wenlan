@@ -249,6 +249,37 @@ export class TauriMockRuntime {
         if (this.folders.some(folder => folder.path === path)) throw new Error("Folder already exists");
         this.folders.push({path,parent_path:parentPath,name}); return {path};
       }
+      case "knowledge_folder_rename": {
+        const from = requiredString(command, args, "path");
+        const name = requiredString(command, args, "name");
+        const parent = from.split("/").slice(0, -1).join("/");
+        const to = parent ? `${parent}/${name}` : name;
+        if (!this.folders.some(folder => folder.path === from)) throw new Error("Folder missing");
+        if (to !== from && this.folders.some(folder => folder.path.toLowerCase() === to.toLowerCase() && folder.path !== from)) {
+          throw new Error(JSON.stringify({ error: `“${name}” is already there. Pick another name.`, code: "folder_name_taken" }));
+        }
+        const follow = (path: string) => path === from ? to : path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+        this.folders = this.folders.map(folder => ({ ...folder, path: follow(folder.path), parent_path: follow(folder.parent_path), name: folder.path === from ? name : folder.name }));
+        this.pages = this.pages.map(page => page.storage_path ? { ...page, storage_path: follow(page.storage_path) } : page);
+        return { path: to };
+      }
+      case "knowledge_folder_delete": {
+        const path = requiredString(command, args, "path");
+        const inside = (other: string | null | undefined) => !!other && other.startsWith(`${path}/`);
+        const held = this.pages.filter(page => page.status === "active" && inside(page.storage_path));
+        if (held.length && !requiredBoolean(command, args, "archivePages")) {
+          throw new Error(JSON.stringify({ error: "holds pages", code: "folder_has_pages", pages: held.length }));
+        }
+        this.pages = this.pages.map(page => held.includes(page) ? archiveFixturePage(page) : page);
+        this.folders = this.folders.filter(folder => folder.path !== path && !inside(folder.path));
+        return { path, archived_pages: held.length };
+      }
+      case "page_set_space": {
+        const id = requiredString(command, args, "id");
+        const space = stringValue(command, args, "space") || null;
+        this.pages = this.pages.map(page => page.id === id ? { ...page, space, version: page.version + 1 } : page);
+        return { version: this.pages.find(page => page.id === id)!.version };
+      }
       case "page_move": {
         const id = requiredString(command, args, "id");
         const expectedStoragePath = requiredString(command, args, "expectedStoragePath");
