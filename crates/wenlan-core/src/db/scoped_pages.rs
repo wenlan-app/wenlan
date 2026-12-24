@@ -23,6 +23,10 @@ const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 const PERSON_SAVES_SQL: &str = " AND p.status = 'active' \
     AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create')";
 
+/// How many of the person's newest saves are folded for the feed. Past it the
+/// list reads as cut short; a run reaching beyond it starts at the bound.
+const PERSON_SAVES_SCAN: i64 = 5_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedPageVersion {
     pub workspace: Option<String>,
@@ -334,11 +338,14 @@ impl MemoryDB {
         );
         let ids_json = serde_json::to_string(page_ids)
             .map_err(|e| WenlanError::VectorDb(format!("serialize feed page ids: {e}")))?;
-        // Folding needs every save of a page: a run is decided from its start.
-        let mut params = vec![
-            libsql::Value::Integer(if person_only { -1 } else { limit + 1 }),
-            libsql::Value::Text(ids_json),
-        ];
+        // Folding needs a page's saves back to a run's start, so the
+        // person's newest saves are read up to a bound, not just `limit`.
+        let read = if person_only {
+            PERSON_SAVES_SCAN
+        } else {
+            limit + 1
+        };
+        let mut params = vec![libsql::Value::Integer(read), libsql::Value::Text(ids_json)];
         params.extend(scope_value);
         let conn = self.conn.lock().await;
         let mut rows = conn.query(&sql, params).await.map_err(|e| {
@@ -369,12 +376,14 @@ impl MemoryDB {
                 at: row.get(3).unwrap_or_default(),
                 edited_by: row.get(4).unwrap_or_default(),
                 first_version: None,
+                first_at: None,
             });
         }
+        let scan_full = person_only && changes.len() as i64 >= read;
         if person_only {
             changes = crate::page_history::fold_version_changes(changes);
         }
-        let cut_short = changes.len() as i64 > limit;
+        let cut_short = scan_full || changes.len() as i64 > limit;
         changes.truncate(limit as usize);
         Ok((changes, cut_short, snapshot))
     }

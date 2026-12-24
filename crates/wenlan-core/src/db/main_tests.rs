@@ -50140,7 +50140,7 @@ async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
     let rows = |changes: Vec<wenlan_types::PageVersionChange>| {
         changes
             .into_iter()
-            .map(|c| (c.version, c.first_version))
+            .map(|c| (c.version, c.first_version, c.first_at))
             .collect::<Vec<_>>()
     };
 
@@ -50149,7 +50149,14 @@ async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
         .await
         .unwrap();
     assert!(!cut_short);
-    assert_eq!(rows(changes), vec![(7, None), (6, Some(5)), (3, Some(2))]);
+    assert_eq!(
+        rows(changes),
+        vec![
+            (7, None, None),
+            (6, Some(5), Some(300)),
+            (3, Some(2), Some(100))
+        ]
+    );
 
     // The limit counts runs: two runs fill it, and a third is left.
     let (changes, cut_short, _) = db
@@ -50157,7 +50164,10 @@ async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
         .await
         .unwrap();
     assert!(cut_short);
-    assert_eq!(rows(changes), vec![(7, None), (6, Some(5))]);
+    assert_eq!(
+        rows(changes),
+        vec![(7, None, None), (6, Some(5), Some(300))]
+    );
 }
 
 #[tokio::test]

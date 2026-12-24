@@ -513,6 +513,9 @@ pub struct PageVersionChange {
     /// version of the run. `version` is its last. None for a single version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_version: Option<i64>,
+    /// For such a run: when its first save was made. None for a single version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_at: Option<i64>,
 }
 
 /// The kind of item in a recent-activity feed entry.

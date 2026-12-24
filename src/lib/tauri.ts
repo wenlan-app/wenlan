@@ -5441,6 +5441,8 @@ export interface PageVersionChange {
   edited_by: string;
   /** Your saves listed as one change (UX-HIST-3): the run's first version; `version` is its last. */
   first_version?: number;
+  /** For such a run: when its first save was made. */
+  first_at?: number;
 }
 
 /** Your own page saves, newest first, from every Space; a run of saves is one entry. */

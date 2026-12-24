@@ -101,6 +101,7 @@ pub fn fold_version_changes(
     let mut out = Vec::new();
     for (page_id, saves) in by_page {
         let title = saves[0].title.clone();
+        let at_of: HashMap<i64, i64> = saves.iter().map(|save| (save.version, save.at)).collect();
         let items = saves
             .into_iter()
             .map(|save| PageHistoryItem {
@@ -128,6 +129,9 @@ pub fn fold_version_changes(
                     at: item.at,
                     edited_by: item.edited_by.unwrap_or_default(),
                     first_version: item.first_version,
+                    first_at: item
+                        .first_version
+                        .and_then(|first| at_of.get(&first).copied()),
                 }),
         );
     }

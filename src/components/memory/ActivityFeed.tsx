@@ -507,7 +507,8 @@ const isNamelessCreate = (item: AgentActivityItem, saves: PageVersionChange[]) =
 
 // The events the save rows stand for: those creates, and at most one more a
 // save, the closest in time. Events carry no version to match by; the version's
-// row is the one kept.
+// row is the one kept. A run of saves is one row, so it also stands for your
+// edits of its page from a minute before its first save to its last.
 function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): Set<AgentActivityItem> {
   const taken = new Set(events.filter((item) => isNamelessCreate(item, saves)));
   for (const save of saves) {
@@ -516,6 +517,12 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): S
       .filter((item) => !taken.has(item) && isSameSave(item, save))
       .sort((a, b) => apart(a) - apart(b));
     if (closest) taken.add(closest);
+    if (save.first_at === undefined) continue;
+    for (const item of events) {
+      if (item.action !== "page_grow" && !taken.has(item) && isThePerson(item.agent_name)
+        && item.timestamp >= save.first_at - 60 && item.timestamp <= save.at + 60
+        && item.opens?.some((open) => open.kind === "page" && open.id === save.page_id)) taken.add(item);
+    }
   }
   return taken;
 }
