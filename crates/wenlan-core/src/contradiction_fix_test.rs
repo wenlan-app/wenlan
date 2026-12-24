@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A changed decision reaches the pages that say the old one, one sentence at
+//! a time, through the automatic refresh.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+
+use crate::db::derived_space::SpaceFacts;
+use crate::db::tests::test_db;
+use crate::db::MemoryDB;
+use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
+use crate::prompts::PromptRegistry;
+use crate::refinery::run_redistill_page_slice;
+
+const BODY: &str = "Our banner says the living library.\n\n\
+    Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
+const FIXED: &str = "Our banner says one brain for you.\n\n\
+    Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
+const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "Our banner says one brain for you."}]}"#;
+
+/// A model that is set up and does not answer.
+const DOWN: &str = "down";
+const NOTHING: &str = r#"{"contradicted": []}"#;
+
+/// Answers the sentence check with `reply`, and any other call with a whole
+/// new page, so a whole-page rewrite would show.
+struct Model {
+    reply: &'static str,
+    checks: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl LlmProvider for Model {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if self.reply == DOWN {
+            return Err(LlmError::InferenceFailed("rate limited".into()));
+        }
+        if request.label.as_deref() != Some("things_read_page") {
+            return Ok("A page rewritten whole [1].".into());
+        }
+        self.checks.lock().unwrap().push(request.user_prompt);
+        Ok(self.reply.into())
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::OnDevice
+    }
+}
+
+async fn save(db: &MemoryDB, id: &str, text: &str, kind: &str, replaces: Option<&str>) {
+    db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: id.into(),
+        content: text.into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some(kind.into()),
+        space: Some("wenlan".into()),
+        supersedes: replaces.map(Into::into),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+}
+
+async fn page(db: &MemoryDB) {
+    db.create_space("wenlan", None, false).await.unwrap();
+    save(
+        db,
+        "old",
+        "The banner says the living library.",
+        "decision",
+        None,
+    )
+    .await;
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    db.insert_page(
+        "page_a",
+        "Banner",
+        None,
+        BODY,
+        None,
+        Some("wenlan"),
+        &["old"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("page_a", "confirmed")
+        .await
+        .unwrap();
+}
+
+/// Run the automatic refresh until it has nothing more to do.
+async fn refresh(db: &MemoryDB, reply: &'static str) -> Vec<String> {
+    let model = Arc::new(Model {
+        reply,
+        checks: Mutex::default(),
+    });
+    let llm: Arc<dyn LlmProvider> = model.clone();
+    for _ in 0..8 {
+        run_redistill_page_slice(db, Some(&llm), &PromptRegistry::default(), None)
+            .await
+            .unwrap();
+    }
+    let checks = model.checks.lock().unwrap().clone();
+    checks
+}
+
+#[tokio::test]
+async fn ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+
+    let checks = refresh(&db, ANSWER).await;
+
+    assert!(
+        checks[0].contains("replaces: The banner says the living library."),
+        "{}",
+        checks[0]
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+    assert_eq!(after.source_memory_ids, ["new"]);
+    assert_eq!(after.stale_reason, None);
+    // The old text is kept, so the change can be put back.
+    let history = db.list_page_history("page_a", 5).await.unwrap();
+    assert!(history.iter().any(|version| version.content == BODY));
+}
+
+#[tokio::test]
+async fn a_source_changed_in_its_own_words_is_left_to_the_whole_rewrite() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    // It may add something the page does not say yet.
+    db.update_memory("old", "The banner says one brain and has a picture.")
+        .await
+        .unwrap();
+    let stale = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(stale.stale_reason.as_deref(), Some("source_updated"));
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    };
+    let settled = super::settle_page(&db, &stale.id, &[], &model, None)
+        .await
+        .unwrap();
+    assert!(settled.is_none());
+    assert!(model.checks.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+    db.set_page_refresh_blocked_reason("page_a", "citation verification failed")
+        .await
+        .unwrap();
+    // Nobody settled this one, so it is not checked, however alike it reads.
+    save(
+        &db,
+        "idea",
+        "Maybe the banner says one brain.",
+        "decision",
+        None,
+    )
+    .await;
+    save(
+        &db,
+        "yes",
+        "The banner says one brain for you.",
+        "decision",
+        None,
+    )
+    .await;
+    said_yes(&db, "yes").await;
+
+    let checks = refresh(&db, ANSWER).await;
+
+    assert!(!checks.iter().any(|asked| asked.contains("Maybe")));
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+    assert_eq!(after.stale_reason, None);
+    assert_eq!(after.refresh_blocked_reason, None);
+}
+
+#[tokio::test]
+async fn ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    refresh(&db, ANSWER).await; // marks where to start
+    save(
+        &db,
+        "idea",
+        "The banner says one brain for you all.",
+        "decision",
+        None,
+    )
+    .await;
+    assert!(refresh(&db, ANSWER).await.is_empty());
+
+    save(
+        &db,
+        "yes",
+        "The banner says one brain for you.",
+        "decision",
+        None,
+    )
+    .await;
+    said_yes(&db, "yes").await;
+    let checks = refresh(&db, ANSWER).await;
+
+    assert_eq!(checks.len(), 1, "asked once: {checks:?}");
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+}
+
+#[tokio::test]
+async fn ux_hand_7_a_page_nothing_contradicts_is_checked_once_and_not_rewritten() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "new", "Teams come second.", "decision", Some("old")).await;
+
+    assert_eq!(refresh(&db, NOTHING).await.len(), 1);
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason, None);
+}
+
+#[tokio::test]
+async fn ux_hand_7_a_yes_to_an_older_decision_still_reaches_the_pages_close_to_it() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    refresh(&db, ANSWER).await; // marks where to start
+    let text = "The banner says one brain for you.";
+    save(&db, "first", text, "decision", None).await;
+    save(&db, "later", "We ship on Fridays.", "decision", None).await;
+    said_yes(&db, "later").await;
+    refresh(&db, NOTHING).await;
+
+    db.confirm_memory("first").await.unwrap();
+    // A model that does not answer loses nothing.
+    refresh(&db, DOWN).await;
+    let untouched = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(untouched.stale_reason, None);
+    assert!(
+        refresh(&db, ANSWER).await.is_empty(),
+        "waits before it asks again"
+    );
+    retry_now(&db).await;
+    refresh(&db, ANSWER).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+}
+
+#[tokio::test]
+async fn a_model_on_this_computer_is_shown_a_long_page_in_parts() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let long: String = (0..60)
+        .map(|n| format!("Line {n} says {}.\n\n", "more ".repeat(20)))
+        .collect();
+    // One no part has room for: the page is not called checked.
+    let long = format!("{long}Never shown {}.\n", "at all ".repeat(500));
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    db.insert_page(
+        "page_long",
+        "Long",
+        None,
+        &long,
+        None,
+        Some("wenlan"),
+        &["new"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_stale("page_long", "source_updated")
+        .await
+        .unwrap();
+    let stale = db.get_page("page_long").await.unwrap().unwrap();
+    let model = Model {
+        reply: NOTHING,
+        checks: Mutex::default(),
+    };
+    super::settle_page(&db, &stale.id, &[], &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let checks = model.checks.lock().unwrap();
+    assert_eq!(checks.len(), 3);
+    assert!(!checks.iter().any(|c| c.contains("Never shown")));
+    assert!((0..60).all(|n| checks.iter().any(|c| c.contains(&format!("Line {n} says")))));
+    let after = db.get_page("page_long").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
+#[tokio::test]
+async fn ux_hand_7_a_page_that_could_not_be_checked_is_tried_again_and_never_rewritten() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+
+    // Cut off, then naming a sentence the page does not have.
+    for unreadable in [
+        r#"{"contradicted": [{"sentence": 0, "po"#,
+        r#"{"contradicted": [{"sentence": 90, "point": 0, "text": "x"}]}"#,
+    ] {
+        assert_eq!(refresh(&db, unreadable).await.len(), 2, "asked once more");
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!(after.content, BODY);
+        assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+        retry_now(&db).await;
+    }
+
+    refresh(&db, ANSWER).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+    assert_eq!(after.stale_reason, None);
+}
+
+#[tokio::test]
+async fn an_edited_replacement_is_left_to_the_whole_rewrite() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    refresh(&db, ANSWER).await;
+    // Saved, and its page brought up to date, a while ago; then edited.
+    db.age_memories(7200).await;
+    db.update_memory("new", "The banner says one brain for you, with a picture.")
+        .await
+        .unwrap();
+
+    let stale = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(stale.stale_reason.as_deref(), Some("source_updated"));
+    let model = Model {
+        reply: NOTHING,
+        checks: Mutex::default(),
+    };
+    let settled = super::settle_page(&db, &stale.id, &[], &model, None).await;
+    assert!(settled.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_page_others_may_read_takes_only_from_its_own_space() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let page = db.get_page("page_a").await.unwrap().unwrap();
+    let private = SpaceFacts::nothing_shared();
+    // Nothing is known to be private when the sharing settings are unreadable.
+    let shared = SpaceFacts::default();
+    assert!(super::may_quote(&db, &private, &page, Some("elsewhere")).await);
+    assert!(!super::may_quote(&db, &shared, &page, Some("elsewhere")).await);
+    assert!(super::may_quote(&db, &shared, &page, Some("wenlan")).await);
+}
+
+/// Make every page that waits for another try due now.
+async fn retry_now(db: &MemoryDB) {
+    let mut all = super::all_unfinished(db).await.unwrap();
+    for (id, mut unfinished) in std::mem::take(&mut all) {
+        unfinished.after = unfinished.after.map(|_| 0);
+        super::set_unfinished(db, &id, Some(unfinished))
+            .await
+            .unwrap();
+    }
+}
+
+async fn said_yes(db: &MemoryDB, id: &str) {
+    let line = wenlan_types::conversations::ConversationLine {
+        speaker: wenlan_types::conversations::ConversationSpeaker::You,
+        text: "Yes, that one.".into(),
+        at: None,
+    };
+    db.keep_memory_said(id, &[line]).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_deleted_page_that_waited_holds_up_no_other() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    super::try_again(&db, "page_gone", 0, vec!["new".into()], 0)
+        .await
+        .unwrap();
+    let gone = super::Unfinished {
+        after: Some(0),
+        ..Default::default()
+    };
+    super::set_unfinished(&db, "page_gone", Some(gone))
+        .await
+        .unwrap();
+    refresh(&db, ANSWER).await;
+    assert_eq!(db.get_page("page_a").await.unwrap().unwrap().content, FIXED);
+    assert!(super::all_unfinished(&db).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_page_is_checked_against_an_edited_source_too() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "other", "Teams come first.", "decision", None).await;
+    db.age_memories(7200).await;
+    db.update_memory("old", "The banner says a library.")
+        .await
+        .unwrap();
+    db.set_page_refresh_blocked_reason("page_a", "citation verification failed")
+        .await
+        .unwrap();
+    let model = Model {
+        reply: NOTHING,
+        checks: Mutex::default(),
+    };
+    let also = [super::SettledPoint {
+        memory_id: "other".into(),
+        text: "Teams come first.".into(),
+        replaced: None,
+    }];
+    super::settle_page(&db, "page_a", &also, &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let checks = model.checks.lock().unwrap();
+    assert!(
+        checks[0].contains("The banner says a library."),
+        "{}",
+        checks[0]
+    );
+}
+
+#[tokio::test]
+async fn a_decision_that_waited_does_not_follow_a_page_to_another_space() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.create_space("elsewhere", None, false).await.unwrap();
+    save(&db, "new", "The banner says one brain.", "decision", None).await;
+    let waits = super::Unfinished {
+        points: vec!["new".into()],
+        after: Some(0),
+        ..Default::default()
+    };
+    super::set_unfinished(&db, "page_a", Some(waits))
+        .await
+        .unwrap();
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    };
+    let version = db.get_page("page_a").await.unwrap().unwrap().version;
+    db.set_page_space(
+        "page_a",
+        Some("elsewhere"),
+        version,
+        &crate::read_scope::ReadScope::Global,
+    )
+    .await
+    .unwrap();
+    assert!(super::settle_page(&db, "page_a", &[], &model, None)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(model.checks.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_page_that_waited_for_a_forgotten_decision_is_up_to_date_again() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.age_memories(7200).await;
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+    db.set_page_refresh_blocked_reason("page_a", super::HELD)
+        .await
+        .unwrap();
+    let waits = super::Unfinished {
+        points: vec!["forgotten".into()],
+        after: Some(0),
+        ..Default::default()
+    };
+    super::set_unfinished(&db, "page_a", Some(waits))
+        .await
+        .unwrap();
+    let model = Model {
+        reply: NOTHING,
+        checks: Mutex::default(),
+    };
+    super::settle_next_unfinished_page(&db, &model, None)
+        .await
+        .unwrap();
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason, None);
+    assert!(model.checks.lock().unwrap().is_empty());
+}
+
+/// The page waits for an edited source; a decision it does not cite changes
+/// one of its sentences meanwhile.
+#[tokio::test]
+async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_check() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.age_memories(7200).await;
+    db.update_memory("old", "The banner says a library.")
+        .await
+        .unwrap();
+    save(&db, "other", "The banner says one brain.", "decision", None).await;
+    let also = [super::SettledPoint {
+        memory_id: "other".into(),
+        text: "The banner says one brain.".into(),
+        replaced: None,
+    }];
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    };
+    let report = super::settle_page(&db, "page_a", &also, &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.changed, 1);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+    let changed = super::changed_sources(&db, &after).await.unwrap();
+    assert!(changed.points.iter().any(|p| p.memory_id == "old"));
+}
+
+/// A page in no Space, with a sentence the person wrote: the suggestion is
+/// filed instead of failing again and again.
+#[tokio::test]
+async fn a_page_in_no_space_gets_its_suggestion() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let version = db.get_page("page_a").await.unwrap().unwrap().version;
+    db.set_page_space(
+        "page_a",
+        None,
+        version,
+        &crate::read_scope::ReadScope::Global,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_required("page_a", true).await.unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    };
+    let report = super::settle_page(&db, "page_a", &[], &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((report.proposed, report.left), (1, 0));
+}

@@ -141,6 +141,7 @@ pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
 pub mod sessions;
+pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
 mod source_sync;
@@ -34536,7 +34537,8 @@ impl MemoryDB {
             })?;
             conn.execute(
                 "UPDATE pages
-                     SET source_memory_ids = ?1, stale_reason = 'source_removed', refresh_blocked_reason = NULL
+                     SET source_memory_ids = ?1, stale_reason = 'source_removed', refresh_blocked_reason = NULL,
+                         source_revision = COALESCE(source_revision, 0) + 1
                      WHERE id = ?2",
                 libsql::params![remaining_json, page_id],
             )
@@ -48472,6 +48474,7 @@ impl MemoryDB {
             // An imported chat turn is conversation text, not a memory the
             // person stated: there is nothing of theirs to confirm (UX-ADD-4).
             chat_turns::refuse_chat_turn_on_connection(&conn, source_id).await?;
+            settled_decisions::note_confirmation(&conn, source_id).await?;
         }
         let confirmed_int: i64 = if stability == "confirmed" { 1 } else { 0 };
         let rows_affected = if stability == "confirmed" {

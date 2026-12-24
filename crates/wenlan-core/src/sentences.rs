@@ -654,8 +654,7 @@ enum ProposalGrant {
     /// [`ask_ai_to_fix`] uses this; the HTTP propose route never does.
     PersonFlagged,
     /// A newer memory (its id) says the opposite of the sentence. Only
-    /// [`propose_contradicted_sentence`] uses this, from the night's reading
-    /// of a note a conversation read; the HTTP propose route never does. The
+    /// [`propose_contradicted_sentence`] uses this, from [`crate::contradiction_fix`]; the HTTP propose route never does. The
     /// memory must exist and stand now, and the proposal's `why` names it.
     ContradictedBy(String),
 }
@@ -671,8 +670,7 @@ enum ProposalGrant {
 /// `None` when nothing was filed because a proposal already waits on this
 /// sentence, or the person already rejected a night's proposal for it.
 ///
-/// Only the night (`wenlan-server`'s `things_read_pages`) may call this. It is
-/// `pub` because that caller lives in another crate; no route reaches it, and
+/// Only [`crate::contradiction_fix`] may call this. No route reaches it, and
 /// the HTTP propose route keeps using [`propose_sentence`].
 pub async fn propose_contradicted_sentence(
     db: &MemoryDB,
@@ -696,7 +694,11 @@ pub async fn propose_contradicted_sentence(
         }
     };
     let page = load_page(db, page_id).await?;
-    if !same_space(db, memory.space.as_deref(), page.space.as_deref()).await {
+    let cited = page.source_memory_ids.iter().any(|id| id == memory_id);
+    let space = memory.space.as_deref();
+    let allowed = same_space(db, space, page.space.as_deref()).await
+        || (cited && crate::contradiction_fix::may_quote_here(db, &page, space).await?);
+    if !allowed {
         return Err(WenlanError::Validation(format!(
             "contradicting_memory_other_space: memory {memory_id} is not in the page's Space"
         )));
