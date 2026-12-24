@@ -244,9 +244,9 @@ manifest's applicable checks must complete, the target evidence must disappear,
 and unrelated incompleteness may only match the prepared baseline. Otherwise
 remain `applied_unverified` and perform no further write.
 
-Call `mcp__plugin_wenlan_wenlan__lint_repair_verify` with manifest id/digest,
-apply receipt digest, fresh General, and Deep only when the manifest is
-Deep-backed. If another approved manifest
+Call `mcp__plugin_wenlan_wenlan__lint_repair_verify` with manifest id/digest
+and apply receipt digest. It uses the reports of the `lint` calls you just made,
+so paste no report. If another approved manifest
 remains, also pass its complete exact apply request as `next_apply`; this
 creates only a bounded daemon handoff reservation and does not replace its
 approval. Omit `next_apply` for the final approved manifest. Only a durable verification

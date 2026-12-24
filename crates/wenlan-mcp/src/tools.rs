@@ -760,6 +760,18 @@ impl LintReportCache {
         Some((cached.general_report.clone()?, cached.deep_report.clone()))
     }
 
+    /// Reports of the scope `lint` was last run for. An unfinished or failed
+    /// latest run gives nothing, never an older scope's report.
+    fn latest_reports(
+        &self,
+    ) -> Option<(
+        wenlan_types::lint::LintReport,
+        Option<wenlan_types::lint::LintReport>,
+    )> {
+        let cached = self.entries.back()?;
+        Some((cached.general_report.clone()?, cached.deep_report.clone()))
+    }
+
     fn take_reports_for_plan(
         &mut self,
         lint_scope: &wenlan_types::repair::RepairLintScope,
@@ -1264,13 +1276,13 @@ pub struct VerifyLintRepairParams {
     pub manifest_id: String,
     pub manifest_digest: String,
     pub apply_receipt_digest: String,
-    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
-    pub general_report: wenlan_types::lint::LintReport,
-    #[schemars(
-        with = "Option<std::collections::BTreeMap<String, serde_json::Value>>",
-        description = "Post-repair Deep report for Deep-backed manifests. Omit for General-only deterministic manifests."
-    )]
+    // `lint` answers in text, so the local MCP process supplies the reports it
+    // kept from the latest `lint` calls. These stay for callers that paste them.
     #[serde(default)]
+    #[schemars(skip)]
+    pub general_report: Option<wenlan_types::lint::LintReport>,
+    #[serde(default)]
+    #[schemars(skip)]
     pub deep_report: Option<wenlan_types::lint::LintReport>,
     #[schemars(description = "Exact next approved apply in the same displayed repair plan.")]
     #[serde(default)]
@@ -5438,13 +5450,33 @@ impl WenlanMcpServer {
             .map_err(|error: wenlan_types::repair::RepairContractError| {
                 McpError::invalid_params(error.to_string(), None)
             })?;
+        let (general_report, deep_report) = match (params.general_report, params.deep_report) {
+            (Some(general_report), deep_report) => (general_report, deep_report),
+            (None, Some(_)) => {
+                return Err(McpError::invalid_params(
+                    "deep_report requires general_report",
+                    None,
+                ));
+            }
+            (None, None) => self
+                .lint_report_cache
+                .lock()
+                .map_err(|_| McpError::internal_error("lint report cache poisoned", None))?
+                .latest_reports()
+                .ok_or_else(|| {
+                    McpError::invalid_params(
+                        "no finished lint report since the repair; run lint for the same scope, then call lint_repair_verify again",
+                        None,
+                    )
+                })?,
+        };
         let request =
             wenlan_types::repair::VerifyRepairRequest::try_new_with_optional_deep_and_next_apply(
                 params.manifest_id,
                 manifest_digest,
                 apply_receipt_digest,
-                params.general_report,
-                params.deep_report,
+                general_report,
+                deep_report,
                 next_apply,
             )
             .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
@@ -8679,7 +8711,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Record verification for an applied lint repair after rerunning complete General and applicable agent-assisted Deep lint. Rejects surviving target evidence, new actionable findings, stale reports, or any non-target state change. Local stdio only.",
+        description = "Record verification for an applied lint repair after rerunning complete General and applicable agent-assisted Deep lint for the same scope; it uses the reports of those lint calls. Rejects surviving target evidence, new actionable findings, stale reports, or any non-target state change. Local stdio only.",
         annotations(
             title = "Verify lint repair",
             read_only_hint = false,
@@ -14080,6 +14112,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn verify_uses_the_report_of_the_latest_lint_call() {
+        use wenlan_types::{
+            lint::{LintProfile, LintScope},
+            repair::RepairLintScope,
+        };
+        use wiremock::MockServer;
+
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        std::env::remove_var("WENLAN_SPACE");
+        crate::lock_state::init_from_env();
+        let mock = MockServer::start().await;
+        let mut server = make_server(TransportMode::Stdio, "agent", None);
+        server.client = WenlanClient::new(mock.uri());
+        let params = || -> VerifyLintRepairParams {
+            let digest = "a".repeat(64);
+            serde_json::from_value(serde_json::json!({
+                "manifest_id": "repair_550e8400-e29b-41d4-a716-446655440000",
+                "manifest_digest": digest,
+                "apply_receipt_digest": digest,
+            }))
+            .unwrap()
+        };
+
+        let refused = server.lint_repair_verify_impl(params()).await.unwrap_err();
+        assert!(refused.message.contains("run lint for the same scope"));
+
+        let scope = RepairLintScope::global();
+        let report = make_complete_lint_report(LintProfile::General, LintScope::global(), 1, None);
+        server
+            .lint_report_cache
+            .lock()
+            .unwrap()
+            .record_general(scope.clone(), report.clone());
+        let _ = server.lint_repair_verify_impl(params()).await;
+        let sent = mock.received_requests().await.unwrap();
+        assert_eq!(sent.len(), 1);
+        let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(
+            body["general_report"],
+            serde_json::to_value(&report).unwrap()
+        );
+
+        // A newer lint that never finished must not fall back to the old report.
+        server
+            .lint_report_cache
+            .lock()
+            .unwrap()
+            .begin_lint_call(&scope, LintProfile::General, false, false)
+            .unwrap();
+        assert!(server.lint_repair_verify_impl(params()).await.is_err());
+    }
+
+    #[tokio::test]
     async fn all_lint_repair_execution_calls_refuse_http_before_network() {
         let manifest_id = "repair_550e8400-e29b-41d4-a716-446655440000";
         let digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -14120,7 +14205,7 @@ mod tests {
                 manifest_id: manifest_id.to_string(),
                 manifest_digest: digest.to_string(),
                 apply_receipt_digest: digest.to_string(),
-                general_report: general,
+                general_report: Some(general),
                 deep_report: None,
                 next_apply: None,
             })
