@@ -50204,6 +50204,34 @@ async fn person_only_version_feed_lists_a_draft_the_person_published() {
 }
 
 #[tokio::test]
+async fn person_only_version_feed_leaves_out_a_publish_the_changelog_names_as_a_members() {
+    let (db, _dir) = test_db().await;
+    let draft = db
+        .create_page_draft("From a team", "", None, None)
+        .await
+        .unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    // How 0.24.2 stored a team share's title-only page: `publish`, the member
+    // named only in the changelog.
+    assert!(db
+        .record_page_writer(&page.id, page.version, "shared_person:member-1")
+        .await
+        .unwrap());
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert!(ids.is_empty(), "{ids:?}");
+}
+
+#[tokio::test]
 async fn person_only_version_feed_keeps_a_put_back_its_own_row() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();
