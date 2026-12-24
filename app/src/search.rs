@@ -3302,7 +3302,7 @@ pub async fn get_agent(
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn update_agent(
     state: tauri::State<'_, State>,
     name: String,
@@ -9714,6 +9714,54 @@ mod register_connected_agent_tests {
         assert!(!registered);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         held.abort();
+    }
+
+    /// Goes through Tauri's IPC, which expects camelCase argument keys unless
+    /// the command says otherwise; `updateAgent` in tauri.ts sends snake_case.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn update_agent_receives_the_snake_case_arguments_the_frontend_sends() {
+        let (client, request) = serve_status_once("200 OK", AGENT_JSON).await;
+        let state: State = Arc::new(RwLock::new(AppState {
+            client,
+            ..AppState::default()
+        }));
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![super::update_agent])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "update_agent".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: origin.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "name": "x",
+                    "agent_type": "cli",
+                    "trust_level": "review",
+                    "display_name": "My agent",
+                })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .expect("update_agent succeeds");
+
+        let sent = body_of(&request.await.unwrap());
+        assert_eq!(sent["agent_type"], "cli");
+        assert_eq!(sent["trust_level"], "review");
+        assert_eq!(sent["display_name"], "My agent");
     }
 }
 
