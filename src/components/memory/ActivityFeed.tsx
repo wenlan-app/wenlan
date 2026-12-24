@@ -496,8 +496,9 @@ function saveRow(save: PageVersionChange): ActivityRow {
 
 // An event that may stand for this save: your change to that page within a
 // minute of it. Another writer's event, or one with no name, keeps its row.
+// Growth is Wenlan's writing, never your save, so it keeps its row.
 const isSameSave = (item: AgentActivityItem, save: PageVersionChange) =>
-  ["page_create", "page_grow", "page_update"].includes(item.action)
+  ["page_create", "page_update"].includes(item.action)
   && isThePerson(item.agent_name)
   && Math.abs(item.timestamp - save.at) <= 60
   && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id);
@@ -513,7 +514,8 @@ const namelessCreateSave = (item: AgentActivityItem, saves: PageVersionChange[])
 
 // The events the save rows stand for, each with its save: those creates, and at
 // most one more a save, the closest in time. Events carry no version to match by;
-// the version's row is the one kept.
+// the version's row is the one kept. A run of saves is one row, so it also stands
+// for your edits of its page from a minute before its first save to its last.
 function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): Map<AgentActivityItem, PageVersionChange> {
   const taken = new Map<AgentActivityItem, PageVersionChange>();
   for (const item of events) {
@@ -526,6 +528,11 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): M
       .filter((item) => !taken.has(item) && isSameSave(item, save))
       .sort((a, b) => apart(a) - apart(b));
     if (closest) taken.set(closest, save);
+    if (save.first_at === undefined) continue;
+    for (const item of events) {
+      if (!taken.has(item) && isSameSave({ ...item, timestamp: save.at }, save)
+        && item.timestamp >= save.first_at - 60 && item.timestamp <= save.at + 60) taken.set(item, save);
+    }
   }
   return taken;
 }
@@ -1263,7 +1270,10 @@ function ActivityEntry({
     if (!queryClient.getQueryState(history.queryKey)?.isInvalidated) void queryClient.invalidateQueries(history);
   }, [feed.dataUpdatedAt, readsHistory, changedPageId, answeredAt, countsFrom, queryClient]);
   const changed: PageHistoryItem | undefined = !changedPageId ? undefined
-    : item.save ? { kind: "person_edit", at: item.save.at, version: item.save.version, edited_by: item.save.edited_by }
+    : item.save ? {
+      kind: "person_edit", at: item.save.at, version: item.save.version,
+      edited_by: item.save.edited_by, first_version: item.save.first_version,
+    }
     : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item, feed.data ?? [])
     : undefined;
   const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);

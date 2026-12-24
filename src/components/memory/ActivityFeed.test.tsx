@@ -1280,6 +1280,46 @@ describe("private Activity", () => {
     expect(revisionsMock.mock.calls).toEqual([["p1"]]);
   });
 
+  it("See what changed on a run of saves compares from before its first save to its last", async () => {
+    activityMock.mockResolvedValue([]);
+    versionsMock.mockResolvedValue([{ ...save("p1", 5, 10), first_version: 3 }]);
+    versionTextMock.mockImplementation(async (_page: string, version: number) => (version === 5 ? "kept new" : "kept old"));
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("history-change-text");
+    expect(versionTextMock.mock.calls).toEqual([["p1", 2], ["p1", 5]]);
+  });
+
+  it("never lets a save stand for growth, even when it is the closest event", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 3, timestamp: now - 100, agent_name: "person", action: "page_grow", opens: [{ kind: "page", id: "p1", title: "Page p1" }] }),
+    ]);
+    versionsMock.mockResolvedValue([save("p1", 2, 101)]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByRole("button", { name: "See what changed" });
+    expect(screen.getByText("Grew a page")).toBeInTheDocument();
+  });
+
+  it("lets a run of saves stand for your edits of its page across the run", async () => {
+    activityMock.mockResolvedValue([
+      change(1, 10, "person"), change(2, 210, "person"), change(3, 700, "person"), change(4, 300, "codex"),
+      // Archiving the page is no save: it keeps its row.
+      { ...change(5, 100, "person"), action: "page_archive" },
+    ]);
+    versionsMock.mockResolvedValue([{ ...save("p1", 5, 10), first_version: 3, first_at: now - 250 }]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByRole("button", { name: "See what changed" });
+    // The run's row, an edit from before the run, and the tool's edit.
+    expect(writers()).toEqual(["by you", "by you", "by Codex", "by you"]);
+  });
+
   it("counts a save as new until it was shown on an earlier visit, by page and version", async () => {
     activityMock.mockResolvedValue([read(1, 200, "Seen")]);
     versionsMock.mockResolvedValue([save("p1", 2, 100)]);
@@ -1328,6 +1368,7 @@ describe("private Activity", () => {
 
     await screen.findByRole("button", { name: "See what changed" });
     expect(screen.getByText("Grew a page")).toBeInTheDocument();
+
     expect(screen.getAllByText("Updated a page")).toHaveLength(1);
   });
 

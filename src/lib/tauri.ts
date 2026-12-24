@@ -5439,9 +5439,13 @@ export interface PageVersionChange {
   /** Unix seconds. */
   at: number;
   edited_by: string;
+  /** Your saves listed as one change (UX-HIST-3): the run's first version; `version` is its last. */
+  first_version?: number;
+  /** For such a run: when its first save was made. */
+  first_at?: number;
 }
 
-/** Your own page saves, one entry per stored version, newest first, from every Space. */
+/** Your own page saves, newest first, from every Space; a run of saves is one entry. */
 export async function listRecentVersionChanges(limit: number): Promise<PageVersionChange[]> {
   return invoke("list_recent_version_changes", { limit });
 }

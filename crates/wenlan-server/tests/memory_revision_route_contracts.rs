@@ -240,7 +240,27 @@ async fn per_version_person_only_limit_counts_your_saves_alone() {
             .unwrap();
     }
 
-    assert_eq!(own_saves(&router, 1).await, (vec![(page, 2)], false));
+    assert_eq!(
+        own_saves(&router, 1).await,
+        (vec![(page.clone(), 2)], false)
+    );
+
+    // Two more saves right away are one run: one row, naming where it starts.
+    for body in ["five", "six"] {
+        db.update_page_content(&page, body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    assert_eq!(own_saves(&router, 1).await, (vec![(page.clone(), 6)], true));
+    let (_, body): (StatusCode, serde_json::Value) = request_typed(
+        &router,
+        "/api/pages/recent-changes?per_version=true&person_only=true&limit=2",
+        None,
+    )
+    .await;
+    assert_eq!(body["changes"][0]["first_version"], 5, "{body}");
+    assert!(body["changes"][1].get("first_version").is_none(), "{body}");
+    assert_eq!(body["cut_short"], false);
 }
 
 #[derive(Debug, Deserialize)]
