@@ -669,6 +669,8 @@ fn ux_skill_55_undo_new_skill_preserves_other_declined_text() {
     save(&f, "second", "Accepted text.\n");
     let card = pending(&f).remove(0);
     review(&f, &card.id, Accept);
+    // An answered card is never the AI tool's own add: undoing it reopens the card.
+    assert!(lines(&f).iter().all(|line| !line.added));
     let receipt = lines(&f)
         .into_iter()
         .find(|line| line.answer.as_deref() == Some("added"))

@@ -364,7 +364,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     tool: String::new(),
                     tools: names(&flowed.tools),
                     from_ai_tool: true,
-                    added: flowed.before.is_empty(),
+                    added: flowed.answer.is_none() && flowed.before.is_empty(),
                     answer: flowed.answer.as_ref().map(|answer| {
                         if answer.dismissed {
                             "dismissed"
