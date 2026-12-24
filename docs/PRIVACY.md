@@ -4,7 +4,7 @@ Wenlan is a local-first personal memory system. This policy covers everything th
 
 ## What data Wenlan stores
 
-What you save, the pages made from it, and, if you set up a background model, Claude Code's and Codex's own memory notes. Wenlan does not otherwise monitor or scrape your machine for material to store.
+Only what you explicitly capture: decisions, lessons, observations, project context, and pages synthesized from those memories. Wenlan does not monitor or scrape your machine for material to store.
 
 It does keep a local record of its own use, in two tables of the same database that holds your memories. One table logs actions: searching, storing, refining, and forgetting. Each row names the action, which agent did it, when, which memories were involved, and a short description.
 
@@ -14,7 +14,7 @@ Three more places can hold your words. A capture Wenlan turned away, or stored b
 
 Some of this is cleared as you go: deleting a memory removes its read records, and `wenlan cleanup-legacy-captures` clears both tables. The words of a search are erased after 90 days, once a day while Wenlan runs, here and in the list of what a conversation looked up; that a search happened, when, by which agent and which memories it found stays. Nothing else in these two tables expires with age, so the rest of this history grows for the life of the install. A backup of the database that you or an update made earlier, and the older file copy Wenlan sets aside when it rebuilds a missing database, still hold the words they held then. Deleting the database, as described under "Data deletion" below, deletes it too.
 
-One other thing is automatic, and you switch it on yourself. When you connect a folder as a source, Wenlan watches it and reads changed files without asking again for each one -- it syncs that folder once at startup and then whenever a file in it changes. Choosing the folder is the consent; each individual file is not a separate prompt.
+One thing is automatic, and you switch it on yourself. When you connect a folder as a source, Wenlan watches it and reads changed files without asking again for each one -- it syncs that folder once at startup and then whenever a file in it changes. Choosing the folder is the consent; each individual file is not a separate prompt.
 
 ## Where data is stored
 

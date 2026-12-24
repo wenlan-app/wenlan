@@ -117,6 +117,18 @@ https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
 [匯入教學](docs/import-guide.zh-Hant.md)。
 
 <a id="what-makes-wenlan-distinct"></a>
+<a id="兩套生命週期一個持續維護的知識系統"></a>
+<a id="原子記憶"></a>
+<a id="持續維護的頁面"></a>
+<a id="與-obsidian-共存的本地-markdown"></a>
+<a id="持續更新知識並保留歷史"></a>
+<a id="這是什麼"></a>
+<a id="瀏覽與整理個人知識"></a>
+<a id="讓知識彼此連結"></a>
+<a id="探索你的個人知識圖譜"></a>
+<a id="從關鍵字語意與關聯找回正確內容"></a>
+<a id="用-ai-延續已有知識"></a>
+<a id="讓-ai-接續已有知識"></a>
 <a id="why-is-wenlan-different"></a>
 <a id="two-lifecycles"></a>
 <a id="two-lifecycles-one-maintained-knowledge-system"></a>
@@ -226,6 +238,7 @@ LongMemEval 的檢索結果。它衡量能否找到正確的已存知識，不�
 <a id="learn-more"></a>
 <a id="whats-new"></a>
 <a id="offline-queue-outbox"></a>
+<a id="離線佇列outbox"></a>
 
 <br>
 

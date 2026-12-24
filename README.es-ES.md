@@ -117,6 +117,17 @@ Funciona con Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI y otras herr
 [Guía de importación](docs/import-guide.md).
 
 <a id="what-makes-wenlan-distinct"></a>
+<a id="dos-ciclos-de-vida-un-sistema-de-conocimiento-mantenido"></a>
+<a id="memoria-atómica"></a>
+<a id="página-mantenida"></a>
+<a id="markdown-local-que-funciona-con-obsidian"></a>
+<a id="mantén-el-conocimiento-al-día-y-conserva-su-historial"></a>
+<a id="qué-es-esto"></a>
+<a id="explora-y-organiza-tu-conocimiento"></a>
+<a id="conecta-tu-conocimiento"></a>
+<a id="explora-tu-grafo-de-conocimiento-personal"></a>
+<a id="recuperación-a-través-de-palabras-significado-y-conexiones"></a>
+<a id="usa-tu-conocimiento-con-ia"></a>
 <a id="why-is-wenlan-different"></a>
 <a id="two-lifecycles"></a>
 <a id="two-lifecycles-one-maintained-knowledge-system"></a>
@@ -226,6 +237,7 @@ Recuperación en LongMemEval. Mide si se encuentra el conocimiento guardado corr
 <a id="learn-more"></a>
 <a id="whats-new"></a>
 <a id="offline-queue-outbox"></a>
+<a id="cola-offline-outbox"></a>
 
 <br>
 
