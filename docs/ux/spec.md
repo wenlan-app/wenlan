@@ -459,7 +459,9 @@ and wait for evidence that people need them.
   it has gone out of date. It never proposes a rewording. When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
-  version undoes it. The Lock still holds: a locked page still waits as a card.
+  version undoes it. A restore is never refused because sources no longer back
+  the old text; those citations are marked as weak. The Lock still holds: a
+  locked page still waits as a card.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.

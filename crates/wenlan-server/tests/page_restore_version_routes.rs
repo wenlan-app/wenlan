@@ -516,3 +516,42 @@ async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreada
     );
     assert_eq!(last_entry(&db, &id).await.edited_by, "person_asked");
 }
+
+/// The text was on the page before, so a source that does not back it marks
+/// its citation and does not keep the page from going back.
+#[tokio::test]
+async fn restore_version_puts_back_text_its_sources_no_longer_back() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    page_with_my_line(&router, &db).await;
+    let old = "Quarterly revenue tripled after the marketing launch [1].";
+    let id = common::create_page_fixture(&db, "Revenue", old, None, &SOURCES, "distilled").await;
+    let before = db.get_page(&id).await.unwrap().unwrap();
+    let write = |content: &str| {
+        json!({
+            "content": content,
+            "source_memory_ids": SOURCES,
+            "expected_version": before.version,
+        })
+    };
+    let uri = format!("/api/pages/{id}");
+    let put = |body| call(&router, Method::PUT, &uri, Some(body), Caller::Agent);
+    let (status, body) = put(write(&format!("{old} Again."))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = put(write("Tokio runs async tasks on a runtime [1].")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let changed = db.get_page(&id).await.unwrap().unwrap();
+    let (status, body) = restore(
+        &router,
+        &id,
+        json!({"version": before.version, "expected_version": changed.version}),
+        Caller::Agent,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(after.content, old);
+    assert!(after.citations.iter().all(|c| c.status != "verified"));
+}

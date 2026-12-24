@@ -1610,6 +1610,7 @@ async fn handle_create_page_inner(
         &citation_scope,
         &citation_targets,
         None,
+        false,
     )
     .await?;
     let (citations_json, citations_summary) = match checked {
@@ -3058,6 +3059,7 @@ async fn check_write_citations(
     scope: &wenlan_core::read_scope::ReadScope,
     targets: &[wenlan_types::pages::PdfCitationInput],
     current: Option<wenlan_core::citations::PageAsItStands<'_>>,
+    restoring: bool,
 ) -> Result<
     (
         Option<(String, String, String)>,
@@ -3067,7 +3069,7 @@ async fn check_write_citations(
 > {
     use wenlan_core::citations::WriteCitations;
     match wenlan_core::citations::check_write_citations_keeping(
-        db, content, source_ids, scope, current,
+        db, content, source_ids, scope, current, restoring,
     )
     .await?
     {
@@ -3332,6 +3334,7 @@ async fn handle_refresh_page_inner(
                 citations: &existing.citations,
                 source_ids: &existing.source_memory_ids,
             }),
+        restored_from.is_some(),
     )
     .await?;
     let citations_summary = checked_citations.as_ref().map(|(_, _, s)| s.clone());
@@ -3617,7 +3620,7 @@ async fn handle_refresh_page_inner(
 ///
 /// Put an earlier version's text and sources back as a new version. It is an
 /// AI tool's write and takes the same path as a refresh (version check,
-/// damage guard, an original's read-only body, citation checks, the Space
+/// damage guard, an original's read-only body, citation marks, the Space
 /// guard, the lock), and its history entry says "restored version N". A
 /// restore that would change or remove the person's sentences needs
 /// `person_asked`, the person's own words (UX-WHO-2); without it the restore

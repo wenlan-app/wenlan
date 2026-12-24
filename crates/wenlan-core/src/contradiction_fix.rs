@@ -169,7 +169,7 @@ pub async fn settle_page(
         let blocked = page.refresh_blocked_reason.is_some();
         let changed = changed_sources(db, &page).await?;
         let follows = db.page_has_basis(page_id).await?;
-        settles = blocked || !unfinished.points.is_empty() || (changed.only_replaced && !follows);
+        settles = blocked || (changed.only_replaced && !follows);
         if settles {
             points = changed.points;
             stays = changed.unreadable || follows;
@@ -217,8 +217,10 @@ pub async fn settle_page(
     let landed = i64::try_from(report.changed).unwrap_or(0);
     revision += landed;
     if report.left > 0 {
-        // It still says what a decision contradicts, whatever landed.
-        still_outdated(db, &page, true).await?;
+        // It still says what a decision contradicts, whatever landed. One that
+        // waits for its ordinary rewrite still gets that.
+        let held = settles || page.stale_reason.is_none();
+        still_outdated(db, &page, held).await?;
         try_again(db, page_id, revision, ids, unfinished.tries).await?;
     } else if settles && (stays || report.too_long > 0) {
         still_outdated(db, &page, true).await?;

@@ -34537,8 +34537,7 @@ impl MemoryDB {
             })?;
             conn.execute(
                 "UPDATE pages
-                     SET source_memory_ids = ?1, stale_reason = 'source_removed', refresh_blocked_reason = NULL,
-                         source_revision = COALESCE(source_revision, 0) + 1
+                     SET source_memory_ids = ?1, stale_reason = 'source_removed', refresh_blocked_reason = NULL
                      WHERE id = ?2",
                 libsql::params![remaining_json, page_id],
             )

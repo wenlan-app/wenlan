@@ -2032,7 +2032,7 @@ pub async fn check_write_citations(
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    check_write_citations_keeping(db, content, source_ids, scope, None).await
+    check_write_citations_keeping(db, content, source_ids, scope, None, false).await
 }
 
 /// [`check_write_citations`] for a write the person explicitly asked for.
@@ -2041,12 +2041,16 @@ pub async fn check_write_citations(
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
 /// their recorded citations, and only the changed ones are checked. A changed
 /// sentence citing an unreadable source is refused exactly as before.
+///
+/// `restoring`: the page puts back text it had before, so too few matches
+/// refuse nothing; the ones that don't match are marked as weak.
 pub async fn check_write_citations_keeping(
     db: &MemoryDB,
     content: &str,
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
     current: Option<PageAsItStands<'_>>,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     // Without sources a bracketed number is just text the writer typed.
     if source_ids.is_empty() {
@@ -2109,8 +2113,8 @@ pub async fn check_write_citations_keeping(
         })
         .collect();
     let mut checked = match &carried {
-        None => check_numbered_citations(content, &numbered, &chunks)?,
-        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks)?,
+        None => check_numbered_citations(content, &numbered, &chunks, restoring)?,
+        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, restoring)?,
     };
     if let Ok(WriteCitations::Checked {
         citations_json,
@@ -2185,9 +2189,10 @@ fn check_carried_citations(
     numbered: &[NumberedSource],
     carry: &CarriedCitations,
     chunks: &MemoryChunks,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
-    if RE_MARKER.is_match(&carry.changed) {
+    if !restoring && RE_MARKER.is_match(&carry.changed) {
         let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
@@ -2222,9 +2227,10 @@ fn check_numbered_citations(
     content: &str,
     numbered: &[NumberedSource],
     chunks: &MemoryChunks,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
-    if stats.insufficient_support() {
+    if !restoring && stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {
@@ -5008,6 +5014,7 @@ mod tests {
             "The daemon binds to port 7878 by default [2].",
             &sources,
             &MemoryChunks::new(),
+            false,
         )
         .unwrap();
         let Ok(WriteCitations::Checked {
@@ -5031,7 +5038,7 @@ mod tests {
         let content = "Quarterly revenue tripled after the marketing launch [1]. \
                        The cafeteria serves lunch at noon every weekday [2].";
         let Err(counts) =
-            check_numbered_citations(content, &sources, &MemoryChunks::new()).unwrap()
+            check_numbered_citations(content, &sources, &MemoryChunks::new(), false).unwrap()
         else {
             panic!("unsupported citations must be refused");
         };

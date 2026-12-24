@@ -154,6 +154,19 @@ async fn a_source_changed_in_its_own_words_is_left_to_the_whole_rewrite() {
         .await
         .unwrap();
     assert!(settled.is_none());
+
+    // Also when another decision could not be checked before.
+    let waits = super::Unfinished {
+        points: vec!["forgotten".into()],
+        ..Default::default()
+    };
+    super::set_unfinished(&db, "page_a", Some(waits))
+        .await
+        .unwrap();
+    let settled = super::settle_page(&db, &stale.id, &[], &model, None)
+        .await
+        .unwrap();
+    assert!(settled.is_none());
     assert!(model.checks.lock().unwrap().is_empty());
 }
 
@@ -300,7 +313,7 @@ async fn a_model_on_this_computer_is_shown_a_long_page_in_parts() {
         .await
         .unwrap()
         .unwrap();
-    let checks = model.checks.lock().unwrap();
+    let checks = model.checks.lock().unwrap().clone();
     assert_eq!(checks.len(), 3);
     assert!(!checks.iter().any(|c| c.contains("Never shown")));
     assert!((0..60).all(|n| checks.iter().any(|c| c.contains(&format!("Line {n} says")))));
