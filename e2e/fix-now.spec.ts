@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Page as WenlanPage } from "../src/lib/tauri";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { openPrimaryDestination } from "./helpers/primaryNavigation";
+import { openActivity, openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openWikiNote } from "./helpers/wikiWorkspace";
 import { installTauriMock } from "./tauriMock";
 
@@ -103,25 +103,6 @@ test("a refused fix says why and changes nothing", async ({ page }) => {
   await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
 });
 
-test("the page takes no typing while Claude Code answers", async ({ page }) => {
-  const defaults = createSpacesNavigationFixture();
-  await installTauriMock(page, {
-    locale: "en", rawActions: [], fixture: { ...defaults, pages: [fixture()] },
-    pageScenario: { fixNowReply: REPLY }, delays: { fix_page_range: 1500 },
-  });
-  await page.goto("/");
-  await openPrimaryDestination(page, "Docs");
-  await openWikiNote(page, TITLE);
-  await openBox(page);
-  await page.getByTestId("fix-now-note").fill("Tuesday");
-  await page.getByTestId("fix-now-button").click();
-  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
-  await page.locator(".cm-line", { hasText: "Bring a laptop" }).click();
-  await page.keyboard.type("typed while waiting ");
-  await expect(page.locator(".cm-content")).not.toContainText("typed while waiting");
-  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
-});
-
 async function openFixturePage(page: Page, pages: WenlanPage[], options: Parameters<typeof installTauriMock>[1]["pageScenario"] = {}, delays?: Record<string, number>) {
   const defaults = createSpacesNavigationFixture();
   const mock = await installTauriMock(page, {
@@ -135,41 +116,88 @@ async function openFixturePage(page: Page, pages: WenlanPage[], options: Paramet
   return mock;
 }
 
-test("a change from elsewhere after selecting is refused, never fixed in the wrong place", async ({ page }) => {
+/** What each fix request asked to rewrite. */
+function fixRequests(mock: Awaited<ReturnType<typeof installTauriMock>>) {
+  return mock.calls().filter((call) => call.command === "fix_page_range")
+    .map((call) => (call.args as { request: { text: string } }).request.text);
+}
+
+async function changeFromElsewhere(page: Page, content: string, expectedVersion: number) {
+  await page.evaluate(async ({ content, expectedVersion }) => {
+    await (window as unknown as { __wenlanTauriInvoke: (c: string, a: unknown) => Promise<unknown> })
+      .__wenlanTauriInvoke("update_page", { id: "fix-now-e2e", content, expectedVersion, callerId: "wenlan-app", operationId: `e2e-elsewhere-${expectedVersion}` });
+  }, { content, expectedVersion });
+}
+
+test("a change from elsewhere drops the box, fixes nothing, and a new selection fixes the right words", async ({ page }) => {
   const mock = await openFixturePage(page, [fixture()]);
   await openBox(page);
   await page.getByTestId("fix-now-note").fill("Tuesday");
   // Another tool adds a line above the selection; the editor has not seen it.
-  const changed = SOURCE.replace("We meet once", "A new first line.\n\nWe meet once");
-  await page.evaluate(async (content) => {
-    await (window as unknown as { __wenlanTauriInvoke: (c: string, a: unknown) => Promise<unknown> })
-      .__wenlanTauriInvoke("update_page", { id: "fix-now-e2e", content, expectedVersion: 3, callerId: "wenlan-app", operationId: "e2e-elsewhere" });
-  }, changed);
+  await changeFromElsewhere(page, SOURCE.replace("We meet once", "A new first line.\n\nWe meet once"), 3);
   await page.getByTestId("fix-now-button").click();
-  await expect(page.getByRole("alert")).toContainText("The page changed");
-  await expect(page.getByTestId("fix-now-note")).toBeFocused();
-  expect(mock.calls().some((call) => call.command === "fix_page_range")).toBe(false);
+  await expect(page.getByText("The page changed, so nothing was fixed. Select the text again.")).toBeVisible();
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  // Pressing Enter again changes nothing either.
+  await page.keyboard.press("Enter");
+  expect(fixRequests(mock)).toEqual([]);
+  // Selecting again keeps what was written and fixes exactly the selected line.
+  await expect(page.locator(".cm-line", { hasText: "A new first line." })).toBeVisible();
+  await openBox(page);
+  await expect(page.getByTestId("fix-now-note")).toHaveValue("Tuesday");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
+  expect(fixRequests(mock)).toEqual([LINE]);
 });
 
-test("leaving the page while Claude Code answers and coming back shows the fix with Undo", async ({ page }) => {
-  const other = { ...fixture(), id: "fix-now-other", title: "Reading list", content: "# Reading list\n\nTwo books.\n" };
-  await openFixturePage(page, [fixture(), other], {}, { fix_page_range: 1500 });
+test("a lost connection drops the box and says to check the page", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()]);
+  mock.failNext("fix_page_range", "HTTP POST /api/pages/fix-now-e2e/fix: error sending request");
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("The connection dropped. Check the page before you try again.")).toBeVisible();
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  expect(fixRequests(mock)).toEqual([LINE]);
+});
+
+test("Undo after a change from elsewhere puts nothing back and leaves no box", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()]);
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("fix-now-undo")).toBeVisible();
+  const saves = mock.calls().filter((call) => call.command === "update_page").length;
+  await changeFromElsewhere(page, SOURCE.replace(LINE, REPLY).replace("Bring a laptop", "Bring a laptop and a pen"), 4);
+  await page.getByTestId("fix-now-undo").click();
+  await expect(page.getByText("The page changed after the fix, so Undo would lose newer text.", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  // Only the change from elsewhere was saved; Undo wrote nothing.
+  expect(mock.calls().filter((call) => call.command === "update_page").length).toBe(saves + 1);
+});
+
+test("leaving for Activity while Claude Code answers and coming back shows the fix with Undo", async ({ page }) => {
+  await openFixturePage(page, [fixture()], {}, { fix_page_range: 1500 });
   await openBox(page);
   await page.getByTestId("fix-now-note").fill("Tuesday");
   await page.getByTestId("fix-now-button").click();
   await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
-  await openWikiNote(page, "Reading list");
-  await expect(page.locator(".cm-line", { hasText: "Two books." })).toBeVisible();
+  await openActivity(page);
   await page.waitForTimeout(1800);
+  await openPrimaryDestination(page, "Docs");
   await openWikiNote(page, TITLE);
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
   await expect(page.getByTestId("fix-now-undo")).toBeEnabled();
+  // The person's first own change puts the strip away at once.
   await page.locator(".cm-line", { hasText: "Bring a laptop" }).click();
   await page.keyboard.type("typing works ");
   await expect(page.locator(".cm-content")).toContainText("typing works");
+  await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
 });
 
-test("undo keys wait while Claude Code answers", async ({ page }) => {
+test("typing and every undo wait while Claude Code answers", async ({ page }) => {
   const mock = await openFixturePage(page, [fixture()], {}, { fix_page_range: 1500 });
   const laptop = page.locator(".cm-line", { hasText: "Bring a laptop" });
   await laptop.click();
@@ -180,11 +208,34 @@ test("undo keys wait while Claude Code answers", async ({ page }) => {
   await page.getByTestId("fix-now-note").fill("Tuesday");
   await page.getByTestId("fix-now-button").click();
   await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
-  await page.locator(".cm-content").focus();
+  await laptop.click();
+  await page.keyboard.type("typed while waiting ");
   await page.keyboard.press("ControlOrMeta+z");
-  await page.keyboard.press("ControlOrMeta+z");
+  // The browser's own undo (Edit menu, gestures) comes as beforeinput.
+  await page.locator(".cm-content").evaluate((node) => {
+    for (const inputType of ["historyUndo", "historyUndo"]) {
+      node.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }));
+    }
+  });
+  // Checked while it still answers: the fixed version redraws the page after.
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  await expect(page.locator(".cm-content")).toContainText("Extra words.");
+  await expect(page.locator(".cm-content")).not.toContainText("typed while waiting");
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
   await expect(page.locator(".cm-content")).toContainText("Extra words.");
+  await expect(page.locator(".cm-content")).not.toContainText("typed while waiting");
+});
+
+test("keyboard only: select, open the box, fix", async ({ page }) => {
+  await openFixturePage(page, [fixture()]);
+  await selectLine(page);
+  await expect(page.getByTestId("fix-now-open")).toHaveAttribute("aria-keyshortcuts", /\+Shift\+Enter$/);
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  await page.keyboard.type("Tuesday, south building");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
+  await expect(page.getByTestId("fix-now-undo")).toBeVisible();
 });
 
 test("after a fix, a new selection offers Fix now and puts the Fixed strip away", async ({ page }) => {

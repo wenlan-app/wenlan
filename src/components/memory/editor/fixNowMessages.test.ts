@@ -14,7 +14,7 @@ describe("Fix now messages", () => {
     for (const language of Object.values(resources)) {
       const errors: Record<string, string> = language.translation.pageDetail.fixNow.errors;
       for (const code of codes) expect(errors[fixNowErrorKey(code)], code).toBeTruthy();
-      for (const extra of ["other", "save", "lost", "undo", "undoChanged"]) expect(errors[extra], extra).toBeTruthy();
+      for (const extra of ["other", "save", "lost", "undoChanged"]) expect(errors[extra], extra).toBeTruthy();
     }
     expect(fixNowErrorKey("fix_something_new")).toBe("other");
   });

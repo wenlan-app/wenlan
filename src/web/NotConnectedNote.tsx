@@ -37,9 +37,13 @@ export function usePersonHere(): boolean {
 }
 
 /** The daemon's answer to whether this tab is the person, asked again when it comes back into view. */
+/** The last real answer, kept for a page drawn again (leaving for another
+ * section and coming back) and while a check goes unanswered. */
+let lastPersonAnswer: boolean | null = null;
+
 function usePersonAnswer(): boolean | null {
   const asks = isWebBuild() && !isTeamMemberMode();
-  const [answer, setAnswer] = useState<boolean | null>(null);
+  const [answer, setAnswer] = useState<boolean | null>(() => lastPersonAnswer);
   useEffect(() => {
     if (!asks) return;
     let live = true;
@@ -47,6 +51,9 @@ function usePersonAnswer(): boolean | null {
       void import("./live-invoke")
         .then(({ askPersonHere }) => askPersonHere())
         .then((person) => {
+          // No answer keeps the last one: a check that failed is not a no.
+          if (person === null) return;
+          lastPersonAnswer = person;
           if (live) setAnswer(person);
         }, () => {});
     };

@@ -22,6 +22,8 @@ export interface FixNowLabels {
   readonly waiting: string;
   /** The small close on the "Fixed" strip. */
   readonly close: string;
+  /** Said in place of the field when the selection is longer than a fix takes. */
+  readonly tooLong: string;
 }
 
 export interface FixNowDone {
@@ -35,8 +37,9 @@ export interface FixNowDone {
 export interface FixNowSettings {
   readonly labels: FixNowLabels;
   readonly phase: "idle" | "working" | "undoing";
-  /** The stretch being fixed, kept while Claude Code answers. */
-  readonly pinned: { readonly from: number; readonly to: number } | null;
+  /** The stretch being fixed, and the exact page text it was selected in.
+   * Its box shows only while the page still reads exactly so. */
+  readonly pinned: { readonly from: number; readonly to: number; readonly text: string } | null;
   readonly error: string | null;
   /** Why Fix now cannot run on this page, shown in place of the field. */
   readonly unavailable: string | null;
@@ -51,9 +54,19 @@ export interface FixNowSettings {
 
 export const setFixNow = StateEffect.define<FixNowSettings | null>();
 
+/** Longest selection a fix takes, in characters (`MAX_SELECTION_CHARS` in the daemon's fix route). */
+const MAX_SELECTION_CHARS = 2_000;
+
+/** A change the person made themself, typing, pasting, undo or redo. */
+function ownChange(tr: Transaction): boolean {
+  return tr.docChanged && tr.annotation(Transaction.userEvent) !== undefined;
+}
+
 const fixNowField = StateField.define<FixNowSettings | null>({
   create: () => null,
   update(value, transaction) {
+    // The person's first own change after a fix puts the strip away at once.
+    if (value?.done && ownChange(transaction)) value = { ...value, done: null };
     for (const effect of transaction.effects) {
       if (effect.is(setFixNow)) value = effect.value;
     }
@@ -81,14 +94,40 @@ const viewField = StateField.define<FixNowView>({
     for (const effect of transaction.effects) {
       if (effect.is(setOpen)) open = effect.value;
       if (effect.is(setSettled)) settled = effect.value;
+      // A fix that was dropped (the page changed, the connection dropped)
+      // takes its box along: the words have to be selected again.
+      if (effect.is(setFixNow) && !effect.value?.pinned && transaction.startState.field(fixNowField, false)?.pinned) open = null;
     }
     return open === value.open && settled === value.settled ? value : { open, settled };
   },
 });
 
-/** Whether Claude Code is answering: the page takes no change then, undo included. */
-export function fixNowWorking(state: EditorState): boolean {
-  return state.field(fixNowField, false)?.phase === "working";
+/** Whether a fix or its Undo is running: the page takes no change then, undo included. */
+export function fixNowBusy(state: EditorState): boolean {
+  const phase = state.field(fixNowField, false)?.phase;
+  return phase !== undefined && phase !== "idle";
+}
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** Opens the box for the selection from the keyboard. */
+const OPEN_KEY = "Mod-Shift-Enter";
+const OPEN_KEY_ARIA = isMac ? "Meta+Shift+Enter" : "Control+Shift+Enter";
+const OPEN_KEY_TEXT = isMac ? "\u2318\u21e7\u21a9" : "Ctrl+Shift+Enter";
+
+/** The box for the selection, when a fix can be asked for it. */
+function openable(state: EditorState): { from: number; to: number } | null {
+  const settings = state.field(fixNowField, false);
+  const selection = state.selection.main;
+  if (!settings || settings.pinned || settings.phase !== "idle" || state.field(viewField).open) return null;
+  if (selection.empty || state.sliceDoc(selection.from, selection.to).trim() === "") return null;
+  return { from: selection.from, to: selection.to };
+}
+
+function openBox(view: EditorView, range: { from: number; to: number }) {
+  const settings = view.state.field(fixNowField);
+  view.dispatch({ effects: setOpen.of(range) });
+  // After a fix, opening a new box puts the "Fixed" strip away.
+  if (settings?.done) settings.onClose();
 }
 
 function closeBox(view: EditorView, settings: FixNowSettings) {
@@ -116,7 +155,9 @@ class AskWidget extends WidgetType {
 
   toDOM(view: EditorView) {
     const { settings, from, to } = this;
-    if (settings.unavailable) {
+    const tooLong = [...view.state.sliceDoc(from, to)].length > MAX_SELECTION_CHARS;
+    const unavailable = settings.unavailable ?? (tooLong ? settings.labels.tooLong : null);
+    if (unavailable) {
       const root = document.createElement("div");
       root.className = "cm-fix-now cm-fix-now--unavailable";
       root.dataset.testid = "fix-now-box";
@@ -130,7 +171,7 @@ class AskWidget extends WidgetType {
       });
       const reason = document.createElement("p");
       reason.className = "cm-fix-now-reason";
-      reason.textContent = settings.unavailable;
+      reason.textContent = unavailable;
       root.append(reason);
       return root;
     }
@@ -284,7 +325,12 @@ function buildDecorations(state: EditorState, settings: FixNowSettings | null): 
     ranges.push(fixedText.range(done.from, done.to));
     return Decoration.set(ranges, true);
   }
-  const range = settings.pinned ?? state.field(viewField).open;
+  const { pinned } = settings;
+  // A pinned box belongs to the exact text it was selected in; on any other
+  // text its offsets mean other words, so it is not drawn.
+  const kept = pinned && state.doc.length === pinned.text.length && state.doc.toString() === pinned.text ? pinned : null;
+  if (pinned && !kept) return Decoration.none;
+  const range = kept ?? state.field(viewField).open;
   if (!range || range.to > state.doc.length) return Decoration.none;
   const error = settings.pinned ? settings.error : null;
   ranges.push(Decoration.widget({ block: true, side: 1, widget: new AskWidget(range.from, range.to, settings, error) })
@@ -295,16 +341,13 @@ function buildDecorations(state: EditorState, settings: FixNowSettings | null): 
 /** The floating button, at the end of a settled selection when no box is open. */
 function fixButton(state: EditorState): Tooltip | null {
   const settings = state.field(fixNowField);
-  const view = state.field(viewField);
+  const range = openable(state);
+  // After a fix, a new selection still offers it.
+  if (!settings || !range || !state.field(viewField).settled) return null;
   const selection = state.selection.main;
-  // After a fix, a new selection still offers it; opening it puts the
-  // "Fixed" strip away.
-  if (!settings || settings.pinned || settings.phase !== "idle") return null;
-  if (view.open || !view.settled || selection.empty || state.sliceDoc(selection.from, selection.to).trim() === "") return null;
-  const { from, to } = selection;
   return {
     pos: selection.head,
-    above: selection.head === from,
+    above: selection.head === range.from,
     arrow: false,
     create: (editor) => {
       const dom = document.createElement("div");
@@ -314,11 +357,12 @@ function fixButton(state: EditorState): Tooltip | null {
       button.className = "cm-fix-now-open";
       button.dataset.testid = "fix-now-open";
       button.textContent = settings.labels.fix;
+      button.title = `${settings.labels.fix} (${OPEN_KEY_TEXT})`;
+      button.setAttribute("aria-keyshortcuts", OPEN_KEY_ARIA);
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", (event) => {
         event.preventDefault();
-        editor.dispatch({ effects: setOpen.of({ from, to }) });
-        if (settings.done) settings.onClose();
+        openBox(editor, range);
       });
       dom.append(button);
       return { dom };
@@ -366,6 +410,12 @@ const settleWatcher = ViewPlugin.fromClass(class {
     if (refused) this.refocusUntil = Date.now() + 1000;
     const redrawn = update.docChanged && Date.now() < this.refocusUntil;
     if (opened || refused || redrawn) this.focusBox();
+    // Fixed, or dropped: the box is gone, so the page takes the keys again.
+    if (before?.pinned && !after?.pinned) this.view.focus();
+    if (before?.done && update.transactions.some(ownChange)) {
+      const settings = before;
+      queueMicrotask(() => settings.onClose());
+    }
   }
 
   private refocusUntil = 0;
@@ -394,13 +444,31 @@ export function fixNow(initial: FixNowSettings | null): Extension {
     // While Claude Code answers, the person's typing waits: a change of their
     // own would make the fix come back as "page changed". Undo and redo skip
     // the filter, so their keys are taken here too.
-    Prec.highest(keymap.of(["Mod-z", "Mod-y", "Mod-Shift-z"].map((key) => ({
-      key,
-      run: (view: EditorView) => fixNowWorking(view.state),
-    })))),
+    Prec.highest(keymap.of([
+      ...["Mod-z", "Mod-y", "Mod-Shift-z"].map((key) => ({
+        key,
+        run: (view: EditorView) => fixNowBusy(view.state),
+      })),
+      {
+        key: OPEN_KEY,
+        run: (view: EditorView) => {
+          const range = openable(view.state);
+          if (range) openBox(view, range);
+          return Boolean(range);
+        },
+      },
+    ])),
+    // The browser's own undo and redo (menu, gestures) and every other input
+    // come as beforeinput; undo's own change skips the filter below.
+    Prec.highest(EditorView.domEventHandlers({
+      beforeinput(event, view) {
+        if (!fixNowBusy(view.state)) return false;
+        event.preventDefault();
+        return true;
+      },
+    })),
     EditorState.transactionFilter.of((tr) =>
-      tr.docChanged && tr.annotation(Transaction.userEvent) !== undefined
-        && tr.startState.field(fixNowField)?.phase === "working" ? [] : tr),
+      ownChange(tr) && fixNowBusy(tr.startState) ? [] : tr),
     EditorView.decorations.compute(["doc", "selection", fixNowField, viewField], (state) =>
       buildDecorations(state, state.field(fixNowField))),
     EditorView.theme({
