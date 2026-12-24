@@ -407,12 +407,11 @@ async fn restore_version_of_a_page_outside_the_callers_space_reads_as_missing() 
     );
 }
 
-/// UX-WHO-2 over HTTP: a one-line change the person asked for lands even
-/// though the page also cites a source its Space can no longer read, because
-/// the sentence citing it is left as it was. Changing that sentence is still
-/// refused, and so is the same write without the person's words.
+/// UX-WHO-2 over HTTP: an AI tool's one-line change lands even though the page
+/// also cites a source its Space can no longer read, because the sentence
+/// citing it is left as it was. Changing that sentence is still refused.
 #[tokio::test]
-async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() {
+async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();
     let (router, _tmp, db) = common::test_app_no_gate().await;
@@ -478,23 +477,17 @@ async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreada
 
     let asked = cited.replace("Status: draft.", "Status: replaced by the new page.");
     let uri = format!("/api/pages/{id}");
-    let write = |content: String, person_asked: Option<&'static str>| {
-        let mut request = json!({
+    let write = |content: String| {
+        let request = json!({
             "content": content,
             "source_memory_ids": sources,
             "expected_version": before.version,
         });
-        if let Some(quote) = person_asked {
-            request["person_asked"] = json!(quote);
-        }
         call(&router, Method::PUT, &uri, Some(request), Caller::Agent)
     };
-    let (status, body) = write(asked.clone(), None).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.to_string().contains("source_read_refused"), "{body}");
 
     let reworded = asked.replace("forget the tags", "never use the tags");
-    let (status, body) = write(reworded, Some(QUOTE)).await;
+    let (status, body) = write(reworded).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(body.to_string().contains("positions=2 "), "{body}");
     assert_eq!(
@@ -502,7 +495,7 @@ async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreada
         before.version
     );
 
-    let (status, body) = write(asked.clone(), Some(QUOTE)).await;
+    let (status, body) = write(asked.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let landed = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(landed.content, asked);
@@ -514,5 +507,5 @@ async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreada
         landed.citations[1].cited_digest,
         before.citations[1].cited_digest
     );
-    assert_eq!(last_entry(&db, &id).await.edited_by, "person_asked");
+    assert_eq!(last_entry(&db, &id).await.edited_by, "agent_refresh");
 }

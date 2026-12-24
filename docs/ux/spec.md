@@ -445,8 +445,9 @@ and wait for evidence that people need them.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
-  Such a change is not refused because the page also cites sources its Space
-  can no longer read: sentences the change leaves as they were keep their
+  No rewrite of a page is refused because the page also cites sources its
+  Space can no longer read, whether you asked for the change or the AI tool
+  read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
   sources. A changed sentence citing an unreadable source is still refused.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your

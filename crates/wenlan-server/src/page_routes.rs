@@ -3367,10 +3367,10 @@ async fn handle_refresh_page_inner(
                 &req.source_memory_ids,
                 &citation_scope,
                 &req.citation_targets,
-                // A write the person asked for may leave sentences citing
-                // sources this Space can no longer read, as long as it does
-                // not change them.
-                person_asked
+                // A write that says which version it read may leave
+                // sentences citing sources this Space can no longer read, as
+                // long as it does not change them.
+                req.expected_version
                     .is_some()
                     .then(|| wenlan_core::citations::PageAsItStands {
                         body: &existing.content,

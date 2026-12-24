@@ -1038,13 +1038,13 @@ async fn manual_reference_retention_page_write_preserves_three_targets_unevaluat
     }
 }
 
-/// UX-WHO-2: a write the person asked for is not refused because the page
+/// UX-WHO-2: a rewrite of a page that was read first is not refused because it
 /// also cites a source its Space can no longer read, as long as the write
 /// leaves the sentence citing it as it was. That sentence keeps its recorded
 /// citation; a changed sentence citing the unreadable source is still refused,
 /// and so is every other write.
 #[tokio::test]
-async fn a_person_asked_write_keeps_unchanged_sentences_citing_an_unreadable_source() {
+async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
     use crate::citations::{check_write_citations_keeping, PageAsItStands};
     let (db, _dir) = fixture().await;
     let scope = ReadScope::Space("Research".into());
@@ -1079,7 +1079,7 @@ async fn a_person_asked_write_keeps_unchanged_sentences_citing_an_unreadable_sou
     };
     let asked = body.replace("Status: draft.", "Status: replaced by the new page.");
 
-    // Without the person's request the write is refused, as before.
+    // Without the page it replaces, the write is refused.
     let refused = check_write_citations_keeping(&db, &asked, &source_ids, &scope, None)
         .await
         .err()

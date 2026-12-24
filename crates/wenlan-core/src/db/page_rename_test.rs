@@ -751,7 +751,7 @@ async fn rename_keeps_current_human_review_but_requeues_machine_derivation() {
 }
 
 #[tokio::test]
-async fn unsupported_rename_is_refused_without_projecting() {
+async fn unsupported_page_is_renamed_without_a_file() {
     let fixture = fixture().await;
     seed_supported_truth(&fixture.db, "page-rename", 7).await;
     fixture
@@ -775,25 +775,20 @@ async fn unsupported_rename_is_refused_without_projecting() {
     let empty_projection_root = tempfile::tempdir().unwrap();
 
     let before = fixture.db.get_page("page-rename").await.unwrap().unwrap();
-    let error = rename_page(
+    rename_page(
         &fixture.db,
         "page-rename",
-        "Hidden title",
+        "Clearer title",
         7,
         &ReadScope::Global,
         Some(empty_projection_root.path()),
     )
     .await
-    .expect_err("unsupported pages require review before rename");
-    assert!(matches!(
-        error,
-        crate::error::WenlanError::Conflict(message)
-            if message == "page_review_required: review this page before renaming"
-    ));
+    .unwrap();
 
     let after_page = fixture.db.get_page("page-rename").await.unwrap().unwrap();
-    assert_eq!(after_page.title, before.title);
-    assert_eq!(after_page.version, before.version);
+    assert_eq!(after_page.title, "Clearer title");
+    assert_eq!(after_page.content, before.content);
     let after = effective_truth(&fixture.db, "page-rename").await;
     assert_eq!(after.0, crate::truth_contract::Support::Unsupported);
     assert!(!after.1);

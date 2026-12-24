@@ -1923,8 +1923,8 @@ fn refusal_for_positions(
     ))
 }
 
-/// The page as it stands, for a write the person explicitly asked for
-/// (UX-WHO-2). Such a write may keep sources the page's Space can no longer
+/// The page as it stands, for a write that read it first (UX-WHO-2). Such a
+/// write may keep sources the page's Space can no longer
 /// read, as long as it leaves every sentence citing them exactly as it was:
 /// those sentences keep their recorded citations, and only what the write
 /// changed is checked against its sources.
@@ -2035,7 +2035,7 @@ pub async fn check_write_citations(
     check_write_citations_keeping(db, content, source_ids, scope, None).await
 }
 
-/// [`check_write_citations`] for a write the person explicitly asked for.
+/// [`check_write_citations`] for a rewrite of a page the writer read first.
 /// When some named sources cannot be read where the page lives, the write is
 /// still accepted if each of those sources was already on the page and no
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
