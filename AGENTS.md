@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Wenlan is a local-first agent memory system. `ARCHITECTURE.md` shows how the
-daemon, CLI, shared types, core, MCP server and Tauri desktop app fit together.
+parts fit together. Before reopening a big choice, read `docs/decisions.md`.
 
 ## Start here
 
