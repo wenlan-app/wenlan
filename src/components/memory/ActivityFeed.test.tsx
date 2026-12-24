@@ -127,16 +127,17 @@ describe("ActivityFeed i18n", () => {
       activity({ id: 1, agent_name: "cursor", action: "page_read" }),
     ]);
 
-    renderActivityFeed(undefined, { spaces: ["alpha", "beta"] });
+    renderActivityFeed(vi.fn(), { spaces: ["alpha", "beta"] });
 
     await waitFor(() => expect(activityMock).toHaveBeenCalled());
     for (const call of activityMock.mock.calls) expect(call[4]).toEqual(["alpha", "beta"]);
     // The background work is the whole library's.
     expect(screen.queryByTestId("activity-now")).toBeNull();
-    // Tools that wrote nothing here, and the whole-library check, stay off.
+    // Tools that wrote nothing here, and the whole-library check and review, stay off.
     expect(await screen.findByRole("option", { name: "Codex" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Claude Code" })).toBeNull();
     expect(screen.queryByRole("button", { name: i18n.t("knowledgeCheck.title") })).toBeNull();
+    expect(screen.queryByRole("button", { name: i18n.t("home.reviewPageChanges") })).toBeNull();
   });
 
   it("says a team's side failed to load, with a retry, rather than no activity", async () => {
@@ -154,13 +155,14 @@ describe("ActivityFeed i18n", () => {
   it("shows a team's side as loading while its team loads, never as no activity", async () => {
     activityMock.mockResolvedValue([]);
 
-    renderActivityFeed(undefined, { spaces: [], spacesLoading: true });
+    renderActivityFeed(vi.fn(), { spaces: [], spacesLoading: true });
 
     // Once the (empty) event answer is in, the side still reads as loading.
     await waitFor(() => expect(activityMock).toHaveBeenCalled());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(screen.getByText(i18n.t("activityStatus.eventsLoading"))).toBeInTheDocument();
     expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
+    expect(screen.queryByRole("button", { name: i18n.t("home.reviewPageChanges") })).toBeNull();
   });
 
   it("never puts a teammate's tool under You, even one this computer lists as connected", async () => {
