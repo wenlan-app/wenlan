@@ -459,7 +459,6 @@ export function fixNow(initial: FixNowSettings | null): Extension {
         boxShadow: "0 0 0 2px var(--mem-focus-ring)",
       },
       ".cm-fix-now-close": {
-        marginLeft: "auto",
         padding: "0 6px",
         border: "none",
         background: "transparent",
