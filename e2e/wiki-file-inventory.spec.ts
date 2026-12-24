@@ -230,11 +230,18 @@ test("Cmd-click adds a tab beside the open page, and the middle button closes on
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
   await page.goto("/");const tree=await showWikiFolders(page);
   await tree.getByRole("button",{name:"Work",exact:true}).click();
-  await tree.getByRole("button",{name:/Fixture architecture$/}).click();
+  const row=tree.getByRole("button",{name:/Fixture architecture$/});
+  // As close as in Notion and Obsidian; the hidden folder button still opens up on focus.
+  expect((await row.boundingBox())!.height).toBe(30);
+  const newFolder=tree.getByRole("button",{name:"New folder in Research",exact:true});
+  expect((await newFolder.boundingBox())!.width).toBeLessThan(2);
+  await newFolder.focus();
+  expect((await newFolder.boundingBox())!.width).toBe(32);
+  await row.click();
   await tree.getByRole("button",{name:"Research",exact:true}).click();
   const architecture=page.getByRole("tab",{name:"Fixture architecture",exact:true});
   const why=page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true});
-  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click({modifiers:["ControlOrMeta"]});
+  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click({modifiers:["Meta"]});
   await expect(why).toHaveAttribute("aria-selected","true");
   await expect(architecture).toBeVisible();
   // A kept tab: the next plain click does not take its place.

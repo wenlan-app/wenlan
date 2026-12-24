@@ -145,7 +145,12 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
         const title = tab.title.trim() || (tab.view.kind === "page" ? "" : t("pages.overview.untitledDraft"));
         return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}
           onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
-          onAuxClick={event => { if (event.button === 1) { closing.current = { key: tab.key, index }; onClose(tab); } }}>
+          onAuxClick={event => {
+            if (event.button !== 1) return;
+            // Closing a tab in the background leaves the cursor where the person is typing.
+            if (tab.key === activeKey || event.currentTarget.contains(document.activeElement)) closing.current = { key: tab.key, index };
+            onClose(tab);
+          }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
             title={title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { hostPlatform } from "../../../lib/windowChrome";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CaretRight, Folder, FolderPlus, MagnifyingGlass, Plus, Stack } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
@@ -115,6 +116,11 @@ export function PageInventoryPanel(props: PageInventoryPanelProps) {
   const treeKey = props.fileTree ? `tree:${props.inventoryScope ?? "all"}:${exampleWiki ? "example" : team?.key ?? "private"}` : null;
   // A different tree or scope is a new panel with its own place.
   return <PageInventoryPanelBody key={treeKey ?? "list"} {...props} place={treeKey ? treePlaceFor(treeKey) : own.current} />;
+}
+
+/** Cmd-click on a Mac, where Ctrl-click opens the menu; Ctrl-click elsewhere. */
+function wantsNewTab(event: React.MouseEvent): boolean {
+  return event.metaKey || (event.ctrlKey && hostPlatform() !== "macos");
 }
 
 function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps & { readonly place: TreePlace }) {
@@ -371,7 +377,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
   const renderPage = (page: Page) => {
     const draft = page.status === "draft";
     const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
-    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={event => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : event.metaKey || event.ctrlKey ? onOpenPage?.(page, true) : onOpenPage?.(page)} onMouseDown={event => { if (event.button === 1) event.preventDefault(); }} onAuxClick={event => { if (event.button === 1 && !draft) onOpenPage?.(page, true); }}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot}{sharedMark(page)}</button></li>;
+    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={event => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : wantsNewTab(event) ? onOpenPage?.(page, true) : onOpenPage?.(page)} onMouseDown={event => { if (event.button === 1) event.preventDefault(); }} onAuxClick={event => { if (event.button !== 1) return; if (draft) onOpenDraft?.(page.id, pageSpaceContext(page) ?? null); else onOpenPage?.(page, true); }}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot}{sharedMark(page)}</button></li>;
   };
   // A small amber dot after the title of a page whose last update failed.
   const failedLabel = t("pages.inventory.markFailed");

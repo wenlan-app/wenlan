@@ -49,6 +49,21 @@ describe("folder tree",()=>{
   await userEvent.setup().click(screen.getByRole("menuitem", { name: "Open in new tab" }));
   expect(onOpenPage.mock.calls).toEqual([newTab, newTab, newTab, newTab]);
  });
+ it("leaves Ctrl-click to the menu on a Mac", async () => {
+  const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+  const onOpenPage = vi.fn();
+  setup({ fileTree: true, onOpenPage });
+  fireEvent.click(await screen.findByRole("button", { name: "Open Legacy" }), { ctrlKey: true });
+  expect(onOpenPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "Legacy" }));
+  agent.mockRestore();
+ });
+ it("opens a draft with the middle button too", async () => {
+  drafts.mockResolvedValue([page("Draft", { status: "draft", space: "Personal" })]);
+  const onOpenDraft = vi.fn();
+  setup({ fileTree: true, onOpenDraft });
+  fireEvent(await screen.findByRole("button", { name: "Open Draft" }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
+  expect(onOpenDraft).toHaveBeenCalledExactlyOnceWith("Draft", "Personal");
+ });
  it("lists folders A to Z whatever their capitals, 2 before 10", async () => {
   const names = ["Zoo", "apple", "Part 10", "part 2"];
   vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: names.map(name => ({ path: name, name, parent_path: "" })), truncated: false });
