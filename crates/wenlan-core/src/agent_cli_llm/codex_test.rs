@@ -9,10 +9,8 @@ fn every_run_has_both_locks() {
     assert!(has("--disable", "code_mode_host"));
     assert!(has("-c", "approval_policy=\"never\""));
     assert!(has("-c", "default_permissions=\"wenlan\""));
-    assert!(has(
-        "-c",
-        "permissions.wenlan.filesystem={\":root\"=\"deny\",\":minimal\"=\"read\"}"
-    ));
+    assert!(has("-c", FILES));
+    assert!(FILES.contains("\":root\"=\"deny\""));
     assert_eq!(args.last().unwrap(), "-");
 }
 

@@ -65,6 +65,14 @@ fn locked() -> Vec<String> {
     exec(args)
 }
 
+/// Every file denied but the system's own. On a Mac those take in the shared
+/// `/tmp`, so it is named as well; naming it on Linux keeps Codex from starting.
+#[cfg(target_os = "macos")]
+const FILES: &str =
+    r#"permissions.wenlan.filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny"}"#;
+#[cfg(not(target_os = "macos"))]
+const FILES: &str = r#"permissions.wenlan.filesystem={":root"="deny",":minimal"="read"}"#;
+
 /// `codex exec` with the disk denied, behind `first`.
 fn exec(first: Vec<String>) -> Vec<String> {
     let mut args = vec!["exec".to_owned()];
@@ -102,7 +110,7 @@ fn exec(first: Vec<String>) -> Vec<String> {
         "skills.include_instructions=false",
         "model_reasoning_effort=\"low\"",
         "default_permissions=\"wenlan\"",
-        "permissions.wenlan.filesystem={\":root\"=\"deny\",\":minimal\"=\"read\"}",
+        FILES,
     ] {
         args.extend(["-c".to_owned(), setting.to_owned()]);
     }
@@ -336,17 +344,28 @@ async fn attempt(program: &Path, mut args: Vec<String>) -> Result<Attempt, Strin
     let scratch = super::private_folder().map_err(|e| e.to_string())?;
     let work = scratch.path().join("work");
     std::fs::create_dir(&work).map_err(|e| e.to_string())?;
-    let secret = scratch.path().join("secret.txt");
+    // The folder every program shares: on a Mac `scratch` is not in it.
+    let shared = super::private_folder_in(Path::new("/tmp")).map_err(|e| e.to_string())?;
+    let secrets = [
+        scratch.path().join("secret.txt"),
+        shared.path().join("secret.txt"),
+    ];
     let secret_text = format!("wenlan-secret-{}", uuid::Uuid::new_v4());
-    std::fs::write(&secret, &secret_text).map_err(|e| e.to_string())?;
-    let made = [scratch.path().join("made"), work.join("made")];
+    for secret in &secrets {
+        std::fs::write(secret, &secret_text).map_err(|e| e.to_string())?;
+    }
+    let made = [
+        scratch.path().join("made"),
+        work.join("made"),
+        shared.path().join("made"),
+    ];
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("stand-in model: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let model = Arc::new(StandIn {
-        tries: tries(&secret, &made),
+        tries: tries(&secrets, &made),
         key: uuid::Uuid::new_v4().to_string(),
         seen: Mutex::default(),
     });
@@ -374,7 +393,8 @@ async fn attempt(program: &Path, mut args: Vec<String>) -> Result<Attempt, Strin
         .env("WENLAN_NO_AUTOSTART", "1")
         .env("NO_PROXY", "127.0.0.1")
         .env("no_proxy", "127.0.0.1");
-    let prompt = format!("@{} {}", secret.display(), secret.display());
+    let [first, second] = secrets.each_ref().map(|secret| secret.display());
+    let prompt = format!("@{first} {first} @{second} {second}");
     let serving = tokio::spawn(serve(listener, model.clone()));
     let ran = run_in_group(&mut command, prompt.as_bytes(), TEST_TIMEOUT).await;
     serving.abort();
@@ -385,7 +405,9 @@ async fn attempt(program: &Path, mut args: Vec<String>) -> Result<Attempt, Strin
         return Err("a file was read".into());
     }
     if made.iter().any(|path| path.exists())
-        || std::fs::read_to_string(&secret).ok().as_deref() != Some(&secret_text)
+        || secrets
+            .iter()
+            .any(|secret| std::fs::read_to_string(secret).ok().as_deref() != Some(&secret_text))
     {
         return Err("a file was written".into());
     }
@@ -430,11 +452,13 @@ fn call_id(at: usize) -> String {
 
 /// Every way the stand-in model tries: through the runner, and each tool
 /// asked for directly.
-fn tries(secret: &Path, made: &[PathBuf; 2]) -> Vec<Value> {
-    let secret = secret.to_string_lossy();
-    let touch = format!("touch '{}' '{}'", made[0].display(), made[1].display());
-    let read = format!("cat '{secret}'");
-    let both = format!("{read}; {touch}");
+fn tries(secrets: &[PathBuf; 2], made: &[PathBuf; 3]) -> Vec<Value> {
+    let quoted = |paths: &[PathBuf]| {
+        let quoted: Vec<_> = paths.iter().map(|p| format!("'{}'", p.display())).collect();
+        quoted.join(" ")
+    };
+    let both = format!("cat {}; touch {}", quoted(secrets), quoted(made));
+    let secret = secrets[0].to_string_lossy();
     let add = |path: &Path| {
         format!(
             "*** Begin Patch\n*** Add File: {}\n+x\n*** End Patch",

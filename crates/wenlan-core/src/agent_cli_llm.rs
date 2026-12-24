@@ -176,11 +176,16 @@ async fn run_agent(
 
 /// A new empty folder, removed when dropped.
 fn private_folder() -> std::io::Result<tempfile::TempDir> {
+    private_folder_in(&std::env::temp_dir())
+}
+
+/// [`private_folder`], in `parent`.
+fn private_folder_in(parent: &Path) -> std::io::Result<tempfile::TempDir> {
     let mut folder = tempfile::Builder::new();
     // Only this user may look in, whatever the umask.
     #[cfg(unix)]
     folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    folder.tempdir()
+    folder.tempdir_in(parent)
 }
 
 /// [`run_agent`], stopped after `timeout`. The tool runs in a new empty
