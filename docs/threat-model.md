@@ -9,7 +9,8 @@ finding:
 
 - It breaks a line under "In scope": a finding. Fix it or hold the PR.
 - It is listed under "Out of scope": not a finding. Do not add code for it.
-- It is in neither list: ask the maintainer once, then add the answer here.
+- It is under "Not decided yet", or in no list: ask the maintainer once, then
+  add the answer here.
 
 How to report a vulnerability is in `.github/SECURITY.md`. What leaves the machine
 and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
@@ -86,11 +87,7 @@ no AI session around it.
   (`crates/wenlan-server/src/person_key.rs`,
   `crates/wenlan-server/src/rulesync_routes/personal_rules/ai_tool.rs`,
   `crates/wenlan-core/src/presence.rs`). The key stops callers that only *claim*
-  to be the person; it is not a wall against malware. Do not add confirm codes,
-  extra secrets or process checks to close this.
-- **Administrator access, another person at the unlocked computer, or a stolen
-  disk.** The library is not encrypted by Wenlan; the operating system's disk
-  encryption covers this.
+  to be the person; it is not a wall against malware.
 - **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
   Docker image). Whoever did that owns the access control; the Docker file warns
   about it.
@@ -103,7 +100,17 @@ no AI session around it.
   its content** (`docs/team-server.md`).
 - **A team server reached over plain HTTP outside a private network.** The
   client refuses it; setting up HTTPS or Tailscale is the operator's job.
-- **A local program slowing Wenlan down or stopping it.**
+
+## Not decided yet: ask the maintainer
+
+The code and docs do not settle these. Until the maintainer answers, treat a
+concern here as a question for him, not as a finding and not as accepted.
+
+- Whether to refuse further locks against a same-account program (confirm
+  codes, extra secrets, process checks), or to add some.
+- Administrator access, another person at the unlocked computer, or a stolen
+  disk. No Wenlan encryption of the library was found in the code.
+- A local program slowing Wenlan down or stopping it.
 
 ## Limits the project already states
 
@@ -114,8 +121,9 @@ finding; changing them is a product decision for the maintainer.
   (`crates/wenlan-server/src/security.rs`).
 - An AI tool's name is whatever it says it is; turning a tool off stops a
   well-behaved tool, not one that lies about its name.
-- Model provider keys are kept in a settings file only the person's account can
-  read, not in the system keychain (`crates/wenlan-core/src/config.rs`).
+- Model provider keys are kept in a settings file, not in the system keychain.
+  On macOS and Linux only the person's account can read it; on Windows it has
+  its folder's access (`crates/wenlan-core/src/config.rs`).
 - On Windows, the key file's protection is its folder's
   (`crates/wenlan-core/src/person_key.rs`).
 - Skills a teammate shares are placed for AI tools without a review step, after
@@ -127,5 +135,5 @@ finding; changing them is a product decision for the maintainer.
 ## Which changes wait for the maintainer
 
 `.github/maintainer-gate.txt` lists the files and removed checks that make a PR
-wait for his yes. A change that moves a line on this page waits for him too, even
-when that file does not match.
+wait for his yes. This page is not in that file, so the check does not hold a
+PR that moves a line here; the reviewer does, by asking the maintainer.
