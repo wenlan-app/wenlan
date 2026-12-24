@@ -58,7 +58,11 @@ pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult
         let day = (result.last_modified > 0)
             .then(|| chrono::DateTime::from_timestamp(result.last_modified, 0))
             .flatten()
-            .map(|at| at.format("%Y-%m-%d").to_string());
+            .map(|at| {
+                at.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            });
         match (day, result.waiting_for_update) {
             (Some(day), true) => output.push_str(&format!(" ({day}, waiting for an update)")),
             (Some(day), false) => output.push_str(&format!(" ({day})")),
@@ -130,7 +134,7 @@ mod tests {
     #[test]
     fn ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits() {
         let mut old = page("Positioning", "page_1");
-        old.last_modified = 1_763_251_200;
+        old.last_modified = 1_763_294_400;
         let mut waiting = old.clone();
         waiting.waiting_for_update = true;
         assert_eq!(
