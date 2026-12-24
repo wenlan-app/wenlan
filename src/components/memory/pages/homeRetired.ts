@@ -5,7 +5,7 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useDaemonStartupPhase } from "../../../lib/daemonStartup";
 import { isWebBuild } from "../../../web/runtime";
 import { useGettingStartedState } from "../../onboarding/useGettingStartedState";
-import { useScope } from "../team/scope";
+import { useScope, type ScopeState } from "../team/scope";
 import { isTeamMemberMode } from "../../../web/team";
 import { useLibraryInventory } from "./useLibraryInventory";
 import { useHomeLook } from "./HomeLook";
@@ -59,11 +59,12 @@ function rememberAnswer(answer: boolean): void {
  * Until then the last start's answer stands in, so a library that had no home
  * yesterday does not show it for the seconds a big library takes to list.
  */
-export function useHomeRetired(): boolean | undefined {
-  const scope = useScope();
+export function useHomeRetired(shown?: ScopeState): boolean | undefined {
+  // `shown` is the side on screen, for a caller above the scope provider.
+  const provided = useScope();
   // A team member's browser holds only the team's Spaces: its home says who
   // changed what there, so it stays.
-  const team = !!scope.team || isTeamMemberMode();
+  const team = !!(shown ?? provided).team || isTeamMemberMode();
   const example = useExampleWikiActive();
   const { pages, ready, empty, failed: pagesFailed } = useLibraryInventory();
   const checklist = useGettingStartedState();

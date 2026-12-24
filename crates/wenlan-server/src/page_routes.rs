@@ -2676,6 +2676,7 @@ pub async fn handle_update_page(
         edit: req,
         minor,
         confirm_basis,
+        restored_from,
     } = wire;
     let (db, page_root) = {
         let s = state.read().await;
@@ -2702,6 +2703,25 @@ pub async fn handle_update_page(
         }
         None => "manual_edit".to_string(),
     };
+    if let Some(version) = restored_from {
+        // A member puts back the text their page history shows them: only this
+        // Space's versions, without the private source markers.
+        let texts = match member_space_guard(!private, header_space.as_deref()) {
+            Some(scope) => {
+                let shown = wenlan_core::page_history::HISTORY_SCAN;
+                db.list_shared_page_history(&id, &scope, shown).await?
+            }
+            None => db.list_page_history(&id, before.version.max(1)).await?,
+        };
+        if !texts
+            .iter()
+            .any(|row| row.version == version && row.content == req.content)
+        {
+            return Err(ServerError::ValidationError(format!(
+                "this is not the text of version {version}"
+            )));
+        }
+    }
     // The body this edit was made on, when the write is fenced on it: only
     // then can a heading whose words changed be read as renamed.
     let edited_from = (req.expected_version == Some(before.version)).then_some(before.content);
@@ -2751,7 +2771,7 @@ pub async fn handle_update_page(
                 member_write: !private,
                 member_projected_body: !private,
                 person_asked: None,
-                restored_from: None,
+                restored_from,
                 follows: false,
                 summary: None,
             },

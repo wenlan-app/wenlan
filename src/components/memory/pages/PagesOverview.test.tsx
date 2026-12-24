@@ -8,6 +8,8 @@ import {
   listPagesExplicitBrowse,
   listRefinements,
   listRegisteredSources,
+  listLinkedVaults,
+  listNoteProposals,
   listWorkingOn,
   listSpaces,
   listRecentChanges,
@@ -35,6 +37,8 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   listOnboardingMilestones: vi.fn().mockResolvedValue([]),
   listAgents: vi.fn().mockResolvedValue([]),
   listRegisteredSources: vi.fn().mockResolvedValue([]),
+  listLinkedVaults: vi.fn().mockResolvedValue({ vaults: [] }),
+  listNoteProposals: vi.fn().mockResolvedValue([]),
   getTruthStatus: vi.fn().mockResolvedValue(null),
   listWorkingOn: vi.fn().mockResolvedValue([]),
   listSpaces: vi.fn().mockResolvedValue([]),
@@ -75,6 +79,7 @@ function renderOverview({
   checklist = false,
   onConnectTool = undefined as (() => void) | undefined,
   onReplayNight = vi.fn(),
+  onOpenNoteSuggestion = undefined as (() => void) | undefined,
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   scope = undefined as ScopeState | undefined,
   memberAccess = undefined as ReturnType<typeof teamAccessFor> | undefined,
@@ -89,6 +94,7 @@ function renderOverview({
         onSelectPage={onSelectPage}
         onSelectSpace={onSelectSpace}
         onReplayNight={onReplayNight}
+        onOpenNoteSuggestion={onOpenNoteSuggestion}
         onConnectTool={onConnectTool ?? (checklist ? vi.fn() : undefined)}
         onSeeExample={checklist ? vi.fn() : undefined}
       />
@@ -183,6 +189,23 @@ describe("PagesOverview reading workspace", () => {
       await waitFor(() => expect(queryClient.getQueryState(["pages", "active"])?.status).toBe("success"));
       await act(async () => {});
       expect(listRecentChanges).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("asks for neither note suggestions nor linked vaults in a team member's browser", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    vi.mocked(listNoteProposals).mockClear();
+    vi.mocked(listLinkedVaults).mockClear();
+    try {
+      const { queryClient } = renderOverview({ memberAccess: teamAccessFor({ member_id: "b", name: "B", spaces: [] }), onOpenNoteSuggestion: vi.fn() });
+      await waitFor(() => expect(queryClient.getQueryState(["pages", "active"])?.status).toBe("success"));
+      await act(async () => {});
+      expect(listNoteProposals).not.toHaveBeenCalled();
+      expect(listLinkedVaults).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
       window.history.pushState({}, "", "/");

@@ -19,7 +19,7 @@ use wenlan_types::responses::{
 };
 
 /// Versions read per page when texts or source updates are needed.
-const HISTORY_SCAN: i64 = 1_000;
+pub const HISTORY_SCAN: i64 = 1_000;
 
 /// How long a run of the person's saves may span and still be listed as one
 /// change. The editor saves each pause (650 ms), so without this every pause
@@ -45,6 +45,7 @@ pub(crate) fn folds(edited_by: Option<&str>) -> bool {
 /// `changed_sentences` counts against the version before the run. `keep` are
 /// versions that something else in the history points to (a version taken
 /// from a shared folder names the one edited here); a run never hides them.
+/// Putting a version back is its own change, so what it replaced stays listed.
 pub fn fold_save_runs(
     mut items: Vec<PageHistoryItem>,
     rows: &[PageHistoryEntry],
@@ -63,6 +64,8 @@ pub fn fold_save_runs(
                     && last.version == Some(version - 1)
                     && !keep.contains(&(version - 1))
                     && !keep.contains(&version)
+                    && item.restored_from.is_none()
+                    && last.restored_from.is_none()
                     && item.at - started <= SAVE_RUN_SECS
             }
             _ => false,
@@ -87,9 +90,11 @@ pub fn fold_save_runs(
 
 /// Folds the per-version feed's saves the way a page's history lists them
 /// ([`fold_save_runs`], per page), newest first. A folded row is its run's
-/// last version; `first_version` names where the run starts.
+/// last version; `first_version` names where the run starts. `restored` names
+/// the versions that put an earlier one back, by page: each stays its own row.
 pub fn fold_version_changes(
     changes: Vec<wenlan_types::PageVersionChange>,
+    restored: &HashMap<(String, i64), i64>,
 ) -> Vec<wenlan_types::PageVersionChange> {
     let mut by_page: HashMap<String, Vec<wenlan_types::PageVersionChange>> = HashMap::new();
     for change in changes {
@@ -105,6 +110,7 @@ pub fn fold_version_changes(
         let items = saves
             .into_iter()
             .map(|save| PageHistoryItem {
+                restored_from: restored.get(&(page_id.clone(), save.version)).copied(),
                 kind: kind_of_edit(&save.edited_by),
                 at: save.at,
                 version: Some(save.version),
@@ -115,7 +121,6 @@ pub fn fold_version_changes(
                 source: None,
                 changed_sentences: None,
                 person_asked: None,
-                restored_from: None,
                 first_version: None,
             })
             .collect();
