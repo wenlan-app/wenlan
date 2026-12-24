@@ -66,6 +66,7 @@ export type MarkdownEditorCommand =
   | "heading3"
   | "bold"
   | "italic"
+  | "strikethrough"
   | "inlineCode"
   | "link"
   | "blockquote"

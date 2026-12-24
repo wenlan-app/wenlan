@@ -14,6 +14,7 @@ import {
   Prec,
   StateEffect,
   StateField,
+  type Text,
   type ChangeSpec,
   type Extension,
   type Line,
@@ -73,14 +74,21 @@ export function hiddenPrefixEnd(state: EditorState, line: Line): number | null {
   return line.from + marks.length + (callout?.[0].length ?? 0);
 }
 
+const frontmatterEnds = new WeakMap<Text, number>();
+
 /** Where the page's opening `---` properties end, or -1 without any. */
-export function findFrontmatterEnd(state: EditorState): number {
-  if (state.doc.lines < 2 || state.doc.line(1).text !== "---") return -1;
-  for (let lineNumber = 2; lineNumber <= state.doc.lines; lineNumber += 1) {
-    const line = state.doc.line(lineNumber);
-    if (line.text === "---" || line.text === "...") return line.to;
+export function findFrontmatterEnd({ doc }: EditorState): number {
+  const known = frontmatterEnds.get(doc);
+  if (known !== undefined) return known;
+  let end = -1;
+  if (doc.line(1).text === "---") {
+    for (let lineNumber = 2; lineNumber <= doc.lines && end < 0; lineNumber += 1) {
+      const line = doc.line(lineNumber);
+      if (line.text === "---" || line.text === "...") end = line.to;
+    }
   }
-  return -1;
+  frontmatterEnds.set(doc, end);
+  return end;
 }
 
 /** Where a line's text starts after the marks of the quotes it is in. */

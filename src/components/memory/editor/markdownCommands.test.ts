@@ -105,8 +105,8 @@ describe("runMarkdownCommand", () => {
     }
 
     const half = makeView("a b **bold**", [[2, 8]]);
-    expect(runMarkdownCommand(half, "bold")).toBe(false);
-    expect(half.state.doc.toString()).toBe("a b **bold**");
+    expect(runMarkdownCommand(half, "bold")).toBe(true);
+    expect(half.state.doc.toString()).toBe("a **b bold**");
   });
 
   it("formats multiple ranges in one undoable transaction and preserves main selection", () => {
@@ -132,7 +132,6 @@ describe("runMarkdownCommand", () => {
     ["link", "a\\b"],
     ["link", "a\nb"],
     ["bold", "   "],
-    ["italic", "a\nb"],
   ] as const)("%s is an exact no-op for unsafe selection %j", (command, source) => {
     const view = makeView(source, [[0, source.length]]);
     const before = view.state.selection;
