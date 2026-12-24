@@ -88,7 +88,7 @@ no AI session around it.
   `crates/wenlan-server/src/rulesync_routes/personal_rules/ai_tool.rs`,
   `crates/wenlan-core/src/presence.rs`). The key stops callers that only *claim*
   to be the person; it is not a wall against malware. Decided by the
-  maintainer: Wenlan adds no further locks against such a program (confirm
+  maintainer on 2026-12-24: Wenlan adds no further locks against such a program (confirm
   codes, extra secrets, process checks).
 - **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
   Docker image). Whoever did that owns the access control; the Docker file warns
