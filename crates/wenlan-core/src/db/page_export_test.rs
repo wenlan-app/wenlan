@@ -587,6 +587,38 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
         } else {
             db.delete_memory_permanently("mem_pay").await.unwrap();
         }
+        // Another memory states the link again: it is that memory's now, so the
+        // daily pass leaves its words alone.
+        db.create_relation_with_span(
+            &entities[0],
+            &entities[1],
+            "works_on",
+            Some("test"),
+            Some(0.95),
+            Some("Alice leads Acme"),
+            Some("mem_team"),
+            Some("leads Acme"),
+            Some("Alice leads Acme"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        db.erase_deleted_memory_words().await.unwrap();
+        {
+            let conn = db.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM edges WHERE valid_until IS NULL
+                      AND json_extract(payload, '$.source_memory_id') = 'mem_team'
+                      AND json_extract(payload, '$.explanation') = 'Alice leads Acme'",
+                    (),
+                )
+                .await
+                .unwrap();
+            let live: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            assert_eq!(live, 1);
+        }
         // The export still opens, and keeps its reference.
         let after = db
             .page_export_bundle("page", &before.id, &scope())

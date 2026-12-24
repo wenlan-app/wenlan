@@ -68,16 +68,19 @@ async fn drop_quotes_on(
     let list = serde_json::to_string(ids)?;
     let mut erased = 0;
     for sql in [
-        "UPDATE edges SET payload = json_remove(payload, '$.span', '$.explanation')
+        // Without the memory's id, a memory that states the link again owns it.
+        "UPDATE edges
+            SET payload = json_remove(payload, '$.span', '$.explanation', '$.source_memory_id')
           WHERE edge_type = 'relates' AND valid_until IS NOT NULL
-            AND json_extract(payload, '$.source_memory_id') IN (SELECT value FROM json_each(?1))
-            AND (json_extract(payload, '$.span') IS NOT NULL
-                 OR json_extract(payload, '$.explanation') IS NOT NULL)",
+            AND CASE WHEN json_valid(payload) THEN
+                json_extract(payload, '$.source_memory_id')
+                    IN (SELECT value FROM json_each(?1))
+                END",
         "UPDATE relations SET explanation = NULL
           WHERE explanation IS NOT NULL
             AND source_memory_id IN (SELECT value FROM json_each(?1))",
         "UPDATE agent_activity SET detail = json_remove(detail, '$.archived.explanation')
-          WHERE action = 'relation_supersede_auto'
+          WHERE action IN ('relation_supersede_auto', 'relation_retire')
             AND CASE WHEN json_valid(detail) THEN
                 json_extract(detail, '$.archived.explanation') IS NOT NULL
                 AND json_extract(detail, '$.archived.source_memory_id')
@@ -218,11 +221,11 @@ impl MemoryDB {
         }
         .await;
         overwrite_deleted(&conn, false).await;
-        let erased = done?;
-        if erased > 0 {
+        // An earlier step may have erased something before a later one failed.
+        if !matches!(done, Ok(0)) {
             drop_journals(&conn).await;
         }
-        Ok(erased)
+        done
     }
 
     /// The person deletes memory `source_id` for good.
