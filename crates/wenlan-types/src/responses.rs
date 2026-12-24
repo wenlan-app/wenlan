@@ -1329,8 +1329,8 @@ pub enum FixPageRangeErrorCode {
     FixSharedPage,
     /// The page is locked (422).
     FixPageLocked,
-    /// The page has citations, which this first version leaves alone.
-    FixCitedPage,
+    /// The answer would move, add or drop a source number (422).
+    FixMarkersChanged,
     /// The selection is not on the page at that place, or is empty or too
     /// long (422).
     FixSelectionInvalid,
@@ -1365,7 +1365,7 @@ impl FixPageRangeErrorCode {
             Self::FixPageArchived => "fix_page_archived",
             Self::FixSharedPage => "fix_shared_page",
             Self::FixPageLocked => "fix_page_locked",
-            Self::FixCitedPage => "fix_cited_page",
+            Self::FixMarkersChanged => "fix_markers_changed",
             Self::FixSelectionInvalid => "fix_selection_invalid",
             Self::FixNoteInvalid => "fix_note_invalid",
             Self::FixToolTurnedOff => "fix_tool_turned_off",

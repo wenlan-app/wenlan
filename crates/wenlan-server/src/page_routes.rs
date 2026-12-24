@@ -3256,23 +3256,57 @@ async fn handle_refresh_page_inner(
         .map(|space| wenlan_core::read_scope::ReadScope::Space(space.to_string()))
         .unwrap_or(wenlan_core::read_scope::ReadScope::Uncategorized);
     let space_guard = Some(citation_scope.clone());
-    let (checked_citations, citation_snapshots) = check_write_citations(
-        &db,
-        &req.content,
-        &req.source_memory_ids,
-        &citation_scope,
-        &req.citation_targets,
-        // A write the person asked for may leave sentences citing sources
-        // this Space can no longer read, as long as it does not change them.
-        person_asked
-            .is_some()
-            .then(|| wenlan_core::citations::PageAsItStands {
-                body: &existing.content,
-                citations: &existing.citations,
-                source_ids: &existing.source_memory_ids,
-            }),
-    )
-    .await?;
+    // A Fix now, or a put-back over one changed stretch with the same
+    // sources, keeps the page's citation records instead of checking every
+    // number again: nothing outside the stretch moved, so their sources and
+    // checks still hold, and only the sentences it touched are not checked.
+    let carried = if person_fix.is_some()
+        || (restored_from.is_some()
+            && !existing.citations.is_empty()
+            && req.source_memory_ids == existing.source_memory_ids)
+    {
+        match wenlan_core::citations::carry_citations_over_one_change(
+            &existing.content,
+            &existing.citations,
+            &req.content,
+        ) {
+            Some(records) if !records.is_empty() => Some(records),
+            Some(_) => None,
+            None if person_fix.is_some() => {
+                return Err(fix::markers_changed(Some(existing.version)));
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let (checked_citations, citation_snapshots) = match carried {
+        Some(records) => {
+            let summary = wenlan_core::citations::carried_citation_summary(&records);
+            let json = serde_json::to_string(&records).map_err(wenlan_core::WenlanError::from)?;
+            (Some((req.content.clone(), json, summary)), Vec::new())
+        }
+        None => {
+            check_write_citations(
+                &db,
+                &req.content,
+                &req.source_memory_ids,
+                &citation_scope,
+                &req.citation_targets,
+                // A write the person asked for may leave sentences citing
+                // sources this Space can no longer read, as long as it does
+                // not change them.
+                person_asked
+                    .is_some()
+                    .then(|| wenlan_core::citations::PageAsItStands {
+                        body: &existing.content,
+                        citations: &existing.citations,
+                        source_ids: &existing.source_memory_ids,
+                    }),
+            )
+            .await?
+        }
+    };
     let citations_summary = checked_citations.as_ref().map(|(_, _, s)| s.clone());
     let citations = checked_citations.map(|(body, json, summary)| {
         req.content = body;

@@ -67,6 +67,50 @@ async fn scratch() -> (Scratch, String) {
     (scratch, id)
 }
 
+/// Each sentence cites its own memory, and both citations were checked.
+async fn cite(scratch: &Scratch, id: &str) -> String {
+    let cited = format!("# Plan\n\n{FIRST}[1] {SECOND}[2]\n");
+    for (source_id, text) in [("mem_day", FIRST), ("mem_lead", SECOND)] {
+        scratch
+            .db
+            .upsert_documents(vec![wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: source_id.into(),
+                title: source_id.into(),
+                content: text.into(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+    }
+    person_edit(scratch, id, &cited).await;
+    scratch
+        .db
+        .update_page_content(id, &cited, &["mem_day", "mem_lead"], "agent_refresh")
+        .await
+        .unwrap();
+    let records = serde_json::json!([
+        {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "mem_day",
+         "score": 0.9, "status": "verified"},
+        {"occurrence": 2, "marker": 2, "source_kind": "memory", "locator": "mem_lead",
+         "score": 0.9, "status": "verified"},
+    ]);
+    scratch
+        .db
+        .set_page_citations(id, Some(&records.to_string()))
+        .await
+        .unwrap();
+    cited
+}
+
+/// Each record's place, source and check, in body order.
+fn records(page: &wenlan_types::pages::Page) -> Vec<(u32, u32, String, String)> {
+    page.citations
+        .iter()
+        .map(|c| (c.occurrence, c.marker, c.locator.clone(), c.status.clone()))
+        .collect()
+}
+
 async fn person_edit(scratch: &Scratch, id: &str, content: &str) {
     let version = scratch.db.get_page(id).await.unwrap().unwrap().version;
     let (status, json) = call(
@@ -207,7 +251,9 @@ fn error_body(error: ServerError) -> serde_json::Value {
 #[tokio::test]
 async fn a_fix_changes_only_the_selection_as_one_version_by_claude_code() {
     let (scratch, id) = scratch().await;
+    let cited = cite(&scratch, &id).await;
     let before = scratch.db.get_page(&id).await.unwrap().unwrap();
+    let checked = records(&before);
     let req = fix_of_first(&scratch, &id).await;
     let model = Fake::answering("  The launch is on Tuesday.\n");
 
@@ -218,8 +264,16 @@ async fn a_fix_changes_only_the_selection_as_one_version_by_claude_code() {
     let after = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(
         after.content,
-        format!("# Plan\n\nThe launch is on Tuesday. {SECOND}\n")
+        format!("# Plan\n\nThe launch is on Tuesday.[1] {SECOND}[2]\n")
     );
+    // No number moved: the changed sentence keeps its source, not checked
+    // yet; the other keeps its check.
+    let day = |status: &str| (1, 1, "mem_day".to_string(), status.to_string());
+    assert_eq!(
+        records(&after),
+        vec![day("unevaluated"), checked[1].clone()]
+    );
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
     // The model saw the selection, its paragraph and the note as marked data.
     let asked = std::mem::take(&mut *model.asked.lock().unwrap());
     let prompt = &asked[0].user_prompt;
@@ -253,6 +307,40 @@ async fn a_fix_changes_only_the_selection_as_one_version_by_claude_code() {
     };
     assert_eq!(author_of("Tuesday"), SentenceAuthor::Ai);
     assert_eq!(author_of("Ana leads"), SentenceAuthor::Person);
+
+    // Put back, the old sentence keeps its source, not checked yet, and the
+    // other its check: nothing is pointed anywhere else.
+    let (status, json) = call(
+        &scratch.state,
+        &format!("/api/pages/{id}/restore-version"),
+        serde_json::json!({ "version": before.version, "expected_version": done.version }),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let back = scratch.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(back.content, cited);
+    assert_eq!(records(&back), vec![day("unevaluated"), checked[1].clone()]);
+}
+
+#[tokio::test]
+async fn an_answer_that_moves_a_source_number_writes_nothing() {
+    let (scratch, id) = scratch().await;
+    let cited = cite(&scratch, &id).await;
+    let req = fix_of_first(&scratch, &id).await;
+    let before = scratch.db.get_page(&id).await.unwrap().unwrap();
+    for answer in [
+        "The launch is on Tuesday [2].",
+        "The launch is on Tuesday [1].",
+    ] {
+        let refused = run(&scratch, &id, &req, &Fake::answering(answer))
+            .await
+            .unwrap_err();
+        assert_eq!(refused["code"], "fix_markers_changed", "{refused}");
+    }
+    let after = scratch.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!((after.version, &after.content), (before.version, &cited));
+    assert_eq!(records(&after), records(&before));
 }
 
 #[tokio::test]
@@ -331,6 +419,32 @@ async fn only_the_person_may_ask_and_a_refused_caller_starts_nothing() {
 }
 
 #[tokio::test]
+async fn a_full_stop_added_inside_a_sentence_is_left_out() {
+    let (scratch, id) = scratch().await;
+    cite(&scratch, &id).await;
+    let page = scratch.db.get_page(&id).await.unwrap().unwrap();
+    let start = page.content.find("on Monday").unwrap();
+    let req = FixPageRangeRequest {
+        expected_version: page.version,
+        start,
+        end: start + "on Monday".len(),
+        text: "on Monday".into(),
+        note: "It moved to Tuesday.".into(),
+    };
+
+    run(&scratch, &id, &req, &Fake::answering("on Tuesday."))
+        .await
+        .unwrap();
+
+    let after = scratch.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(
+        after.content,
+        format!("# Plan\n\nThe launch is on Tuesday.[1] {SECOND}[2]\n")
+    );
+    assert_eq!(records(&after)[0].3, "unevaluated");
+}
+
+#[tokio::test]
 async fn a_failed_or_unusable_answer_writes_nothing() {
     let (scratch, id) = scratch().await;
     let req = fix_of_first(&scratch, &id).await;
@@ -350,8 +464,8 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
             Ok("The launch is on Tuesday. Ana leads the release."),
             "fix_answer_too_long",
         ),
-        // A citation marker the page never had.
-        (Ok("The launch is on Tuesday [1]."), "fix_answer_too_long"),
+        // A source number the page never had.
+        (Ok("The launch is on Tuesday [1]."), "fix_markers_changed"),
     ];
     for (answer, code) in cases {
         let model = Fake {

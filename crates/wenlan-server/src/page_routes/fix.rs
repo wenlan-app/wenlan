@@ -133,12 +133,6 @@ pub(super) async fn check(
     if page.review_required {
         return Err(fix_error(Code::FixPageLocked, current));
     }
-    // Citations are left out of this first version: a write re-reads every
-    // marker against the page's sources, which could move or drop ones the
-    // fix never touched.
-    if !page.citations.is_empty() || has_marker(&page.content) {
-        return Err(fix_error(Code::FixCitedPage, current));
-    }
     let chars = req.text.chars().count();
     if req.start >= req.end
         || page.content.get(req.start..req.end) != Some(req.text.as_str())
@@ -215,15 +209,13 @@ pub(super) async fn fix_with(
     content.push_str(&checked.content[..req.start]);
     content.push_str(&replacement);
     content.push_str(&checked.content[req.end..]);
-    if has_marker(&content)
-        || !keeps_other_sentences(
-            &checked.content,
-            req.start,
-            req.end,
-            &content,
-            replacement.len(),
-        )
-    {
+    if !keeps_other_sentences(
+        &checked.content,
+        req.start,
+        req.end,
+        &content,
+        replacement.len(),
+    ) {
         return Err(fix_error(Code::FixAnswerTooLong, current));
     }
     let kept = (req.start, checked.content.len() - req.end);
@@ -303,21 +295,6 @@ pub(super) async fn fix_with(
     }
 }
 
-/// A `[1]` or `[1, 2]` citation marker anywhere in `text`.
-fn has_marker(text: &str) -> bool {
-    text.match_indices('[').any(|(at, _)| {
-        let rest = &text[at + 1..];
-        let Some(close) = rest.find(']') else {
-            return false;
-        };
-        let inside = &rest[..close];
-        inside.chars().any(|c| c.is_ascii_digit())
-            && inside
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == ',' || c.is_whitespace())
-    })
-}
-
 /// Every sentence wholly outside the selection is still a sentence of its
 /// own after the splice, at the same place: an answer that drops the
 /// selection's last full stop would merge it with the next sentence, and
@@ -365,6 +342,11 @@ fn keeps_other_sentences(
         })
 }
 
+/// The answer moved, added or dropped a source number: nothing is saved.
+pub(super) fn markers_changed(current_version: Option<i64>) -> ServerError {
+    fix_error(Code::FixMarkersChanged, current_version)
+}
+
 /// "Not saved", for the write path to refuse a fix that would not land as
 /// one whole change.
 pub(super) fn not_saved(current_version: Option<i64>) -> ServerError {
@@ -410,8 +392,9 @@ fn prompt(before: &str, selected: &str, after: &str, note: &str) -> LlmRequest {
          with the note applied. The text before the stretch, your new text and the text after it \
          must read together as correct, complete sentences: if the stretch is part of a \
          sentence, keep the words it needs to fit there (\"on Monday\" becomes \"on \
-         Tuesday\", not \"Tuesday\"). Keep the Markdown formatting, citation markers and language the \
-         stretch uses unless the note asks otherwise."
+         Tuesday\", not \"Tuesday\"). Keep every source number such as [1] exactly as it \
+         is and where it is, even if the note asks otherwise. Keep the Markdown formatting and \
+         language the stretch uses unless the note asks otherwise."
     );
     let user = format!(
         "<<<{mark} TEXT BEFORE THE STRETCH\n{before}\n{mark}>>>\n\
@@ -433,8 +416,17 @@ fn prompt(before: &str, selected: &str, after: &str, note: &str) -> LlmRequest {
 /// The answer as it goes on the page, keeping the selection's own leading
 /// and trailing white space; or why it cannot.
 fn usable_answer(selected: &str, answer: &str) -> Result<String, Code> {
-    let answer = answer.trim();
     let core = selected.trim();
+    // A stretch that does not end a sentence keeps going after it: a full
+    // stop the answer adds there would split the sentence and leave its
+    // source number behind.
+    let stops = ['.', '!', '?', '\u{3002}', '\u{ff01}', '\u{ff1f}'];
+    let answer = answer.trim();
+    let answer = if core.ends_with(stops) {
+        answer
+    } else {
+        answer.trim_end_matches(stops).trim_end()
+    };
     if answer.is_empty() {
         return Err(Code::FixAnswerEmpty);
     }
@@ -491,9 +483,10 @@ fn fix_error(code: Code, current_version: Option<i64>) -> ServerError {
             S::UNPROCESSABLE_ENTITY,
             "This page is locked, so AI tools can't change it. Unlock it first.",
         ),
-        Code::FixCitedPage => (
+        Code::FixMarkersChanged => (
             S::UNPROCESSABLE_ENTITY,
-            "Fix now doesn't work yet on pages with citations.",
+            "This change would move a source number, so nothing was changed. Select text \
+             without the number and try again.",
         ),
         Code::FixSelectionInvalid => (
             S::UNPROCESSABLE_ENTITY,
