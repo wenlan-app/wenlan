@@ -74,7 +74,6 @@ fn exec(first: Vec<String>) -> Vec<String> {
         "--ephemeral",
         "--ignore-user-config",
         "--ignore-rules",
-        "--no-subagents",
         "--color",
         "never",
     ] {
@@ -88,6 +87,7 @@ fn exec(first: Vec<String>) -> Vec<String> {
         "goals",
         "hooks",
         "image_generation",
+        "multi_agent_v2",
         "plugins",
         "shell_snapshot",
         "sleep_tool",
@@ -97,6 +97,7 @@ fn exec(first: Vec<String>) -> Vec<String> {
     }
     for setting in [
         "approval_policy=\"never\"",
+        "agents.enabled=false",
         "web_search=\"disabled\"",
         "skills.include_instructions=false",
         "model_reasoning_effort=\"low\"",
