@@ -540,7 +540,8 @@ function changeOfEvent(history: readonly PageHistoryItem[], event: AgentActivity
     entry.kind === "ai_edit"
     && (event.action === "page_grow"
       ? entry.edited_by === "page_growth"
-      : spelled(entry.agent ?? "") === event.agent_name)
+      // A name that places no tool is no match, even for itself.
+      : !isUnplaced(event.agent_name) && spelled(entry.agent ?? "") === event.agent_name)
     && (entry.version ?? 0) > 1
     && entry.at <= event.timestamp && event.timestamp - entry.at <= 60);
   return found.length === 1 ? found[0] : undefined;
@@ -623,25 +624,6 @@ export default function ActivityFeed({
     refetchInterval: 15000,
     staleTime: 30000,
   });
-  // A page's history is read anew when a change to it appears, once for all the
-  // new rows. A read already out is cancelled: it may not list the change.
-  const queryClient = useQueryClient();
-  const appeared = useRef(new Map<number, number>());
-  useLayoutEffect(() => {
-    if (!privateActivity) return;
-    const pages = new Set<string>();
-    for (const event of activityQuery.data ?? []) {
-      const page = changedPage(event);
-      if (!page || appeared.current.has(event.id)) continue;
-      appeared.current.set(event.id, Date.now());
-      pages.add(page);
-    }
-    for (const page of pages) {
-      const history = { queryKey: ["page-revisions", page], exact: true };
-      void queryClient.cancelQueries(history);
-      void queryClient.invalidateQueries(history);
-    }
-  }, [activityQuery.data, privateActivity, queryClient]);
   const savesQuery = useQuery({
     queryKey: ["recentPageVersions"],
     queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
@@ -1023,7 +1005,6 @@ export default function ActivityFeed({
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
-                appeared={appeared.current}
                 onSeeChange={setChange}
               />
             ))}
@@ -1161,7 +1142,6 @@ function ActivityEntry({
   onOpenRules,
   heldSkillNames,
   privateActivity,
-  appeared,
   onSeeChange,
 }: {
   item: ActivityRow;
@@ -1173,7 +1153,6 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
-  appeared: ReadonlyMap<number, number>;
   onSeeChange: (change: SeenChange) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -1206,7 +1185,7 @@ function ActivityEntry({
   // On the person's side, a row about a changed page can open that change.
   const changedPageId = privateActivity ? changedPage(item) : undefined;
   // A save row knows its version. An event's is in the page's history, as
-  // answered since its row appeared: an older answer may not list its change.
+  // answered over 2 s after it: an earlier answer may not list its change.
   const revisions = useQuery({
     queryKey: ["page-revisions", changedPageId],
     queryFn: () => getPageRevisions(changedPageId!),
@@ -1214,9 +1193,23 @@ function ActivityEntry({
     staleTime: 30_000,
     retry: false,
   });
+  // An earlier answer is asked for once more, when the next one can count. The
+  // failed or pending read marks it, so no row asks twice for the same answer.
+  const readsHistory = !!changedPageId && !item.save;
+  const answeredAt = revisions.dataUpdatedAt;
+  const countsFrom = (item.timestamp + 2) * 1000;
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!readsHistory || !answeredAt || answeredAt > countsFrom) return;
+    const history = { queryKey: ["page-revisions", changedPageId], exact: true };
+    const timer = setTimeout(() => {
+      if (!queryClient.getQueryState(history.queryKey)?.isInvalidated) void queryClient.invalidateQueries(history);
+    }, countsFrom + 1 - Date.now());
+    return () => clearTimeout(timer);
+  }, [readsHistory, changedPageId, answeredAt, countsFrom, queryClient]);
   const changed: PageHistoryItem | undefined = !changedPageId ? undefined
     : item.save ? { kind: "person_edit", at: item.save.at, version: item.save.version, edited_by: item.save.edited_by }
-    : revisions.dataUpdatedAt >= (appeared.get(item.id) ?? Infinity) ? changeOfEvent(revisions.data?.history ?? [], item)
+    : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item)
     : undefined;
   const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
 
