@@ -37,6 +37,8 @@ export type ScopeState = {
   readonly teamWritable: readonly string[];
   /** Every Space of the shown team; empty on Private. */
   readonly teamShown?: readonly string[];
+  /** A team was chosen last time and its data is still on its way. */
+  readonly teamPending?: boolean;
   /** Personal web sidebar experiment waits for team inventory before showing pages. */
   readonly blocked?: boolean;
 };
@@ -100,7 +102,8 @@ export function useScopeState(): ScopeState {
   const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
   const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
   const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);
-  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamShown, teamData };
+  const teamPending = chosen !== PRIVATE && team === null && !ready;
+  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamShown, teamPending, teamData };
 }
 
 const everything: ScopeState = {

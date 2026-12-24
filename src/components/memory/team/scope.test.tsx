@@ -35,6 +35,7 @@ function Probe() {
       <p data-testid="blocked">{String(scopeBlocked(scope))}</p>
       <p data-testid="probe">{["Wedding", "Product", null].map((space) => `${space ?? "none"}:${scope.inScope(space)}`).join(" ")}</p>
       <p data-testid="writable">{scope.teamWritable.join(",")}</p>
+      <p data-testid="pending">{String(!!scope.teamPending)}</p>
     </>
   );
 }
@@ -88,6 +89,18 @@ describe("the Private / team switch", () => {
     expect(screen.getByTestId("writable")).toHaveTextContent("Product");
     // The side is remembered for the next start.
     expect(localStorage.getItem("wenlan-scope")).toBe("team:t1");
+  });
+
+  it("says a remembered team is still on its way until its data comes", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    let answer!: (shares: SharedStatus[]) => void;
+    vi.mocked(listShares).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    vi.mocked(teamStatus).mockReturnValue(new Promise(() => undefined));
+    wrap(<Shell />);
+    expect(screen.getByTestId("pending")).toHaveTextContent("true");
+    await act(async () => answer([share("Product", { host: "https://team.example.com", team: acme })]));
+    expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
+    expect(screen.getByTestId("pending")).toHaveTextContent("false");
   });
 
   it("falls back to Private when the remembered team is gone", async () => {

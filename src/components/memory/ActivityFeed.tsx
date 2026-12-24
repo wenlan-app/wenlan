@@ -801,7 +801,8 @@ export default function ActivityFeed({
     // appear in the filter even when they haven't written anything within the
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
-    for (const c of connectedAgents) {
+    // A team's side names only the tools in its own events.
+    for (const c of spaces ? [] : connectedAgents) {
       const key = entryKey(c.name);
       // You and the app have an entry only when a row reads so.
       if (key === null || key === YOU || key === APP) continue;
@@ -859,7 +860,7 @@ export default function ActivityFeed({
       key === YOU ? t("activityStatus.you") : key === APP ? t("team.changes.wenlan") : labels.get(key)!,
     ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents, privateActivity, t]);
+  }, [activities, connectedAgents, privateActivity, spaces, t]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -936,7 +937,8 @@ export default function ActivityFeed({
       <ArrowRight aria-hidden="true" size={16} />
     </button>
   ) : null;
-  const knowledgeEntry = (
+  // Knowledge check reads the whole library: a team's side leaves it out.
+  const knowledgeEntry = spaces ? null : (
     <button type="button" className="mem-activity-knowledge-link" onClick={() => setKnowledgeOpen(true)}>
       <ShieldCheck aria-hidden="true" size={18} />
       <span>{t("knowledgeCheck.title")}</span>

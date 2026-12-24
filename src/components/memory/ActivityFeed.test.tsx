@@ -122,7 +122,10 @@ describe("ActivityFeed i18n", () => {
   });
 
   it("asks a team's side for its Spaces only", async () => {
-    activityMock.mockResolvedValue([]);
+    activityMock.mockResolvedValue([
+      activity({ id: 2, agent_name: "codex", action: "page_read" }),
+      activity({ id: 1, agent_name: "cursor", action: "page_read" }),
+    ]);
 
     renderActivityFeed(undefined, { spaces: ["alpha", "beta"] });
 
@@ -130,6 +133,10 @@ describe("ActivityFeed i18n", () => {
     for (const call of activityMock.mock.calls) expect(call[4]).toEqual(["alpha", "beta"]);
     // The background work is the whole library's.
     expect(screen.queryByTestId("activity-now")).toBeNull();
+    // Tools that wrote nothing here, and the whole-library check, stay off.
+    expect(await screen.findByRole("option", { name: "Codex" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Claude Code" })).toBeNull();
+    expect(screen.queryByRole("button", { name: i18n.t("knowledgeCheck.title") })).toBeNull();
   });
 
   it("puts Review page changes directly under Activity and keeps its callback", async () => {

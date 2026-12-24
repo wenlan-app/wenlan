@@ -74,13 +74,13 @@ pub async fn handle_list_activities(
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let actions = filtered.then_some(actions.as_slice());
-    // An encoded name (`%73paces`) is still the Spaces ask: never the whole library.
+    // An encoded name (`%73paces`) is still the Spaces ask, never the whole
+    // library; its commas may be encoded, so its value is one name.
     let asked = activity_spaces(raw_query.as_deref()).or_else(|| {
         params.get("spaces").map(|value| {
-            value
-                .split(',')
-                .map(|space| space.trim().to_string())
+            Some(value.trim().to_string())
                 .filter(|space| !space.is_empty())
+                .into_iter()
                 .collect()
         })
     });
