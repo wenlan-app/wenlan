@@ -10,7 +10,8 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
+import { markPageShown, pageLastShown } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -33,6 +34,8 @@ interface ActivityFeedProps {
   onOpenIntelligence?: () => void;
   /** What home held, where there is no home (UX-HOME-8). */
   lead?: ReactNode;
+  /** The person's own side under the new sidebar: new and earlier, and who did each. */
+  privateActivity?: boolean;
 }
 
 type TimeGroup = "today" | "yesterday" | "thisWeek" | "older";
@@ -427,6 +430,48 @@ function foldReadEvents(
   return folded;
 }
 
+// `wenlan-cli` is a tool at the terminal, not the app, as `wenlan activity` names it.
+const isTerminal = (name: string) => name.replace(SESSION_ID_TAIL, "") === "wenlan-cli";
+// The app and its workers, by the same family rule the filter folds names with.
+const isAppActor = (name: string) => !isTerminal(name) && toolFamilyOf({ name, agent_type: "" }) === "wenlan";
+// A writer private Activity cannot place: no tool name, or "person:<id>", which is not you.
+const isUnplaced = (name: string) =>
+  isUnnamedAgent(name) || (!isThePerson(name) && isThePerson(name.replace(SESSION_ID_TAIL, "")));
+
+/** Whether two events are about one item: the ids they list, or else the one page or memory they link. */
+function sameActivityItem(a: AgentActivityItem, b: AgentActivityItem): boolean {
+  // Listed ids are what an event touched; links leave out what is gone, so they
+  // decide only when neither event lists ids.
+  if (a.memory_ids || b.memory_ids) return a.memory_ids === b.memory_ids;
+  const linked = (item: AgentActivityItem) => {
+    const pages = item.opens?.filter((target) => target.kind === "page") ?? [];
+    const targets = pages.length > 0 ? pages : item.opens ?? [];
+    return targets.length === 1 ? `${targets[0].kind}:${targets[0].id}` : null;
+  };
+  const left = linked(a);
+  return left !== null && left === linked(b);
+}
+
+/** One writer's events on one item within 10 minutes of the newest, each run shown as one row. */
+function foldRuns(
+  items: AgentActivityItem[],
+  sameWriter: (a: string, b: string) => boolean,
+): AgentActivityItem[][] {
+  const runs: AgentActivityItem[][] = [];
+  for (const item of items) {
+    const run = runs[runs.length - 1];
+    const first = run?.[0];
+    if (
+      first &&
+      sameWriter(first.agent_name, item.agent_name) &&
+      sameActivityItem(first, item) &&
+      Math.abs(first.timestamp - item.timestamp) <= 600
+    ) run.push(item);
+    else runs.push([item]);
+  }
+  return runs;
+}
+
 // ── Filter dropdown ───────────────────────────────────────────────────
 // Uses the shared `Select` primitive. `w-fit` wrapper is required: Select's
 // wrapper span and inner <select> are both `w-full`, so it needs a `w-fit`
@@ -476,9 +521,12 @@ export default function ActivityFeed({
   onOpenRules,
   onOpenIntelligence,
   lead,
+  privateActivity = false,
 }: ActivityFeedProps) {
   const { t, i18n } = useTranslation();
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  // The last visit to private Activity, read once as the screen opens.
+  const [lastVisit] = useState(() => pageLastShown("private", "activity"));
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
     queryFn: () => listAgentActivity(NEWEST_EVENTS),
@@ -486,6 +534,14 @@ export default function ActivityFeed({
     staleTime: 30000,
   });
   const activities = activityQuery.data ?? [];
+  // What this visit puts on screen counts as seen: the newest event shown,
+  // never the clock, so an event that was not shown stays new next time.
+  const newestShown = privateActivity && !knowledgeOpen
+    ? Math.max(0, ...activities.map((item) => item.timestamp * 1000))
+    : 0;
+  useEffect(() => {
+    if (newestShown > 0) markPageShown("private", "activity", newestShown);
+  }, [newestShown]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,
@@ -519,6 +575,7 @@ export default function ActivityFeed({
   const toolFamily = (name: string) => {
     const teammate = teammateKey(name);
     if (teammate) return teammate;
+    if (privateActivity && isTerminal(name)) return name;
     const connection = connectedAgents.find((agent) => agent.name === name);
     const family = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
     // A session id stripped off a name must not leave a teammate's id behind.
@@ -530,11 +587,16 @@ export default function ActivityFeed({
     teammateKey(name) ??
     `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
 
+  // Private Activity filters by writer: you and the app have an entry each,
+  // beside the tools, and a writer it cannot place has none.
+  const listed = (name: string) =>
+    !isFallbackAgent(name) && !(privateActivity && (isThePerson(name) || isAppActor(name) || isUnplaced(name)));
+
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
     for (const a of activities) {
-      if (isFallbackAgent(a.agent_name)) continue;
+      if (!listed(a.agent_name)) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
     }
     // Union with registered agents — ensures agents you've explicitly set up
@@ -542,7 +604,7 @@ export default function ActivityFeed({
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
     for (const c of connectedAgents) {
-      if (isFallbackAgent(c.name)) continue;
+      if (!listed(c.name)) continue;
       if (!counts.has(c.name)) counts.set(c.name, 0);
     }
     // One chip per tool: identities that read the same to a person
@@ -560,7 +622,7 @@ export default function ActivityFeed({
         }
       }
     }
-    return [...byTool.values()]
+    const tools = [...byTool.values()]
       .sort((a, b) => {
         // Agents with real activity sort first (by count desc), then zero-count
         // registered agents alphabetically.
@@ -568,8 +630,14 @@ export default function ActivityFeed({
         return a.name.localeCompare(b.name);
       })
       .map(({ name }) => toolFamily(name));
+    if (!privateActivity) return tools;
+    return [
+      ...(activities.some((a) => isThePerson(a.agent_name)) ? ["person"] : []),
+      ...tools,
+      ...(activities.some((a) => isAppActor(a.agent_name)) ? ["wenlan"] : []),
+    ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents]);
+  }, [activities, connectedAgents, privateActivity]);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -601,8 +669,20 @@ export default function ActivityFeed({
   const sameActor = (a: string, b: string) =>
     a === b || (!teammateKey(a) && !teammateKey(b) && toolKey(a) === toolKey(b));
 
+  // Folding into one row takes a writer that can be placed, and the same one.
+  const sameWriter = (a: string, b: string) =>
+    !isUnplaced(a) && !isUnplaced(b) && (isThePerson(a) ? isThePerson(b) : sameActor(a, b));
+  const byWriter = (name: string, who: string) =>
+    privateActivity && who === "person" ? isThePerson(name)
+    : privateActivity && who === "wenlan" ? isAppActor(name)
+    : sameTool(name, who);
+  const writerName = (id: string) =>
+    privateActivity && id === "person" ? t("activityStatus.you")
+    : privateActivity && id === "wenlan" ? t("activityStatus.wenlanApp")
+    : undefined;
+
   const visibleActivities = activities.filter((a) => {
-    if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
+    if (agentFilter && !byWriter(a.agent_name, agentFilter)) return false;
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
@@ -646,6 +726,24 @@ export default function ActivityFeed({
       </button>
     </div>
   ) : null;
+  const eventsLoading = <p role="status">{t("activityStatus.eventsLoading")}</p>;
+  const noHistory = (
+    <div
+      className="mem-activity-empty-history"
+    >
+      <p
+        style={{
+          fontFamily: "var(--mem-font-body)",
+          fontSize: "14px",
+          color: "var(--mem-text-tertiary)",
+          textAlign: "start",
+          lineHeight: 1.6,
+        }}
+      >
+        {t("activity.empty.noActivity")}
+      </p>
+    </div>
+  );
 
   if (knowledgeOpen) {
     return <Suspense fallback={<p role="status">{t("activityStatus.eventsLoading")}</p>}>
@@ -658,18 +756,19 @@ export default function ActivityFeed({
     </Suspense>;
   }
 
-  if (activityQuery.isLoading && activityQuery.data === undefined) {
+  // Private Activity keeps one layout through loading, failure and no events.
+  if (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
         {background}
         {recentTitle}
-        <p role="status">{t("activityStatus.eventsLoading")}</p>
+        {eventsLoading}
       </div>
     );
   }
 
-  if (activityQuery.isError && activityQuery.data === undefined) {
+  if (!privateActivity && activityQuery.isError && activityQuery.data === undefined) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -684,28 +783,14 @@ export default function ActivityFeed({
   // something to say, and this is the page a new user lands on to find out
   // what Wenlan is doing. Returning the bare empty state here hid the Now
   // section exactly when it was the only thing worth reading.
-  if (activities.length === 0) {
+  if (!privateActivity && activities.length === 0) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
         {background}
         {recentTitle}
         {eventsError}
-        <div
-          className="mem-activity-empty-history"
-        >
-          <p
-            style={{
-              fontFamily: "var(--mem-font-body)",
-              fontSize: "14px",
-              color: "var(--mem-text-tertiary)",
-              textAlign: "start",
-              lineHeight: 1.6,
-            }}
-          >
-            {t("activity.empty.noActivity")}
-          </p>
-        </div>
+        {noHistory}
       </div>
     );
   }
@@ -713,7 +798,7 @@ export default function ActivityFeed({
   const grouped = groupActivities(foldedActivities);
 
   const agentLabelForMessage = agentFilter
-    ? (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents))
+    ? (writerName(agentFilter) ?? teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents))
     : null;
   const emptyReason = actionFilter
     ? agentLabelForMessage
@@ -731,6 +816,57 @@ export default function ActivityFeed({
   const hasActionFilter = actions.length > 1;
   const hasAgentFilter = agents.length > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
+
+  const isNew = (item: AgentActivityItem) => lastVisit !== undefined && item.timestamp * 1000 > lastVisit;
+  const entry = (item: AgentActivityItem, index: number) => (
+    <ActivityEntry
+      key={item.id}
+      item={item}
+      index={index}
+      privateActivity={privateActivity}
+      connectedAgents={connectedAgents}
+      onNavigateMemory={onNavigateMemory}
+      onOpenPage={onOpenPage}
+      onOpenSkill={onOpenSkill}
+      onOpenRules={onOpenRules}
+      heldSkillNames={heldSkills.map((skill) => skill.name)}
+    />
+  );
+  const timeSections = (groups: ReturnType<typeof groupActivities>) => (
+    <div className="flex flex-col gap-8">
+      {groups.map(([group, items]) => (
+        <section key={group}>
+          <h3
+            style={{
+              fontFamily: "var(--mem-font-mono)",
+              fontSize: "10px",
+              fontWeight: 600,
+              letterSpacing: "0.05em",
+              textTransform: "uppercase",
+              color: "var(--mem-text-tertiary)",
+              marginBottom: 16,
+            }}
+          >
+            {t(`activity.groups.${group}`)}
+          </h3>
+
+          <div className="flex flex-col" style={{ gap: 28 }}>
+            {(privateActivity ? foldRuns(items, sameWriter) : items.map((item) => [item])).map(
+              ([item, ...more], i) => more.length === 0 ? entry(item, i) : (
+                <div key={item.id}>
+                  {entry(item, i)}
+                  <details className="mem-activity-more">
+                    <summary>{t("activityStatus.andMore", { count: more.length })}</summary>
+                    {more.map((extra) => entry(extra, 0))}
+                  </details>
+                </div>
+              ),
+            )}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
 
   const feed = (
     <div className="flex flex-col">
@@ -756,10 +892,10 @@ export default function ActivityFeed({
           )}
           {hasAgentFilter && (
             <FilterSelect
-              label={t("activity.filters.agent")}
+              label={t(privateActivity ? "activityStatus.who" : "activity.filters.agent")}
               items={agents}
               selected={agentFilter}
-              renderLabel={(id) => teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)}
+              renderLabel={(id) => writerName(id) ?? teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)}
               onSelect={setAgentFilter}
             />
           )}
@@ -797,41 +933,19 @@ export default function ActivityFeed({
           </button>
         </div>
       ) : null}
-      <div className="flex flex-col gap-8">
-      {grouped.map(([group, items]) => (
-        <section key={group}>
-          <h3
-            style={{
-              fontFamily: "var(--mem-font-mono)",
-              fontSize: "10px",
-              fontWeight: 600,
-              letterSpacing: "0.05em",
-              textTransform: "uppercase",
-              color: "var(--mem-text-tertiary)",
-              marginBottom: 16,
-            }}
-          >
-            {t(`activity.groups.${group}`)}
-          </h3>
-
-          <div className="flex flex-col" style={{ gap: 28 }}>
-            {items.map((item, i) => (
-              <ActivityEntry
-                key={item.id}
-                item={item}
-                index={i}
-                connectedAgents={connectedAgents}
-                onNavigateMemory={onNavigateMemory}
-                onOpenPage={onOpenPage}
-                onOpenSkill={onOpenSkill}
-                onOpenRules={onOpenRules}
-                heldSkillNames={heldSkills.map((skill) => skill.name)}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
-      </div>
+      {privateActivity ? (
+        <div className="flex flex-col gap-8">
+          {([
+            ["activityStatus.sinceVisit", foldedActivities.filter(isNew)],
+            ["activityStatus.earlier", foldedActivities.filter((item) => !isNew(item))],
+          ] as const).map(([title, items]) => items.length > 0 && (
+            <section key={title}>
+              <h2 className="mem-activity-section-title">{t(title)}</h2>
+              {timeSections(groupActivities(items))}
+            </section>
+          ))}
+        </div>
+      ) : timeSections(grouped)}
       {grouped.length > 0 && activities.length >= NEWEST_EVENTS && (
         <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
           {t("activity.newestOnly", { events: NEWEST_EVENTS })}
@@ -839,6 +953,22 @@ export default function ActivityFeed({
       )}
     </div>
   );
+
+  if (privateActivity) {
+    return (
+      <div className="mem-activity-page mem-activity-private flex flex-col">
+        {pageHeader}
+        {eventsError}
+        {activityQuery.isLoading && activityQuery.data === undefined ? eventsLoading
+          : activities.length > 0 ? feed
+          : activityQuery.isError ? null : noHistory}
+        <details className="mem-activity-background-details">
+          <summary>{t("activityStatus.background")}</summary>
+          {background}
+        </details>
+      </div>
+    );
+  }
 
   return (
     <div className="mem-activity-page flex flex-col">
@@ -860,6 +990,7 @@ function ActivityEntry({
   onOpenSkill,
   onOpenRules,
   heldSkillNames,
+  privateActivity,
 }: {
   item: AgentActivityItem;
   index: number;
@@ -869,6 +1000,7 @@ function ActivityEntry({
   onOpenSkill?: (name: string) => void;
   onOpenRules?: () => void;
   heldSkillNames: string[];
+  privateActivity: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
@@ -901,8 +1033,10 @@ function ActivityEntry({
   // daemon cannot tell them apart.
   const agentDisplay = isThePerson(item.agent_name)
     ? t("activity.you")
-    : isUnnamedAgent(item.agent_name)
+    : isUnnamedAgent(item.agent_name) || (privateActivity && isUnplaced(item.agent_name))
     ? t("activity.unnamedTool")
+    : privateActivity && isAppActor(item.agent_name)
+    ? t("activityStatus.wenlanApp")
     : resolveAgentDisplayName(item.agent_name, connectedAgents);
 
   return (

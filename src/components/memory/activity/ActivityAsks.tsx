@@ -17,9 +17,11 @@ import type { SourceContainerLocation } from "../sources/SourceContainer";
  * of Activity: last night's steep with Replay, what waits for the person (an
  * AI's suggested note edit, the linked-vault question), the line about
  * writing pages, and the "how I work" line. Each part shows nothing when it
- * has nothing to say.
+ * has nothing to say. `waitingTitle` heads what waits, and only that.
  */
-export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
+export function ActivityAsks({ waitingTitle, onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
+  /** Private Activity's "Waiting for you", given only while something waits. */
+  readonly waitingTitle?: string;
   readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
   readonly onConnectTool?: () => void;
   readonly onOpenIntelligence?: () => void;
@@ -30,10 +32,18 @@ export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntell
   const { pages } = useLibraryInventory();
   const writePages = useWritePages(pages);
   const howIWork = pages.filter(isHowIWorkPage);
+  const waiting = <>
+    {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} /> : null}
+    {web ? null : <LinkedVaultAsk />}
+  </>;
   return (
     <div className="mem-activity-asks" data-testid="activity-asks">
-      {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} /> : null}
-      {web ? null : <LinkedVaultAsk />}
+      {waitingTitle ? (
+        <section className="mem-activity-asks">
+          <h2 className="mem-activity-section-title">{waitingTitle}</h2>
+          {waiting}
+        </section>
+      ) : waiting}
       <LinkedVaultKept />
       {web ? null : (
         <WritePagesLine state={writePages} pages={pages} onConnectTool={onConnectTool} onUseLocalModel={onOpenIntelligence} />
