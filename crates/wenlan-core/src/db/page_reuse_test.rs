@@ -372,10 +372,33 @@ async fn a_file_page_renamed_and_renamed_back_keeps_its_own_history() {
 
     let own = versions(&db, "src_a").await;
     for (from, to) in [("src_a", "src_b"), ("src_b", "src_a")] {
+        db.capture_page_export(from, &crate::read_scope::ReadScope::Global)
+            .await
+            .unwrap();
         rename(&db, from, to).await;
         assert_eq!(versions(&db, to).await, own, "{to}");
         assert_eq!(proposals(&db, to).await, 1, "{to}");
         let look = db.get_active_page_look(to).await.unwrap().unwrap();
         assert_eq!(look.html, "mine", "{to}");
     }
+
+    // Deleted for good, nothing it held is left: no stored copy, no sentences.
+    let audit = crate::db::PageRemovalAudit {
+        agent: "person",
+        title: "",
+    };
+    db.delete_page_recorded("src_a", Some(audit)).await.unwrap();
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT (SELECT COUNT(*) FROM app_metadata \
+                     WHERE key LIKE 'export_v1:%' AND value LIKE '%Old one.%'), \
+                    (SELECT COUNT(*) FROM sentence_history WHERE target_type = 'page')",
+            (),
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<i64>(0).unwrap(), 0, "stored copies left");
+    assert_eq!(row.get::<i64>(1).unwrap(), 0, "sentence decisions left");
 }

@@ -35495,6 +35495,8 @@ impl MemoryDB {
         code_basis::retarget_code_basis(conn, old_page_id, new_page_id)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page code basis: {e}")))?;
+        // The renamed page is a new generation; the old one's stored copies go.
+        page_export::purge_on(conn, old_page_id).await?;
         conn.execute(
             "DELETE FROM pages WHERE id = ?1",
             libsql::params![old_page_id],
@@ -60187,6 +60189,12 @@ impl MemoryDB {
             )
             .await
             .map_err(|e| WenlanError::VectorDb(format!("delete_page history: {e}")))?;
+            conn.execute(
+                "DELETE FROM sentence_history WHERE target_type = 'page' AND target_id = ?1",
+                libsql::params![id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("delete_page sentences: {e}")))?;
             // G4: the citation-backfill attempt counter is one row keyed by
             // this exact page id (`citations::attempt_key`). Without this, a
             // later page recreated at the same id would inherit a stale
