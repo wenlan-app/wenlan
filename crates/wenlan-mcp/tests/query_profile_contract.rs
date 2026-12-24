@@ -25,13 +25,14 @@ fn hit() -> SearchResult {
         "source_text":"SECRET_SENTINEL_raw", "structured_fields":"SECRET_SENTINEL_structured",
         "content_hash":"SECRET_SENTINEL_hash", "source_agent":"SECRET_SENTINEL_agent",
         "retrieval_cue":"SECRET_SENTINEL_cue", "merged_from":["SECRET_SENTINEL_merge"],
-        "last_delta_summary":"SECRET_SENTINEL_delta"
+        "last_delta_summary":"SECRET_SENTINEL_delta", "waiting_for_update":true
     }))
     .unwrap()
 }
 
 fn expected_hit() -> Value {
     json!({"source_id":"page_fixture", "title":"Fixture", "content":"A grounded decision",
+        "updated":"1970-01-01", "waiting_for_update":true,
         "is_archived":true, "pending_revision":true})
 }
 

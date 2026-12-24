@@ -3564,7 +3564,12 @@ struct RecallHit<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     shortened: bool,
     score: f32,
-    last_modified: i64,
+    /// The day of the last change, as YYYY-MM-DD.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated: Option<String>,
+    /// For a page hit: its sources changed since it was written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    waiting_for_update: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     memory_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3609,7 +3614,8 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             content,
             shortened,
             score: hit.score,
-            last_modified: hit.last_modified,
+            updated: crate::query_output::updated_day(hit.last_modified),
+            waiting_for_update: hit.waiting_for_update,
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
@@ -4739,7 +4745,10 @@ impl WenlanMcpServer {
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
                  not confirmed or edited. `content` is the part of the page that matched, cut \
                  short when `shortened` is true; read_page with the page's source_id reads all of \
-                 it. A page can also come along because a memory above is one of its sources.\n{}",
+                 it. `waiting_for_update: true` marks a page whose sources changed since it was \
+                 written, so it may be out of date: trust a memory that disagrees with it, \
+                 whichever day is later. A page can also \
+                 come along because a memory above is one of its sources.\n{}",
                 pages_json
             ));
             if shown_pages.len() < page_hits.len() {
@@ -10182,7 +10191,7 @@ const BRIEF_GETTING_STARTED: &str = "While the library is new, brief also return
 fn query_surface_description(name: &str, allows_writes: bool) -> String {
     let text: &str = match name {
                     "brief" => "Read an existing Space Brief to catch up on project work. Omit topic for the Brief alone, or provide a topic for separately labeled related context from the same Space. Returns the resolution state, Space, optional Brief summary and active/backlog items, and optional related context. This tool does not create or update a Brief; report missing or unresolved context without inventing it.",
-                    "recall" => "Use this when the user asks to retrieve a saved fact, decision, lesson, or reference within the authorized Space. Do not use for general knowledge unrelated to the library, saving or changing memories, installing software, starting a daemon, or configuring a connection. Searching for setup instructions is not a substitute for performing a requested installation. Provide a natural-language query and omit memory_type by default; do not infer its stored tag from words in the title or query, and use that filter only when the user explicitly requests it or the stored classification is known. You may set a result limit or request reranking. If an inferred optional filter returns no results, retry without that inferred filter in the same authorized Space; never remove an explicit user filter or broaden Space. Returns matching memories and supplemental pages with source IDs, titles, content, and archive and pending-review status. When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. Search records the query and accessed memory IDs in local activity history; it does not rewrite stored knowledge.",
+                    "recall" => "Use this when the user asks to retrieve a saved fact, decision, lesson, or reference within the authorized Space. Do not use for general knowledge unrelated to the library, saving or changing memories, installing software, starting a daemon, or configuring a connection. Searching for setup instructions is not a substitute for performing a requested installation. Provide a natural-language query and omit memory_type by default; do not infer its stored tag from words in the title or query, and use that filter only when the user explicitly requests it or the stored classification is known. You may set a result limit or request reranking. If an inferred optional filter returns no results, retry without that inferred filter in the same authorized Space; never remove an explicit user filter or broaden Space. Returns matching memories and supplemental pages with source IDs, titles, content, the day each was last changed, and archive and pending-review status. `waiting_for_update` marks a page whose sources changed since it was written: trust a memory that disagrees with it, whichever day is later, and say so if you rely on the page. When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. Search records the query and accessed memory IDs in local activity history; it does not rewrite stored knowledge.",
                     "get_page_sources" => "Look up the supporting sources for an existing knowledge page using its opaque page_id. Returns the page ID and available linked sources with source IDs, titles, content, and archive and pending-review status. Sources whose memory is unavailable are omitted, including their identifiers; do not invent missing evidence or infer why it is unavailable. When citing a source, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. This tool does not create, refresh, edit, or delete pages or sources.",
                     "read_space_rules" => "Read approved rules for the resolved Space, with source page titles and rule ids. Empty means disabled or not accepted.",
         _ => unreachable!("query surface allowlist must have a matching description"),
@@ -13433,11 +13442,11 @@ mod tests {
             keys,
             [
                 "content",
-                "last_modified",
                 "memory_type",
                 "score",
                 "source_id",
                 "space",
+                "updated",
                 "version"
             ]
         );

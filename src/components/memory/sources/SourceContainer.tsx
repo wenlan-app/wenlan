@@ -40,6 +40,7 @@ import { getSourceAppFromUrl, getSourcePresentation, isNoteApp } from "./sourceP
 import { SourceCollection, SourceCollectionBreadcrumbs, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { VaultPagesFolder } from "./VaultPagesFolder";
+import { FilesNotRead, rememberSync } from "./FilesNotRead";
 import { FolderImportOrganize } from "./FolderImportOrganize";
 import type { SourceLibraryFilter } from "./SourceLibrary";
 import { NoteAiChangesSection, NoteProposalNotice, VaultSuggestions, inPagesFolder, usePagesFolder } from "./VaultNotes";
@@ -137,6 +138,7 @@ function SourceContainerInfo({ source, refreshing, onRefresh, onRemoved, canRemo
     <button className="collection-control source-container-refresh" type="button" disabled={refreshing} onClick={onRefresh}>
       <ArrowClockwise size={16} aria-hidden="true" />{refreshing ? t("sourceContainer.refreshing") : t("sourceContainer.refresh")}
     </button>
+    <FilesNotRead source={source} />
     {canRemove && <button className="collection-control source-container-remove" type="button" onClick={() => void remove()}>{t("sourceAccess.removePage")}</button>}
   </>;
 }
@@ -179,7 +181,8 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   const infoToggleRef = useRef<HTMLButtonElement>(null);
   const refreshMutation = useMutation({
     mutationFn: () => syncRegisteredSource(location.sourceId),
-    onSuccess: async () => {
+    onSuccess: async (stats) => {
+      rememberSync(queryClient, location.sourceId, stats);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["registeredSources"] }),
         queryClient.invalidateQueries({ queryKey: ["indexedFiles"] }),

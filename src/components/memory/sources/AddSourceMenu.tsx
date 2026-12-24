@@ -14,6 +14,7 @@ import {
   syncRegisteredSource,
   type SourceTypeStr,
 } from "../../../lib/tauri";
+import { rememberSync } from "./FilesNotRead";
 import { detectVault } from "../../../lib/vaultDetection";
 import AddWebSourceDialog from "./AddWebSourceDialog";
 import ZoteroSourceDialog from "./ZoteroSourceDialog";
@@ -150,7 +151,10 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
       toast(t("sourceAccess.connected"), { id: toastId, description: source.path });
       // Both choices read the source once now; only a synced source is
       // checked again in the background.
-      void syncRegisteredSource(source.id).then(refreshSources).catch((error) => {
+      void syncRegisteredSource(source.id).then((stats) => {
+        rememberSync(qc, source.id, stats);
+        refreshSources();
+      }).catch((error) => {
         console.warn("[sources] first update failed", error);
         toast(t("sourceAccess.connected"), { id: toastId, description: t("sourceAccess.connectedUpdateFailed") });
         refreshSources();
