@@ -34,7 +34,7 @@ import "./spaces.css";
 import "./spacesInventory.css";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { isWebBuild } from "../../../web/runtime";
-import { JOINED_TEAM_LIBRARY_QUERY_KEY, JoinedTeamLibraryGroups, useListedTeamLibraries } from "../team/joinedLibrary";
+import { JOINED_TEAM_LIBRARY_QUERY_KEY, JoinedTeamLibraryGroups, useJoinedTeamLibrary, useListedTeamLibraries } from "../team/joinedLibrary";
 import "../team/joinedLibrary.css";
 
 const DEPENDENT_QUERY_KEYS = [
@@ -100,6 +100,8 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const shares = useShares();
   const hasJoinedTeams = useListedTeamLibraries(filter).length > 0;
   const scope = useScope();
+  const joinedPending = useJoinedTeamLibrary().isPending;
+  const teamLoading = !!scope.team && joinedPending;
   const pagesQuery = useQuery({
     queryKey: ["spaces-page-counts"],
     queryFn: listAllActivePages,
@@ -275,7 +277,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
       {mutationFailed ? <p className="spaces-error" role="alert">{props.labels.mutationError}</p> : null}
       {query.isPending && lastGood === null ? null : (
         <>
-          {ownConfirmed.length > 0 || (teamGroups.length === 0 && !(scope.team && hasJoinedTeams)) ? (
+          {ownConfirmed.length > 0 || (teamGroups.length === 0 && !teamLoading && !(hasJoinedTeams && (scope.team || hasFilter))) ? (
           <div className={teamGroups.length > 0 || hasJoinedTeams ? "spaces-team-group" : undefined}>
             {!scope.team && (teamGroups.length > 0 || hasJoinedTeams) ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
           <ConfirmedSpaces
@@ -297,6 +299,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           />
           </div>
           ) : null}
+          {teamLoading && ownConfirmed.length === 0 ? <p className="spaces-state">{props.labels.loading}</p> : null}
           <JoinedTeamLibraryGroups filter={filter} onOpenPage={props.onOpenTeamPage} />
           {teamGroups.map((group) => (
             <div key={group.key} className="spaces-team-group">

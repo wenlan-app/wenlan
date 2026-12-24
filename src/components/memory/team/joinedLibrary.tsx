@@ -32,7 +32,8 @@ export function teamName(team: JoinedTeamLibrary["team"], fallback: string): str
 }
 
 /** The teams whose Spaces the Spaces list shows, with the filter's Spaces only.
- *  The team this computer hosts shows on its own side only. On a team's side,
+ *  A team's side shows that team only, and the team this computer hosts shows
+ *  nowhere else. On a team's side,
  *  or under a filter, a team with nothing to list is left out. */
 export function useListedTeamLibraries(filter: string): JoinedTeamLibraries["teams"] {
   const query = useJoinedTeamLibrary();
@@ -43,7 +44,7 @@ export function useListedTeamLibraries(filter: string): JoinedTeamLibraries["tea
   return (query.data?.teams ?? []).filter(({ team }) => {
     const shown = !!scope.team && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id);
     const hosted = scope.teams.some((group) => group.hosted && group.team?.id === team?.id);
-    return shown || (!hosted && !scopedWeb);
+    return shown || (!scope.team && !hosted && !scopedWeb);
   }).flatMap((joined) => {
     if (joined.library.state !== "ready") return [joined];
     const library = {

@@ -53,6 +53,10 @@ describe("SpacesOverview team groups", () => {
         },
       }],
     });
+    // Until the team's library answers, nothing says there are no Spaces.
+    const ready = await api.teamJoinedLibrary();
+    let answer = () => {};
+    api.teamJoinedLibrary.mockReturnValue(new Promise((resolve) => { answer = () => resolve(ready); }));
     const open = vi.fn();
     const select = vi.fn();
     const teamScope: ScopeState = {
@@ -71,6 +75,10 @@ describe("SpacesOverview team groups", () => {
         </ScopeProvider>
       </QueryClientProvider>,
     );
+    await waitFor(() => expect(queryClient.getQueryState(["spaces"])?.status).toBe("success"));
+    expect(screen.getByText(labels.loading)).toBeInTheDocument();
+    expect(screen.queryByText("No confirmed spaces")).not.toBeInTheDocument();
+    answer();
     expect(await screen.findByRole("heading", { name: "Roadmap" })).toBeInTheDocument();
     expect(screen.queryByText("No confirmed spaces")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Launch plan" }));
