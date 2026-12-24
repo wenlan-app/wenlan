@@ -154,7 +154,7 @@ import { ShareDialog } from "./sharing/ShareDialog";
 import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
-import { pageShare, sharedWriter, spaceShare, useShares } from "./sharing/sharing";
+import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
 import { HowIWorkPage } from "./skills/HowIWorkPage";
 import { RulesFolderPageHead } from "./skills/RulesToolsHeader";
 import { howIWorkHeading, howIWorkPageTitle, isHowIWorkPage } from "./skills/howIWorkModel";
@@ -804,7 +804,7 @@ export default function PageDetail({
   // The AI's proposals for the person's sentences (UX-WHO-2). A proposal
   // does not change the page, so look again now and then, and sooner on a
   // locked page where every AI change waits here.
-  const { data: pageSentences } = useQuery({
+  const { data: pageSentences, refetch: refetchSentences } = useQuery({
     queryKey: ["page-sentences", pageId],
     queryFn: () => getPageSentences(pageId),
     enabled: !!pageId && !exampleWiki,
@@ -835,6 +835,13 @@ export default function PageDetail({
       void refetchRevisions();
     }
   }, [canonicalVersion, revisionsVersion, refetchRevisions]);
+  // And the sentences, so a citation a tool just added is described at once.
+  const sentencesVersion = pageSentences?.version;
+  useEffect(() => {
+    if (canonicalVersion != null && sentencesVersion != null && sentencesVersion < canonicalVersion) {
+      void refetchSentences();
+    }
+  }, [canonicalVersion, sentencesVersion, refetchSentences]);
 
   const outboundTargetByLabel = useMemo(() => {
     const map = new Map<string, { id: string; title?: string | null }>();
@@ -3154,7 +3161,7 @@ export default function PageDetail({
         {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
         {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !renaming
           && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && lastVisit?.key === visitKey && (
-          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={shares.data} />
+          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={sharesForRow(shares.data, page.space)} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

@@ -9,6 +9,8 @@
 
 .space-recent-changes ul {
   display: grid;
+  /* Without it the column grows to the longest line, and a narrow window loses the times. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;

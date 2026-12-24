@@ -20,46 +20,44 @@ describe("resolveWriter", () => {
 
   it("does not read an id as you when another share has it as someone else", () => {
     const clash = [shares[0], { ...shares[0], member_id: "cy9", members: [member("cy9", "Cy"), member("amy1", "Zed")] }];
-    expect(resolveWriter({ edited_by: "shared_person:amy1" }, { shares: clash, t })).toEqual({ kind: "teammate", id: "amy1", name: "a teammate" });
-    expect(resolveWriter({ edited_by: "shared_ai:amy1" }, { shares: clash, t })).toMatchObject({ kind: "tool", name: "a teammate's AI tool" });
+    expect(resolveWriter({ edited_by: "shared_person:amy1" }, { shares: clash, t })).toEqual({ kind: "teammate", id: "amy1", name: "Amy" });
+    expect(resolveWriter({ edited_by: "shared_ai:amy1" }, { shares: clash, t })).toMatchObject({ kind: "tool", name: "Amy's AI tool" });
     // The signed-in member is still you, whatever the shares say.
     expect(resolveWriter({ edited_by: "shared_person:amy1" }, { shares: clash, memberId: "amy1", t })).toMatchObject({ kind: "you" });
   });
 
   it("resolves people and shared people to stable identities", () => {
     expect(resolveWriter({ edited_by: "manual_edit" }, context)).toEqual({ kind: "you", via: "app" });
-    expect(resolveWriter({ edited_by: "shared_person:ben2" }, context)).toEqual({ kind: "teammate", id: "ben2", name: "a teammate" });
+    expect(resolveWriter({ edited_by: "shared_person:ben2" }, context)).toEqual({ kind: "teammate", id: "ben2", name: "Ben" });
     expect(resolveWriter({ edited_by: "shared_person:amy1" }, context)).toEqual({ kind: "you", via: "unknown" });
     expect(resolveWriter({ edited_by: "shared_person:amy1" }, { ...context, memberId: undefined })).toEqual({ kind: "you", via: "unknown" });
     expect(resolveWriter({ edited_by: "manual_edit" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "teammate", id: "ben2", name: "Ben" });
     expect(resolveWriter({ edited_by: "shared_ai:amy1" }, { ...context, shares: [{ ...shares[0], members: [member("ben2", "Ben")] }] })).toEqual({ kind: "tool", id: "shared_ai:amy1", name: "Your AI tool" });
-    expect(resolveWriter({ edited_by: "ai:claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "a teammate's AI tool" });
-    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "a teammate's AI tool" });
+    expect(resolveWriter({ edited_by: "ai:claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
     expect(resolveWriter({ agent_name: "claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
     expect(resolveWriter({ agent_name: "claude-code@team-ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
   });
 
-  it("reads a teammate's version as a teammate, whoever the member list says", () => {
+  it("names a teammate's version from the member list, and says a teammate only when no list names them", () => {
     const zhHans = i18n.getFixedT("zh-Hans");
     const zhHant = i18n.getFixedT("zh-Hant");
-    for (const [edited_by, agent] of [["shared_person:ben2", ""], ["shared-person:ben2", ""], ["shared_person:nobody", ""]]) {
-      const raw = { edited_by, agent };
-      expect(resolveWriter(raw, context), edited_by).toMatchObject({ kind: "teammate", name: "a teammate" });
-      expect(resolveWriter(raw, { ...context, t: zhHans }), edited_by).toMatchObject({ name: "一位队友" });
-      expect(resolveWriter(raw, { ...context, t: zhHant }), edited_by).toMatchObject({ name: "一位隊友" });
+    for (const edited_by of ["shared_person:ben2", "shared-person:ben2"]) {
+      expect(resolveWriter({ edited_by }, context), edited_by).toMatchObject({ kind: "teammate", name: "Ben" });
     }
+    expect(resolveWriter({ edited_by: "shared_person:nobody" }, context)).toMatchObject({ kind: "teammate", name: "a teammate" });
+    expect(resolveWriter({ edited_by: "shared_person:nobody" }, { ...context, t: zhHans })).toMatchObject({ name: "一位队友" });
+    expect(resolveWriter({ edited_by: "shared_person:nobody" }, { ...context, t: zhHant })).toMatchObject({ name: "一位隊友" });
     for (const raw of [
-      { edited_by: "shared_ai:ben2" }, { edited_by: "shared-ai:ben2" }, { edited_by: "shared_ai:nobody" },
+      { edited_by: "shared_ai:ben2" }, { edited_by: "shared-ai:ben2" },
       { edited_by: "ai:claude-code@team.ben2" }, { edited_by: "agent_refresh", agent: "claude-code@team.ben2" },
-    ]) {
-      expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: "a teammate's AI tool" });
-      expect(resolveWriter(raw, { ...context, t: zhHans }), JSON.stringify(raw)).toMatchObject({ name: "一位队友的 AI 工具" });
-      expect(resolveWriter(raw, { ...context, t: zhHant }), JSON.stringify(raw)).toMatchObject({ name: "一位隊友的 AI 工具" });
-    }
-    // Your own id is still you, and Activity keeps naming members.
+    ]) expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: "Ben's AI tool" });
+    expect(resolveWriter({ edited_by: "shared_ai:nobody" }, context)).toMatchObject({ kind: "tool", name: "a teammate's AI tool" });
+    expect(resolveWriter({ edited_by: "shared_ai:nobody" }, { ...context, t: zhHans })).toMatchObject({ name: "一位队友的 AI 工具" });
+    expect(resolveWriter({ edited_by: "shared_ai:nobody" }, { ...context, t: zhHant })).toMatchObject({ name: "一位隊友的 AI 工具" });
+    // Your own id is still you.
     expect(resolveWriter({ edited_by: "shared-person:amy1" }, context)).toEqual({ kind: "you", via: "unknown" });
     expect(resolveWriter({ edited_by: "shared-ai:amy1" }, context)).toMatchObject({ name: "Your AI tool" });
-    expect(resolveWriter({ agent_name: "claude-code@team.ben2" }, context)).toMatchObject({ name: "Ben's AI tool" });
   });
 
   it("recognizes your member id on every share, including AI attribution", () => {
@@ -77,17 +75,16 @@ describe("resolveWriter", () => {
       expect(resolveWriter(raw, memberContext), edited_by).toEqual(ownerAi);
     }
     expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.amy1" }, memberContext)).toEqual({ kind: "tool", id: "shared_ai:amy1", name: "Your AI tool" });
-    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, memberContext)).toMatchObject({ name: "a teammate's AI tool" });
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, memberContext)).toMatchObject({ name: "Ben's AI tool" });
     expect(resolveWriter({ edited_by: "ai:unknown" }, memberContext)).toEqual(ownerAi);
   });
 
   it("a self-named tool with a team ending reads as that member's tool, never printing the member id", () => {
     const named = { kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" };
-    const unnamed = { kind: "tool", id: "shared_ai:ben2", name: "a teammate's AI tool" };
     expect(resolveWriter({ agent_name: "tool:you@team.ben2" }, context)).toEqual(named);
-    expect(resolveWriter({ edited_by: "tool:you@team.ben2" }, context)).toEqual(unnamed);
-    expect(resolveWriter({ edited_by: "ai:tool:you@team.ben2" }, context)).toEqual(unnamed);
-    expect(resolveWriter({ edited_by: "agent_refresh", agent: "tool:you@team.ben2" }, context)).toEqual(unnamed);
+    expect(resolveWriter({ edited_by: "tool:you@team.ben2" }, context)).toEqual(named);
+    expect(resolveWriter({ edited_by: "ai:tool:you@team.ben2" }, context)).toEqual(named);
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "tool:you@team.ben2" }, context)).toEqual(named);
   });
 
   it("resolves connected tools and keeps escaped names as tools", () => {
@@ -204,7 +201,7 @@ describe("resolveWriter", () => {
 
   it("reads a team address as that member's AI tool, even under a name like Wenlan's", () => {
     for (const edited_by of ["agent_create", "agent_refresh", "person_asked", "own_device_ai", "distill", "re_distill"]) {
-      expect(resolveWriter({ edited_by, agent: "wenlan-test@team.ben2" }, context), edited_by).toMatchObject({ kind: "tool", name: "a teammate's AI tool" });
+      expect(resolveWriter({ edited_by, agent: "wenlan-test@team.ben2" }, context), edited_by).toMatchObject({ kind: "tool", name: "Ben's AI tool" });
     }
     for (const agent_name of ["wenlan-test@team.ben2", "wenlan-test@team-ben2"]) {
       expect(resolveWriter({ agent_name }, context), agent_name).toMatchObject({ kind: "tool", name: "Ben's AI tool" });
