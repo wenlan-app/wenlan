@@ -53,6 +53,62 @@ const FORGET_TITLES_SQL: &str = "
                       WHERE m.source = 'memory' AND m.source_id = agent_activity.memory_ids)
            END";
 
+/// Takes the words of memories `ids` out of the records that outlive them: the
+/// words a link between two topics was read from (also where an earlier version
+/// kept links, and in the notes of a link that was replaced or renamed), and their titles
+/// in the saved exports of pages that cited them. One pass however many `ids`.
+/// A link still in use is left alone: another memory has restated it.
+async fn drop_quotes_on(
+    conn: &libsql::Connection,
+    ids: &HashSet<String>,
+) -> Result<u64, WenlanError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let list = serde_json::to_string(ids)?;
+    let mut erased = 0;
+    for sql in [
+        // Without the memory's id, a memory that states the link again owns it.
+        "UPDATE edges
+            SET payload = json_remove(payload, '$.span', '$.explanation', '$.source_memory_id')
+          WHERE edge_type = 'relates' AND valid_until IS NOT NULL
+            AND CASE WHEN json_valid(payload) THEN
+                json_extract(payload, '$.source_memory_id')
+                    IN (SELECT value FROM json_each(?1))
+                END",
+        "UPDATE relations SET explanation = NULL
+          WHERE explanation IS NOT NULL
+            AND source_memory_id IN (SELECT value FROM json_each(?1))",
+        "UPDATE agent_activity SET detail = json_remove(detail, '$.archived.explanation')
+          WHERE action IN ('relation_supersede_auto', 'relation_retire')
+            AND CASE WHEN json_valid(detail) THEN
+                json_extract(detail, '$.archived.explanation') IS NOT NULL
+                AND json_extract(detail, '$.archived.source_memory_id')
+                    IN (SELECT value FROM json_each(?1))
+                END",
+        "UPDATE vocab_heal_ledger SET pre_image = (
+             SELECT json_group_array(json(
+                        CASE WHEN json_extract(link.value, '$.source_memory_id')
+                                  IN (SELECT value FROM json_each(?1))
+                             THEN json_remove(link.value, '$.explanation')
+                             ELSE link.value END))
+               FROM json_each(vocab_heal_ledger.pre_image) link)
+          WHERE kind = 'relation'
+            AND CASE WHEN json_valid(pre_image) THEN EXISTS (
+                SELECT 1 FROM json_each(vocab_heal_ledger.pre_image) link
+                 WHERE json_extract(link.value, '$.explanation') IS NOT NULL
+                   AND json_extract(link.value, '$.source_memory_id')
+                       IN (SELECT value FROM json_each(?1)))
+                END",
+    ] {
+        erased += conn
+            .execute(sql, [list.as_str()])
+            .await
+            .map_err(db_err("delete memory quotes"))?;
+    }
+    Ok(erased + super::page_export::drop_source_titles_on(conn, ids).await?)
+}
+
 /// While `on`, SQLite overwrites what a statement deletes with zeros instead
 /// of leaving the text in the file's unused space.
 pub(super) async fn overwrite_deleted(conn: &libsql::Connection, on: bool) {
@@ -144,18 +200,46 @@ impl MemoryDB {
         Ok(ids)
     }
 
-    /// Take the titles of memories that are gone out of the history, for the
-    /// deletes made before a delete did it itself. Returns how many.
-    pub async fn erase_deleted_memory_titles(&self) -> Result<u64, WenlanError> {
+    /// Take the words of memories the person deleted for good out of the
+    /// history, links and saved exports, for the deletes made before a delete
+    /// did it itself. Returns how many records changed.
+    pub async fn erase_deleted_memory_words(&self) -> Result<u64, WenlanError> {
         let conn = self.conn.lock().await;
         overwrite_deleted(&conn, true).await;
-        let done = conn.execute(FORGET_TITLES_SQL, [libsql::Value::Null]).await;
+        let done = async {
+            let mut erased = conn
+                .execute(FORGET_TITLES_SQL, [libsql::Value::Null])
+                .await
+                .map_err(db_err("erase deleted memory titles"))?;
+            // Deletes by an earlier version are known only from the history.
+            let mut rows = conn
+                .query(
+                    "SELECT id FROM (
+                         SELECT id FROM permanent_deletes WHERE kind = 'memory'
+                         UNION
+                         SELECT memory_ids FROM agent_activity WHERE action = 'forget') gone
+                      WHERE gone.id <> '' AND NOT EXISTS (
+                            SELECT 1 FROM memories m
+                             WHERE m.source = 'memory' AND m.source_id = gone.id)",
+                    (),
+                )
+                .await
+                .map_err(db_err("deleted memories"))?;
+            let mut gone = HashSet::new();
+            while let Some(row) = rows.next().await.map_err(db_err("deleted memory"))? {
+                gone.insert(row.get(0).map_err(db_err("deleted memory id"))?);
+            }
+            drop(rows);
+            erased += drop_quotes_on(&conn, &gone).await?;
+            Ok::<_, WenlanError>(erased)
+        }
+        .await;
         overwrite_deleted(&conn, false).await;
-        let erased = done.map_err(db_err("erase deleted memory titles"))?;
-        if erased > 0 {
+        // An earlier step may have erased something before a later one failed.
+        if !matches!(done, Ok(0)) {
             drop_journals(&conn).await;
         }
-        Ok(erased)
+        done
     }
 
     /// The person deletes memory `source_id` for good.
@@ -176,6 +260,8 @@ impl MemoryDB {
                     .await
                     .map_err(db_err("delete memory title"))?;
             }
+            let gone = earlier.into_iter().chain([source_id.to_string()]).collect();
+            drop_quotes_on(&conn, &gone).await?;
             // The first-memory milestone quotes the memory it was fired for.
             conn.execute(
                 "UPDATE onboarding_milestones SET payload = json_remove(payload, '$.preview')

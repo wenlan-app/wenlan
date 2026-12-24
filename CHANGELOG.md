@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.24.2](https://github.com/wenlan-app/wenlan/compare/v0.24.1...v0.24.2) (2026-12-24)
+
+
+### Features
+
+* **app:** new left sidebar behind an off-by-default experiment ([#1868](https://github.com/wenlan-app/wenlan/issues/1868)) ([fbc1943](https://github.com/wenlan-app/wenlan/commit/fbc19438472a931e793f2fffcef62499a0c652f6))
+* **page:** show who changed a page since your last visit, with See what changed ([#1881](https://github.com/wenlan-app/wenlan/issues/1881)) ([6c08501](https://github.com/wenlan-app/wenlan/commit/6c085018ed337e7bbb8193f387dc8d92d3a74123))
+* **privacy:** forget the words of a search after 90 days ([#1891](https://github.com/wenlan-app/wenlan/issues/1891)) ([65e5951](https://github.com/wenlan-app/wenlan/commit/65e59519c33c1a672284b8648158610124c0d46e))
+* **sidebar:** the new sidebar is on for everyone ([#1889](https://github.com/wenlan-app/wenlan/issues/1889)) ([8aef45e](https://github.com/wenlan-app/wenlan/commit/8aef45e2a9ed4c6fd661c0ee4e3d7cc28283e199))
+* **status:** say what Wenlan holds back, why, and what to do ([#1880](https://github.com/wenlan-app/wenlan/issues/1880)) ([b53f80f](https://github.com/wenlan-app/wenlan/commit/b53f80fd5f411ae1f3fd1a53384fb77adf22e217))
+* **web:** images and chat export ZIPs work in the browser ([#1883](https://github.com/wenlan-app/wenlan/issues/1883)) ([22dec17](https://github.com/wenlan-app/wenlan/commit/22dec171f6ce34bd1e8341b4bb86a9851144b1b4))
+
+
+### Bug Fixes
+
+* **app:** say what to update when macOS WebKit is too old, instead of a blank window ([#1869](https://github.com/wenlan-app/wenlan/issues/1869)) ([765bb6d](https://github.com/wenlan-app/wenlan/commit/765bb6dff3f9556f64606181f34e024e5832c698))
+* **cli:** archive any page from your own terminal, and notice an older Wenlan still running ([#1859](https://github.com/wenlan-app/wenlan/issues/1859)) ([9da8ae0](https://github.com/wenlan-app/wenlan/commit/9da8ae040bc394c8dadd0c348e85078397cd6cf6))
+* **dev-channel:** an update survives Wenlan being started during its backup ([#1894](https://github.com/wenlan-app/wenlan/issues/1894)) ([cddc75c](https://github.com/wenlan-app/wenlan/commit/cddc75c4e9d11f65d6810cabf4c4f8345fbb48e2))
+* **editor:** the web editor no longer loses typed text ([#1835](https://github.com/wenlan-app/wenlan/issues/1835)) ([884ad45](https://github.com/wenlan-app/wenlan/commit/884ad4532f15f5a1de0a94eba19f51e7d35bca38))
+* **imports:** one bad chat no longer stops an import, and left-out files are named ([#1874](https://github.com/wenlan-app/wenlan/issues/1874)) ([2c2c75a](https://github.com/wenlan-app/wenlan/commit/2c2c75a9a049f0b12c2cd8a4836a5b47524db6b7))
+* **memory:** keep memories that were refused as false duplicates or lost between Spaces ([#1854](https://github.com/wenlan-app/wenlan/issues/1854)) ([fdb5cc1](https://github.com/wenlan-app/wenlan/commit/fdb5cc1cec822508dc44b032dd49a0f7c8c04c9e))
+* **pages:** a hand edit of a page file and a save no longer split the page ([#1855](https://github.com/wenlan-app/wenlan/issues/1855)) ([00c41c0](https://github.com/wenlan-app/wenlan/commit/00c41c0124ef4259ec8aa3cf34de661d558cdf87))
+* **pages:** check a Chinese sentence against its source on its own ([#1896](https://github.com/wenlan-app/wenlan/issues/1896)) ([85ac83f](https://github.com/wenlan-app/wenlan/commit/85ac83f13d0961ff9ae1c5802ecfddbd38c81e78))
+* **pages:** number and order a page's sources the way its text cites them ([#1893](https://github.com/wenlan-app/wenlan/issues/1893)) ([5c975bc](https://github.com/wenlan-app/wenlan/commit/5c975bcd328cafe9cdc9d55730f07ec8c18bef30))
+* **privacy:** a memory deleted for good leaves no title in the history ([#1901](https://github.com/wenlan-app/wenlan/issues/1901)) ([1690f62](https://github.com/wenlan-app/wenlan/commit/1690f62f5a000c3f6bbf112cad90a592a3f16612))
+* **privacy:** keep each Space's text in its Space, and deleted text deleted ([#1875](https://github.com/wenlan-app/wenlan/issues/1875)) ([fd7e105](https://github.com/wenlan-app/wenlan/commit/fd7e105ea3f6dc99fcc3f27079b0674700959202))
+* refused renames and page saves say why, and Enter leaves the title ([#1861](https://github.com/wenlan-app/wenlan/issues/1861)) ([bcc8c7d](https://github.com/wenlan-app/wenlan/commit/bcc8c7d9a5c63411a703b601d1332828c9d4a2c2))
+* **rules:** Bring in keeps lines with their tool however the file is loaded ([#1865](https://github.com/wenlan-app/wenlan/issues/1865)) ([66afcdf](https://github.com/wenlan-app/wenlan/commit/66afcdf20e648795809a335d172e4cc8e99bac16))
+* **rules:** remove leftover temporary rules folders at start ([#1877](https://github.com/wenlan-app/wenlan/issues/1877)) ([6361f3b](https://github.com/wenlan-app/wenlan/commit/6361f3be61a283595e8f754fbb8a93be122f54a7))
+* saved text no longer opens files on this computer ([#1882](https://github.com/wenlan-app/wenlan/issues/1882)) ([931bf57](https://github.com/wenlan-app/wenlan/commit/931bf576eb23ebbdf2f4c3b3df7f3d509a53a1db))
+* **sharing:** a page's lock is kept when someone else edits the page at the same time ([#1876](https://github.com/wenlan-app/wenlan/issues/1876)) ([4598ed7](https://github.com/wenlan-app/wenlan/commit/4598ed7d5d94300ed9090be150960064ed235197))
+* **skills:** a plain document added to a skill you hold goes in by itself ([#1884](https://github.com/wenlan-app/wenlan/issues/1884)) ([f2a207d](https://github.com/wenlan-app/wenlan/commit/f2a207dd3ca45a2c7aaf49655335c67db6285171))
+* **sources:** imports no longer drop answers, short lines, unreadable folders or large files ([#1856](https://github.com/wenlan-app/wenlan/issues/1856)) ([7929e9e](https://github.com/wenlan-app/wenlan/commit/7929e9e1bc696d646ce69d918fa387645f828862))
+* **sync:** the newer text wins between your computers and nothing typed offline drops off ([#1857](https://github.com/wenlan-app/wenlan/issues/1857)) ([04e6c61](https://github.com/wenlan-app/wenlan/commit/04e6c61eb4621eed7ab719cf36002b5c95b62b26))
+* **windows:** conversations keep their files, and one page name no longer stops the reading copy ([#1863](https://github.com/wenlan-app/wenlan/issues/1863)) ([39283a1](https://github.com/wenlan-app/wenlan/commit/39283a1549408cf8cd60124e00afdfbae60b7e0b))
+* **windows:** Wenlan comes back after a hard stop ([#1862](https://github.com/wenlan-app/wenlan/issues/1862)) ([0802b18](https://github.com/wenlan-app/wenlan/commit/0802b18100439c1d966cc326a492f6c5fa5a82d8))
+
+
+### Performance Improvements
+
+* **pages:** load the link list only when a link is being typed ([#1853](https://github.com/wenlan-app/wenlan/issues/1853)) ([6163322](https://github.com/wenlan-app/wenlan/commit/61633224ec5c8d47cb8eaf6bf80a56d4ce1497b2))
+
+
+### Reverts
+
+* **cli:** a yes typed in a terminal no longer archives any page ([#1872](https://github.com/wenlan-app/wenlan/issues/1872)) ([52e2d58](https://github.com/wenlan-app/wenlan/commit/52e2d5831cc9fe7a6f9d5929cb81e66d95315d3d))
+
 ## [0.24.1](https://github.com/wenlan-app/wenlan/compare/v0.24.0...v0.24.1) (2026-12-23)
 
 

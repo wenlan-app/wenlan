@@ -123,7 +123,7 @@ async fn titles_of_memories_deleted_earlier_leave_the_history() {
         ]
     );
     // The next day's run finds nothing more.
-    assert_eq!(db.erase_deleted_memory_titles().await.unwrap(), 0);
+    assert_eq!(db.erase_deleted_memory_words().await.unwrap(), 0);
     db.online_backup(&dir.path().join("copy.db")).await.unwrap();
     let copy = std::fs::read(dir.path().join("copy.db")).unwrap();
     assert!(!copy.windows(12).any(|bytes| bytes == b"zebra salary"));

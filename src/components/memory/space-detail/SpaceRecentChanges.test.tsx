@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../lib/tauri", async (original) => ({
   ...(await original<typeof import("../../../lib/tauri")>()),
   listRecentChanges: vi.fn(),
   getPageRevisions: vi.fn(),
-  updatePage: vi.fn(),
 }));
 
-import { getPageRevisions, listRecentChanges, updatePage, type SharedStatus } from "../../../lib/tauri";
+import { getPageRevisions, listRecentChanges, type SharedStatus } from "../../../lib/tauri";
 import { i18n } from "../../../i18n";
 import { SpaceRecentChanges, changeWho } from "./SpaceRecentChanges";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
@@ -21,9 +20,11 @@ const shares = [{
   members: [{ id: "me", name: "Lucian" }, { id: "amy", name: "Amy" }, { id: "bo", name: "Bo" }],
 }] as unknown as SharedStatus[];
 
+const onOpenPage = vi.fn();
+
 function renderChanges(member?: "read" | "write") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const changes = <QueryClientProvider client={client}><SpaceRecentChanges space="Product" shares={shares} /></QueryClientProvider>;
+  const changes = <QueryClientProvider client={client}><SpaceRecentChanges space="Product" shares={shares} onOpenPage={onOpenPage} /></QueryClientProvider>;
   if (!member) return render(changes);
   const access = teamAccessFor({ member_id: "amy", name: "Amy", spaces: [{ space: "Product", access: member }] });
   return render(<TeamAccessProvider value={access}>{changes}</TeamAccessProvider>);
@@ -31,6 +32,7 @@ function renderChanges(member?: "read" | "write") {
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  onOpenPage.mockReset();
   vi.mocked(listRecentChanges).mockReset().mockResolvedValue([
     { page_id: "p1", title: "Roadmap", change_kind: "revised", changed_at_ms: Date.now() - 60_000, edited_by: "shared_person:amy", changed_sentences: 3 },
     { page_id: "p2", title: "Pricing", change_kind: "created", changed_at_ms: Date.now() - 3_600_000, edited_by: "shared_ai:bo" },
@@ -43,7 +45,6 @@ beforeEach(async () => {
       { kind: "person_edit", at: 1_700_000_000, version: 3, edited_by: "manual_edit", text: "Ship in June." },
     ],
   });
-  vi.mocked(updatePage).mockReset().mockResolvedValue({ outcome: "saved" });
 });
 
 describe("recent changes on a shared Space", () => {
@@ -51,7 +52,7 @@ describe("recent changes on a shared Space", () => {
     vi.mocked(listRecentChanges).mockRejectedValue(new Error("409"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
     const access = teamAccessFor({ member_id: "m", name: "M", spaces: [{ space: "Product", access: "read" }] });
-    const view = render(<TeamAccessProvider value={access}><QueryClientProvider client={client}><SpaceRecentChanges space="Product" /></QueryClientProvider></TeamAccessProvider>);
+    const view = render(<TeamAccessProvider value={access}><QueryClientProvider client={client}><SpaceRecentChanges space="Product" onOpenPage={onOpenPage} /></QueryClientProvider></TeamAccessProvider>);
     await waitFor(() => expect(client.getQueryState(["recent-changes", "Product"])?.status).toBe("error"));
     expect(listRecentChanges).toHaveBeenCalledTimes(1);
     expect(view.container.querySelector("section")).toBeNull();
@@ -67,39 +68,41 @@ describe("recent changes on a shared Space", () => {
     expect(listRecentChanges).toHaveBeenCalledWith(5, "Product");
   });
 
-  it("opens the change and puts the earlier text back as this person's edit", async () => {
-    renderChanges();
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
-      id: "p1", content: "Ship in June.", expectedVersion: 4, callerId: "wenlan-app",
-    })));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  });
-
-  it("says so when the page changed again before the text could go back", async () => {
-    vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "version moved" });
-    renderChanges();
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't put it back");
-  });
-
-  it("a team member who can edit the Space puts the earlier text back through the same save", async () => {
+  it("opens the change, with no way to put text back from here", async () => {
     renderChanges("write");
     fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
-    await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
-      id: "p1", content: "Ship in June.", expectedVersion: 4,
-    })));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByTestId("history-change-text")).toHaveTextContent("Hire two.");
+    expect(within(dialog).queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
+    expect(within(dialog).queryByText("The page has changed since then.")).toBeNull();
   });
 
-  it("a team member who only reads the Space sees the change with no put back", async () => {
-    renderChanges("read");
+  it("opens the newest version, though the list's time order differs", async () => {
+    const row = (version: number, at: number, text: string) => ({ kind: "person_edit" as const, at, version, edited_by: "manual_edit", text });
+    // A clock was ahead when version 3 was saved, so it lists above version 4.
+    vi.mocked(getPageRevisions).mockResolvedValue({
+      page_id: "p1", current_version: 4, user_edited: false, entries: [],
+      history: [row(3, 1_700_000_200, "Ship in June."), row(4, 1_700_000_100, "Ship in May. Hire two."), row(2, 1_700_000_000, "Ship in July.")],
+    });
+    renderChanges();
     fireEvent.click(await screen.findByText("Amy changed Roadmap"));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
-    expect(updatePage).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("history-change-text")).toHaveTextContent("Hire two.");
+    expect(screen.queryByText("The page has changed since then.")).toBeNull();
+  });
+
+  it("says when the page changed after the newest version read, and links to the page", async () => {
+    vi.mocked(getPageRevisions).mockResolvedValue({
+      page_id: "p1", current_version: 5, user_edited: false, entries: [],
+      history: [
+        { kind: "person_edit", at: 1_700_000_100, version: 4, edited_by: "shared_person:amy", text: "Ship in May. Hire two." },
+        { kind: "person_edit", at: 1_700_000_000, version: 3, edited_by: "manual_edit", text: "Ship in June." },
+      ],
+    });
+    renderChanges();
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    expect(await screen.findByText("The page has changed since then.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open the page" }));
+    expect(onOpenPage).toHaveBeenCalledWith("p1");
   });
 
   it("names a page the person started in the app and published, or restored, as theirs, never their AI tool", () => {

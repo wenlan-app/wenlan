@@ -330,7 +330,10 @@ fn bind_stores_the_top_level_and_keeps_daily_when_not_named() {
         Some(daily.clone()),
     )
     .unwrap();
-    assert_eq!(bound.repo_root, clone.to_string_lossy());
+    assert_eq!(
+        bound.repo_root,
+        crate::folder_check::plain_path(clone.to_string_lossy().into_owned())
+    );
     assert_eq!(bound.folder, "wenlan");
     assert!(bound.remote_url.is_some());
     let again = bind_at(&store, "site", &clone, Some("docs/wiki"), None).unwrap();
