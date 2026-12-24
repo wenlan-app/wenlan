@@ -25,6 +25,8 @@ export type TauriMockPageScenario = {
   readonly outboundLinks?: Readonly<Record<string, readonly { label: string; target_page_id: string | null }[]>>;
   readonly daemonVersion?: string;
   readonly saveDaemonVersion?: string;
+  /** What Fix now's Claude Code answers for the selected text. */
+  readonly fixNowReply?: string;
   /**
    * Page-review readiness and refusals. `supported` drives the daemon-cutover
    * gate; `outcome` forces one answer for the refusals a fixture cannot

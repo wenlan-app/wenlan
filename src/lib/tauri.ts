@@ -5790,6 +5790,72 @@ export async function updatePage(
   return invoke("update_page", { ...input });
 }
 
+export interface FixPageRangeInput {
+  expectedVersion: number;
+  /** UTF-8 byte offsets into the page's stored Markdown. */
+  start: number;
+  end: number;
+  text: string;
+  note: string;
+}
+
+export interface FixPageRangeResult {
+  version: number;
+  replacement: string;
+}
+
+/** Why a fix was refused: the daemon's code and plain sentence. */
+export class FixPageRangeError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly currentVersion?: number,
+  ) {
+    super(message);
+  }
+}
+
+/** Fix now: the person's Claude Code rewrites one selected stretch. A
+ * refusal rejects with a {@link FixPageRangeError}. */
+export async function fixPageRange(
+  id: string,
+  input: FixPageRangeInput,
+): Promise<FixPageRangeResult> {
+  try {
+    return await invoke<FixPageRangeResult>("fix_page_range", {
+      id,
+      request: {
+        expected_version: input.expectedVersion,
+        start: input.start,
+        end: input.end,
+        text: input.text,
+        note: input.note,
+      },
+    });
+  } catch (error) {
+    const text = pageDraftErrorText(error);
+    const at = text.indexOf("{");
+    if (at >= 0) {
+      try {
+        const payload: unknown = JSON.parse(text.slice(at));
+        const code = typeof payload === "object" && payload !== null ? Reflect.get(payload, "code") : undefined;
+        if (typeof code === "string" && code.startsWith("fix_")) {
+          const message = Reflect.get(payload as object, "error");
+          const current = Reflect.get(payload as object, "current_version");
+          throw new FixPageRangeError(
+            typeof message === "string" ? message : text,
+            code,
+            typeof current === "number" ? current : undefined,
+          );
+        }
+      } catch (parsed) {
+        if (parsed instanceof FixPageRangeError) throw parsed;
+      }
+    }
+    throw error;
+  }
+}
+
 /** @deprecated Use {@link updatePage} instead. */
 export async function updateConcept(
   input: UpdatePageInput,

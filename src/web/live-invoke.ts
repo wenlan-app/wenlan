@@ -828,6 +828,12 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   // The browser has no Finder; the folder path is shown in the box instead.
   reveal_shared_folder: async () => undefined,
+  // Fix now runs only from the app on the person's computer (the daemon
+  // refuses any other caller), so the web never shows it.
+  fix_page_range: () => Promise.reject(new Error(JSON.stringify({
+    code: "fix_not_the_person",
+    error: "Only you can ask for a fix, from the Wenlan app on this computer.",
+  }))),
   rename_page: (a): Promise<RenamePageResponse> =>
     post(`/api/pages/${enc(String(a.id))}/rename`, {
       title: String(a.title),

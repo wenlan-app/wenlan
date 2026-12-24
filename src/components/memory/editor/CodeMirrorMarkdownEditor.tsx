@@ -50,6 +50,7 @@ import {
 import { markdownBlocks } from "./markdownBlocks";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
+import { fixNow, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { headingKey } from "../../../lib/pageSection";
@@ -308,6 +309,10 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   }, [props.sentenceProposals]);
 
   useLayoutEffect(() => {
+    viewRef.current?.dispatch({ effects: setFixNow.of(props.fixNow ?? null) });
+  }, [props.fixNow]);
+
+  useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: setAiChangeMarks.of(props.aiChangeMarks ?? null) });
   }, [props.aiChangeMarks]);
 
@@ -392,6 +397,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             search({ top: true }),
             pageLayersEditing(props.pageLayers ?? null),
             sentenceProposals(props.sentenceProposals ?? null),
+            fixNow(props.fixNow ?? null),
             writingPageId.of(props.pageId ?? null),
             aiChangeMarks(props.aiChangeMarks ?? null),
             sentenceAuthorship(props.sentenceAuthorship ?? null),
