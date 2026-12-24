@@ -35,7 +35,7 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 |---|---|---|
 | The person at this computer (the app, a browser opened with `wenlan open`, a terminal) | Everything | |
 | A local AI tool the person connected (MCP or CLI) | Reading and writing the library, proposing changes | The person-only actions below |
-| A web page open in the person's browser | Nothing | Any call to the daemon |
+| A page from another site, open in the person's browser | Opening Wenlan's own page in a tab, which holds nothing of the person's | Reading from or writing to the daemon |
 | Another device on the network | Nothing, on a default install | |
 | A web or phone AI app, through Web access | What the person allowed: one Space or the whole library, search only or search and write | Anything beyond that; anything after it is removed |
 | Wenlan's web service and its host | Carrying requests. It can read what passes through. It is not designed to keep the library or what passes through; `docs/PRIVACY.md` says that is not a guarantee about its hosts | |
@@ -47,7 +47,7 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 Person-only actions today include: deleting a page or memory permanently, accepting
 review cards, installing a skill from outside, turning an AI tool on or off, and
 stopping or reloading Web access. The daemon tells the person from an AI tool by a key file
-that only the person's account can read (`crates/wenlan-core/src/person_key.rs`,
+made private to the person's account (on Windows it has its folder's access) (`crates/wenlan-core/src/person_key.rs`,
 `crates/wenlan-server/src/person_key.rs`); the CLI also needs a real terminal and
 no AI session around it.
 
@@ -122,8 +122,8 @@ finding; changing them is a product decision for the maintainer.
 - An AI tool's name is whatever it says it is; turning a tool off stops a
   well-behaved tool, not one that lies about its name.
 - Model provider keys are kept in a settings file, not in the system keychain.
-  On macOS and Linux only the person's account can read it; on Windows it has
-  its folder's access (`crates/wenlan-core/src/config.rs`).
+  On macOS and Linux the file is saved with owner-only permissions; on Windows
+  it has its folder's access (`crates/wenlan-core/src/config.rs`).
 - On Windows, the key file's protection is its folder's
   (`crates/wenlan-core/src/person_key.rs`).
 - Skills a teammate shares are placed for AI tools without a review step, after
