@@ -324,7 +324,9 @@ def still_off(con=None):
         return
     try:
         if not con:
-            con = sqlite3.connect(pathlib.Path(db_file).as_uri() + "?mode=ro", uri=True)
+            # Not mode=ro: macOS's own python3, which the nightly check runs with, cannot
+            # open the database that way once close() has removed its -wal and -shm files.
+            con = sqlite3.connect(pathlib.Path(db_file).as_uri() + "?mode=rw", uri=True)
         found = [table for table, _, _, on in switches(con)
                  if con.execute(f"SELECT 1 FROM {table} WHERE {on}").fetchone()]
     except sqlite3.Error as e:
