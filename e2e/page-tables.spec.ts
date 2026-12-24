@@ -149,10 +149,46 @@ test("Chinese typed with an input method lands in the cell once, and a cell's li
   await page.keyboard.type("5");
   await expect.poll(() => source(editor)).toContain("| Pears | 水果5 | Kitchen |");
   await expect(open(page)).toBeFocused();
+  // A wide space at the end stays where it was typed.
+  await ime.send("Input.insertText", { text: "\u3000" });
+  await page.keyboard.type("6");
+  await expect.poll(() => source(editor)).toContain("| Pears | 水果5\u30006 | Kitchen |");
   await page.keyboard.type(" [[Ano");
   await expect(page.locator(".cm-link-menu")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(open(page)).toBeFocused();
   await editor.locator(".cm-md-table a", { hasText: "Another page" }).click();
   await expect(page.getByRole("tab", { selected: true })).toContainText("Another page");
+});
+
+test("Chinese typed right under a table stays below it, and Escape then Tab leaves a cell", async ({ page }) => {
+  const { editor, cell } = await start(page);
+  await cell(2, 0).click();
+  await page.keyboard.press("ArrowDown");
+  await expect(editor).toBeFocused();
+  const ime = await page.context().newCDPSession(page);
+  for (const text of ["s", "sh", "shu"]) await ime.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  await ime.send("Input.insertText", { text: "水" });
+  // Even when the next key follows at once.
+  await page.keyboard.press("Enter");
+  await expect.poll(() => source(editor)).toContain("| Kitchen |\n\n水\n\nWords below");
+  await cell(1, 0).click();
+  await page.mouse.move(5, 5);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Row options" })).toBeFocused();
+  await expect(open(page)).toHaveCount(1);
+  await page.keyboard.press("Shift+Tab");
+  await expect(open(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Add column on the left" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(cell(1, 0).locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+Tab");
+  await expect(open(page)).toHaveCount(0);
+  await expect(editor).not.toBeFocused();
 });

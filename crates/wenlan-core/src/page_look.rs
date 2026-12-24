@@ -50,8 +50,9 @@ pub const LOOK_MAX_BYTES: usize = 1_000_000;
 /// Longest summary `space.pages` carries per page, in characters.
 const SUMMARY_CHARS: usize = 240;
 
-static WIKILINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(!?)\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]").unwrap());
+static WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(!?)\[\[([^\]|#]+?)(?:#([^\]|]+?))?(?:\\?\|([^\]]+))?\]\]").unwrap()
+});
 
 fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH

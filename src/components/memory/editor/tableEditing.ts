@@ -142,8 +142,14 @@ class TableWidget extends WidgetType {
     }));
     box.addEventListener("mousedown", (event) => editing()?.press(box, event));
     box.addEventListener("click", (event) => editing()?.click(box, event));
+    box.addEventListener("keydown", (event) => editing()?.skipPage(event));
+    box.addEventListener("focusout", (event) => editing()?.blurred(box, event));
     this.adopt(box);
     return box;
+  }
+
+  destroy(box: HTMLElement): void {
+    controlsOf.get(box)?.closeMenu();
   }
 
   updateDOM(box: HTMLElement, view: EditorView): boolean {
@@ -162,6 +168,7 @@ class TableWidget extends WidgetType {
         }
       });
     }
+    controlsOf.get(box)?.closeMenu();
     this.adopt(box);
     return true;
   }
@@ -244,6 +251,10 @@ class TableEditor {
   private dragged = false;
   private queued = false;
   private gone = false;
+  /** Until when Tab leaves the editor, after Escape. */
+  private tabLeaves = 0;
+  /** The blank line under a table that an input method started to fill. */
+  private composedAt: number | null = null;
 
   readonly drawer: CellDrawer;
 
@@ -252,6 +263,7 @@ class TableEditor {
   }
 
   update(update: ViewUpdate): void {
+    if (this.composedAt !== null) this.composedAt = update.changes.mapPos(this.composedAt, -1);
     if (update.transactions.length || update.focusChanged || update.viewportChanged) this.queue();
   }
 
@@ -276,6 +288,11 @@ class TableEditor {
     }
   }
 
+  /** The focus left the open cell or one of its table's buttons. */
+  blurred(box: HTMLElement, event: FocusEvent): void {
+    if (!box.contains(event.relatedTarget as Node | null)) this.queue();
+  }
+
   /** Follow the page once its own update is drawn. */
   queue(): void {
     if (this.queued) return;
@@ -293,6 +310,9 @@ class TableEditor {
     const spot = editable(view.state) && view.state.facet(tableOptions) ? cellAtSelection(view.state) : null;
     const inCell = !!this.open && isActive(this.open.editor);
     this.showFound(spot);
+    // The open cell stays open while Tab walks its table's buttons.
+    const box = this.open?.element.closest(".cm-md-table-box");
+    if (spot && !inCell && box?.contains(view.root.activeElement) && spot.row === this.open?.row && spot.column === this.open.column) return;
     if (!spot || !(inCell || isActive(view))) {
       if (inCell) view.focus();
       this.close();
@@ -351,9 +371,8 @@ class TableEditor {
       return;
     }
     const { anchor, head } = editor.state.selection.main;
-    const cell = spot.table.rows[spot.row].cells[spot.column];
     const edit = own.find((transaction) => transaction.docChanged);
-    const spec = writeCell(cell, editor.state.doc.toString(), anchor, head);
+    const spec = writeCell(view.state, spot.table.rows[spot.row], spot.column, editor.state.doc.toString(), anchor, head);
     const isolate = edit?.annotation(isolateHistory);
     const userEvent = edit?.annotation(Transaction.userEvent);
     const before = view.state.selection.main;
@@ -390,7 +409,6 @@ class TableEditor {
           keymap.of([{ any: (_editor, event) => this.toPage(event) }]),
           EditorView.contentAttributes.of({ "aria-label": options.labels().cell(spot.row + 1, spot.column + 1) }),
           EditorView.domEventHandlers({
-            blur: () => { this.queue(); },
             beforeinput: (event) => {
               if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
               event.preventDefault();
@@ -488,6 +506,7 @@ class TableEditor {
   }
 
   refocus(): void {
+    if (this.gone) return;
     if (!this.open) this.view.focus();
     else this.open.editor.focus();
   }
@@ -664,8 +683,39 @@ class TableEditor {
     const cell = this.open?.editor;
     this.onPage(() => { handled = runScopeHandlers(this.view, event, "editor"); });
     // As on the page, Escape and then Tab leaves the editor.
-    if (event.key === "Escape") cell?.setTabFocusMode(2000);
+    if (event.key === "Escape") {
+      cell?.setTabFocusMode(2000);
+      this.tabLeaves = Date.now() + 2000;
+    }
     return handled;
+  }
+
+  /** Shift+Tab after Escape: past the page the cell sits in, which would only open the cell again. */
+  skipPage(event: KeyboardEvent): void {
+    if (event.key !== "Tab" || !event.shiftKey || Date.now() > this.tabLeaves || !this.open?.editor.dom.contains(event.target as Node)) return;
+    const { contentDOM } = this.view;
+    const tabIndex = contentDOM.getAttribute("tabindex");
+    contentDOM.tabIndex = -1;
+    setTimeout(() => {
+      if (tabIndex === null) contentDOM.removeAttribute("tabindex");
+      else contentDOM.setAttribute("tabindex", tabIndex);
+    });
+  }
+
+  composeStarts(): void {
+    const { state } = this.view;
+    const line = state.doc.lineAt(state.selection.main.head);
+    if (!line.text.trim() && findTables(state).some((table) => table.to + 1 === line.from)) this.composedAt = line.from;
+  }
+
+  composeEnded(): void {
+    const at = this.composedAt;
+    if (this.gone || at === null || this.view.composing) return;
+    this.composedAt = null;
+    const { state } = this.view;
+    const line = state.doc.lineAt(at);
+    if (!line.text.trim() || line.text.includes("|") || !findTables(state).some((table) => table.to + 1 === line.from)) return;
+    this.view.dispatch({ changes: { from: line.from, insert: state.lineBreak }, userEvent: "input.type.compose", filter: false });
   }
 
   /** Moves the caret to the line above or below the table, making one at the page's edge. */
@@ -778,10 +828,11 @@ const enterNewTable: Command = (view) => {
 /**
  * Markdown takes any text right under a table as one more row. Text typed on
  * the empty line there is meant to be below the table, so it gets a blank
- * line between.
+ * line between; while an input method is still composing it, moving it would
+ * type it twice, so then the line comes at the end.
  */
 const keepTextBelowTables = EditorState.transactionFilter.of((transaction) => {
-  if (!transaction.docChanged || !["input", "delete", "move"].some((event) => transaction.isUserEvent(event))) return transaction;
+  if (!transaction.docChanged || transaction.isUserEvent("input.type.compose") || !["input", "delete", "move"].some((event) => transaction.isUserEvent(event))) return transaction;
   const { startState, newDoc } = transaction;
   const below = (doc: typeof newDoc, end: number) => {
     const line = doc.lineAt(end);
@@ -809,7 +860,12 @@ function clickBelow(event: MouseEvent, view: EditorView): boolean {
 const cellTheme = EditorView.theme({
   // The page's own editor styles reach in here; the extra class outranks them.
   "&.cm-editor.cm-editor": { minHeight: "0", width: "100%", border: "none", borderRadius: "0", backgroundColor: "transparent", fontSize: "inherit", overflow: "visible", outline: "none" },
-  "&.cm-editor.cm-editor .cm-scroller": { minHeight: "0", fontFamily: "inherit", lineHeight: "inherit", overflow: "visible" },
+  "&.cm-editor.cm-editor .cm-scroller": {
+    minHeight: "0", fontFamily: "inherit", lineHeight: "inherit",
+    // Safari's engine keeps room for a scrollbar when anything in here sticks
+    // out for a moment, and the page below jumps. The 2px leave the caret whole.
+    overflow: "hidden", margin: "0 -2px", padding: "0 2px",
+  },
   "&.cm-editor.cm-editor .cm-content": {
     minHeight: "0", padding: "0", fontSize: "inherit", lineHeight: "inherit",
     // As in the cells around it: wrap between words only.
@@ -830,7 +886,7 @@ const tableTheme = EditorView.theme({
   },
   // A wide table scrolls inside its own box; its width must not widen the
   // page, so its natural width is kept out of the layout.
-  ".cm-md-table-wrap": { position: "relative", width: "100%", contain: "inline-size", overflowX: "auto", cursor: "text" },
+  ".cm-md-table-wrap": { position: "relative", width: "100%", contain: "inline-size", overflowX: "auto", overflowY: "hidden", cursor: "text" },
   ".cm-md-table": { borderCollapse: "collapse", fontSize: "0.94em", lineHeight: "1.55", minWidth: "60%" },
   ".cm-md-table th, .cm-md-table td": {
     padding: "0.4rem 0.75rem",
@@ -877,6 +933,11 @@ export function tableEditing(options?: TableEditingOptions): Extension {
         { key: "Enter", run: enterNewTable },
       ])),
       EditorView.domEventHandlers({ mousedown: clickBelow }),
+      EditorView.domEventObservers({
+        compositionstart: (_event, view) => view.plugin(tableEditor)?.composeStarts(),
+        // Once the editor has read the last of the composed text.
+        compositionend: (_event, view) => { setTimeout(() => view.plugin(tableEditor)?.composeEnded(), 60); },
+      }),
       // The page can only scroll to a table's edge; the cell knows its place.
       EditorView.scrollHandler.of((view, range) => {
         const spot = cellAtSelection(view.state);

@@ -36,11 +36,10 @@ describe("table model", () => {
     expect(decoded.at[text.length]).toBe(raw.length);
   });
 
-  it.each(["a | b", "one\ntwo", "C:\\", "back\\|slash", "漢字 | 😀"])("writes %j so it reads back the same", (text) => {
+  it.each(["a | b", "one\ntwo", "C:\\", "back\\|slash", "`a\\|b`", "a\u3000", "漢字 | 😀"])("writes %j so it reads back the same", (text) => {
     expect(decodeCell(encodeCell(text)).text).toBe(text);
     const state = make(PLAIN);
-    const cell = findTables(state)[0].rows[1].cells[0];
-    const next = after(state, writeCell(cell, text, text.length, text.length));
+    const next = after(state, writeCell(state, findTables(state)[0].rows[1], 0, text, text.length, text.length));
     const [table] = findTables(make(next.doc.toString()));
     expect(table.rows).toHaveLength(3);
     expect(table.rows[1].cells.map((item) => decodeCell(item.raw).text)).toEqual([text, "2"]);
@@ -50,9 +49,21 @@ describe("table model", () => {
   it("changes only the cell's own letters, and nothing for spaces at its ends", () => {
     const state = make(lines("|A|B|", "|-|-|", "|one  |   |"));
     const [, row] = findTables(state)[0].rows;
-    expect(result(state, writeCell(row.cells[0], "one more", 8, 8))).toBe(lines("|A|B|", "|-|-|", "| one more^  |   |"));
-    expect(result(state, writeCell(row.cells[1], "x", 1, 1))).toBe(lines("|A|B|", "|-|-|", "|one  | x^  |"));
-    expect(writeCell(row.cells[0], "one ", 4, 4).changes).toBeUndefined();
+    expect(result(state, writeCell(state, row, 0, "one more", 8, 8))).toBe(lines("|A|B|", "|-|-|", "| one more^  |   |"));
+    expect(result(state, writeCell(state, row, 1, "x", 1, 1))).toBe(lines("|A|B|", "|-|-|", "|one  | x^  |"));
+    expect(writeCell(state, row, 0, "one ", 4, 4).changes).toBeUndefined();
+  });
+
+  it("gives a row its outer pipes, so an emptied edge cell stays one", () => {
+    const state = make(lines("A | B", "--- | ---", "1 | 2"));
+    const { rows } = findTables(state)[0];
+    expect(result(state, writeCell(state, rows[1], 1, "", 0, 0))).toBe(lines("A | B", "--- | ---", "| 1 | ^ |"));
+    expect(result(state, writeCell(state, rows[1], 0, "", 0, 0))).toBe(lines("A | B", "--- | ---", "| ^ | 2 |"));
+    expect(result(state, writeCell(state, rows[0], 0, "- A", 2, 2))).toBe(lines("| - ^A | B |", "--- | ---", "1 | 2"));
+  });
+
+  it("leaves text right under a table out of it", () => {
+    expect(findTables(make(lines("| A |", "|---|", "| 1 |", "Some words")))[0].rows).toHaveLength(2);
   });
 
   it("adds, deletes and moves rows", () => {
@@ -78,11 +89,11 @@ describe("table model", () => {
   });
 
   it("keeps a quote's marks on new rows, and fills in a short row's missing cells", () => {
-    const quoted = make(lines("> A | B", "> --- | ---", "> 1"));
+    const quoted = make(lines("> A | B", "> --- | ---", "> | 1 |"));
     const [table] = findTables(quoted);
-    expect(result(quoted, fillRow(quoted, table, 1, 1))).toContain("> |1| ^ |");
-    expect(after(quoted, insertRow(quoted, table, 2)).doc.toString()).toBe(lines("> A | B", "> --- | ---", "> 1", "> |  |  |"));
-    expect(after(quoted, insertColumn(quoted, table, 1)).doc.toString()).toBe(lines("> |A |  | B|", "> |--- | --- | ---|", "> |1|  |  |"));
+    expect(result(quoted, fillRow(quoted, table, 1, 1))).toContain("> | 1 | ^ |");
+    expect(after(quoted, insertRow(quoted, table, 2)).doc.toString()).toBe(lines("> A | B", "> --- | ---", "> | 1 |", "> |  |  |"));
+    expect(after(quoted, insertColumn(quoted, table, 1)).doc.toString()).toBe(lines("> |A |  | B|", "> |--- | --- | ---|", "> | 1 |  |  |"));
   });
 
   it("reads an unescaped pipe in code as text only when the row would not fit", () => {

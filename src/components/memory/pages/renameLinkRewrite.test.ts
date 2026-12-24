@@ -15,8 +15,8 @@ afterEach(() => clearRenamedLinks());
 
 describe("rename link rewrite", () => {
   it("rewrites every link form the daemon rewrites, keeping heading, label and spacing", () => {
-    expect(rewrite("[[Old]] [[ old ]] [[OLD|label]] [[Old#Part]] ![[Old]] [[Other]]"))
-      .toBe("[[New]] [[ New ]] [[New|label]] [[New#Part]] ![[New]] [[Other]]");
+    expect(rewrite("[[Old]] [[ old ]] [[OLD|label]] [[Old#Part]] ![[Old]] [[Other]] | [[Old\\|cell]] |"))
+      .toBe("[[New]] [[ New ]] [[New|label]] [[New#Part]] ![[New]] [[Other]] | [[New\\|cell]] |");
   });
 
   it("leaves code, escaped brackets and Space-qualified links as written", () => {

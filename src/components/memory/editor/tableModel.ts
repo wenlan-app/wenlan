@@ -51,15 +51,18 @@ export const typedInCell = Annotation.define<boolean>();
 
 const BLANK_CELL = "  ";
 
+/** Only these are padding: a wide or fixed space in a cell is text. */
+const trimPadding = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
+
 /** The pieces between a row's pipes; `\|` is text, not a pipe. */
 function splitCells(text: string, base: number, pipesInCode: boolean): TableCell[] {
   const cells: TableCell[] = [];
-  const last = text.trimEnd().length;
-  let start = /^\s*\|/.exec(text)?.[0].length ?? 0;
+  const last = text.replace(/[ \t]+$/, "").length;
+  let start = /^[ \t]*\|/.exec(text)?.[0].length ?? 0;
   const push = (end: number) => {
     const inner = text.slice(start, end);
-    const raw = inner.trim();
-    const lead = raw ? inner.length - inner.trimStart().length : Math.min(1, inner.length);
+    const raw = trimPadding(inner);
+    const lead = raw ? inner.indexOf(raw) : Math.min(1, inner.length);
     const from = base + start + lead;
     cells.push({ from, to: from + raw.length, start: base + start, end: base + end, raw });
     start = end + 1;
@@ -75,15 +78,19 @@ function splitCells(text: string, base: number, pipesInCode: boolean): TableCell
   return cells;
 }
 
-function readRow(state: EditorState, node: { from: number; to: number }, columns?: number): TableRow {
-  const line = state.doc.lineAt(node.from);
-  const text = state.sliceDoc(node.from, line.to);
-  let cells = splitCells(text, node.from, false);
+function readCells(text: string, base: number, columns?: number): TableCell[] {
+  const cells = splitCells(text, base, false);
   // An AI often leaves the pipe in `a | b` unescaped; it means one cell.
   if (columns !== undefined && cells.length > columns && text.includes("`")) {
-    const whole = splitCells(text, node.from, true);
-    if (whole.length >= columns) cells = whole;
+    const whole = splitCells(text, base, true);
+    if (whole.length >= columns) return whole;
   }
+  return cells;
+}
+
+function readRow(state: EditorState, node: { from: number; to: number }, columns?: number): TableRow {
+  const line = state.doc.lineAt(node.from);
+  const cells = readCells(state.sliceDoc(node.from, line.to), node.from, columns);
   return { from: line.from, to: line.to, prefix: state.sliceDoc(line.from, node.from), cells };
 }
 
@@ -104,6 +111,8 @@ function readTables(state: EditorState): TableModel[] {
       const first = readRow(state, header);
       const rule = readRow(state, delimiter);
       const rows = [first, ...node.getChildren("TableRow").map((row) => readRow(state, row, first.cells.length))];
+      // Text right under a table is a row to Markdown, but nobody means it as one.
+      while (rows.length > 1 && !state.sliceDoc(rows[rows.length - 1].from, rows[rows.length - 1].to).includes("|")) rows.pop();
       tables.push({
         from: first.from,
         to: rows.length > 1 ? rows[rows.length - 1].to : rule.to,
@@ -140,7 +149,11 @@ export function decodeCell(raw: string): { text: string; at: number[] } {
     const shown = /^(\\\||&#124;)$/.test(piece) ? "|" : /^<br/i.test(piece) ? "\n" : piece;
     if (shown.length > 1) {
       // Code keeps everything but its escaped pipes as written.
-      for (const part of piece.matchAll(/\\\||[\s\S]/g)) read(part[0], base + part.index);
+      for (const part of piece.matchAll(/\\\||&#124;|[\s\S]/g)) {
+        // `encodeCell` writes the entity after a backslash; anywhere else in code it is text.
+        const ours = part[0].length < 3 || piece[part.index - 1] === "\\";
+        for (const [index, ch] of ours ? [[0, part[0]] as const] : [...part[0]].entries()) read(ch, base + part.index + index);
+      }
       return;
     }
     at.push(base);
@@ -185,7 +198,8 @@ export function cellPosition(cell: TableCell, at: number): number {
 }
 
 /** Writes `text` into the cell, with the selection at the given offsets of it. */
-export function writeCell(cell: TableCell, text: string, anchor: number, head: number): TransactionSpec {
+export function writeCell(state: EditorState, { cells }: TableRow, column: number, text: string, anchor: number, head: number): TransactionSpec {
+  const cell = cells[column];
   // Spaces at the ends are not part of a cell; line breaks are.
   const lead = /^[ \t]*/.exec(text)![0].length;
   const kept = text.slice(lead).replace(/[ \t]+$/, "");
@@ -203,13 +217,22 @@ export function writeCell(cell: TableCell, text: string, anchor: number, head: n
     while (same < most && cell.raw[same] === next[same]) same++;
     while (sameEnd < most - same && cell.raw[cell.raw.length - 1 - sameEnd] === next[next.length - 1 - sameEnd]) sameEnd++;
   }
-  const at = (value: number) => cell.from + before.length + encodeCell(kept.slice(0, offset(value))).length;
+  // A row without its outer pipes gets them: an empty cell at its edge would be no cell.
+  const first = cells[0];
+  const last = cells[cells.length - 1];
+  const open = state.sliceDoc(first.start - 1, first.start) === "|" ? "" : first.from > first.start || (cell === first && before) ? "|" : "| ";
+  const close = state.sliceDoc(last.end, last.end + 1) === "|" ? "" : last.to < last.end || (cell === last && after) ? "|" : " |";
+  const at = (value: number) => open.length + cell.from + before.length + encodeCell(kept.slice(0, offset(value))).length;
   return {
-    changes: {
-      from: cell.from + same,
-      to: cell.to - sameEnd,
-      insert: before + next.slice(same, next.length - sameEnd) + after,
-    },
+    changes: [
+      { from: first.start, insert: open },
+      {
+        from: cell.from + same,
+        to: cell.to - sameEnd,
+        insert: before + next.slice(same, next.length - sameEnd) + after,
+      },
+      { from: last.end, insert: close },
+    ].filter((change) => change.insert || change.to),
     selection: { anchor: at(anchor), head: at(head) },
   };
 }
@@ -222,9 +245,12 @@ const continued = (prefix: string) => prefix.replace(/[^>\s]/g, " ");
 /** The start of a cell, given the table's lines after a change. */
 function caretIn(state: EditorState, changes: ChangeSpec, headerLine: number, row: number, column: number): TransactionSpec {
   const doc = state.changes(changes).apply(state.doc);
-  const line = doc.line(headerLine + (row === 0 ? 0 : row + 1));
-  const prefix = /^[>\s]*(?:[-*+]|\d+[.)])?\s*(?=\|)/.exec(line.text)?.[0].length ?? 0;
-  const cells = splitCells(line.text.slice(prefix), line.from + prefix, false);
+  const cellsOn = (number: number, columns?: number) => {
+    const line = doc.line(number);
+    const prefix = /^[>\s]*(?:[-*+]|\d+[.)])?\s*(?=\|)/.exec(line.text)?.[0].length ?? 0;
+    return readCells(line.text.slice(prefix), line.from + prefix, columns);
+  };
+  const cells = cellsOn(headerLine + (row === 0 ? 0 : row + 1), cellsOn(headerLine).length);
   const cell = cells[Math.min(column, cells.length - 1)];
   return { changes, selection: { anchor: cell.from }, userEvent: "input" };
 }

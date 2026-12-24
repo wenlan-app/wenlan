@@ -247,7 +247,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         const view = viewRef.current;
         if (!view || actionsBlocked(view)) return false;
         if (command === "find") return openSearchPanel(view);
-        const applied = runMarkdownCommand(command === "undo" || command === "redo" ? view : openCellEditor(view) ?? view, command);
+        let applied = false;
+        if (command === "undo" || command === "redo") runOnPage(view, (page) => (applied = runMarkdownCommand(page, command)));
+        else applied = runMarkdownCommand(openCellEditor(view) ?? view, command);
         publishStatus(view);
         return applied;
       },

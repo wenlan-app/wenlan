@@ -3,7 +3,7 @@
 .cm-md-table-add {
   position: absolute;
   z-index: 1;
-  display: grid;
+  display: none;
   place-items: center;
   margin: 0;
   padding: 0;
@@ -11,12 +11,9 @@
   background: transparent;
   color: var(--mem-text-tertiary);
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
 }
 .has-controls .cm-md-table-grip,
-.has-controls .cm-md-table-add { opacity: 1; pointer-events: auto; }
-.cm-md-table-add[hidden] { display: none; }
+.has-controls .cm-md-table-add:not([hidden]) { display: grid; }
 .cm-md-table-grip::before {
   content: "";
   border-radius: 999px;

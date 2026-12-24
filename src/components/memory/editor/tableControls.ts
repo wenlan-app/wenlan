@@ -12,6 +12,8 @@ export interface TableSpot { readonly row: number; readonly column: number }
 export interface TableControls {
   /** The cell to show the grips for while the pointer is elsewhere. */
   show(cell: HTMLTableCellElement | null): void;
+  /** The table changed or went away: an open menu would act on another row. */
+  closeMenu(): void;
 }
 
 interface TableControlOptions {
@@ -30,11 +32,11 @@ export function createTableControls(box: HTMLElement, options: TableControlOptio
   let resting: HTMLTableCellElement | null = null;
   let near: HTMLTableCellElement | null = null;
   let menuOpen = false;
+  let closeMenu: () => void = () => {};
 
   const button = (className: string, parent: HTMLElement, press: (button: HTMLButtonElement) => void) => {
     const element = parent.appendChild(document.createElement("button"));
     element.type = "button";
-    element.tabIndex = -1;
     element.className = className;
     // The caret stays where it is until something is chosen.
     element.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
@@ -79,11 +81,12 @@ export function createTableControls(box: HTMLElement, options: TableControlOptio
       document.removeEventListener("pointerdown", outside, true);
       removeEventListener("resize", dismiss);
       removeEventListener("scroll", dismiss, true);
-      if (!chosen && menu.contains(document.activeElement)) options.closed();
+      if (!chosen && menu.contains(document.activeElement)) queueMicrotask(options.closed);
       menu.remove();
       place();
     };
     const dismiss = () => close(false);
+    closeMenu = dismiss;
     const outside = (event: Event) => { if (!menu.contains(event.target as Node)) dismiss(); };
     for (const [action, label] of items) {
       const item = menu.appendChild(document.createElement("button"));
@@ -161,5 +164,6 @@ export function createTableControls(box: HTMLElement, options: TableControlOptio
       resting = cell;
       place();
     },
+    closeMenu: () => closeMenu(),
   };
 }
