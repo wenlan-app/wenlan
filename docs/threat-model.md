@@ -90,6 +90,11 @@ no AI session around it.
   to be the person; it is not a wall against malware. Decided by the
   maintainer on 2026-12-24: Wenlan adds no further locks against such a program (confirm
   codes, extra secrets, process checks).
+- **Someone who has the computer itself**: administrator access, another
+  person at the unlocked computer, or a stolen disk. Wenlan does not encrypt
+  the library itself; that protection is left to the operating system's login
+  and disk encryption, where the person has them on. Decided by the maintainer on 2026-12-24: accepted, and no
+  library encryption is planned.
 - **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
   Docker image). Whoever did that owns the access control; the Docker file warns
   about it.
@@ -108,8 +113,6 @@ no AI session around it.
 The code and docs do not settle these. Until the maintainer answers, treat a
 concern here as a question for him, not as a finding and not as accepted.
 
-- Administrator access, another person at the unlocked computer, or a stolen
-  disk. No Wenlan encryption of the library was found in the code.
 - A local program slowing Wenlan down or stopping it.
 
 ## Limits the project already states
