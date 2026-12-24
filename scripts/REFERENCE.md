@@ -75,3 +75,13 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
   THAT is how two commands come to share a lock directory. When a fourth answer
   exists, spell it; folding it into a neighbour is the same defect as folding
   "could not measure" into "no".
+
+## Real-setup copy
+
+`real-data-copy.sh` copies the person's database, pages, embedding model and three
+settings (no AI tool files), and `real-data-copy-seal.py` switches off what reaches
+outside. `real-data-daemon.sh` checks the copy again before every start, downloads no
+model, and is refused unless its data root and pages are inside the copy. After
+changing these, run `scripts/real-data-copy.test.ts` with `WENLAN_BIN_DIR` and
+`FASTEMBED_CACHE_DIR` set. It adds a minute of `lsof` samples; they miss brief opens,
+so they do not prove the copy is isolated.

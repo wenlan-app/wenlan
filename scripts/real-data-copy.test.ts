@@ -680,18 +680,21 @@ describe("real-data-copy.sh", () => {
     try {
       const first = await start(setup, "17975");
       const session = JSON.parse(await api("17975", "/api/sessions", { session: "claude-code:seal-test", transcript_path: transcript })).id as string;
-      const lines = `/api/sessions/${session}/lines`;
-      expect(await api("17975", lines)).toContain("OUTSIDE-9c1e"); // the daemon does read it
       await api("17975", "/api/memory/store", { content: "KEPT-4b7a: the blue heron nests by the old mill pond every spring.", memory_type: "fact" });
       // Copied while its daemon runs, so the newest rows are still in the log.
       const run = make();
       expect(run.status, run.stderr).toBe(0);
       copy = realpathSync(run.copy());
       await first.stop();
+      // Only the person may read a conversation's words over HTTP, so the files say it:
+      // the running daemon kept the transcript's path, and the copy keeps the row without it.
+      const kept = (db: string) => JSON.parse(sql(`print(json.dumps(c.execute("select transcript_path from agent_sessions where id = ?", (${JSON.stringify(session)},)).fetchall()))`, db));
+      const before = kept(join(setup, "data/memorydb/origin_memory.db"));
+      expect(before).toHaveLength(1);
+      expect([transcript, realpathSync(transcript)]).toContain(before[0][0]);
 
       const second = await start(copy, "17977");
       expect(await api("17977", "/api/memory/recent")).toContain("KEPT-4b7a");
-      expect(await api("17977", lines)).not.toContain("OUTSIDE-9c1e");
 
       // The system's own files; all else, the program too, must be the copy's.
       const system = /^\/(usr\/(lib|lib64|share)|lib|lib64|etc|proc|sys|dev|System|private\/var\/db)\//;
@@ -717,7 +720,7 @@ describe("real-data-copy.sh", () => {
       for (const until = Date.now() + 60_000; Date.now() < until; await sleep(200)) {
         await Promise.all([
           sample(), api("17977", "/api/memory/search", { query: "heron" }),
-          ...["/api/memory/recent", "/api/pages", "/api/activities", "/api/things", "/api/sources", lines].map((path) => api("17977", path)),
+          ...["/api/memory/recent", "/api/pages", "/api/activities", "/api/things", "/api/sources"].map((path) => api("17977", path)),
           sample(),
         ]);
       }
@@ -727,6 +730,7 @@ describe("real-data-copy.sh", () => {
       // What the daemon wrote in the copy does not stop the next start.
       await second.stop();
       expect(alive(second.daemon())).toBe(false);
+      expect(kept(join(copy, "data/memorydb/origin_memory.db"))).toEqual([[null]]);
       await start(copy, "17977");
       expect(await api("17977", "/api/memory/recent")).toContain("KEPT-4b7a");
     } finally {
