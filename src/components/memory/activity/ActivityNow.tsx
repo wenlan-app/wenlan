@@ -66,6 +66,45 @@ export function noModelUsable(activity: ActivityResponse): "none" | "down" | "un
   return ROUTES.some((job) => activity[job].mode === "pinned_unavailable") ? "down" : "unset";
 }
 
+/** The one state the section reports. */
+function activitySummary(activity: ActivityResponse): "unknown" | "off" | "waiting" | "running" | "blocked" | "idle" {
+  const state = knownState(activity);
+  const unknown = state === undefined || activity.assets.some((asset) =>
+    asset.kind === "unknown" || asset.state === "unknown" || asset.steps.some((step) =>
+      step.name === "unknown" || step.state === "unknown",
+    ),
+  );
+
+  if (unknown) return "unknown";
+  if (state === "off") return "off";
+  if (state === "waiting_for_idle") return "waiting";
+  if (state === "organizing") return "running";
+  return state === "blocked" ? "blocked" : "idle";
+}
+
+const STATE_WORDS = {
+  unknown: "activityStatus.stepState.unknown",
+  off: "activityStatus.state.off",
+  waiting: "activityStatus.state.waiting_for_idle",
+  running: "activityStatus.stepState.running",
+  blocked: "activityStatus.state.blocked",
+  idle: "activityStatus.state.up_to_date",
+} as const;
+
+/** The same state in a few words, for a closed fold's line. `busy`: running or blocked. */
+export function useActivityLine(): { words?: string; busy: boolean } {
+  const { t } = useTranslation();
+  const { data, isError } = useActivity();
+  if (isError) return { words: t("activityStatus.nowError"), busy: false };
+  if (data === undefined) return { busy: false };
+  const summary = activitySummary(data);
+  const noModel = noModelUsable(data);
+  return {
+    words: t(noModel === "down" ? "activityStatus.summary.modelDown" : noModel === "unset" ? "activityStatus.summary.noModel" : STATE_WORDS[summary]),
+    busy: summary === "running" || summary === "blocked",
+  };
+}
+
 export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenIntelligence?: () => void }) {
   const { t } = useTranslation();
   const query = useActivity();
@@ -99,20 +138,7 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
     const asset = byKind.get(kind);
     return asset ? [asset] : [];
   });
-  const state = knownState(activity);
-  const unknown = state === undefined || activity.assets.some((asset) =>
-    asset.kind === "unknown" || asset.state === "unknown" || asset.steps.some((step) =>
-      step.name === "unknown" || step.state === "unknown",
-    ),
-  );
-
-  let summary: "unknown" | "off" | "waiting" | "running" | "blocked" | "idle";
-  if (unknown) summary = "unknown";
-  else if (state === "off") summary = "off";
-  else if (state === "waiting_for_idle") summary = "waiting";
-  else if (state === "organizing") summary = "running";
-  else if (state === "blocked") summary = "blocked";
-  else summary = "idle";
+  const summary = activitySummary(activity);
 
   // blockedCauses names the configured/unavailable route behind blocked asset
   // counts. When there are no asset rows yet, still describe the route state

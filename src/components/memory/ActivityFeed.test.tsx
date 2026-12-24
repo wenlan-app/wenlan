@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
 import { ActivityAsks } from "./activity/ActivityAsks";
-import { markPageShown, pageLastShown } from "../../lib/lastLooked";
+import { markPageShown, moveActivityVisit, pageLastShown } from "../../lib/lastLooked";
 import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
 
 const activityMock = vi.hoisted(() => vi.fn());
@@ -533,6 +533,7 @@ describe("private Activity", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     heldSkillsMock.mockResolvedValue([]);
     getActivityMock.mockReturnValue(new Promise(() => {}));
     agentsMock.mockResolvedValue([agent("codex", "Codex")]);
@@ -540,13 +541,19 @@ describe("private Activity", () => {
   });
 
   it("shows what waits, then what is new since the last visit, then earlier, newest first", async () => {
-    markPageShown("private", "activity", (now - 100) * 1000);
-    activityMock.mockResolvedValue([read(1, 10, "Newest"), read(2, 50, "Also new"), read(3, 200, "Seen")]);
+    // A visit in an earlier session saw one event.
+    activityMock.mockResolvedValue([read(1, 200, "Seen")]);
+    const before = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText(/“Seen”/);
+    before.unmount();
+    sessionStorage.clear();
+    activityMock.mockResolvedValue([read(3, 10, "Newest"), read(2, 50, "Also new"), read(1, 200, "Seen")]);
     const lead = <ActivityAsks waitingTitle="Waiting for you" onOpenPage={vi.fn()} />;
 
-    const { unmount } = renderActivityFeed(undefined, { privateActivity: true, lead });
+    const { unmount, container } = renderActivityFeed(undefined, { privateActivity: true, lead });
 
     await screen.findByText(/Newest/);
+    const fold = container.querySelector("details")!;
     const inOrder = [
       screen.getByRole("heading", { name: "Waiting for you" }),
       screen.getByText("Vault question"),
@@ -556,20 +563,68 @@ describe("private Activity", () => {
       screen.getByText(/Also new/),
       screen.getByRole("heading", { name: "Earlier" }),
       screen.getByText(/“Seen”/),
-      screen.getByText("Background"),
+      fold,
     ];
     inOrder.slice(1).forEach((node, i) =>
       expect(inOrder[i].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
     // Only what waits is under "Waiting for you".
     expect(screen.getByText("Vault kept").closest("section")).toBeNull();
-    expect(screen.getByText("Background").closest("details")).not.toHaveAttribute("open");
-    expect(pageLastShown("private", "activity")).toBe((now - 10) * 1000);
+    expect(fold).not.toHaveAttribute("open");
+    expect(pageLastShown("private", "activity-id")).toBe(3);
 
-    // The next visit has seen all of it.
+    // Back or a refresh shows the same things as new.
     unmount();
+    const again = renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByRole("heading", { name: "New since you were last here" })).toBeInTheDocument();
+
+    // The sidebar row starts the next visit, which has seen all of it.
+    again.unmount();
+    moveActivityVisit();
     renderActivityFeed(undefined, { privateActivity: true });
     expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+  });
+
+  it("splits nothing into new and earlier before any visit was recorded", async () => {
+    activityMock.mockResolvedValue([read(1, 10, "Plan")]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText(/“Plan”/);
+    expect(screen.queryByRole("heading", { name: /Earlier|New since/ })).toBeNull();
+  });
+
+  const steeping = (state: string, available: boolean) => {
+    const route = { lane: "on_device", model: available ? "m" : null, mode: available ? "default" : "unconfigured", available };
+    return {
+      state, last_activity_at: null, assets: [],
+      everyday: { job: "everyday", ...route }, synthesis: { job: "synthesis", ...route },
+      refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
+    };
+  };
+
+  it.each([
+    ["organizing", true, "Running", true],
+    ["blocked", true, "Blocked", true],
+    ["up_to_date", true, "Up to date", false],
+    ["waiting_for_idle", false, "Page updates paused. No AI model is chosen.", false],
+  ] as const)("says on the fold's line how %s steeping is, and opens it for work under way or stopped", async (state, model, words, opens) => {
+    getActivityMock.mockResolvedValue(steeping(state, model));
+    activityMock.mockResolvedValue([]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    const line = await screen.findByText(words, { selector: "summary *" });
+    expect(line.closest("summary")).toHaveTextContent("Steeping and suggestions");
+    expect(line.closest("details")!.open).toBe(opens);
+  });
+
+  it("opens the fold for a link that promised the background work", async () => {
+    activityMock.mockResolvedValue([]);
+
+    renderActivityFeed(undefined, { privateActivity: true, openBackground: true });
+
+    expect((await screen.findByText("Steeping and suggestions")).closest("details")!.open).toBe(true);
   });
 
   it("says who did each row and never calls a writer it cannot place You", async () => {
@@ -580,7 +635,7 @@ describe("private Activity", () => {
 
     await screen.findByText(/Page 0/);
     expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual([
-      "by you", "by Codex", "by Wenlan app", "by Wenlan CLI", "by a teammate", "by a tool with no name", "by a tool with no name",
+      "by you", "by Codex", "by Wenlan", "by Wenlan CLI", "by a teammate", "by a tool with no name", "by a tool with no name",
     ]);
   });
 
@@ -591,11 +646,11 @@ describe("private Activity", () => {
 
     const who = await screen.findByRole("combobox", { name: "Who" });
     expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
-    expect(options(who)).toEqual(["Who", "You", "Codex", "Wenlan app"]);
+    expect(options(who)).toEqual(["Who", "You", "Codex", "Wenlan"]);
     await userEvent.selectOptions(who, "You");
     expect(screen.getByText(/Mine/)).toBeInTheDocument();
     expect(screen.queryByText(/Tool's|Worker's/)).toBeNull();
-    await userEvent.selectOptions(who, "Wenlan app");
+    await userEvent.selectOptions(who, "Wenlan");
     expect(screen.getByText(/Worker's/)).toBeInTheDocument();
     expect(screen.queryByText(/Mine|Tool's/)).toBeNull();
 
@@ -605,7 +660,7 @@ describe("private Activity", () => {
     expect(await screen.findByRole("combobox", { name: "Agent" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Who" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Earlier" })).toBeNull();
-    expect(screen.queryByText("Background")).toBeNull();
+    expect(screen.queryByText("Steeping and suggestions")).toBeNull();
   });
 
   it("does not count as seen what a filter hides", async () => {
@@ -617,17 +672,17 @@ describe("private Activity", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
     await screen.findByText(/“Fresh”/);
 
-    expect(pageLastShown("private", "activity")).toBe((now - 100) * 1000);
+    expect(pageLastShown("private", "activity-id")).toBe(2);
   });
 
   it("offers in Who the writers as the rows read, and shows exactly those rows", async () => {
-    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan app"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)")]);
+    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)")]);
     // The stored writer, how its row reads, and the Who option that shows it.
     const writers = [
       ["manual_edit", "by you", "You"],
       ["codex", "by You", "You"],
-      ["daemon", "by Wenlan app", "Wenlan app"],
-      ["bot-n", "by Wenlan app", "Wenlan app (bot-n)"],
+      ["daemon", "by Wenlan", "Wenlan"],
+      ["bot-n", "by Wenlan", "Wenlan (bot-n)"],
       ["bot-w", "by Who", "Who (bot-w) (bot-w)"],
       ["bot-z", "by Who (bot-w)", "Who (bot-w) (bot-z)"],
       ["bot-a", "by Helper", "Helper (bot-a)"],
@@ -639,7 +694,7 @@ describe("private Activity", () => {
 
     const who = await screen.findByRole("combobox", { name: "Who" });
     await waitFor(() => expect(options(who)).toEqual(
-      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan app (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Wenlan app"]));
+      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Wenlan"]));
     expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(writers.map(([, row]) => row));
     for (const [, , option] of writers) {
       await userEvent.selectOptions(who, option);
@@ -653,6 +708,7 @@ describe("private Activity", () => {
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
     await screen.findByText("Your AI tools will appear here as they interact with your memory.");
     unmount();
+    sessionStorage.clear();
 
     activityMock.mockResolvedValue([read(1, 10, "Later")]);
     renderActivityFeed(undefined, { privateActivity: true });
@@ -661,8 +717,8 @@ describe("private Activity", () => {
   });
 
   it("keeps a read from before the last visit apart from the same read after it", async () => {
-    markPageShown("private", "activity", (now - 30) * 1000);
-    activityMock.mockResolvedValue([read(1, 10, "Plan"), read(2, 50, "Plan")]);
+    markPageShown("private", "activity-id", 1);
+    activityMock.mockResolvedValue([read(2, 10, "Plan"), read(1, 50, "Plan")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
@@ -691,28 +747,19 @@ describe("private Activity", () => {
     expect(screen.getByText("by Codex MCP Client")).toBeInTheDocument();
   });
 
-  it("heads what waits where Home is kept, and takes nothing else from Home", async () => {
-    activityMock.mockResolvedValue([]);
-    const lead = <ActivityAsks waitingOnly waitingTitle="Waiting for you" onOpenPage={vi.fn()} />;
-
-    renderActivityFeed(undefined, { privateActivity: true, lead });
-
-    expect(await screen.findByRole("heading", { name: "Waiting for you" })).toBeInTheDocument();
-    expect(screen.getByText("Vault question")).toBeInTheDocument();
-    expect(screen.queryByText("Vault kept")).toBeNull();
-  });
-
-  it("counts an event from the same second as the last one seen as new", async () => {
+  it("decides what is new by the event id alone, whatever the clock says", async () => {
     activityMock.mockResolvedValue([read(1, 10, "Seen")]);
     const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
     await screen.findByText(/“Seen”/);
     unmount();
+    sessionStorage.clear();
 
-    activityMock.mockResolvedValue([read(2, 10, "Same second"), read(1, 10, "Seen")]);
+    // Written later, with an older timestamp.
+    activityMock.mockResolvedValue([read(1, 10, "Seen"), read(2, 500, "Late")]);
     renderActivityFeed(undefined, { privateActivity: true });
 
     const fresh = (await screen.findByRole("heading", { name: "New since you were last here" })).closest("section")!;
-    expect(within(fresh).getByText(/Same second/)).toBeInTheDocument();
+    expect(within(fresh).getByText(/“Late”/)).toBeInTheDocument();
     expect(within(fresh).queryByText(/“Seen”/)).toBeNull();
   });
 

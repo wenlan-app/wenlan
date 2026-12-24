@@ -131,4 +131,5 @@ button.mem-activity-review-link:hover {
 .mem-activity-private section.mem-activity-asks:last-child > :last-child { margin-bottom: 0; }
 .mem-activity-background-details > summary { cursor: pointer; color: var(--mem-text); font: 600 20px/1.3 var(--mem-font-body); }
 .mem-activity-background-details[open] > summary { margin-bottom: 14px; }
+.mem-activity-background-state { margin-left: 10px; color: var(--mem-text-secondary); font-size: 14px; font-weight: 400; }
 .mem-activity-asks .mem-activity-section-title { margin-bottom: 0; }

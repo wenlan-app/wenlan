@@ -126,6 +126,19 @@ describe("Sidebar workspace", () => {
     expect(openSource).toHaveBeenCalledWith(broken);
   });
 
+  it("keeps the Activity row's click apart from the other links to Activity", async () => {
+    const broken = { id: "gone", path: "/Volumes/Backup/Research/", status: { Unavailable: "missing" } };
+    vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" ? [broken] : command === "list_spaces" ? [] : undefined);
+    const row = vi.fn();
+    const link = vi.fn();
+    renderSidebar({ newSidebar: true, onActivityRow: row, onNavigateActivity: link, onOpenSource: vi.fn() });
+    await userEvent.click(await screen.findByRole("button", { name: "1 source can't be reached" }));
+    await userEvent.click(screen.getByTestId("activity-summary-open"));
+    expect([row.mock.calls.length, link.mock.calls.length]).toEqual([0, 1]);
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    expect([row.mock.calls.length, link.mock.calls.length]).toEqual([1, 1]);
+  });
+
   it("with the new sidebar, shows no Activity row of its own while every source can be reached", async () => {
     vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" || command === "list_spaces" ? [] : undefined);
     renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: vi.fn() });

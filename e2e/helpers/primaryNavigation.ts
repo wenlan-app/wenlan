@@ -30,7 +30,10 @@ export async function openActivity(page: Page): Promise<void> {
 
 /** On Activity, what Wenlan does on its own is folded on the person's side. */
 export async function openBackground(page: Page): Promise<void> {
-  await page.locator(".mem-activity-background-details > summary").click();
+  const fold = page.locator(".mem-activity-background-details");
+  // The line shows the state once it is known, and by then work under way or stopped has opened the fold.
+  await expect(fold.locator(".mem-activity-background-state")).toBeVisible();
+  if ((await fold.getAttribute("open")) === null) await fold.locator("> summary").click();
 }
 
 /** Open a destination the way a person does, whatever the width. The graph

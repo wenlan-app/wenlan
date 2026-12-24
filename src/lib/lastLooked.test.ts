@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it } from "vitest";
-import { LAST_LOOKED_STORAGE_PREFIX, markPageShown, pageLastShown } from "./lastLooked";
+import { activityVisitStart, forgetPagesShown, LAST_LOOKED_STORAGE_PREFIX, markPageShown, pageLastShown } from "./lastLooked";
 
 const key = `${LAST_LOOKED_STORAGE_PREFIX}private\npage`;
 
 describe("last looked persistence", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+
+  it("keeps a visit's starting point for the tab, until the next person", () => {
+    markPageShown("private", "activity-id", 7);
+    expect(activityVisitStart()).toBe(7);
+    markPageShown("private", "activity-id", 9);
+    expect(activityVisitStart()).toBe(7);
+
+    forgetPagesShown();
+    expect(activityVisitStart()).toBeUndefined();
+  });
 
   it("keeps page versions independent by side", () => {
     markPageShown("private", "page-a", 4);

@@ -18,12 +18,10 @@ import type { SourceContainerLocation } from "../sources/SourceContainer";
  * AI's suggested note edit, the linked-vault question), the line about
  * writing pages, and the "how I work" line. Each part shows nothing when it
  * has nothing to say. `waitingTitle` heads what waits, and only that.
- * `waitingOnly` is for a kept Home, which still holds the rest.
  */
-export function ActivityAsks({ waitingTitle, waitingOnly, onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
+export function ActivityAsks({ waitingTitle, onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
   /** Private Activity's "Waiting for you", given only while something waits; suggestions then list newest first. */
   readonly waitingTitle?: string;
-  readonly waitingOnly?: boolean;
   readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
   readonly onConnectTool?: () => void;
   readonly onOpenIntelligence?: () => void;
@@ -44,7 +42,6 @@ export function ActivityAsks({ waitingTitle, waitingOnly, onOpenNoteSuggestion, 
       {waiting}
     </section>
   ) : waiting;
-  if (waitingOnly) return <div className="mem-activity-asks" data-testid="activity-asks">{headed}</div>;
   return (
     <div className="mem-activity-asks" data-testid="activity-asks">
       {headed}

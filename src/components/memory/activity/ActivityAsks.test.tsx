@@ -8,6 +8,8 @@ import { ActivityAsks, useActivityNeedsYou } from "./ActivityAsks";
 vi.mock("../../../lib/tauri", () => ({ listLinkedVaults: vi.fn(), listNoteProposals: vi.fn(), listRegisteredSources: vi.fn() }));
 vi.mock("../pages/useLibraryInventory", () => ({ useLibraryInventory: () => ({ pages: [] }) }));
 vi.mock("../askAi/WritePages", () => ({ useWritePages: () => null, WritePagesLine: () => null }));
+vi.mock("../pages/HomeNightLines", () => ({ HomeNightLines: () => null }));
+vi.mock("../sources/LinkedVaultKept", () => ({ LinkedVaultKept: () => null }));
 
 const suggestion = (id: string, path: string, created_at: number, source_id = "notes"): NoteProposal => ({
   id, source_id, path, created_at, content: "", reason: "", agent: "claude-code", base_hash: "x",
@@ -21,7 +23,7 @@ function Waiting() {
   return (
     <>
       <p>{dot ? "dot lit" : "dot dark"}</p>
-      <ActivityAsks waitingOnly waitingTitle={listed ? "Waiting for you" : undefined} onOpenNoteSuggestion={vi.fn()} onOpenPage={vi.fn()} />
+      <ActivityAsks waitingTitle={listed ? "Waiting for you" : undefined} onOpenNoteSuggestion={vi.fn()} onOpenPage={vi.fn()} />
     </>
   );
 }

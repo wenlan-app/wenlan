@@ -4,7 +4,8 @@ import type { SettingsSection } from "../settings/SettingsSidebar";
 import type { PageSection } from "../pages/pageSections";
 
 export type View =
-  | { readonly kind: "activity" }
+  /** `openBackground`: reached by a link that promises the background work, so its fold opens. */
+  | { readonly kind: "activity"; readonly openBackground?: true }
   | { readonly kind: "connect-agent" }
   | { readonly kind: "distill-review"; readonly reviewItemId?: string }
   | { readonly kind: "entities" }

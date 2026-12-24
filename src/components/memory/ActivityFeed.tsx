@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
@@ -11,10 +11,10 @@ import {
   type AgentActivityItem,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
-import { markPageShown, pageLastShown } from "../../lib/lastLooked";
+import { activityVisitStart, markPageShown } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
-import ActivityNow from "./activity/ActivityNow";
+import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
 import ActivityDiscoveries from "./activity/ActivityDiscoveries";
 import ActivitySetAside from "./activity/ActivitySetAside";
 import "./activity/activityVisual.css";
@@ -36,6 +36,8 @@ interface ActivityFeedProps {
   lead?: ReactNode;
   /** The person's own side under the new sidebar: new and earlier, and who did each. */
   privateActivity?: boolean;
+  /** Reached by a link that promises the background work: its fold opens. */
+  openBackground?: boolean;
 }
 
 type TimeGroup = "today" | "yesterday" | "thisWeek" | "older";
@@ -455,7 +457,7 @@ function writerText(
     : isUnnamedAgent(name) || (privateActivity && isUnplaced(name))
     ? t("activity.unnamedTool")
     : privateActivity && isAppActor(name)
-    ? t("activityStatus.wenlanApp")
+    ? t("team.changes.wenlan")
     : resolveAgentDisplayName(name, connectedAgents);
 }
 
@@ -509,13 +511,19 @@ export default function ActivityFeed({
   onOpenIntelligence,
   lead,
   privateActivity = false,
+  openBackground,
 }: ActivityFeedProps) {
   const { t, i18n } = useTranslation();
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
-  // The last visit to private Activity, read once as the screen opens. Ids only
-  // grow, so the newest one seen tells a later event in the same second apart.
-  const [lastVisit] = useState(() => pageLastShown("private", "activity"));
-  const [lastEventId] = useState(() => pageLastShown("private", "activity-id") ?? 0);
+  // The fold that holds steeping opens for work under way or stopped, and for
+  // the links that promise it. It never closes by itself.
+  const steeping = useActivityLine();
+  const opensFold = openBackground || steeping.busy;
+  const foldRef = useCallback((fold: HTMLDetailsElement | null) => {
+    if (fold && opensFold) fold.open = true;
+  }, [opensFold]);
+  // Events after the visit's start are new. Ids only grow.
+  const [visitStart] = useState(activityVisitStart);
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
     queryFn: () => listAgentActivity(NEWEST_EVENTS),
@@ -525,17 +533,14 @@ export default function ActivityFeed({
   const activities = activityQuery.data ?? [];
   const [agentFilter, setAgentFilter] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState<string | null>(null);
-  // What this visit puts on screen counts as seen: the newest event shown,
-  // never the clock, so an event not shown, or hidden by a filter, stays new
-  // next time. A visit that showed nothing is recorded too (0).
+  // What this visit puts on screen counts as seen: the newest event shown, so
+  // an event not shown, or hidden by a filter, stays new next time. A visit
+  // that showed nothing is recorded too (0).
   const shown = privateActivity && !knowledgeOpen && !agentFilter && !actionFilter ? activityQuery.data : undefined;
-  const newestShown = shown && Math.max(0, ...shown.map((item) => item.timestamp * 1000));
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {
-    if (newestShown === undefined || newestShownId === undefined) return;
-    markPageShown("private", "activity", newestShown);
-    markPageShown("private", "activity-id", newestShownId);
-  }, [newestShown, newestShownId]);
+    if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
+  }, [newestShownId]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,
@@ -643,7 +648,7 @@ export default function ActivityFeed({
     // stored name, until none does. The name added is no other tool's.
     for (let clashed = true; clashed; ) {
       clashed = false;
-      const taken = [t("activityStatus.who"), t("activityStatus.you"), t("activityStatus.wenlanApp"), ...labels.values()]
+      const taken = [t("activityStatus.who"), t("activityStatus.you"), t("team.changes.wenlan"), ...labels.values()]
         .map((label) => label.toLowerCase());
       for (const [key, { name }] of others) {
         const label = labels.get(key)!;
@@ -656,7 +661,7 @@ export default function ActivityFeed({
     }
     return new Map(entries.map(([key]) => [
       key,
-      key === YOU ? t("activityStatus.you") : key === APP ? t("activityStatus.wenlanApp") : labels.get(key)!,
+      key === YOU ? t("activityStatus.you") : key === APP ? t("team.changes.wenlan") : labels.get(key)!,
     ]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activities, connectedAgents, privateActivity, t]);
@@ -701,8 +706,7 @@ export default function ActivityFeed({
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
-  const isNew = (item: AgentActivityItem) => lastVisit !== undefined
-    && (item.timestamp * 1000 > lastVisit || (item.timestamp * 1000 === lastVisit && item.id > lastEventId));
+  const isNew = (item: AgentActivityItem) => visitStart !== undefined && item.id > visitStart;
   // New and earlier fold apart, so a read from before the last visit keeps its row.
   const foldedActivities = privateActivity
     ? [true, false].flatMap((fresh) => foldReadEvents(visibleActivities.filter((item) => isNew(item) === fresh), sameActor))
@@ -943,7 +947,7 @@ export default function ActivityFeed({
           </button>
         </div>
       ) : null}
-      {privateActivity ? (
+      {privateActivity && visitStart !== undefined ? (
         <div className="flex flex-col gap-8">
           {([
             ["activityStatus.sinceVisit", foldedActivities.filter(isNew)],
@@ -972,8 +976,11 @@ export default function ActivityFeed({
         {activityQuery.isLoading && activityQuery.data === undefined ? eventsLoading
           : activities.length > 0 ? feed
           : activityQuery.isError ? null : noHistory}
-        <details className="mem-activity-background-details">
-          <summary>{t("activityStatus.background")}</summary>
+        <details className="mem-activity-background-details" ref={foldRef}>
+          <summary>
+            {t("activityStatus.background")}
+            {steeping.words && <span className="mem-activity-background-state">{steeping.words}</span>}
+          </summary>
           {background}
         </details>
       </div>
