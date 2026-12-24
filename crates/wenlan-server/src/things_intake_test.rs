@@ -4645,3 +4645,163 @@ async fn a_model_the_person_asked_for_still_runs_with_background_ai_off() {
     assert!(asked.generate(a_request()).await.is_ok());
     assert_eq!(model.calls(), 1);
 }
+
+/// Answers `answer` for its first `answered` calls, then refuses each as a
+/// background model does once background AI is off.
+struct RefusesAfter {
+    answered: usize,
+    answer: String,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl RefusesAfter {
+    fn new(answered: usize, answer: &str) -> Arc<Self> {
+        Arc::new(Self {
+            answered,
+            answer: answer.into(),
+            calls: Default::default(),
+        })
+    }
+}
+
+#[async_trait]
+impl LlmProvider for RefusesAfter {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n < self.answered {
+            Ok(self.answer.clone())
+        } else {
+            Err(LlmError::BackgroundAiOff)
+        }
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "refuses-after"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+#[tokio::test]
+async fn a_refused_label_call_sets_no_delay() {
+    let (_dir, db, found, _label, group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: RefusesAfter::new(0, ""),
+        group: group.clone(),
+    };
+    let mut backoff = Backoff::default();
+    let report = look_with_until(&db, found, &models, "English", &mut backoff, &|| true)
+        .await
+        .unwrap();
+    assert_eq!(report.labelled, 0);
+    assert!(backoff.label.is_empty(), "{:?}", backoff.label);
+    assert!(group.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_grouping_call_sets_no_delay() {
+    let (_dir, db, found, label, _group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: label.clone(),
+        group: RefusesAfter::new(0, ""),
+    };
+    let mut backoff = Backoff::default();
+    let report = look_with_until(&db, found, &models, "English", &mut backoff, &|| true)
+        .await
+        .unwrap();
+    assert_eq!((report.labelled, report.grouped), (2, 0));
+    assert_eq!(backoff.group, (0, 0));
+}
+
+#[tokio::test]
+async fn a_refused_night_call_is_no_failure_and_the_thing_stays_due() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let (thing, found) = thing_for_links(&db, &["x", "y"]).await;
+    let due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    let keep = Keep(&db, Default::default());
+    let done = dream_with(
+        &db,
+        &due,
+        &found,
+        RefusesAfter::new(0, "").as_ref(),
+        "English",
+        &keep,
+        None,
+        &no_teams(),
+        12345,
+    )
+    .await;
+    assert_eq!(done, Ok((0, 0)));
+    let still_due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    assert!(still_due.iter().any(|d| d.thing_id == thing));
+}
+
+#[tokio::test]
+async fn a_refused_plain_lines_call_is_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.create_space("wenlan", None, false).await.unwrap();
+    db.apply_brief_update(&wenlan_types::BriefUpdateRequest {
+        space: "wenlan".into(),
+        caller_id: "test".into(),
+        operation_id: "test".into(),
+        summary: None,
+        mutations: vec![wenlan_types::BriefMutation::Add {
+            text: "Ship the next release".into(),
+            details: None,
+            state: wenlan_types::BriefItemState::Active,
+            added_at: None,
+            gate: None,
+        }],
+    })
+    .await
+    .unwrap();
+    let model: Arc<dyn LlmProvider> = RefusesAfter::new(0, "");
+    let now = chrono::Utc::now().timestamp();
+    let done = crate::brief_plain_night::plain_once(&db, &model, "English", now).await;
+    assert_eq!(done, Ok((0, 0)));
+}
+
+#[tokio::test]
+async fn the_person_runs_the_old_passes_with_background_ai_off() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _turn = OLD_PASS_TESTS.lock().await;
+    let _config = OwnConfig::new();
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Counting::default());
+    let state = state_with(&model);
+    state.write().await.db = Some(Arc::new(new_db(&dir).await));
+    turn_background_ai_off();
+    let mut person = axum::http::HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+
+    let connected = crate::things_routes::handle_connect_night_points(
+        axum::extract::State(state.clone()),
+        person.clone(),
+    )
+    .await;
+    assert!(connected.is_ok(), "{:?}", connected.err());
+    let passed =
+        crate::things_routes::handle_run_old_memory_pass(axum::extract::State(state), person).await;
+    assert!(passed.is_ok(), "{:?}", passed.err());
+}

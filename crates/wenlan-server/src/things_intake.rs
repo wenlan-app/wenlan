@@ -32,7 +32,7 @@ use wenlan_core::db::night_tidy::TidyApplied;
 use wenlan_core::db::thing_dream::DreamDue;
 use wenlan_core::db::thing_map::{DreamMapWrite, TidyMapWrite};
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{BackgroundModel, LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::{BackgroundModel, LlmError, LlmProvider, LlmRequest};
 use wenlan_core::night_tidy;
 use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::NightTidyKind;
@@ -907,8 +907,13 @@ pub async fn dream_with(
                 label: Some("things_dream".into()),
                 timeout_secs: Some(300),
             })
-            .await
-            .map_err(|e| format!("reading {} for points: {e}", thing.thing_id));
+            .await;
+        // Refused because background AI is off: the night stops here as if
+        // this thing was never asked about, and sets no delay.
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            return Ok((done, points_written));
+        }
+        let answer = answer.map_err(|e| format!("reading {} for points: {e}", thing.thing_id));
         // A failure stops the night here; what was read stays read.
         let answer = match answer {
             Ok(answer) => answer,
@@ -1841,6 +1846,11 @@ pub async fn look_with_until(
                 timeout_secs: Some(120),
             })
             .await;
+        // Refused because background AI is off: as if never asked, so it
+        // waits for no delay.
+        if matches!(answer, Err(LlmError::BackgroundAiOff)) {
+            return Ok(report);
+        }
         let id = found_session_id(&conv).unwrap_or_default();
         let Some(mut label) = answer
             .ok()
@@ -1888,7 +1898,9 @@ pub async fn look_with_until(
     let corrections = db.intake_corrections().await.map_err(|e| e.to_string())?;
     let made = group(db, &pending, &open, &corrections, models, language).await;
     match made {
-        Ok(made) => {
+        // Refused because background AI is off: nothing was asked.
+        Ok(None) => Ok(report),
+        Ok(Some(made)) => {
             backoff.group = (0, 0);
             report.things_made = made;
             report.grouped = pending.len();
@@ -1909,7 +1921,7 @@ async fn group(
     corrections: &[intake::Correction],
     models: &IntakeModels,
     language: &str,
-) -> Result<usize, String> {
+) -> Result<Option<usize>, String> {
     let answer = models
         .group
         .generate(LlmRequest {
@@ -1923,12 +1935,17 @@ async fn group(
             label: Some("things_group".into()),
             timeout_secs: Some(300),
         })
-        .await
-        .map_err(|e| format!("grouping: {e}"))?;
+        .await;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(LlmError::BackgroundAiOff) => return Ok(None),
+        Err(e) => return Err(format!("grouping: {e}")),
+    };
     let grouping = intake::parse_grouping(&answer, pending, open.len())
         .ok_or_else(|| "grouping: the answer was not JSON".to_string())?;
     db.apply_intake_grouping(pending, open, &grouping)
         .await
+        .map(Some)
         .map_err(|e| e.to_string())
 }
 

@@ -717,13 +717,17 @@ pub async fn follow_in_background(
 ) -> Result<Option<AiMemoryImport>, String> {
     use wenlan_core::db::ai_memory_import::Following;
     let err = |e: wenlan_core::WenlanError| e.to_string();
+    // Background AI may have gone off while the tools were read (the caller
+    // asked just before): then following neither starts by itself nor runs
+    // a pass.
+    let ai_on = || wenlan_core::config::load_config().background_ai_enabled();
     let mut seen = None;
     let record = match db.ai_memory_following().await.map_err(err)? {
         Following::Off => return Ok(None),
         Following::On(record) => record,
         Following::Undecided => {
             let here = scan_now().await?;
-            if !start_by_itself(db, &here).await? {
+            if !ai_on() || !start_by_itself(db, &here).await? {
                 return Ok(None);
             }
             seen = Some(here);
@@ -740,6 +744,9 @@ pub async fn follow_in_background(
         Some(seen) => seen,
         None => scan_now().await?,
     };
+    if !ai_on() {
+        return Ok(None);
+    }
     follow(db, Some(model), writer, seen).await.map(Some)
 }
 

@@ -4513,3 +4513,55 @@ async fn old_hold_is_restored_if_no_model_can_decide() {
         }
     );
 }
+
+/// Background AI turned off after a look took its model: following does
+/// not start by itself, and a pass that is due does not run.
+#[tokio::test]
+async fn following_neither_starts_nor_runs_once_background_ai_is_off() {
+    use wenlan_core::db::ai_memory_import::Following;
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = crate::skill_grow::tests::Scratch::new(true).await;
+    // A note an AI tool keeps on this computer, in the scratch home only.
+    let codex = scratch.home.join(".codex");
+    std::fs::create_dir_all(codex.join("memories")).unwrap();
+    std::fs::write(
+        codex.join("memories").join("lore.md"),
+        "Lore rule: releases go out only through the merge queue.\n",
+    )
+    .unwrap();
+    let tools = [
+        ("CODEX_HOME", Some(codex.clone())),
+        ("CLAUDE_CONFIG_DIR", Some(scratch.home.join(".claude"))),
+    ];
+    let before: Vec<_> = tools
+        .iter()
+        .map(|(name, _)| (*name, std::env::var_os(name)))
+        .collect();
+    for (name, value) in &tools {
+        std::env::set_var(name, value.as_ref().unwrap());
+    }
+    wenlan_core::config::save_config_with_background_ai(&wenlan_core::config::load_config(), false)
+        .unwrap();
+    let db = &scratch.db;
+    let model = Judge::new(false);
+    let pass = follow_in_background(db, model.as_ref(), &keep(db)).await;
+    let undecided = following(db).await;
+
+    start(db).await.unwrap();
+    let mut record = db.ai_memory_import().await.unwrap().expect("on");
+    record.last_at = 0;
+    db.record_ai_memory_import(&record).await.unwrap();
+    let due = follow_in_background(db, model.as_ref(), &keep(db)).await;
+    for (name, value) in before {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+    assert_eq!(pass.unwrap(), None);
+    assert_eq!(undecided, Following::Undecided, "nothing started by itself");
+    assert_eq!(due.unwrap(), None, "a due pass does not run");
+}

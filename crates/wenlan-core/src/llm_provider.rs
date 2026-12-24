@@ -128,6 +128,22 @@ pub trait LlmProvider: Send + Sync {
         ))
     }
 
+    /// [`generate`](Self::generate), asking `go_on` right before each
+    /// attempt: once it says no, nothing more starts and the call is
+    /// refused with [`LlmError::BackgroundAiOff`]. A provider whose call
+    /// has a slow first step (Claude Code says its version before it is
+    /// asked) asks again before the model is asked; most make one attempt.
+    async fn generate_while(
+        &self,
+        request: LlmRequest,
+        go_on: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<String, LlmError> {
+        if !go_on() {
+            return Err(LlmError::BackgroundAiOff);
+        }
+        self.generate(request).await
+    }
+
     fn is_available(&self) -> bool;
     fn name(&self) -> &str;
     fn backend(&self) -> LlmBackend;
@@ -170,8 +186,9 @@ pub trait LlmProvider: Send + Sync {
     }
 }
 
-/// A model handed to background work. Right before each call it reads
-/// whether background AI is still on, and once it is off it refuses with
+/// A model handed to background work. Right before each call (and before
+/// the model is asked within one) it reads whether background AI is still
+/// on, and once it is off it refuses with
 /// [`LlmError::BackgroundAiOff`]: nothing new starts, and a call already
 /// running finishes. Work the person asked for gets the model unwrapped.
 pub struct BackgroundModel {
@@ -191,10 +208,7 @@ fn background_ai_on() -> bool {
 #[async_trait]
 impl LlmProvider for BackgroundModel {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        if !background_ai_on() {
-            return Err(LlmError::BackgroundAiOff);
-        }
-        self.inner.generate(request).await
+        self.inner.generate_while(request, &background_ai_on).await
     }
     async fn generate_with_grammar(
         &self,
