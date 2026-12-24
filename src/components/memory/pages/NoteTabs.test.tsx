@@ -173,6 +173,15 @@ describe("NoteTabs", () => {
     expect(screen.queryByRole("menuitem", { name: "Keep open" })).not.toBeInTheDocument();
   });
 
+  it("closes a tab with the middle button, and only that button", () => {
+    const { props } = renderTabs();
+    const tab = screen.getByRole("tab", { name: "Second page" });
+    fireEvent(tab, new MouseEvent("auxclick", { button: 2, bubbles: true }));
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent(tab, new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    expect(props.onClose).toHaveBeenCalledExactlyOnceWith(tabs[1]);
+  });
+
   it("uses a unique content target and supplied tab list label", () => {
     renderTabs({ contentId: "group-two-content", tabListLabel: "Pages in second group" });
 

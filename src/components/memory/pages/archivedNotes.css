@@ -32,5 +32,6 @@
 /* At the foot of Docs (UX-HOME-8): a row like the pages above it, not a faint centred link. */
 /* At the foot of the folder tree: lined up with the pages in no folder, which end the tree. */
 .wiki-archive-entry--tree { flex:none;align-self:stretch;min-height:36px;margin:4px 8px 0;padding:0 8px;border-radius:var(--mem-r-6);font-size:14px;text-align:left; }
+@media (pointer: fine) { .wiki-archive-entry--tree { min-height:30px; } }
 .wiki-archive-entry--tree:hover { background:var(--mem-hover);text-decoration:none; }
 .wiki-archive-entry--docs { align-self:flex-start;margin:20px 0 8px;padding:6px 0;color:var(--mem-text-secondary);font:14px/1.5 var(--mem-font-body); }

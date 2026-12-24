@@ -1116,6 +1116,8 @@ and wait for evidence that people need them.
   shows under one only when someone else changed it since it was last read.
   With the left side shrunk to icons, Starred and Recent are left out. There
   is no Library (檔案) or Wiki layer and no page tree on the left.
+  In the tree, folders run A to Z whatever their capitals. Cmd-click (Ctrl-click on Windows and Linux), the middle
+  button or "Open in new tab" opens a page beside the tabs already open, and the middle button closes a tab.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
   Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title counts Docs pages. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
   tree; a row at its foot opens them, search finds them, and an archived page opens read

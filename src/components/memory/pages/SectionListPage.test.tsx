@@ -463,7 +463,7 @@ describe("section list page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Pages" })).toBeInTheDocument();
     const folders = await screen.findByRole("list", { name: "Folders" });
     // Rules and Skills are sections of their own, never folders under Docs.
-    expect(within(folders).getAllByRole("button").map((card) => card.textContent)).toEqual(["Work2", "Empty0"]);
+    expect(within(folders).getAllByRole("button").map((card) => card.textContent)).toEqual(["Empty0", "Work2"]);
     const pages = screen.getByRole("list", { name: "Pages" });
     expect(within(pages).getAllByRole("button").map((row) => row.getAttribute("aria-label"))).toEqual(["Open Pricing"]);
     expect(within(pages).getByText("yesterday")).toBeInTheDocument();

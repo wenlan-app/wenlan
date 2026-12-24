@@ -43,7 +43,7 @@ export interface WikiDirectoryProps {
   readonly onFindSkills?: () => void;
   readonly onCreationFolderPathChange?: (path: string | null) => void;
   readonly onOpenDraft: (draftId: string, space: string | null) => void;
-  readonly onOpenPage: (page: Page) => void;
+  readonly onOpenPage: (page: Page, newTab?: boolean) => void;
   readonly onDeletePage?: (pageId: string) => void;
   readonly onArchiveOpenPage?: (pageId: string) => Promise<boolean>;
   readonly onRestorePage?: (pageId: string) => void;

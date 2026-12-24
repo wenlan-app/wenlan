@@ -202,3 +202,15 @@
 @media (pointer: coarse) { .notes-inventory-panel--file-tree .notes-inventory-page { min-height: 44px; } }
 /* As calm as the rows under it, and it keeps its height when a long folder is open. */
 .notes-inventory-panel--file-tree .skills-list-search { box-sizing: border-box; flex: none; height: 36px; margin: 0 2px 8px; padding: 0 8px; border: 0; border-radius: var(--mem-r-6); background: var(--mem-hover); }
+
+/* Rows as close as in Notion and Obsidian (about 30px), so a long tree shows
+   about a quarter more of itself. The new-folder button takes its room only
+   when it shows, so a name is cut short only when the column is really full.
+   A finger still gets the full 44px rows above. */
+@media (pointer: fine) {
+  .notes-inventory-panel--file-tree :is(.notes-inventory-scope, .notes-inventory-disclosure, .notes-inventory-page) { min-height: 30px; padding-block: 5px; }
+  .notes-inventory-panel--file-tree :is(.notes-inventory-collections, .notes-page-list) { gap: 1px; }
+  .notes-inventory-panel--file-tree .notes-inventory-collections .notes-inventory-collections { margin-top: 1px; }
+  .notes-inventory-panel--file-tree .notes-inventory-folder-action { height: 30px; }
+  .notes-inventory-panel--file-tree .notes-inventory-collection-row:not(:hover, :focus-within) .notes-inventory-folder-action { flex-basis: 1px; width: 1px; overflow: hidden; }
+}

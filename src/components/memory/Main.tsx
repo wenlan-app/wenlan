@@ -1361,10 +1361,17 @@ export default function Main({
     if (stayed) openPagesRow();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- finishes one waiting click, when the pages have listed
   }, [pagesListed, view, wikiInventoryMode]);
-  const openWikiPage = (page: Page) => openWikiNote({
-    kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
-    inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
-  }, { title: page.title });
+  const openWikiPage = (page: Page, newTab = false) => {
+    const next: NoteView = {
+      kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
+      inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
+    };
+    if (!newTab) { openWikiNote(next, { title: page.title }); return; }
+    // Asked for by name, so the tab stays: a preview of the same page is kept.
+    const open = findPrimaryNoteTab(next);
+    if (open) keepTab(open.key);
+    openWikiNote(next);
+  };
   // The menu bar panel hands over here once it has shown this window: a page
   // from its recent list, or the review list for an AI edit waiting on the
   // user. "Open Wenlan" sends Home, which keeps whatever was open.

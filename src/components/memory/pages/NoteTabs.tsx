@@ -143,7 +143,9 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
       {tabs.map((tab, index) => {
         // A page not yet loaded shows no name rather than "New page"; only a draft is called that.
         const title = tab.title.trim() || (tab.view.kind === "page" ? "" : t("pages.overview.untitledDraft"));
-        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}>
+        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}
+          onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+          onAuxClick={event => { if (event.button === 1) { closing.current = { key: tab.key, index }; onClose(tab); } }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
             title={title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}

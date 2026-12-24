@@ -225,6 +225,25 @@ test("browsing folders in the Docs tree keeps a page open beside it in the same 
   await expect(editor).toHaveAttribute("data-session-proof","same");
 });
 
+test("Cmd-click adds a tab beside the open page, and the middle button closes one", async ({ page }) => {
+  await page.setViewportSize({width:1280,height:900});
+  await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
+  await page.goto("/");const tree=await showWikiFolders(page);
+  await tree.getByRole("button",{name:"Work",exact:true}).click();
+  await tree.getByRole("button",{name:/Fixture architecture$/}).click();
+  await tree.getByRole("button",{name:"Research",exact:true}).click();
+  const architecture=page.getByRole("tab",{name:"Fixture architecture",exact:true});
+  const why=page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true});
+  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click({modifiers:["ControlOrMeta"]});
+  await expect(why).toHaveAttribute("aria-selected","true");
+  await expect(architecture).toBeVisible();
+  // A kept tab: the next plain click does not take its place.
+  await expect(page.locator('.note-tab[data-active="true"]')).not.toHaveAttribute("data-preview","true");
+  await why.click({button:"middle"});
+  await expect(why).toHaveCount(0);
+  await expect(architecture).toHaveAttribute("aria-selected","true");
+});
+
 test("a folder opens from the keyboard and lists its pages in place", async ({ page }) => {
   await page.setViewportSize({width:1280,height:900});
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
