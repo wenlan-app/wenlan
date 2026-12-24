@@ -28,6 +28,13 @@ async function selectLine(page: Page) {
   for (let i = 0; i < LINE.length; i += 1) await page.keyboard.press("Shift+ArrowRight");
 }
 
+/** Select the line, then open the box from the floating button. */
+async function openBox(page: Page) {
+  await selectLine(page);
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+}
+
 for (const width of [390, 1280]) {
   test(`Fix now rewrites the selected text and puts it back (${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
@@ -41,7 +48,23 @@ for (const width of [390, 1280]) {
     await openWikiNote(page, TITLE);
     await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
 
+    // Selecting moves nothing: only a small button floats at the selection.
+    const after = page.locator(".cm-line", { hasText: "Bring a laptop" });
+    const restingY = (await after.boundingBox())?.y;
     await selectLine(page);
+    await expect(page.getByTestId("fix-now-open")).toBeVisible();
+    await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+    expect((await after.boundingBox())?.y).toBe(restingY);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/0-button-${width}.png` });
+
+    // The button opens the box focused; Escape closes it and gives the page focus back.
+    await page.getByTestId("fix-now-open").click();
+    await expect(page.getByTestId("fix-now-note")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+    await expect(page.locator(".cm-content")).toBeFocused();
+
+    await openBox(page);
     const box = page.getByTestId("fix-now-box");
     await expect(box).toBeVisible();
     await page.getByTestId("fix-now-note").fill("It moved to Tuesday, south building");
@@ -71,11 +94,30 @@ test("a refused fix says why and changes nothing", async ({ page }) => {
   await page.goto("/");
   await openPrimaryDestination(page, "Docs");
   await openWikiNote(page, TITLE);
-  await selectLine(page);
+  await openBox(page);
   await page.getByTestId("fix-now-note").fill("Tuesday");
   await page.getByTestId("fix-now-button").click();
   await expect(page.getByRole("alert")).toContainText("move a source number");
   await expect(page.getByTestId("fix-now-note")).toHaveValue("Tuesday");
   await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
   await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
+});
+
+test("the page takes no typing while Claude Code answers", async ({ page }) => {
+  const defaults = createSpacesNavigationFixture();
+  await installTauriMock(page, {
+    locale: "en", rawActions: [], fixture: { ...defaults, pages: [fixture()] },
+    pageScenario: { fixNowReply: REPLY }, delays: { fix_page_range: 1500 },
+  });
+  await page.goto("/");
+  await openPrimaryDestination(page, "Docs");
+  await openWikiNote(page, TITLE);
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  await page.locator(".cm-line", { hasText: "Bring a laptop" }).click();
+  await page.keyboard.type("typed while waiting ");
+  await expect(page.locator(".cm-content")).not.toContainText("typed while waiting");
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
 });

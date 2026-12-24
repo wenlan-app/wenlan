@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { EditorState, StateEffect, StateField, Transaction, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType, showTooltip, type DecorationSet, type Tooltip, type ViewUpdate } from "@codemirror/view";
 
 /**
  * Fix now: select a stretch of the page, say what is wrong, and the person's
- * own Claude Code rewrites only that stretch. The box sits under the selected
- * line; after a fix the old text shows struck through above the new one,
- * with Undo.
+ * own Claude Code rewrites only that stretch. Once a selection settles
+ * (pointer or key let go), one small floating button offers it, so selecting
+ * to copy moves nothing; the button opens the box under the selected line.
+ * While Claude Code answers the page takes no typing, so the fix cannot be
+ * lost to a change of its own. After a fix the old text shows struck
+ * through above the new one, with Undo.
  */
 export interface FixNowLabels {
   readonly note: string;
@@ -15,6 +18,8 @@ export interface FixNowLabels {
   readonly working: string;
   readonly undo: string;
   readonly fixed: string;
+  /** Said under the box while Claude Code answers and the page takes no typing. */
+  readonly waiting: string;
 }
 
 export interface FixNowDone {
@@ -38,6 +43,8 @@ export interface FixNowSettings {
   readonly done: FixNowDone | null;
   readonly onFix: (from: number, to: number, note: string) => void;
   readonly onUndo: () => void;
+  /** The box was closed with Escape. */
+  readonly onClose: () => void;
 }
 
 export const setFixNow = StateEffect.define<FixNowSettings | null>();
@@ -51,6 +58,37 @@ const fixNowField = StateField.define<FixNowSettings | null>({
     return value;
   },
 });
+
+interface FixNowView {
+  /** The stretch whose box the person opened with the button. */
+  readonly open: { readonly from: number; readonly to: number } | null;
+  /** False while a pointer or key is down, so the button waits for the selection to settle. */
+  readonly settled: boolean;
+}
+
+const setOpen = StateEffect.define<{ from: number; to: number } | null>();
+const setSettled = StateEffect.define<boolean>();
+
+const viewField = StateField.define<FixNowView>({
+  create: () => ({ open: null, settled: true }),
+  update(value, transaction) {
+    let { open, settled } = value;
+    if (open && transaction.docChanged) open = null;
+    const selection = transaction.state.selection.main;
+    if (open && transaction.selection && (selection.from !== open.from || selection.to !== open.to)) open = null;
+    for (const effect of transaction.effects) {
+      if (effect.is(setOpen)) open = effect.value;
+      if (effect.is(setSettled)) settled = effect.value;
+    }
+    return open === value.open && settled === value.settled ? value : { open, settled };
+  },
+});
+
+function closeBox(view: EditorView, settings: FixNowSettings) {
+  view.dispatch({ effects: setOpen.of(null) });
+  settings.onClose();
+  view.focus();
+}
 
 class AskWidget extends WidgetType {
   constructor(
@@ -67,13 +105,20 @@ class AskWidget extends WidgetType {
       && other.settings.unavailable === this.settings.unavailable;
   }
 
-  toDOM() {
+  toDOM(view: EditorView) {
     const { settings, from, to } = this;
     if (settings.unavailable) {
       const root = document.createElement("div");
       root.className = "cm-fix-now cm-fix-now--unavailable";
       root.dataset.testid = "fix-now-box";
+      root.tabIndex = -1;
       root.addEventListener("mousedown", (event) => event.preventDefault());
+      root.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeBox(view, settings);
+        }
+      });
       const reason = document.createElement("p");
       reason.className = "cm-fix-now-reason";
       reason.textContent = settings.unavailable;
@@ -116,6 +161,9 @@ class AskWidget extends WidgetType {
       if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         go();
+      } else if (event.key === "Escape" && !working) {
+        event.preventDefault();
+        closeBox(view, settings);
       }
     });
     button.addEventListener("mousedown", (event) => event.preventDefault());
@@ -125,6 +173,12 @@ class AskWidget extends WidgetType {
     });
     row.append(target, button);
     root.append(note, row);
+    if (working) {
+      const waiting = document.createElement("p");
+      waiting.className = "cm-fix-now-reason";
+      waiting.textContent = settings.labels.waiting;
+      root.append(waiting);
+    }
     if (settings.error) {
       const error = document.createElement("p");
       error.className = "cm-fix-now-error";
@@ -201,18 +255,96 @@ function buildDecorations(state: EditorState, settings: FixNowSettings | null): 
     ranges.push(fixedText.range(done.from, done.to));
     return Decoration.set(ranges, true);
   }
-  const selection = state.selection.main;
-  const range = settings.pinned ?? (selection.empty ? null : { from: selection.from, to: selection.to });
+  const range = settings.pinned ?? state.field(viewField).open;
   if (!range || range.to > state.doc.length) return Decoration.none;
   ranges.push(Decoration.widget({ block: true, side: 1, widget: new AskWidget(range.from, range.to, settings) })
     .range(state.doc.lineAt(range.to).to));
   return Decoration.set(ranges, true);
 }
 
+/** The floating button, at the end of a settled selection when no box is open. */
+function fixButton(state: EditorState): Tooltip | null {
+  const settings = state.field(fixNowField);
+  const view = state.field(viewField);
+  const selection = state.selection.main;
+  if (!settings || settings.done || settings.pinned || settings.phase !== "idle") return null;
+  if (view.open || !view.settled || selection.empty || state.sliceDoc(selection.from, selection.to).trim() === "") return null;
+  const { from, to } = selection;
+  return {
+    pos: selection.head,
+    above: selection.head === from,
+    arrow: false,
+    create: (editor) => {
+      const dom = document.createElement("div");
+      dom.className = "cm-fix-now-float";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cm-fix-now-open";
+      button.dataset.testid = "fix-now-open";
+      button.textContent = settings.labels.fix;
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        editor.dispatch({ effects: setOpen.of({ from, to }) });
+      });
+      dom.append(button);
+      return { dom };
+    },
+  };
+}
+
+/** Tracks when a selection settles, and puts focus in the box it opens. */
+const settleWatcher = ViewPlugin.fromClass(class {
+  constructor(readonly view: EditorView) {
+    view.dom.ownerDocument.addEventListener("mouseup", this.up);
+  }
+
+  readonly up = () => this.settle(true);
+
+  settle(settled: boolean) {
+    if (this.view.state.field(viewField).settled !== settled) {
+      // A dispatch from inside an update is not allowed; mouseup/keyup come after.
+      queueMicrotask(() => {
+        if (this.view.state.field(viewField).settled !== settled) {
+          this.view.dispatch({ effects: setSettled.of(settled) });
+        }
+      });
+    }
+  }
+
+  update(update: ViewUpdate) {
+    const opened = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(setOpen) && effect.value));
+    if (opened) {
+      requestAnimationFrame(() => {
+        const box = this.view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable");
+        box?.focus();
+      });
+    }
+  }
+
+  destroy() {
+    this.view.dom.ownerDocument.removeEventListener("mouseup", this.up);
+  }
+}, {
+  eventHandlers: {
+    mousedown() { this.settle(false); },
+    keydown(event) { if (event.shiftKey || event.metaKey || event.ctrlKey) this.settle(false); },
+    keyup() { this.settle(true); },
+  },
+});
+
 export function fixNow(initial: FixNowSettings | null): Extension {
   return [
     fixNowField.init(() => initial),
-    EditorView.decorations.compute(["doc", "selection", fixNowField], (state) =>
+    viewField,
+    settleWatcher,
+    showTooltip.compute(["selection", fixNowField, viewField], fixButton),
+    // While Claude Code answers, the person's typing waits: a change of their
+    // own would make the fix come back as "page changed".
+    EditorState.transactionFilter.of((tr) =>
+      tr.docChanged && tr.annotation(Transaction.userEvent) !== undefined
+        && tr.startState.field(fixNowField)?.phase === "working" ? [] : tr),
+    EditorView.decorations.compute(["doc", "selection", fixNowField, viewField], (state) =>
       buildDecorations(state, state.field(fixNowField))),
     EditorView.theme({
       ".cm-fix-now, .cm-fix-now-before": {
@@ -232,6 +364,21 @@ export function fixNow(initial: FixNowSettings | null): Extension {
         borderRadius: "var(--mem-r-8)",
         background: "var(--mem-surface-raised, var(--mem-bg)) padding-box",
         boxShadow: "inset 0 0 0 1px var(--mem-border)",
+      },
+      ".cm-tooltip.cm-fix-now-float": {
+        border: "none",
+        background: "transparent",
+      },
+      ".cm-fix-now-open": {
+        padding: "3px 10px",
+        border: "1px solid var(--mem-accent-indigo)",
+        borderRadius: "var(--mem-r-6, 6px)",
+        background: "var(--mem-accent-indigo)",
+        color: "white",
+        font: "inherit",
+        fontSize: "var(--mem-text-sm)",
+        cursor: "pointer",
+        boxShadow: "0 1px 3px rgba(0, 0, 0, 0.18)",
       },
       ".cm-fix-now-reason": {
         margin: "0",

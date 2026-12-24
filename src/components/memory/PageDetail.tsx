@@ -111,6 +111,7 @@ import { ReferencePreview } from "./links/ReferencePreview";
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import type { ReferencePreviewRequest, ReferenceTarget } from "./links/referenceTypes";
 import { isWebBuild } from "../../web/runtime";
+import { usePersonHere } from "../../web/NotConnectedNote";
 import { isTeamMemberMode } from "../../web/team";
 import { useExperiment } from "../../lib/experiments";
 import { useTeamAccess } from "../../web/teamAccess";
@@ -364,6 +365,9 @@ export default function PageDetail({
   onOpenSettings,
 }: PageDetailProps) {
   const web = isWebBuild();
+  // Fix now is the person's own ask: on the web only in a tab that counts
+  // as the person.
+  const personHere = usePersonHere();
   // A team member on the web: page actions other than editing have no gate
   // row, and a member with read access changes nothing.
   const teamAccess = useTeamAccess();
@@ -1385,6 +1389,7 @@ export default function PageDetail({
       case "fix_tool_missing": return t("pageDetail.fixNow.errors.fix_tool_missing");
       case "fix_tool_signed_out": return t("pageDetail.fixNow.errors.fix_tool_signed_out");
       case "fix_tool_timed_out": return t("pageDetail.fixNow.errors.fix_tool_timed_out");
+      case "fix_answer_unchanged": return t("pageDetail.fixNow.errors.fix_answer_unchanged");
       default: return t("pageDetail.fixNow.errors.other");
     }
   }, [t]);
@@ -1449,6 +1454,7 @@ export default function PageDetail({
       working: t("pageDetail.fixNow.working"),
       undo: t("pageDetail.fixNow.undo"),
       fixed: t("pageDetail.fixNow.fixed"),
+      waiting: t("pageDetail.fixNow.waiting"),
     },
     phase: fixNowLive?.phase ?? "idle",
     pinned: fixNowDone ? null : fixNowLive?.pinned ?? null,
@@ -1458,6 +1464,8 @@ export default function PageDetail({
     done: fixNowDone,
     onFix: (from, to, note) => void runFixNow(from, to, note),
     onUndo: () => void undoFixNow(),
+    // Escape on a refused fix: its message goes with the box.
+    onClose: () => setFixNowState((state) => (state && state.phase === "idle" && !state.done ? null : state)),
   }), [fixNowDone, fixNowLive, page?.review_required, runFixNow, t, undoFixNow]);
   useEffect(() => {
     onRegisterFlush?.(flushEditor);
@@ -3681,7 +3689,7 @@ export default function PageDetail({
                   ref={editorRef}
                   pageLayers={editorPageLayers}
                   sentenceProposals={editorSentenceProposals}
-                  fixNow={web || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
+                  fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}

@@ -22,8 +22,24 @@ export function usePersonReadRefused(error: unknown): boolean {
  * on the desktop app, for a team member, or when the daemon did not answer.
  */
 export function useNotConnected(): boolean {
+  return usePersonAnswer() === false;
+}
+
+/**
+ * Whether the person's own actions work in this tab: always on the desktop
+ * app; in the owner's web build only once the daemon said this tab counts
+ * as the person; never for a team member.
+ */
+export function usePersonHere(): boolean {
+  const answer = usePersonAnswer();
+  if (!isWebBuild()) return true;
+  return !isTeamMemberMode() && answer === true;
+}
+
+/** The daemon's answer to whether this tab is the person, asked again when it comes back into view. */
+function usePersonAnswer(): boolean | null {
   const asks = isWebBuild() && !isTeamMemberMode();
-  const [notConnected, setNotConnected] = useState(false);
+  const [answer, setAnswer] = useState<boolean | null>(null);
   useEffect(() => {
     if (!asks) return;
     let live = true;
@@ -31,7 +47,7 @@ export function useNotConnected(): boolean {
       void import("./live-invoke")
         .then(({ askPersonHere }) => askPersonHere())
         .then((person) => {
-          if (live) setNotConnected(person === false);
+          if (live) setAnswer(person);
         }, () => {});
     };
     const onVisible = () => {
@@ -46,7 +62,7 @@ export function useNotConnected(): boolean {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [asks]);
-  return notConnected;
+  return answer;
 }
 
 /** One calm line: this tab isn't connected, open Wenlan from the app. */
