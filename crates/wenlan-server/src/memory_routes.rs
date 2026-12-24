@@ -531,6 +531,13 @@ async fn handle_store_memory_inner(
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
     // Some AI tools fill in every field: a blank id counts as left out.
     req.supersedes = req.supersedes.filter(|id| !id.trim().is_empty());
+    // Before anything is looked up, so a tool turned off learns nothing.
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -647,12 +654,6 @@ async fn handle_store_memory_inner(
             s.llm.clone(),
         )
     };
-    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
-        &state,
-        &headers,
-        req.source_agent.as_deref(),
-    )
-    .await?;
     // The trust comes from the one answer to which tool is calling, so a
     // write that names its tool only by its session gets the trust the person
     // set for that tool, not the full trust of an unnamed local write.

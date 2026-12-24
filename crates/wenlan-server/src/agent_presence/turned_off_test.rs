@@ -1232,3 +1232,46 @@ async fn a_tool_turned_off_cannot_write_a_team_page() {
         "Team Rust Notes By You"
     );
 }
+
+/// A tool turned off and named only in the body learns nothing from a save,
+/// not even that the same memory is already kept.
+#[tokio::test]
+async fn a_tool_turned_off_does_not_learn_that_a_memory_is_kept() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let body = |agent: &str| {
+        json!({"content": "Rust ownership and borrowing keep references valid",
+               "memory_type": "fact", "source_agent": agent})
+    };
+    let (status, answer) = send(
+        &f.app,
+        Caller::DesktopApp,
+        Method::POST,
+        "/api/memory/store",
+        body(""),
+    )
+    .await;
+    // The same save from the person is a duplicate, so the tool's would be too.
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Duplicate"),
+        "{answer}"
+    );
+    let (status, answer) = send(
+        &f.app,
+        Caller::Unnamed,
+        Method::POST,
+        "/api/memory/store",
+        body(TOOL),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled"));
+}
