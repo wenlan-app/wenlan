@@ -688,7 +688,7 @@ async fn a_memory_deleted_for_good_takes_the_unreadable_exports_that_may_name_it
         ("cut_off", r#"{"sources":[{"title":"Alice zebra sal"#),
         (
             "other",
-            r#"{"sources":[{"title":"Lunch","source_id":"mem_lunch"}]}"#,
+            r#"{"sources":[{"title":"Lunch","source_id":"mem_pay_10"}]}"#,
         ),
     ] {
         db.export_fixture_sql(

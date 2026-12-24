@@ -780,8 +780,8 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
 }
 /// The person deleted memories `ids` for good: saved exports of the pages that
 /// cited one keep the reference, not its title, which can be its whole text.
-/// An export that cannot be read, so cannot be opened either, is removed when
-/// it names one of them or is too broken to tell.
+/// An export that cannot be read is removed when it names one of them or is
+/// too broken to tell.
 pub(super) async fn drop_source_titles_on(
     conn: &libsql::Connection,
     ids: &std::collections::HashSet<String>,
@@ -839,13 +839,9 @@ fn may_name(value: &str, ids: &std::collections::HashSet<String>) -> bool {
     match serde_json::from_str::<serde_json::Value>(value) {
         Ok(json) => {
             let text = json.to_string();
-            ids.iter().any(|id| {
-                text.contains(
-                    serde_json::Value::from(id.as_str())
-                        .to_string()
-                        .trim_matches('"'),
-                )
-            })
+            // Quoted, so that `import_b_1` is not found in `import_b_10`.
+            ids.iter()
+                .any(|id| text.contains(&serde_json::Value::from(id.as_str()).to_string()))
         }
         Err(_) => true,
     }
