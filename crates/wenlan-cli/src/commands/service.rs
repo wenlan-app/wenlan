@@ -1668,6 +1668,56 @@ async fn stop() -> Result<()> {
     Ok(())
 }
 
+/// Wenlan stopped for work on its data folder; [`Paused::resume`] puts it
+/// back as it was.
+pub(crate) struct Paused {
+    registered: bool,
+    was_running: bool,
+    was_off: bool,
+}
+
+/// Stops the daemon that serves this data folder, if one runs, and keeps
+/// anything from starting it meanwhile.
+pub(crate) async fn pause() -> Result<Paused> {
+    // A run on its own data folder has no service of its own.
+    let registered = wenlan_core::config::isolated_data_root().is_none() && registered();
+    if registered {
+        verify_registered_root()?;
+    }
+    let was_off = autostart_off_marker_exists();
+    write_autostart_off_marker()?;
+    let mut paused = Paused {
+        registered,
+        was_running: false,
+        was_off,
+    };
+    match shut_down_daemon(registered).await {
+        Ok(running) => paused.was_running = running,
+        Err(error) => {
+            if !was_off {
+                let _ = remove_autostart_off_marker();
+            }
+            return Err(error);
+        }
+    }
+    Ok(paused)
+}
+
+impl Paused {
+    pub(crate) async fn resume(self) -> Result<()> {
+        if self.was_off && !self.was_running {
+            return Ok(());
+        }
+        remove_autostart_off_marker()?;
+        if self.registered {
+            start_background().await?;
+        } else if self.was_running {
+            println!("Wenlan is stopped. Start it again the way you started it.");
+        }
+        Ok(())
+    }
+}
+
 /// Ask the daemon to shut down and prove it did. False when none was running.
 async fn shut_down_daemon(registration_present: bool) -> Result<bool> {
     let requested = match request_daemon_shutdown().await? {

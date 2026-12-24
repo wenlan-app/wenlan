@@ -6,7 +6,9 @@
 //! date from a snapshot of the database, and records how far into the log
 //! it goes. The files plus the log are the truth and the database is an
 //! index of them: [`restore`] builds a missing database again from both.
+//! [`backup`] keeps dated copies apart from all of it.
 
+pub mod backup;
 pub mod export;
 pub mod format;
 pub mod history;

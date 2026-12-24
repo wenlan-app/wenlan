@@ -90,7 +90,20 @@ Your pages and session notes are Markdown files; memories and the graph live in 
 - On macOS and Linux, Wenlan closes the database folder to other accounts on the computer each time it starts. If you set your own data folder (`WENLAN_DATA_DIR`), your pages are inside it unless you chose another place for them, so other accounts can no longer read those either.
 - Your data as files: `files-mirror/` in the database folder. Every change is written to the write log there (`files-mirror/log/`) before the database takes it, and the readable files in `files-mirror/files/` follow within a few minutes. The database is only an index of these files: if the database file is missing or empty when Wenlan starts, Wenlan rebuilds it from the files and the log, the last changes included, then checks the pages against their sources again in the background. The check reuses the AI's earlier judgments, so text that has not changed needs no new ones. Once a day Wenlan also checks that the files rebuild the same database. A page or memory you delete permanently leaves the files and the log at the next refresh. Do not delete this folder. `WENLAN_FILES_MIRROR=0` turns it off; the database is then written alone, as in earlier versions.
 
-### Backing up your knowledge
+### Going back to an earlier day
+
+Once a day, when something changed, Wenlan makes a backup of your pages, memories, rules and skills. The backups are in `wenlan-backups`, next to the database folder (with `WENLAN_DATA_DIR` set, in `backups` inside your own data folder).
+
+- `wenlan backup` lists them.
+- `wenlan backup restore` goes back to the newest one; add a name from the list for another day. It asks first, in your own terminal. It works too when a damaged library keeps Wenlan from starting. What was there before is kept, and the command prints how to undo the restore.
+
+Wenlan keeps the last seven. An older one that holds more than twice the pages or memories of the newest stays longer, so that a library that came back empty does not push out the whole ones. What a restore set aside stays until you delete it.
+
+Your saved keys, sign-ins and settings are not in a backup, and a restore leaves them as they are. A `.git` folder in your pages folder is left alone too. Rules and skills that you or a tool changed since the backup are still in that tool's own files, so Wenlan can bring them in again.
+
+The backups are on the same disk as your library: they help against damage and mistakes, not a lost computer. For that, copy the folders yourself:
+
+### Copying your knowledge elsewhere
 
 Quit the app and stop the background service before copying these folders. Include any custom page or data folders you configured. A page export is not a full database backup.
 
