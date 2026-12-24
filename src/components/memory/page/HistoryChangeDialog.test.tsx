@@ -248,4 +248,35 @@ describe("See what changed", () => {
     expect(last).toBe(text.querySelector("ins, del"));
     expect(last.textContent).toBe("Added: very ");
   });
+
+  it("opens at the first change's own words, not at struck-through text the change left alone", async () => {
+    // Two unchanged blocks show unfolded, the first with ~~struck~~ Markdown, which also reads as a <del>.
+    const page = (third: string) => ["~~Old plan~~ stays as it was.", "Line 2 stays as it was.", third].join("\n\n");
+    const text = await open(page("Line 3 was short."), page("Line 3 was short, and now says more."));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(text.querySelector("del")?.textContent).toBe("Old plan");
+    const block = text.querySelector("[data-page-change]");
+    const last = scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1] as Element;
+    expect(last).toBe(block?.querySelector("ins, del"));
+  });
+
+  it("keeps the reader's place when the page around the dialog draws again", async () => {
+    const after = lines({ 6: "Line 6 stays as it was, and now says more." });
+    const current: PageHistoryItem = { kind: "ai_edit", at: NOW - 5, version: 2, edited_by: "agent_refresh", text: after };
+    const earlier: PageHistoryItem = { kind: "person_edit", at: NOW - 9, version: 1, edited_by: "manual_edit", text: lines() };
+    getPageRevisions.mockResolvedValueOnce({ page_id: "page-1", current_version: 2, user_edited: true, entries: [], history: [current, earlier] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dialog = (item: PageHistoryItem) => (
+      <QueryClientProvider client={client}>
+        <HistoryChangeDialog pageId="page-1" item={item} onClose={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(dialog(current));
+    await within(await screen.findByRole("dialog")).findByTestId("history-change-text");
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const calls = scrollIntoView.mock.calls.length;
+    // The opener builds the same change again as a new object on each draw.
+    rerender(dialog({ ...current }));
+    expect(scrollIntoView.mock.calls.length).toBe(calls);
+  });
 });

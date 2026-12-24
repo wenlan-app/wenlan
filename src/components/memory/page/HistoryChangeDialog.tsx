@@ -83,12 +83,17 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
   );
 
   // A long page opens at the start of its first change, not at its top; when that change is taller than the view,
-  // its first changed word comes into view too.
+  // its first changed word comes into view too. Struck-through text the change left alone is also a <del>, so the
+  // word is looked for inside the change. It runs once per change opened: the opener draws the same change again
+  // as a new object, and that must not move the reader.
+  const before = texts?.before;
+  const after = texts?.after;
   useEffect(() => {
     const text = textRef.current;
-    (text?.querySelector("[data-page-change]") ?? text)?.scrollIntoView?.({ block: "start" });
-    text?.querySelector("ins, del")?.scrollIntoView?.({ block: "nearest" });
-  }, [texts]);
+    const change = text?.querySelector("[data-page-change]");
+    (change ?? text)?.scrollIntoView?.({ block: "start" });
+    change?.querySelector("ins, del")?.scrollIntoView?.({ block: "nearest" });
+  }, [item.version, before, after]);
 
   let body;
   if (textsQuery.isPending) {

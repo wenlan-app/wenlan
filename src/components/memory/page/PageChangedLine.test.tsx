@@ -4,7 +4,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { markPageShown, pageLastShown } from "../../../lib/lastLooked";
-import type { PageHistoryItem } from "../../../lib/tauri";
+import type { PageHistoryItem, SharedStatus } from "../../../lib/tauri";
 import { PageChangedLine } from "./PageChangedLine";
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
@@ -20,9 +20,9 @@ const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHisto
 const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 };
 const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
 let client: QueryClient;
-const line = (history: PageHistoryItem[], version = history[0].version ?? 0, since?: number) => (
+const line = (history: PageHistoryItem[], version = history[0].version ?? 0, since?: number, shares?: readonly SharedStatus[]) => (
   <QueryClientProvider client={client}>
-    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} since={since} />
+    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} since={since} shares={shares} />
   </QueryClientProvider>
 );
 
@@ -65,9 +65,16 @@ describe("PageChangedLine", () => {
   });
 
   it("names the same writer, an AI tool Wenlan doesn't know included, on the line and in the dialog's title", async () => {
-    for (const agent of ["codex", "Web AI"]) {
-      const { unmount } = render(line([aiEdit(2, { agent })]));
-      const name = agent === "codex" ? "ChatGPT / Codex" : "Web AI";
+    const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee",
+      members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }] as unknown as SharedStatus[];
+    const cases: [PageHistoryItem, string][] = [
+      [aiEdit(2), "ChatGPT / Codex"],
+      [aiEdit(2, { agent: "Web AI" }), "Web AI"],
+      [aiEdit(2, { kind: "person_edit", edited_by: "shared_person:ben", agent: null }), "Ben"],
+      [aiEdit(2, { edited_by: "distill", agent: null }), "Wenlan"],
+    ];
+    for (const [item, name] of cases) {
+      const { unmount } = render(line([item], 2, undefined, shares));
       expect(screen.getByText(`Changed today by ${name}`)).toBeVisible();
       await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
       expect(await screen.findByRole("heading", { name: `Changed by ${name}` })).toBeVisible();
