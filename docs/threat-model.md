@@ -87,7 +87,9 @@ no AI session around it.
   (`crates/wenlan-server/src/person_key.rs`,
   `crates/wenlan-server/src/rulesync_routes/personal_rules/ai_tool.rs`,
   `crates/wenlan-core/src/presence.rs`). The key stops callers that only *claim*
-  to be the person; it is not a wall against malware.
+  to be the person; it is not a wall against malware. Decided by the
+  maintainer: Wenlan adds no further locks against such a program (confirm
+  codes, extra secrets, process checks).
 - **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
   Docker image). Whoever did that owns the access control; the Docker file warns
   about it.
@@ -106,8 +108,6 @@ no AI session around it.
 The code and docs do not settle these. Until the maintainer answers, treat a
 concern here as a question for him, not as a finding and not as accepted.
 
-- Whether to refuse further locks against a same-account program (confirm
-  codes, extra secrets, process checks), or to add some.
 - Administrator access, another person at the unlocked computer, or a stolen
   disk. No Wenlan encryption of the library was found in the code.
 - A local program slowing Wenlan down or stopping it.
