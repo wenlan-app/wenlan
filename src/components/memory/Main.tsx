@@ -1511,14 +1511,14 @@ export default function Main({
       });
       setPageInventoryFilter("");
       scope.setScope(key);
+      // Back with no history left ends where it did on that side, not on the other side's Activity.
+      setActiveTab(kept?.tab ?? "home");
       if (!inSettings) {
         focusPrimaryGroup();
         // A team shown for the first time in this window opens on its Activity;
         // a side shown before goes back to what it showed.
         showView(key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
           : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
-        // Back with no history left ends where it did on that side, not on the other side's Activity.
-        if (kept && !["home", "pages", "activity"].includes(viewRef.current.kind)) setActiveTab(kept.tab);
       }
       settled();
     }, () => { settled(); onRefused?.(); }, true);

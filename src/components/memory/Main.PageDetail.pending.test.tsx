@@ -165,6 +165,7 @@ vi.mock("./Sidebar", () => ({
     onNavigateHome: () => void;
     onActivityRow?: () => void;
     onNavigateActivity?: () => void;
+    onNavigateSettings?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
@@ -191,6 +192,9 @@ vi.mock("./Sidebar", () => ({
       </button>
       <button type="button" onClick={props.onNavigateActivity}>
         Unreachable source's Activity link
+      </button>
+      <button type="button" onClick={props.onNavigateSettings}>
+        Sidebar Settings
       </button>
     </aside>
   ),
@@ -875,6 +879,33 @@ describe("Main published PageDetail navigation guards", () => {
       await screen.findByTestId("page-detail");
       await user.click(screen.getByRole("button", { name: "PageDetail back" }));
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it.each([
+    ["Private shown before", true],
+    ["an app start on the team", false],
+  ])("leaving a team through Settings (%s), Back opens Private's own screen, not Activity", async (_, privateFirst) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    if (!privateFirst) localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { user, client } = renderMain(privateFirst ? { initialPageId: "page-one" } : {});
+      if (privateFirst) {
+        await screen.findByTestId("page-detail");
+        await pickSide(user, "Acme");
+      }
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Sidebar Settings" }));
+      await screen.findByTestId("settings-page");
+      // Leaving the team in Settings puts the person back on Private.
+      vi.mocked(listShares).mockResolvedValue([]);
+      await act(async () => { await client.invalidateQueries(); });
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "Settings back" }));
+      await waitFor(() => expect(screen.queryByTestId("settings-page")).toBeNull());
+      if (privateFirst) expect(screen.getByTestId("page-detail")).toBeInTheDocument();
       expect(screen.queryByTestId("activity-feed")).toBeNull();
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
