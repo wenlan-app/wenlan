@@ -195,6 +195,16 @@ export function useAllNoteProposals(enabled = true) {
   return useQuery({ queryKey: ["noteProposals", "all"], queryFn: () => listNoteProposals(), refetchInterval: 30_000, refetchOnWindowFocus: true, enabled });
 }
 
+/** The waiting suggestions whose vault is still linked: the ones the summary lists. */
+export function useListedNoteProposals(enabled = true) {
+  const proposals = useAllNoteProposals(enabled);
+  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: listRegisteredSources, enabled });
+  return (proposals.data ?? []).flatMap((proposal) => {
+    const source = sources.data?.find((item) => item.id === proposal.source_id);
+    return source ? [{ proposal, source }] : [];
+  });
+}
+
 /** A note's name as people see it: no folders, no Markdown extension. */
 export function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.(md|markdown)$/i, "");
@@ -205,15 +215,12 @@ export function noteName(path: string): string {
  * other things that need the person, each opening that note where Accept and
  * Decline are. Nothing at all when no suggestion waits.
  */
-export function NoteSuggestionsSummary({ onOpen }: { onOpen: (location: { sourceId: string; path: string; file: string }) => void }) {
+export function NoteSuggestionsSummary({ onOpen, newestFirst }: { onOpen: (location: { sourceId: string; path: string; file: string }) => void; newestFirst?: boolean }) {
   const { t } = useTranslation();
-  const proposals = useAllNoteProposals();
-  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: listRegisteredSources });
+  // The daemon lists them oldest first.
+  const listed = useListedNoteProposals();
+  const items = newestFirst ? [...listed].reverse() : listed;
   const idPrefix = useId();
-  const items = (proposals.data ?? []).flatMap((proposal) => {
-    const source = sources.data?.find((item) => item.id === proposal.source_id);
-    return source ? [{ proposal, source }] : [];
-  });
   if (items.length === 0) return null;
   return <div className="note-review-notice basis-updates-home">
     <ul className="note-review-notice__basis-list" aria-label={t("sourceContainer.suggestionsHeading")}>

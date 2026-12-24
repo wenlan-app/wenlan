@@ -4807,7 +4807,7 @@ const en = {
     "sourceCount": "{{count}} sources",
     "recent": "Recent activity"
 },
-  activityStatus: enActivityStatus,
+  activityStatus: { ...enActivityStatus, who: "Who", you: "You", waitingForYou: "Waiting for you", sinceVisit: "New since you were last here", earlier: "Earlier", background: "Steeping and suggestions" },
   sessionSource: enSessionSource,
   originalPage: enOriginalPage,
   pageLook: enPageLook,
@@ -9536,7 +9536,7 @@ const zhHans = {
     "sourceCount": "{{count}} 个来源",
     "recent": "最近活动"
 },
-  activityStatus: hansActivityStatus,
+  activityStatus: { ...hansActivityStatus, who: "谁", you: "你", waitingForYou: "等待你处理", sinceVisit: "上次访问后的新内容", earlier: "之前", background: "沉淀与建议" },
   sessionSource: hansSessionSource,
   originalPage: hansOriginalPage,
   pageLook: hansPageLook,
@@ -14265,7 +14265,7 @@ const zhHant = {
     "sourceCount": "{{count}} 個來源",
     "recent": "最近活動"
 },
-  activityStatus: hantActivityStatus,
+  activityStatus: { ...hantActivityStatus, who: "誰", you: "你", waitingForYou: "等待你處理", sinceVisit: "上次造訪後的新內容", earlier: "之前", background: "沉澱與建議" },
   sessionSource: hantSessionSource,
   originalPage: hantOriginalPage,
   pageLook: hantPageLook,

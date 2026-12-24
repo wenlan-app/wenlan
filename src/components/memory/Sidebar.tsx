@@ -37,6 +37,8 @@ interface SidebarProps {
   readonly onNavigateEntities?: () => void;
   readonly onNavigateGraph?: () => void;
   readonly onNavigateActivity?: () => void;
+  /** The new sidebar's Activity row itself, where it differs from the other links there. */
+  readonly onActivityRow?: () => void;
  /** Opens a source Activity reports as unreachable. */
  onOpenSource?: (source: RegisteredSource | null) => void;
   readonly activityCurrent?: boolean;
@@ -141,6 +143,7 @@ export default function Sidebar({
   onNavigateEntities,
   onNavigateGraph,
   onNavigateActivity,
+  onActivityRow = onNavigateActivity,
   onOpenSource,
   activityCurrent = false,
   activityNeedsYou = false,
@@ -318,7 +321,7 @@ export default function Sidebar({
               unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}
             newSidebar={useNewSidebar}
-            onNavigateActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+            onNavigateActivity={closeAfterNavigation(onActivityRow, closeOverlay)}
             activityNeedsYou={activityNeedsYou}
             spacesSection={useNewSidebar && showLists && (
               <NewSidebarSpaces

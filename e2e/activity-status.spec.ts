@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ActivityResponse } from "../src/lib/tauri";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
-import { openActivity, openPrimaryDestination } from "./helpers/primaryNavigation";
+import { openActivity, openBackground, openPrimaryDestination } from "./helpers/primaryNavigation";
 
 const WIDTHS = [1280, 375] as const;
 const VIEWS = ["Docs", "Topics", "Spaces", "Graph"] as const;
@@ -117,6 +117,7 @@ for (const width of WIDTHS) {
 
     await row.focus();
     await page.keyboard.press("Enter");
+    await openBackground(page);
     await expect(page.getByTestId("activity-now")).toBeVisible();
     await openSidebar(page);
     await expect(row).toHaveAttribute("aria-current", "page");
@@ -155,11 +156,11 @@ test("Activity status stays neutral without configured AI and keeps Activity sec
   await page.goto("/");
 
   await openActivity(page);
+  await openBackground(page);
 
   await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Steeping", level: 2 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Suggestions", level: 2 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Recent activity", level: 2 })).toBeVisible();
   await expect(page.getByTestId("activity-now-blocked")).toBeVisible();
   await expect(page.getByTestId("activity-now-idle")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -186,6 +187,7 @@ test("pages that kept their last version raise no warning on Activity", async ({
   await page.goto("/");
 
   await openActivity(page);
+  await openBackground(page);
   await expect(page.getByTestId("activity-now")).toBeVisible();
   await expect(page.getByTestId("activity-now-failed")).toHaveCount(0);
 });

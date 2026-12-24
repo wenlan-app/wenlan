@@ -28,6 +28,12 @@ export async function openActivity(page: Page): Promise<void> {
   await row.click();
 }
 
+/** On Activity, what Wenlan does on its own is folded on the person's side. */
+export async function openBackground(page: Page): Promise<void> {
+  const fold = page.locator(".mem-activity-background-details");
+  if ((await fold.getAttribute("open")) === null) await fold.locator("> summary").click();
+}
+
 /** Open a destination the way a person does, whatever the width. The graph
  *  opens from the Pages list, and the list of topics from the graph. */
 export async function openPrimaryDestination(page: Page, name: string): Promise<void> {

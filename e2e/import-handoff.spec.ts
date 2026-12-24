@@ -8,7 +8,7 @@
 // that those memories are searchable now, and points to Activity for the
 // background work that continues after the import.
 //
-import { openActivity } from "./helpers/primaryNavigation";
+import { openActivity, openBackground } from "./helpers/primaryNavigation";
 import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
@@ -227,6 +227,7 @@ test("an import hands background work to Activity after returning to the workspa
 
   // Activity shows the background work handed off by this import.
   await openActivity(page);
+  await openBackground(page);
   await expect(page.getByTestId("activity-now-running")).toBeVisible({ timeout: 15_000 });
 
   expect(errors.pageErrors).toEqual([]);
