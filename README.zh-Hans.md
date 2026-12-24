@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=aed1983445ed65722bf2e2d8f905fe81caf4c52bc2028c8ca950c0700e39ed77 -->
+<!-- README_SYNC: source=README.md sha256=d4fc6b631f843c959ca27ad4ab313c820f8bf700833abd7ab2bad96d2a004535 -->
 
 <p align="center">
   <picture>
@@ -52,7 +52,7 @@ Claude Code 不知道你告诉过 Codex 什么，队友的智能体两边都不�
 
 **告诉 Codex 新日期，页面就跟上（18 秒）**
 
-<video src="./clips/demo-update.mp4" controls muted width="100%"></video>
+https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
 
 文澜的真实画面，内容为示例。Codex 的回复取自相同步骤的实际运行结果。
 
@@ -167,7 +167,7 @@ Claude Code 不知道你告诉过 Codex 什么，队友的智能体两边都不�
 
 **与队友分享一个页面（23 秒）**
 
-<video src="./clips/demo-team.mp4" controls muted width="100%"></video>
+https://github.com/user-attachments/assets/e4ffeaeb-a919-4990-ab8b-50d7c3dd1758
 
 文澜的真实画面，内容为示例。
 

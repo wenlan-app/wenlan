@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=aed1983445ed65722bf2e2d8f905fe81caf4c52bc2028c8ca950c0700e39ed77 -->
+<!-- README_SYNC: source=README.md sha256=d4fc6b631f843c959ca27ad4ab313c820f8bf700833abd7ab2bad96d2a004535 -->
 
 <p align="center">
   <picture>
@@ -52,7 +52,7 @@ Como una LLM wiki, convierte tus notas y lo que recuerdan tus agentes en página
 
 **Dile a Codex la nueva fecha y las páginas se ponen al día (18 s)**
 
-<video src="./clips/demo-update.mp4" controls muted width="100%"></video>
+https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
 
 Pantallas reales de Wenlan con datos de ejemplo. La respuesta de Codex procede de una ejecución real de los mismos pasos.
 
@@ -167,7 +167,7 @@ Monta un servidor de Wenlan en un ordenador que controles. Tus compañeros leen 
 
 **Comparte una página con un compañero (23 s)**
 
-<video src="./clips/demo-team.mp4" controls muted width="100%"></video>
+https://github.com/user-attachments/assets/e4ffeaeb-a919-4990-ab8b-50d7c3dd1758
 
 Pantallas reales de Wenlan con datos de ejemplo.
 

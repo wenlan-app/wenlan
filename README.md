@@ -50,7 +50,7 @@ Like an LLM wiki, it turns your notes and what your agents remember into pages t
 
 **Tell Codex a new date, and the pages catch up (18s)**
 
-<video src="./clips/demo-update.mp4" controls muted width="100%"></video>
+https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
 
 Real Wenlan screens with sample data. Codex’s reply comes from a real run of the same steps.
 
@@ -165,7 +165,7 @@ Run one Wenlan server on a computer you control. Teammates read published pages 
 
 **Share one page with a teammate (23s)**
 
-<video src="./clips/demo-team.mp4" controls muted width="100%"></video>
+https://github.com/user-attachments/assets/e4ffeaeb-a919-4990-ab8b-50d7c3dd1758
 
 Real Wenlan screens with sample data.
 
