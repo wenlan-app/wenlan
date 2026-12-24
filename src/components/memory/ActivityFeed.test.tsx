@@ -180,8 +180,13 @@ describe("ActivityFeed i18n", () => {
 
     const teammate = (await screen.findByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") })).closest("section")!;
     expect(within(teammate).getByText(/Zed's tool wrote/)).toBeInTheDocument();
+    // Its row names it in words, never by the stored name.
+    expect(within(teammate).getByText(new RegExp(i18n.t("activity.teammateAi")))).toBeInTheDocument();
     const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
     expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Mine wrote", "My team tool wrote"]);
+    // Your own tool through the team reads as the tool, and no stored team name shows anywhere.
+    expect(within(you).getAllByText(/Codex/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/@team/i);
   });
 
   it("groups a team's side by person, named only from that team's own member list", async () => {

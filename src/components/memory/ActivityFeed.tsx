@@ -465,11 +465,28 @@ const isUnplaced = (name: string) =>
   isUnnamedAgent(name) || (!isThePerson(name) && isThePerson(name.replace(SESSION_ID_TAIL, "")));
 
 // The name a row shows after "by"; private Activity's Who filter offers the same.
+/** A tool through the team, stored as `codex@team-zed`: yours reads as the
+ *  tool, a member's as "a teammate's AI tool", never by its stored name. */
+function teamToolText(
+  name: string,
+  ownTeamIds: readonly string[],
+  connectedAgents: import("../../lib/tauri").AgentConnection[],
+  t: TFunction,
+): string | null {
+  const team = /@team-([a-z0-9-]+)$/.exec(name);
+  if (!team) return null;
+  const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
+  return ownTeamIds.some((id) => canonical(id) === team[1])
+    ? resolveAgentDisplayName(name.slice(0, team.index), connectedAgents)
+    : t("activity.teammateAi");
+}
+
 function writerText(
   name: string,
   connectedAgents: import("../../lib/tauri").AgentConnection[],
   privateActivity: boolean,
   t: TFunction,
+  ownTeamIds: readonly string[] = [],
 ): string {
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
@@ -479,7 +496,7 @@ function writerText(
     ? t("activity.unnamedTool")
     : privateActivity && isAppActor(name)
     ? t("team.changes.wenlan")
-    : resolveAgentDisplayName(name, connectedAgents);
+    : teamToolText(name, ownTeamIds, connectedAgents, t) ?? resolveAgentDisplayName(name, connectedAgents);
 }
 
 // ── Your own saves ────────────────────────────────────────────────────
@@ -793,6 +810,7 @@ export default function ActivityFeed({
 
   // Connected Agents — used to resolve friendly display names. User overrides
   // here always beat the built-in KNOWN_CLIENTS registry.
+  const ownTeamIds = (teamShares ?? []).map((share) => share.member_id).filter(Boolean);
   const { data: connectedAgents = [] } = useQuery({
     queryKey: ["agents"],
     queryFn: listAgents,
@@ -881,7 +899,7 @@ export default function ActivityFeed({
     if (!privateActivity) {
       return new Map(entries.map(([, { name }]) => {
         const id = toolFamily(name);
-        return [id, teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)];
+        return [id, teammateLabel(id) ?? teamToolText(id, ownTeamIds, connectedAgents, t) ?? resolveAgentActionName(id, connectedAgents)];
       }));
     }
     const others = entries.filter(([key]) => rank(key) === 1);
@@ -1157,6 +1175,7 @@ export default function ActivityFeed({
                 item={item}
                 index={i}
                 privateActivity={privateActivity}
+                ownTeamIds={ownTeamIds}
                 connectedAgents={connectedAgents}
                 onNavigateMemory={onNavigateMemory}
                 onOpenPage={onOpenPage}
@@ -1310,6 +1329,7 @@ function ActivityEntry({
   onOpenRules,
   heldSkillNames,
   privateActivity,
+  ownTeamIds,
   feed,
   onSeeChange,
 }: {
@@ -1322,6 +1342,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
+  ownTeamIds: readonly string[];
   feed: { data?: AgentActivityItem[]; dataUpdatedAt: number };
   onSeeChange: (change: SeenChange) => void;
 }) {
@@ -1379,7 +1400,7 @@ function ActivityEntry({
     }
     : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item, feed.data ?? [])
     : undefined;
-  const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
+  const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t, ownTeamIds);
 
   return (
     <div
