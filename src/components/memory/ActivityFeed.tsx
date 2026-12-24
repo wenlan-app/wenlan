@@ -1349,7 +1349,7 @@ function ActivityEntry({
             color: "var(--mem-text-tertiary)",
           }}
         >
-          {t("activity.byAgent", { agent: agentDisplay })}
+          {item.action === "page_grow" ? t("activity.byWenlanFrom", { agent: agentDisplay }) : t("activity.byAgent", { agent: agentDisplay })}
         </span>
 
         {/* Search query */}
