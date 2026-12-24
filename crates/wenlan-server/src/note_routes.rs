@@ -198,11 +198,19 @@ fn vault_for_file(file: &std::path::Path) -> Result<(Source, String), ServerErro
 /// unless the note is set to "Ask me first". Writes nothing to the note.
 pub async fn handle_propose_note_change(
     State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
     headers: HeaderMap,
     Json(req): Json<ProposeNoteChangeRequest>,
 ) -> Result<Json<NoteProposal>, ServerError> {
     let agent = extract_agent_name(&headers, None);
     let (source, path) = vault_for_file(&note_path_from(&req.file))?;
+    // Another Space's vault reads the same as no vault at all.
+    crate::source_routes::refuse_source_outside_space(&state, header_space.as_deref(), &source.id)
+        .await
+        .map_err(|error| match error {
+            ServerError::NotFound(_) => ServerError::ValidationError("note_outside_vault".into()),
+            other => other,
+        })?;
     let pages = pages_folder(&state).await;
     let settings = wenlan_core::config::load_config()
         .note_ai_changes

@@ -193,7 +193,8 @@ async fn remove_source(client: &WenlanClient, quiet: bool, wanted: &str, yes: bo
     Ok(())
 }
 
-/// `registered` is the client that finds and reads sources already added.
+/// `registered` is the client without `--space`, for what is not filed by it:
+/// finding and reading sources already added, and importing past chats.
 pub async fn run_sources(
     client: &WenlanClient,
     registered: &WenlanClient,
@@ -213,7 +214,8 @@ pub async fn run_sources(
                     path.display()
                 );
             }
-            import_chats(client, format, quiet, &path, space).await
+            // Past chats go in no Space, so `--space` is not sent with them.
+            import_chats(registered, format, quiet, &path, space).await
         }
         SourcesCommand::Add { path, source_type } => {
             run_in_space(client, registered, format, quiet, path, source_type, space).await

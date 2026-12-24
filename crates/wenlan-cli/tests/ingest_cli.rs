@@ -332,6 +332,34 @@ fn sources_add_directory_sends_the_space_it_names() {
 }
 
 #[test]
+fn sources_add_of_past_chats_does_not_send_the_space_it_cannot_use() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let zip = dir.path().join("export.zip");
+    std::fs::write(&zip, b"x").unwrap();
+    let (base, recorded) = spawn_stub(vec![serde_json::json!({
+        "import_id": "i", "vendor": "claude", "conversations_total": 0,
+        "conversations_new": 0, "conversations_skipped_existing": 0, "memories_stored": 0
+    })
+    .to_string()]);
+
+    cli()
+        .env("WENLAN_HOST", &base)
+        .env_remove("WENLAN_SPACE")
+        .args(["sources", "add", "--space", "Research"])
+        .arg(&zip)
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("--space was not used"));
+
+    let reqs = recorded.lock().unwrap().clone();
+    let import = reqs
+        .iter()
+        .find(|r| r.path == "/api/import/chat-export")
+        .expect("POST /api/import/chat-export");
+    assert_eq!(import.space_header, None);
+}
+
+#[test]
 fn sources_add_help_exits_zero() {
     cli().args(["sources", "add", "--help"]).assert().success();
 }

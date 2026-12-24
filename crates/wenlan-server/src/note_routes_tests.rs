@@ -33,6 +33,13 @@ impl Drop for DataDirGuard {
 
 /// A data dir with one vault `notes` holding `Work/plan.md`, and its router.
 fn setup(guard: &DataDirGuard) -> (std::path::PathBuf, crate::router::AppRouter) {
+    setup_with(guard, ServerState::default())
+}
+
+fn setup_with(
+    guard: &DataDirGuard,
+    state: ServerState,
+) -> (std::path::PathBuf, crate::router::AppRouter) {
     let root = guard.tmp.path().join("My notes");
     std::fs::create_dir_all(root.join("Work")).unwrap();
     std::fs::write(root.join("Work/plan.md"), "Launch in September.\n").unwrap();
@@ -58,7 +65,7 @@ fn setup(guard: &DataDirGuard) -> (std::path::PathBuf, crate::router::AppRouter)
         is_file: false,
     });
     save_config(&config).unwrap();
-    let state = Arc::new(RwLock::new(ServerState::default()));
+    let state = Arc::new(RwLock::new(state));
     (root, crate::router::build_router(state))
 }
 
@@ -212,7 +219,20 @@ async fn a_persons_notes_start_at_never_and_only_the_person_changes_that() {
 async fn an_ai_change_lands_only_after_the_person_accepts_it() {
     let _lock = lock().await;
     let guard = DataDirGuard::new();
-    let (root, mut app) = setup(&guard);
+    let db = wenlan_core::db::MemoryDB::new(
+        &guard.tmp.path().join("db"),
+        Arc::new(wenlan_core::events::NoopEmitter),
+    )
+    .await
+    .unwrap();
+    db.create_space("work", None, false).await.unwrap();
+    let (root, mut app) = setup_with(
+        &guard,
+        ServerState {
+            db: Some(Arc::new(db)),
+            ..ServerState::default()
+        },
+    );
     let file = root.join("Work/plan.md");
     let propose = json!({
         "file": file.to_string_lossy(),
@@ -245,7 +265,7 @@ async fn an_ai_change_lands_only_after_the_person_accepts_it() {
         "POST",
         "/api/notes/proposals",
         Some("claude-code"),
-        Some(propose),
+        Some(propose.clone()),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{proposal}");
@@ -298,6 +318,21 @@ async fn an_ai_change_lands_only_after_the_person_accepts_it() {
         assert!(text.contains("limited to one Space"), "{text}");
         assert!(!text.contains("Launch"), "{text}");
     }
+
+    // Nor may it put its own proposal in that one's place.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/notes/proposals")
+        .header("content-type", "application/json")
+        .header(crate::space_header::HEADER_NAME, "work")
+        .body(Body::from(propose.to_string()))
+        .unwrap();
+    let reply = tower::ServiceExt::oneshot(&mut app, request).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(reply.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("note_outside_vault"));
 
     // The AI cannot accept its own change.
     let (status, _) = send(
