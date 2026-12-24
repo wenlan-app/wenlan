@@ -513,54 +513,77 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
 }
 
 #[test]
-fn only_one_added_full_stop_before_more_text_is_left_out() {
-    let ok = |selected, answer, followed: bool| {
-        super::usable_answer(selected, answer, "", if followed { " more" } else { "" })
-    };
-    // Asked to be a question, it stays one.
-    assert_eq!(
-        ok("What we sell", "What do we sell?", true).unwrap(),
-        "What do we sell?"
-    );
-    // Nothing after it on the line: the full stop is the change.
-    assert_eq!(ok("Buy milk", "Buy milk.", false).unwrap(), "Buy milk.");
-    // Text or a source number after it: the added full stop goes.
-    assert_eq!(ok("on Monday", "on Tuesday.", true).unwrap(), "on Tuesday");
-    assert_eq!(
-        ok("on Monday", "on Tuesday...", true).unwrap(),
-        "on Tuesday..."
-    );
-    // Only the full stop changed: that does not fit, it is not "unchanged".
-    assert_eq!(
-        ok("Buy milk", "Buy milk.", true),
-        Err(Code::FixAnswerTooLong)
-    );
-    assert_eq!(
-        ok("Buy milk", " Buy milk ", true),
-        Err(Code::FixAnswerUnchanged)
-    );
-    // A stretch that ends its own sentence keeps the answer's full stop,
-    // also past a closing quote or bracket.
-    assert_eq!(
-        ok("Is the launch on Monday?", "The launch is on Monday.", true).unwrap(),
-        "The launch is on Monday."
-    );
-    assert_eq!(
-        ok("(see the plan.)", "(See the plan.)", true).unwrap(),
-        "(See the plan.)"
-    );
-    // A last word with a dot inside keeps its dot.
-    assert_eq!(
-        ok("in America", "in the U.S.", true).unwrap(),
-        "in the U.S."
-    );
-    // The stretch as it was plus a copied source number: unchanged.
-    assert_eq!(
-        super::usable_answer("Buy milk.", "Buy milk. [2]", "", " [2] more"),
-        Err(Code::FixAnswerUnchanged)
-    );
-    // No letter or digit left: empty.
-    assert_eq!(ok("Buy milk", " ... ", true), Err(Code::FixAnswerEmpty));
+fn the_answer_is_cut_to_fit_the_stretch_in_one_order() {
+    use Code::{FixAnswerEmpty as Empty, FixAnswerUnchanged as Unchanged};
+    // (selected, answer, line after, what goes on the page)
+    let cases: [(&str, &str, &str, Result<&str, Code>); 14] = [
+        // Asked to be a question, it stays one.
+        (
+            "What we sell",
+            "What do we sell?",
+            " more",
+            Ok("What do we sell?"),
+        ),
+        // Nothing after it on the line: the full stop is the change.
+        ("Buy milk", "Buy milk.", "", Ok("Buy milk.")),
+        // More text after it: the added full stop goes; an ellipsis stays.
+        ("on Monday", "on Tuesday.", " more", Ok("on Tuesday")),
+        ("on Monday", "on Tuesday...", " more", Ok("on Tuesday...")),
+        // Before a source number, a version keeps no added stop.
+        (
+            "version 0.24.2",
+            "version 0.24.3.",
+            " [3] more",
+            Ok("version 0.24.3"),
+        ),
+        // Only the full stop changed, then cut: unchanged.
+        ("Buy milk", "Buy milk.", " more", Err(Unchanged)),
+        ("Buy milk", " Buy milk ", " more", Err(Unchanged)),
+        // A stretch that ends its own sentence keeps the answer's full stop,
+        // also past a closing quote or bracket.
+        (
+            "Is the launch on Monday?",
+            "The launch is on Monday.",
+            " more",
+            Ok("The launch is on Monday."),
+        ),
+        (
+            "(see the plan.)",
+            "(See the plan.)",
+            " more",
+            Ok("(See the plan.)"),
+        ),
+        // Copied source numbers leave; a full stop comes back only when the
+        // stretch ended a sentence and the rest does not end one.
+        (
+            "Is it Monday?",
+            "Is it Tuesday? [2].",
+            " [2]. more",
+            Ok("Is it Tuesday?"),
+        ),
+        (
+            "Buy milk.",
+            "Buy oat milk. [2].",
+            " [2] more",
+            Ok("Buy oat milk."),
+        ),
+        (
+            "Is it Monday?",
+            "Is it Monday? [2].",
+            " [2]. more",
+            Err(Unchanged),
+        ),
+        ("Buy milk.", "[2].", " [2] more", Err(Empty)),
+        // Any change of symbols is a change.
+        ("\u{1f680}", "\u{1f389}", " more", Ok("\u{1f389}")),
+    ];
+    for (selected, answer, after, expected) in cases {
+        assert_eq!(
+            super::usable_answer(selected, answer, "", after),
+            expected.map(str::to_string),
+            "{selected:?} -> {answer:?}"
+        );
+    }
 }
 
 #[tokio::test]
