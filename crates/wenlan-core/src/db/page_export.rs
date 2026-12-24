@@ -778,17 +778,17 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
     .map_err(sql)?;
     Ok(())
 }
-/// The person deleted memory `id` for good: saved exports of the pages that
-/// cited it keep the reference, not its title, which can be its whole text.
-pub(super) async fn drop_source_title_on(
+/// The person deleted memories `ids` for good: saved exports of the pages that
+/// cited one keep the reference, not its title, which can be its whole text.
+pub(super) async fn drop_source_titles_on(
     conn: &libsql::Connection,
-    id: &str,
+    ids: &std::collections::HashSet<String>,
 ) -> Result<u64, WenlanError> {
     let mut rows = conn
         .query(
             "SELECT key, value FROM app_metadata
-              WHERE key LIKE 'export_v1:bundle:%' AND instr(value, ?1) > 0",
-            [id],
+              WHERE key >= 'export_v1:bundle:' AND key < 'export_v1:bundle;'",
+            (),
         )
         .await
         .map_err(sql)?;
@@ -805,7 +805,7 @@ pub(super) async fn drop_source_title_on(
         let mut named = false;
         for source in &mut bundle.sources {
             if source.source_kind == "memory"
-                && source.source_id == id
+                && ids.contains(&source.source_id)
                 && source.title != DELETED_SOURCE
             {
                 source.title = DELETED_SOURCE.into();

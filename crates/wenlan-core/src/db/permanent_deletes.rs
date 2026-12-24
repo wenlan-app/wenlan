@@ -53,21 +53,43 @@ const FORGET_TITLES_SQL: &str = "
                       WHERE m.source = 'memory' AND m.source_id = agent_activity.memory_ids)
            END";
 
-/// Takes what quotes memory `id` out of the records that outlive it: the
-/// words a link between two topics was read from, and its title in the saved
-/// exports of pages that cited it.
-async fn drop_quotes_on(conn: &libsql::Connection, id: &str) -> Result<u64, WenlanError> {
-    let links = conn
-        .execute(
-            "UPDATE edges SET payload = json_remove(payload, '$.span', '$.explanation')
-              WHERE edge_type = 'relates' AND json_extract(payload, '$.source_memory_id') = ?1
-                AND (json_extract(payload, '$.span') IS NOT NULL
-                     OR json_extract(payload, '$.explanation') IS NOT NULL)",
-            [id],
-        )
-        .await
-        .map_err(db_err("delete memory quotes"))?;
-    Ok(links + super::page_export::drop_source_title_on(conn, id).await?)
+/// Takes the words of memories `ids` out of the records that outlive them: the
+/// words a link between two topics was read from (also where an earlier version
+/// kept links, and in the note of a link that was replaced), and their titles
+/// in the saved exports of pages that cited them. One pass however many `ids`.
+/// A link still in use is left alone: another memory has restated it.
+async fn drop_quotes_on(
+    conn: &libsql::Connection,
+    ids: &HashSet<String>,
+) -> Result<u64, WenlanError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let list = serde_json::to_string(ids)?;
+    let mut erased = 0;
+    for sql in [
+        "UPDATE edges SET payload = json_remove(payload, '$.span', '$.explanation')
+          WHERE edge_type = 'relates' AND valid_until IS NOT NULL
+            AND json_extract(payload, '$.source_memory_id') IN (SELECT value FROM json_each(?1))
+            AND (json_extract(payload, '$.span') IS NOT NULL
+                 OR json_extract(payload, '$.explanation') IS NOT NULL)",
+        "UPDATE relations SET explanation = NULL
+          WHERE explanation IS NOT NULL
+            AND source_memory_id IN (SELECT value FROM json_each(?1))",
+        "UPDATE agent_activity SET detail = json_remove(detail, '$.archived.explanation')
+          WHERE action = 'relation_supersede_auto'
+            AND CASE WHEN json_valid(detail) THEN
+                json_extract(detail, '$.archived.explanation') IS NOT NULL
+                AND json_extract(detail, '$.archived.source_memory_id')
+                    IN (SELECT value FROM json_each(?1))
+                END",
+    ] {
+        erased += conn
+            .execute(sql, [list.as_str()])
+            .await
+            .map_err(db_err("delete memory quotes"))?;
+    }
+    Ok(erased + super::page_export::drop_source_titles_on(conn, ids).await?)
 }
 
 /// While `on`, SQLite overwrites what a statement deletes with zeros instead
@@ -172,29 +194,26 @@ impl MemoryDB {
                 .execute(FORGET_TITLES_SQL, [libsql::Value::Null])
                 .await
                 .map_err(db_err("erase deleted memory titles"))?;
-            // Older deletes are known only from the history.
+            // Deletes by an earlier version are known only from the history.
             let mut rows = conn
                 .query(
                     "SELECT id FROM (
                          SELECT id FROM permanent_deletes WHERE kind = 'memory'
                          UNION
-                         SELECT memory_ids FROM agent_activity
-                          WHERE action = 'forget' AND detail LIKE 'destroyed %')
-                      WHERE id <> '' AND NOT EXISTS (
+                         SELECT memory_ids FROM agent_activity WHERE action = 'forget') gone
+                      WHERE gone.id <> '' AND NOT EXISTS (
                             SELECT 1 FROM memories m
-                             WHERE m.source = 'memory' AND m.source_id = id)",
+                             WHERE m.source = 'memory' AND m.source_id = gone.id)",
                     (),
                 )
                 .await
                 .map_err(db_err("deleted memories"))?;
-            let mut ids: Vec<String> = Vec::new();
+            let mut gone = HashSet::new();
             while let Some(row) = rows.next().await.map_err(db_err("deleted memory"))? {
-                ids.push(row.get(0).map_err(db_err("deleted memory id"))?);
+                gone.insert(row.get(0).map_err(db_err("deleted memory id"))?);
             }
             drop(rows);
-            for id in ids {
-                erased += drop_quotes_on(&conn, &id).await?;
-            }
+            erased += drop_quotes_on(&conn, &gone).await?;
             Ok::<_, WenlanError>(erased)
         }
         .await;
@@ -223,8 +242,9 @@ impl MemoryDB {
                 conn.execute(FORGET_TITLES_SQL, [id])
                     .await
                     .map_err(db_err("delete memory title"))?;
-                drop_quotes_on(&conn, id).await?;
             }
+            let gone = earlier.into_iter().chain([source_id.to_string()]).collect();
+            drop_quotes_on(&conn, &gone).await?;
             // The first-memory milestone quotes the memory it was fired for.
             conn.execute(
                 "UPDATE onboarding_milestones SET payload = json_remove(payload, '$.preview')

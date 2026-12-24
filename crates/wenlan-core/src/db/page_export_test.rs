@@ -538,6 +538,19 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
         )
         .await
         .unwrap();
+        // What an earlier version kept of a link, and of one that was replaced.
+        db.export_fixture_sql(
+            "INSERT INTO relations (id, from_entity, to_entity, relation_type, created_at,
+                                    explanation, source_memory_id)
+             VALUES ('old', 'a', 'b', 'knows', 1, 'zebra salary', ?1)",
+            "mem_pay",
+        )
+        .await;
+        let replaced =
+            r#"{"archived":{"explanation":"zebra salary","source_memory_id":"mem_pay"}}"#;
+        db.log_agent_activity("test", "relation_supersede_auto", &[], None, replaced)
+            .await
+            .unwrap();
         let mut cited = citation();
         cited.locator = "mem_pay".into();
         {
@@ -546,6 +559,16 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
         }
         let before = db.capture_page_export("page", &scope()).await.unwrap();
         assert_eq!(before.sources[0].title, "Alice zebra salary");
+        // Forgetting can be undone, so it takes nothing.
+        db.forget_memory("mem_pay", "person", "forgot \"Alice zebra salary\"")
+            .await
+            .unwrap();
+        db.erase_deleted_memory_words().await.unwrap();
+        let kept = db
+            .page_export_bundle("page", &before.id, &scope())
+            .await
+            .unwrap();
+        assert_eq!(kept.sources[0].title, "Alice zebra salary");
 
         if earlier_version {
             db.delete_by_source_id("memory", "mem_pay").await.unwrap();
@@ -577,6 +600,7 @@ async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
         for (table, column) in [
             ("app_metadata", "value"),
             ("edges", "payload"),
+            ("relations", "explanation"),
             ("agent_activity", "detail"),
         ] {
             let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} LIKE '%zebra%'");
