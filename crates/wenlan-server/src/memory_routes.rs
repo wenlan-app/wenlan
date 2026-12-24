@@ -5843,6 +5843,7 @@ mod partition_pages_tests {
 
     fn make_result(source: &str, id: &str) -> SearchResult {
         SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -6140,7 +6141,7 @@ mod search_quick_path_page_tests {
 
     #[tokio::test]
     async fn ux_find_7_a_memory_hit_brings_the_page_built_from_it() {
-        let (state, _tmp, _page_work_id, page_cross_id) = build_state_with_pages().await;
+        let (state, _tmp, page_work_id, page_cross_id) = build_state_with_pages().await;
         let db = state.read().await.db.clone().unwrap();
         // A page that says nothing of the query, built from a memory that does.
         let citing_id = seed_confirmed_distilled_page(
@@ -6188,6 +6189,14 @@ mod search_quick_path_page_tests {
             Some(citing_id.as_str()),
             "a page that only comes along ranks after the real page hits"
         );
+        // UX-FIND-10: its memory changed after it was written, so it says so;
+        // the page whose sources are as they were says nothing.
+        let waits = |id: &str| {
+            let page = pages.iter().find(|p| p.source_id == id).expect("a hit");
+            page.waiting_for_update
+        };
+        assert!(waits(&citing_id));
+        assert!(!waits(&page_work_id));
 
         // The same gate applies: a caller that may not read pages gets none.
         let app = crate::router::build_router(state);

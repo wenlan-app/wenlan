@@ -233,12 +233,12 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").expect(
 /// A marker after the full stop, or its closing quote, belongs to the sentence
 /// before it.
 static MARKER_AFTER_STOP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:(?:\[\d+\]|\[+[^\[\]]*(?:\b(?:mem|import|merged|page)_|::/)[^\[\]]*\]+)\s*)+)"#).expect("static regex")
+    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:(?:\[\d+\]|\[+[^\[\]]*(?:\b(?:mem|import|merged|page)_[0-9a-f]{8}|::/)[^\[\]]*\]+)\s*)+)"#).expect("static regex")
 });
 /// What names where a sentence comes from: a source number, a web address, or
 /// what earlier versions wrote there, an item id or `vault::/note.md::0`.
 static NAMES_SOURCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[\d+\]|https?://|\b(?:mem|import|merged|page)_[0-9a-z]|::/")
+    Regex::new(r"\[\d+\]|https?://|\b(?:mem|import|merged|page)_[0-9a-f]{8}|::/")
         .expect("static regex")
 });
 static LIST_ITEM: LazyLock<Regex> =

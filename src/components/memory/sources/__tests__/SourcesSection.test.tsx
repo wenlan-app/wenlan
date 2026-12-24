@@ -86,6 +86,31 @@ describe("SourcesSection", () => {
     expect(screen.getByText(/3,118 memories/)).toBeInTheDocument();
   });
 
+  it("names under its row the files a sync left out", async () => {
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
+      { id: "d1", source_type: "directory", path: "C:\\docs\\notes", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 },
+    ]);
+    vi.mocked(tauri.syncRegisteredSource).mockResolvedValue({
+      files_found: 1, ingested: 0, skipped: 1, errors: 0, left_out: 1,
+      skipped_files: [{ path: "C:\\docs\\notes\\trip\\photo.png", reason: "unsupported" }],
+    });
+    // Refused by an earlier sync, so this one does not name it again.
+    vi.mocked(tauri.listUnreadableFiles).mockResolvedValue([{ path: "C:\\docs\\notes\\scan.docx", reason: "no text found" }]);
+    render(<SourcesSection />, { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Sync" }));
+    const button = await screen.findByRole("button", { name: "Not read in your last sync: 2" });
+    expect(screen.queryByText("trip/photo.png")).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(screen.getByText("trip/photo.png")).toBeInTheDocument();
+    expect(screen.getByText("scan.docx").closest("div")).toHaveTextContent("Couldn’t be read: no text found");
+
+    // The scan is fixed: the next sync drops it.
+    vi.mocked(tauri.listUnreadableFiles).mockResolvedValue([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Sync" }, { timeout: 4000 }));
+    expect(await screen.findByRole("button", { name: "Not read in your last sync: 1" })).toBeInTheDocument();
+    expect(screen.queryByText("scan.docx")).not.toBeInTheDocument();
+  });
+
   it("shows directory sources alongside obsidian vaults", async () => {
     vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
       {

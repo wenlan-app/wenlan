@@ -286,6 +286,25 @@ describe("Sources containers", () => {
     expect(await screen.findByText("Indexing…")).toBeInTheDocument();
   });
 
+  it("names the files a refresh left out, and why", async () => {
+    vi.mocked(syncRegisteredSource).mockResolvedValue({
+      files_found: 2, ingested: 0, skipped: 2, errors: 0, left_out: 4,
+      skipped_files: [
+        { path: "/notes/Vault/Work/log.md", reason: "too_large" },
+        { path: "/notes/Vault/pic.png", reason: "unsupported" },
+        { path: "/notes/Vault/read.md", reason: "page_waits_for_model" },
+      ],
+    });
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /^(?!More for).*(Vault|vault-1)/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Refresh$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Not read in your last sync: 4" }));
+    expect(screen.getByText("Work/log.md").closest("div")).toHaveTextContent("Too large. Wenlan reads .md and .txt up to 1 MB");
+    expect(screen.getByText("pic.png").closest("div")).toHaveTextContent("Wenlan doesn’t read this kind of file.");
+    expect(screen.getByText("and 2 more")).toBeInTheDocument();
+    expect(screen.queryByText("read.md")).not.toBeInTheDocument();
+  });
+
   it("opens straight to a note when the home points at one", async () => {
     vi.mocked(readSourceDir).mockResolvedValue([{ name: "plan.md", isDirectory: false }]);
     vi.mocked(readSourceText).mockResolvedValue("Launch in October.");
