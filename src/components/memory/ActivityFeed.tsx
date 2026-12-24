@@ -633,22 +633,31 @@ export default function ActivityFeed({
   // The person's side lists changes; Action's read entry lists what tools read.
   const readView = privateActivity && actionFilter === readsLabel;
   const visitStart = readView ? visit.reads : visit.start;
-  // Every event. On the person's side, only its reads are listed.
-  const activityQuery = useQuery({
-    queryKey: ["agentActivity"],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS),
-    refetchInterval: 15000,
-    staleTime: 30000,
-  });
   // Changes alone, so newer reads cannot push one past the newest 100.
   const changesQuery = useQuery({
     queryKey: ["agentActivity", "changes"],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, true),
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "changes"),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
   });
-  const listQuery = privateActivity && !readView ? changesQuery : activityQuery;
+  // Reads alone, for Action's Read entry: the newest 100 of them.
+  const readsQuery = useQuery({
+    queryKey: ["agentActivity", "reads"],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "reads"),
+    enabled: privateActivity,
+    refetchInterval: 15000,
+    staleTime: 30000,
+  });
+  // Every event: a team's side, and the person's while changes alone fail.
+  const activityQuery = useQuery({
+    queryKey: ["agentActivity"],
+    queryFn: () => listAgentActivity(NEWEST_EVENTS),
+    enabled: !privateActivity || changesQuery.isError,
+    refetchInterval: 15000,
+    staleTime: 30000,
+  });
+  const listQuery = !privateActivity ? activityQuery : readView ? readsQuery : changesQuery;
   const savesQuery = useQuery({
     queryKey: ["recentPageVersions"],
     queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
@@ -663,7 +672,8 @@ export default function ActivityFeed({
   const events = (!privateActivity ? activityQuery.data
     : changesQuery.isError && activityQuery.data ? activityQuery.data.filter((item) => !readActions.has(item.action))
     : changesQuery.data) ?? [];
-  const reads = privateActivity ? (activityQuery.data ?? []).filter((item) => readActions.has(item.action)) : [];
+  // Filtered here too, in case a daemon does not know `reads_only` yet.
+  const reads = privateActivity ? (readsQuery.data ?? []).filter((item) => readActions.has(item.action)) : [];
   const stoodFor = savedEvents(events, saves);
   const changeRows: ActivityRow[] = !privateActivity ? events : [
     ...events.filter((item) => !stoodFor.has(item)),
@@ -690,7 +700,7 @@ export default function ActivityFeed({
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
   }, [newestShownId]);
-  const readsShown = unfiltered && readView && !listPending && activityQuery.data ? reads : undefined;
+  const readsShown = unfiltered && readView && !listPending && readsQuery.data ? reads : undefined;
   const newestReadId = readsShown && Math.max(0, ...readsShown.map((item) => item.id));
   useEffect(() => {
     if (newestReadId !== undefined) markPageShown("private", READS_SEEN, newestReadId);
@@ -907,7 +917,7 @@ export default function ActivityFeed({
   const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
   // A failed read of either list says so; the rows that did load stay.
   // On the person's side, a failed read of what tools read says so too.
-  const readFailed = activityQuery.isError
+  const readFailed = (privateActivity ? readsQuery.isError : activityQuery.isError)
     || (privateActivity && !readView && (changesQuery.isError || savesQuery.isError));
   const eventsError = readFailed ? (
     <div role="alert" className="flex flex-col items-start gap-3">
@@ -915,7 +925,7 @@ export default function ActivityFeed({
       <button
         type="button"
         onClick={() => {
-          void activityQuery.refetch();
+          void (privateActivity ? readsQuery : activityQuery).refetch();
           if (privateActivity && !readView) {
             void changesQuery.refetch();
             void savesQuery.refetch();
@@ -1139,7 +1149,7 @@ export default function ActivityFeed({
           ))}
         </div>
       ) : timeSections(grouped)}
-      {grouped.length > 0 && (readView ? activityQuery.data?.length ?? 0 : activities.length) >= NEWEST_EVENTS && (
+      {grouped.length > 0 && activities.length >= NEWEST_EVENTS && (
         <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
           {t("activity.newestOnly", { events: NEWEST_EVENTS })}
         </p>

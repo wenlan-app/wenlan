@@ -1,4 +1,5 @@
 use super::tests::test_db;
+use super::ActivityOnly;
 use crate::read_scope::ReadScope;
 use crate::sources::RawDocument;
 
@@ -391,7 +392,7 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
             None,
             &ReadScope::Space("work".into()),
             Some(&["search".to_owned()]),
-            false,
+            ActivityOnly::All,
         )
         .await
         .unwrap();
@@ -406,7 +407,7 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
             None,
             &ReadScope::Global,
             Some(&["search".to_owned()]),
-            false,
+            ActivityOnly::All,
         )
         .await
         .unwrap();
@@ -798,7 +799,14 @@ async fn changes_only_fills_the_limit_with_changes_and_keeps_their_titles() {
     drop(conn);
 
     let everything = db
-        .list_agent_activity_filtered_scoped(100, None, None, &ReadScope::Global, None, false)
+        .list_agent_activity_filtered_scoped(
+            100,
+            None,
+            None,
+            &ReadScope::Global,
+            None,
+            ActivityOnly::All,
+        )
         .await
         .unwrap();
     assert!(everything
@@ -807,7 +815,14 @@ async fn changes_only_fills_the_limit_with_changes_and_keeps_their_titles() {
 
     for scope in [ReadScope::Global, ReadScope::Space("work".into())] {
         let changes = db
-            .list_agent_activity_filtered_scoped(100, None, None, &scope, None, true)
+            .list_agent_activity_filtered_scoped(
+                100,
+                None,
+                None,
+                &scope,
+                None,
+                ActivityOnly::Changes,
+            )
             .await
             .unwrap();
         assert_eq!(changes.len(), 100, "{scope:?}");
@@ -830,6 +845,67 @@ async fn changes_only_fills_the_limit_with_changes_and_keeps_their_titles() {
                 }],
                 "{scope:?} {}",
                 row.action
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn reads_only_fills_the_limit_with_reads_and_keeps_their_titles() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-a", "work")])
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "the-page",
+        "The page",
+        None,
+        "reads only test",
+        None,
+        None,
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("work"),
+        None,
+    )
+    .await
+    .unwrap();
+    let conn = db.conn.lock().await;
+    let insert =
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+                  VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
+    for at in 0..100i64 {
+        conn.execute(insert, libsql::params![1_000 + at, "page_read", "the-page"])
+            .await
+            .unwrap();
+    }
+    // Newer changes, three times as many as the limit.
+    for at in 0..300i64 {
+        conn.execute(insert, libsql::params![2_000 + at, "store", "mem-a"])
+            .await
+            .unwrap();
+    }
+    drop(conn);
+
+    for scope in [ReadScope::Global, ReadScope::Space("work".into())] {
+        let reads = db
+            .list_agent_activity_filtered_scoped(100, None, None, &scope, None, ActivityOnly::Reads)
+            .await
+            .unwrap();
+        assert_eq!(reads.len(), 100, "{scope:?}");
+        for row in &reads {
+            assert_eq!(row.action, "page_read", "{scope:?}");
+            assert_eq!(
+                row.opens,
+                vec![wenlan_types::ActivityOpenItem {
+                    kind: wenlan_types::ActivityOpenKind::Page,
+                    id: "the-page".into(),
+                    title: "The page".into(),
+                }],
+                "{scope:?}"
             );
         }
     }

@@ -62,7 +62,15 @@ pub async fn handle_list_activities(
     };
     let agent_name = params.get("agent_name").cloned();
     let since: Option<i64> = params.get("since").and_then(|v| v.parse().ok());
-    let changes_only = params.get("changes_only").is_some_and(|v| v == "true");
+    // Both asked for: changes win.
+    let flag = |name: &str| params.get(name).is_some_and(|v| v == "true");
+    let only = if flag("changes_only") {
+        wenlan_core::db::ActivityOnly::Changes
+    } else if flag("reads_only") {
+        wenlan_core::db::ActivityOnly::Reads
+    } else {
+        wenlan_core::db::ActivityOnly::All
+    };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let activities = db
         .list_agent_activity_filtered_scoped(
@@ -71,7 +79,7 @@ pub async fn handle_list_activities(
             since,
             &scope,
             filtered.then_some(actions.as_slice()),
-            changes_only,
+            only,
         )
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
@@ -341,6 +349,11 @@ mod tag_route_tests {
                 vec!["page_read", "read", "search", "skill_reported", "store"],
             ),
             ("?changes_only=true", vec!["skill_reported", "store"]),
+            ("?reads_only=true", vec!["page_read", "read", "search"]),
+            (
+                "?changes_only=true&reads_only=true",
+                vec!["skill_reported", "store"],
+            ),
         ] {
             let response = app
                 .clone()

@@ -1770,7 +1770,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   list_all_tags: () => get("/api/tags"),
   list_agents: () => get("/api/agents"),
   list_agent_activity: (a) =>
-    get(`/api/activities${qs({ limit: a?.limit ?? 50, changes_only: a?.changesOnly ? "true" : undefined })}`)
+    get(`/api/activities${qs({ limit: a?.limit ?? 50, changes_only: a?.changesOnly ? "true" : undefined, reads_only: a?.readsOnly ? "true" : undefined })}`)
       .then((r) => r.activities ?? r),
   list_activities: (a) =>
     get(`/api/activities${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.activities ?? r),
