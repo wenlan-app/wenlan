@@ -7,7 +7,6 @@
 
 import { isWebBuild } from "./runtime";
 import { forgetCurrentView } from "../lib/currentView";
-import { experimentShown } from "../lib/experiments";
 import { forgetPagesShown } from "../lib/lastLooked";
 import { RECENT_PAGES_STORAGE_KEY } from "../lib/recentPages";
 import { RECENT_PLACES_STORAGE_KEY } from "../lib/recentPlaces";
@@ -21,11 +20,6 @@ export function isTeamMemberMode(): boolean {
   if (!isWebBuild() || typeof window === "undefined") return false;
   const path = window.location.pathname;
   return path === "/app" || path.startsWith("/app/");
-}
-
-/** Whether this running app shows the new sidebar, for code outside React: as it loaded, and never in a team member's browser. */
-export function newSidebarShown(): boolean {
-  return experimentShown("new-sidebar") && !isTeamMemberMode();
 }
 
 export function readTeamKey(): string | null {

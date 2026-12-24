@@ -1326,11 +1326,11 @@ export default function PageDetail({
     const writers = new Map<number, string>();
     for (const sentence of currentSentences ?? []) {
       if (sentence.author === "original") continue;
-      const label = sentenceWriterLabel(t, sentence, sharedWriter(sentence.shared_by, sharesForRow(shares.data, page?.space), t));
+      const label = sentenceWriterLabel(t, sentence, sharedWriter(sentence.shared_by, shares.data, t));
       for (const citation of sentence.citations ?? []) writers.set(citation.occurrence, label);
     }
     return writers;
-  }, [currentSentences, shares.data, page?.space, t]);
+  }, [currentSentences, shares.data, t]);
   const editorSentenceAuthorship = useMemo<SentenceAuthorshipSettings | null>(() => {
     if (!currentSentences) return null;
     return {
@@ -2446,7 +2446,7 @@ export default function PageDetail({
   const concurrentEdit = pageSharedLine
     ? unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries)
     : undefined;
-  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t, true) : null;
+  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
   const closeConcurrentEdit = () => {
     if (concurrentEdit) markConcurrentEditSeen(page.id, concurrentEdit.version);
     setConcurrentSeen((count) => count + 1);
@@ -3803,7 +3803,6 @@ export default function PageDetail({
             <ThisSentence
               key={`${page.id}:${cursorSentence?.hash ?? ""}`}
               pageId={page.id}
-              space={page.space}
               sentence={cursorSentence}
               onFixMyself={(text) => { editorRef.current?.selectText(text); }}
               disabled={storedActionBlocked}
@@ -3896,7 +3895,7 @@ export default function PageDetail({
               onUnmarkBasis={basisEditable ? unmarkBasis : undefined}
               codeBasis={codeBasisRefs}
               onUnmarkCodeBasis={teamAccess.member ? undefined : unmarkCodeBasis}
-              shares={sharesForRow(shares.data, page.space)}
+              shares={shares.data}
               openVersion={openLostVersion}
               onOpenedVersion={clearOpenLostVersion}
               sourcesAction={page.status === "active" && canUpdateFromSources && !teamAccess.member ? <button

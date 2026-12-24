@@ -198,7 +198,7 @@ describe("Sidebar workspace", () => {
     act(() => markPageShown("private", "p1", 1));
     expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
     // The same version by a writer nobody can be sure of is not announced.
-    agent = "you";
+    agent = "";
     await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
     await waitFor(() => expect(within(recent).queryByText(/Changed/)).toBeNull());
     // A teammate's tool or an id nothing names never prints the id.

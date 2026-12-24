@@ -57,7 +57,7 @@ describe("PageChangedLine", () => {
   });
 
   it("is not there when your own edit is the latest, or when it is not clear who made the change", () => {
-    for (const history of [[ownEdit, aiEdit(2)], [aiEdit(2, { agent: "you" })], [aiEdit(2, { edited_by: "title_rename", agent: "" })]]) {
+    for (const history of [[ownEdit, aiEdit(2)], [aiEdit(2, { agent: "" })], [aiEdit(2, { edited_by: "title_rename", agent: "" })]]) {
       const { unmount } = render(line(history));
       expect(screen.queryByText(/^Changed/), JSON.stringify(history[0])).toBeNull();
       unmount();

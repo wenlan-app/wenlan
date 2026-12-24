@@ -29,7 +29,7 @@ import { acceptClassification, type ClassificationChange, type ClassificationPay
 import type { ResearchDisputePayload } from "../../lib/disputeApi";
 import { BASIS_PENDING_QUERY_KEY } from "./page/useBasisActions";
 import { CODE_BASIS_PENDING_QUERY_KEY } from "./page/useCodeBasisActions";
-import { sharedWriter, sharesForRow, useShares } from "./sharing/sharing";
+import { sharedWriter, useShares } from "./sharing/sharing";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
 
 export type ReviewItem =
@@ -169,8 +169,7 @@ export function useReviewQueue(enabled: boolean = true, scope: "default" | "note
   const refinementsKey = scope === "note-context" ? [...REFINEMENTS_KEY, scope] : REFINEMENTS_KEY;
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  // A card another member's AI tool made in a shared Space names that member;
-  // with the new sidebar on, "a teammate's": a card carries no Space.
+  // A card another member's AI tool made in a shared Space names that member.
   const shares = useShares();
 
   const revisions = useQuery({
@@ -202,7 +201,7 @@ export function useReviewQueue(enabled: boolean = true, scope: "default" | "note
           targetKind: item.target_kind,
           revisionSourceId: item.revision_source_id,
           content: item.revision_content,
-          agent: sharedWriter(item.edited_by, sharesForRow(shares.data, null), t) ?? agentDisplayName(item.source_agent),
+          agent: sharedWriter(item.edited_by, shares.data, t) ?? agentDisplayName(item.source_agent),
           reviewReason: item.review_reason ?? null,
           followsTitle: item.follows_title ?? null,
           timestampMs: item.last_modified ? item.last_modified * 1000 : null,

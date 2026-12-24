@@ -4,7 +4,6 @@
 // the desktop app and the personal web app.
 import type { TFunction } from "i18next";
 import { agentDisplayName } from "../../../lib/tauri";
-import { newSidebarShown } from "../../../web/team";
 
 export interface TeamPerson {
   id: string;
@@ -95,9 +94,6 @@ export const isToolId = (name: string) => /^(tool:)?(\d+|[0-9a-f]{8}(-[0-9a-f]{4
 export function writerAgentName(t: TFunction, agent: string | null | undefined): string | null {
   const name = agent?.trim();
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
-  // With the new sidebar shown, an AI change is never "You", nor an id: neither is a name to print.
-  const tool = team?.[1] ?? name ?? "";
-  if (newSidebarShown() && (/^you$/i.test(tool) || isToolId(tool))) return null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
   return person ? personAi(t, person) : agentDisplayName(team[1]);

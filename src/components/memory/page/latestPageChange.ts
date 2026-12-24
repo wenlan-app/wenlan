@@ -29,9 +29,12 @@ export function latestPageChange(
       const entry = row.edited_by?.startsWith("migration_")
         ? revisions.entries.find((e) => e.version === row.version && !e.edited_by.startsWith("migration_"))
         : undefined;
-      return entry ? { ...row, edited_by: entry.edited_by, agent: entry.agent ?? null } : row;
+      // A page's first version, or a history seed, has nothing before it: it is not a change.
+      const first = (row.first_version ?? row.version) <= 1 || !!row.edited_by?.startsWith("migration_");
+      return { ...(entry ? { ...row, edited_by: entry.edited_by, agent: entry.agent ?? null } : row), first };
     });
   for (const item of rows) {
+    if (item.first) return null;
     // An edit of the page's file, made outside Wenlan, is not a look: it hides no change before it.
     if (item.edited_by === "fs_edit") continue;
     // A person's save ends the search whatever it changed: an undo changes no sentence and is still the latest change.
