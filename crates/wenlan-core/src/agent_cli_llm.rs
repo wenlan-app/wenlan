@@ -119,13 +119,14 @@ impl AgentCliProvider {
 
 /// Whether Claude Code was ever used on this computer. The daemon does not see
 /// every folder it can be installed in (nvm, a custom npm prefix), and an
-/// update can leave it missing for a moment; the settings it writes stay.
+/// update can leave it missing for a moment; the sessions it keeps stay. Not
+/// `~/.claude.json`: Wenlan's own MCP sync can create that one.
 fn uses_claude_code() -> bool {
     dirs::home_dir().is_some_and(|home| used_in(&home))
 }
 
 fn used_in(home: &Path) -> bool {
-    home.join(".claude.json").exists()
+    home.join(".claude/projects").exists()
 }
 
 #[async_trait]
@@ -528,6 +529,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(!used_in(home.path()));
         std::fs::write(home.path().join(".claude.json"), "{}").unwrap();
+        assert!(!used_in(home.path()), "Wenlan can write this one");
+        std::fs::create_dir_all(home.path().join(".claude/projects")).unwrap();
         assert!(used_in(home.path()));
     }
 
