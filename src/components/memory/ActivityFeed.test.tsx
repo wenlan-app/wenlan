@@ -1022,6 +1022,22 @@ describe("private Activity", () => {
     expect(screen.queryByText(/“Notes”/)).toBeNull();
   });
 
+  it("lists the newer changes from the full list when a refresh of changes alone fails", async () => {
+    let fail = false;
+    activityMock.mockImplementation(async (...args: unknown[]) => {
+      if (args[3] === true) { if (fail) throw new Error("changes failed"); return []; }
+      return fail ? [read(2, 10, "Notes"), changed(1, 20, "Plan")] : [];
+    });
+
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+    await waitFor(() => expect(activityMock).toHaveBeenCalledWith(100, undefined, undefined, true));
+    fail = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ["agentActivity"] }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recent activity.");
+    expect(await screen.findByText(/"Plan"/)).toBeInTheDocument();
+  });
+
   it("merges saves with events by time, newest first, and keeps the newest 100", async () => {
     activityMock.mockResolvedValue(Array.from({ length: 100 }, (_, i) =>
       activity({ id: 100 - i, timestamp: now - 10 - i, action: "store" })));

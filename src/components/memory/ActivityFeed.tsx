@@ -661,7 +661,8 @@ export default function ActivityFeed({
   const saves = privateActivity ? savesQuery.data ?? [] : [];
   // Changes alone could not be read: the full list, less its reads, stands in.
   const events = (!privateActivity ? activityQuery.data
-    : changesQuery.data ?? (changesQuery.isError ? activityQuery.data?.filter((item) => !readActions.has(item.action)) : undefined)) ?? [];
+    : changesQuery.isError && activityQuery.data ? activityQuery.data.filter((item) => !readActions.has(item.action))
+    : changesQuery.data) ?? [];
   const reads = privateActivity ? (activityQuery.data ?? []).filter((item) => readActions.has(item.action)) : [];
   const stoodFor = savedEvents(events, saves);
   const changeRows: ActivityRow[] = !privateActivity ? events : [
