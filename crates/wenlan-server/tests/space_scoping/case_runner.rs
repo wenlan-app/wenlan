@@ -474,12 +474,12 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // listed and answered in the AI tool's question box adds two more.
     // Reading one memory whole adds one scoped reader. The Spaces the team
     // host's library holds, for its owner's status, add one more Global route.
-    assert_eq!(rows.len(), 239);
+    assert_eq!(rows.len(), 241);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        107
+        109
     );
     assert_eq!(
         rows.iter()
