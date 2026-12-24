@@ -8720,7 +8720,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Record verification for an applied lint repair after rerunning complete General and applicable agent-assisted Deep lint for the same scope; it uses the reports of those lint calls. Rejects surviving target evidence, new actionable findings, stale reports, or any non-target state change. Local stdio only.",
+        description = "Verify an applied lint repair after rerunning complete General and applicable Deep lint for the same scope; uses those reports. Rejects surviving target evidence, new findings, stale reports, or any other state change. Local stdio only.",
         annotations(
             title = "Verify lint repair",
             read_only_hint = false,
