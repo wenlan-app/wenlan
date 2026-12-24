@@ -33,6 +33,7 @@ vi.mock("./askAi/WritePages", () => ({ useWritePages: () => null, WritePagesLine
 vi.mock("./pages/HomeNightLines", () => ({ HomeNightLines: () => null }));
 vi.mock("./sources/LinkedVaultAsk", () => ({ LinkedVaultAsk: () => <p>Vault question</p> }));
 vi.mock("./sources/LinkedVaultKept", () => ({ LinkedVaultKept: () => <p>Vault kept</p> }));
+vi.mock("./activity/KnowledgeCheck", () => ({ default: (props: { onBack: () => void }) => <button type="button" onClick={props.onBack}>Check back</button> }));
 
 const agent = (name: string, displayName: string | null): AgentConnection => ({
   id: name,
@@ -625,6 +626,62 @@ describe("private Activity", () => {
     renderActivityFeed(undefined, { privateActivity: true, openBackground: true });
 
     expect((await screen.findByText("Steeping and suggestions")).closest("details")!.open).toBe(true);
+  });
+
+  it("says running on the fold's line and in the open section for an import with no AI model", async () => {
+    getActivityMock.mockResolvedValue(steeping("organizing", false));
+    activityMock.mockResolvedValue([]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    const line = await screen.findByText("Running", { selector: "summary *" });
+    expect(line.closest("details")!.open).toBe(true);
+    expect(screen.getByTestId("activity-now-running")).toBeInTheDocument();
+  });
+
+  it("leaves a fold the person closed closed through a failed read, a status change and the knowledge check", async () => {
+    getActivityMock.mockResolvedValue(steeping("organizing", true));
+    activityMock.mockResolvedValue([]);
+    const { queryClient, container } = renderActivityFeed(undefined, { privateActivity: true });
+    const read = async (words: string) => {
+      await act(() => queryClient.invalidateQueries({ queryKey: ["activity"] }));
+      await screen.findByText(words, { selector: "summary *" });
+    };
+    const fold = () => container.querySelector("details")!;
+    await screen.findByText("Running", { selector: "summary *" });
+    expect(fold().open).toBe(true);
+
+    await userEvent.click(screen.getByText("Steeping and suggestions"));
+    await waitFor(() => expect(fold().open).toBe(false));
+
+    getActivityMock.mockRejectedValue(new Error("away"));
+    await read(i18n.t("activityStatus.nowError"));
+    getActivityMock.mockResolvedValue(steeping("organizing", true));
+    await read("Running");
+    expect(fold().open).toBe(false);
+
+    getActivityMock.mockResolvedValue(steeping("up_to_date", true));
+    await read("Up to date");
+    getActivityMock.mockResolvedValue(steeping("blocked", true));
+    await read("Blocked");
+    expect(fold().open).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: i18n.t("knowledgeCheck.title") }));
+    await userEvent.click(await screen.findByRole("button", { name: "Check back" }));
+    expect(fold().open).toBe(false);
+  });
+
+  it("opens the fold by itself only on the way in", async () => {
+    getActivityMock.mockResolvedValue(steeping("up_to_date", true));
+    activityMock.mockResolvedValue([]);
+    const { queryClient, container } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("Up to date", { selector: "summary *" });
+
+    getActivityMock.mockResolvedValue(steeping("organizing", true));
+    await act(() => queryClient.invalidateQueries({ queryKey: ["activity"] }));
+    await screen.findByText("Running", { selector: "summary *" });
+
+    expect(container.querySelector("details")!.open).toBe(false);
   });
 
   it("says who did each row and never calls a writer it cannot place You", async () => {

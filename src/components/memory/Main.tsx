@@ -434,10 +434,12 @@ export default function Main({
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
-    viewHistoryRef.current = past;
-    viewForwardRef.current = forward;
-    setViewHistory(past);
-    setViewForward(forward);
+    // A link's open fold answers one arrival: Back and Forward show Activity without it.
+    const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : entry;
+    viewHistoryRef.current = past.map(plain);
+    viewForwardRef.current = forward.map(plain);
+    setViewHistory(viewHistoryRef.current);
+    setViewForward(viewForwardRef.current);
   };
   // Opening or leaving the example wiki starts the workspace over (see
   // switchExampleWiki). The epoch remounts the right group, so no tab, draft
@@ -1928,9 +1930,9 @@ export default function Main({
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}
             onNavigateActivity={() => navigateTo({ kind: "activity" })}
-            // Only the Activity row starts a new visit to private Activity.
+            // Only the private Activity row starts a new visit.
             onActivityRow={() => navigateTo({ kind: "activity" }, undefined, undefined,
-              viewRef.current.kind === "activity" ? undefined : moveActivityVisit)}
+              privateActivity && viewRef.current.kind !== "activity" ? moveActivityVisit : undefined)}
             onOpenSource={(source) => {
               setSourceLibraryState((state) => ({ ...state, container: source ? { sourceId: source.id, path: source.path } : null }));
               navigateTo({ kind: "sources" });

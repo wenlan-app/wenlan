@@ -384,7 +384,25 @@ describe("Main published PageDetail navigation guards", () => {
     expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "true");
   });
 
+  it("does not bring a link's open fold back with Back or Forward", async () => {
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
+  });
+
+  it("does not bring a link's open fold back with Forward", async () => {
+    const { user } = renderMain({ initialView: { kind: "distill-review" } });
+    await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.forward") }));
+    expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-open-background", "false");
+  });
+
   it("moves the Activity visit on only when the sidebar row opens Activity", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     forgetPagesShown();
     markPageShown("private", "activity-id", 1);
     moveActivityVisit();
@@ -392,7 +410,8 @@ describe("Main published PageDetail navigation guards", () => {
     const { user } = renderMain({ initialView: { kind: "distill-review" } });
 
     await user.click(await screen.findByRole("button", { name: "Review's Activity link" }));
-    await screen.findByTestId("activity-feed");
+    const feed = await screen.findByTestId("activity-feed");
+    await waitFor(() => expect(feed).toHaveAttribute("data-private", "true"));
     // Already there, the row opens nothing.
     await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
     expect(activityVisitStart()).toBe(1);
@@ -724,6 +743,23 @@ describe("Main published PageDetail navigation guards", () => {
       await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
       await user.click(within(right).getByRole("button", { name: "New page" }));
       expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", "Team Space");
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("leaves the Private visit where it is when the row opens a team's Activity", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team Space"));
+    forgetPagesShown();
+    markPageShown("private", "activity-id", 1);
+    moveActivityVisit();
+    markPageShown("private", "activity-id", 5);
+    try {
+      const { user } = renderMain({ initialView: { kind: "pages" } });
+      await waitFor(() => expect(listShares).toHaveBeenCalled());
+      await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+      expect(await screen.findByTestId("activity-feed")).toHaveAttribute("data-private", "false");
+      expect(activityVisitStart()).toBe(1);
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

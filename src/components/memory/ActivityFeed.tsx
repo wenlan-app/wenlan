@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
@@ -37,7 +37,7 @@ interface ActivityFeedProps {
   /** The person's own side under the new sidebar: new and earlier, and who did each. */
   privateActivity?: boolean;
   /** Reached by a link that promises the background work: its fold opens. */
-  openBackground?: boolean;
+  openBackground?: true;
 }
 
 type TimeGroup = "today" | "yesterday" | "thisWeek" | "older";
@@ -515,13 +515,12 @@ export default function ActivityFeed({
 }: ActivityFeedProps) {
   const { t, i18n } = useTranslation();
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
-  // The fold that holds steeping opens for work under way or stopped, and for
-  // the links that promise it. It never closes by itself.
+  // The fold that holds steeping opens by itself only on the way in: for a link
+  // that promises it, or work under way or stopped when first read. From then
+  // on it stays as the person leaves it, until they leave Activity.
   const steeping = useActivityLine();
-  const opensFold = openBackground || steeping.busy;
-  const foldRef = useCallback((fold: HTMLDetailsElement | null) => {
-    if (fold && opensFold) fold.open = true;
-  }, [opensFold]);
+  const [foldOpen, setFoldOpen] = useState<boolean | undefined>(openBackground);
+  if (foldOpen === undefined && steeping.words) setFoldOpen(steeping.busy);
   // Events after the visit's start are new. Ids only grow.
   const [visitStart] = useState(activityVisitStart);
   const activityQuery = useQuery({
@@ -976,7 +975,8 @@ export default function ActivityFeed({
         {activityQuery.isLoading && activityQuery.data === undefined ? eventsLoading
           : activities.length > 0 ? feed
           : activityQuery.isError ? null : noHistory}
-        <details className="mem-activity-background-details" ref={foldRef}>
+        <details className="mem-activity-background-details" open={foldOpen ?? false}
+          onToggle={(event) => setFoldOpen(event.currentTarget.open)}>
           <summary>
             {t("activityStatus.background")}
             {steeping.words && <span className="mem-activity-background-state">{steeping.words}</span>}

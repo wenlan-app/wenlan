@@ -98,7 +98,8 @@ export function useActivityLine(): { words?: string; busy: boolean } {
   if (isError) return { words: t("activityStatus.nowError"), busy: false };
   if (data === undefined) return { busy: false };
   const summary = activitySummary(data);
-  const noModel = noModelUsable(data);
+  // Like the section, running work is said to run: an import's first steps need no model.
+  const noModel = summary === "running" ? "none" : noModelUsable(data);
   return {
     words: t(noModel === "down" ? "activityStatus.summary.modelDown" : noModel === "unset" ? "activityStatus.summary.noModel" : STATE_WORDS[summary]),
     busy: summary === "running" || summary === "blocked",
