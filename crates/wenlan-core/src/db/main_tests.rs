@@ -50232,6 +50232,32 @@ async fn person_only_version_feed_leaves_out_a_publish_the_changelog_names_as_a_
 }
 
 #[tokio::test]
+async fn person_only_version_feed_keeps_your_publish_another_writer_notes() {
+    let (db, _dir) = test_db().await;
+    let draft = db.create_page_draft("Mine", "", None, None).await.unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    // A citation job and your own other device note the same version: still yours.
+    for writer in ["citation_backfill", "own_device"] {
+        assert!(db
+            .record_page_writer(&page.id, page.version, writer)
+            .await
+            .unwrap());
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+}
+
+#[tokio::test]
 async fn person_only_version_feed_keeps_a_put_back_its_own_row() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();
