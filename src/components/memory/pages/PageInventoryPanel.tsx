@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { hostPlatform } from "../../../lib/windowChrome";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CaretRight, Folder, FolderPlus, MagnifyingGlass, Plus, Stack } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
@@ -76,7 +77,8 @@ type PageInventoryPanelProps = {
   readonly onBrowse?: (scope: WikiInventoryScope) => void;
   readonly onCreatePage?: (folderPath?: string) => void;
   readonly onOpenDraft?: (draftId: string, space: string | null) => void;
-  readonly onOpenPage?: (page: Page) => void;
+  /** `newTab`: keep the open tabs and add one, as Cmd-click or the middle button asks. */
+  readonly onOpenPage?: (page: Page, newTab?: boolean) => void;
   /** File-tree mode: called after a note (published page or draft) was deleted from the directory, so the host can close its tab. */
   readonly onDeletePage?: (pageId: string) => void;
   /** Hand an archive request to the editor that has this page open; see WikiWorkspace. */
@@ -114,6 +116,11 @@ export function PageInventoryPanel(props: PageInventoryPanelProps) {
   const treeKey = props.fileTree ? `tree:${props.inventoryScope ?? "all"}:${exampleWiki ? "example" : team?.key ?? "private"}` : null;
   // A different tree or scope is a new panel with its own place.
   return <PageInventoryPanelBody key={treeKey ?? "list"} {...props} place={treeKey ? treePlaceFor(treeKey) : own.current} />;
+}
+
+/** Cmd-click on a Mac, where Ctrl-click opens the menu; Ctrl-click elsewhere. */
+function wantsNewTab(event: React.MouseEvent): boolean {
+  return event.metaKey || (event.ctrlKey && hostPlatform() !== "macos");
 }
 
 function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps & { readonly place: TreePlace }) {
@@ -327,12 +334,13 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
     openContextMenu(target.path, target.invoker, rect.left, rect.bottom, target.noteId);
   };
   const contextNote = contextMenu?.noteId ? pages.find(candidate => candidate.id === contextMenu.noteId) : undefined;
-  const openContextNote = () => {
+  const openContextNote = (newTab = false) => {
     if (!contextNote) return;
     const draft = contextNote.status === "draft";
     if (draft ? !onOpenDraft : !onOpenPage) return;
     setContextMenu(null);
     if (draft) onOpenDraft?.(contextNote.id, pageSpaceContext(contextNote) ?? null);
+    else if (newTab) onOpenPage?.(contextNote, true);
     else onOpenPage?.(contextNote);
   };
   const dismissContextMenu = (restoreFocus: boolean) => {
@@ -369,7 +377,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
   const renderPage = (page: Page) => {
     const draft = page.status === "draft";
     const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
-    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={() => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : onOpenPage?.(page)}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot}{sharedMark(page)}</button></li>;
+    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={event => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : wantsNewTab(event) ? onOpenPage?.(page, true) : onOpenPage?.(page)} onMouseDown={event => { if (event.button === 1) event.preventDefault(); }} onAuxClick={event => { if (event.button !== 1) return; if (draft) onOpenDraft?.(page.id, pageSpaceContext(page) ?? null); else onOpenPage?.(page, true); }}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot}{sharedMark(page)}</button></li>;
   };
   // A small amber dot after the title of a page whose last update failed.
   const failedLabel = t("pages.inventory.markFailed");
@@ -394,7 +402,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
     return <li key={folder.path} data-folder-path={folder.path}>
       <div className="notes-inventory-collection-row" data-active={folderActive ? "true" : undefined} style={{ marginLeft: depth * 14 }}>
         {canExpand ? <button type="button" className="notes-inventory-disclosure" aria-label={t(open ? "pages.inventory.collapse" : "pages.inventory.expand", { name: folder.name })} aria-expanded={open} aria-controls={listId} onClick={() => toggleFolder(folder.path)}><CaretRight aria-hidden="true" size={12}/></button> : <span className="notes-inventory-disclosure-spacer" aria-hidden="true"/>}
-        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span>{!open && failedFolders.has(folder.path) && failedDot}</button>
+        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} title={folder.name} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span>{!open && failedFolders.has(folder.path) && failedDot}</button>
         {fileTree && (!member || memberSpaces.includes(folder.path.split("/")[0])) && <button type="button" className="notes-inventory-folder-action" aria-label={t("pages.folders.newFolderIn", { name: folder.name })} title={t("pages.folders.newFolderIn", { name: folder.name })} disabled={!canCreate || createPending || creating} onClick={event => openCreateFolderFormAt(folder.path, event.currentTarget)}><FolderPlus aria-hidden="true" size={14}/></button>}
       </div>
       {fileTree && creating && folderFormParentPath === folder.path && folderCreateForm}
@@ -441,7 +449,7 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
           {folders.data && !folders.data.truncated && (fileTree ? <ul className="notes-inventory-collections">
             {folders.data.folders.filter(folder => folder.parent_path === "" && folderShown(folder.path) && (!treeFilter || treeFilter.folders.has(folder.path))).map(folder => renderFolder(folder, 0))}
           </ul> : <ul className="notes-inventory-collections">{renderFolder({ path: "", parent_path: "", name: t("pages.folders.root") }, 0)}</ul>)}
-          {fileTree && (!browsing || inventoryScope !== "all" || treeFilter) && <ul className="notes-page-list notes-inventory-root-pages">{shownPages.filter(page => {
+          {fileTree && <ul className="notes-page-list notes-inventory-root-pages">{shownPages.filter(page => {
             const path = pageFolderPath(page);
             return folderUnavailable || !path || !folders.data?.folders.some(folder => folder.path === path);
           }).map(renderPage)}</ul>}
@@ -462,7 +470,8 @@ function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath
       }
     }}>
       {contextMenu.noteId ? <>
-        <button type="button" role="menuitem" ref={contextMenuItemRef} aria-disabled={!contextNote || (contextNote.status === "draft" ? !onOpenDraft : !onOpenPage)} onClick={openContextNote}>{t("pages.folders.openNote")}</button>
+        <button type="button" role="menuitem" ref={contextMenuItemRef} aria-disabled={!contextNote || (contextNote.status === "draft" ? !onOpenDraft : !onOpenPage)} onClick={() => openContextNote()}>{t("pages.folders.openNote")}</button>
+        {contextNote?.status === "active" && onOpenPage && <button type="button" role="menuitem" onClick={() => openContextNote(true)}>{t("pages.folders.openInNewTab")}</button>}
         {!exampleWiki && !scope.team && contextNote?.status === "active" && <button type="button" role="menuitem" onClick={() => { const { id, title } = contextNote; setContextMenu(null); if (pinnedPages.some(pinned => pinned.id === id)) unpinPage(id); else pinPage({ id, title }); }}>{t(pinnedPages.some(pinned => pinned.id === contextNote.id) ? "sidebar.unpinPage" : "sidebar.pinPage")}</button>}
         {!exampleWiki && !member && canArchivePage(contextNote) && <button type="button" role="menuitem" onClick={() => { if (!contextNote) return; const { id: noteId } = contextNote; const { invoker } = contextMenu; setContextMenu(null); void archiveNote(noteId, invoker); }}>{t("pageDetail.archivePage")}</button>}
         {!exampleWiki && !member && <button type="button" role="menuitem" className="is-danger" aria-disabled={!contextNote} onClick={() => { if (!contextNote) return; const { id: noteId } = contextNote; setContextMenu(null); void deleteNote(noteId); }}>{t("pages.folders.deleteNote")}</button>}

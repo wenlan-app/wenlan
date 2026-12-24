@@ -46,6 +46,20 @@ fn session_of(body: Option<&str>, headers: &HeaderMap) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+/// A check can name its session in the body, so the tool in it is held to the
+/// same rule as one named in a header.
+async fn refuse_a_session_turned_off(
+    state: &Arc<RwLock<ServerState>>,
+    headers: &HeaderMap,
+    body: Option<&str>,
+) -> Result<(), ServerError> {
+    let tool = session_of(body, headers)
+        .and_then(|s| SessionRef::parse(&s).ok())
+        .map(|s| s.tool);
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(state, headers, tool.as_deref())
+        .await
+}
+
 fn primary_space<'a>(space: Option<&'a str>, workspace: Option<&'a str>) -> Option<&'a str> {
     space
         .map(str::trim)
@@ -100,6 +114,7 @@ pub async fn handle_check(
     view: crate::truth_guard::TruthView,
     Json(req): Json<ChatCheckRequest>,
 ) -> Result<Json<ChatCheckResponse>, ServerError> {
+    refuse_a_session_turned_off(&state, &headers, req.session.as_deref()).await?;
     if !chat_check_enabled() {
         return Ok(Json(ChatCheckResponse {
             skipped: Some(ChatCheckSkipped::Off),
@@ -156,6 +171,7 @@ pub async fn handle_check_context(
     view: crate::truth_guard::TruthView,
     Json(req): Json<ChatContextRequest>,
 ) -> Result<Json<ChatContextResponse>, ServerError> {
+    refuse_a_session_turned_off(&state, &headers, req.session.as_deref()).await?;
     if req.prompt.trim().is_empty() {
         return Ok(Json(ChatContextResponse {
             skipped: Some(ChatCheckSkipped::Empty),

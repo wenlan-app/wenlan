@@ -209,3 +209,40 @@ async fn ux_mem_12_on_demand_only_the_person_starts_a_sort() {
         assert_eq!(waits_for(&scratch.shared).await, wait);
     }
 }
+
+/// Refuses as a background model does once background AI is off.
+struct Off;
+
+#[async_trait::async_trait]
+impl LlmProvider for Off {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        Err(LlmError::BackgroundAiOff)
+    }
+    fn is_available(&self) -> bool {
+        false
+    }
+    fn name(&self) -> &str {
+        "off"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+#[tokio::test]
+async fn a_sort_refused_once_background_ai_is_off_is_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    let (loose, sorts) = (MemoryProject::NoProject, TopicSorts::default());
+    for n in 0..20 {
+        add(&db, &format!("mem_{n}"), &format!("Pump {n} runs at dawn")).await;
+    }
+    sort_in_background(&db, &Off, &sorts, &|| true)
+        .await
+        .unwrap();
+    assert_eq!(sorts.of(&loose), None);
+    assert_eq!(sorts.failures(&loose), Some(0));
+    assert!(db.memory_topic_homes().await.unwrap().is_empty());
+}

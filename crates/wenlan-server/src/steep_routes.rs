@@ -250,16 +250,18 @@ pub async fn handle_steep_commit(
     };
     // The tool committing is named on the page's history and on a revision
     // card, as for write_page. Only the header counts.
-    let agent = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    let agent = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     // A tool that rewrites a page is registered like a memory writer, so
     // its recall sees the pages it wrote. Giving a claim back is not a write.
     if req.action != wenlan_types::steep::STEEP_ACTION_RELEASE {
-        crate::agent_presence::note_page_writer(&db, agent.as_deref()).await?;
+        crate::agent_presence::note_page_writer(
+            &db,
+            crate::agent_presence::calling_tool(&headers, None).as_deref(),
+        )
+        .await?;
     }
     let session = crate::session_routes::extract_session_ref(&headers);
     let write_started_at = chrono::Utc::now().timestamp();

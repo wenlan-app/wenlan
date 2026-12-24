@@ -10,6 +10,7 @@ vi.mock("@codemirror/view", async (importOriginal) => {
 
   class ThrowingEditorView {
     static atomicRanges = actual.EditorView.atomicRanges;
+    static blockWrappers = actual.EditorView.blockWrappers;
     static contentAttributes = actual.EditorView.contentAttributes;
     static decorations = actual.EditorView.decorations;
     static editable = actual.EditorView.editable;

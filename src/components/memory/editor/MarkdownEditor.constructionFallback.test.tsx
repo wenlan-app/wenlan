@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { loadCodeMirrorEditor } from "./loadCodeMirrorEditor";
 
-vi.mock("./loadCodeMirrorEditor", () => ({ loadCodeMirrorEditor: vi.fn() }));
+vi.mock("./loadCodeMirrorEditor", () => ({ loadCodeMirrorEditor: vi.fn(), loadedCodeMirrorEditor: () => null }));
 
 afterEach(() => vi.clearAllMocks());
 

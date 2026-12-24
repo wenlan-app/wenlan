@@ -6,7 +6,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use wenlan_core::{config, on_device_models};
 
-use crate::client::{origin_host_from_env, WenlanClient};
+use crate::client::{origin_host_from_env, run_http_client, WenlanClient};
 
 #[path = "secret_input.rs"]
 mod secret_input;
@@ -159,7 +159,7 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
         println!("{note}");
     }
     if args.basic {
-        configure_basic_memory()?;
+        configure_basic_memory().await?;
         println!("Wenlan is set up for local memory.");
         println!("Storage, search, recall, and MCP memory work without a local model or API key.");
         println!("Steep (background upkeep) is off.");
@@ -591,7 +591,7 @@ async fn interactive_setup() -> anyhow::Result<()> {
     let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
     match choice.trim() {
         "" | "1" => {
-            configure_basic_memory()?;
+            configure_basic_memory().await?;
             println!("Wenlan is set up for local memory.");
             Ok(())
         }
@@ -710,6 +710,7 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
             println!("Local model downloaded and loaded: {}", model.id);
             Ok(())
         }
+        Err(err) if !daemon_unreachable(&err) => Err(err),
         Err(http_err) => {
             println!("Daemon not available for hot-load ({}).", http_err);
             println!("Downloading directly, then the daemon will load it on next start.");
@@ -753,6 +754,7 @@ async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
     let body = serde_json::json!({ "api_key": key });
     match put_json("/api/setup/anthropic-key", &body).await {
         Ok(_) => println!("Anthropic key saved and active in the running daemon."),
+        Err(err) if !daemon_unreachable(&err) => return Err(err),
         Err(_) => {
             let mut cfg = config::load_config();
             cfg.setup_completed = true;
@@ -767,6 +769,7 @@ async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
 async fn clear_anthropic_key() -> anyhow::Result<()> {
     match delete("/api/setup/anthropic-key").await {
         Ok(_) => println!("Anthropic key cleared from the running daemon."),
+        Err(err) if !daemon_unreachable(&err) => return Err(err),
         Err(_) => {
             let mut cfg = config::load_config();
             cfg.anthropic_api_key = None;
@@ -784,7 +787,14 @@ fn mark_setup_completed() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn configure_basic_memory() -> anyhow::Result<()> {
+async fn configure_basic_memory() -> anyhow::Result<()> {
+    // The daemon is asked first: if it answers with a refusal, nothing is
+    // written.
+    if let Err(err) = get_json("/api/config").await {
+        if !daemon_unreachable(&err) {
+            return Err(err);
+        }
+    }
     let mut cfg = config::load_config();
     cfg.setup_completed = true;
     cfg.on_device_model = None;
@@ -1078,7 +1088,7 @@ fn configured_model() -> Option<&'static on_device_models::OnDeviceModel> {
 
 async fn print_daemon_health() -> Option<wenlan_core::home_bin::Version> {
     let url = origin_url("/api/health");
-    match reqwest::get(&url).await {
+    match run_http_client().get(&url).send().await {
         Ok(resp) if resp.status().is_success() => {
             println!("Daemon: running on {url}");
             match resp.json::<wenlan_types::responses::HealthResponse>().await {
@@ -1252,7 +1262,7 @@ fn print_downgrade_barrier_hint() {
 async fn print_reranker_status() {
     use wenlan_types::responses::RerankerStatus;
     let url = origin_url("/api/status");
-    let Ok(resp) = reqwest::get(&url).await else {
+    let Ok(resp) = run_http_client().get(&url).send().await else {
         return;
     };
     let Ok(status) = resp.json::<wenlan_types::responses::StatusResponse>().await else {
@@ -1282,12 +1292,19 @@ async fn print_reranker_status() {
     }
 }
 
+/// Whether nothing answered at the daemon's address. Only then may a command
+/// write the config file in the daemon's place.
+fn daemon_unreachable(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_connect)
+}
+
 fn origin_url(path: &str) -> String {
     format!("{}{}", origin_host_from_env(), path)
 }
 
 async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
-    let resp = reqwest::Client::new().get(origin_url(path)).send().await?;
+    let resp = run_http_client().get(origin_url(path)).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));
     }
@@ -1295,7 +1312,7 @@ async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
 }
 
 async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
-    let resp = reqwest::Client::new()
+    let resp = run_http_client()
         .post(origin_url(path))
         .json(body)
         .send()
@@ -1307,7 +1324,7 @@ async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde
 }
 
 async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
-    let resp = reqwest::Client::new()
+    let resp = run_http_client()
         .put(origin_url(path))
         .json(body)
         .send()
@@ -1319,10 +1336,7 @@ async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_
 }
 
 async fn delete(path: &str) -> anyhow::Result<()> {
-    let resp = reqwest::Client::new()
-        .delete(origin_url(path))
-        .send()
-        .await?;
+    let resp = run_http_client().delete(origin_url(path)).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));
     }

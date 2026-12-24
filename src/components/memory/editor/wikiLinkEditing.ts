@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { markIsRevealed } from "./steadyMarks";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
@@ -261,6 +262,12 @@ export function createWikiLinkEditing(
     private pointerListenersActive = false;
     constructor(readonly view: EditorView) { this.decorations = Decoration.none; this.atomic = Decoration.none; this.rebuild(); }
     update(update: ViewUpdate) {
+      if (update.state.field(wikiCompositionState)) {
+        // The page stays drawn as it is while an input method composes a word.
+        this.decorations = this.decorations.map(update.changes);
+        this.atomic = this.atomic.map(update.changes);
+        return;
+      }
       const invalidated = update.docChanged || update.state.field(links) !== update.startState.field(links) || update.state.field(referenceContext) !== update.startState.field(referenceContext);
       if (invalidated || update.selectionSet) {
         this.pendingTouchKey = null;
@@ -409,13 +416,9 @@ export function createWikiLinkEditing(
       this.references = new Map(visibleLinks.map((range) => [range.key, range]));
       const decorations: Array<Range<Decoration>> = [];
       const atomic: Array<Range<Decoration>> = [];
-      const compositionActive = this.view.state.field(wikiCompositionState);
       const isEditing = this.view.contentDOM === this.view.dom.ownerDocument.activeElement;
-      const activeRanges = this.view.state.selection.ranges;
       for (const range of visibleLinks) {
-        const editingToken = isEditing && activeRanges.some((selection) => selection.empty
-          ? selection.head >= range.tokenFrom && selection.head < range.tokenTo
-          : selection.from < range.tokenTo && selection.to > range.tokenFrom);
+        const editingToken = isEditing && markIsRevealed(state, range.tokenFrom, range.tokenTo);
         const target = range.target;
         const kind = target.kind === "citation" ? (target.citation.source_kind === "memory" ? "memory" : "source") : target.kind;
         const unverified = target.kind === "citation" && target.citation.status === "unverified" && !target.citation.historical;
@@ -439,7 +442,7 @@ export function createWikiLinkEditing(
         if (range.memoryNumber !== undefined) {
           // The id never shows: the whole token reads as its number until
           // the caret enters it to edit the source.
-          if (compositionActive || editingToken) continue;
+          if (editingToken) continue;
           const replaced = Decoration.replace({ widget: new MemoryNumberWidget(range.displayText, linkClass, linkAttributes) }).range(range.tokenFrom, range.tokenTo);
           decorations.push(replaced);
           atomic.push(replaced);
@@ -451,7 +454,7 @@ export function createWikiLinkEditing(
           && source.slice(range.tokenFrom + 2, range.tokenTo - 2) === range.targetLabel
           ? currentContext.pageTitles?.get(target.id) : undefined;
         // `[[Space/Title]]` keeps naming the other Space, as written.
-        if (currentTitle && currentTitle !== range.displayText && !compositionActive && !editingToken
+        if (currentTitle && currentTitle !== range.displayText && !editingToken
           && !normalized(range.targetLabel).endsWith(`/${normalized(currentTitle)}`)) {
           const replaced = Decoration.replace({ widget: new MemoryNumberWidget(currentTitle, linkClass,
             { ...linkAttributes, "aria-label": currentTitle }, false) }).range(range.tokenFrom, range.tokenTo);
@@ -464,7 +467,7 @@ export function createWikiLinkEditing(
           class: linkClass,
           attributes: linkAttributes,
         }).range(range.from, range.to));
-        if (compositionActive || editingToken) continue;
+        if (editingToken) continue;
         if (range.tokenFrom < range.from) {
           const concealed = Decoration.replace({}).range(range.tokenFrom, range.from);
           decorations.push(concealed);
@@ -490,10 +493,8 @@ export function createWikiLinkEditing(
           ? { class: "cm-wiki-page-self" }
           : { class: "cm-wiki-page-missing", attributes: currentContext.labels?.missing ? { title: currentContext.labels.missing } : {} },
         ).range(range.from, range.to));
-        const editingToken = isEditing && activeRanges.some((selection) => selection.empty
-          ? selection.head >= range.tokenFrom && selection.head <= range.tokenTo
-          : selection.from < range.tokenTo && selection.to > range.tokenFrom);
-        if (compositionActive || editingToken) continue;
+        const editingToken = isEditing && markIsRevealed(state, range.tokenFrom, range.tokenTo);
+        if (editingToken) continue;
         for (const [from, to] of [[range.tokenFrom, range.from], [range.to, range.tokenTo]] as const) {
           if (from >= to) continue;
           const concealed = Decoration.replace({}).range(from, to);

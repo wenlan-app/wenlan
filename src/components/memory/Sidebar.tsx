@@ -437,7 +437,7 @@ export const SidebarToggleButton = forwardRef<HTMLButtonElement, { readonly coll
       title={collapsed ? t("sidebar.show") : t("sidebar.hide")}
       type="button"
     >
-      <SidebarSimple aria-hidden="true" size={18} />
+      <SidebarSimple aria-hidden="true" size={22} />
     </button>
   );
 });

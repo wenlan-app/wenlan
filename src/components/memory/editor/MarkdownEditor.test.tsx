@@ -12,8 +12,10 @@ import {
   selectRange,
 } from "./editorTestUtils";
 
-beforeAll(() => {
+beforeAll(async () => {
   installCodeMirrorDomPolyfills();
+  // Compiled up front: loading stays lazy, without a slow first test.
+  await import("./CodeMirrorMarkdownEditor");
 });
 
 const baseProps = (overrides: Partial<MarkdownEditorProps> = {}): MarkdownEditorProps => ({

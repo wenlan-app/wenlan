@@ -79,6 +79,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         target = pathlib.Path("posts" + self.path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(body)
+        # The request headers go beside the body.
+        pathlib.Path("posts" + self.path + ".headers").write_text(str(self.headers))
         # Answers answers/<path> once when a test put one there, as the
         # daemon gives its one-time notice to one asker only; otherwise {}.
         answer = pathlib.Path("answers" + self.path)
@@ -114,7 +116,7 @@ drift_run() { # $1 daemon version, $2 plugin version
     printf '{"status":"ok","version":"%s"}' "$1" > "$www/api/health"
     printf '{"version":"%s"}' "$2" > "$plugin_root/.claude-plugin/plugin.json"
     CLAUDE_PLUGIN_ROOT="$plugin_root" WENLAN_HEALTH_URL="http://127.0.0.1:$port/api/health" \
-        WENLAN_CLI='/nonexistent' bash "$HOOK" 2>&1
+        WENLAN_CLI='/nonexistent' bash "$HOOK" 2>&1 </dev/null
 }
 
 out=$(drift_run '0.17.0+gf240c141' '0.18.0')
@@ -147,6 +149,20 @@ check 'ux_mem_9 second session says nothing' 'what your AI tools remember' missi
 printf '%s' '{"notice":null}' > "$www/answers/api/import/ai-memory/told"
 out=$(drift_run '0.17.0' '0.17.0')
 check 'ux_mem_9 nothing came in, nothing said' 'what your AI tools remember' missing "$out"
+
+# The hook says which tool and conversation is asking, so a tool the person
+# turned off is not answered and uses up no notice. The health probe stays
+# unnamed: refused, it would read as Wenlan not running.
+rm -rf "$www/posts"
+printf '{"session_id":"abc-123","hook_event_name":"SessionStart"}' |
+    env -u WENLAN_AGENT_NAME -u WENLAN_SESSION CLAUDE_PLUGIN_ROOT="$plugin_root" \
+        WENLAN_HEALTH_URL="http://127.0.0.1:$port/api/health" WENLAN_CLI='/nonexistent' \
+        bash "$HOOK" >/dev/null 2>&1
+for route in agents import/ai-memory/told; do
+    sent=$(cat "$www/posts/api/$route.headers" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    check "$route names the tool" 'x-agent-name: claude-code' contains "$sent"
+    check "$route names the session" 'x-wenlan-session: claude-code:abc-123' contains "$sent"
+done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

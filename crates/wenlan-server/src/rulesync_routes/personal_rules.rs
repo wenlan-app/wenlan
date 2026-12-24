@@ -155,9 +155,7 @@ fn proposer(headers: &HeaderMap) -> Result<Option<String>, ServerError> {
     if !ai_caller(headers) {
         return Ok(None);
     }
-    let name = headers
-        .get("x-agent-name")
-        .and_then(|name| name.to_str().ok())
+    let name = crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned)

@@ -83,7 +83,20 @@ impl AgentCliProvider {
 #[async_trait]
 impl LlmProvider for AgentCliProvider {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        run_agent(&self.program, &request).await
+        run_agent(&self.program, &request, &|| true).await
+    }
+
+    /// Asked again once Claude Code has said its version, which can take a
+    /// while: if `go_on` says no by then, the answer is not asked for.
+    async fn generate_while(
+        &self,
+        request: LlmRequest,
+        go_on: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<String, LlmError> {
+        if !go_on() {
+            return Err(LlmError::BackgroundAiOff);
+        }
+        run_agent(&self.program, &request, go_on).await
     }
 
     fn is_available(&self) -> bool {
@@ -99,9 +112,14 @@ impl LlmProvider for AgentCliProvider {
     }
 }
 
-/// One answer from Claude Code.
-async fn run_agent(program: &std::path::Path, request: &LlmRequest) -> Result<String, LlmError> {
-    run_agent_within(program, request, ANSWER_TIMEOUT).await
+/// One answer from Claude Code, asked for only if `go_on` still says yes
+/// once its version is read.
+async fn run_agent(
+    program: &std::path::Path,
+    request: &LlmRequest,
+    go_on: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<String, LlmError> {
+    run_agent_within(program, request, ANSWER_TIMEOUT, go_on).await
 }
 
 /// [`run_agent`], stopped after `timeout`. The tool runs in a new empty
@@ -110,6 +128,7 @@ async fn run_agent_within(
     program: &std::path::Path,
     request: &LlmRequest,
     timeout: Duration,
+    go_on: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<String, LlmError> {
     let mut folder = tempfile::Builder::new();
     // Only this user may look in, whatever the umask.
@@ -136,6 +155,11 @@ async fn run_agent_within(
                 "Claude Code did not say its version".into(),
             ))
         }
+    }
+    // Background AI went off while the version was read: the answer is
+    // not asked for.
+    if !go_on() {
+        return Err(LlmError::BackgroundAiOff);
     }
     let mut command = tokio::process::Command::new(program);
     command
@@ -354,7 +378,7 @@ mod tests {
         let user = "see @/tmp/x, a@b.com, $HOME and $5 \u{1F469}\u{200D}\u{1F4BB}";
         let read =
             |end: &str| std::fs::read_to_string(format!("{}.{end}", report.display())).unwrap();
-        let answer = run_agent_within(&tool, &request(user), Duration::from_secs(20))
+        let answer = run_agent_within(&tool, &request(user), Duration::from_secs(20), &|| true)
             .await
             .unwrap();
         assert_eq!(answer, format!("Answer.\n\n{user}"));
@@ -416,13 +440,39 @@ mod tests {
             )
             .unwrap();
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let result = run_agent_within(&tool, &request("hi"), Duration::from_secs(20)).await;
+            let result =
+                run_agent_within(&tool, &request("hi"), Duration::from_secs(20), &|| true).await;
             let Err(LlmError::InferenceFailed(text)) = result else {
                 panic!("{old}: {result:?}");
             };
             assert!(text.contains(&old[..7]), "{text}");
             assert!(!asked.exists(), "{old}: the prompt was sent");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_answer_is_asked_for_once_told_to_stop_during_the_version_read() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let scratch = tempfile::tempdir().unwrap();
+        let asked = scratch.path().join("asked");
+        let tool = AgentCliProvider {
+            program: fake_tool(
+                scratch.path(),
+                &format!("cat > '{}'\necho answer", asked.display()),
+            ),
+        };
+        let checks = AtomicUsize::new(0);
+        let on_before_the_version_only = || checks.fetch_add(1, Ordering::SeqCst) == 0;
+        let answer = tool
+            .generate_while(request("hi"), &on_before_the_version_only)
+            .await;
+        assert!(
+            matches!(answer, Err(LlmError::BackgroundAiOff)),
+            "{answer:?}"
+        );
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+        assert!(!asked.exists(), "the prompt was sent");
     }
 
     #[cfg(unix)]
@@ -470,7 +520,8 @@ mod tests {
         let tool = fake_tool(scratch.path(), "exec sleep 30");
         let long = "a long prompt line\n".repeat(200_000);
         let started = std::time::Instant::now();
-        let result = run_agent_within(&tool, &request(&long), Duration::from_secs(2)).await;
+        let result =
+            run_agent_within(&tool, &request(&long), Duration::from_secs(2), &|| true).await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
         assert!(
             started.elapsed() < Duration::from_secs(15),
@@ -491,7 +542,7 @@ mod tests {
         // A stuck write would hang here for good: fail instead.
         let answer = tokio::time::timeout(
             Duration::from_secs(40),
-            run_agent_within(&tool, &request(&long), Duration::from_secs(20)),
+            run_agent_within(&tool, &request(&long), Duration::from_secs(20), &|| true),
         )
         .await
         .expect("the prompt and the answer did not both go through")
@@ -508,7 +559,8 @@ mod tests {
             scratch.path(),
             &format!("sleep 30 &\necho $! > '{}'\nsleep 30", pid_file.display()),
         );
-        let result = run_agent_within(&tool, &request("hi"), Duration::from_secs(2)).await;
+        let result =
+            run_agent_within(&tool, &request("hi"), Duration::from_secs(2), &|| true).await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
             .unwrap()
@@ -560,7 +612,8 @@ mod tests {
                 pid_file.display()
             ),
         );
-        let result = run_agent_within(&tool, &request("hi"), Duration::from_secs(2)).await;
+        let result =
+            run_agent_within(&tool, &request("hi"), Duration::from_secs(2), &|| true).await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
         assert!(gone_within(&pid_file, Duration::from_secs(5)).await);
     }

@@ -99,6 +99,8 @@ pub enum LlmError {
     Timeout,
     #[error("Pro plan required")]
     PlanRequired,
+    #[error("background AI is turned off")]
+    BackgroundAiOff,
 }
 
 /// Which backend handled the request.
@@ -124,6 +126,22 @@ pub trait LlmProvider: Send + Sync {
         Err(LlmError::InferenceFailed(
             "grammar-constrained generation unsupported".into(),
         ))
+    }
+
+    /// [`generate`](Self::generate), asking `go_on` right before each
+    /// attempt: once it says no, nothing more starts and the call is
+    /// refused with [`LlmError::BackgroundAiOff`]. A provider whose call
+    /// has a slow first step (Claude Code says its version before it is
+    /// asked) asks again before the model is asked; most make one attempt.
+    async fn generate_while(
+        &self,
+        request: LlmRequest,
+        go_on: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<String, LlmError> {
+        if !go_on() {
+            return Err(LlmError::BackgroundAiOff);
+        }
+        self.generate(request).await
     }
 
     fn is_available(&self) -> bool;
@@ -165,6 +183,74 @@ pub trait LlmProvider: Send + Sync {
     /// without downcasting the trait object.
     fn inference_runtime_info(&self) -> Option<wenlan_types::responses::OnDeviceInferenceStatus> {
         None
+    }
+}
+
+/// A model handed to background work. Right before each call (and before
+/// the model is asked within one) it reads whether background AI is still
+/// on, and once it is off it refuses with
+/// [`LlmError::BackgroundAiOff`]: nothing new starts, and a call already
+/// running finishes. Work the person asked for gets the model unwrapped.
+pub struct BackgroundModel {
+    inner: Arc<dyn LlmProvider>,
+}
+
+impl BackgroundModel {
+    pub fn wrap(inner: Arc<dyn LlmProvider>) -> Arc<dyn LlmProvider> {
+        Arc::new(Self { inner })
+    }
+}
+
+fn background_ai_on() -> bool {
+    crate::config::load_config().background_ai_enabled()
+}
+
+#[async_trait]
+impl LlmProvider for BackgroundModel {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        self.inner.generate_while(request, &background_ai_on).await
+    }
+    async fn generate_with_grammar(
+        &self,
+        request: LlmRequest,
+        grammar: String,
+    ) -> Result<String, LlmError> {
+        if !background_ai_on() {
+            return Err(LlmError::BackgroundAiOff);
+        }
+        self.inner.generate_with_grammar(request, grammar).await
+    }
+    /// Off reads as not available, so work that checks first goes on
+    /// without the model, as it does when none is set up.
+    fn is_available(&self) -> bool {
+        self.inner.is_available() && background_ai_on()
+    }
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn backend(&self) -> LlmBackend {
+        self.inner.backend()
+    }
+    fn synthesis_token_limit(&self) -> usize {
+        self.inner.synthesis_token_limit()
+    }
+    fn recommended_max_output(&self) -> u32 {
+        self.inner.recommended_max_output()
+    }
+    fn context_size(&self) -> u32 {
+        self.inner.context_size()
+    }
+    fn kind(&self) -> &'static str {
+        self.inner.kind()
+    }
+    fn model_id(&self) -> String {
+        self.inner.model_id()
+    }
+    fn model_version(&self) -> Option<String> {
+        self.inner.model_version()
+    }
+    fn inference_runtime_info(&self) -> Option<wenlan_types::responses::OnDeviceInferenceStatus> {
+        self.inner.inference_runtime_info()
     }
 }
 

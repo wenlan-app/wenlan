@@ -50,12 +50,12 @@ export function runMarkdownCommand(
   if (!isInlineCommand(command)) return false;
 
   const ranges = view.state.selection.ranges;
-  if (!ranges.every((range) => inlineSelectionIsSafe(view.state, range, command))) {
+  if (!ranges.every((range) => inlineSelectionIsSafe(view.state, visibleRange(view.state, range, command), command))) {
     return false;
   }
 
   const transaction = view.state.changeByRange((range) =>
-    inlineRangeChange(view.state, range, command),
+    inlineRangeChange(view.state, visibleRange(view.state, range, command), command),
   );
   view.dispatch({ ...transaction, annotations: isolateHistory.of("full") });
   view.focus();
@@ -94,6 +94,22 @@ function isHeadingCommand(
   );
 }
 
+/** The formatted text itself, when its hidden marks were picked along with it. */
+function visibleRange(state: EditorState, range: SelectionRange, command: InlineCommand): SelectionRange {
+  if (range.empty || command === "link") return range;
+  const { length } = inlineDelimiters(command)[0];
+  for (const [from, to] of [
+    [range.from + length, range.to - length],
+    [range.from + length, range.to],
+    [range.from, range.to - length],
+  ]) {
+    if (from >= to) continue;
+    const inner = range.anchor <= range.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from);
+    if (recognizedWrapper(state, inner, command)) return inner;
+  }
+  return range;
+}
+
 function inlineSelectionIsSafe(
   state: EditorState,
   range: SelectionRange,
@@ -107,6 +123,8 @@ function inlineSelectionIsSafe(
   if (command === "link") {
     return !selected.includes("]") && !selected.includes("\\") && !hasLineBreak(selected);
   }
+  // Half of a hidden pair: bold there would only add stray marks.
+  if (command === "bold" && selected.split("**").length % 2 === 0) return false;
   return !hasLineBreak(selected) && selected.trim().length > 0;
 }
 
