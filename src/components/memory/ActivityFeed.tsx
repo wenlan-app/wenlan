@@ -1134,7 +1134,12 @@ export default function ActivityFeed({
 
   const grouped = groupActivities(foldedActivities);
 
-  const agentLabelForMessage = agentFilter ? agents.get(agentFilter) : null;
+  // A team's side names the entry as its Who filter does; other sides as before.
+  const agentLabelForMessage = !agentFilter
+    ? null
+    : privateActivity || ownTeamIds
+    ? agents.get(agentFilter)
+    : (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents));
   const emptyReason = actionFilter
     ? agentLabelForMessage
       ? t("activity.empty.noActionFrom", {
