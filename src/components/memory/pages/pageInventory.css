@@ -187,6 +187,16 @@
 .notes-folder-context-menu > [role="menuitem"].is-danger { color: var(--mem-status-warning-text); }
 .notes-folder-create { margin: 4px 0 8px 18px; padding: 8px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-6); background: var(--mem-surface); }
 
+/* Where a dragged page would land: a folder's row, or the top level. */
+.notes-inventory-collection-row[data-drop="true"],
+.notes-inventory-panel--file-tree .notes-list-scroll[data-drop="true"] { background: var(--mem-indigo-bg); outline: 1px solid var(--mem-accent-page); outline-offset: -1px; border-radius: var(--mem-r-8); }
+
+/* A folder's name while it is typed: the row keeps its height and place. */
+.notes-folder-rename { display: grid; flex: 1; grid-template-columns: 18px minmax(0, 1fr); align-items: center; column-gap: 1px; min-width: 0; padding: 0 8px; }
+.notes-folder-rename input { width: 100%; min-width: 0; padding: 3px 6px; border: 1px solid var(--mem-accent-page); border-radius: var(--mem-r-5); background: var(--mem-bg); color: var(--mem-text); font: inherit; font-size: 14px; line-height: 20px; }
+.notes-folder-rename input:focus { outline: none; }
+.notes-folder-rename p { grid-column: 2; margin: 4px 0; font-size: 12px; line-height: 16px; color: var(--mem-status-danger-text); }
+
 @media (pointer: coarse) {
   .notes-inventory-scope,
   .notes-inventory-disclosure { min-height: 44px; }

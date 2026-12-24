@@ -410,6 +410,38 @@ impl MemoryDB {
         }
     }
 
+    /// Pages not in a file yet, meant for a folder that is gone, go to the
+    /// top level.
+    pub async fn clear_initial_folder_paths(&self, folder: &str) -> Result<u64, WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE page_draft_create_requests SET folder_path = ''
+             WHERE folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) = ?1 || '/'",
+            libsql::params![folder],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("clear draft folder: {e}")))
+    }
+
+    /// Pages not in a file yet follow a renamed folder: where they were asked
+    /// to go is kept here until they are published.
+    pub async fn rename_initial_folder_paths(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<u64, WenlanError> {
+        let conn = self.conn.lock().await;
+        // By length, not LIKE: a folder name may hold % or _.
+        conn.execute(
+            "UPDATE page_draft_create_requests
+             SET folder_path = ?2 || substr(folder_path, length(?1) + 1)
+             WHERE folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) = ?1 || '/'",
+            libsql::params![from, to],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("rename draft folder: {e}")))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn create_page_draft_with_id_impl(
         &self,

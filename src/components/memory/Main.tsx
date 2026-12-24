@@ -1952,6 +1952,7 @@ export default function Main({
       onOpenPage={openWikiPage}
       onDeletePage={handleDirectoryNoteDeleted}
       onArchiveOpenPage={archiveOpenPage}
+      onSaveOpenPages={prepareForQuit}
       onRestorePage={handlePageRestored}
       onNavigate={() => setWikiDirectoryCloseRequest(request => request + 1)}
       onRevealRequest={() => setWikiDirectoryOpenRequest(request => request + 1)}
@@ -2230,6 +2231,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={prepareForQuit}
               onRestorePage={handlePageRestored}
             >
               {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : view.kind === "pages" ? <SectionListPage
@@ -2399,6 +2401,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={prepareForQuit}
               onRestorePage={handlePageRestored}
             >
             <PageDraftEditor
@@ -2456,6 +2459,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={prepareForQuit}
               onRestorePage={handlePageRestored}
             >
             <PageDetail
@@ -2505,6 +2509,7 @@ export default function Main({
               onOpenPage={openWikiPage}
               onDeletePage={handleDirectoryNoteDeleted}
               onArchiveOpenPage={archiveOpenPage}
+              onSaveOpenPages={prepareForQuit}
               onRestorePage={handlePageRestored}
             >
               {view.kind === "skill-tile"

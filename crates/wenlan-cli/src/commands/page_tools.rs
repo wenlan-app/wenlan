@@ -59,6 +59,21 @@ pub enum PageToolAction {
         /// Destination folder path.
         folder: String,
     },
+    /// Rename a folder; its pages, drafts and files follow (the rename_folder tool).
+    RenameFolder {
+        /// The folder's path, such as guides/mac.
+        folder: String,
+        /// The new name: one name, not a path.
+        name: String,
+    },
+    /// Delete a folder; its pages move to Archived pages (the delete_folder tool). Asks first.
+    DeleteFolder {
+        /// The folder's path, such as guides/mac.
+        folder: String,
+        /// Do not ask. A folder with pages you wrote is then left alone.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// List a page's versions, newest first (the get_page_revisions tool).
     History {
         /// The page's title, part of it, or its id.
@@ -626,6 +641,47 @@ pub fn run_pages(
                 show(format, quiet, &text)?;
             }
         }
+        PageToolAction::RenameFolder { folder, name } => {
+            let folder = folder.trim_matches('/');
+            let text =
+                session.call_text("rename_folder", json!({ "path": folder, "name": name }))?;
+            let now = super::tool::json_in(&text)
+                .ok()
+                .and_then(|v| v.get("path").and_then(Value::as_str).map(str::to_string));
+            match now {
+                Some(now) if !quiet && format == ResolvedFormat::Table => {
+                    println!("Renamed the folder {folder} to {now}.")
+                }
+                _ => show(format, quiet, &text)?,
+            }
+        }
+        PageToolAction::DeleteFolder { folder, yes } => {
+            let folder = folder.trim_matches('/');
+            let mut delete = |archive_pages: bool| {
+                session.call_text(
+                    "delete_folder",
+                    json!({ "path": folder, "archive_pages": archive_pages }),
+                )
+            };
+            let text = match delete(yes) {
+                Err(refused) => {
+                    if !agreed_to_archive(folder, &refused, quiet)?.ok_or(refused)? {
+                        return Ok(());
+                    }
+                    delete(true)?
+                }
+                Ok(text) => text,
+            };
+            let archived = super::tool::json_in(&text)
+                .ok()
+                .and_then(|v| v.get("archived_pages").and_then(Value::as_u64));
+            match archived {
+                Some(archived) if format == ResolvedFormat::Table => {
+                    show(format, quiet, &folder_deleted(folder, archived))?
+                }
+                _ => show(format, quiet, &text)?,
+            }
+        }
         PageToolAction::Move { page, folder } => {
             let id = resolve_page(&mut session, caller, &page)?;
             let current = read_page(&mut session, &id)?;
@@ -1113,6 +1169,68 @@ pub async fn memory_is_known(client: &crate::client::WenlanClient, id: &str) -> 
         crate::client::refusal_status(&error) == Some(reqwest::StatusCode::NOT_FOUND)
     });
     !not_found
+}
+
+/// After a refused folder delete: `None` when it was not refused for the
+/// pages it holds, otherwise whether the person agrees that they go to
+/// Archived pages. The count is in the daemon's sentence, which an AI tool's
+/// call and the person's own both carry.
+fn agreed_to_archive(folder: &str, refused: &anyhow::Error, quiet: bool) -> Result<Option<bool>> {
+    let said = format!("{refused:#}");
+    let Some(count) = said
+        .split_once("holds pages (")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(count, _)| count.parse::<u64>().ok())
+    else {
+        return Ok(None);
+    };
+    let pages = match count {
+        1 => "Its 1 page moves".to_string(),
+        count => format!("Its {count} pages move"),
+    };
+    let agreed = confirm(
+        &format!("Delete the folder \"{folder}\"? {pages} to Archived pages."),
+        false,
+        "delete",
+    )?;
+    if !agreed && !quiet {
+        println!("Nothing deleted.");
+    }
+    Ok(Some(agreed))
+}
+
+fn folder_deleted(folder: &str, archived: u64) -> String {
+    let pages = match archived {
+        0 => "It held no pages.".to_string(),
+        1 => "1 page is in Archived pages.".to_string(),
+        count => format!("{count} pages are in Archived pages."),
+    };
+    format!("Deleted the folder {folder}. {pages}")
+}
+
+/// `wenlan pages delete-folder` in the person's own terminal: theirs, as in
+/// the app, so pages they wrote may go to Archived pages too.
+pub async fn delete_folder_as_person(
+    client: &crate::client::WenlanClient,
+    folder: &str,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let folder = folder.trim_matches('/');
+    let deleted = match client.delete_folder_as_person(folder, false).await {
+        Err(refused) => {
+            if !agreed_to_archive(folder, &refused, quiet)?.ok_or(refused)? {
+                return Ok(());
+            }
+            client.delete_folder_as_person(folder, true).await?
+        }
+        Ok(deleted) => deleted,
+    };
+    let text = match format {
+        ResolvedFormat::Table => folder_deleted(folder, deleted.archived_pages as u64),
+        ResolvedFormat::Json => serde_json::to_string(&deleted)?,
+    };
+    show(format, quiet, &text)
 }
 
 /// Whether `wenlan memories confirm` is the person's own yes: no AI tool is

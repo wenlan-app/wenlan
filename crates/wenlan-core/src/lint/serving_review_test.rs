@@ -64,6 +64,8 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/remote-link/status"),
         (Method::Post, "/api/remote-link/notice/take"),
         (Method::Post, "/api/knowledge/folders"),
+        (Method::Post, "/api/knowledge/folders/rename"),
+        (Method::Post, "/api/knowledge/folders/delete"),
         (Method::Get, "/api/profile"),
         (Method::Get, "/api/agents"),
         (Method::Get, "/api/agents/{name}"),

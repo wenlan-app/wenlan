@@ -355,6 +355,103 @@ pub async fn current_layout(
     Ok(layout(&input))
 }
 
+/// Why a folder of the pages folder is not renamed or deleted on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderRefusal {
+    /// It is (or would become) this Space's folder.
+    Space(String),
+    /// It is (or would become) a team's folder.
+    Team(String),
+    /// It is, is in, or would become a linked vault's folder.
+    Vault(String),
+    /// Its name makes its pages Rules or Skills pages (UX-FIND-4).
+    Section(String),
+}
+
+impl FolderRefusal {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Space(_) => "space",
+            Self::Team(_) => "team",
+            Self::Vault(_) => "vault",
+            Self::Section(_) => "section",
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Space(name) | Self::Team(name) | Self::Vault(name) | Self::Section(name) => name,
+        }
+    }
+}
+
+/// [`folder_refusal`] for many folders at once, in their order.
+pub async fn folder_refusals(
+    db: &MemoryDB,
+    root: &Path,
+    folders: &[&str],
+) -> Result<Vec<Option<FolderRefusal>>, WenlanError> {
+    let vaults = vault_folders();
+    let input = layout_input(db, root, &crate::shared_space::settings_path(), &vaults).await?;
+    let layout = kept_layout(&input, is_on(root));
+    Ok(folders
+        .iter()
+        .map(|folder| refusal(folder, &layout, &vaults))
+        .collect())
+}
+
+/// Whether `folder` (a path in the pages folder) can be renamed or deleted
+/// on its own. Asked for the folder as it is and for its new path: a folder
+/// that takes a Space's name would hand its pages to that Space.
+pub async fn folder_refusal(
+    db: &MemoryDB,
+    root: &Path,
+    folder: &str,
+) -> Result<Option<FolderRefusal>, WenlanError> {
+    Ok(folder_refusals(db, root, &[folder]).await?.remove(0))
+}
+
+/// The Spaces whose folders stay as they are. With Space folders off only the
+/// teams' do: a teammate's edits land in the team's folder either way.
+fn kept_layout(input: &LayoutInput, on: bool) -> BTreeMap<String, String> {
+    let mut layout = layout(input);
+    layout.retain(|space, _| on || input.teams.contains_key(space));
+    layout
+}
+
+fn refusal(
+    folder: &str,
+    layout: &BTreeMap<String, String>,
+    vaults: &[String],
+) -> Option<FolderRefusal> {
+    let wanted = key(folder);
+    if let Some(vault) = vaults.iter().find(|vault| {
+        let vault = key(vault);
+        wanted == vault || wanted.starts_with(&format!("{vault}/"))
+    }) {
+        return Some(FolderRefusal::Vault(vault.clone()));
+    }
+    for (space, at) in layout {
+        if key(at) == wanted {
+            return Some(FolderRefusal::Space(space.clone()));
+        }
+        if let Some((team, _)) = at.split_once('/') {
+            if key(team) == wanted {
+                return Some(FolderRefusal::Team(team.to_string()));
+            }
+        }
+    }
+    let name = folder.rsplit('/').next().unwrap_or(folder);
+    crate::skill_grow::RULES_FOLDER_NAMES
+        .iter()
+        .chain(&SKILLS_FOLDER_NAMES)
+        .any(|section| name.eq_ignore_ascii_case(section))
+        .then(|| FolderRefusal::Section(name.to_string()))
+}
+
+/// The folder names whose pages are Skills, as in the app's `pageSections.ts`.
+const SKILLS_FOLDER_NAMES: [&str; 2] = ["Skills", "技能"];
+
 fn join(folder: &str, rest: &str) -> String {
     match (folder.is_empty(), rest.is_empty()) {
         (true, _) => rest.to_string(),

@@ -21,6 +21,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
                 .member_post(handle_create_knowledge_folder),
         )
         .route(
+            "/api/knowledge/folders/rename",
+            post(handle_rename_knowledge_folder),
+        )
+        .route(
+            "/api/knowledge/folders/delete",
+            post(handle_delete_knowledge_folder),
+        )
+        .route(
             "/api/linked-vaults",
             get(handle_list_linked_vaults)
                 .post(handle_link_vault)
@@ -607,18 +615,25 @@ pub async fn handle_list_knowledge_folders(
         }));
     };
     let folders = if scope == wenlan_core::read_scope::ReadScope::Global {
-        tokio::task::spawn_blocking(move || {
-            wenlan_core::export::knowledge::list_knowledge_folders(&root)
+        let listed_root = root.clone();
+        let listed = tokio::task::spawn_blocking(move || {
+            wenlan_core::export::knowledge::list_knowledge_folders(&listed_root)
         })
         .await
-        .map_err(|e| ServerError::Internal(e.to_string()))??
-        .into_iter()
-        .map(|f| KnowledgeFolderEntry {
-            path: f.path,
-            parent_path: f.parent_path,
-            name: f.name,
-        })
-        .collect()
+        .map_err(|e| ServerError::Internal(e.to_string()))??;
+        let paths: Vec<&str> = listed.iter().map(|f| f.path.as_str()).collect();
+        let kept = wenlan_core::space_folders::folder_refusals(&db, &root, &paths).await?;
+        listed
+            .into_iter()
+            .zip(kept)
+            .map(|(f, kept)| KnowledgeFolderEntry {
+                path: f.path,
+                parent_path: f.parent_path,
+                name: f.name,
+                kept_by: kept.as_ref().map(|kept| kept.kind().to_string()),
+                kept_name: kept.map(|kept| kept.name().to_string()),
+            })
+            .collect()
     } else {
         let pages = db.list_pages_scoped("active", i64::MAX, 0, &scope).await?;
         let pages = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, pages).await?;
@@ -645,6 +660,8 @@ pub async fn handle_list_knowledge_folders(
                         path,
                         parent_path: components[..depth - 1].join("/"),
                         name: components[depth - 1].into(),
+                        kept_by: None,
+                        kept_name: None,
                     },
                 );
             }
@@ -718,6 +735,283 @@ pub async fn handle_create_knowledge_folder(
     .map_err(|e| ServerError::Internal(e.to_string()))??;
     Ok(crate::member_view::PageResponse::Local(
         wenlan_types::responses::CreateKnowledgeFolderResponse { path },
+    ))
+}
+
+/// A folder change the person can act on: a stable `code` for the app to word
+/// in their language, and a sentence with the next step for the CLI and tools.
+fn folder_error(status: axum::http::StatusCode, code: &str, error: String) -> ServerError {
+    ServerError::Structured {
+        status,
+        body: serde_json::json!({ "error": error, "code": code }),
+    }
+}
+
+/// Why this folder keeps its own name, and where it is changed instead.
+fn folder_kept(refusal: wenlan_core::space_folders::FolderRefusal) -> ServerError {
+    use wenlan_core::space_folders::FolderRefusal;
+    let (code, error) = match refusal {
+        FolderRefusal::Space(name) => (
+            "folder_is_space",
+            format!("This folder belongs to the Space “{name}”. Change the Space instead; its folder follows."),
+        ),
+        FolderRefusal::Team(name) => (
+            "folder_is_team",
+            format!("This folder belongs to the team “{name}”. Change the team instead; its folder follows."),
+        ),
+        FolderRefusal::Vault(name) => (
+            "folder_is_vault",
+            format!("This folder is part of the linked vault “{name}”. Change it in that vault."),
+        ),
+        FolderRefusal::Section(name) => (
+            "folder_is_section",
+            format!("Wenlan reads the pages in “{name}” as rules or skills, so this folder stays. Move or delete its pages instead."),
+        ),
+    };
+    folder_error(axum::http::StatusCode::CONFLICT, code, error)
+}
+
+/// POST /api/knowledge/folders/rename
+///
+/// Rename one folder where it is; every page, draft and file in it follows.
+/// The owner only: a team member's call never reaches this route.
+pub async fn handle_rename_knowledge_folder(
+    axum::extract::State(state): axum::extract::State<SharedState>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    Json(req): Json<wenlan_types::requests::RenameKnowledgeFolderRequest>,
+) -> Result<Json<wenlan_types::responses::RenameKnowledgeFolderResponse>, ServerError> {
+    use axum::http::StatusCode;
+    use wenlan_core::{space_folders::folder_refusal, WenlanError};
+    let (db, root) = {
+        let s = state.read().await;
+        (
+            s.db.clone().ok_or(ServerError::DbNotInitialized)?,
+            s.lint_config.page_root().map(std::path::Path::to_path_buf),
+        )
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    if scope != wenlan_core::read_scope::ReadScope::Global {
+        return Err(ServerError::ValidationError(
+            "A connection limited to one Space cannot rename folders. Rename it from a connection without that limit.".into(),
+        ));
+    }
+    let root = root
+        .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
+    let folder = req.path.trim_matches('/').to_string();
+    let name = req.name.trim().to_string();
+    if let Some(refusal) = folder_refusal(&db, &root, &folder).await? {
+        return Err(folder_kept(refusal));
+    }
+    let renamed = match folder.rsplit_once('/') {
+        Some((parent, _)) => format!("{parent}/{name}"),
+        None => name.clone(),
+    };
+    if folder_refusal(&db, &root, &renamed).await?.is_some() {
+        return Err(folder_error(
+            StatusCode::CONFLICT,
+            "folder_name_reserved",
+            format!("Wenlan uses the folder name “{name}” for something else. Pick another name."),
+        ));
+    }
+    let projection_write = db.begin_page_projection_write();
+    let from = folder.clone();
+    let wanted = name.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        let _projection_write = projection_write;
+        wenlan_core::export::knowledge::rename_knowledge_folder(&root, &from, &wanted)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?
+    .map_err(|error| match error {
+        WenlanError::NotFound(_) => folder_error(
+            StatusCode::NOT_FOUND,
+            "folder_missing",
+            format!("There is no folder “{folder}”. List the folders and use a path from there."),
+        ),
+        WenlanError::Conflict(code) if code == "knowledge_path_collision" => folder_error(
+            StatusCode::CONFLICT,
+            "folder_name_taken",
+            format!("“{name}” is already there. Pick another name."),
+        ),
+        WenlanError::Conflict(code) if code == "knowledge_folder_busy" => folder_error(
+            StatusCode::CONFLICT,
+            "folder_busy",
+            "Wenlan is still archiving a page. Try again in a moment.".into(),
+        ),
+        WenlanError::Validation(_) => folder_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "folder_name_invalid",
+            format!("“{name}” can't be a folder name here. Pick another, without / \\ : * ? \" < > | and without a dot at the start or end."),
+        ),
+        error => error.into(),
+    })?;
+    // The files have moved, so this never undoes the rename. A draft that
+    // missed it says on publishing that its folder is gone.
+    if let Err(error) = db.rename_initial_folder_paths(&folder, &path).await {
+        tracing::warn!("renamed a folder but its drafts keep the old path: {error}");
+    }
+    Ok(Json(
+        wenlan_types::responses::RenameKnowledgeFolderResponse { path },
+    ))
+}
+
+/// POST /api/knowledge/folders/delete
+///
+/// Delete one folder and the folders in it. Pages in it go to Archived pages,
+/// and only when the caller says so; a file that is not a page keeps the
+/// folder. Everything is checked before the first page is archived.
+pub async fn handle_delete_knowledge_folder(
+    axum::extract::State(state): axum::extract::State<SharedState>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    headers: axum::http::HeaderMap,
+    Json(req): Json<wenlan_types::requests::DeleteKnowledgeFolderRequest>,
+) -> Result<Json<wenlan_types::responses::DeleteKnowledgeFolderResponse>, ServerError> {
+    use axum::http::StatusCode;
+    use wenlan_core::{export::knowledge, space_folders, WenlanError};
+    let (db, root) = {
+        let s = state.read().await;
+        (
+            s.db.clone().ok_or(ServerError::DbNotInitialized)?,
+            s.lint_config.page_root().map(std::path::Path::to_path_buf),
+        )
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    if scope != wenlan_core::read_scope::ReadScope::Global {
+        return Err(ServerError::ValidationError(
+            "A connection limited to one Space cannot delete folders. Delete it from a connection without that limit.".into(),
+        ));
+    }
+    let root = root
+        .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
+    let folder = req.path.trim_matches('/').to_string();
+    let missing = || {
+        folder_error(
+            StatusCode::NOT_FOUND,
+            "folder_missing",
+            format!("There is no folder “{folder}”. List the folders and use a path from there."),
+        )
+    };
+    let (contents, folders) = {
+        let (root, folder) = (root.clone(), folder.clone());
+        tokio::task::spawn_blocking(move || {
+            let contents = knowledge::knowledge_folder_contents(&root, &folder)?;
+            let under = format!("{folder}/");
+            let folders: Vec<String> = knowledge::list_knowledge_folders(&root)?
+                .into_iter()
+                .map(|entry| entry.path)
+                .filter(|path| *path == folder || path.starts_with(&under))
+                .collect();
+            Ok::<_, WenlanError>((contents, folders))
+        })
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .map_err(|error| match error {
+            WenlanError::NotFound(_) | WenlanError::Validation(_) => missing(),
+            error => error.into(),
+        })?
+    };
+    let paths: Vec<&str> = folders.iter().map(String::as_str).collect();
+    if let Some(kept) = space_folders::folder_refusals(&db, &root, &paths)
+        .await?
+        .into_iter()
+        .flatten()
+        .next()
+    {
+        return Err(folder_kept(kept));
+    }
+    if let Some(first) = contents.others.first() {
+        let count = contents.others.len();
+        return Err(ServerError::Structured {
+            status: StatusCode::CONFLICT,
+            body: serde_json::json!({
+                "error": format!("“{folder}” holds files that are not pages ({count}, such as {first}). Move them out first, then delete it."),
+                "code": "folder_has_files",
+                "files": count,
+            }),
+        });
+    }
+    let stays = || {
+        folder_error(
+            StatusCode::CONFLICT,
+            "folder_page_stays",
+            format!("A page in “{folder}” can't be archived, so the folder stays. Move that page out first, then delete it."),
+        )
+    };
+    let mut persons = 0;
+    for id in &contents.pages {
+        match crate::page_routes::folder_page_kept(&db, &headers, id).await? {
+            Some(crate::page_routes::FolderPageKept::Stays) => return Err(stays()),
+            Some(crate::page_routes::FolderPageKept::Persons) => persons += 1,
+            None => {}
+        }
+    }
+    if persons > 0 {
+        return Err(folder_error(
+            StatusCode::CONFLICT,
+            "folder_has_persons_pages",
+            format!("“{folder}” holds pages with the person's own writing or locked for their review ({persons}), so only they can delete it: from the folder's menu in Wenlan, or by running `wenlan pages delete-folder` in their own terminal. Nothing was changed."),
+        ));
+    }
+    let count = contents.pages.len();
+    if count > 0 && !req.archive_pages {
+        return Err(ServerError::Structured {
+            status: StatusCode::CONFLICT,
+            body: serde_json::json!({
+                "error": format!("“{folder}” holds pages ({count}). Deleting it moves them to Archived pages, where each can be restored. Ask the person, then send this again with archive_pages set to true."),
+                "code": "folder_has_pages",
+                "pages": count,
+            }),
+        });
+    }
+    let busy = || {
+        folder_error(
+            StatusCode::CONFLICT,
+            "folder_busy",
+            format!("“{folder}” is still there: something in it changed or could not be moved yet. Pages already archived stay in Archived pages. Try again in a moment."),
+        )
+    };
+    let under = format!("{folder}/");
+    let mut archived_pages = 0;
+    for id in &contents.pages {
+        // A page moved out since the folder was read is not the folder's any more.
+        let here = {
+            let (root, id) = (root.clone(), id.clone());
+            tokio::task::spawn_blocking(move || knowledge::recorded_page_file(&root, &id))
+                .await
+                .map_err(|e| ServerError::Internal(e.to_string()))??
+        };
+        if !here.is_some_and(|file| file.starts_with(&under)) {
+            continue;
+        }
+        match crate::page_routes::archive_folder_page(&state, &db, &root, &headers, id).await {
+            Ok(true) => archived_pages += 1,
+            Ok(false) => return Err(busy()),
+            Err(error) => {
+                tracing::warn!("folder delete stopped at page {id}: {error}");
+                return Err(busy());
+            }
+        }
+    }
+    let projection_write = db.begin_page_projection_write();
+    let gone = folder.clone();
+    tokio::task::spawn_blocking(move || {
+        let _projection_write = projection_write;
+        knowledge::delete_empty_knowledge_folder(&root, &gone)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?
+    .map_err(|error| {
+        tracing::warn!("folder delete left the folder in place: {error}");
+        busy()
+    })?;
+    if let Err(error) = db.clear_initial_folder_paths(&folder).await {
+        tracing::warn!("deleted a folder but its drafts keep the old path: {error}");
+    }
+    Ok(Json(
+        wenlan_types::responses::DeleteKnowledgeFolderResponse {
+            path: folder,
+            archived_pages,
+        },
     ))
 }
 

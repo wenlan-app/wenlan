@@ -9613,6 +9613,55 @@ pub async fn knowledge_folder_create(
         .await
 }
 #[tauri::command]
+pub async fn knowledge_folder_rename(
+    state: tauri::State<'_, State>,
+    path: String,
+    name: String,
+) -> Result<responses::RenameKnowledgeFolderResponse, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json(
+            "/api/knowledge/folders/rename",
+            &requests::RenameKnowledgeFolderRequest { path, name },
+        )
+        .await
+}
+#[tauri::command]
+pub async fn knowledge_folder_delete(
+    state: tauri::State<'_, State>,
+    path: String,
+    archive_pages: bool,
+) -> Result<responses::DeleteKnowledgeFolderResponse, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json_as_person(
+            "/api/knowledge/folders/delete",
+            &requests::DeleteKnowledgeFolderRequest {
+                path,
+                archive_pages,
+            },
+        )
+        .await
+}
+#[tauri::command]
+pub async fn page_set_space(
+    state: tauri::State<'_, State>,
+    id: String,
+    space: Option<String>,
+    expected_version: i64,
+) -> Result<responses::SetPageSpaceResponse, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json(
+            &format!("/api/pages/{}/space", percent_encode_path_segment(&id)),
+            &requests::SetPageSpaceRequest {
+                space,
+                expected_version,
+            },
+        )
+        .await
+}
+#[tauri::command]
 pub async fn page_move(
     state: tauri::State<'_, State>,
     id: String,

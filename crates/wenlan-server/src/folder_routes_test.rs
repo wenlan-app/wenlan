@@ -309,3 +309,256 @@ async fn scoped_folder_listing_uses_authoritative_page_fields_for_live_files() {
         vec!["Ordinary", "Ordinary/Nested"]
     );
 }
+
+/// A daemon over an empty pages folder, and a POST that answers status + body.
+async fn folder_daemon() -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    crate::state::SharedState,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        wenlan_core::db::MemoryDB::new(tmp.path(), Arc::new(wenlan_core::events::NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    let root = tmp.path().join("pages");
+    std::fs::create_dir(&root).unwrap();
+    let state = Arc::new(RwLock::new(ServerState {
+        db: Some(db),
+        lint_config: LintServerConfig::new(vec![], Some(root.clone())),
+        ..Default::default()
+    }));
+    (tmp, root, state)
+}
+
+async fn post(
+    state: &crate::state::SharedState,
+    uri: &str,
+    body: serde_json::Value,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    post_as(state, uri, body, "").await
+}
+
+/// [`post`] with the caller header set: `person`, or empty for an AI tool.
+async fn post_as(
+    state: &crate::state::SharedState,
+    uri: &str,
+    body: serde_json::Value,
+    caller: &str,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    use tower::ServiceExt;
+    let response = crate::router::build_router(state.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header(wenlan_types::requests::CALLER_HEADER, caller)
+                .header(
+                    wenlan_types::requests::PERSON_KEY_HEADER,
+                    crate::person_key::test_key(),
+                )
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn renaming_a_folder_takes_its_drafts_along_and_says_why_when_it_cannot() {
+    let (_tmp, root, state) = folder_daemon().await;
+    for folder in ["Work/Deep", "Taken", "Rules"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let db = state.read().await.db.clone().unwrap();
+    let draft = "page_00000000-0000-4000-8000-000000000fc1";
+    db.create_page_draft_with_id_in_registered_space_and_folder(
+        draft,
+        "Plan",
+        "Body",
+        None,
+        "Work/Deep",
+    )
+    .await
+    .unwrap();
+
+    for (path, name, status, code) in [
+        ("Work", "taken", 409, "folder_name_taken"),
+        ("Work", "a/b", 422, "folder_name_invalid"),
+        ("Work", "Skills", 409, "folder_name_reserved"),
+        ("Rules", "Other", 409, "folder_is_section"),
+        ("Gone", "Other", 404, "folder_missing"),
+    ] {
+        let (got, body) = post(
+            &state,
+            "/api/knowledge/folders/rename",
+            serde_json::json!({ "path": path, "name": name }),
+        )
+        .await;
+        assert_eq!((got.as_u16(), body["code"].as_str()), (status, Some(code)));
+        assert!(body["error"].as_str().unwrap().ends_with('.'), "{body}");
+    }
+    assert!(root.join("Work/Deep").is_dir());
+
+    // The app offers no rename where the answer would be no.
+    let Json(crate::member_view::PageResponse::Local(listed)) = Json(
+        handle_list_knowledge_folders(
+            State(state.clone()),
+            SpaceHeader(None),
+            Default::default(),
+            TruthView::automatic(),
+            Query(Default::default()),
+        )
+        .await
+        .unwrap(),
+    ) else {
+        panic!("owner view")
+    };
+    let kept: Vec<_> = listed
+        .folders
+        .iter()
+        .filter_map(|folder| Some((folder.path.as_str(), folder.kept_by.as_deref()?)))
+        .collect();
+    assert_eq!(kept, [("Rules", "section")]);
+
+    let (status, body) = post(
+        &state,
+        "/api/knowledge/folders/rename",
+        serde_json::json!({ "path": "Work", "name": " Job " }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(body["path"], "Job");
+    assert!(root.join("Job/Deep").is_dir() && !root.join("Work").exists());
+    assert_eq!(
+        db.page_initial_folder_path(draft).await.unwrap(),
+        "Job/Deep"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_files() {
+    let (_tmp, root, state) = folder_daemon().await;
+    let db = state.read().await.db.clone().unwrap();
+    std::fs::create_dir_all(root.join("Work/Deep")).unwrap();
+    std::fs::create_dir_all(root.join("Empty/Inner")).unwrap();
+    std::fs::create_dir_all(root.join("Notes/Rules")).unwrap();
+    let id = "page_00000000-0000-4000-8000-000000000fd1";
+    let waiting = "page_00000000-0000-4000-8000-000000000fd2";
+    let stuck = "page_00000000-0000-4000-8000-000000000fd3";
+    for id in [id, waiting, stuck] {
+        db.create_page_draft_with_id_in_registered_space_and_folder(
+            id,
+            id,
+            "Body",
+            None,
+            "Work/Deep",
+        )
+        .await
+        .unwrap();
+    }
+    for id in [id, stuck] {
+        let version = db.get_page(id).await.unwrap().unwrap().version;
+        let wenlan_core::pages::PageDraftPublishOutcome::Published(page) =
+            db.publish_page_draft(id, version).await.unwrap()
+        else {
+            panic!("publish")
+        };
+        wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root.clone(), &db)
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap();
+    }
+    let delete = |path: &'static str, archive_pages: bool| {
+        let state = state.clone();
+        async move {
+            let body = serde_json::json!({ "path": path, "archive_pages": archive_pages });
+            let uri = "/api/knowledge/folders/delete";
+            let (status, body) = post_as(&state, uri, body, "person").await;
+            (status.as_u16(), body)
+        }
+    };
+
+    // Nothing in it: it goes at once, inner folders too.
+    let (status, body) = delete("Empty", false).await;
+    assert_eq!(
+        (status, &body["archived_pages"]),
+        (200, &0.into()),
+        "{body}"
+    );
+    assert!(!root.join("Empty").exists());
+
+    // A folder Wenlan reads as rules stays, also from one level up.
+    let (status, body) = delete("Notes", true).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("folder_is_section"))
+    );
+    assert_eq!(delete("Gone", false).await.0, 404);
+    assert_eq!(delete("", true).await.0, 404);
+
+    // A page in it: refused with the count until told.
+    let (status, body) = delete("Work", false).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("folder_has_pages"))
+    );
+    assert_eq!(body["pages"], 2);
+    // `wenlan pages delete-folder` reads the number from the sentence.
+    assert!(body["error"].as_str().unwrap().contains("holds pages (2)"));
+
+    // A file of the person's keeps the folder, and no page is touched.
+    std::fs::write(root.join("Work/photo.png"), b"theirs").unwrap();
+    let (status, body) = delete("Work", true).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("folder_has_files"))
+    );
+    assert_eq!(db.get_page(id).await.unwrap().unwrap().status, "active");
+    std::fs::remove_file(root.join("Work/photo.png")).unwrap();
+
+    // The person wrote them, so an AI tool may not, and nothing has moved.
+    let (status, body) = post(
+        &state,
+        "/api/knowledge/folders/delete",
+        serde_json::json!({ "path": "Work", "archive_pages": true }),
+    )
+    .await;
+    assert_eq!(
+        (status.as_u16(), body["code"].as_str()),
+        (409, Some("folder_has_persons_pages"))
+    );
+    assert_eq!(db.get_page(id).await.unwrap().unwrap().status, "active");
+
+    // A page whose archive stopped before its file moved does not hold the
+    // folder: the next delete finishes it.
+    wenlan_core::post_write::archive_page_as(
+        &db,
+        stuck,
+        wenlan_core::post_write::PageRemover::Person,
+        &wenlan_core::read_scope::ReadScope::Global,
+    )
+    .await
+    .unwrap();
+    let (status, body) = delete("Work", true).await;
+    assert_eq!(
+        (status, &body["archived_pages"]),
+        (200, &2.into()),
+        "{body}"
+    );
+    assert!(!root.join("Work").exists());
+    let archived = db.get_page(id).await.unwrap().unwrap();
+    assert_eq!(
+        (archived.status.as_str(), archived.content.trim()),
+        ("archived", "Body")
+    );
+    // A draft meant for the folder goes to the top level.
+    assert_eq!(db.page_initial_folder_path(waiting).await.unwrap(), "");
+}

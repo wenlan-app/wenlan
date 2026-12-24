@@ -376,6 +376,86 @@ fn pages_move_makes_the_missing_folder_first() {
 }
 
 #[test]
+fn pages_rename_folder_says_where_the_folder_is_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(dir.path(), &[text("{\"path\":\"guides/arm\"}")]);
+    cli(&mcp)
+        .args([
+            "--format",
+            "table",
+            "pages",
+            "rename-folder",
+            "/guides/mac/",
+            "arm",
+        ])
+        .assert()
+        .success()
+        .stdout("Renamed the folder guides/mac to guides/arm.\n");
+    let sent = calls(dir.path());
+    assert_eq!(sent[0]["name"], "rename_folder");
+    assert_eq!(
+        sent[0]["arguments"],
+        json!({ "path": "guides/mac", "name": "arm" })
+    );
+}
+
+#[test]
+fn pages_delete_folder_asks_and_says_where_its_pages_went() {
+    // An empty folder goes without a question.
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[text("{\"path\":\"guides\",\"archived_pages\":0}")],
+    );
+    cli(&mcp)
+        .args(["--format", "table", "pages", "delete-folder", "guides"])
+        .assert()
+        .success()
+        .stdout("Deleted the folder guides. It held no pages.\n");
+    assert_eq!(
+        calls(dir.path())[0]["arguments"],
+        json!({ "path": "guides", "archive_pages": false })
+    );
+
+    // One with pages asks, with their number.
+    let dir = tempfile::tempdir().unwrap();
+    let mut held = text("The folder was not deleted. “guides” holds pages (2). Deleting it moves them to Archived pages.");
+    held["isError"] = json!(true);
+    let mcp = stand_in(dir.path(), &[held]);
+    cli(&mcp)
+        .args(["pages", "delete-folder", "guides"])
+        .assert()
+        .failure()
+        .stderr(
+            predicate::str::contains("Its 2 pages move to Archived pages.")
+                .and(predicate::str::contains("--yes")),
+        );
+    assert_eq!(calls(dir.path()).len(), 1);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[text("{\"path\":\"guides\",\"archived_pages\":2}")],
+    );
+    cli(&mcp)
+        .args([
+            "--format",
+            "table",
+            "pages",
+            "delete-folder",
+            "guides/",
+            "-y",
+        ])
+        .assert()
+        .success()
+        .stdout("Deleted the folder guides. 2 pages are in Archived pages.\n");
+    assert_eq!(
+        calls(dir.path())[0]["arguments"],
+        json!({ "path": "guides", "archive_pages": true })
+    );
+}
+
+#[test]
 fn memories_forget_asks_and_confirm_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let mcp = stand_in(dir.path(), &[]);
