@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { rememberCurrentView } from "../../lib/currentView";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -839,9 +840,59 @@ describe("Main published PageDetail navigation guards", () => {
       await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
       expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull();
       expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
+      // A team opens on its Activity, also when it shows a page of its own.
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      const shell = document.querySelector<HTMLElement>(".memory-shell")!;
+      expect(shell.dataset.side).toBe("team");
+      await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+      await waitFor(() => expect(screen.queryByTestId("activity-feed")).toBeNull());
       await pickSide(user, "Private");
       await screen.findByRole("region", { name: "Right pages" });
       expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(shell.dataset.side).toBeUndefined();
+      await pickSide(user, "Acme");
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      await pickSide(user, "Private");
+      expect(await screen.findAllByTestId("page-detail")).toHaveLength(2);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("an app start on a team opens its Activity, while a link or Private opens as before", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { unmount } = renderMain({});
+      expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
+      unmount();
+      const link = renderMain({ initialPageId: "page-one" });
+      expect(await screen.findByTestId("page-detail")).toBeInTheDocument();
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      // A refresh of this browser tab keeps what it showed (UX-HOME-8).
+      link.unmount();
+      const refreshed = renderMain({});
+      expect(await screen.findByTestId("page-detail")).toBeInTheDocument();
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      // Also when what it showed was the team's home.
+      refreshed.unmount();
+      rememberCurrentView({ kind: "home" });
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Acme/ });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("with the new sidebar off, an app start on a team opens as before and wears no team tint", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Acme/ });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBeUndefined();
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

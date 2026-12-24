@@ -375,6 +375,7 @@ export default function Main({
   // The example wiki is a wiki to browse, so it opens on its pages.
   const [restoredView] = useState<View | null>(() =>
     initialMemoryId || initialPageId || initialView || exampleWikiActive() ? null : readCurrentView());
+  const [startsFresh] = useState(() => !initialMemoryId && !initialPageId && !initialView && !exampleWikiActive() && restoredView === null);
   const [view, setView] = useState<View>(
     initialMemoryId ? { kind: "memory", sourceId: initialMemoryId }
     : initialPageId ? { kind: "page", pageId: initialPageId }
@@ -1506,7 +1507,10 @@ export default function Main({
       scope.setScope(key);
       if (!inSettings) {
         focusPrimaryGroup();
-        showView(kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
+        // A team always opens on its Activity, its tabs kept beside it; Private
+        // goes back to what it showed.
+        showView(key !== SCOPE_PRIVATE ? { kind: "activity" }
+          : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
       }
       settled();
     }, () => { settled(); onRefused?.(); }, true);
@@ -1516,8 +1520,11 @@ export default function Main({
   // goes back to the side they belong to; if that side is gone, they stay open.
   useEffect(() => {
     if (!newSidebarOn || scopeBlocked(scope)) return;
-    if (workspaceSide.current === null) workspaceSide.current = side;
-    else if (workspaceSide.current !== side) {
+    if (workspaceSide.current === null) {
+      workspaceSide.current = side;
+      // An app start on a team opens its Activity; a link or a refresh keeps what it named.
+      if (side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
+    } else if (workspaceSide.current !== side) {
       const from = workspaceSide.current;
       switchSide(side, () => {
         if (from === SCOPE_PRIVATE || scope.teams.some(team => team.key === from)) scope.setScope(from);
@@ -1979,6 +1986,7 @@ export default function Main({
     <div
       className="memory-shell h-screen w-full"
       data-new-sidebar={newSidebarOn || undefined}
+      data-side={newSidebarOn && teamSide ? "team" : undefined}
       data-sidebar-layout={sidebarLayout}
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}
