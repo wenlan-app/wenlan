@@ -1435,6 +1435,7 @@ export default function PageDetail({
       const result = await fixPageRange(originPageId, { expectedVersion: current.version, ...range, note });
       // Where the keys are now: the page drawn again for the fix loses them.
       const takeKeys = fixNowKeysFree(document);
+      const inText = Boolean(document.activeElement?.closest(".cm-content"));
       const before = shown.slice(from, to);
       const after = prepareMarkdownSource(result.replacement).editorDocument;
       // Still working until the fixed version is the one on screen.
@@ -1447,7 +1448,7 @@ export default function PageDetail({
       }
       setFixNowFor(originPageId, {
         phase: "idle", pinned: null, error: null, draft: "",
-        done: { from, to: from + after.length, before, takeKeys, content: current.content, fromVersion: current.version, version: result.version },
+        done: { from, to: from + after.length, before, takeKeys, inText, content: current.content, fromVersion: current.version, version: result.version },
       });
     } catch (error) {
       if (error instanceof FixPageRangeError && error.code !== "fix_page_changed") return fail(fixNowMessage(error));

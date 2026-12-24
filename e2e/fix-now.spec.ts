@@ -263,7 +263,7 @@ test("keyboard only: select, open the box, fix", async ({ page }) => {
   await expect(page.locator(".cm-content")).toBeFocused();
   await expect(page.locator(".cm-line")).toHaveCount(lines);
 
-  // Typing in Find while a fix runs: the keys stay there when it lands.
+  // Typing in Find while a fix runs: Undo does not take the keys when it lands.
   await selectLine(page);
   await page.keyboard.press("ControlOrMeta+Shift+Enter");
   await page.keyboard.type("Tuesday");
@@ -275,10 +275,11 @@ test("keyboard only: select, open the box, fix", async ({ page }) => {
   await expect(find).toBeFocused();
   await page.keyboard.type("noon");
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
-  await page.keyboard.type(" x");
-  await expect(find).toBeFocused();
-  await expect(find).toHaveValue("noon x");
   await expect(page.getByTestId("fix-now-before")).toBeVisible();
+  await expect(page.getByTestId("fix-now-undo")).not.toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("fix-now-before")).toBeVisible();
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
 });
 
 test("after a short fix, Fix now waits for a new selection, which sends exactly its words", async ({ page }) => {

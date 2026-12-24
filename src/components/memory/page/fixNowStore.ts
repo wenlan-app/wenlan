@@ -20,6 +20,7 @@ export interface FixNowEntry {
     readonly to: number;
     readonly before: string;
     readonly takeKeys?: boolean;
+    readonly inText?: boolean;
     readonly content: string;
     readonly fromVersion: number;
     readonly version: number;

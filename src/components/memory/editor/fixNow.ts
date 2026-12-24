@@ -36,6 +36,8 @@ export interface FixNowDone {
   /** The keys were free (on the page itself or in the box) when the answer
    * came, so Undo may take them once the fix shows. */
   readonly takeKeys?: boolean;
+  /** The caret was in the page text when the answer came: it goes back there. */
+  readonly inText?: boolean;
 }
 
 export interface FixNowSettings {
@@ -143,7 +145,6 @@ function openable(state: EditorState): { from: number; to: number } | null {
 function focusIsFree(view: EditorView): boolean {
   return fixNowKeysFree(view.dom.ownerDocument);
 }
-
 
 /** When each Fixed strip first showed, so a key already down then does not press it. */
 const stripShownAt = new WeakMap<FixNowDone, number>();
@@ -449,7 +450,9 @@ const settleWatcher = ViewPlugin.fromClass(class {
       const at = Math.min(done.to, view.state.doc.length);
       const { main } = view.state.selection;
       if (!main.empty || main.head !== at) view.dispatch({ selection: { anchor: at } });
-      if (done.takeKeys !== false && focusIsFree(view)) view.dom.querySelector<HTMLElement>(".cm-fix-now-undo")?.focus();
+      if (!focusIsFree(view)) return;
+      if (done.takeKeys !== false) view.dom.querySelector<HTMLElement>(".cm-fix-now-undo")?.focus();
+      else if (done.inText) view.focus();
     });
   }
 
