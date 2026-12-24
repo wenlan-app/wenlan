@@ -95,6 +95,9 @@ no AI session around it.
   the library itself; that protection is left to the operating system's login
   and disk encryption, where the person has them on. Decided by the maintainer on 2026-12-24: accepted, and no
   library encryption is planned.
+- **A local program slowing Wenlan down or stopping it.** A program on the
+  person's computer can use up the machine or stop other programs; Wenlan does
+  not try to prevent that. Decided by the maintainer on 2026-12-24.
 - **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
   Docker image). Whoever did that owns the access control; the Docker file warns
   about it.
@@ -113,7 +116,8 @@ no AI session around it.
 The code and docs do not settle these. Until the maintainer answers, treat a
 concern here as a question for him, not as a finding and not as accepted.
 
-- A local program slowing Wenlan down or stopping it.
+Nothing is waiting here right now. A concern that is in no list on this page
+still goes to the maintainer once, and its answer is added to the page.
 
 ## Limits the project already states
 
