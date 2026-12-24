@@ -123,6 +123,7 @@ mod tests {
 
     fn mk_result(id: &str, source_id: &str, score: f32) -> SearchResult {
         SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),

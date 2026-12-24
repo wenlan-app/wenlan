@@ -28454,6 +28454,7 @@ impl MemoryDB {
             None
         };
         Ok(SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -33597,6 +33598,7 @@ impl MemoryDB {
             let source_id = format!("obs_{}", id);
 
             results.push(SearchResult {
+                waiting_for_update: false,
                 on_hold: None,
                 matched_section: None,
                 basis: Vec::new(),
@@ -33672,6 +33674,7 @@ impl MemoryDB {
             .map(|dt| dt.timestamp())
             .unwrap_or(0);
         SearchResult {
+            waiting_for_update: page.stale_reason.is_some(),
             on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
@@ -34154,6 +34157,7 @@ impl MemoryDB {
     /// score; they ride the prelude, never the rerank pool).
     fn search_result_from_summary(node: SummaryNode) -> SearchResult {
         SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
