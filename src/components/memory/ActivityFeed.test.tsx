@@ -924,14 +924,18 @@ describe("private Activity", () => {
   });
 
   it("lets a run of saves stand for your edits of its page across the run", async () => {
-    activityMock.mockResolvedValue([change(1, 10, "person"), change(2, 210, "person"), change(3, 700, "person"), change(4, 300, "codex")]);
+    activityMock.mockResolvedValue([
+      change(1, 10, "person"), change(2, 210, "person"), change(3, 700, "person"), change(4, 300, "codex"),
+      // Archiving the page is no save: it keeps its row.
+      { ...change(5, 100, "person"), action: "page_archive" },
+    ]);
     versionsMock.mockResolvedValue([{ ...save("p1", 5, 10), first_version: 3, first_at: now - 250 }]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
     await screen.findByRole("button", { name: "See what changed" });
     // The run's row, an edit from before the run, and the tool's edit.
-    expect(writers()).toEqual(["by you", "by Codex", "by you"]);
+    expect(writers()).toEqual(["by you", "by you", "by Codex", "by you"]);
   });
 
   it("counts a save as new until it was shown on an earlier visit, by page and version", async () => {

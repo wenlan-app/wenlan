@@ -519,7 +519,7 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): S
     if (closest) taken.add(closest);
     if (save.first_at === undefined) continue;
     for (const item of events) {
-      if (item.action !== "page_grow" && !taken.has(item) && isThePerson(item.agent_name)
+      if (["page_create", "page_update"].includes(item.action) && !taken.has(item) && isThePerson(item.agent_name)
         && item.timestamp >= save.first_at - 60 && item.timestamp <= save.at + 60
         && item.opens?.some((open) => open.kind === "page" && open.id === save.page_id)) taken.add(item);
     }
