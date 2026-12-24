@@ -163,6 +163,27 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
   });
 
+  it("never puts a teammate's tool under You, even one this computer lists as connected", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    agentsMock.mockResolvedValue([agent("claude-code", "Claude Code"), agent("codex@team-zed", "Codex")]);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now - 10, agent_name: "claude-code", action: "store", memory_titles: ["Mine wrote"] }),
+      activity({ id: 2, timestamp: now - 20, agent_name: "codex@team-zed", action: "store", memory_titles: ["Zed's tool wrote"] }),
+      activity({ id: 3, timestamp: now - 30, agent_name: "codex@team-me", action: "store", memory_titles: ["My team tool wrote"] }),
+    ]);
+    const teamShares = [{
+      kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Me",
+      members: [{ id: "me", name: "Me" }],
+    }] as unknown as NonNullable<React.ComponentProps<typeof ActivityFeed>["teamShares"]>;
+
+    renderActivityFeed(undefined, { spaces: ["Work"], teamShares });
+
+    const teammate = (await screen.findByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") })).closest("section")!;
+    expect(within(teammate).getByText(/Zed's tool wrote/)).toBeInTheDocument();
+    const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
+    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Mine wrote", "My team tool wrote"]);
+  });
+
   it("groups a team's side by person, named only from that team's own member list", async () => {
     const now = Math.floor(Date.now() / 1000);
     activityMock.mockResolvedValue([

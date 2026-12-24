@@ -504,8 +504,9 @@ function personCard(name: string, context: TeamContext): PersonCard | null {
     const listed = context.shares.flatMap((share) => share.members ?? []).find((m) => m.id === member);
     return listed ? { key: `person:${member}`, name: listed.name } : { key: "teammate", name: null };
   }
-  // A tool with a team ending is some member's, even one this list does not name.
-  if (writer.kind === "unnamed" && /@team-[a-z0-9-]+$/.test(name)) return { key: "teammate", name: null };
+  // A tool with a team ending is some member's, even one this list does not name
+  // or one this computer has listed as a connected tool: never yours.
+  if (member === null && /@team-[a-z0-9-]+$/.test(name)) return { key: "teammate", name: null };
   return writer.kind === "you" || writer.kind === "tool" ? { key: "you", name: null } : null;
 }
 
