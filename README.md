@@ -40,10 +40,10 @@
 Wenlan is a free, open-source alternative to Notion for docs and wikis. It runs on your computer. Use the same knowledge base in your browser, desktop app, terminal and AI agents.
 
 - **Tell one agent, and the others know it.** Save a decision and its reason from Claude Code. Later, Codex can find it, add it to your launch plan and cite it.
-- **Set a rule once.** Add a line such as `- List risks first in code reviews.` to the end of your personal `~/.claude/CLAUDE.md`, and Wenlan writes it to your other connected tools’ rules files. A new single-file text skill travels the same way. You can undo both. A new skill with several files, or any script, waits for your OK.
+- **Set a rule once.** Add a line such as `- List risks first in code reviews.` to the end of your personal `~/.claude/CLAUDE.md`, and Wenlan writes it to your other connected tools’ rules files. A new single-file text skill travels the same way. You can undo both. If an AI tool saves a new skill with several files or a script, it waits for your OK.
 - **Spot outdated answers.** Change the launch date in a saved memory, and Wenlan flags the FAQ that cites it.
 - **Build on a past draft.** Save an SVG diagram as a page, then ask your agent for a revision later. The earlier version stays available.
-- **See who changed what.** Activity, or `wenlan activity` in the terminal, lists what changed, which tool did it and what your tools read. It also offers Undo for changes that can be taken back.
+- **See who changed what.** Activity, or `wenlan activity` in the terminal, lists what changed, which tool did it and what your tools read. The terminal also gives the undo command for changes that can be taken back.
 - **Share with a team.** Publish selected pages, rules and skills to a server you run. Your personal memories stay out of the team library.
 
 **Watch the demos**
