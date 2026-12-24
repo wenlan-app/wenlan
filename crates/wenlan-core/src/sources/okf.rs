@@ -583,6 +583,9 @@ pub fn concept_file_to_documents(
     };
     let content_hash = crate::sources::directory::sha256_hex(&bytes);
     let content = crate::sources::directory::decode_text_bytes(&bytes);
+    if let Some(detail) = crate::sources::directory::binary_content_detail(&content) {
+        return ConceptOutcome::Skipped(detail);
+    }
 
     // Self-recapture exclusion, mirroring `obsidian::note_to_documents`: a
     // file carrying Wenlan's own projected-page marker is never re-ingested.

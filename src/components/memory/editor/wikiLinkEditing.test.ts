@@ -6,6 +6,7 @@ import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { setWritingCompositionActive, writingPresentation } from "./writingPresentation";
 import { createWikiLinkEditing, parseMemoryIdReferences, parseResolvedWikiLinks, setResolvedWikiLinkTargets, setEditorReferenceContext, type EditorReferenceContext } from "./wikiLinkEditing";
+import { steadyMarks } from "./steadyMarks";
 import { installCodeMirrorDomPolyfills } from "./editorTestUtils";
 
 beforeAll(installCodeMirrorDomPolyfills);
@@ -23,7 +24,7 @@ function make(source: string, initialTargets: ReadonlyMap<string, string> = targ
   const parent = document.body.appendChild(document.createElement("div"));
   const view = new EditorView({
     parent,
-    state: EditorState.create({ doc: source, extensions: [markdown(), createWikiLinkEditing(initialTargets, { onActivate, onPreview, onPreviewLeave, onReferenceActivate, onReferencePreview }, context)] }),
+    state: EditorState.create({ doc: source, extensions: [markdown(), steadyMarks(), createWikiLinkEditing(initialTargets, { onActivate, onPreview, onPreviewLeave, onReferenceActivate, onReferencePreview }, context)] }),
   });
   views.push(view);
   expect(forceParsing(view, source.length, 1000)).toBe(true);
@@ -189,7 +190,7 @@ describe("wiki link editing", () => {
     expect(view.contentDOM.querySelector("a")?.textContent).toBe("City Walk");
   });
 
-  it("conceals resolved syntax unless its token is actively edited, including CJK aliases and blur", () => {
+  it("conceals resolved syntax until the arrow keys reach it, including CJK aliases and blur", () => {
     const source = "[[Target|alias]] then [[City Walk#day|城市散步]]";
     const { view } = make(source);
     const firstFrom = source.indexOf("[[Target|alias]]");
@@ -201,28 +202,34 @@ describe("wiki link editing", () => {
     expect(view.contentDOM.textContent).not.toContain("[[City Walk#day|城市散步]]");
     expect(view.state.doc.toString()).toBe(source);
 
-    view.dispatch({ selection: { anchor: firstFrom + 4 } });
+    view.dispatch({ selection: { anchor: firstFrom + 10 }, userEvent: "select.pointer" });
+    expect(view.contentDOM.textContent).not.toContain("[[Target|alias]]");
+    view.dispatch({ selection: { anchor: firstTo }, userEvent: "select" });
     expect(view.contentDOM.textContent).toContain("[[Target|alias]]");
-    view.dispatch({ selection: { anchor: firstTo } });
+    view.dispatch({ selection: { anchor: firstTo + 2 }, userEvent: "select" });
     expect(view.contentDOM.textContent).not.toContain("[[Target|alias]]");
 
-    view.dispatch({ selection: { anchor: firstFrom + 4 } });
+    view.dispatch({ selection: { anchor: firstTo }, userEvent: "select" });
     view.contentDOM.blur();
     expect(view.contentDOM.textContent).not.toContain("[[Target|alias]]");
     expect(view.state.doc.toString()).toBe(source);
   });
 
-  it("keeps full resolved syntax stable during composition and reveals it again while editing", () => {
+  it("keeps the page drawn as it is during composition, revealed or not", () => {
     const source = "[[Target|alias]]";
     const { view } = make(source);
-    view.dispatch({ selection: { anchor: 4 } });
     view.focus();
+    view.dispatch({ effects: setWritingCompositionActive.of(true) });
+    expect(view.contentDOM.textContent).toBe("alias");
+    view.dispatch({ effects: setWritingCompositionActive.of(false) });
+    view.dispatch({ selection: { anchor: source.length }, userEvent: "select" });
     view.dispatch({ effects: setWritingCompositionActive.of(true) });
     expect(view.contentDOM.textContent).toContain(source);
     expect(view.state.doc.toString()).toBe(source);
     view.dispatch({ effects: setWritingCompositionActive.of(false) });
     expect(view.contentDOM.textContent).toContain(source);
-    view.dispatch({ selection: { anchor: source.length } });
+    view.dispatch({ selection: { anchor: source.length }, userEvent: "select.search" });
+    view.contentDOM.blur();
     expect(view.contentDOM.textContent).toBe("alias");
     expect(view.state.doc.toString()).toBe(source);
   });
@@ -258,7 +265,7 @@ describe("wiki link editing", () => {
     expect(click.defaultPrevented).toBe(true);
     expect(onActivate).toHaveBeenCalledWith("page-target", anchor);
     expect(view.state.doc.toString()).toBe(source);
-    expect(view.contentDOM.textContent).toContain(source);
+    expect(view.contentDOM.textContent).toBe("alias");
   });
 
   it("holds a shortened path still while clicking a citation on the same line", () => {
@@ -277,7 +284,7 @@ describe("wiki link editing", () => {
     anchor.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
     anchor.click();
     expect(onReferenceActivate).toHaveBeenCalledOnce();
-    expect(path()).toBeNull();
+    expect(path()).toHaveTextContent("notes.md");
     expect(view.state.doc.toString()).toBe(source);
   });
 
@@ -305,7 +312,7 @@ describe("wiki link editing", () => {
     expect(view.state.selection.main.from).toBe(5);
     expect(view.state.selection.main.to).toBe(9);
     expect(onActivate).not.toHaveBeenCalled();
-    expect(view.contentDOM.textContent).toContain("[[Target|alias]]");
+    expect(view.contentDOM.textContent).toBe("alias");
 
     anchor.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
     view.destroy();
@@ -423,8 +430,8 @@ describe("canonical references share editor behavior", () => {
     links[1].click();
     expect(onReferenceActivate).toHaveBeenCalledWith({ kind: "memory", id: "m-1" }, links[1]);
     expect(view.state.doc.toString()).toBe(source);
-    view.dispatch({ selection: { anchor: source.indexOf("記憶") } });
     view.focus();
+    view.dispatch({ selection: { anchor: source.indexOf("[記憶") }, userEvent: "select" });
     expect(view.contentDOM.textContent).toContain("[記憶](#memory:m-1)");
     view.contentDOM.blur();
     expect(view.contentDOM.textContent).not.toContain("[記憶](#memory:m-1)");

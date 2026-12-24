@@ -250,3 +250,31 @@
   .directory-tabs { gap: 10px; }
   .directory-tabs button { font-size: 15px; }
 }
+
+/* The pages screen beside the folder tree (UX-FIND-4): the tree already lists
+   every folder and page, so this side holds only a start. Where the tree is
+   behind its button (a narrow window) or absent, the lists show instead. */
+.section-list-start { display: none; }
+@container wiki-main (width > 900px) {
+  /* The tree's header has the graph. */
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list-graph-button { display: none; }
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list[data-beside-tree="true"] {
+    min-height: 100%;
+    align-items: center;
+    justify-content: center;
+  }
+  /* The screen keeps its name for a screen reader. */
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list[data-beside-tree="true"] > .section-list-header { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list[data-beside-tree="true"] .section-list-header-actions,
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list[data-beside-tree="true"] > :is(.section-list-back, .section-list-label, .section-list-folders, .section-list-pages, .section-list-state, .wiki-archive-entry) { display: none; }
+  .wiki-workspace:not([data-directory-hidden="true"]) .section-list[data-beside-tree="true"] > .section-list-start {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    color: var(--mem-text-secondary);
+    font-size: 15px;
+    text-align: center;
+  }
+  .section-list-start > p { margin: 0; }
+}

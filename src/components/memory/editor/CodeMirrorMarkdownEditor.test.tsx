@@ -111,6 +111,13 @@ describe("CodeMirrorMarkdownEditor", () => {
     expect(view.state.doc.toString()).toBe("[[New]] Keep. See [[Old]].");
   });
 
+  it("starts after a heading's hidden mark, so typing keeps the heading", () => {
+    render(<CodeMirrorMarkdownEditor {...baseProps({ initialDocument: "# Title" })} />);
+    const view = editorViewFromTextbox(screen.getByRole("textbox"));
+    act(() => { view.focus(); typeText(view, "x"); });
+    expect(view.state.doc.toString()).toBe("# xTitle");
+  });
+
   it("rewrites a link that undo completes by restoring part of it", async () => {
     const ref = createRef<MarkdownEditorHandle>();
     render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ initialDocument: "[[Old]] [[Old]]" })} />);
@@ -132,7 +139,7 @@ describe("CodeMirrorMarkdownEditor", () => {
     const ref = createRef<MarkdownEditorHandle>();
     render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ initialDocument: "[[Old]] x" })} />);
     const view = editorViewFromTextbox(screen.getByRole("textbox"));
-    act(() => { view.dispatch({ changes: { from: 6, to: 7 }, userEvent: "delete", annotations: isolateHistory.of("full") }); });
+    act(() => { view.dispatch({ changes: { from: 6, to: 7 }, annotations: isolateHistory.of("full") }); });
     act(() => { expect(ref.current?.applyExternalEdits((doc) => renamedLinkEdits(doc, "Old", "New"))).toBe(true); });
     expect(view.state.doc.toString()).toBe("[[Old] x");
     act(() => { undo(view); });
@@ -143,7 +150,7 @@ describe("CodeMirrorMarkdownEditor", () => {
     const ref = createRef<MarkdownEditorHandle>();
     render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ initialDocument: "[[Old]] x" })} />);
     const view = editorViewFromTextbox(screen.getByRole("textbox"));
-    act(() => { view.dispatch({ changes: { from: 6, to: 7 }, userEvent: "delete", annotations: isolateHistory.of("full") }); });
+    act(() => { view.dispatch({ changes: { from: 6, to: 7 }, annotations: isolateHistory.of("full") }); });
     const targetOnly = (doc: string) => renamedLinkEdits(doc, "Old", "New").map(({ from, to, insert }) => ({ from, to, insert }));
     act(() => { expect(ref.current?.applyExternalEdits(targetOnly)).toBe(true); });
     act(() => { undo(view); });
@@ -425,7 +432,7 @@ describe("CodeMirrorMarkdownEditor", () => {
     expect(secondCancel).toHaveBeenCalledOnce();
   });
 
-  it("reveals source while composition blocks every imperative action", async () => {
+  it("keeps the page formatted while composition blocks every imperative action", async () => {
     const ref = createRef<MarkdownEditorHandle>();
     const onSave = vi.fn();
     const onCancel = vi.fn();
@@ -447,7 +454,7 @@ describe("CodeMirrorMarkdownEditor", () => {
     expect(lastStatus(onStatusChange)).toMatchObject({
       compositionActive: true,
     });
-    expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe("**bold**");
+    expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe("bold");
     expect(ref.current?.runCommand("italic")).toBe(false);
     expect(ref.current?.requestSave()).toBe(false);
     expect(ref.current?.requestCancel()).toBe(false);

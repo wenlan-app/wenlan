@@ -46,6 +46,17 @@ pub enum WenlanError {
     Generic(String),
 }
 
+impl WenlanError {
+    /// The refusal a tool the person turned off gets. `name` is what it called
+    /// itself and goes into the first sentence only: a tool picks its own name,
+    /// so no name goes into a command the person may paste.
+    pub fn agent_disabled(name: &str) -> Self {
+        Self::AgentDisabled(format!(
+            "Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with `wenlan agents edit <name> --enabled true` in your own terminal (`wenlan agents list` shows the names)."
+        ))
+    }
+}
+
 // Tauri requires Serialize to pass errors across IPC
 impl Serialize for WenlanError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>

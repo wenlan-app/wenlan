@@ -5458,7 +5458,10 @@ impl WenlanMcpServer {
             format!("/api/memory/delete/{}", memory_id)
         };
 
-        let resp: ForgetMemoryResponse = try_call!(self.client.delete(&path), "delete");
+        // Through the session client, as every other write, so the daemon
+        // knows which tool's session asked.
+        let client = self.session_client(None).await;
+        let resp: ForgetMemoryResponse = try_call!(client.delete(&path), "delete");
 
         let mut text = match (resp.deleted, resp.restorable) {
             (true, true) => "Memory forgotten: it is out of search and pages, and can be restored",
@@ -5553,8 +5556,8 @@ impl WenlanMcpServer {
             )]));
         }
         let path = format!("/api/memory/confirm/{}", memory_id);
-        match self
-            .client
+        let client = self.session_client(None).await;
+        match client
             .post::<serde_json::Value, ConfirmResponse>(&path, &serde_json::json!({}))
             .await
         {
@@ -6117,12 +6120,11 @@ impl WenlanMcpServer {
                     ))]));
                 };
                 let body = wenlan_types::BasisVersionRequest { version };
+                let client = self.session_client(None).await;
                 let result = if action == PageBasisAction::Mark {
-                    self.client
-                        .put::<_, wenlan_types::BasisRef>(&path, &body)
-                        .await
+                    client.put::<_, wenlan_types::BasisRef>(&path, &body).await
                 } else {
-                    self.client
+                    client
                         .post::<_, wenlan_types::BasisRef>(&format!("{path}/confirm"), &body)
                         .await
                 };
@@ -6146,8 +6148,8 @@ impl WenlanMcpServer {
                 }
             }
             PageBasisAction::Remove => {
-                match self
-                    .client
+                let client = self.session_client(None).await;
+                match client
                     .delete::<wenlan_types::BasisRemoveResponse>(&path)
                     .await
                 {
@@ -6607,8 +6609,8 @@ impl WenlanMcpServer {
             }
         };
         let path = format!("/api/spaces/{}/wiki/docs", url_encode_simple(&space));
-        match self
-            .client
+        let client = self.session_client(None).await;
+        match client
             .post::<_, wenlan_types::repo_wiki::RepoDocsReply>(&path, &request)
             .await
         {
@@ -6655,8 +6657,9 @@ impl WenlanMcpServer {
             expected_version: params.expected_version,
         };
         let path = format!("/api/pages/{}/rename", url_encode_simple(&params.page_id));
+        let client = self.session_client(None).await;
         let resp: wenlan_types::responses::RenamePageResponse =
-            try_call!(self.client.post(&path, &req), "rename_page");
+            try_call!(client.post(&path, &req), "rename_page");
         let mut text = format!(
             "Renamed page to \"{}\" (version {}).",
             resp.title, resp.version
@@ -7461,8 +7464,9 @@ impl WenlanMcpServer {
             parent_path: params.parent_path,
             name: params.name,
         };
+        let client = self.session_client(None).await;
         let response: wenlan_types::responses::CreateKnowledgeFolderResponse = try_call!(
-            self.client.post("/api/knowledge/folders", &request),
+            client.post("/api/knowledge/folders", &request),
             "create_folder"
         );
         let value = serde_json::to_value(response)
@@ -7499,8 +7503,8 @@ impl WenlanMcpServer {
             operation_id: params.operation_id,
         };
         let path = format!("/api/pages/{}/move", params.page_id);
-        let response: wenlan_types::responses::MovePageResponse = match self
-            .client
+        let client = self.session_client(None).await;
+        let response: wenlan_types::responses::MovePageResponse = match client
             .post(&path, &request)
             .await
         {
@@ -8289,9 +8293,18 @@ impl WenlanMcpServer {
 
     /// Read the working rules once at start (local stdio only) so the
     /// instructions carry them: an AI tool with no rule file follows them
-    /// without having to think of calling `read_space_rules`. A daemon that
-    /// does not answer quickly changes nothing.
+    /// without having to think of calling `read_space_rules`. With no
+    /// configured name the daemon cannot tell who is asking yet, so
+    /// `initialize` reads them once the client has said.
     pub async fn with_startup_rules(mut self) -> Self {
+        if self.agent_identity.is_explicit() {
+            self.startup_rules = self.read_startup_rules().await;
+        }
+        self
+    }
+
+    /// A daemon that does not answer quickly changes nothing.
+    async fn read_startup_rules(&self) -> Option<String> {
         if self.transport != TransportMode::Stdio
             || self.agent_identity.team_member().is_some()
             || !matches!(
@@ -8299,16 +8312,14 @@ impl WenlanMcpServer {
                 ToolProfile::Standard | ToolProfile::Daily | ToolProfile::Plugin
             )
         {
-            return self;
+            return None;
         }
         if let Some(folder_space) = &self.folder_space {
             folder_space.refresh(&self.client).await;
         }
         let space = effective_space(&None);
-        if let Some(response) = self.client.startup_rules(space.as_deref()).await {
-            self.startup_rules = startup_rules_note(&response.lines);
-        }
-        self
+        let response = self.client.startup_rules(space.as_deref()).await?;
+        startup_rules_note(&response.lines)
     }
 
     /// Set the tool exposure profile without changing the existing constructor
@@ -10585,7 +10596,7 @@ impl ServerHandler for WenlanMcpServer {
             let name = &client_info.client_info.name;
             if self.agent_identity.observe_mcp_client(name) {
                 tracing::info!("MCP client identity resolved from initialize: {}", name);
-            } else if !name.is_empty() {
+            } else if !name.is_empty() && self.agent_identity.current() != *name {
                 tracing::info!(
                     "MCP client identified as {}; using configured identity {}",
                     name,
@@ -10622,6 +10633,20 @@ impl ServerHandler for WenlanMcpServer {
         if !restored {
             if let Some(base) = info.instructions.take() {
                 info.instructions = Some(self.with_owner_rules(base).await);
+            }
+        }
+        // A local client with no configured name has only now said who it is,
+        // so its startup rules are read here, under that name.
+        let name = &request.client_info.name;
+        if self.transport == TransportMode::Stdio
+            && !self.agent_identity.is_explicit()
+            && !name.is_empty()
+        {
+            self.agent_identity.observe_mcp_client(name);
+            if let (Some(rules), Some(instructions)) =
+                (self.read_startup_rules().await, info.instructions.as_mut())
+            {
+                *instructions = format!("{rules}\n\n{instructions}");
             }
         }
         Ok(info)

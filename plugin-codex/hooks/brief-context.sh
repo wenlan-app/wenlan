@@ -43,6 +43,18 @@ except Exception:
 ' 2>/dev/null)
 fi
 [ -n "$space" ] || exit 0
+# Say which AI tool and conversation is asking, so a tool the person turned
+# off gets no answer. `wenlan` below reads the name from the environment too.
+tool=claude-code
+[ "$codex" = 1 ] && tool=codex
+export WENLAN_AGENT_NAME="${WENLAN_AGENT_NAME:-$tool}"
+sid=$(printf '%s' "$input" | tr -d '\r\n' |
+  sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+session="${WENLAN_SESSION:-}"
+case "$sid" in
+  '' | *[!A-Za-z0-9._-]*) ;;
+  *) session="$tool:$sid" ;;
+esac
 import_note=""
 if [ -n "$cwd" ] && command -v wenlan >/dev/null 2>&1; then
   import_note=$(WENLAN_IMPORT_CWD="$cwd" WENLAN_IMPORT_SPACE="$space" python3 -I -c '
@@ -58,14 +70,19 @@ except Exception:
 ' 2>/dev/null)
 fi
 
-WENLAN_BRIEF_HOST="$HOST" WENLAN_BRIEF_SPACE="$space" WENLAN_BRIEF_CODEX="$codex" WENLAN_IMPORT_NOTE="$import_note" python3 -I - <<'PY' 2>/dev/null || true
+WENLAN_BRIEF_HOST="$HOST" WENLAN_BRIEF_SPACE="$space" WENLAN_BRIEF_CODEX="$codex" WENLAN_BRIEF_SESSION="$session" WENLAN_IMPORT_NOTE="$import_note" python3 -I - <<'PY' 2>/dev/null || true
 import json, os, urllib.request
 try:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # As UTF-8 bytes: urllib sends text as Latin-1, which fails on most scripts.
+    name = os.environ["WENLAN_AGENT_NAME"].encode("utf-8", "surrogateescape")
+    headers = {"content-type": "application/json", "x-agent-name": name}
+    if os.environ["WENLAN_BRIEF_SESSION"]:
+        headers["x-wenlan-session"] = os.environ["WENLAN_BRIEF_SESSION"]
     req = urllib.request.Request(
         os.environ["WENLAN_BRIEF_HOST"].rstrip("/") + "/api/brief",
         data=json.dumps({"topic": None, "space": os.environ["WENLAN_BRIEF_SPACE"]}).encode(),
-        headers={"content-type": "application/json"}, method="POST")
+        headers=headers, method="POST")
     with opener.open(req, timeout=1) as response:
         body = json.load(response)
 except Exception:

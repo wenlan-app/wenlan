@@ -42,6 +42,7 @@ pub struct Caller {
     pub host: Option<String>,
     pub agent_name: Option<String>,
     pub space: Option<String>,
+    pub session: Option<wenlan_types::SessionRef>,
 }
 
 pub fn run(cmd: ToolCmd, caller: &Caller, format: Format, quiet: bool) -> Result<bool> {
@@ -297,6 +298,12 @@ impl Session {
         }
         if let Some(space) = &caller.space {
             command.env("WENLAN_DEFAULT_SPACE", space);
+        }
+        if let Some(session) = &caller.session {
+            command.env(
+                wenlan_types::session_context::SESSION_ENV,
+                session.to_string(),
+            );
         }
         let mut child = command
             .env("WENLAN_MCP_IN_TERMINAL", "1")

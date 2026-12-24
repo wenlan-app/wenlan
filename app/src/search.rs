@@ -3228,7 +3228,7 @@ pub async fn get_profile(state: tauri::State<'_, State>) -> Result<Option<Profil
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn update_profile(
     state: tauri::State<'_, State>,
     _id: String,
@@ -3302,7 +3302,7 @@ pub async fn get_agent(
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn update_agent(
     state: tauri::State<'_, State>,
     name: String,
@@ -3320,13 +3320,22 @@ pub async fn update_agent(
         trust_level,
         display_name,
     };
-    let _resp: responses::AgentResponse = client
-        .put_json(
-            &format!("/api/agents/{}", percent_encode_path_segment(&name)),
-            &req,
-        )
-        .await?;
+    let _resp = update_agent_response(&client, &name, &req).await?;
     Ok(())
+}
+
+/// Turning a tool on or off and renaming it are the person's alone.
+async fn update_agent_response(
+    client: &crate::api::WenlanClient,
+    name: &str,
+    req: &requests::UpdateAgentRequest,
+) -> Result<responses::AgentResponse, String> {
+    client
+        .put_json_as_person(
+            &format!("/api/agents/{}", percent_encode_path_segment(name)),
+            req,
+        )
+        .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -3339,7 +3348,7 @@ async fn delete_agent_response(
     name: &str,
 ) -> Result<DeleteAgentResponse, String> {
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/agents/{}",
             percent_encode_path_segment(name)
         ))
@@ -6973,6 +6982,46 @@ mod page_status_command_type_tests {
         assert!(!lower.contains("x-agent-name"), "{request}");
     }
 
+    /// Turning a tool on or off, renaming it and removing it go out as the
+    /// person's own press, with the person marker and no tool name.
+    #[tokio::test]
+    async fn turning_a_tool_on_or_off_and_removing_it_carry_the_person_marker() {
+        let (client, request) = serve_status_once(
+            "200 OK",
+            r#"{"id":"a1","name":"off-bot","agent_type":"api","description":null,"enabled":true,"trust_level":"full","last_seen_at":null,"memory_count":0,"created_at":1,"updated_at":2}"#,
+        )
+        .await;
+        let req = requests::UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: Some("Off Bot".into()),
+        };
+        update_agent_response(&client, "off bot", &req)
+            .await
+            .unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("PUT /api/agents/off%20bot HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-wenlan-caller: person\r\n"), "{request}");
+        assert!(!lower.contains("x-agent-name"), "{request}");
+
+        let (client, request) = serve_status_once("200 OK", r#"{"deleted":"off-bot"}"#).await;
+        delete_agent_response(&client, "off bot").await.unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("DELETE /api/agents/off%20bot HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-wenlan-caller: person\r\n"), "{request}");
+        assert!(!lower.contains("x-agent-name"), "{request}");
+    }
+
     #[tokio::test]
     async fn delete_page_forwards_daemon_failures() {
         let (client, request) =
@@ -9741,6 +9790,107 @@ mod register_connected_agent_tests {
         assert!(!registered);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         held.abort();
+    }
+
+    /// Goes through Tauri's IPC, which expects camelCase argument keys unless
+    /// the command says otherwise; `updateAgent` in tauri.ts sends snake_case.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn update_agent_receives_the_snake_case_arguments_the_frontend_sends() {
+        let (client, request) = serve_status_once("200 OK", AGENT_JSON).await;
+        let state: State = Arc::new(RwLock::new(AppState {
+            client,
+            ..AppState::default()
+        }));
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![super::update_agent])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "update_agent".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: origin.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "name": "x",
+                    "agent_type": "cli",
+                    "trust_level": "review",
+                    "display_name": "My agent",
+                })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .expect("update_agent succeeds");
+
+        let sent = body_of(&request.await.unwrap());
+        assert_eq!(sent["agent_type"], "cli");
+        assert_eq!(sent["trust_level"], "review");
+        assert_eq!(sent["display_name"], "My agent");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn update_profile_receives_the_snake_case_arguments_the_frontend_sends() {
+        let (client, request) = serve_status_once(
+            "200 OK",
+            r#"{"id":"p1","name":"x","display_name":null,"email":null,"bio":null,"avatar_path":null,"created_at":1,"updated_at":1}"#,
+        )
+        .await;
+        let state: State = Arc::new(RwLock::new(AppState {
+            client,
+            ..AppState::default()
+        }));
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![super::update_profile])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let origin = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "update_profile".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: origin.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "id": "p1",
+                    "display_name": "Lux",
+                    "avatar_path": "/tmp/me.png",
+                })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .expect("update_profile succeeds");
+
+        let request = request.await.unwrap();
+        assert_eq!(
+            request.lines().next().unwrap_or_default(),
+            "PUT /api/profile HTTP/1.1"
+        );
+        let sent = body_of(&request);
+        assert_eq!(sent["display_name"], "Lux");
+        assert_eq!(sent["avatar_path"], "/tmp/me.png");
     }
 }
 

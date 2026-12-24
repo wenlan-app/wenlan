@@ -26,7 +26,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { hiddenUrlPrefixLength } from "../../../lib/displayUrl";
-import { SourceLinkCardWidget, SourceLinkIconWidget, sourceLinkInfo, sourceLinkIsFresh, sourceLinkPlaceAt, sourceLinkUrls } from "./sourcePaste";
+import { SourceLinkCardWidget, SourceLinkIconWidget, sourceLinkInfo, sourceLinkPlaceAt, sourceLinkUrls } from "./sourcePaste";
 import {
   attachmentKind,
   attachmentName,
@@ -39,6 +39,7 @@ import {
   videoSource,
   type AttachmentKind,
 } from "../../../lib/pageAttachments";
+import { codeFencesAt, findFrontmatterEnd, hiddenPrefixEnd, isLoneQuoteMark, markIsRevealed, pausedEmphasis, steadyMarks } from "./steadyMarks";
 
 export const setWritingCompositionActive = StateEffect.define<boolean>();
 
@@ -324,6 +325,29 @@ export function setReferenceGesture(view: EditorView, active: boolean): void {
   else referenceGestures.delete(view);
 }
 
+/**
+ * The visible ranges, and the lines around each end of the selection: those
+ * stay drawn when scrolled out of view, and must keep their height.
+ */
+function drawnRanges(view: EditorView): { from: number; to: number }[] {
+  const { doc, selection } = view.state;
+  const ranges = view.visibleRanges.map(({ from, to }) => ({ from, to }));
+  for (const pos of new Set([selection.main.anchor, selection.main.head])) {
+    const line = doc.lineAt(pos);
+    const from = doc.line(Math.max(1, line.number - 1)).from;
+    const { to } = doc.line(Math.min(doc.lines, line.number + 1));
+    ranges.push({ from, to });
+  }
+  ranges.sort((a, b) => a.from - b.from);
+  const merged: typeof ranges = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
+    else merged.push(range);
+  }
+  return merged;
+}
+
 class WritingPresentationValue {
   decorations: DecorationSet;
   atomic: DecorationSet;
@@ -342,7 +366,14 @@ class WritingPresentationValue {
   }
 
   update(update: ViewUpdate): void {
-    if (!update.docChanged && referenceGestures.has(update.view) && !update.state.field(writingCompositionActive)) return;
+    if (update.state.field(writingCompositionActive)) {
+      // An input method owns the text it is composing: keep the page drawn as
+      // it is until the word is chosen, for its candidates and for the reader.
+      this.decorations = this.decorations.map(update.changes);
+      this.atomic = this.atomic.map(update.changes);
+      return;
+    }
+    if (!update.docChanged && referenceGestures.has(update.view)) return;
     // Language parsing can advance in a transaction that does not change the
     // document or selection, so every view update is a valid rebuild signal.
     // The builder itself is bounded to CodeMirror's visible ranges.
@@ -437,6 +468,7 @@ const writingTheme = EditorView.theme({
     fontFamily: "var(--mem-font-mono)",
   },
   ".cm-writing-file-path": {
+    position: "relative",
     padding: "0.05em 0.4em",
     borderRadius: "var(--mem-r-4)",
     backgroundColor: "var(--mem-hover)",
@@ -448,8 +480,15 @@ const writingTheme = EditorView.theme({
   ".cm-writing-file-path:hover": {
     color: "var(--mem-text)",
   },
+  // In place of the name, so the words after it do not move.
+  ".cm-writing-file-path.cm-writing-file-path-copied": {
+    color: "transparent",
+  },
   ".cm-writing-file-path-copied::after": {
-    content: '" ✓"',
+    content: '"✓"',
+    position: "absolute",
+    inset: "0",
+    textAlign: "center",
     color: "var(--mem-accent-page)",
   },
   ".cm-writing-inline-code": {
@@ -461,6 +500,9 @@ const writingTheme = EditorView.theme({
     boxSizing: "border-box",
     paddingLeft: "0.75rem",
     paddingRight: "0.75rem",
+    fontSize: "0.9em",
+    lineHeight: "1.6",
+    color: "var(--mem-accent-warm)",
     backgroundColor: "var(--mem-hover)",
   },
   ".cm-writing-fenced-code-first": {
@@ -472,6 +514,12 @@ const writingTheme = EditorView.theme({
     paddingBottom: "0.28rem",
     borderBottomLeftRadius: "var(--mem-radius-sm)",
     borderBottomRightRadius: "var(--mem-radius-sm)",
+  },
+  // A code block's hidden fence lines are its padding.
+  ".cm-writing-fence-hidden": {
+    height: "0.6rem",
+    padding: "0 0.75rem",
+    overflow: "hidden",
   },
   ".cm-writing-strikethrough": {
     textDecoration: "line-through",
@@ -604,6 +652,7 @@ function isBrowserUrl(url: string): boolean {
 export function writingPresentation(): Extension {
   return [
     writingCompositionActive,
+    steadyMarks(),
     // Let CodeMirror synchronize the DOM selection before revealing its syntax.
     EditorView.focusChangeEffect.of(() =>
       refreshWritingPresentation.of(null),
@@ -629,7 +678,6 @@ function buildWritingRanges(view: EditorView): WritingRanges {
   const lineKeys = new Set<string>();
   const markKeys = new Set<string>();
   const state = view.state;
-  const compositionActive = state.field(writingCompositionActive, false) ?? false;
   const sourceLinks = state.field(sourceLinkUrls, false);
   const contentFocused =
     view.contentDOM === view.contentDOM.ownerDocument.activeElement;
@@ -640,7 +688,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
     to: number,
     widget?: WidgetType,
   ): void => {
-    if (compositionActive || from >= to) return;
+    if (from >= to) return;
     const key = `${from}:${to}`;
     if (concealKeys.has(key)) return;
     concealKeys.add(key);
@@ -685,7 +733,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
     }).range(from, to));
   };
 
-  for (const visible of view.visibleRanges) {
+  for (const visible of drawnRanges(view)) {
     const tree = syntaxTreeAvailable(state, visible.to)
       ? syntaxTree(state)
       : ensureSyntaxTree(state, visible.to, 20);
@@ -699,6 +747,8 @@ function buildWritingRanges(view: EditorView): WritingRanges {
         if (/^ATXHeading[1-6]$/.test(node.name)) {
           const level = node.name.slice("ATXHeading".length);
           const line = state.doc.lineAt(node.from);
+          // "#" alone is still being typed; the space after it makes a heading.
+          if (/^#{1,6}$/.test(state.sliceDoc(node.from, line.to))) return false;
           addLineClass(line.from, `cm-writing-heading cm-writing-heading-${level}`);
           // A heading reads the same whether or not its source has a blank
           // line around it: a full line of space above, half a line below,
@@ -733,7 +783,8 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           const closing = marks[marks.length - 1];
           const path = opening && closing && marks.length >= 2 ? state.sliceDoc(opening.to, closing.from) : "";
           const name = filePathName(path);
-          if (name && !constructIsRevealed(state, node.from, node.to, contentFocused)) {
+          const typingIt = contentFocused && caretInside(state, node.from, node.to);
+          if (name && !typingIt && !(contentFocused && markIsRevealed(state, node.from, node.to))) {
             addConcealment(node.from, node.to, new FilePathWidget(name, path.trim()));
             return false;
           }
@@ -759,7 +810,6 @@ function buildWritingRanges(view: EditorView): WritingRanges {
             addConcealment(node.from, node.to, new ImageWidget(source, alt, kind));
             return;
           }
-          if (compositionActive) return;
           // The image stays in view, its Markdown a quiet line beneath it.
           decorations.push(
             Decoration.widget({ widget: new ImageWidget(source, alt, kind, true), side: -1 }).range(node.from),
@@ -786,8 +836,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           }
           if (url && marks.length >= 4 && opening && closingLabel && closing) {
             addMarkClass(opening.to, closingLabel.from, "cm-writing-link");
-            // A link that just took its title stays a link beside the caret.
-            if (!constructIsRevealed(state, node.from, node.to, contentFocused) || sourceLinkIsFresh(state, node.from, node.to)) {
+            if (!(contentFocused && markIsRevealed(state, node.from, node.to))) {
               const target = state.sliceDoc(url.from, url.to);
               const source = sourceLinkInfo(sourceLinks, target);
               const place = source ? sourceLinkPlaceAt(state, node.from, node.to) : null;
@@ -826,8 +875,8 @@ function buildWritingRanges(view: EditorView): WritingRanges {
         ) {
           addMarkClass(node.from, node.to, "cm-writing-link cm-writing-link-external");
           // Read like the reader shows it: site and path, no "https://".
-          // The full address comes back as soon as the caret reaches it.
-          if (!constructIsRevealed(state, node.from, node.to, contentFocused)) {
+          // The full address comes back when the arrow keys reach it.
+          if (!(contentFocused && markIsRevealed(state, node.from, node.to))) {
             const url = state.sliceDoc(node.from, node.to);
             addConcealment(node.from, node.from + hiddenUrlPrefixLength(url));
             if (url.endsWith("/")) addConcealment(node.to - 1, node.to);
@@ -836,7 +885,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
         }
         if (node.name === "HorizontalRule") {
           if (node.to <= frontmatterEnd) return;
-          if (!lineConstructIsRevealed(state, node.from, node.from, node.to, contentFocused)) {
+          if (!(contentFocused && markIsRevealed(state, node.from, node.to))) {
             addConcealment(node.from, node.to, new HorizontalRuleWidget());
           }
           return;
@@ -857,13 +906,14 @@ function buildWritingRanges(view: EditorView): WritingRanges {
             fenceMarks.length >= 2 &&
             openingFence &&
             closingFence &&
-            !constructIsRevealed(state, node.from, node.to, contentFocused)
+            codeFencesAt(state, node.from)
           ) {
-            addConcealment(
-              openingFence.from,
-              state.doc.lineAt(openingFence.from).to,
-            );
-            addConcealment(closingFence.from, closingFence.to);
+            for (const fence of [openingFence, closingFence]) {
+              const line = state.doc.lineAt(fence.from);
+              if (contentFocused && markIsRevealed(state, line.from, line.to)) continue;
+              addConcealment(fence.from, line.to);
+              addLineClass(line.from, "cm-writing-fence-hidden");
+            }
           }
           return;
         }
@@ -961,17 +1011,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
               ? `cm-writing-blockquote cm-writing-callout cm-writing-callout-${callout.type}`
               : "cm-writing-blockquote",
           );
-          if (
-            lineConstructIsRevealed(
-              state,
-              node.from,
-              blockquote.from,
-              blockquote.to,
-              contentFocused,
-            )
-          ) {
-            return;
-          }
+          if (isLoneQuoteMark(state, line)) return;
           addConcealment(
             node.from,
             markerWithSeparatorEnd(state, node.to, blockquote.to),
@@ -979,24 +1019,27 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           if (
             callout &&
             line.from === callout.lineFrom &&
-            callout.markerFrom >= node.to
+            callout.markerFrom >= node.to &&
+            // Only a mark still being typed has the caret inside it.
+            !(contentFocused && caretInside(state, callout.markerFrom, callout.markerTo))
           ) {
             addConcealment(
               callout.markerFrom,
-              callout.markerTo,
+              Math.max(callout.markerTo, hiddenPrefixEnd(state, line) ?? 0),
               new CalloutBadgeWidget(callout.type, callout.label),
             );
           }
           return;
         }
 
-        if (constructIsRevealed(state, parent.from, parent.to, contentFocused)) return;
+        if (contentFocused && markIsRevealed(state, parent.from, parent.to)) return;
 
         if (node.name === "HeaderMark" && /^ATXHeading[1-6]$/.test(parent.name)) {
+          if (node.to <= frontmatterEnd) return;
           if (node.from === parent.from) {
             const separator = state.sliceDoc(node.to, node.to + 1);
             const separatorLength = separator === " " || separator === "\t" ? 1 : 0;
-            addConcealment(node.from, Math.min(parent.to, node.to + separatorLength));
+            addConcealment(node.from, node.to + separatorLength);
           } else {
             addConcealment(node.from, node.to);
           }
@@ -1036,12 +1079,20 @@ function buildWritingRanges(view: EditorView): WritingRanges {
         addConcealment(from, to, new ImageWidget(source, embed.alt, embed.kind, false, embed.width));
         continue;
       }
-      if (compositionActive) continue;
       decorations.push(
         Decoration.widget({ widget: new ImageWidget(source, embed.alt, embed.kind, true, embed.width), side: -1 }).range(from),
       );
       addMarkClass(from, to, "cm-writing-media-source");
     }
+  }
+
+  const paused = contentFocused ? pausedEmphasis(state) : null;
+  if (paused) {
+    addConcealment(paused.from, paused.openTo);
+    addConcealment(paused.closeFrom, paused.to);
+    addMarkClass(paused.openTo, paused.closeFrom, paused.mark === "~~"
+      ? "cm-writing-strikethrough"
+      : paused.mark.length === 2 ? "cm-writing-strong" : "cm-writing-emphasis");
   }
 
   return {
@@ -1050,13 +1101,9 @@ function buildWritingRanges(view: EditorView): WritingRanges {
   };
 }
 
-function findFrontmatterEnd(state: EditorView["state"]): number {
-  if (state.doc.lines < 2 || state.doc.line(1).text !== "---") return -1;
-  for (let lineNumber = 2; lineNumber <= state.doc.lines; lineNumber += 1) {
-    const line = state.doc.line(lineNumber);
-    if (line.text === "---" || line.text === "...") return line.to;
-  }
-  return -1;
+function caretInside(state: EditorView["state"], from: number, to: number): boolean {
+  const { empty, head } = state.selection.main;
+  return empty && head > from && head < to;
 }
 
 interface CalloutHeader {
@@ -1185,22 +1232,7 @@ function markerWithSeparatorEnd(
     : markerTo;
 }
 
-function lineConstructIsRevealed(
-  state: EditorView["state"],
-  linePosition: number,
-  constructFrom: number,
-  constructTo: number,
-  contentFocused: boolean,
-): boolean {
-  if (!contentFocused) return false;
-  const line = state.doc.lineAt(linePosition);
-  return state.selection.ranges.some((range) => {
-    if (range.empty) return range.head >= line.from && range.head <= line.to;
-    return range.from <= constructTo && range.to >= constructFrom;
-  });
-}
-
-/** A list or task marker shows its source only when a selection covers part of it. */
+/** A list or task marker shows its source only while the caret is inside it. */
 function markerIsRevealed(
   state: EditorView["state"],
   markerFrom: number,
@@ -1209,9 +1241,7 @@ function markerIsRevealed(
 ): boolean {
   if (!contentFocused) return false;
   return state.selection.ranges.some((range) =>
-    range.empty
-      ? range.head > markerFrom && range.head < markerTo
-      : range.from < markerTo && range.to > markerFrom,
+    range.empty && range.head > markerFrom && range.head < markerTo,
   );
 }
 
@@ -1229,7 +1259,7 @@ function mediaIsRevealed(
   return state.selection.ranges.some((range) =>
     range.empty
       ? range.head > constructFrom && range.head < constructTo
-      : range.from < constructTo && range.to > constructFrom,
+      : range.from >= constructFrom && range.to <= constructTo,
   );
 }
 
@@ -1242,25 +1272,6 @@ function revealClickedImage(event: MouseEvent, view: EditorView): boolean {
   view.focus();
   view.dispatch({ selection: { anchor: from + 2 } });
   return true;
-}
-
-function constructIsRevealed(
-  state: EditorView["state"],
-  constructFrom: number,
-  constructTo: number,
-  contentFocused: boolean,
-): boolean {
-  if (!contentFocused) return false;
-  const firstLine = state.doc.lineAt(constructFrom);
-  const lastLine = state.doc.lineAt(
-    Math.max(constructFrom, constructTo - 1),
-  );
-  return state.selection.ranges.some((range) => {
-    if (range.empty) {
-      return range.head >= firstLine.from && range.head <= lastLine.to;
-    }
-    return range.from <= constructTo && range.to >= constructFrom;
-  });
 }
 
 function addFencedCodeLineClasses(

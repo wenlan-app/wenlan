@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PageDetail from "./PageDetail";
@@ -105,7 +106,11 @@ function renderPage(over: Partial<Page> = {}, props: Partial<React.ComponentProp
   return { ...view, client, onOpenReview, user: userEvent.setup() };
 }
 
-beforeAll(() => installCodeMirrorDomPolyfills());
+// Loaded up front, so the first test does not wait for the editor's code.
+beforeAll(async () => {
+  installCodeMirrorDomPolyfills();
+  await loadCodeMirrorEditor();
+});
 
 beforeEach(() => {
   vi.mocked(updatePage).mockReset().mockResolvedValue({ outcome: "saved" } as never);

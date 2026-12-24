@@ -140,10 +140,11 @@ pub async fn handle_connect_night_points(
 ) -> Result<Json<wenlan_types::NightLinksBackfill>, ServerError> {
     require_person(&headers)?;
     let db = open_db(&state).await?;
-    let models = crate::things_intake::models(&state)
+    // The person asked for it: it runs with background AI off too.
+    let model = crate::things_intake::asked_group_model(&state)
         .await
         .ok_or_else(|| ServerError::ValidationError("no model to read the points with".into()))?;
-    let report = crate::things_intake::connect_old_night_points(&db, models.group.as_ref())
+    let report = crate::things_intake::connect_old_night_points(&db, model.as_ref())
         .await
         .map_err(ServerError::ValidationError)?;
     Ok(Json(report))
@@ -196,11 +197,12 @@ pub async fn handle_run_old_memory_pass(
 ) -> Result<Json<wenlan_types::OldMemoryPass>, ServerError> {
     require_person(&headers)?;
     let db = open_db(&state).await?;
-    let models = crate::things_intake::models(&state)
+    // The person asked for it: it runs with background AI off too.
+    let model = crate::things_intake::asked_group_model(&state)
         .await
         .ok_or_else(|| ServerError::ValidationError("no model to read the memories with".into()))?;
     let writer = crate::things_intake::DaemonWriter(state.clone());
-    let pass = crate::things_intake::run_old_memory_pass(&db, models.group.as_ref(), &writer)
+    let pass = crate::things_intake::run_old_memory_pass(&db, model.as_ref(), &writer)
         .await
         .map_err(ServerError::ValidationError)?;
     Ok(Json(old_pass(&pass)))

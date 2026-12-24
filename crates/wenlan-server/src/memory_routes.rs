@@ -531,6 +531,13 @@ async fn handle_store_memory_inner(
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
     // Some AI tools fill in every field: a blank id counts as left out.
     req.supersedes = req.supersedes.filter(|id| !id.trim().is_empty());
+    // Before anything is looked up, so a tool turned off learns nothing.
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -647,16 +654,21 @@ async fn handle_store_memory_inner(
             s.llm.clone(),
         )
     };
-    let trust_level = if resolved_agent == "unknown" {
-        // No agent identified at all → local/first-party write, full trust.
-        "full".to_string()
-    } else {
-        #[cfg(test)]
-        wait_at_store_lock_test_hook(StoreLockTestStage::AgentGate).await;
-        db.check_agent_for_write(&resolved_agent)
-            .await
-            .map_err(ServerError::from)?
-    };
+    // The trust comes from the one answer to which tool is calling, so a
+    // write that names its tool only by its session gets the trust the person
+    // set for that tool, not the full trust of an unnamed local write.
+    let trust_level =
+        match crate::agent_presence::calling_tool(&headers, req.source_agent.as_deref()) {
+            // The person, or Wenlan's own call: full trust.
+            None => "full".to_string(),
+            Some(agent) => {
+                #[cfg(test)]
+                wait_at_store_lock_test_hook(StoreLockTestStage::AgentGate).await;
+                db.check_agent_for_write(&agent)
+                    .await
+                    .map_err(ServerError::from)?
+            }
+        };
     // Placeholder classification. The ambient classification lane may replace
     // these via `db.apply_enrichment(...)` and `db.set_document_tags(...)`
     // after the quiet/cooldown gates admit the memory.
@@ -2712,9 +2724,7 @@ pub(crate) fn extract_agent_name(
     headers: &HeaderMap,
     deprecated_body_agent: Option<&str>,
 ) -> String {
-    if let Some(agent) = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    if let Some(agent) = crate::agent_presence::agent_name_header(headers)
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
     {
@@ -5093,6 +5103,54 @@ mod gated_store_tests {
         assert_eq!(card.source_agent.as_deref(), Some("cursor"));
     }
 
+    /// A write that names its tool only by its AI session gets the trust the
+    /// person set for that tool, not the full trust of an unnamed local write.
+    #[tokio::test]
+    async fn store_named_only_by_its_session_gets_the_tools_review_trust() {
+        let (state, _tmp) = build_state_with_db().await;
+        seed_target(
+            &state,
+            "mem_a1b2c3",
+            "The team meeting is on Tuesday at 10am",
+        )
+        .await;
+        set_agent_trust(&state, "cursor", "review").await;
+        let app = crate::router::build_router(state.clone());
+
+        let body = serde_json::json!({
+            "content": "The team meeting is on Wednesday at 10am",
+            "supersedes": "mem_a1b2c3",
+        });
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/memory/store")
+                    .header("content-type", "application/json")
+                    .header(wenlan_types::SESSION_HEADER, "cursor:abc-123")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+            .await
+            .unwrap();
+        let resp: wenlan_types::responses::StoreMemoryResponse =
+            serde_json::from_slice(&bytes).unwrap();
+        assert!(resp.gated, "the replacement waits for the person");
+        let s = state.read().await;
+        let target =
+            s.db.as_ref()
+                .unwrap()
+                .get_memory_detail("mem_a1b2c3")
+                .await
+                .unwrap()
+                .expect("the replaced memory still stands");
+        assert!(target.confirmed);
+    }
+
     #[tokio::test]
     async fn gated_store_leaves_the_superseded_memory_live() {
         let (state, _tmp) = build_state_with_db().await;
@@ -5437,7 +5495,7 @@ mod blocked_agent_store_tests {
             .and_then(|v| v.as_str())
             .expect("error body must carry a message");
         assert_eq!(
-            message, "Agent 'blocked-agent' is disabled",
+            message, "Agent 'blocked-agent' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with `wenlan agents edit <name> --enabled true` in your own terminal (`wenlan agents list` shows the names).",
             "error message must name the disabled agent, got: {message}"
         );
     }

@@ -232,10 +232,18 @@ impl WenlanClient {
         let Some(session) = resolved.session else {
             return self.clone();
         };
-        self.announce_session(&session, use_env).await;
         let mut client = self.clone();
-        client.session = Some(session);
+        client.session = Some(session.clone());
+        client.announce_session(&session, use_env).await;
         client
+    }
+
+    /// Carry the session the environment names on every request, those no
+    /// tool call stamps too. For a local stdio server only: a remote-facing
+    /// one must not take its own host's session for the caller's.
+    pub fn with_env_session(mut self) -> Self {
+        self.session = session_context::resolve_session_from_env(None).session;
+        self
     }
 
     async fn announce_session(&self, session: &SessionRef, with_context: bool) {
@@ -265,8 +273,7 @@ impl WenlanClient {
             return;
         };
         let sent = self
-            .client
-            .post(format!("{}/api/sessions", self.base_url))
+            .attach_common_headers(self.client.post(format!("{}/api/sessions", self.base_url)))
             .json(&request)
             .timeout(Duration::from_secs(3))
             .send()
@@ -711,8 +718,7 @@ impl WenlanClient {
         // or hung daemon would be worse UX than a silent skip. 2s timeout bounds
         // the worst case where the daemon socket accepts but the handler stalls.
         let resp = self
-            .client
-            .get(&url)
+            .attach_common_headers(self.client.get(&url))
             .timeout(Duration::from_secs(2))
             .send()
             .await

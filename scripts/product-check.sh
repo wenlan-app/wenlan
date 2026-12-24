@@ -5,18 +5,18 @@
 # person would, on throwaway setups, and write one dated page that says which
 # lines are true, partly true, not yet true, or could not be checked.
 #
-#   scripts/product-check.sh [--fresh] [--your-setup] --bin DIR --out DIR
+#   scripts/product-check.sh [--fresh] [--your-setup] --bin DIR
 #                            [--embed-cache DIR] [--publish]
 #
 #   --fresh        a new setup: two AI tools with the same two rules and one
 #                  skill in one tool, then `wenlan setup --basic --yes`; plus a
 #                  scratch teammate (port 17983) that the memory check joins to
 #                  a loopback scratch team on port 18281
-#   --your-setup   a private copy of this person's real setup
+#   --your-setup   a private copy of this person's database, pages, AI tools'
+#                  rules, skills and Codex agents, and rules sync
 #                  (scripts/real-data-copy.sh); never writes the real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
-#   --out DIR      where the per-setup results and scorecard.md go
-#   --embed-cache  a fastembed_cache folder to clone into the fresh setup, so
+#   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
 #   --publish      after the page is written: replace the Wenlan page
 #                  "Nightly product check" in the wenlan-app Space (the real
@@ -32,68 +32,120 @@
 #                  Codex's default) adds look-and-wording notes from the
 #                  screenshots. Notes only; they never change a result
 #
+# Each run makes a new folder for the setups, the results and scorecard.md,
+# ~/wenlan-real-copy/product-check/<time>-<number>, and prints "results: <folder>".
 # Every setup this makes is a scratch copy with its own port, data root and
-# fake home, and is removed at the end, but only when its IN-USE file still
-# names this run. A setup that could not be made or started is listed on the
-# page as not run: never a pass.
+# fake home, in a new folder under it, and its daemon is stopped and the setup
+# removed at the end (PRODUCT_CHECK_KEEP=1 keeps the fresh ones); the results
+# stay, so remove old folders yourself. --your-setup's copy of your data is also
+# removed when the run is interrupted. A setup that could not be made or started
+# is listed on the page as not run: never a pass.
 #
 # Every catch the maintainer makes becomes a journey here, or a line in
 # scripts/product_check_catches.json, the same day.
 #
 # Runs under the macOS system bash 3.2.
 set -euo pipefail
+umask 077 # the results and copies are for this user only
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; OUT=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
+FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
     --your-setup) YOURS=1; shift ;;
     --bin) BIN="$2"; shift 2 ;;
-    --out) OUT="$2"; shift 2 ;;
     --embed-cache) EMBED="$2"; shift 2 ;;
     --publish) PUBLISH=1; shift ;;
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,38p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,42p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[[ -n $BIN && -n $OUT ]] || { echo "usage: $0 [--fresh] [--your-setup] --bin DIR --out DIR" >&2; exit 2; }
+[[ -n $BIN ]] || { echo "usage: $0 [--fresh] [--your-setup] --bin DIR" >&2; exit 2; }
 ((FRESH || YOURS)) || { echo "pick --fresh, --your-setup, or both" >&2; exit 2; }
 for b in wenlan wenlan-server wenlan-mcp; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b" >&2; exit 1; }
 done
 BIN="$(cd "$BIN" && pwd -P)"
-mkdir -p "$OUT"
+# Only into real folders: a link could lead the results anywhere. All are checked
+# before anything is made.
+for d in "$HOME" "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"; do
+  [[ -e $d || -L $d ]] || continue
+  [[ -d $d && ! -L $d && "$(cd "$d" && pwd -P)" == "$d" ]] \
+    || { echo "refusing: $d must be a real folder, with no link in its path" >&2; exit 1; }
+done
+# Nor when the real data or pages sit under the folder this writes and cleans up in.
+case "$(uname -s)" in
+  Darwin) REAL_DATA="$HOME/Library/Application Support/wenlan" ;;
+  *) REAL_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/wenlan" ;;
+esac
+python3 "$REPO/scripts/real-data-copy-seal.py" apart "$REAL_DATA" "$HOME/wenlan-real-copy"
+mkdir -p "$HOME/wenlan-real-copy/product-check"
+# A new folder each run, so nothing already on disk is read as tonight's or
+# written over: mkdir without -p fails on one that exists.
+OUT="$HOME/wenlan-real-copy/product-check/$(date +%Y%m%d-%H%M%S)-$RANDOM"
+mkdir "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
-# Only tonight's results count: an earlier run's files in the same folder would
-# otherwise stand in for a setup that did not run.
-rm -f "$OUT"/*.json "$OUT/scorecard.md"
-RUN_ID="product-check $(date -u +%Y-%m-%dT%H:%M:%SZ) pid $$"
+echo "results: $OUT"
 SCRATCH="$OUT/setups"
-mkdir -p "$SCRATCH"
+mkdir "$SCRATCH"
 EXPECT=""
 LOGF="$OUT/run.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
 
-# Removes a setup only when its IN-USE file names this run.
+# The folders of a setup, inside the new folder made for it.
+new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
+
+# Removes a setup: only this run's own, and only as a real folder inside this
+# run's folder. Some folders in a copy are read-only, as the real ones are.
 remove_setup() {
-  local dir="$1"
-  [[ -d $dir ]] || return 0
-  if [[ -f $dir/IN-USE ]] && [[ "$(cat "$dir/IN-USE")" == "$RUN_ID" ]]; then
-    WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --stop >>"$LOGF" 2>&1 || true
-    # PRODUCT_CHECK_KEEP=1 keeps the setup for a closer look; the daemon is still stopped.
-    # A copy keeps the real files' modes, so some folders in it are read-only:
-    # make them writable first, and never let a failed cleanup stop the page.
-    if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
-      chmod -R u+w "$dir" 2>>"$LOGF" || true
-      rm -rf "$dir" 2>>"$LOGF" || log "could not remove all of $dir; see $LOGF"
-    fi
+  if [[ -d $1 && ! -L $1 && "$(cd "$1" && pwd -P)" == "$OUT"/* ]]; then
+    find "$1" -type d -exec chmod u+w {} + 2>>"$LOGF" || true
+    rm -rf -- "${1:?}" 2>>"$LOGF" || log "could not remove all of $1; see $LOGF"
   else
-    log "left $dir in place: its IN-USE file does not name this run"
+    log "left $1 in place: it is not a real folder inside $OUT"
   fi
+}
+
+# Runs a step that starts processes in a process group of its own, so that a TERM
+# or INT stops all of them, and waits until they are gone before the script ends
+# and its EXIT trap removes the copy.
+step=""
+stop_step() {
+  trap '' INT TERM
+  kill -TERM -- "-$step" 2>/dev/null || true
+  wait "$step" 2>/dev/null || true
+  while kill -0 -- "-$step" 2>/dev/null; do sleep 0.2; done
+  exit "$1"
+}
+run_step() {
+  local rc=0
+  trap 'stop_step 130' INT
+  trap 'stop_step 143' TERM
+  set -m
+  "$@" </dev/null &
+  step=$!
+  set +m
+  wait "$step" || rc=$?
+  trap - INT TERM
+  return "$rc"
+}
+
+# Starts a setup's daemon script as a child of this shell; save $! right after.
+# Killing it stops the daemon.
+start_daemon() {
+  WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$1" --port "$2" >>"$LOGF" 2>&1 &
+}
+
+# Waits until daemon script $1 says its daemon is verified; fails if it exits first.
+ready() {
+  until grep -q "^ready: kill $1," "$LOGF"; do
+    kill -0 "$1" 2>/dev/null || return 1
+    sleep 1
+  done
 }
 
 # Runs the journeys against one prepared setup directory.
@@ -105,7 +157,12 @@ check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
   local name="$1" dir="$2" port="$3" member="${4:-}"
-  if ! WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --port "$port" >>"$LOGF" 2>&1; then
+  # The daemons stop when this subshell does. One that has exited is only waited
+  # for: its pid may be another program's by now. Not local: the trap reads them.
+  daemon=""; mate_daemon=""
+  trap 'for pid in $mate_daemon $daemon; do if kill -0 $pid 2>/dev/null; then kill $pid 2>/dev/null || true; fi; wait $pid 2>/dev/null || true; done' EXIT
+  start_daemon "$dir" "$port"; daemon=$!
+  if ! ready "$daemon"; then
     log "$name: the scratch daemon did not start; see $LOGF"
     return 1
   fi
@@ -120,7 +177,8 @@ check_setup() (
   [[ -n $WEB_FROM ]] && web=(--web-from "$WEB_FROM")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
-    if WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$member" --port $((port + 2)) >>"$LOGF" 2>&1 \
+    start_daemon "$member" $((port + 2)); mate_daemon=$!
+    if ready "$mate_daemon" \
       && ( source "$member/scratch.env" && cd "$HOME" && "$BIN/wenlan" setup --basic --yes --format table ) >>"$LOGF" 2>&1; then
       web+=(--member-env "$member/scratch.env")
     else
@@ -133,12 +191,8 @@ check_setup() (
 
 if ((FRESH)); then
   EXPECT="fresh"
-  dir="$SCRATCH/fresh"
-  [[ -d $dir ]] && { chmod -R u+w "$dir" 2>>"$LOGF" || true; }
-  rm -rf "$dir"
-  mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
-  printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
-  ln -s ai-tools/home "$dir/home"
+  dir="$(mktemp -d "$SCRATCH/fresh.XXXXXX")"
+  new_setup "$dir"
   h="$dir/ai-tools/home"
   mkdir -p "$h/.claude/skills/explain-simply" "$h/.codex" "$h/.gemini" "$h/.cursor" "$h/.agents"
   printf '# My rules\n- Reply in English.\n- Keep answers short.\n' >"$h/.claude/CLAUDE.md"
@@ -151,50 +205,43 @@ if ((FRESH)); then
     printf -- '---\nname: cite-sources\ndescription: Name the source of each fact. Use when stating facts.\n---\nSay which file or page each fact came from.\n' >"$d/SKILL.md"
   done
   if [[ -n $EMBED ]]; then
-    mkdir -p "$dir/data/memorydb"
-    cp -cR "$EMBED" "$dir/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$dir/data/memorydb/fastembed_cache"
+    python3 "$REPO/scripts/real-data-copy-seal.py" model "$dir" "$EMBED" >>"$LOGF" 2>&1
   fi
+  # Sealed after every copy, or the daemon refuses the setup.
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$dir" >>"$LOGF" 2>&1 \
+    || log "fresh: the setup was not sealed; see $LOGF"
   # The teammate: the same two tools and rules, nothing else.
-  mate="$SCRATCH/teammate"
-  [[ -d $mate ]] && { chmod -R u+w "$mate" 2>>"$LOGF" || true; }
-  rm -rf "$mate"
-  mkdir -p "$mate/data" "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex" "$mate/ai-tools/config"
-  printf '%s\n' "$RUN_ID" >"$mate/IN-USE"
-  ln -s ai-tools/home "$mate/home"
+  mate="$(mktemp -d "$SCRATCH/teammate.XXXXXX")"
+  new_setup "$mate"
+  mkdir -p "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex"
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
   cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
   if [[ -n $EMBED ]]; then
-    mkdir -p "$mate/data/memorydb"
-    cp -cR "$EMBED" "$mate/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$mate/data/memorydb/fastembed_cache"
+    python3 "$REPO/scripts/real-data-copy-seal.py" model "$mate" "$EMBED" >>"$LOGF" 2>&1
   fi
-  check_setup fresh "$dir" 17981 "$mate" || true
-  remove_setup "$mate"
-  remove_setup "$dir"
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
+    || log "fresh: the teammate was not sealed; see $LOGF"
+  run_step check_setup fresh "$dir" 17981 "$mate" || true
+  if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
+    remove_setup "$mate"
+    remove_setup "$dir"
+  fi
 fi
 
 if ((YOURS)); then
   EXPECT="${EXPECT:+$EXPECT,}your-setup"
-  dest="$SCRATCH/your-setup"
-  mkdir -p "$dest"
-  if bash "$REPO/scripts/real-data-copy.sh" --dest "$dest" >>"$LOGF" 2>&1; then
-    dir="$(ls -1d "$dest"/*/ 2>/dev/null | tail -1)"
-    dir="${dir%/}"
-    printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
-    # A link in the copy that leads to a real file is replaced by a copy of that
-    # file, so no journey or sync can write through it. If that can't be done,
-    # the setup is not tried at all.
-    if python3 "$REPO/scripts/product_check.py" contain --root "$dir" >>"$LOGF" 2>&1; then
-      check_setup your-setup "$dir" 17982 || true
-    else
-      log "your-setup: the copy still leads to real files; not tried (see $LOGF)"
-    fi
-    remove_setup "$dir"
+  copy="$SCRATCH/your-setup"
+  mkdir -p "$copy"
+  trap 'remove_setup "$copy"' EXIT
+  if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" >"$OUT/copy.out" 2>>"$LOGF"; then
+    cat "$OUT/copy.out" >>"$LOGF"
+    # Its last line is the copy it just made: never the folder's "last" one.
+    dir="$(tail -n 1 "$OUT/copy.out")"
+    run_step check_setup your-setup "$dir" 17982 || true
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi
-  rmdir "$dest" 2>/dev/null || true
 fi
-rmdir "$SCRATCH" 2>/dev/null || true
 
 python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" \
   --catches "$REPO/scripts/product_check_catches.json" >/dev/null

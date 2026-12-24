@@ -21,7 +21,7 @@ import { JoinSharedDialog } from "../sharing/JoinSharedDialog";
 import { useScope } from "../team/scope";
 import { PeopleIcon } from "../sharing/SharedWithLine";
 import { SHARES_KEY, groupTeamSpaces, teamLabel, useShares } from "../sharing/sharing";
-import { TEAM_KEY, TEAM_LIBRARY_SPACES_KEY, useTeamLibrarySpaces } from "../sharing/team";
+import { TEAM_KEY, TEAM_LIBRARY_SPACES_KEY } from "../sharing/team";
 import { ConfirmedSpaces } from "./ConfirmedSpaces";
 import { SpaceEditor } from "./SpaceEditor";
 import { SuggestedSpaces } from "./SuggestedSpaces";
@@ -34,9 +34,7 @@ import "./spaces.css";
 import "./spacesInventory.css";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { isWebBuild } from "../../../web/runtime";
-import { isTeamMemberMode } from "../../../web/team";
-import { useExperiment } from "../../../lib/experiments";
-import { JoinedTeamLibraryGroups, useJoinedTeamLibrary } from "../team/joinedLibrary";
+import { JOINED_TEAM_LIBRARY_QUERY_KEY, JoinedTeamLibraryGroups, useJoinedTeamLibrary, useListedTeamLibraries } from "../team/joinedLibrary";
 import "../team/joinedLibrary.css";
 
 const DEPENDENT_QUERY_KEYS = [
@@ -100,10 +98,10 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const pendingRef = useRef(new Set<string>());
   const query = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
   const shares = useShares();
-  const joinedLibrary = useJoinedTeamLibrary();
+  const hasJoinedTeams = useListedTeamLibraries(filter).length > 0;
   const scope = useScope();
-  const [newSidebar] = useExperiment("new-sidebar");
-  const teamLibraryQuery = useTeamLibrarySpaces({ enabled: Boolean(scope.team?.hosted) });
+  const joinedPending = useJoinedTeamLibrary().isPending;
+  const teamLoading = !!scope.team && joinedPending;
   const pagesQuery = useQuery({
     queryKey: ["spaces-page-counts"],
     queryFn: listAllActivePages,
@@ -143,6 +141,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: TEAM_KEY }),
           queryClient.invalidateQueries({ queryKey: TEAM_LIBRARY_SPACES_KEY }),
+          queryClient.invalidateQueries({ queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY }),
           queryClient.invalidateQueries({ queryKey: SHARES_KEY }),
         ]);
         setCreating(false);
@@ -199,15 +198,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const { own: ownConfirmed, groups: teamGroups } = scope.teams.length > 0
     ? { own: confirmed, groups: [] }
     : groupTeamSpaces(confirmed, shares.data);
-  const scopedWeb = web && !isTeamMemberMode() && newSidebar;
-  const hasJoinedTeams = (joinedLibrary.data?.teams ?? []).some(({ team }) => !scopedWeb
-    || (!!scope.team && !scope.team.hosted && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id)));
   const hasFilter = filter.trim().length > 0;
-  const noResults = hasFilter && suggested.length === 0 && confirmed.length === 0;
+  const noResults = hasFilter && suggested.length === 0 && confirmed.length === 0 && !hasJoinedTeams;
   const pendingCreate = pendingIds.includes("create");
-  const teamLibrarySpaces = (teamLibraryQuery.data ?? []).filter((space) =>
-    space.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
-  );
 
   return (
     <div className="spaces-overview">
@@ -284,9 +277,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
       {mutationFailed ? <p className="spaces-error" role="alert">{props.labels.mutationError}</p> : null}
       {query.isPending && lastGood === null ? null : (
         <>
-          {ownConfirmed.length > 0 || teamGroups.length === 0 ? (
+          {ownConfirmed.length > 0 || (teamGroups.length === 0 && !teamLoading && !(hasJoinedTeams && (scope.team || hasFilter))) ? (
           <div className={teamGroups.length > 0 || hasJoinedTeams ? "spaces-team-group" : undefined}>
-            {teamGroups.length > 0 || hasJoinedTeams ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
+            {!scope.team && (teamGroups.length > 0 || hasJoinedTeams) ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
           <ConfirmedSpaces
             hostedSpaces={hostedSpaces}
             spaces={ownConfirmed}
@@ -306,7 +299,8 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           />
           </div>
           ) : null}
-          <JoinedTeamLibraryGroups onOpenPage={props.onOpenTeamPage} />
+          {teamLoading && ownConfirmed.length === 0 ? <p className="spaces-state">{props.labels.loading}</p> : null}
+          <JoinedTeamLibraryGroups filter={filter} onOpenPage={props.onOpenTeamPage} />
           {teamGroups.map((group) => (
             <div key={group.key} className="spaces-team-group">
               <h2 className="spaces-group-title">{teamLabel(t, group.team)}</h2>
@@ -329,23 +323,6 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           />
             </div>
           ))}
-          {scope.team?.hosted && teamLibrarySpaces.length > 0 ? (
-            <div className="spaces-team-group">
-              <h2 className="spaces-group-title">{teamLabel(t, scope.team.team)}</h2>
-              <div className="spaces-rows" aria-label={props.labels.confirmedHeading}>
-                {teamLibrarySpaces.map((space) => (
-                  <button
-                    key={space.id}
-                    type="button"
-                    className="spaces-quiet-action"
-                    onClick={() => props.onSelectSpace(space.name)}
-                  >
-                    {space.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
           {/* A narrow window has no room for it in the header row. */}
           {!web && !scope.team && (
             <button type="button" className="spaces-join-row spaces-quiet-action" onClick={() => setJoining(true)}>
