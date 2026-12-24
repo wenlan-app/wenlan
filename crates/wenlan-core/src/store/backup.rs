@@ -107,13 +107,16 @@ const PARTS: &[Part] = &[
 const BLOBS: &str = "personal-blobs";
 
 /// Entries right inside a part that are never copied out and that a restore
-/// keeps as they are: this computer's key, lock and the exact files the tools
-/// had, which can hold sign-ins; and a git history the person keeps in the
-/// pages folder.
+/// keeps as they are: this computer's key and lock; the exact files the tools
+/// had and the skills removed from one, which can hold sign-ins; and a git
+/// history the person keeps in the pages folder.
 fn stays_in_place(name: &str) -> bool {
     name.ends_with(".key")
         || name.ends_with(".lock")
-        || matches!(name, ".git" | "personal-displaced")
+        || matches!(
+            name,
+            ".git" | "personal-displaced" | "skills-removed" | "skills-removed.json"
+        )
 }
 
 /// Also left out: plans that wait for an answer, which age out, and the
@@ -123,12 +126,16 @@ fn left_out(name: &str) -> bool {
 }
 
 /// Whether a stored file holds something that looks like a key. It has lost
-/// its name, so what reads as settings is checked as settings.
+/// its name, so what reads as settings is checked as settings. A rule or a
+/// skill gets the check it already passed to be stored: the wider one takes
+/// a commit id for a key, and the saved rules can't be read without the file.
 fn holds_a_key(bytes: &[u8]) -> bool {
     use crate::rulesync_settings::personal::contains_key;
     let text = String::from_utf8_lossy(bytes);
-    contains_key(Path::new("text"), bytes)
-        || (text.trim_start().starts_with('{') && contains_key(Path::new("a.json"), bytes))
+    let start = text.trim_start_matches('\u{feff}').trim_start();
+    let json = ["{", "//", "/*"].iter().any(|open| start.starts_with(open));
+    crate::rulesync_personal::credentials::contains_credential_bytes(bytes)
+        || (json && contains_key(Path::new("a.json"), bytes))
         || (toml::from_str::<toml::Table>(&text).is_ok()
             && contains_key(Path::new("a.toml"), bytes))
 }
@@ -214,6 +221,9 @@ struct Record {
     /// The parts this backup looked for, present or not. A part a later
     /// version added is not in it, and is left alone by a restore.
     parts: Vec<String>,
+    /// Stored files of the rules that hold something like a key.
+    #[serde(default)]
+    left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -264,11 +274,15 @@ fn copy(from: &Path, to: &Path, skip: Option<fn(&str) -> bool>) -> std::io::Resu
         let target = std::fs::read_link(from)?;
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, to)?;
+        // Making one can need a right the person doesn't have. One link less
+        // is better than no backup.
         #[cfg(windows)]
-        if from.is_dir() {
-            std::os::windows::fs::symlink_dir(target, to)?;
+        if let Err(error) = if from.is_dir() {
+            std::os::windows::fs::symlink_dir(target, to)
         } else {
-            std::os::windows::fs::symlink_file(target, to)?;
+            std::os::windows::fs::symlink_file(target, to)
+        } {
+            tracing::warn!("[backup] left out the link {}: {error}", from.display());
         }
         return Ok(0);
     }
@@ -406,6 +420,7 @@ async fn fill(
     std::fs::create_dir(into)?;
     let rules = settled_rules(places)?;
     let mut bytes = 0;
+    let mut left_out_files = Vec::new();
     for part in PARTS.iter().filter(|part| !part.only_moved_aside) {
         let (from, to) = (part.live(places), into.join(part.name()));
         if let Some(parent) = to.parent() {
@@ -425,7 +440,7 @@ async fn fill(
             };
             bytes += copy(&from, &to, Some(skip))?;
             if part.is_rulesync() {
-                bytes += copy_blobs(&from, &to, |bytes| !holds_a_key(bytes))?;
+                bytes += copy_blobs(&from, &to, Some(&mut left_out_files))?;
             }
         }
     }
@@ -443,6 +458,7 @@ async fn fill(
         memories: heads.len(),
         bytes,
         parts: PARTS.iter().map(Part::name).collect(),
+        left_out: left_out_files,
     };
     write_out();
     write_record(into, &record)?;
@@ -570,6 +586,9 @@ fn restorable(backup: &Backup) -> Result<Record, WenlanError> {
 pub struct Restored {
     /// Holds what was replaced; its name can be restored like any backup.
     pub before_restore: PathBuf,
+    /// The saved rules name a file that held something like a key, so it is
+    /// in no backup, and it is gone from this computer too.
+    pub rules_need_a_new_start: bool,
 }
 
 /// Puts `backup` in place of what is there. The caller holds the data
@@ -622,6 +641,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
         live.with_file_name(name)
     };
     let clear_staged = || parts.iter().for_each(|part| drop(remove(&staged(part))));
+    let mut rules_need_a_new_start = false;
     let stage = async {
         for part in &parts {
             let (from, to) = (backup.dir.join(part.name()), staged(part));
@@ -642,9 +662,17 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
                     part.live(places)
                 };
                 carry_over(&today, &to)?;
+                if backup.before_restore {
+                    // Set aside with the rest when no folder took its place.
+                    carry_over(&from, &to)?;
+                }
                 if part.is_rulesync() {
                     // What a backup leaves out for holding a key is still here.
-                    copy_blobs(&today, &to, |_| true)?;
+                    copy_blobs(&today, &to, None)?;
+                    rules_need_a_new_start = record
+                        .left_out
+                        .iter()
+                        .any(|name| !exists(&to.join(BLOBS).join(name)));
                 }
             }
         }
@@ -732,19 +760,26 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
             pages: 0,
             memories: 0,
             bytes: size_of(&before),
-            parts: PARTS.iter().map(Part::name).collect(),
+            parts: parts.iter().map(|part| part.name()).collect(),
+            left_out: Vec::new(),
             format: FORMAT,
         },
     )?;
     remove(&marker)?;
     Ok(Restored {
         before_restore: before,
+        rules_need_a_new_start,
     })
 }
 
-/// Copies the stored files `wanted` picks that `to` does not have. A file's
-/// name is the hash of its content, so one that is there is the same.
-fn copy_blobs(from: &Path, to: &Path, wanted: fn(&[u8]) -> bool) -> std::io::Result<u64> {
+/// Copies the stored files that `to` does not have. A file's name is the hash
+/// of its content, so one that is there is the same. With `left_out`, a file
+/// that holds something like a key is named there instead.
+fn copy_blobs(
+    from: &Path,
+    to: &Path,
+    mut left_out: Option<&mut Vec<String>>,
+) -> std::io::Result<u64> {
     let entries = match std::fs::read_dir(from.join(BLOBS)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
@@ -760,8 +795,12 @@ fn copy_blobs(from: &Path, to: &Path, wanted: fn(&[u8]) -> bool) -> std::io::Res
             continue;
         }
         match std::fs::read(entry.path()) {
-            Ok(bytes) if wanted(&bytes) => size += std::fs::copy(entry.path(), target)?,
-            Ok(_) => {}
+            Ok(bytes) => match &mut left_out {
+                Some(names) if holds_a_key(&bytes) => {
+                    names.push(entry.file_name().to_string_lossy().into_owned());
+                }
+                _ => size += std::fs::copy(entry.path(), target)?,
+            },
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
@@ -771,7 +810,8 @@ fn copy_blobs(from: &Path, to: &Path, wanted: fn(&[u8]) -> bool) -> std::io::Res
     Ok(size)
 }
 
-/// What [`stays_in_place`] in today's folder goes into the staged one.
+/// What [`stays_in_place`] in `live` goes into the staged folder, unless one
+/// of that name is there.
 fn carry_over(live: &Path, staged: &Path) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(live) {
         Ok(entries) => entries,
@@ -780,8 +820,9 @@ fn carry_over(live: &Path, staged: &Path) -> std::io::Result<()> {
     };
     for entry in entries {
         let entry = entry?;
-        if stays_in_place(&entry.file_name().to_string_lossy()) {
-            copy(&entry.path(), &staged.join(entry.file_name()), None)?;
+        let to = staged.join(entry.file_name());
+        if stays_in_place(&entry.file_name().to_string_lossy()) && !exists(&to) {
+            copy(&entry.path(), &to, None)?;
         }
     }
     Ok(())

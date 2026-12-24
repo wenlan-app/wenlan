@@ -4,6 +4,8 @@ use crate::store::export::tests::fixture;
 
 /// A tool's own settings, as the rules store keeps them.
 const SIGN_IN: &str = r#"{"sessionToken":"fixture-live-value"}"#;
+/// A stored skill with a commit id, which is no key.
+const SKILL: &str = "Asians welcome. See 3f2a9c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b.";
 const DAY: i64 = 24 * 60 * 60;
 const NOON: i64 = 1_700_000_000;
 
@@ -48,10 +50,14 @@ impl Library {
             &places.data.join("rulesync/personal.json"),
             r#"{"format":3,"state":{"pending":[]}}"#,
         );
-        put(&places.data.join("rulesync/personal-blobs/a1"), "Be brief.");
+        put(&places.data.join("rulesync/personal-blobs/a1"), SKILL);
         put(&places.data.join("rulesync/personal-blobs/b2"), SIGN_IN);
         put(
             &places.data.join("rulesync/personal-displaced/1/0.previous"),
+            SIGN_IN,
+        );
+        put(
+            &places.data.join("rulesync/skills-removed/1/files/.env"),
             SIGN_IN,
         );
         put(&places.data.join("rulesync/settings-hmac.key"), "secret");
@@ -150,7 +156,12 @@ async fn a_damaged_library_comes_back_whole_and_the_restore_can_be_undone() {
         "secret"
     );
     assert_eq!(read(&places.data.join("config.json")), "newer secret");
-    for kept in ["personal-blobs/b2", "personal-displaced/1/0.previous"] {
+    assert!(!done.rules_need_a_new_start);
+    for kept in [
+        "personal-blobs/b2",
+        "personal-displaced/1/0.previous",
+        "skills-removed/1/files/.env",
+    ] {
         assert_eq!(read(&places.data.join("rulesync").join(kept)), SIGN_IN);
     }
     assert!(unfinished(&places.data).is_none());
@@ -203,6 +214,36 @@ async fn going_back_can_be_undone() {
         .unwrap();
     restore(&places, &kept, NOON + DAY + 1).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
+}
+
+#[tokio::test]
+async fn lost_rules_come_back_and_a_file_that_is_in_no_backup_is_said() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.db = None;
+    let places = library.places.clone();
+    let rules = places.data.join("rulesync");
+    let elsewhere = places.data.join("moved-away");
+    std::fs::rename(&rules, &elsewhere).unwrap();
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert_eq!(read(&rules.join("personal-blobs/a1")), SKILL);
+    assert!(!rules.join("personal-blobs/b2").exists());
+    assert!(done.rules_need_a_new_start);
+
+    // A backup from before there were rules moves them aside with their key;
+    // the undo brings both back.
+    std::fs::remove_dir_all(&rules).unwrap();
+    std::fs::rename(&elsewhere, &rules).unwrap();
+    std::fs::remove_dir_all(backup.dir.join("data/rulesync")).unwrap();
+    restore(&places, &backup, NOON + 2 * DAY).await.unwrap();
+    assert!(!rules.exists());
+    let kept = list(&places.backups)
+        .into_iter()
+        .find(|backup| backup.before_restore)
+        .unwrap();
+    restore(&places, &kept, NOON + 3 * DAY).await.unwrap();
+    assert_eq!(read(&rules.join("settings-hmac.key")), "secret");
+    assert_eq!(read(&rules.join("personal-blobs/b2")), SIGN_IN);
 }
 
 #[tokio::test]
@@ -328,6 +369,7 @@ fn a_week_is_kept_and_a_shrunken_library_pushes_nothing_out() {
             memories: 0,
             bytes: 0,
             parts: Vec::new(),
+            left_out: Vec::new(),
         };
         write_record(&dir, &record).unwrap();
     };
