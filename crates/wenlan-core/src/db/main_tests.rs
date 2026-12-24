@@ -50229,6 +50229,40 @@ async fn person_only_version_feed_leaves_out_a_publish_the_changelog_names_as_a_
         .await
         .unwrap();
     assert!(ids.is_empty(), "{ids:?}");
+
+    // A member Wenlan could not tell apart is not you either.
+    let unknown =
+        [serde_json::json!({ "version": page.version, "edited_by": "shared_unknown:member-2" })];
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET changelog = ?2 WHERE id = ?1",
+        libsql::params![page.id.as_str(), serde_json::to_string(&unknown).unwrap()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert!(db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // A changelog that is not JSON leaves the publish yours, and the feed still loads.
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET changelog = 'not json' WHERE id = ?1",
+        libsql::params![page.id.as_str()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert_eq!(
+        db.list_versioned_page_ids_scoped(&scope, true)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
