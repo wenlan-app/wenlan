@@ -4750,6 +4750,11 @@ async fn a_refused_night_call_is_no_failure_and_the_thing_stays_due() {
 
 #[tokio::test]
 async fn a_refused_plain_lines_call_is_no_failure() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _config = OwnConfig::new();
     let dir = tempfile::tempdir().unwrap();
     let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
         .await
@@ -4770,10 +4775,12 @@ async fn a_refused_plain_lines_call_is_no_failure() {
     })
     .await
     .unwrap();
-    let model: Arc<dyn LlmProvider> = RefusesAfter::new(0, "");
+    let refusing = RefusesAfter::new(0, "");
+    let model: Arc<dyn LlmProvider> = refusing.clone();
     let now = chrono::Utc::now().timestamp();
     let done = crate::brief_plain_night::plain_once(&db, &model, "English", now).await;
     assert_eq!(done, Ok((0, 0)));
+    assert_eq!(refusing.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
