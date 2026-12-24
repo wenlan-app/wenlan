@@ -499,16 +499,6 @@ pub async fn write_one_new_page(
         }
     };
     let whole = group.clone();
-    // Only the items on the subject are set aside; the ones that were in the
-    // wrong group are still to be placed. When no new item is on it, the whole
-    // group is, so the next turn moves on.
-    let to_set_aside = |on_subject: Vec<&NewMaterial>| {
-        if on_subject.iter().any(|m| !set_aside.holds(m)) {
-            on_subject
-        } else {
-            whole.clone()
-        }
-    };
     // An existing page takes the sources under its own title.
     let (claim, group) = if claim.existing_page.is_some() {
         (claim, group)
@@ -522,7 +512,7 @@ pub async fn write_one_new_page(
                     SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
                     _ => SteepSetAsideReason::Other,
                 };
-                let aside = to_set_aside(belongs);
+                let aside = to_set_aside(&set_aside, belongs, &whole);
                 remember_failed(db, &topic, reason, &aside).await?;
                 return Ok(Some(NewPageTurn {
                     outcome: NewPageOutcome::Failed,
@@ -548,7 +538,7 @@ pub async fn write_one_new_page(
         }
     };
     let group = if outcome == NewPageOutcome::Failed {
-        let aside = to_set_aside(group);
+        let aside = to_set_aside(&set_aside, group, &whole);
         remember_failed(db, &topic, reason, &aside).await?;
         aside
     } else {
@@ -557,6 +547,21 @@ pub async fn write_one_new_page(
     let more = more_than(&group);
     log::info!("[steep-new-auto] '{topic}': {outcome:?}");
     Ok(Some(NewPageTurn { outcome, more }))
+}
+
+/// What a failed group sets aside: only the items on its subject, because the
+/// ones that were in the wrong group are still to be placed. When no new item
+/// is among them it is the `whole` group, so the next turn moves on.
+fn to_set_aside<'a>(
+    set_aside: &SetAsideRecord,
+    on_subject: Vec<&'a NewMaterial>,
+    whole: &[&'a NewMaterial],
+) -> Vec<&'a NewMaterial> {
+    if on_subject.iter().any(|m| !set_aside.holds(m)) {
+        on_subject
+    } else {
+        whole.to_vec()
+    }
 }
 
 /// The claim narrowed to the sources that are about its title: the writer
