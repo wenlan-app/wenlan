@@ -2181,6 +2181,154 @@ pub(crate) fn plain_citation_summary(
     )
 }
 
+/// Said on a version whose one changed stretch kept its source numbers.
+pub const CARRIED_NOTE: &str = "The changed lines keep their sources and are not checked yet.";
+
+/// Whether `new` has the same `[n]` numbers as `old`, in the same order.
+pub fn same_marker_numbers(old: &str, new: &str) -> bool {
+    marker_numbers(&normalize_markers(old)) == marker_numbers(&normalize_markers(new))
+}
+
+/// Whether a page's source records line up one to one with its `[n]`
+/// numbers: one record for each number, in order, with that number.
+pub fn citations_line_up(body: &str, citations: &[PageCitation]) -> bool {
+    let markers = marker_numbers(&normalize_markers(body));
+    markers.len() == citations.len()
+        && markers.iter().enumerate().all(|(index, &marker)| {
+            let mut matching = citations
+                .iter()
+                .filter(|c| usize::try_from(c.occurrence).is_ok_and(|o| o == index + 1));
+            matching.next().is_some_and(|c| c.marker == marker) && matching.next().is_none()
+        })
+}
+
+fn marker_numbers(body: &str) -> Vec<u32> {
+    RE_MARKER
+        .captures_iter(body)
+        .map(|cap| cap[1].parse().unwrap_or(0))
+        .collect()
+}
+
+/// The page's citation records carried onto `new`, a body that differs from
+/// `old` in one stretch and has the same source numbers in the same order.
+/// Nothing is read again: each record keeps its source and its check, except
+/// those of a sentence the stretch touches (and, for a record checked by its
+/// paragraph, that paragraph), which are set to not checked. `None` when the
+/// numbers moved or the records do not match them one for one.
+pub fn carry_citations_over_one_change(
+    old: &str,
+    citations: &[PageCitation],
+    new: &str,
+) -> Option<Vec<PageCitation>> {
+    let (old, new) = (normalize_markers(old), normalize_markers(new));
+    let markers = marker_numbers(&new);
+    if markers != marker_numbers(&old) || markers.len() != citations.len() {
+        return None;
+    }
+    let mut records = Vec::with_capacity(markers.len());
+    for (index, &marker) in markers.iter().enumerate() {
+        let occurrence = u32::try_from(index + 1).ok()?;
+        let mut matching = citations.iter().filter(|c| c.occurrence == occurrence);
+        let record = matching.next().filter(|c| c.marker == marker)?;
+        if matching.next().is_some() {
+            return None;
+        }
+        records.push(record.clone());
+    }
+    // The changed stretch of `new`, on character boundaries.
+    let mut head = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !new.is_char_boundary(head) {
+        head -= 1;
+    }
+    let room = old.len().min(new.len()) - head;
+    let mut tail = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !new.is_char_boundary(new.len() - tail) {
+        tail -= 1;
+    }
+    // A record is not checked any more when its sentence (or, for a
+    // paragraph record, its paragraph) touches the change, as the page read
+    // before it or as it reads after: an added full stop can move a number
+    // out of the sentence that changed.
+    let before = changed_records(&old, head, old.len() - tail);
+    let after = changed_records(&new, head, new.len() - tail);
+    for (index, record) in records.iter_mut().enumerate() {
+        let paragraph = record.scope == "paragraph";
+        let changed = |marks: &[(bool, bool)]| {
+            marks
+                .get(index)
+                .is_some_and(|&(sentence, para)| sentence || (paragraph && para))
+        };
+        if changed(&before) || changed(&after) {
+            record.status = "unevaluated".into();
+            record.score = 0.0;
+            record.disproven = false;
+        }
+    }
+    Some(records)
+}
+
+/// For each marker of `body`, in order: whether the sentence it cites, and
+/// whether its paragraph, touches the bytes `from..to`. Sentences and
+/// paragraphs are found on the text without its markers, as the check that
+/// made the records found them.
+fn changed_records(body: &str, from: usize, to: usize) -> Vec<(bool, bool)> {
+    let spans = marker_spans(body);
+    let to_bare = |raw: usize| {
+        raw - spans
+            .iter()
+            .map(|&(start, stop)| stop.min(raw).saturating_sub(start))
+            .sum::<usize>()
+    };
+    let mut bare = String::new();
+    let mut at = Vec::new();
+    let mut end = 0;
+    for &(start, stop) in &spans {
+        bare.push_str(&body[end..start]);
+        at.push(bare.len());
+        end = stop;
+    }
+    bare.push_str(&body[end..]);
+    let (from, to) = (to_bare(from), to_bare(to));
+    let (sentences, owners) = cited_sentences(&bare, &at);
+    let touches = |(start, stop): (usize, usize)| start <= to && from <= stop;
+    let paragraph = |at: usize| {
+        let start = bare[..at].rfind("\n\n").map_or(0, |i| i + 2);
+        let stop = bare[at..].find("\n\n").map_or(bare.len(), |i| at + i);
+        (start, stop)
+    };
+    at.iter()
+        .zip(&owners)
+        .map(|(&at, &owner)| {
+            (
+                sentences.get(owner).is_some_and(|&span| touches(span)),
+                touches(paragraph(at)),
+            )
+        })
+        .collect()
+}
+
+/// The citation line for a version written by
+/// [`carry_citations_over_one_change`].
+pub fn carried_citation_summary(records: &[PageCitation]) -> String {
+    let count = |status: &str| records.iter().filter(|c| c.status == status).count();
+    plain_citation_summary(
+        count("verified"),
+        count("unverified"),
+        count("unevaluated"),
+        CARRIED_NOTE,
+    )
+}
+
 /// The gate for a person-asked write that keeps unchanged cited paragraphs:
 /// only the changed paragraphs are checked and gated; the unchanged ones get
 /// back the records the page already had.
@@ -2263,6 +2411,20 @@ mod tests {
             }),
             historical: true,
         }
+    }
+
+    #[test]
+    fn a_change_that_moves_a_number_out_of_its_sentence_unchecks_it() {
+        // An added full stop leaves "[1]" after the sentence it cites.
+        let old = "First claim is long [1]. Second claim [2].";
+        let new = "First claim is short. [1]. Second claim [2].";
+        let records = [
+            sentence_reference(1, 1, "file::first"),
+            sentence_reference(2, 2, "file::second"),
+        ];
+        let carried = carry_citations_over_one_change(old, &records, new).unwrap();
+        let status: Vec<&str> = carried.iter().map(|c| c.status.as_str()).collect();
+        assert_eq!(status, ["unevaluated", "verified"]);
     }
 
     #[test]

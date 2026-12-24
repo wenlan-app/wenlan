@@ -133,6 +133,13 @@ pub async fn unknown_selectors_are_rejected() {
             Method::Post,
         ),
         (
+            HttpMethod::POST,
+            format!("/api/pages/{page}/fix"),
+            Some(json!({"expected_version":1,"start":0,"end":1,"text":"u","note":"x"})),
+            "/api/pages/{id}/fix",
+            Method::Post,
+        ),
+        (
             HttpMethod::GET,
             format!("/api/pages/{page}/sources"),
             None,

@@ -1016,14 +1016,14 @@ export default function ActivityFeed({
       {t("activityStatus.title")}
     </h1>
   );
-  const pageReview = onOpenReview ? (
+  // Both read the whole library: a team's side leaves them out.
+  const pageReview = onOpenReview && !spaces ? (
     <button type="button" className="mem-activity-review-link" onClick={() => onOpenReview()}>
       <NotePencil aria-hidden="true" size={18} />
       <span>{t("home.reviewPageChanges")}</span>
       <ArrowRight aria-hidden="true" size={16} />
     </button>
   ) : null;
-  // Knowledge check reads the whole library: a team's side leaves it out.
   const knowledgeEntry = spaces ? null : (
     <button type="button" className="mem-activity-knowledge-link" onClick={() => setKnowledgeOpen(true)}>
       <ShieldCheck aria-hidden="true" size={18} />
