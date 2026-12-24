@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=07120eb7b0cf419b0facc7dd9408ce55b4af962676d310768f5a258d7bca9fd1 -->
+<!-- README_SYNC: source=README.md sha256=e62cf1135240353049593f070c09bc1cc5094699730987a04b74d6fae2e2cf83 -->
 
 <p align="center">
   <picture>
@@ -47,7 +47,8 @@ Como una LLM wiki, convierte tus notas y lo que recuerdan tus agentes en página
 
 - **Guarda una decisión una sola vez.** Díselo a Claude Code y Codex podrá encontrarla, usarla y citarla.
 - **Define una regla o skill una sola vez.** Wenlan [la escribe en tus otras herramientas conectadas](https://wenlan.app/docs/rules-and-skills).
-- **Detecta documentos desactualizados.** Cambia una fecha de lanzamiento y Wenlan marca las páginas que citan la anterior.
+- **Las páginas se ponen al día juntas.** Pide a un agente que corrija una página y las demás pueden seguir mal. Cuando cambia una respuesta guardada, Wenlan marca todas las páginas que la citan y tu herramienta de IA puede actualizarlas con la nueva fuente.
+- **Confía en lo que lees.** Wenlan compara cada frase citada con su fuente y marca las coincidencias débiles.
 - **Comparte lo que elijas.** Publica páginas, reglas y skills para tu equipo. Tus memorias personales se quedan contigo.
 
 **Dile a Codex la nueva fecha y las páginas se ponen al día (18 s)**
@@ -160,10 +161,19 @@ Funciona con Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI y otras herr
 
 ## Cómo se mantienen al día las páginas
 
-Tu herramienta de IA convierte lo que traes en páginas enlazadas y con fuentes. Cuando una fuente cambia, las páginas que dependen de ella quedan marcadas y tu herramienta de IA puede actualizarlas. Algunas actualizaciones esperan tu aprobación.
+Tu herramienta de IA convierte lo que aportas en páginas enlazadas y con fuentes. Wenlan recuerda qué fuentes cita cada página, así que sabe a qué páginas afecta un cambio.
 
-- **Fuentes comprobadas:** Wenlan compara cada frase citada con su fuente y marca las coincidencias débiles. Rechaza una página escrita por IA cuando la mayoría de las citas no coincide. Una coincidencia no es una prueba.
-- **Tú decides:** Bloquea una página y todos los cambios de la IA en ella esperarán tu aprobación. Puedes restaurar cualquier versión anterior de una página y ejecutar `wenlan activity` para ver qué herramienta cambió qué.
+**Steep** actualiza esas páginas juntas. Di a tu herramienta de IA «haz steep de mis páginas de Wenlan» y:
+
+1. actualizará las páginas marcadas con sus fuentes actuales,
+2. incorporará las notas nuevas a las páginas adecuadas o creará una página,
+3. hará que Wenlan compruebe las citas antes de guardar una página.
+
+Para que ocurra solo, activa Steep automático y elige un modelo local o en la nube. Trabaja mientras tu ordenador está inactivo y también puede fusionar memorias repetidas escritas por la IA.
+
+- **Una coincidencia no es una prueba:** La comprobación compara palabras. Wenlan rechaza una página escrita por IA cuando la mayoría de sus citas no coincide.
+- **Una respuesta, no dos:** Con Steep automático activado, cuando las notas propias de Claude Code o Codex contradicen una memoria guardada, Wenlan puede dejar de usar esa memoria hasta que elijas la correcta.
+- **Tú decides:** Bloquea una página y todos los cambios de la IA en ella esperarán tu aprobación. Algunas actualizaciones de las páginas que escribiste también esperan. Puedes restaurar cualquier versión anterior de una página y ejecutar `wenlan activity` para ver qué herramienta cambió qué.
 - **Las decisiones vuelven solas:** Vincula una carpeta a un Space, tu área para un proyecto. Codex, y Claude Code con el [plugin de Wenlan](docs/setup-with-ai.md#claude-code), recibirán las memorias guardadas que coincidan claramente con tu mensaje.
 
 [Cómo funciona](docs/steep.md).
@@ -174,7 +184,11 @@ Tu herramienta de IA convierte lo que traes en páginas enlazadas y con fuentes.
 
 ## En equipo
 
-Monta un servidor de Wenlan en un ordenador que controles. Tus compañeros leen las páginas publicadas en Wenlan o desde sus propias herramientas de IA con una invitación de solo lectura. El propietario puede compartir reglas y skills de texto con todos, y los miembros pueden proponer cambios para su revisión. Una herramienta de IA puede ignorar una regla escrita, así que usa los permisos del repositorio para controlar el acceso. [Guía del servidor de equipo](docs/team-server.md).
+- **Tu propio servidor:** Monta un servidor de Wenlan en un ordenador que controles.
+- **Páginas:** Tus compañeros leen las páginas publicadas en Wenlan o desde sus propias herramientas de IA con una invitación de solo lectura.
+- **Reglas y skills:** El propietario puede compartir reglas y skills de texto con todos, y los miembros pueden proponer cambios para su revisión. Una herramienta de IA puede ignorar una regla escrita, así que usa los permisos del repositorio para controlar el acceso.
+
+[Guía del servidor de equipo](docs/team-server.md).
 
 **Comparte una página con un compañero (23 s)**
 
@@ -206,7 +220,8 @@ Tu herramienta de IA escribe un resumen general y una página por cada parte, y 
 - Tu biblioteca está en tu ordenador. Las páginas son archivos Markdown.
 - Una herramienta de IA en la nube puede enviar a su proveedor lo que lee de Wenlan, como cualquier archivo que lee.
 - Un servidor de equipo solo recibe lo que compartes con él. Lee una página antes de compartirla.
-- Si configuras un modelo en segundo plano, leerá el contenido con el que trabaja; si es un modelo en la nube, su proveedor lo recibe. Wenlan lee entonces también tus conversaciones de Claude Code y Codex y las notas de memoria propias de esas herramientas, y guarda sus puntos clave como memorias. `wenlan steep disable` lo detiene.
+- **Steep automático** está desactivado en las instalaciones nuevas. Si lo activas, Wenlan también lee las notas propias de Claude Code y Codex y tus conversaciones con ellos, y guarda los puntos clave como memorias. Cualquier modelo en la nube que elijas recibe el texto con el que trabaja. Anthropic recibe texto de esas notas y conversaciones, a través de tu modelo de Anthropic o del Claude Code que tengas instalado. `wenlan steep disable` lo desactiva.
+- Cuando traspasas un trabajo, Wenlan puede añadirle mensajes posteriores de esa conversación, incluso con Steep automático desactivado.
 - Las estadísticas de uso están desactivadas por defecto.
 - **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives.
 

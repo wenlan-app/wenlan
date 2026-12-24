@@ -45,7 +45,8 @@ Like an LLM wiki, it turns your notes and what your agents remember into pages t
 
 - **Save a decision once.** Tell Claude Code, and Codex can find it, use it and cite it.
 - **Set a rule or skill once.** Wenlan [writes it to your other connected tools](https://wenlan.app/docs/rules-and-skills).
-- **Spot outdated docs.** Change a launch date, and Wenlan flags the pages that cite the old one.
+- **Pages catch up together.** Ask an agent to fix one page, and the others can stay wrong. When a saved answer changes, Wenlan flags every page that cites it, and your AI tool can update them from the new source.
+- **Trust what you read.** Wenlan checks each cited sentence against its source and marks weak matches.
 - **Share what you pick.** Publish pages, rules and skills to your team. Your personal memories stay with you.
 
 **Tell Codex a new date, and the pages catch up (18s)**
@@ -147,10 +148,19 @@ Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI and other MCP 
 
 ## How pages stay current
 
-Your AI tool turns what you bring in into linked pages with sources. When a source changes, the pages that rely on it are flagged, and your AI tool can update them. Some updates wait for your yes.
+Your AI tool turns what you bring in into linked pages with sources. Wenlan tracks which sources each page cites, so it knows which pages a change affects.
 
-- **Checked sources:** Wenlan compares each cited sentence with its source and marks weak matches. It refuses an AI-written page when most citations don't match. A match is not proof.
-- **You decide:** Lock a page, and every AI change to it waits for your OK. You can restore any earlier version of a page, and run `wenlan activity` to see which tool changed what.
+**Steep** updates those pages together. Tell your AI tool "steep my Wenlan pages", and it:
+
+1. updates the flagged pages from their current sources,
+2. works new notes into the right pages, or starts a new page,
+3. has Wenlan check the citations before it saves a page.
+
+To have this happen by itself, turn on automatic Steep and choose a local or cloud model. It works while your computer is idle, and can also merge repeated memories that AI wrote.
+
+- **A match is not proof:** The citation check compares words. Wenlan refuses an AI-written page when most of its citations don't match.
+- **One answer, not two:** With automatic Steep on, when Claude Code's or Codex's own notes disagree with a saved memory, Wenlan can stop using that memory until you pick the right one.
+- **You decide:** Lock a page, and every AI change to it waits for your OK. Some updates to pages you wrote wait too. You can restore any earlier version of a page, and run `wenlan activity` to see which tool changed what.
 - **Decisions come back by themselves:** Link a folder to a Space, your area for one project. Codex, and Claude Code with the [Wenlan plugin](docs/setup-with-ai.md#claude-code), then get the saved memories that clearly match your message.
 
 [How it works](docs/steep.md).
@@ -161,7 +171,11 @@ Your AI tool turns what you bring in into linked pages with sources. When a sour
 
 ## With a team
 
-Run one Wenlan server on a computer you control. Teammates read published pages in Wenlan or from their own AI tools with a read-only invite. The owner can share rules and text skills with everyone, and members can propose changes for review. An AI tool can still ignore a written rule, so use repository permissions to enforce access. [Team server guide](docs/team-server.md).
+- **Your own server:** Run one Wenlan server on a computer you control.
+- **Pages:** Teammates read published pages in Wenlan, or from their own AI tools with a read-only invite.
+- **Rules and skills:** The owner can share rules and text skills with everyone, and members can propose changes for review. An AI tool can still ignore a written rule, so use repository permissions to enforce access.
+
+[Team server guide](docs/team-server.md).
 
 **Share one page with a teammate (23s)**
 
@@ -193,7 +207,8 @@ Your AI tool writes an overview and a page for each part, and links key sentence
 - Your library is on your computer. Pages are Markdown files.
 - A cloud AI tool may send what it reads from Wenlan to its provider, like any file it reads.
 - A team server receives only what you share with it. Read a page before you share it.
-- If you set up a background model, it reads the content it works on; a cloud model’s provider receives that content. Wenlan then also reads your Claude Code and Codex conversations and those tools’ own memory notes, and saves points from them as memories. `wenlan steep disable` stops this.
+- **Automatic Steep** is off on new installs. If you turn it on, Wenlan also reads Claude Code's and Codex's own notes and your conversations with them, and saves points as memories. Any cloud model you choose receives the text it works on. Anthropic receives text from those notes and conversations, through your Anthropic model or your installed Claude Code. `wenlan steep disable` turns it off.
+- When you hand off work, Wenlan can add later messages from that conversation to it, even with automatic Steep off.
 - Usage statistics are off by default.
 - **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on.
 
