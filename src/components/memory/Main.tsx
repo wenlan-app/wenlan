@@ -626,7 +626,9 @@ export default function Main({
   const saveOpenPages = useCallback(() => saveOpenWork(false), [saveOpenWork]);
   useEffect(() => onFolderMove(move => {
     updateNoteTabs(noteTabsRef.current.map(tab => ({ ...tab, view: followFolderInView(tab.view, move) })));
-    viewRef.current = followFolderInView(viewRef.current, move);
+    const follow = (entry: View) => followFolderInView(entry, move);
+    updateHistory(viewHistoryRef.current.map(follow), viewForwardRef.current.map(follow));
+    viewRef.current = follow(viewRef.current);
     setView(viewRef.current);
   }), []);
 
