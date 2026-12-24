@@ -1774,7 +1774,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     // Each Space name is encoded on its own so the daemon splits on the literal commas.
     const spaces = Array.isArray(a?.spaces) ? `&spaces=${a.spaces.map(enc).join(",")}` : "";
     return get(`/api/activities${qs({ limit: a?.limit ?? 50, changes_only: a?.changesOnly ? "true" : undefined, reads_only: a?.readsOnly ? "true" : undefined })}${spaces}`)
-      .then((r) => r.activities ?? r);
+      // An older daemon ignores `spaces` and lists the whole library: show none.
+      .then((r) => (spaces && !Array.isArray(r?.spaces) ? [] : r.activities ?? r));
   },
   list_activities: (a) =>
     get(`/api/activities${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.activities ?? r),

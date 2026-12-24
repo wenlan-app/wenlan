@@ -326,6 +326,18 @@ async fn activities_spaces_param_lists_only_those_spaces_newest_first() {
     log("other", "other first").await;
     log("", "no ids").await;
     log("alpha", "alpha second").await;
+    common::insert_memory(
+        &db,
+        "unfiled-activity-source",
+        "A memory kept in no Space.",
+        "memory",
+        Some("activity-tag-route-contract"),
+        None,
+        false,
+        100,
+    )
+    .await;
+    log("unfiled", "unfiled first").await;
 
     let details = |activities: ActivityResponse| {
         activities
@@ -343,6 +355,17 @@ async fn activities_spaces_param_lists_only_those_spaces_newest_first() {
     .await;
     // A team Space this library does not hold lists nothing and fails nothing.
     assert_eq!(status, StatusCode::OK);
+    // The answer names the Spaces it kept to, so an app can tell an older daemon.
+    assert_eq!(
+        listed.spaces.as_deref(),
+        Some(
+            &[
+                "alpha".to_string(),
+                "beta".to_string(),
+                "not-here".to_string()
+            ][..]
+        )
+    );
     assert_eq!(
         details(listed),
         ["alpha second", "beta first", "alpha first"]
@@ -376,4 +399,33 @@ async fn activities_spaces_param_lists_only_those_spaces_newest_first() {
     )
     .await;
     assert_eq!(details(narrowed), ["beta first"]);
+
+    // Unfiled is not a Space a team holds.
+    let (_, unfiled): (StatusCode, ActivityResponse) = request_typed(
+        &router,
+        Method::GET,
+        "/api/activities?limit=10&spaces=uncategorized",
+        Body::empty(),
+    )
+    .await;
+    assert!(unfiled.activities.is_empty());
+
+    // An encoded parameter name still asks for those Spaces only.
+    let (_, encoded): (StatusCode, ActivityResponse) = request_typed(
+        &router,
+        Method::GET,
+        "/api/activities?limit=10&%73paces=alpha",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(details(encoded), ["alpha second", "alpha first"]);
+
+    let (_, everything): (StatusCode, ActivityResponse) = request_typed(
+        &router,
+        Method::GET,
+        "/api/activities?limit=10",
+        Body::empty(),
+    )
+    .await;
+    assert!(everything.spaces.is_none());
 }

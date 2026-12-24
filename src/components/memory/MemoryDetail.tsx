@@ -354,6 +354,8 @@ export default function MemoryDetail({
       queryClient.invalidateQueries({ queryKey: ["memories"] });
       queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
       queryClient.invalidateQueries({ queryKey: ["spaces"] });
+      // A team's Activity must not keep showing a memory moved out of its Spaces.
+      queryClient.invalidateQueries({ queryKey: ["agentActivity"] });
       setSpacePickerOpen(false);
     },
   });

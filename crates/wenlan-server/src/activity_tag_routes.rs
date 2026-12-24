@@ -74,7 +74,18 @@ pub async fn handle_list_activities(
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let actions = filtered.then_some(actions.as_slice());
-    let activities = match activity_spaces(raw_query.as_deref()) {
+    // An encoded name (`%73paces`) is still the Spaces ask: never the whole library.
+    let asked = activity_spaces(raw_query.as_deref()).or_else(|| {
+        params.get("spaces").map(|value| {
+            value
+                .split(',')
+                .map(|space| space.trim().to_string())
+                .filter(|space| !space.is_empty())
+                .collect()
+        })
+    });
+    let scoped = asked.clone();
+    let activities = match asked {
         None => db
             .list_agent_activity_filtered_scoped(
                 limit,
@@ -97,13 +108,23 @@ pub async fn handle_list_activities(
                 .iter()
                 .filter(|space| header.is_none_or(|h| h == space.as_str()))
             {
-                // A team Space this library does not hold has nothing to list.
-                let scope = match wenlan_core::read_scope::resolve_read_scope(&db, Some(space))
-                    .await
-                {
-                    Err(wenlan_core::read_scope::ReadScopeResolveError::Unknown(_)) => continue,
-                    _ => crate::read_scope::effective_read_scope(&db, Some(space), None).await?,
-                };
+                // A team Space this library does not hold has nothing to list,
+                // and only a named Space is one: never the unfiled pages.
+                let scope =
+                    match wenlan_core::read_scope::resolve_read_scope(&db, Some(space)).await {
+                        Ok(wenlan_core::read_scope::ReadScope::Space(_)) => {
+                            crate::read_scope::effective_read_scope(&db, Some(space), None).await?
+                        }
+                        Ok(_) | Err(wenlan_core::read_scope::ReadScopeResolveError::Unknown(_)) => {
+                            continue
+                        }
+                        Err(_) => {
+                            crate::read_scope::effective_read_scope(&db, Some(space), None).await?
+                        }
+                    };
+                if !matches!(scope, wenlan_core::read_scope::ReadScope::Space(_)) {
+                    continue;
+                }
                 merged.extend(
                     db.list_agent_activity_filtered_scoped(
                         limit,
@@ -129,6 +150,7 @@ pub async fn handle_list_activities(
             .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::ActivityResponse {
         activities,
+        spaces: scoped,
     }))
 }
 

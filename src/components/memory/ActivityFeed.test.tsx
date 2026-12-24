@@ -128,6 +128,8 @@ describe("ActivityFeed i18n", () => {
 
     await waitFor(() => expect(activityMock).toHaveBeenCalled());
     for (const call of activityMock.mock.calls) expect(call[4]).toEqual(["alpha", "beta"]);
+    // The background work is the whole library's.
+    expect(screen.queryByTestId("activity-now")).toBeNull();
   });
 
   it("puts Review page changes directly under Activity and keeps its callback", async () => {
