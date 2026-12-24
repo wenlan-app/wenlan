@@ -381,7 +381,8 @@ impl MemoryDB {
         }
         let scan_full = person_only && changes.len() as i64 >= read;
         if person_only {
-            changes = crate::page_history::fold_version_changes(changes);
+            let restored = restored_versions(&conn, &changes).await?;
+            changes = crate::page_history::fold_version_changes(changes, &restored);
         }
         let cut_short = scan_full || changes.len() as i64 > limit;
         changes.truncate(limit as usize);
@@ -1651,7 +1652,7 @@ impl MemoryDB {
     /// and page incarnation at the time that version was active or archived.
     /// A current page also proves its own body. Older snapshots without either
     /// witness may date from a draft or another Space.
-    pub(crate) async fn list_shared_page_history(
+    pub async fn list_shared_page_history(
         &self,
         id: &str,
         scope: &ReadScope,
@@ -2287,4 +2288,50 @@ pub fn is_topic_label(label: &str) -> bool {
         }
     }
     true
+}
+
+/// The versions of the feed's pages that put an earlier one back, read from
+/// each page's changelog (`restored_from`), keyed by page and version.
+async fn restored_versions(
+    conn: &libsql::Connection,
+    changes: &[wenlan_types::PageVersionChange],
+) -> Result<HashMap<(String, i64), i64>, WenlanError> {
+    let ids: std::collections::BTreeSet<&str> = changes
+        .iter()
+        .map(|change| change.page_id.as_str())
+        .collect();
+    let mut restored = HashMap::new();
+    if ids.is_empty() {
+        return Ok(restored);
+    }
+    let ids_json = serde_json::to_string(&ids)
+        .map_err(|e| WenlanError::VectorDb(format!("serialize restored page ids: {e}")))?;
+    let mut rows = conn
+        .query(
+            "SELECT id, changelog FROM pages \
+             WHERE id IN (SELECT CAST(value AS TEXT) FROM json_each(?1))",
+            vec![libsql::Value::Text(ids_json)],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("restored versions: {e}")))?;
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+    {
+        let page_id = row.get::<String>(0).unwrap_or_default();
+        let log = row.get::<String>(1).unwrap_or_default();
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&log).unwrap_or_default();
+        for entry in entries {
+            if let (Some(version), Some(from)) = (
+                entry.get("version").and_then(serde_json::Value::as_i64),
+                entry
+                    .get("restored_from")
+                    .and_then(serde_json::Value::as_i64),
+            ) {
+                restored.insert((page_id.clone(), version), from);
+            }
+        }
+    }
+    Ok(restored)
 }

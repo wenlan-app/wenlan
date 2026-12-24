@@ -3159,7 +3159,8 @@ export default function PageDetail({
         {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
         {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !renaming
           && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && lastVisit?.key === visitKey && (
-          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={sharesForRow(shares.data, page.space)} />
+          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={sharesForRow(shares.data, page.space)}
+            canPutBack={page.status === "active" && !exampleWiki && (!teamAccess.member || teamAccess.canEdit(page.space))} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (
@@ -3884,6 +3885,7 @@ export default function PageDetail({
               onPageClick={onPageClick}
               currentPageId={page.id}
               currentSpace={page.space ?? null}
+              archived={page.status !== "active"}
               basis={basisRefs}
               onMarkBasis={basisEditable ? markBasis : undefined}
               onUnmarkBasis={basisEditable ? unmarkBasis : undefined}

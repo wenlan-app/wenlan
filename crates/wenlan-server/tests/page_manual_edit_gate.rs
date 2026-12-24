@@ -921,3 +921,45 @@ async fn a_renamed_space_reaches_its_page_files_and_the_page_can_be_renamed() {
     }
     panic!("the files still name the Space's old name");
 }
+
+/// Putting an earlier version back is listed as that, and never folds into the
+/// saves around it, so the text it replaced stays in the history (UX-HIST-1).
+#[tokio::test]
+async fn ux_hist_1_putting_a_version_back_names_it_and_keeps_what_it_replaced() {
+    let (app, _tmp, db) = common::test_app().await;
+    let id = common::create_page_fixture(&db, "Ferns", "One.", None, &[], "authored").await;
+    let save = |body: serde_json::Value| app.clone().oneshot(post_page(&id, body));
+    for content in ["Two.", "Three."] {
+        let saved = save(serde_json::json!({ "content": content }))
+            .await
+            .unwrap();
+        assert_eq!(saved.status(), StatusCode::OK);
+    }
+
+    let wrong = save(serde_json::json!({ "content": "Four.", "restored_from": 1 }))
+        .await
+        .unwrap();
+    assert!(wrong.status().is_client_error());
+    assert_eq!(db.get_page(&id).await.unwrap().unwrap().content, "Three.");
+
+    let back = save(serde_json::json!({ "content": "One.", "restored_from": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(back.status(), StatusCode::OK);
+    let revisions = Request::builder()
+        .uri(format!("/api/pages/{id}/revisions"))
+        .body(Body::empty())
+        .unwrap();
+    let revisions = response_json(app.clone().oneshot(revisions).await.unwrap()).await;
+    let changes: Vec<_> = revisions["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["version"].as_i64(), item["restored_from"].as_i64()))
+        .collect();
+    assert_eq!(
+        changes[..2],
+        [(Some(4), Some(1)), (Some(3), None)],
+        "{changes:?}"
+    );
+}

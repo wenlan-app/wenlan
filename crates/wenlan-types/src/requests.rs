@@ -1133,7 +1133,7 @@ pub struct RestorePageVersionRequest {
 }
 
 /// Body for `POST /api/memory/{id}/update-page` (the human save). The edit
-/// itself is an [`UpdatePageRequest`]; the two extra fields are flattened in
+/// itself is an [`UpdatePageRequest`]; the extra fields are flattened in
 /// so the wire stays one flat object.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ManualPageEditRequest {
@@ -1146,6 +1146,10 @@ pub struct ManualPageEditRequest {
     /// only if the basis is still at `version`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_basis: Option<crate::page_basis::ConfirmBasisInput>,
+    /// The earlier version this save puts back: history lists it as "restored
+    /// version N". Refused when `content` is not that version's text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<i64>,
 }
 
 /// Body for `POST /api/pages`: the page itself plus the notes it relies on.
