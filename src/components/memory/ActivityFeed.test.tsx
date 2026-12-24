@@ -156,7 +156,10 @@ describe("ActivityFeed i18n", () => {
 
     renderActivityFeed(undefined, { spaces: [], spacesLoading: true });
 
-    expect(await screen.findByText(i18n.t("activityStatus.eventsLoading"))).toBeInTheDocument();
+    // Once the (empty) event answer is in, the side still reads as loading.
+    await waitFor(() => expect(activityMock).toHaveBeenCalled());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByText(i18n.t("activityStatus.eventsLoading"))).toBeInTheDocument();
     expect(screen.queryByText(i18n.t("activity.empty.noActivity"))).toBeNull();
   });
 

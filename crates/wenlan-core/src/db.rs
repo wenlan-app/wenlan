@@ -55216,9 +55216,11 @@ impl MemoryDB {
                 // Read as a value: libsql panics on a typed read of the wrong type.
                 let place = |column: i32| match row.get_value(column) {
                     Ok(libsql::Value::Integer(value)) => Ok(value),
-                    other => Err(WenlanError::VectorDb(format!(
-                        "list_agent_activity_scoped cursor: {other:?}"
-                    ))),
+                    // Says nothing of the value: the row may be another Space's.
+                    _ => Err(WenlanError::VectorDb(
+                        "list_agent_activity_scoped: an event's time or id is not a number"
+                            .to_string(),
+                    )),
                 };
                 last = Some((place(1)?, place(0)?));
                 let memory_ids = row.get::<String>(4).ok().filter(|ids| !ids.is_empty());

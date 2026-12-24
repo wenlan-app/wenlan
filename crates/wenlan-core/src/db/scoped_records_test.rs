@@ -1039,8 +1039,9 @@ async fn a_text_time_at_a_batch_edge_is_a_controlled_error() {
         )
         .await;
 
+    let error = result.expect_err("a cursor that is not a number must fail safely");
     assert!(
-        result.is_err(),
-        "a cursor that is not a number must fail safely"
+        !error.to_string().contains("soon"),
+        "the error must not carry the row's value: {error}"
     );
 }

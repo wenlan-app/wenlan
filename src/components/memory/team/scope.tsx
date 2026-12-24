@@ -99,14 +99,17 @@ export function useScopeState(): ScopeState {
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
   const ready = sharesData !== undefined && (__WENLAN_REVIEW__ || (statusData !== undefined && membershipsData !== undefined));
-  // A retry the person asked for reads as loading until it ends; a quiet poll
-  // of a failed query leaves the error up.
-  const [retrying, setRetrying] = useState(false);
-  const error = !ready && !retrying && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
+  // A query that never answered goes back to pending on every fetch, so a quiet
+  // poll would hide the error: a query counts as failed from its last error
+  // until an answer comes. Only a retry the person asked for reads as loading,
+  // until every retry asked for has ended.
+  const failed = (query: { errorUpdatedAt: number; dataUpdatedAt: number }) => query.errorUpdatedAt > query.dataUpdatedAt;
+  const [retrying, setRetrying] = useState(0);
+  const error = !ready && retrying === 0 && (failed(shares) || (!__WENLAN_REVIEW__ && (failed(status) || failed(memberships))));
   const retry = useCallback(() => {
-    setRetrying(true);
+    setRetrying((count) => count + 1);
     const asked = [shares.refetch(), ...(__WENLAN_REVIEW__ ? [] : [status.refetch(), memberships.refetch()])];
-    void Promise.allSettled(asked).then(() => setRetrying(false));
+    void Promise.allSettled(asked).then(() => setRetrying((count) => count - 1));
   }, [shares.refetch, status.refetch, memberships.refetch]);
   const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);
   // Found or not, a team side waits for every team answer: shares alone can name
