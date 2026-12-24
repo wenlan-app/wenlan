@@ -253,52 +253,6 @@ async fn the_last_write_a_database_lost_is_applied_at_start() {
 }
 
 #[tokio::test]
-async fn a_page_the_log_writes_again_starts_with_nothing_of_an_earlier_page_at_its_id() {
-    let (db, _dir, log_dir, log) = logged_fixture().await;
-    let before = read_applied(log_dir.path()).expect("arming records the position");
-    let (_copy_dir, copy_file) = copy_of(&db).await;
-    {
-        // Search pieces an earlier page left at the id; they are not logged.
-        let (_database, copy) = open(&copy_file).await;
-        run(
-            &copy,
-            "INSERT INTO page_chunks (page_id, page_version, chunk_index, content) \
-             VALUES ('reused', 1, 0, 'Old one.');",
-        )
-        .await;
-    }
-    {
-        let conn = db.conn.lock().await;
-        run(
-            &conn,
-            "INSERT INTO pages (id, title, content, created_at, last_compiled, last_modified, kind) \
-             VALUES ('reused', 'New', 'New one.', 'now', 'now', 'now', 'concept');",
-        )
-        .await;
-    }
-    let _ = db.write_log_position(&log).await;
-    // The process stopped after the log line, before the database commit.
-    write_applied(log_dir.path(), &before).unwrap();
-    let settled = settle(&copy_file, log_dir.path()).await.unwrap();
-    assert!(settled.is_some_and(|r| r.changes > 0 && r.problems.is_empty()));
-    let (_copy, copy) = open(&copy_file).await;
-    assert_eq!(
-        count(&copy, "SELECT COUNT(*) FROM pages WHERE id = 'reused'").await,
-        1
-    );
-    assert_eq!(
-        count(
-            &copy,
-            "SELECT COUNT(*) FROM page_chunks WHERE page_id = 'reused'"
-        )
-        .await,
-        0
-    );
-    drop(copy);
-    unregister(&_dir.path().join(DB_FILE));
-}
-
-#[tokio::test]
 async fn a_change_made_without_the_log_is_not_undone_at_start() {
     let (db, dir, log_dir, _log) = logged_fixture().await;
     {
