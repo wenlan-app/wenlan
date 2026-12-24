@@ -328,6 +328,18 @@ async fn replay_in_transaction(
                         .push(format!("write log tx {}: no table {}", tx.tx, change.table));
                     continue;
                 };
+                if change.table == "pages" && change.op != RowOp::Delete {
+                    if let Some((_, Value::Text(id))) = resolve(&change.row, columns)
+                        .into_iter()
+                        .find(|(name, _)| name == "id")
+                    {
+                        // What the page that held this id before left, as the
+                        // logged write did before it wrote the page.
+                        super::page_reuse::clear_on(conn, &id)
+                            .await
+                            .map_err(fail("clear earlier page rows"))?;
+                    }
+                }
                 match apply(conn, change, columns).await {
                     Ok(()) => {
                         replayed.changes += 1;
