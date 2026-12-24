@@ -926,6 +926,7 @@ export default function ActivityFeed({
         type="button"
         onClick={() => {
           void (privateActivity ? readsQuery : activityQuery).refetch();
+          if (privateActivity && changesQuery.isError) void activityQuery.refetch();
           if (privateActivity && !readView) {
             void changesQuery.refetch();
             void savesQuery.refetch();

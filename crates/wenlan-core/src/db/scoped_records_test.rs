@@ -873,14 +873,40 @@ async fn reads_only_fills_the_limit_with_reads_and_keeps_their_titles() {
     )
     .await
     .unwrap();
+    db.insert_page_with_kind(
+        "other-page",
+        "Other page",
+        None,
+        "reads only test",
+        None,
+        None,
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("other"),
+        None,
+    )
+    .await
+    .unwrap();
     let conn = db.conn.lock().await;
     let insert =
         "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
                   VALUES (?1, 'codex', ?2, ?3, NULL, NULL)";
-    for at in 0..100i64 {
+    // 120 reads, so the oldest 20 fall outside the limit.
+    for at in 0..120i64 {
         conn.execute(insert, libsql::params![1_000 + at, "page_read", "the-page"])
             .await
             .unwrap();
+    }
+    // Newer reads of a page in another Space.
+    for at in 0..10i64 {
+        conn.execute(
+            insert,
+            libsql::params![1_500 + at, "page_read", "other-page"],
+        )
+        .await
+        .unwrap();
     }
     // Newer changes, three times as many as the limit.
     for at in 0..300i64 {
@@ -890,13 +916,28 @@ async fn reads_only_fills_the_limit_with_reads_and_keeps_their_titles() {
     }
     drop(conn);
 
-    for scope in [ReadScope::Global, ReadScope::Space("work".into())] {
+    // Global: the 10 other-Space reads plus the newest 90 of this page.
+    // Space "work": the newest 100 of this page, none from "other".
+    for (scope, other, oldest) in [
+        (ReadScope::Global, 10, 1_030),
+        (ReadScope::Space("work".into()), 0, 1_020),
+    ] {
         let reads = db
             .list_agent_activity_filtered_scoped(100, None, None, &scope, None, ActivityOnly::Reads)
             .await
             .unwrap();
         assert_eq!(reads.len(), 100, "{scope:?}");
-        for row in &reads {
+        let others = reads
+            .iter()
+            .filter(|row| row.memory_ids.as_deref() == Some("other-page"))
+            .count();
+        assert_eq!(others, other, "{scope:?}");
+        let oldest_here = reads.iter().map(|row| row.timestamp).min().unwrap();
+        assert_eq!(oldest_here, oldest, "{scope:?}");
+        for row in reads
+            .iter()
+            .filter(|row| row.memory_ids.as_deref() == Some("the-page"))
+        {
             assert_eq!(row.action, "page_read", "{scope:?}");
             assert_eq!(
                 row.opens,
