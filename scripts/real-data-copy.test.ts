@@ -175,6 +175,11 @@ describe("real-data-copy.sh", () => {
       ".agents/skills/shared/SKILL.md", ".codex/auth.json", ".config/muse/auth.json", ".gemini/antigravity/global_workflows/managed.md", ".wenlan/rules/writing.md", ".wenlan/specs/plan.md");
     symlinkSync(join(home, ".agents/skills/shared"), join(home, ".claude/skills/shared")); // one skill, in two tools
     symlinkSync(join(home, ".codex/auth.json"), join(home, ".claude/skills/own/login.md"));
+    // Names that hold secrets, in a skill, where every other file is taken.
+    write(home, ...[".env.local", ".env.d/prod", ".npmrc", ".netrc", "Server.PEM", "id_rsa", "token.json", "tokenizer.json", "secrets.prod.json", "mcp.json"].map((name) => `.claude/skills/own/${name}`));
+    // Out of .agents only AGENTS.md and the skills; out of .codex/agents only .toml files.
+    write(home, ".agents/AGENTS.md", ".agents/notes.md", ".agents/plugins/own.json", ".codex/agents/review.toml", ".codex/agents/.env.toml", ".codex/agents/review.bak", ".codex/config.toml");
+    symlinkSync(join(home, ".codex/config.toml"), join(home, ".codex/agents/settings.toml"));
     write(outside, "cursor/rules/a.md");
     symlinkSync(join(outside, "cursor"), join(home, ".cursor")); // a tool folder that is itself a link
     for (const dir of dataDirs) {
@@ -184,11 +189,33 @@ describe("real-data-copy.sh", () => {
     const run = make();
     expect(run.status, run.stderr).toBe(0);
     expect(files(join(run.copy(), "ai-tools/home"))).toEqual([
-      ".agents/skills/shared/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/own/SKILL.md", ".claude/skills/shared/SKILL.md",
-      ".cursor/rules/a.md", ".gemini/antigravity/global_workflows/managed.md", ".wenlan/rules/writing.md",
+      ".agents/AGENTS.md", ".agents/skills/shared/SKILL.md", ".claude/CLAUDE.md", ".claude/skills/own/SKILL.md", ".claude/skills/shared/SKILL.md",
+      ".codex/agents/review.toml", ".cursor/rules/a.md", ".gemini/antigravity/global_workflows/managed.md", ".wenlan/rules/writing.md",
     ]);
     expect(files(join(run.copy(), "data"))).toEqual(["config.json", "rulesync.on", "rulesync/personal.json"]);
     expect(links(run.copy())).toEqual([]);
+  }, 60_000);
+
+  unix("a TERM to real-data-copy.sh removes its half-made folder", async () => {
+    const { home } = fixture();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    // du holds the copier at its sizes, with the folder half made.
+    writeFileSync(join(bin, "du"), `#!/bin/sh\necho $$ >"${home}/pid"\nexec /bin/sleep 60\n`, { mode: 0o755 });
+    const dest = join(home, "copies");
+    const run = spawn(TEST_BASH, [SCRIPT, "--dest", dest], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, stdio: "ignore" });
+    const exited = new Promise<void>((done) => run.once("exit", () => done()));
+    const held = () => existsSync(join(home, "pid")) ? Number(readFileSync(join(home, "pid"), "utf8")) : 0;
+    try {
+      for (const until = Date.now() + 30_000; Date.now() < until && !held(); ) await sleep(100);
+      expect(readdirSync(dest)).toHaveLength(1);
+      run.kill("SIGTERM");
+      await exited;
+      expect(readdirSync(dest)).toEqual([]);
+    } finally {
+      run.kill("SIGKILL");
+      if (held() > 1 && alive(held())) process.kill(held(), "SIGKILL");
+    }
   }, 60_000);
 
   it.skipIf(process.platform !== "darwin")("carries no macOS file lock into the copy", () => {

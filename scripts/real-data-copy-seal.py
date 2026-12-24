@@ -15,7 +15,7 @@ then runs the seal's checks again before every start.
   real-data-copy-seal.py seal  COPY               a setup built by hand
   real-data-copy-seal.py recheck COPY             the seal's checks, before a start
 """
-import contextlib, json, os, pathlib, re, shutil, sqlite3, stat, subprocess, sys
+import contextlib, fnmatch, json, os, pathlib, re, shutil, signal, sqlite3, stat, subprocess, sys
 
 HOME = os.environ["HOME"]
 os.umask(0o077)  # what this makes is for this user only
@@ -37,7 +37,7 @@ DATABASE = "data/memorydb/origin_memory.db"
 TOOL_FILES = (
     ".claude/CLAUDE.md", ".claude/rules", ".claude/skills", ".claude/loop-engineering.md",
     ".codex/AGENTS.md", ".codex/AGENTS.codex.md", ".codex/RTK.md", ".codex/rules", ".codex/skills",
-    ".agents", ".config/muse/AGENTS.md", ".config/muse/skills",
+    ".agents/AGENTS.md", ".agents/skills", ".config/muse/AGENTS.md", ".config/muse/skills",
     ".copilot/copilot-instructions.md", ".copilot/skills",
     ".gemini/GEMINI.md", ".gemini/skills", ".gemini/config/GEMINI.md", ".gemini/config/skills",
     ".cursor/AGENTS.md", ".cursor/rules", ".cursor/skills", ".cursor/skills-cursor",
@@ -46,8 +46,10 @@ TOOL_FILES = (
     ".kiro/steering", ".kiro/skills",
     ".wenlan/rules", ".wenlan/skills", ".wenlan/spaces",
 )
-# Never copied, wherever they are.
-LOGINS = ("auth.json", "credentials.json", ".credentials.json", ".env")
+# File names never copied, wherever they are: logins and other secrets. Nor is
+# any name that starts with .env, a folder's too.
+SECRETS = ("auth.json", "credentials.json", ".credentials.json", ".npmrc", ".netrc",
+           "*.pem", "id_*", "token*.json", "secrets*.json", "mcp.json")
 # Stored rows that send the daemon, or a click, to a path outside the copy. Each
 # kind is switched off: (table, what the summary says, change, rows that are on).
 SWITCHES = (
@@ -153,7 +155,7 @@ def check(real_data, copy):
     into = places(dest)
     for source in (real_data, os.path.join(real_data, "memorydb"), cache, os.path.join(cache, MODEL),
                    os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data),
-                   os.path.join(real_data, "rulesync"), *(os.path.join(HOME, name) for name in TOOL_FILES)):
+                   os.path.join(real_data, "rulesync"), *(os.path.join(HOME, name) for name in (*TOOL_FILES, ".codex/agents"))):
         real = places(os.path.realpath(source))
         if real[0] in into or into[0] in real:
             sys.exit(f"refusing: --dest is, holds or is inside real data: {shorten(source)}")
@@ -181,7 +183,7 @@ def apart(real_data, root):
 
 # --- Copy: only the named parts -----------------------------------------------
 
-def wanted(rel, folder, pages):
+def wanted(rel, folder, pages, model=False):
     """Whether a part takes this path inside it. Letter case does not count:
     macOS disks read A.KEY as a.key."""
     rel = rel.casefold()
@@ -190,7 +192,11 @@ def wanted(rel, folder, pages):
     if "keychains" in folders or not folder and rel.endswith((".key", ".keychain", ".keychain-db")):
         return False
     # A .git, folder or file, names a real repository.
-    if {".git", ".codegraph"} & set(names) or not folder and names and names[-1] in LOGINS:
+    if {".git", ".codegraph"} & set(names) or any(name.startswith(".env") for name in names):
+        return False
+    # The model's own files keep their names: token*.json would take its tokenizer.
+    if not folder and names and not (model and names[-1] in MODEL_FILES) \
+            and any(fnmatch.fnmatchcase(names[-1], pattern) for pattern in SECRETS):
         return False
     if not pages:
         return True
@@ -203,7 +209,7 @@ def new_file(path):
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     return os.fdopen(os.open(path, flags, 0o666), "wb")
 
-def copy(src, dst, part, pages=False, above=(), also=()):
+def copy(src, dst, part, pages=False, above=(), also=(), model=False):
     """Copies what src leads to into dst, which must not exist. A link is followed
     only to a place inside part or one of also, and no link is made."""
     link = os.path.islink(src)
@@ -214,7 +220,7 @@ def copy(src, dst, part, pages=False, above=(), also=()):
         root = next((p for p in (part, *also) if under(real, p)), None) if real else None
         if not (folder or stat.S_ISREG(mode)) or not root \
                 or folder and any(under(p, real) for p in (COPY, *above)) \
-                or not wanted(real[len(root):], folder, pages):  # the line above: it never ends
+                or not wanted(real[len(root):] or ("" if folder else os.path.basename(real)), folder, pages, model):  # the line above: it never ends
             if link:
                 dropped.append(f"{os.path.relpath(dst, COPY)} -> {shorten(os.readlink(src))}")
             return
@@ -255,7 +261,7 @@ def copy_model(cache):
     os.makedirs(os.path.join(into, "snapshots", COMMIT))
     os.mkdir(os.path.join(into, "refs"))
     for source, name in zip(sources, MODEL_FILES):
-        copy(source, os.path.join(into, "snapshots", COMMIT, name), part)
+        copy(source, os.path.join(into, "snapshots", COMMIT, name), part, model=True)
     with new_file(os.path.join(into, "refs/main")) as f:
         f.write(COMMIT.encode())
 
@@ -452,6 +458,12 @@ def make(real_data):
     parts = [os.path.join(os.path.realpath(folder), name) for folder, name in found]
     for name, source in zip(TOOL_FILES, found):
         copy_part(*source, os.path.join(fake_home, name), also=parts)
+    # Codex's agent files, which the rules sync manages too. Never config.toml.
+    agents = os.path.join(HOME, ".codex/agents")
+    if os.path.isdir(agents):
+        for name in os.listdir(agents):
+            if name.casefold().endswith(".toml") and name.casefold() != "config.toml":
+                copy_part(agents, name, os.path.join(fake_home, ".codex/agents", name), also=parts)
     # Any other rule or skill file the rules sync manages: without it the copy
     # reads as "removed outside Wenlan".
     manifest = os.path.join(data, "rulesync/personal.json")
@@ -488,6 +500,8 @@ if mode == "apart":
     sys.exit()
 COPY = os.path.realpath(args[1] if mode == "copy" else args[0])
 if mode == "copy":
+    # A stopped copy takes its half-made folder with it, as a failed one does.
+    signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
     os.mkdir(COPY)  # it must be new: everything in it is made by this run
     try:
         con = make(args[0])

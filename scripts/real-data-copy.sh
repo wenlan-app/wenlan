@@ -18,8 +18,8 @@
 # Only these are copied: the database files; the pages (Markdown, images, video
 # and Wenlan's own .wenlan/*.json); the files of the one embedding model the
 # daemon uses; from config.json the settings setup_completed, ui_language and
-# space_folders; the AI tools' rule and skill files; and the rules sync's switch
-# and records, without its project checkouts. AI tools' settings and logins, .env
+# space_folders; the AI tools' rule and skill files and Codex's agent files; the
+# rules sync's switch and records, without its project checkouts. Settings, logins, .env
 # files, keys, keychains, sources, watched folders, backups and logs all stay
 # behind, so what they feed is empty in a copy. The copy holds no links: a linked
 # file is copied when it is among these, else left out and listed. A --dest that
@@ -62,5 +62,6 @@ free_kb="$(df -Pk "$DEST_ROOT" | awk 'NR==2 {print $4}')"
 [[ "$free_kb" =~ ^[0-9]+$ ]] || { echo "refusing: could not measure free space at $DEST_ROOT" >&2; exit 1; }
 ((free_kb >= MIN_FREE_KB)) || { echo "refusing: only $((free_kb / 1024)) MB free at $DEST_ROOT; delete old copies there first (each is a few GB)" >&2; exit 1; }
 
-# Copies the named parts, switches off what reaches outside, and seals.
-python3 "$FILES" copy "$REAL_DATA" "$COPY"
+# Copies the named parts, switches off what reaches outside, and seals. exec, so
+# a TERM to this script reaches the copier, which removes its half-made folder.
+exec python3 "$FILES" copy "$REAL_DATA" "$COPY"

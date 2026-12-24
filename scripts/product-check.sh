@@ -12,9 +12,9 @@
 #                  skill in one tool, then `wenlan setup --basic --yes`; plus a
 #                  scratch teammate (port 17983) that the memory check joins to
 #                  a loopback scratch team on port 18281
-#   --your-setup   a private copy of this person's database and pages, with no
-#                  AI tool files (scripts/real-data-copy.sh); never writes the
-#                  real folders
+#   --your-setup   a private copy of this person's database, pages, AI tools'
+#                  rules, skills and Codex agents, and rules sync
+#                  (scripts/real-data-copy.sh); never writes the real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
 #   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
