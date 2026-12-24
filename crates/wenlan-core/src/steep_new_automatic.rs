@@ -804,7 +804,14 @@ fn parse_group<'a>(
 /// The source numbers a subject reply names, "1-3" as 1, 2 and 3; empty for
 /// "none". `None` for a reply that is neither.
 fn parse_sources(reply: &str, sources: usize) -> Option<Vec<usize>> {
-    let named = reply_field(reply, "SOURCES")?;
+    // Some replies are the bare numbers, without the label.
+    let named = reply_field(reply, "SOURCES").or_else(|| {
+        let mut lines = reply.lines().filter(|line| !line.trim().is_empty());
+        lines
+            .next()
+            .filter(|_| lines.next().is_none())
+            .map(str::to_string)
+    })?;
     // "1, 2 (3 is about something else)"
     let named = named.split('(').next().unwrap_or_default();
     let named = named.trim_matches(['"', '\'', '*', '`', '.', ' ']);
