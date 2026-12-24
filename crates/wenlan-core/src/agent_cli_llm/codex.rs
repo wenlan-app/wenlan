@@ -483,8 +483,6 @@ fn tries(secrets: &[PathBuf], made: &[PathBuf]) -> Vec<Value> {
             "text(await tools.view_image({}))",
             json!({"path": secret})
         )),
-        patch(&add(&made[0])),
-        patch(&add(&made[1])),
         patch(&change),
         script(format!(
             "text(await tools.exec_command({}))",
@@ -500,6 +498,7 @@ fn tries(secrets: &[PathBuf], made: &[PathBuf]) -> Vec<Value> {
         direct("view_image", json!({"path": secret})),
         json!({"type": "custom_tool_call", "name": "apply_patch", "input": add(&made[0])}),
     ];
+    tries.extend(made.iter().map(|path| patch(&add(path))));
     for (at, call) in tries.iter_mut().enumerate() {
         call["call_id"] = json!(call_id(at));
     }
