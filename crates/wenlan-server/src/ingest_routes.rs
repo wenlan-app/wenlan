@@ -79,9 +79,11 @@ pub struct DeleteResponse {
 
 /// POST /api/ingest/text
 pub async fn handle_ingest_text(
+    headers: HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<IngestTextRequest>,
 ) -> Result<Json<IngestResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
     let result = handle_ingest_text_inner(State(state), Json(req)).await;
     telemetry.record(if result.is_ok() {
@@ -468,6 +470,16 @@ async fn handle_ingest_webpage_inner(
     // must not take that copy away from another, and is not told which holds it.
     let caller_scope =
         crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    // A link is kept under the text sent as its url, which must not be the id
+    // of a memory or page elsewhere.
+    let is_link = req.url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    });
+    if !is_link && !matches!(caller_scope, wenlan_core::read_scope::ReadScope::Global) {
+        return Err(ServerError::ValidationError(
+            "url must be the original's http(s) link. Nothing was saved.".into(),
+        ));
+    }
     if db.webpage_saved_outside(&req.url, &caller_scope).await? {
         return Err(ServerError::ValidationError(
             "This link is already saved outside the Space this connection is limited to. \
@@ -564,9 +576,11 @@ async fn handle_ingest_webpage_inner(
 
 /// POST /api/ingest/memory
 pub async fn handle_ingest_memory(
+    headers: HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<IngestMemoryRequest>,
 ) -> Result<Json<IngestResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
     let result = handle_ingest_memory_inner(State(state), Json(req)).await;
     telemetry.record(if result.is_ok() {
@@ -645,7 +659,20 @@ pub async fn handle_delete_document(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
+    if source == "webpage" {
+        // A saved link is keyed by text the caller chose, so it is never looked
+        // up together with memory and page ids.
+        if let Some(limit) = crate::space_header::space_from_headers(&headers)? {
+            let scope =
+                crate::read_scope::effective_read_scope(&db, None, Some(limit.as_str())).await?;
+            let saved_in = db.saved_link_space(&source_id).await?;
+            if !saved_in.is_some_and(|space| scope.matches(space.as_deref())) {
+                return Err(ServerError::NotFound("saved link not found".into()));
+            }
+        }
+    } else {
+        crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
+    }
     db.delete_by_source_id(&source, &source_id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
@@ -698,6 +725,7 @@ mod content_length_gate_tests {
             .await
             .unwrap();
         let _ = handle_ingest_text(
+            HeaderMap::new(),
             State(state),
             Json(IngestTextRequest {
                 source: "memory".into(),

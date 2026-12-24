@@ -322,6 +322,41 @@ fn sources_add_directory_sends_the_space_it_names() {
     let body: serde_json::Value = serde_json::from_str(&add.body).expect("JSON body");
     assert_eq!(body["source_type"], "directory");
     assert_eq!(add.space_header.as_deref(), Some("Research"));
+    // `--space` is a choice, not a limit: a source added before to another
+    // Space is still found and read.
+    let sync = reqs
+        .iter()
+        .find(|r| r.path.ends_with("/sync"))
+        .expect("POST sync");
+    assert_eq!(sync.space_header, None);
+}
+
+#[test]
+fn sources_add_of_past_chats_does_not_send_the_space_it_cannot_use() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let zip = dir.path().join("export.zip");
+    std::fs::write(&zip, b"x").unwrap();
+    let (base, recorded) = spawn_stub(vec![serde_json::json!({
+        "import_id": "i", "vendor": "claude", "conversations_total": 0,
+        "conversations_new": 0, "conversations_skipped_existing": 0, "memories_stored": 0
+    })
+    .to_string()]);
+
+    cli()
+        .env("WENLAN_HOST", &base)
+        .env_remove("WENLAN_SPACE")
+        .args(["sources", "add", "--space", "Research"])
+        .arg(&zip)
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("--space was not used"));
+
+    let reqs = recorded.lock().unwrap().clone();
+    let import = reqs
+        .iter()
+        .find(|r| r.path == "/api/import/chat-export")
+        .expect("POST /api/import/chat-export");
+    assert_eq!(import.space_header, None);
 }
 
 #[test]
@@ -341,6 +376,7 @@ fn sources_remove_takes_the_source_out_by_its_folder_name() {
     ]);
     cli()
         .env("WENLAN_HOST", &base)
+        .env("WENLAN_SPACE", "work")
         .args(["sources", "remove", "notes", "--yes"])
         .assert()
         .success()
@@ -351,6 +387,12 @@ fn sources_remove_takes_the_source_out_by_its_folder_name() {
     assert!(
         reqs.iter()
             .any(|r| r.method == "DELETE" && r.path == "/api/sources/directory-notes"),
+        "{reqs:?}"
+    );
+    // The terminal's limit goes with every request.
+    assert!(
+        reqs.iter()
+            .all(|r| r.space_header.as_deref() == Some("work")),
         "{reqs:?}"
     );
 }

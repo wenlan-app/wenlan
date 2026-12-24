@@ -102,6 +102,7 @@ pub async fn handle_upload_attachment(
 /// `POST /api/import/chat-export` for a ZIP a browser sends.
 pub async fn handle_upload_chat_export(
     State(state): State<SharedState>,
+    space: crate::space_header::SpaceHeader,
     Query(query): Query<UploadQuery>,
     body: Body,
 ) -> Result<Json<ImportChatExportResponse>, ServerError> {
@@ -109,6 +110,7 @@ pub async fn handle_upload_chat_export(
     let (_folder, path) = receive(body, &query.name, max).await?;
     crate::import_routes::handle_chat_export_import(
         State(state),
+        space,
         Json(ImportChatExportRequest { path }),
     )
     .await
