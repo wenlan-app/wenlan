@@ -1664,6 +1664,8 @@ mod recent_endpoints_tests {
                 version: 1,
                 at: 1,
                 edited_by: "agent_create".into(),
+                first_version: None,
+                first_at: None,
             })
             .collect();
         let filtered = super::recent_versions_at_scoped_snapshot(changes, &snapshot, &current);

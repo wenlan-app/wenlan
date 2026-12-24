@@ -50100,6 +50100,77 @@ async fn list_recent_changes_includes_entity_kind_shadow() {
 }
 
 #[tokio::test]
+async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page("saves", "Saves", None, "One.", None, None, &[], &now)
+        .await
+        .unwrap();
+    // You save twice, an AI tool saves, you save twice more, then again
+    // eleven minutes after that run started.
+    for (body, writer) in [
+        ("Two.", "manual_edit"),
+        ("Three.", "manual_edit"),
+        ("Four.", "agent_refresh"),
+        ("Five.", "manual_edit"),
+        ("Six.", "manual_edit"),
+        ("Seven.", "manual_edit"),
+    ] {
+        db.update_page_content("saves", body, &[], writer)
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = CASE version WHEN 1 THEN 0 WHEN 2 THEN 100 \
+             WHEN 3 THEN 200 WHEN 4 THEN 250 WHEN 5 THEN 300 WHEN 6 THEN 400 ELSE 961 END, \
+             edited_by = CASE version WHEN 1 THEN 'agent_create' ELSE edited_by END \
+             WHERE page_id = 'saves'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    let rows = |changes: Vec<wenlan_types::PageVersionChange>| {
+        changes
+            .into_iter()
+            .map(|c| (c.version, c.first_version, c.first_at))
+            .collect::<Vec<_>>()
+    };
+
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(3, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert!(!cut_short);
+    assert_eq!(
+        rows(changes),
+        vec![
+            (7, None, None),
+            (6, Some(5), Some(300)),
+            (3, Some(2), Some(100))
+        ]
+    );
+
+    // The limit counts runs: two runs fill it, and a third is left.
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(2, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert!(cut_short);
+    assert_eq!(
+        rows(changes),
+        vec![(7, None, None), (6, Some(5), Some(300))]
+    );
+}
+
+#[tokio::test]
 async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();

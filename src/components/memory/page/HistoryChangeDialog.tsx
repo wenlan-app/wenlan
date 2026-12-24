@@ -18,7 +18,7 @@ interface HistoryChangeDialogProps {
   shares?: readonly SharedStatus[];
   /** Shown beside Close, such as a way back to the text before the change. */
   action?: ReactNode;
-  /** Read only the versions `item.version - 1` and `item.version`, for an entry with no history beside it. */
+  /** Read only the versions before `item.first_version` (else `item.version`) and `item.version`, for an entry with no history beside it. */
   exact?: boolean;
   /** The title, when the opener already names who made the change: the page line's writer. */
   title?: string;
@@ -73,11 +73,13 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
     retry: false,
     enabled: !exact,
   });
+  // A run of saves compares from before its first save.
+  const firstVersion = item.first_version ?? item.version!;
   const versionsQuery = useQuery({
-    queryKey: ["page-version-texts", pageId, item.version],
+    queryKey: ["page-version-texts", pageId, firstVersion, item.version],
     // Version 1 has nothing before it.
     queryFn: async () => ({
-      before: item.version === 1 ? "" : await getPageVersion(pageId, item.version! - 1),
+      before: firstVersion === 1 ? "" : await getPageVersion(pageId, firstVersion - 1),
       after: await getPageVersion(pageId, item.version!),
     }),
     staleTime: 30_000,
