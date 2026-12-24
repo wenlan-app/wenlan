@@ -209,7 +209,9 @@ pub(super) async fn fix_with(
         .generate(prompt(before, &req.text, after, req.note.trim()))
         .await
         .map_err(|error| fix_error(tool_failure(&error), current))?;
-    let replacement = usable_answer(&req.text, &answer).map_err(|code| fix_error(code, current))?;
+    let rest_of_line = checked.content[req.end..].split('\n').next().unwrap_or("");
+    let replacement = usable_answer(&req.text, &answer, !rest_of_line.trim().is_empty())
+        .map_err(|code| fix_error(code, current))?;
 
     // Claude Code can take minutes: everything is checked again now, so a
     // page that was shared, locked, archived, changed or given a source
@@ -258,19 +260,16 @@ pub(super) async fn fix_with(
         Ok(done) => done,
         Err(error) => {
             let db = state.read().await.db.clone();
-            let (now, newest) = match db {
+            let (now, landed) = match db {
                 Some(db) => (
                     db.get_page(id).await.ok().flatten(),
-                    db.list_page_history(id, 1)
-                        .await
-                        .ok()
-                        .and_then(|rows| rows.into_iter().next()),
+                    db.get_page_history_at(id, version + 1).await.ok().flatten(),
                 ),
                 None => (None, None),
             };
-            // The fix itself is the newest version and something after it
-            // failed: it landed.
-            if let Some(row) = newest.filter(|row| {
+            // The version after the one the fix read is the fix itself, even
+            // when other writes followed it: it landed.
+            if let Some(row) = landed.filter(|row| {
                 row.version == version + 1
                     && row.edited_by == "agent_refresh"
                     && row.content == content
@@ -426,23 +425,26 @@ fn prompt(before: &str, selected: &str, after: &str, note: &str) -> LlmRequest {
 
 /// The answer as it goes on the page, keeping the selection's own leading
 /// and trailing white space; or why it cannot.
-fn usable_answer(selected: &str, answer: &str) -> Result<String, Code> {
+fn usable_answer(selected: &str, answer: &str, followed: bool) -> Result<String, Code> {
     let core = selected.trim();
-    // A stretch that does not end a sentence keeps going after it: a full
-    // stop the answer adds there would split the sentence and leave its
-    // source number behind.
-    let stops = ['.', '!', '?', '\u{3002}', '\u{ff01}', '\u{ff1f}'];
     let answer = answer.trim();
-    let answer = if core.ends_with(stops) {
-        answer
-    } else {
-        answer.trim_end_matches(stops).trim_end()
-    };
     if answer.is_empty() {
         return Err(Code::FixAnswerEmpty);
     }
     if answer == core {
         return Err(Code::FixAnswerUnchanged);
+    }
+    // A stretch with more text or a source number after it on its line keeps
+    // going there: one full stop the answer adds at its end would split the
+    // sentence and leave its source number behind. `!` and `?` are a change
+    // the person may have asked for, so they stay.
+    let answer = match answer.strip_suffix('.') {
+        Some(cut) if followed && !core.ends_with('.') && !cut.ends_with('.') => cut.trim_end(),
+        _ => answer,
+    };
+    // Only that full stop changed: the answer does not fit the stretch.
+    if answer.is_empty() || answer == core {
+        return Err(Code::FixAnswerTooLong);
     }
     if answer.chars().count() > max_answer_chars(selected.chars().count())
         || (!core.contains('\n') && answer.contains(['\n', '\r']))

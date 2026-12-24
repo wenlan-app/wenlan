@@ -308,19 +308,29 @@ async fn a_fix_changes_only_the_selection_as_one_version_by_claude_code() {
     assert_eq!(author_of("Tuesday"), SentenceAuthor::Ai);
     assert_eq!(author_of("Ana leads"), SentenceAuthor::Person);
 
-    // Put back, the old sentence keeps its source, not checked yet, and the
-    // other its check: nothing is pointed anywhere else.
+    // Undo in the app puts the old text back with update-page: every number
+    // points at the source it pointed at before the fix.
     let (status, json) = call(
         &scratch.state,
-        &format!("/api/pages/{id}/restore-version"),
-        serde_json::json!({ "version": before.version, "expected_version": done.version }),
+        &format!("/api/memory/{id}/update-page"),
+        serde_json::json!({
+            "content": cited, "expected_version": done.version,
+            "caller_id": "wenlan-app", "operation_id": "undo-1",
+            "restored_from": before.version,
+        }),
         &[],
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let back = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(back.content, cited);
-    assert_eq!(records(&back), vec![day("unevaluated"), checked[1].clone()]);
+    let targets = |page: &wenlan_types::pages::Page| {
+        page.citations
+            .iter()
+            .map(|c| (c.marker, c.locator.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(targets(&back), targets(&before));
 }
 
 #[tokio::test]
@@ -496,4 +506,31 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
     let after = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.version, req.expected_version);
     assert_eq!(after.content, format!("# Plan\n\n{FIRST} {SECOND}\n"));
+}
+
+#[test]
+fn only_one_added_full_stop_before_more_text_is_left_out() {
+    let ok = |selected, answer, followed| super::usable_answer(selected, answer, followed);
+    // Asked to be a question, it stays one.
+    assert_eq!(
+        ok("What we sell", "What do we sell?", true).unwrap(),
+        "What do we sell?"
+    );
+    // Nothing after it on the line: the full stop is the change.
+    assert_eq!(ok("Buy milk", "Buy milk.", false).unwrap(), "Buy milk.");
+    // Text or a source number after it: the added full stop goes.
+    assert_eq!(ok("on Monday", "on Tuesday.", true).unwrap(), "on Tuesday");
+    assert_eq!(
+        ok("on Monday", "on Tuesday...", true).unwrap(),
+        "on Tuesday..."
+    );
+    // Only the full stop changed: that does not fit, it is not "unchanged".
+    assert_eq!(
+        ok("Buy milk", "Buy milk.", true),
+        Err(Code::FixAnswerTooLong)
+    );
+    assert_eq!(
+        ok("Buy milk", " Buy milk ", true),
+        Err(Code::FixAnswerUnchanged)
+    );
 }
