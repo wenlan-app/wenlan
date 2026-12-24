@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPageRevisions, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
+import { getPageRevisions, getPageVersion, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { diffWords } from "../../../lib/wordDiff";
 import { DiffText } from "../ReviewDialog";
 import { Button } from "../settings/primitives";
@@ -19,6 +19,8 @@ interface HistoryChangeDialogProps {
   shares?: readonly SharedStatus[];
   /** Shown beside Close, such as a way back to the text before the change. */
   action?: ReactNode;
+  /** Read only the versions `item.version - 1` and `item.version`, for an entry with no history beside it. */
+  exact?: boolean;
 }
 
 function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
@@ -53,16 +55,29 @@ export function historyTexts(
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, exact = false }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const textsQuery = useQuery({
+  const historyQuery = useQuery({
     queryKey: ["page-revisions-text", pageId],
     queryFn: () => getPageRevisions(pageId, true),
     staleTime: 30_000,
     retry: false,
+    enabled: !exact,
   });
+  const versionsQuery = useQuery({
+    queryKey: ["page-version-texts", pageId, item.version],
+    // Version 1 has nothing before it.
+    queryFn: async () => ({
+      before: item.version === 1 ? "" : await getPageVersion(pageId, item.version! - 1),
+      after: await getPageVersion(pageId, item.version!),
+    }),
+    staleTime: 30_000,
+    retry: false,
+    enabled: exact,
+  });
+  const textsQuery = exact ? versionsQuery : historyQuery;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -70,10 +85,10 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
     return () => previous?.focus?.();
   }, []);
 
-  const texts = useMemo(
-    () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item) : null),
-    [textsQuery.data, item],
-  );
+  const texts = useMemo(() => {
+    if (exact) return versionsQuery.data ?? null;
+    return historyQuery.data ? historyTexts(historyQuery.data.history ?? [], item) : null;
+  }, [exact, versionsQuery.data, historyQuery.data, item]);
   const segments = useMemo(
     () => (texts?.after != null && texts.before != null ? diffWords(texts.before, texts.after) : []),
     [texts],

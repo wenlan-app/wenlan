@@ -1097,6 +1097,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       `/api/pages/recent-changes${qs({ limit: a?.limit, space: isTeamMemberMode() ? a?.space : undefined })}`,
       a?.space ? { "x-wenlan-space": a.space } : undefined,
     ).then((r) => r.changes ?? r),
+  // An answer without `changes` is one entry per page: no versions to show.
+  list_recent_version_changes: (a) =>
+    get(`/api/pages/recent-changes${qs({ limit: a?.limit, per_version: true })}`).then((r) => r.changes ?? []),
   get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources?links=true`).then((r) => r?.sources ?? r),
   get_page_links: (a) => get(`/api/pages/${enc(a.pageId)}/links`),
   get_page_sessions: (a) => get(`/api/pages/${enc(a.pageId)}/sessions`),
@@ -1224,6 +1227,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   remove_page_code_basis: (a) => http("DELETE", `/api/pages/${enc(a.pageId)}/code-basis`, a.locator),
   get_page_code_basis_lines: (a) => post(`/api/pages/${enc(a.pageId)}/code-basis/lines`, { locator: a.locator, extra: a.extra }),
   get_page_revisions: (a) => get(`/api/pages/${enc(a.pageId)}/revisions${a.includeText ? "?include=text" : ""}`),
+  get_page_version: (a) => get(`/api/pages/${enc(a.page_id)}/revisions?include=text&version=${enc(a.version)}`),
   redistill_page: (a) => post(`/api/distill/${enc(a.pageId)}`, {}),
   // Mirrors app/src/search.rs `export_pages_okf_checked`: an older daemon
   // gets no export request, and no Space header means every Space.

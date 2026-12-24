@@ -39,7 +39,7 @@ const APP_COMMANDS = new Set([
 /** Library reads the example has nothing for: an empty answer of the right shape. */
 const EMPTY: Record<string, unknown> = {
   list_basis_pending: [], list_code_basis_pending: [], list_note_proposals: [], list_onboarding_milestones: [],
-  list_pending_imports: [], list_pending_revisions: [], list_recent_changes: [], list_unconfirmed_memories: [],
+  list_pending_imports: [], list_pending_revisions: [], list_recent_changes: [], list_recent_version_changes: [], list_unconfirmed_memories: [],
   list_pinned_memories: [], list_watch_paths: [], get_page_sessions: [], list_recent_retrievals: [],
   get_pending_contradictions: [], list_decisions_cmd: [], list_decision_domains_cmd: [], list_activities: [],
   list_agent_activity: [], list_sources: [], read_source_dir: [], get_nurture_cards_cmd: [], get_chunks: [],

@@ -5431,6 +5431,27 @@ export async function getPageRevisions(
   return invoke("get_page_revisions", { pageId, includeText });
 }
 
+/** One stored page version, from the per-version list of recent changes. */
+export interface PageVersionChange {
+  page_id: string;
+  title: string;
+  version: number;
+  /** Unix seconds. */
+  at: number;
+  edited_by: string;
+}
+
+/** One entry per stored page version, newest first, from every Space. */
+export async function listRecentVersionChanges(limit: number): Promise<PageVersionChange[]> {
+  return invoke("list_recent_version_changes", { limit });
+}
+
+/** One stored version's whole text; null where none is kept. */
+export async function getPageVersion(pageId: string, version: number): Promise<string | null> {
+  const answer = await invoke<{ text?: string | null }>("get_page_version", { page_id: pageId, version });
+  return answer.text ?? null;
+}
+
 export async function listPendingRevisions(limit?: number): Promise<PendingRevisionItem[]> {
   return invoke("list_pending_revisions", { limit: limit ?? null });
 }

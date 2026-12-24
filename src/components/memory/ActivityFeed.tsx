@@ -8,10 +8,12 @@ import {
   listHeldSkills,
   listAgentActivity,
   listAgents,
+  listRecentVersionChanges,
   type AgentActivityItem,
+  type PageVersionChange,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
-import { activityVisitStart, markPageShown, moveActivityVisit } from "../../lib/lastLooked";
+import { activityVisitStart, isNewSave, markPageShown, markSavesShown, moveActivityVisit } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
@@ -21,6 +23,7 @@ import "./activity/activityVisual.css";
 import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
+import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -381,8 +384,8 @@ function actionLabel(action: string, t: TFunction): string {
   }
 }
 
-function groupActivities(items: AgentActivityItem[]): [TimeGroup, AgentActivityItem[]][] {
-  const groups = new Map<TimeGroup, AgentActivityItem[]>();
+function groupActivities<T extends AgentActivityItem>(items: T[]): [TimeGroup, T[]][] {
+  const groups = new Map<TimeGroup, T[]>();
   const order: TimeGroup[] = ["today", "yesterday", "thisWeek", "older"];
 
   for (const item of items) {
@@ -412,11 +415,11 @@ function readItemKey(item: AgentActivityItem): string | null {
   return item.action === "personal_rules_read" ? "rules" : null;
 }
 
-function foldReadEvents(
-  items: AgentActivityItem[],
+function foldReadEvents<T extends AgentActivityItem>(
+  items: T[],
   sameTool: (a: string, b: string) => boolean,
-): AgentActivityItem[] {
-  const folded: AgentActivityItem[] = [];
+): T[] {
+  const folded: T[] = [];
   for (const item of items) {
     const previous = folded[folded.length - 1];
     const key = readItemKey(item);
@@ -462,6 +465,41 @@ function writerText(
     ? t("team.changes.wenlan")
     : resolveAgentDisplayName(name, connectedAgents);
 }
+
+// ── Your own saves ────────────────────────────────────────────────────
+// The person's side takes them from the list of stored versions, one each, so
+// a later AI edit of a page does not hide the save before it.
+
+type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
+
+// `person_create` is the first version of a page you created.
+const isOwnSave = (save: PageVersionChange) => save.edited_by === "person_create" || isThePerson(save.edited_by);
+
+const saveId = (save: PageVersionChange) => `${save.page_id}:${save.version}`;
+
+function saveRow(save: PageVersionChange): ActivityRow {
+  return {
+    id: 0,
+    timestamp: save.at,
+    agent_name: "person",
+    action: save.version === 1 ? "page_create" : "page_update",
+    memory_ids: null,
+    query: null,
+    detail: null,
+    memory_titles: [],
+    opens: [{ kind: "page", id: save.page_id, title: save.title }],
+    save,
+  };
+}
+
+// An event that may stand for this save: a change to that page within a minute
+// of it, by you or with no name (the app sends none when it creates a page).
+// Events carry no version to match by; the version's row is the one kept.
+const isSameSave = (item: AgentActivityItem, save: PageVersionChange) =>
+  ["page_create", "page_grow", "page_update"].includes(item.action)
+  && (isThePerson(item.agent_name) || isUnnamedAgent(item.agent_name))
+  && Math.abs(item.timestamp - save.at) <= 60
+  && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id);
 
 // ── Filter dropdown ───────────────────────────────────────────────────
 // Uses the shared `Select` primitive. `w-fit` wrapper is required: Select's
@@ -522,15 +560,17 @@ export default function ActivityFeed({
   // it. Otherwise it is as the person leaves it, until they leave Activity.
   const steeping = useActivityLine();
   const [foldOpen, setFoldOpen] = useState<boolean>(openBackground ?? false);
-  // Events after the visit's start are new. Ids only grow.
-  const [visitStart, setVisitStart] = useState(activityVisitStart);
+  // Events after the visit's start are new. Ids only grow. An object, so a new
+  // visit that starts at the same event still renders: save rows ask again.
+  const [visit, setVisit] = useState(() => ({ start: activityVisitStart() }));
+  const visitStart = visit.start;
   // The row's new visit starts once, as soon as this is known to be the
   // person's side, and before what is shown counts as seen.
   const visitAsked = useRef(newVisit);
   useLayoutEffect(() => {
     if (!visitAsked.current || !privateActivity) return;
     visitAsked.current = undefined;
-    setVisitStart(moveActivityVisit());
+    setVisit({ start: moveActivityVisit() });
   }, [privateActivity]);
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
@@ -538,7 +578,20 @@ export default function ActivityFeed({
     refetchInterval: 15000,
     staleTime: 30000,
   });
-  const activities = activityQuery.data ?? [];
+  const savesQuery = useQuery({
+    queryKey: ["recentPageVersions"],
+    queryFn: () => listRecentVersionChanges(NEWEST_EVENTS),
+    enabled: privateActivity,
+    refetchInterval: 15000,
+    staleTime: 30000,
+  });
+  const saves = privateActivity ? (savesQuery.data ?? []).filter(isOwnSave) : [];
+  const events = activityQuery.data ?? [];
+  const activities: ActivityRow[] = !privateActivity ? events : [
+    ...events.filter((item) => !saves.some((save) => isSameSave(item, save))),
+    ...saves.map(saveRow),
+  ].sort((a, b) => b.timestamp - a.timestamp).slice(0, NEWEST_EVENTS);
+  const [change, setChange] = useState<PageVersionChange | null>(null);
   const [agentFilter, setAgentFilter] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState<string | null>(null);
   // What this visit puts on screen counts as seen: the newest event shown, so
@@ -549,6 +602,12 @@ export default function ActivityFeed({
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
   }, [newestShownId]);
+  const shownSaves = shown && savesQuery.data
+    ? activities.flatMap((item) => (item.save ? [saveId(item.save)] : [])).join("\n")
+    : undefined;
+  useEffect(() => {
+    if (shownSaves !== undefined) markSavesShown(shownSaves.split("\n").filter(Boolean));
+  }, [shownSaves]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,
@@ -714,7 +773,8 @@ export default function ActivityFeed({
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
-  const isNew = (item: AgentActivityItem) => visitStart !== undefined && item.id > visitStart;
+  const isNew = (item: ActivityRow) =>
+    visitStart !== undefined && (item.save ? isNewSave(saveId(item.save)) : item.id > visitStart);
   // New and earlier fold apart, so a read from before the last visit keeps its row.
   const foldedActivities = privateActivity
     ? [true, false].flatMap((fresh) => foldReadEvents(visibleActivities.filter((item) => isNew(item) === fresh), sameActor))
@@ -851,7 +911,7 @@ export default function ActivityFeed({
   const hasAgentFilter = agents.size > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
-  const timeSections = (groups: ReturnType<typeof groupActivities>) => (
+  const timeSections = (groups: ReturnType<typeof groupActivities<ActivityRow>>) => (
     <div className="flex flex-col gap-8">
       {groups.map(([group, items]) => (
         <section key={group}>
@@ -872,7 +932,7 @@ export default function ActivityFeed({
           <div className="flex flex-col" style={{ gap: 28 }}>
             {items.map((item, i) => (
               <ActivityEntry
-                key={item.id}
+                key={item.save ? saveId(item.save) : item.id}
                 item={item}
                 index={i}
                 privateActivity={privateActivity}
@@ -882,6 +942,7 @@ export default function ActivityFeed({
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
+                onSeeChange={setChange}
               />
             ))}
           </div>
@@ -979,6 +1040,14 @@ export default function ActivityFeed({
   if (privateActivity) {
     return (
       <div className="mem-activity-page mem-activity-private flex flex-col">
+        {change && (
+          <HistoryChangeDialog
+            pageId={change.page_id}
+            item={{ kind: "person_edit", at: change.at, version: change.version, edited_by: change.edited_by }}
+            exact
+            onClose={() => setChange(null)}
+          />
+        )}
         {pageHeader}
         {eventsError}
         {activityQuery.isLoading && activityQuery.data === undefined ? eventsLoading
@@ -1017,8 +1086,9 @@ function ActivityEntry({
   onOpenRules,
   heldSkillNames,
   privateActivity,
+  onSeeChange,
 }: {
-  item: AgentActivityItem;
+  item: ActivityRow;
   index: number;
   connectedAgents: import("../../lib/tauri").AgentConnection[];
   onNavigateMemory: (sourceId: string) => void;
@@ -1027,6 +1097,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
+  onSeeChange: (save: PageVersionChange) => void;
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
@@ -1201,6 +1272,17 @@ function ActivityEntry({
               </span>
             </PageTag>
           </div>
+        )}
+
+        {item.save && (
+          <button
+            type="button"
+            className="mem-activity-open-text"
+            onClick={() => onSeeChange(item.save!)}
+            style={{ fontFamily: "var(--mem-font-body)", fontSize: "12px", color: "var(--mem-accent-indigo)" }}
+          >
+            {t("sidebar.seeChange")}
+          </button>
         )}
 
         {/* Memory title pills — the source memories that drove the action.

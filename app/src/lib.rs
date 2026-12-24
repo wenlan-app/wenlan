@@ -2173,6 +2173,7 @@ pub fn run() {
             search::remove_page_code_basis,
             search::get_page_code_basis_lines,
             search::get_page_revisions,
+            search::get_page_version,
             search::list_orphan_links,
             search::update_page,
             search::record_page_editor_diagnostic,
@@ -2214,6 +2215,7 @@ pub fn run() {
             // Home delta feed commands
             search::list_recent_retrievals,
             search::list_recent_changes,
+            search::list_recent_version_changes,
             search::list_recent_memories,
             search::list_unconfirmed_memories,
             search::list_recent_pages,

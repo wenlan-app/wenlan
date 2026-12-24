@@ -78,6 +78,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "get_home_stats",
     "list_recent_retrievals",
     "list_recent_changes",
+    // Private Activity's own saves; fixtures keep no versions to list.
+    "list_recent_version_changes",
     "list_recent_memories",
     "list_recent_pages",
     "list_entities_cmd",
@@ -167,6 +169,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "remove_page_code_basis",
     "get_page_code_basis_lines",
     "get_page_revisions",
+    "get_page_version",
     "get_page_sources",
     // Fixtures have no AI conversations; both answer with the quiet shape.
     "get_page_sessions",

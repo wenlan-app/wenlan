@@ -777,21 +777,18 @@ describe('revision history', () => {
     expect(mockInvoke).toHaveBeenCalledWith('get_page_revisions', { pageId: 'page-1', includeText: true });
   });
 
-  it('listRecentVersionChanges asks every Space for one entry per version', async () => {
+  it('listRecentVersionChanges asks for one entry per version', async () => {
     const change = { page_id: 'page-1', title: 'T', version: 2, at: 10, edited_by: 'manual_edit' };
-    mockInvoke.mockResolvedValue({ changes: [change], cut_short: false });
+    mockInvoke.mockResolvedValue([change]);
     await expect(tauri.listRecentVersionChanges(100)).resolves.toEqual([change]);
-    expect(mockInvoke).toHaveBeenCalledWith('list_recent_changes', { limit: 100, space: null, perVersion: true });
-    // An app or server with no per-version list answers one entry per page: nothing to show from it.
-    mockInvoke.mockResolvedValue([{ page_id: 'page-1' }]);
-    await expect(tauri.listRecentVersionChanges(100)).resolves.toEqual([]);
+    expect(mockInvoke).toHaveBeenCalledWith('list_recent_version_changes', { limit: 100 });
   });
 
   it('getPageVersion reads one exact version', async () => {
     mockInvoke.mockResolvedValue({ version: 2, text: 'body' });
     await expect(tauri.getPageVersion('page-1', 2)).resolves.toBe('body');
-    expect(mockInvoke).toHaveBeenCalledWith('get_page_revisions', { pageId: 'page-1', includeText: true, version: 2 });
-    mockInvoke.mockResolvedValue({ page_id: 'page-1', entries: [] });
+    expect(mockInvoke).toHaveBeenCalledWith('get_page_version', { page_id: 'page-1', version: 2 });
+    mockInvoke.mockResolvedValue({ version: 2, text: null });
     await expect(tauri.getPageVersion('page-1', 2)).resolves.toBeNull();
   });
 });

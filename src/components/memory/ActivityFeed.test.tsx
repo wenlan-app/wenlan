@@ -831,26 +831,28 @@ describe("private Activity", () => {
 
   it("shows your own saves as rows by you, after a later AI edit of the page too", async () => {
     activityMock.mockResolvedValue([change(1, 10, "codex")]);
-    versionsMock.mockResolvedValue([save("p1", 3, 10, "agent_refresh"), save("p1", 2, 100)]);
+    // A page's first version, when you created it, is stored as `person_create`.
+    versionsMock.mockResolvedValue([save("p1", 3, 10, "agent_refresh"), save("p1", 2, 100), save("p1", 1, 200, "person_create")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
-    expect(await screen.findByText("by you")).toBeInTheDocument();
+    expect(await screen.findAllByText("by you")).toHaveLength(2);
     // The AI tool's version is its event's row alone.
-    expect(writers()).toEqual(["by Codex", "by you"]);
+    expect(writers()).toEqual(["by Codex", "by you", "by you"]);
     expect(versionsMock).toHaveBeenCalledWith(100);
   });
 
   it("never shows two rows for one save", async () => {
-    activityMock.mockResolvedValue([change(3, 9, "codex"), change(2, 10, "person"), change(1, 500, "person")]);
-    versionsMock.mockResolvedValue([save("p1", 2, 12)]);
+    // The app creates a page without a name, so its event reads "unknown".
+    activityMock.mockResolvedValue([change(4, 9, "codex"), change(3, 10, "person"), change(2, 30, "unknown", "p3"), change(1, 500, "person")]);
+    versionsMock.mockResolvedValue([save("p1", 2, 12), save("p3", 1, 30, "person_create")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
-    await screen.findByRole("button", { name: "See what changed" });
-    // Yours within a minute of the save is that save; an AI tool's, and yours from long before, are not.
-    expect(writers()).toEqual(["by Codex", "by you", "by you"]);
-    expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(1);
+    await screen.findAllByRole("button", { name: "See what changed" });
+    // Yours or a nameless one within a minute of the save is that save; an AI tool's, and yours from long before, are not.
+    expect(writers()).toEqual(["by Codex", "by you", "by you", "by you"]);
+    expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(2);
   });
 
   it("merges saves with events by time, newest first, and keeps the newest 100", async () => {
@@ -893,28 +895,40 @@ describe("private Activity", () => {
     expect(versionTextMock.mock.calls).toEqual([["p2", 1]]);
   });
 
-  it("remembers the saves it showed by page and version", async () => {
-    activityMock.mockResolvedValue([]);
-    versionsMock.mockReturnValueOnce(new Promise(() => {}));
-    const early = renderActivityFeed(undefined, { privateActivity: true });
-    await waitFor(() => expect(activityMock).toHaveBeenCalled());
-    // Nothing is recorded before the saves are on screen.
-    expect(pageLastShown("private", "activity")).toBeUndefined();
-    early.unmount();
-
-    versionsMock.mockResolvedValue([save("p1", 2, 10)]);
-    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
-    await screen.findByText("by you");
+  it("counts a save as new until it was shown on an earlier visit, by page and version", async () => {
+    activityMock.mockResolvedValue([read(1, 200, "Seen")]);
+    versionsMock.mockResolvedValue([save("p1", 2, 100)]);
+    const before = renderActivityFeed(undefined, { privateActivity: true });
     await waitFor(() => expect(pageLastShown("private", "p1:2")).toBeDefined());
-    expect(pageLastShown("private", "activity")).toBe((now - 10) * 1000);
-    unmount();
+    before.unmount();
 
-    // One saved in that same second, after that visit, is new; the one shown is not.
-    versionsMock.mockResolvedValue([save("p2", 5, 10), save("p1", 2, 10)]);
-    renderActivityFeed(undefined, { privateActivity: true });
+    // Saved since, in the same second as the one shown.
+    versionsMock.mockResolvedValue([save("p1", 3, 100), save("p1", 2, 100)]);
+    const next = renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
     const fresh = (await screen.findByRole("heading", { name: "New since you were last here" })).closest("section")!;
-    expect(within(fresh).getByText("Page p2")).toBeInTheDocument();
-    expect(within(fresh).queryByText("Page p1")).toBeNull();
+    expect(within(fresh).getAllByText("by you")).toHaveLength(1);
+    await waitFor(() => expect(pageLastShown("private", "p1:3")).toBeDefined());
+    next.unmount();
+
+    // Back or a refresh shows it as new still; the next visit does not.
+    const again = renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByRole("heading", { name: "New since you were last here" })).toBeInTheDocument();
+    again.unmount();
+    renderActivityFeed(undefined, { privateActivity: true, newVisit: true });
+    expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
+  });
+
+  it("does not call every save new the first time saves are listed", async () => {
+    markPageShown("private", "activity-id", 1);
+    activityMock.mockResolvedValue([read(1, 200, "Seen")]);
+    versionsMock.mockResolvedValue([save("p1", 2, 100)]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await waitFor(() => expect(pageLastShown("private", "p1:2")).toBeDefined());
+    expect(screen.getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "New since you were last here" })).toBeNull();
   });
 
   it("asks for no saves off the private side", async () => {
