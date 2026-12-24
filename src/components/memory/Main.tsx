@@ -627,8 +627,11 @@ export default function Main({
   useEffect(() => onFolderMove(move => {
     updateNoteTabs(noteTabsRef.current.map(tab => ({ ...tab, view: followFolderInView(tab.view, move) })));
     const follow = (entry: View) => followFolderInView(entry, move);
-    updateHistory(viewHistoryRef.current.map(follow), viewForwardRef.current.map(follow));
-    viewRef.current = follow(viewRef.current);
+    const [past, now, forward] = [viewHistoryRef.current.map(follow), follow(viewRef.current), viewForwardRef.current.map(follow)];
+    // Entries that a delete made the same are one press of Back or Forward; the nearest is last in both.
+    const distinct = (entries: View[]) => entries.filter((entry, index) => !sameDestination(entry, entries[index + 1] ?? now));
+    updateHistory(distinct(past), distinct(forward));
+    viewRef.current = now;
     setView(viewRef.current);
   }), []);
 
