@@ -143,8 +143,8 @@ pub(super) async fn prepare_startup_state(
                 return anyhow::Error::from(error);
             }
             anyhow::anyhow!(
-                "{error}. If the library is damaged, see the days you can go back to with \
-                 `wenlan backup`."
+                "Your library can't be opened. If it is damaged, see the days you can go back to \
+                 with `wenlan backup`. ({error})"
             )
         })?;
         files_mirror::arm_write_log(&db).await;

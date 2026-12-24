@@ -38,7 +38,10 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
         },
         ResolvedFormat::Table => {
             println!("Wenlan runtime");
-            service::print_status().await?;
+            if let Err(error) = service::print_status().await {
+                super::backup::print_status_line();
+                return Err(error);
+            }
             setup::print_steep_summary().await;
             super::ai_memory::print_status_line(client).await;
             super::held::print_status_lines(client).await;

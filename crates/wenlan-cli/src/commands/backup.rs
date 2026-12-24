@@ -126,7 +126,10 @@ fn listed(backups: &[Backup], failure: Option<&str>) -> String {
         out += &format!("  {}  {}\n", backup.name, size(backup.bytes));
     }
     if let Some(newest) = daily.first().or(kept.first()) {
-        out += &format!("Go back to one: wenlan backup restore {}\n", newest.name);
+        out += &format!(
+            "Go back to the newest: wenlan backup restore {}\n",
+            newest.name
+        );
     }
     out
 }
@@ -182,19 +185,31 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
     };
     // A restore that stopped part way keeps the daemon from starting; its
     // own message says what to do.
+    let mut start_by_hand = None;
     if backup::unfinished(&places.data).is_none() {
         match service::start_again().await {
             Ok(true) => {}
             Ok(false) if was_running => {
-                println!("Wenlan is stopped. Start it again the way you started it.");
+                start_by_hand =
+                    Some("Wenlan is stopped. Start it again the way you started it.".to_string());
             }
             Ok(false) => {}
             Err(error) => {
-                eprintln!("Wenlan did not start again ({error:#}). Run `wenlan start`.");
+                start_by_hand = Some(format!(
+                    "Wenlan did not start again ({error:#}). Run `wenlan start`."
+                ));
             }
         }
     }
-    let done = outcome?;
+    let done = match outcome {
+        Ok(done) => done,
+        Err(error) => {
+            if let Some(line) = start_by_hand {
+                eprintln!("{line}");
+            }
+            return Err(error);
+        }
+    };
     let kept = done
         .before_restore
         .file_name()
@@ -213,6 +228,9 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
              adopt`.",
             places.data.join("rulesync").display()
         );
+    }
+    if let Some(line) = start_by_hand {
+        println!("{line}");
     }
     Ok(())
 }
@@ -279,7 +297,7 @@ mod tests {
              2023-11-14-120000  1 page, 2 memories, 1.5 GB\n\
              Set aside by a restore, until you delete them:\n  \
              before-restore-x  1.5 GB\n\
-             Go back to one: wenlan backup restore 2023-11-14-120000\n"
+             Go back to the newest: wenlan backup restore 2023-11-14-120000\n"
         );
         let text = listed(&[], Some("not enough free disk space"));
         assert!(text.contains("made no backup: not enough free disk space"));
