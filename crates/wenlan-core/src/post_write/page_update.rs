@@ -1588,6 +1588,14 @@ async fn update_page_db_impl(
                 && writer.is_machine()
                 && !page_is_human_owned(&current)
                 && crate::sentences::holds_person_sentences(db, &current).await?;
+            // `authored` alone does not make a page the person's: a page an AI
+            // tool wrote from few sources is rebuilt in place.
+            let forced_over_ais_own = user_forced
+                && writer.is_machine()
+                && !current.review_required
+                && !selection_review_pending(&current)
+                && page_is_human_owned(&current)
+                && !crate::sentences::is_the_persons(db, &current).await?;
             // A forced rebuild that comes back byte-identical, from the same
             // sources, proposes nothing: it is acknowledged below like any
             // no-op compile, with no card.
@@ -1604,6 +1612,7 @@ async fn update_page_db_impl(
                         .collect::<std::collections::HashSet<_>>();
             if !lock_proposes
                 && !forced_identical
+                && !forced_over_ais_own
                 && machine_write_requires_review(
                     writer,
                     &current,

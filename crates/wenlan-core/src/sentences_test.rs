@@ -1186,6 +1186,122 @@ async fn authored_page(db: &MemoryDB, id: &str, actor: &str) -> Page {
 }
 
 #[tokio::test]
+async fn ux_who_2_a_forced_rebuild_of_an_authored_page_waits_only_when_the_person_wrote_it() {
+    let (db, _dir) = test_db().await;
+    seed_memory(&db, "mem-tokio", "Tokio runs async tasks").await;
+    authored_page(&db, "codex_note", "codex").await;
+    let result = forced_rebuild(&db, "codex_note", REBUILT).await;
+    assert!(
+        result.wrote && result.revision_card_id.is_none(),
+        "{result:?}"
+    );
+    assert_eq!(
+        db.get_page("codex_note").await.unwrap().unwrap().content,
+        REBUILT
+    );
+
+    // The person made it, an older row does not say who did, or a member's AI
+    // tool did: the page waits for the person.
+    for (id, actor, sql) in [
+        ("mine", "unknown", ""),
+        (
+            "older",
+            "codex",
+            "UPDATE page_history SET edited_by = 'create' WHERE page_id = 'older'",
+        ),
+        (
+            "member",
+            "codex",
+            "UPDATE page_history SET edited_by = 'shared_ai:ben' WHERE page_id = 'member'",
+        ),
+        (
+            "seeded",
+            "codex",
+            "UPDATE page_history SET edited_by = 'migration_87' WHERE page_id = 'seeded'",
+        ),
+        // The person's own note file, as older Wenlans recorded it.
+        (
+            "note_file",
+            "codex",
+            "UPDATE page_history SET actor = 'fs_edit' WHERE page_id = 'note_file'",
+        ),
+        ("terminal", "wenlan-cli", ""),
+        (
+            "unnamed",
+            "codex",
+            "UPDATE page_history SET actor = NULL WHERE page_id = 'unnamed'",
+        ),
+    ] {
+        authored_page(&db, id, actor).await;
+        db.execute_batch_for_test(sql).await;
+        let result = forced_rebuild(&db, id, REBUILT).await;
+        assert!(
+            !result.wrote && result.revision_card_id.is_some(),
+            "{id}: {result:?}"
+        );
+        assert_eq!(db.get_page(id).await.unwrap().unwrap().content, AI_BODY);
+    }
+
+    // A member's AI tool changed the AI's own page: only the change log names
+    // the member, and the page still waits.
+    for (id, tool, waits) in [("ours", "codex", false), ("bens", "claude@team.ben", true)] {
+        authored_page(&db, id, "codex").await;
+        let edited = "Tokio runs async tasks. Ben's tool wrote this.";
+        let page = db.get_page(id).await.unwrap().unwrap();
+        let source_revision = db.get_page_source_revision(id).await.unwrap();
+        let landed = page_write(
+            &db,
+            PageWrite::AgentUpdate {
+                page_id: id,
+                req: UpdatePageRequest {
+                    content: edited.to_string(),
+                    source_memory_ids: page.source_memory_ids.clone(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                agent: Some(tool),
+                expected_source_revision: source_revision,
+                knowledge_path: None,
+                basis: Default::default(),
+                citations: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(landed.wrote, "{id}: {landed:?}");
+        let result = forced_rebuild(&db, id, REBUILT).await;
+        assert_eq!(result.revision_card_id.is_some(), waits, "{id}: {result:?}");
+    }
+
+    // Taking text out leaves only the AI's sentences: the log says who did it.
+    for (writer, agent, waits) in [
+        ("agent_refresh", "codex", false),
+        ("agent_refresh", "wenlan-cli", true),
+        ("agent_refresh", "", true),
+        ("own_device", "", true),
+        ("shared_person:ben", "", true),
+        (crate::post_write::PERSON_ASKED, "codex", true),
+        (crate::skill_grow::RULE_SAVE, "codex", true),
+        ("revision_accept", "", true),
+    ] {
+        let id = format!("cut_{}_{agent}", writer.replace(':', "_"));
+        authored_page(&db, &id, "codex").await;
+        db.execute_batch_for_test(&format!(
+            "UPDATE pages SET changelog = \
+             '[{{\"version\":2,\"at\":1,\"edited_by\":\"{writer}\",\"agent\":\"{agent}\"}}]' WHERE id = '{id}'"
+        ))
+        .await;
+        let result = forced_rebuild(&db, &id, REBUILT).await;
+        assert_eq!(
+            result.revision_card_id.is_some(),
+            waits,
+            "{writer} {agent}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_ai_tools_page_stays_the_ais_after_the_person_edits_one_line() {
     // Seeing a page does not make it yours: the person's first edit makes
     // only what they changed theirs.
