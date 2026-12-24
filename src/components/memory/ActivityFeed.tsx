@@ -15,7 +15,7 @@ import {
   type PageVersionChange,
   type SharedStatus,
 } from "../../lib/tauri";
-import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_DISPLAY_NAMES, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { activityVisitStart, forgetActivitySeenAbove, isNewSave, markPageShown, markSavesShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
@@ -495,10 +495,14 @@ const YOU_CARD: PersonCard = { key: "you", id: null };
 function personCard(name: string, context: Parameters<typeof activityTeammate>[1]): PersonCard | null {
   const teammate = activityTeammate(name, context);
   if (teammate) return teammate;
-  const read = resolveWriter({ agent_name: name }, context);
+  const read = (agent: string) => resolveWriter({ agent_name: agent }, context).kind;
+  let kind = read(name);
   // A session tail makes no Wenlan job: `wenlan-cli:<session>` is the terminal tool.
-  const writer = read.kind === "wenlan" ? resolveWriter({ agent_name: name.trim().replace(SESSION_ID_TAIL, "") }, context) : read;
-  return writer.kind === "you" || writer.kind === "tool" ? YOU_CARD : null;
+  if (kind === "wenlan") kind = read(name.trim().replace(SESSION_ID_TAIL, ""));
+  // A known tool's other spellings (`codex:<session>`, `codex-mcp-client`) are that tool.
+  const family = toolFamilyOf({ name: name.trim(), agent_type: "" });
+  if (kind === "unnamed" && Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_DISPLAY_NAMES, family)) kind = read(family);
+  return kind === "you" || kind === "tool" ? YOU_CARD : null;
 }
 
 function byPerson(items: readonly ActivityRow[], context: Parameters<typeof activityTeammate>[1]) {
@@ -951,7 +955,8 @@ export default function ActivityFeed({
     visitStart !== undefined && (item.save ? isNewSave(saveId(item.save)) : item.id > visitStart);
   // A team's side goes by person: one card each, newest first, with what they
   // and their AI tools changed. Names come only from this team's own list.
-  const teamContext = teamShares && spaces !== undefined && !privateActivity ? { shares: teamShares, t } : null;
+  const teamContext = teamShares && spaces !== undefined && !privateActivity
+    ? { shares: teamShares, connectedTools: connectedAgents, t } : null;
   // Two people's reads never fold into one row, so neither card loses one.
   const sameCard = (a: string, b: string) => !teamContext
     || (personCard(a, teamContext)?.key === personCard(b, teamContext)?.key && teamMark(a) === teamMark(b));
