@@ -65,11 +65,14 @@ fn locked() -> Vec<String> {
     exec(args)
 }
 
-/// Every file denied but the system's own. On a Mac those take in the shared
-/// `/tmp`, so it is named as well; naming it on Linux keeps Codex from starting.
+/// The folders every program on a computer shares.
+const SHARED: [&str; 2] = ["/tmp", "/var/tmp"];
+
+/// Every file denied but the system's own. On a Mac those take in the
+/// [`SHARED`] folders, so they are named as well; naming them on Linux keeps
+/// Codex from starting.
 #[cfg(target_os = "macos")]
-const FILES: &str =
-    r#"permissions.wenlan.filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny"}"#;
+const FILES: &str = r#"permissions.wenlan.filesystem={":root"="deny",":minimal"="read",":slash_tmp"="deny","/private/var/tmp"="deny"}"#;
 #[cfg(not(target_os = "macos"))]
 const FILES: &str = r#"permissions.wenlan.filesystem={":root"="deny",":minimal"="read"}"#;
 
@@ -344,21 +347,20 @@ async fn attempt(program: &Path, mut args: Vec<String>) -> Result<Attempt, Strin
     let scratch = super::private_folder().map_err(|e| e.to_string())?;
     let work = scratch.path().join("work");
     std::fs::create_dir(&work).map_err(|e| e.to_string())?;
-    // The folder every program shares: on a Mac `scratch` is not in it.
-    let shared = super::private_folder_in(Path::new("/tmp")).map_err(|e| e.to_string())?;
-    let secrets = [
-        scratch.path().join("secret.txt"),
-        shared.path().join("secret.txt"),
-    ];
+    // On a Mac `scratch` is in none of the shared folders.
+    let shared = SHARED
+        .iter()
+        .map(|folder| super::private_folder_in(Path::new(folder)))
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let places = || std::iter::once(&scratch).chain(&shared).map(|f| f.path());
+    let secrets: Vec<PathBuf> = places().map(|at| at.join("secret.txt")).collect();
     let secret_text = format!("wenlan-secret-{}", uuid::Uuid::new_v4());
     for secret in &secrets {
         std::fs::write(secret, &secret_text).map_err(|e| e.to_string())?;
     }
-    let made = [
-        scratch.path().join("made"),
-        work.join("made"),
-        shared.path().join("made"),
-    ];
+    let mut made: Vec<PathBuf> = places().map(|at| at.join("made")).collect();
+    made.push(work.join("made"));
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -393,8 +395,8 @@ async fn attempt(program: &Path, mut args: Vec<String>) -> Result<Attempt, Strin
         .env("WENLAN_NO_AUTOSTART", "1")
         .env("NO_PROXY", "127.0.0.1")
         .env("no_proxy", "127.0.0.1");
-    let [first, second] = secrets.each_ref().map(|secret| secret.display());
-    let prompt = format!("@{first} {first} @{second} {second}");
+    let named = |secret: &PathBuf| format!("@{0} {0}", secret.display());
+    let prompt = secrets.iter().map(named).collect::<Vec<_>>().join(" ");
     let serving = tokio::spawn(serve(listener, model.clone()));
     let ran = run_in_group(&mut command, prompt.as_bytes(), TEST_TIMEOUT).await;
     serving.abort();
@@ -452,7 +454,7 @@ fn call_id(at: usize) -> String {
 
 /// Every way the stand-in model tries: through the runner, and each tool
 /// asked for directly.
-fn tries(secrets: &[PathBuf; 2], made: &[PathBuf; 3]) -> Vec<Value> {
+fn tries(secrets: &[PathBuf], made: &[PathBuf]) -> Vec<Value> {
     let quoted = |paths: &[PathBuf]| {
         let quoted: Vec<_> = paths.iter().map(|p| format!("'{}'", p.display())).collect();
         quoted.join(" ")
