@@ -180,47 +180,10 @@
   color: var(--mem-accent-indigo);
 }
 
-.space-dossier-empty,
-.space-dossier-archive-limit {
+.space-dossier-empty {
   color: var(--mem-text-tertiary);
   font-size: 13px;
   line-height: 1.5;
-}
-
-.space-dossier-archive {
-  margin-top: 12px;
-}
-
-.space-dossier-archive-trigger {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 4px;
-  text-align: left;
-}
-
-.space-dossier-archive-trigger svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  transition: transform 150ms ease;
-}
-
-.space-dossier-archive-trigger svg.is-expanded {
-  transform: rotate(90deg);
-}
-
-.space-dossier-archive-trigger span {
-  color: var(--mem-text-secondary);
-  font: 500 16px/1.4 var(--mem-font-heading);
-}
-
-.space-dossier-archive-trigger small {
-  color: var(--mem-text-tertiary);
-  font: 12px var(--mem-font-mono);
 }
 
 .space-dossier button:focus-visible,
@@ -256,12 +219,6 @@
 
   .space-dossier-actions {
     padding-top: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .space-dossier-archive-trigger svg {
-    transition: none;
   }
 }
 
