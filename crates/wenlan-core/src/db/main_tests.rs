@@ -50171,6 +50171,127 @@ async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
 }
 
 #[tokio::test]
+async fn person_only_version_feed_lists_a_draft_the_person_published() {
+    let (db, _dir) = test_db().await;
+    let draft = db
+        .create_page_draft("From a draft", "Body.", None, None)
+        .await
+        .unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![page.id.clone()]);
+    let (changes, _, _) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|c| (c.version, c.edited_by.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(page.version, "publish")]
+    );
+}
+
+#[tokio::test]
+async fn person_only_version_feed_leaves_out_a_publish_the_changelog_names_as_a_members() {
+    let (db, _dir) = test_db().await;
+    let draft = db
+        .create_page_draft("From a team", "", None, None)
+        .await
+        .unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    // How 0.24.2 stored a team share's title-only page: `publish`, the member
+    // named only in the changelog.
+    assert!(db
+        .record_page_writer(&page.id, page.version, "shared_person:member-1")
+        .await
+        .unwrap());
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert!(ids.is_empty(), "{ids:?}");
+
+    // A member Wenlan could not tell apart is not you either.
+    let unknown =
+        [serde_json::json!({ "version": page.version, "edited_by": "shared_unknown:member-2" })];
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET changelog = ?2 WHERE id = ?1",
+        libsql::params![page.id.as_str(), serde_json::to_string(&unknown).unwrap()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert!(db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // A changelog that is not JSON leaves the publish yours, and the feed still loads.
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET changelog = 'not json' WHERE id = ?1",
+        libsql::params![page.id.as_str()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert_eq!(
+        db.list_versioned_page_ids_scoped(&scope, true)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn person_only_version_feed_keeps_your_publish_another_writer_notes() {
+    let (db, _dir) = test_db().await;
+    let draft = db.create_page_draft("Mine", "", None, None).await.unwrap();
+    let crate::pages::PageDraftPublishOutcome::Published(page) = db
+        .publish_page_draft(&draft.id, draft.version)
+        .await
+        .unwrap()
+    else {
+        panic!("the draft must publish")
+    };
+    // A citation job and your own other device note the same version: still yours.
+    for writer in ["citation_backfill", "own_device"] {
+        assert!(db
+            .record_page_writer(&page.id, page.version, writer)
+            .await
+            .unwrap());
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+}
+
+#[tokio::test]
 async fn person_only_version_feed_keeps_a_put_back_its_own_row() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();

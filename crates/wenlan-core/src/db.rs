@@ -64462,6 +64462,17 @@ impl MemoryDB {
         edited_by: &str,
     ) -> Result<bool, WenlanError> {
         let existing = self.get_page_changelog(page_id).await?;
+        // A write that already named this writer for this version needs no second entry.
+        let named = serde_json::from_str::<Vec<serde_json::Value>>(existing.trim())
+            .unwrap_or_default()
+            .iter()
+            .any(|entry| {
+                entry.get("version").and_then(|v| v.as_i64()) == Some(version)
+                    && entry.get("edited_by").and_then(|v| v.as_str()) == Some(edited_by)
+            });
+        if named {
+            return Ok(true);
+        }
         let entry = serde_json::json!({
             "version": version,
             "at": chrono::Utc::now().timestamp(),

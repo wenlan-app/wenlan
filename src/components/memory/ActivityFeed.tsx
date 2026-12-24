@@ -490,7 +490,8 @@ function saveRow(save: PageVersionChange): ActivityRow {
     id: 0,
     timestamp: save.at,
     agent_name: "person",
-    action: save.version === 1 ? "page_create" : "page_update",
+    // Publishing a draft is how the page comes to be, whatever its version.
+    action: save.version === 1 || save.edited_by === "publish" ? "page_create" : "page_update",
     memory_ids: null,
     query: null,
     detail: null,

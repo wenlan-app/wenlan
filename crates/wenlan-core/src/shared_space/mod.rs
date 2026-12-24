@@ -4376,7 +4376,7 @@ impl Pass<'_> {
             self.db.publish_page_draft(id, draft.version).await
         } else {
             self.db
-                .publish_shared_page_draft(id, draft.version, &self.member_scope())
+                .publish_shared_page_draft(id, draft.version, agent, &self.member_scope())
                 .await
         };
         let page = match published {

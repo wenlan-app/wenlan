@@ -19,9 +19,20 @@ pub struct PageSourceSet {
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
 /// Narrows the per-version feed to the person's own saves on pages not
-/// archived: the writers the app reads as you, and `person_create`.
+/// archived: the writers the app reads as you, `person_create`, and a draft
+/// the person published (`publish`). A `publish` whose version the changelog
+/// names as a team member's (`shared_person:`, `shared_ai:` or
+/// `shared_unknown:`) is theirs:
+/// before 0.24.3 a team share's title-only page was stored as `publish` with
+/// its member named only there. Other changelog entries for the version (a
+/// citation job, the person's own other device) leave the row the person's.
 const PERSON_SAVES_SQL: &str = " AND p.status = 'active' \
-    AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create')";
+    AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create', 'publish') \
+    AND NOT (h.edited_by = 'publish' AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.changelog) THEN p.changelog ELSE '[]' END) c \
+        WHERE json_extract(c.value, '$.version') = h.version \
+        AND (json_extract(c.value, '$.edited_by') LIKE 'shared\\_person:%' ESCAPE '\\' \
+            OR json_extract(c.value, '$.edited_by') LIKE 'shared\\_ai:%' ESCAPE '\\' \
+            OR json_extract(c.value, '$.edited_by') LIKE 'shared\\_unknown:%' ESCAPE '\\')))";
 
 /// How many of the person's newest saves are folded for the feed. Past it the
 /// list reads as cut short; a run reaching beyond it starts at the bound.

@@ -1925,6 +1925,7 @@ impl MemoryDB {
                    AND julianday(t.last_modified) > \
                        MAX(julianday(c.last_modified), julianday(t.created_at)) \
                    AND COALESCE(h.edited_by, '') <> 'publish' \
+                   AND h.draft_published_by IS NULL \
                  ORDER BY lower(t.title), t.id",
                 libsql::params![page_id],
             )

@@ -3120,6 +3120,41 @@ async fn a_page_with_a_title_and_no_text_reaches_the_other_computer() {
 }
 
 #[tokio::test]
+async fn a_teammates_page_with_no_text_is_stored_as_theirs() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let draft =
+        a.db.create_page_draft("Ideas", "", Some(SPACE), None)
+            .await
+            .unwrap();
+    let id = draft.id.clone();
+    a.db.publish_page_draft(&id, draft.version).await.unwrap();
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    // Ana's copy is Qi-Xuan's version, never a publish of Ana's own.
+    let history = b.history(&id).await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0].edited_by,
+        format!("shared_person:{}", a.member_id())
+    );
+    let page = b.page(&id).await.unwrap();
+    assert_eq!(
+        page.last_edited_by,
+        Some(format!("shared_person:{}", a.member_id()))
+    );
+    let writers =
+        serde_json::from_str::<Vec<serde_json::Value>>(page.changelog.as_deref().unwrap_or("[]"))
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.get("version").and_then(|v| v.as_i64()) == Some(page.version))
+            .count();
+    assert_eq!(writers, 1, "one changelog entry names the writer");
+}
+
+#[tokio::test]
 async fn an_inbox_file_that_cannot_be_moved_is_still_kept_once() {
     let chosen = tempfile::tempdir().unwrap();
     let (a, _b) = library_pair(chosen.path()).await;
