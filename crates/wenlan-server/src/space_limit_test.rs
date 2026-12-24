@@ -463,8 +463,22 @@ async fn files_and_chat_imports_that_belong_to_no_space_are_refused_inside_one()
         reply.to_string().contains("limited to one Space"),
         "{reply}"
     );
-    let (_, reply) = call(&app, None, "POST", import, body).await;
+    let (_, reply) = call(&app, None, "POST", import, body.clone()).await;
     assert!(reply.to_string().contains("failed to stat"), "{reply}");
+
+    // The same file sent by a browser is refused for the same reason.
+    let upload = "/api/import/chat-export/upload?name=claude-export.zip";
+    let (status, reply) = call(&app, WORK, "POST", upload, body.clone()).await;
+    assert_eq!(status, 422, "{reply}");
+    assert!(
+        reply.to_string().contains("limited to one Space"),
+        "{reply}"
+    );
+    let (_, reply) = call(&app, None, "POST", upload, body).await;
+    assert!(
+        !reply.to_string().contains("limited to one Space"),
+        "{reply}"
+    );
 }
 
 #[tokio::test]
