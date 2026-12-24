@@ -37,7 +37,7 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 | A web page open in the person's browser | Nothing | Any call to the daemon |
 | Another device on the network | Nothing, on a default install | |
 | A web or phone AI app, through Web access | What the person allowed: one Space or the whole library, search only or search and write | Anything beyond that; anything after it is removed |
-| Wenlan's web service and its host | Carrying requests. It can read what passes through. It keeps no copy of the library by design | |
+| Wenlan's web service and its host | Carrying requests. It can read what passes through. It is not designed to keep the library or what passes through; `docs/PRIVACY.md` says that is not a guarantee about its hosts | |
 | A team member | The Spaces their key covers | Other Spaces, other teams |
 | Whoever runs a team server | All content on that server | |
 | Text from outside: imported files, web pages, a teammate's pages, text an AI tool saved | Being shown and searched | Becoming a rule, a skill or an instruction without the person |
@@ -45,7 +45,7 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 
 Person-only actions today include: deleting a page or memory permanently, accepting
 review cards, installing a skill from outside, turning an AI tool on or off, and
-turning on Web access. The daemon tells the person from an AI tool by a key file
+stopping or reloading Web access. The daemon tells the person from an AI tool by a key file
 that only the person's account can read (`crates/wenlan-core/src/person_key.rs`,
 `crates/wenlan-server/src/person_key.rs`); the CLI also needs a real terminal and
 no AI session around it.
