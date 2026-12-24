@@ -840,7 +840,7 @@ describe("Main published PageDetail navigation guards", () => {
       await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
       expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull();
       expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
-      // A team opens on its Activity, also when it shows a page of its own.
+      // A team shown for the first time in this window opens on its Activity.
       expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
       const shell = document.querySelector<HTMLElement>(".memory-shell")!;
       expect(shell.dataset.side).toBe("team");
@@ -851,10 +851,31 @@ describe("Main published PageDetail navigation guards", () => {
       expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
       expect(screen.queryByTestId("activity-feed")).toBeNull();
       expect(shell.dataset.side).toBeUndefined();
+      // Shown before in this window: the team goes back to what it showed.
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryAllByTestId("page-detail")).toHaveLength(0));
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(shell.dataset.side).toBe("team");
+      await pickSide(user, "Private");
+      expect(await screen.findAllByTestId("page-detail")).toHaveLength(2);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("Back on Private after a visit to a team ends where it did, not on the team's Activity", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(true);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await screen.findByTestId("page-detail");
       await pickSide(user, "Acme");
       expect(await screen.findByTestId("activity-feed")).toBeInTheDocument();
       await pickSide(user, "Private");
-      expect(await screen.findAllByTestId("page-detail")).toHaveLength(2);
+      await screen.findByTestId("page-detail");
+      await user.click(screen.getByRole("button", { name: "PageDetail back" }));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

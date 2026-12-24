@@ -9,6 +9,11 @@
   pointer-events: none;
 }
 
+/* The narrow sidebar drawer covers the content area: the intro waits behind it. */
+body:has(.memory-sidebar[data-sidebar-overlay="true"]) .tab-intro-anchor {
+  visibility: hidden;
+}
+
 .tab-intro {
   pointer-events: auto;
   display: inline-flex;

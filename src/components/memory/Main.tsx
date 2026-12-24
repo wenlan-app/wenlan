@@ -253,6 +253,8 @@ interface ParkedSide {
   readonly past: View[];
   readonly forward: View[];
   readonly right?: ParkedNoteGroup;
+  /** Where Back goes with no history left on that side. */
+  readonly tab: "home" | "pages" | "activity";
 }
 type PageDraft = Extract<View, { kind: "page-draft" }>;
 
@@ -529,6 +531,8 @@ export default function Main({
     (item): item is Extract<View, { kind: "space" }> => item.kind === "space",
   );
   const [activeTab, setActiveTab] = useState<"home" | "pages" | "activity">(view.kind === "activity" || view.kind === "pages" ? view.kind : "home");
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const [aboutOpen, setAboutOpen] = useState(false);
   const [pageSavePending, setPageSavePending] = useState(false);
   const [pageEditDirty, setPageEditDirty] = useState(false);
@@ -1488,7 +1492,7 @@ export default function Main({
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
           view: trail[trail.length - 1] ?? noteTabsRef.current[0]?.view ?? { kind: "home" }, tabs: noteTabsRef.current, drafts: new Map(primaryDraftIdentityByTab.current),
-          past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(),
+          past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(), tab: activeTabRef.current,
         });
       }
       const kept = parkedSides.current.get(key);
@@ -1507,10 +1511,12 @@ export default function Main({
       scope.setScope(key);
       if (!inSettings) {
         focusPrimaryGroup();
-        // A team always opens on its Activity, its tabs kept beside it; Private
-        // goes back to what it showed.
-        showView(key !== SCOPE_PRIVATE ? { kind: "activity" }
+        // A team shown for the first time in this window opens on its Activity;
+        // a side shown before goes back to what it showed.
+        showView(key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
           : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
+        // Back with no history left ends where it did on that side, not on the other side's Activity.
+        if (kept && !["home", "pages", "activity"].includes(viewRef.current.kind)) setActiveTab(kept.tab);
       }
       settled();
     }, () => { settled(); onRefused?.(); }, true);
