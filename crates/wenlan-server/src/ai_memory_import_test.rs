@@ -4618,3 +4618,55 @@ async fn old_holds_refused_once_background_ai_is_off_wait_for_a_later_pass() {
     assert!(model.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
 }
+
+/// Background AI turned off during a pass and back on before it ends: the old
+/// holds whose calls were refused still keep their retry.
+#[tokio::test]
+async fn old_holds_refused_while_background_ai_was_briefly_off_keep_their_retry() {
+    /// Answers its first call, refuses the rest, and reads as available again.
+    #[derive(Default)]
+    struct OffThenOn(std::sync::atomic::AtomicUsize);
+    #[async_trait]
+    impl LlmProvider for OffThenOn {
+        async fn generate(&self, _: LlmRequest) -> Result<String, LlmError> {
+            match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Ok("{}".into()),
+                _ => Err(LlmError::BackgroundAiOff),
+            }
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn name(&self) -> &str {
+            "off then on"
+        }
+        fn backend(&self) -> LlmBackend {
+            LlmBackend::Api
+        }
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let item = memory("The release process is a manual decision.");
+    let key = gates::memory_key(&item);
+    let reason = item.tool.conflict_reason(Some(&item.text));
+    db.hold_memory("mem_release", &reason, 100).await.unwrap();
+    db.set_ai_memory_decided(
+        &key,
+        "old.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+            rule: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let original = db.ai_memory_ledger().await.unwrap();
+    let model = OffThenOn::default();
+    follow(&db, Some(&model), &keep(&db), seen(vec![item]))
+        .await
+        .unwrap();
+    assert!(model.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+}

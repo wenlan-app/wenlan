@@ -255,6 +255,11 @@ async fn follow_with_facts(
         return Err(ALREADY_RUNNING.into());
     }
     let _running = Running;
+    let watched = model.map(|inner| gates::Watched {
+        inner,
+        refused: Default::default(),
+    });
+    let model = watched.as_ref().map(|m| m as &dyn LlmProvider);
     let Some(mut record) = db.ai_memory_import().await.map_err(|e| e.to_string())? else {
         return Err("following AI tools' memory is off".into());
     };
@@ -549,7 +554,11 @@ async fn follow_with_facts(
     // be used: a background model reads as unavailable once background AI is
     // off, and the calls it refused then judged nothing, so those holds wait
     // for a later pass.
-    let model_answered = model_up == Some(true) && model.is_some_and(|m| m.is_available());
+    let model_answered = model_up == Some(true)
+        && model.is_some_and(|m| m.is_available())
+        && !watched
+            .as_ref()
+            .is_some_and(|m| m.refused.load(std::sync::atomic::Ordering::SeqCst));
     for (row, reason, content) in retried {
         if gates::key_tool(&row.key)
             .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
