@@ -74,7 +74,9 @@ WENLAN_BRIEF_HOST="$HOST" WENLAN_BRIEF_SPACE="$space" WENLAN_BRIEF_CODEX="$codex
 import json, os, urllib.request
 try:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    headers = {"content-type": "application/json", "x-agent-name": os.environ["WENLAN_AGENT_NAME"]}
+    # As UTF-8 bytes: urllib sends text as Latin-1, which fails on most scripts.
+    name = os.environ["WENLAN_AGENT_NAME"].encode("utf-8", "surrogateescape")
+    headers = {"content-type": "application/json", "x-agent-name": name}
     if os.environ["WENLAN_BRIEF_SESSION"]:
         headers["x-wenlan-session"] = os.environ["WENLAN_BRIEF_SESSION"]
     req = urllib.request.Request(

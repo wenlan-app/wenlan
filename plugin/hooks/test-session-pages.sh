@@ -40,8 +40,9 @@ import http.server, os, sys
 base = sys.argv[1]
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        with open(os.path.join(base, "headers"), "w") as log:
-            log.write(str(self.headers))
+        # http.server reads header bytes as latin-1; keep the bytes as sent.
+        with open(os.path.join(base, "headers"), "wb") as log:
+            log.write("".join("%s: %s\n" % item for item in self.headers.items()).encode("latin-1"))
         name = "config.json" if self.path.startswith("/api/config") else "new.json"
         with open(os.path.join(base, name), "rb") as f:
             data = f.read()
@@ -100,6 +101,12 @@ case "$sent" in
     *) got="$sent" ;;
 esac
 check "names the tool and the conversation that asks" yes "$got"
+
+printf '{"items": [], "total": 2, "held": 0}' >"$tmpbase/new.json"
+out="$(WENLAN_AGENT_NAME='文瀾助手' run)"
+case "$out" in *"at most 2 of them"*) got=yes ;; *) got="$out" ;; esac
+grep -qiF 'x-agent-name: 文瀾助手' "$tmpbase/headers" || got="not sent as UTF-8: $got"
+check "a tool name in any script is sent and answered" yes "$got"
 
 check "silent when the daemon is not running" "" "$(WENLAN_HOST=http://127.0.0.1:9 bash "$HOOK" </dev/null)"
 

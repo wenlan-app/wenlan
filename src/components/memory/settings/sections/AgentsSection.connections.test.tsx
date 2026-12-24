@@ -121,6 +121,34 @@ describe("Connections settings layout", () => {
     expect(within(section("connected")).queryByText("Cursor")).not.toBeInTheDocument();
   });
 
+  it("turns a detected tool off and on for every name it has, so the daemon follows", async () => {
+    // One name turned off somewhere else (the web) is enough to show it off.
+    let roster = [agent("codex"), agent("codex-mcp-client", { enabled: false })];
+    mocks.listAgents.mockImplementation(async () => roster);
+    mocks.updateAgent.mockImplementation(async (name: string, updates: { enabled?: boolean }) => {
+      roster = roster.map((entry) => (entry.name === name ? { ...entry, ...updates } : entry));
+    });
+    mocks.detectMcpClients.mockResolvedValue([client("codex_cli", "ChatGPT / Codex", true)]);
+    renderSection();
+    const toggle = () => within(section("connected")).getByRole("button", { name: "Disconnect ChatGPT / Codex" });
+    const enabledByName = () => roster.map((entry) => [entry.name, entry.enabled]);
+    await screen.findByRole("button", { name: "Disconnect ChatGPT / Codex" });
+    await waitFor(() => expect(toggle()).toHaveAttribute("aria-pressed", "false"));
+
+    await userEvent.click(toggle());
+    await waitFor(() => expect(toggle()).toHaveAttribute("aria-pressed", "true"));
+    expect(enabledByName()).toEqual([["codex", true], ["codex-mcp-client", true]]);
+    expect(mocks.disconnectClient).not.toHaveBeenCalled();
+
+    await userEvent.click(toggle());
+    await waitFor(() => expect(mocks.disconnectClient).toHaveBeenCalledWith("codex_cli"));
+    expect(enabledByName()).toEqual([["codex", false], ["codex-mcp-client", false]]);
+
+    // Connecting it again from "On this computer" turns it back on.
+    await userEvent.click(await screen.findByRole("button", { name: "Connect ChatGPT / Codex" }));
+    await waitFor(() => expect(enabledByName()).toEqual([["codex", true], ["codex-mcp-client", true]]));
+  });
+
   it("uses the same row geometry in Connected and On this computer", async () => {
     mocks.listAgents.mockResolvedValue([agent("cursor")]);
     mocks.detectMcpClients.mockResolvedValue([

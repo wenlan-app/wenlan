@@ -327,7 +327,7 @@ pub(crate) async fn refuse_changes_from_a_tool_turned_off(
         .collect();
     match names.iter().find(|name| off.contains(&tool_family(name))) {
         Some(name) => Err(crate::error::ServerError::AgentDisabled(format!(
-            "Agent '{name}' is disabled"
+            "Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."
         ))),
         None => Ok(()),
     }

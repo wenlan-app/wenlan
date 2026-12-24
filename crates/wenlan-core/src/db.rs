@@ -47920,7 +47920,7 @@ impl MemoryDB {
         let agent = self.register_agent(agent_name).await?;
         if !agent.enabled {
             return Err(WenlanError::AgentDisabled(format!(
-                "Agent '{}' is disabled",
+                "Agent '{}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections.",
                 agent_name
             )));
         }

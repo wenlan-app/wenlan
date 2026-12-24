@@ -49,7 +49,7 @@ interface FamilyRow {
   status: RowStatus;
   memoryCount: number;
   latestLastSeen: number | null;
-  anyEnabled: boolean;
+  enabled: boolean;
   uniformTrust: string | null;
 }
 
@@ -97,6 +97,8 @@ export default function AgentsSection({
   });
   const updateAll = (identities: AgentConnection[], updates: AgentUpdate) =>
     identities.forEach((identity) => updateAgentMut.mutate({ name: identity.name, updates }));
+  const setEnabled = (identities: AgentConnection[], enabled: boolean) =>
+    Promise.all(identities.map(({ name }) => updateAgentMut.mutateAsync({ name, updates: { enabled } })));
 
   const familyMap = new Map<string, AgentConnection[]>();
   for (const agent of agents) {
@@ -161,7 +163,8 @@ export default function AgentsSection({
       status: needsRepair ? "repair" : seenFamilies.has(family) ? "connected" : "restart",
       memoryCount: identities.reduce((count, identity) => count + identity.memory_count, 0),
       latestLastSeen,
-      anyEnabled: identities.length === 0 || identities.some((identity) => identity.enabled),
+      // The daemon refuses the whole family when any one of its names is off.
+      enabled: identities.every((identity) => identity.enabled),
       uniformTrust:
         identities.length > 0 && identities.every((identity) => identity.trust_level === firstTrust)
           ? firstTrust
@@ -208,23 +211,29 @@ export default function AgentsSection({
     }
   };
 
-  const disconnect = async (row: FamilyRow) => {
+  const toggle = async (row: FamilyRow) => {
     if (!row.client) {
-      updateAll(row.identities, { enabled: !row.anyEnabled });
+      updateAll(row.identities, { enabled: !row.enabled });
       return;
     }
     setBusyFamily(row.family);
     setRowErrors((previous) => ({ ...previous, [row.family]: null }));
     try {
-      await disconnectClient(row.client.client_type);
-      setDisconnectedClientTypes((previous) => new Set(previous).add(row.client!.client_type));
-      void queryClient.invalidateQueries({ queryKey: ["mcp-clients"] });
+      // Removing the config alone does not make the daemon refuse the tool.
+      await setEnabled(row.identities, !row.enabled);
+      if (row.enabled) {
+        await disconnectClient(row.client.client_type);
+        setDisconnectedClientTypes((previous) => new Set(previous).add(row.client!.client_type));
+        void queryClient.invalidateQueries({ queryKey: ["mcp-clients"] });
+      }
     } catch (error) {
       const described = describeSetupError(error);
       setRowErrors((previous) => ({
         ...previous,
         [row.family]: {
-          message: t("connectMatrix.disconnectFailed", { name: familyDisplayName(row.family) }),
+          message: t(row.enabled ? "connectMatrix.disconnectFailed" : "connectMatrix.addFailed", {
+            name: familyDisplayName(row.family),
+          }),
           detail: described.detail,
         },
       }));
@@ -234,6 +243,8 @@ export default function AgentsSection({
   };
 
   const onClientConnected = (clientType: string) => {
+    const off = (familyMap.get(familyOfClient(clientType)) ?? []).filter((identity) => !identity.enabled);
+    updateAll(off, { enabled: true });
     setLocallyAdded((previous) => new Set(previous).add(clientType));
     setDisconnectedClientTypes((previous) => {
       const next = new Set(previous);
@@ -264,7 +275,7 @@ export default function AgentsSection({
                   ...previous,
                   [row.family]: !previous[row.family],
                 }))}
-                onToggle={() => void disconnect(row)}
+                onToggle={() => void toggle(row)}
                 onRepair={() => void repair(row)}
                 updateAll={updateAll}
                 onDelete={(name) => deleteAgentMut.mutate(name)}
@@ -386,7 +397,7 @@ function ToolFamilyRow({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Toggle
-            enabled={row.anyEnabled}
+            enabled={row.enabled}
             valueUnknown={busy}
             unknownState="saving"
             onToggle={onToggle}

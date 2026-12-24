@@ -5495,7 +5495,7 @@ mod blocked_agent_store_tests {
             .and_then(|v| v.as_str())
             .expect("error body must carry a message");
         assert_eq!(
-            message, "Agent 'blocked-agent' is disabled",
+            message, "Agent 'blocked-agent' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections.",
             "error message must name the disabled agent, got: {message}"
         );
     }

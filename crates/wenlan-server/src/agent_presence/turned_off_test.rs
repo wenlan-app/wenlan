@@ -325,7 +325,7 @@ async fn a_tool_turned_off_changes_nothing_and_cannot_turn_itself_on() {
         };
         assert_eq!(
             answer["error"],
-            format!("Agent '{name}' is disabled"),
+            format!("Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."),
             "{what}: {answer}"
         );
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
@@ -608,7 +608,7 @@ async fn a_tool_turned_off_is_refused_when_only_the_body_names_it() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
         assert_eq!(
             answer["error"],
-            format!("Agent '{TOOL}' is disabled"),
+            format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."),
             "{what}"
         );
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
@@ -641,7 +641,7 @@ async fn an_ai_session_of_a_tool_turned_off_changes_nothing() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
         assert_eq!(
             answer["error"],
-            format!("Agent '{TOOL}' is disabled"),
+            format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."),
             "{what}"
         );
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
@@ -705,7 +705,7 @@ async fn another_name_of_a_tool_turned_off_changes_nothing() {
     for (what, method, uri, body) in changes(&f).await {
         let (status, answer) = send(&f.app, Caller::Tool(alias), method, &uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
-        assert_eq!(answer["error"], format!("Agent '{alias}' is disabled"));
+        assert_eq!(answer["error"], format!("Agent '{alias}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
         assert_eq!(snapshot(&f).await, before, "{what} changed something");
     }
     assert!(f.db.get_agent(alias).await.unwrap().is_none());
@@ -792,7 +792,7 @@ async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
         answers[0]["message"]
             .as_str()
             .unwrap_or_default()
-            .contains(&format!("Agent '{TOOL}' is disabled")),
+            .contains(&format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections.")),
         "{}",
         answers[0]
     );
@@ -822,7 +822,7 @@ async fn a_tool_turned_off_gets_no_chat_check_for_the_session_in_its_body() {
     ] {
         let (status, answer) = send(&f.app, Caller::Unnamed, Method::POST, uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
-        assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled"));
+        assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
     }
 }
 
@@ -1019,7 +1019,7 @@ async fn the_repair_only_router_refuses_a_tool_turned_off_too() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled"));
+    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
     let (status, answer) = send(
         &repair,
         Caller::Tool("on-bot"),
@@ -1172,7 +1172,7 @@ async fn a_tool_turned_off_cannot_write_a_team_page() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], format!("Agent '{off}' is disabled"));
+    assert_eq!(answer["error"], format!("Agent '{off}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
     let (status, answer) = send_forwarded(
         &f.app,
         Some(off),
@@ -1273,5 +1273,5 @@ async fn a_tool_turned_off_does_not_learn_that_a_memory_is_kept() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
-    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled"));
+    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections."));
 }

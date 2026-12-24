@@ -21,6 +21,8 @@ class H(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("content-length") or 0)
         open(os.path.join(base, "request"), "wb").write(self.rfile.read(n))
         open(os.path.join(base, "headers"), "w").write(str(self.headers))
+        # http.server reads header bytes as latin-1; keep the bytes as sent.
+        open(os.path.join(base, "agent"), "wb").write(self.headers.get("x-agent-name", "").encode("latin-1"))
         body = open(os.path.join(base, "response"), "rb").read()
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -131,4 +133,11 @@ grep -qx 'claude-code' "$tmpbase/wenlan-args.agent"
 ask_as codex 019a-77b
 grep -iq '^x-agent-name: codex$' "$tmpbase/headers"
 grep -iq '^x-wenlan-session: codex:019a-77b$' "$tmpbase/headers"
-printf '10 passed, 0 failed\n'
+# A tool name in any script goes out as UTF-8 bytes, and the Brief still shows.
+named=$(printf '{"cwd":"%s"}' "$PWD" |
+    PATH="$tmpbase/bin:$PATH" WENLAN_AGENT_NAME='文瀾助手' WENLAN_HOST="$host" WENLAN_SPACE=work \
+        WENLAN_STUB_RECORD="$tmpbase/wenlan-env" WENLAN_STUB_ARGS="$tmpbase/wenlan-args" bash "$HOOK")
+printf '%s' "$named" | grep -Fq 'recently-changed: changed last' ||
+    { echo "a Chinese tool name lost the Brief" >&2; exit 1; }
+[ "$(cat "$tmpbase/agent")" = '文瀾助手' ]
+printf '11 passed, 0 failed\n'

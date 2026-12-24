@@ -40,7 +40,8 @@ import json, os, sys, urllib.request
 host = os.environ.get("WENLAN_PAGES_HOST", "").rstrip("/")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-headers = {"x-agent-name": os.environ["WENLAN_PAGES_AGENT"]}
+# As UTF-8 bytes: urllib sends text as Latin-1, which fails on most scripts.
+headers = {"x-agent-name": os.environ["WENLAN_PAGES_AGENT"].encode("utf-8", "surrogateescape")}
 if os.environ["WENLAN_PAGES_SESSION"]:
     headers["x-wenlan-session"] = os.environ["WENLAN_PAGES_SESSION"]
 
