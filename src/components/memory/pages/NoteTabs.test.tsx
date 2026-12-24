@@ -193,11 +193,12 @@ describe("NoteTabs", () => {
     text.remove();
   });
 
-  it("moves to the next tab when the middle button closes the page being typed in", () => {
+  it.each(["textarea", "button"])("moves to the next tab when the middle button closes the page holding a focused %s", (control) => {
     const { rerender, props } = renderTabs();
     const content = document.body.appendChild(document.createElement("div"));
-    content.id = "wiki-note-content";
-    content.appendChild(document.createElement("textarea")).focus();
+    // A page's own buttons (its info pane) can sit outside its content; its text never does.
+    if (control === "textarea") content.id = "wiki-note-content";
+    content.appendChild(document.createElement(control)).focus();
     fireEvent(screen.getByRole("tab", { name: "First page" }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
     rerender(<NoteTabs {...props} tabs={[tabs[1]]} activeKey={tabs[1].key} />);
     expect(screen.getByRole("tab", { name: "Second page" })).toHaveFocus();

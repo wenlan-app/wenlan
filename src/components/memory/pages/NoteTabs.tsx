@@ -149,9 +149,12 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
           onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
           onAuxClick={event => {
             if (event.button !== 1) return;
-            // Its own text goes away with the page showing, one render later than the tab.
-            const own = tab.key === activeKey && document.getElementById(contentId)?.contains(document.activeElement);
-            closing.current = { key: tab.key, index, keepFocus: !own };
+            // Closing the page showing moves to the next tab, as its close button does, unless
+            // the person is typing somewhere else (the other group, a filter box).
+            const focused = document.activeElement;
+            const typingElsewhere = focused instanceof HTMLElement && focused.matches("input, textarea, [contenteditable='true']")
+              && !document.getElementById(contentId)?.contains(focused);
+            closing.current = { key: tab.key, index, keepFocus: tab.key !== activeKey || typingElsewhere };
             onClose(tab);
           }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
