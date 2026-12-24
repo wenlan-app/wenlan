@@ -923,6 +923,18 @@ describe("private Activity", () => {
     expect(versionTextMock.mock.calls).toEqual([["p1", 2], ["p1", 5]]);
   });
 
+  it("never lets a save stand for growth, even when it is the closest event", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 3, timestamp: now - 100, agent_name: "person", action: "page_grow", opens: [{ kind: "page", id: "p1", title: "Page p1" }] }),
+    ]);
+    versionsMock.mockResolvedValue([save("p1", 2, 101)]);
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByRole("button", { name: "See what changed" });
+    expect(screen.getByText("Grew a page")).toBeInTheDocument();
+  });
+
   it("lets a run of saves stand for your edits of its page across the run", async () => {
     activityMock.mockResolvedValue([
       change(1, 10, "person"), change(2, 210, "person"), change(3, 700, "person"), change(4, 300, "codex"),
@@ -986,6 +998,7 @@ describe("private Activity", () => {
 
     await screen.findByRole("button", { name: "See what changed" });
     expect(screen.getByText("Grew a page")).toBeInTheDocument();
+
     expect(screen.getAllByText("Updated a page")).toHaveLength(1);
   });
 

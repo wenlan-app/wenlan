@@ -491,8 +491,9 @@ function saveRow(save: PageVersionChange): ActivityRow {
 
 // An event that may stand for this save: your change to that page within a
 // minute of it. Another writer's event, or one with no name, keeps its row.
+// Growth is Wenlan's writing, never your save, so it keeps its row.
 const isSameSave = (item: AgentActivityItem, save: PageVersionChange) =>
-  ["page_create", "page_grow", "page_update"].includes(item.action)
+  ["page_create", "page_update"].includes(item.action)
   && isThePerson(item.agent_name)
   && Math.abs(item.timestamp - save.at) <= 60
   && !!item.opens?.some((open) => open.kind === "page" && open.id === save.page_id);
@@ -519,9 +520,8 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): S
     if (closest) taken.add(closest);
     if (save.first_at === undefined) continue;
     for (const item of events) {
-      if (["page_create", "page_update"].includes(item.action) && !taken.has(item) && isThePerson(item.agent_name)
-        && item.timestamp >= save.first_at - 60 && item.timestamp <= save.at + 60
-        && item.opens?.some((open) => open.kind === "page" && open.id === save.page_id)) taken.add(item);
+      if (!taken.has(item) && isSameSave({ ...item, timestamp: save.at }, save)
+        && item.timestamp >= save.first_at - 60 && item.timestamp <= save.at + 60) taken.add(item);
     }
   }
   return taken;
