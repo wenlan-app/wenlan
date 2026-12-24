@@ -193,6 +193,17 @@ describe("NoteTabs", () => {
     text.remove();
   });
 
+  it("moves to the next tab when the middle button closes the page being typed in", () => {
+    const { rerender, props } = renderTabs();
+    const content = document.body.appendChild(document.createElement("div"));
+    content.id = "wiki-note-content";
+    content.appendChild(document.createElement("textarea")).focus();
+    fireEvent(screen.getByRole("tab", { name: "First page" }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    rerender(<NoteTabs {...props} tabs={[tabs[1]]} activeKey={tabs[1].key} />);
+    expect(screen.getByRole("tab", { name: "Second page" })).toHaveFocus();
+    content.remove();
+  });
+
   it("uses a unique content target and supplied tab list label", () => {
     renderTabs({ contentId: "group-two-content", tabListLabel: "Pages in second group" });
 

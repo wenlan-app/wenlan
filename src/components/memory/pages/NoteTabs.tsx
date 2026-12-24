@@ -149,7 +149,9 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
           onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
           onAuxClick={event => {
             if (event.button !== 1) return;
-            closing.current = { key: tab.key, index, keepFocus: true };
+            // Its own text goes away with the page showing, one render later than the tab.
+            const own = tab.key === activeKey && document.getElementById(contentId)?.contains(document.activeElement);
+            closing.current = { key: tab.key, index, keepFocus: !own };
             onClose(tab);
           }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
