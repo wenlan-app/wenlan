@@ -19,7 +19,7 @@ use wenlan_types::responses::{
 };
 
 /// Versions read per page when texts or source updates are needed.
-const HISTORY_SCAN: i64 = 1_000;
+pub const HISTORY_SCAN: i64 = 1_000;
 
 /// How long a run of the person's saves may span and still be listed as one
 /// change. The editor saves each pause (650 ms), so without this every pause
@@ -45,6 +45,7 @@ pub(crate) fn folds(edited_by: Option<&str>) -> bool {
 /// `changed_sentences` counts against the version before the run. `keep` are
 /// versions that something else in the history points to (a version taken
 /// from a shared folder names the one edited here); a run never hides them.
+/// Putting a version back is its own change, so what it replaced stays listed.
 pub fn fold_save_runs(
     mut items: Vec<PageHistoryItem>,
     rows: &[PageHistoryEntry],
@@ -63,6 +64,8 @@ pub fn fold_save_runs(
                     && last.version == Some(version - 1)
                     && !keep.contains(&(version - 1))
                     && !keep.contains(&version)
+                    && item.restored_from.is_none()
+                    && last.restored_from.is_none()
                     && item.at - started <= SAVE_RUN_SECS
             }
             _ => false,

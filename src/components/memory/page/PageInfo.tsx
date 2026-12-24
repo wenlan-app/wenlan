@@ -44,6 +44,8 @@ interface PageInfoProps {
   /** Notes this note relies on. With the handlers below, the group can be edited. */
   currentPageId?: string;
   currentSpace?: string | null;
+  /** An archived page takes no save, so its history offers no way back. */
+  archived?: boolean;
   basis?: readonly BasisRef[];
   onMarkBasis?: (pageId: string) => Promise<boolean>;
   onUnmarkBasis?: (pageId: string) => void;
@@ -132,6 +134,7 @@ export default function PageInfo({
   onPageClick,
   currentPageId,
   currentSpace = null,
+  archived = false,
   basis,
   onMarkBasis,
   onUnmarkBasis,
@@ -620,7 +623,7 @@ export default function PageInfo({
           onClose={() => setOpenHistoryItem(null)}
           // A team member puts text back only in a Space they can edit; a
           // reader sees the change with no way to undo it.
-          action={teamAccess.member && !teamAccess.canEdit(currentSpace) ? undefined
+          action={archived || (teamAccess.member && !teamAccess.canEdit(currentSpace)) ? undefined
             : <PutBackButton pageId={currentPageId} item={openHistoryItem} onDone={() => setOpenHistoryItem(null)} />}
         />
       )}

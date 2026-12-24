@@ -6766,6 +6766,7 @@ pub async fn update_page(
     caller_id: String,
     operation_id: String,
     confirm_basis: Option<wenlan_types::page_basis::ConfirmBasisInput>,
+    restored_from: Option<i64>,
 ) -> Result<UpdatePageOutcome, String> {
     if caller_id != "wenlan-app" {
         return Err("Unsupported page-update caller identity".to_string());
@@ -6795,6 +6796,7 @@ pub async fn update_page(
         },
         minor: None,
         confirm_basis,
+        restored_from,
     };
     map_page_update_result(client.post_page_update(&id, &req).await)
 }

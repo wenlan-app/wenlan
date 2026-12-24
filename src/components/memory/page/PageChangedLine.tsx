@@ -6,9 +6,10 @@ import type { getPageRevisions, SharedStatus } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
 import { latestPageChange } from "./latestPageChange";
 import { HistoryChangeDialog } from "./HistoryChangeDialog";
+import { PutBackButton } from "./PutBackButton";
 
 /** Who last changed the page's text, when it was someone else and the last visit did not show that change. */
-export function PageChangedLine({ pageId, revisions, version, since, shares }: {
+export function PageChangedLine({ pageId, revisions, version, since, shares, canPutBack }: {
   pageId: string;
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined;
   /** The version on screen: no line while the history is behind it, and a change newer than it is not announced. */
@@ -16,6 +17,8 @@ export function PageChangedLine({ pageId, revisions, version, since, shares }: {
   /** The version the last visit showed, if there was one: a change up to it has been seen, as in the sidebar. */
   since?: number;
   shares?: readonly SharedStatus[];
+  /** Whether the person may edit this page: a reader sees the change with no way to undo it. */
+  canPutBack: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [opened, setOpened] = useState<number | null>(null);
@@ -33,6 +36,7 @@ export function PageChangedLine({ pageId, revisions, version, since, shares }: {
       }}>{t("sidebar.seeChange")}</button>
     </p>
     {/* A dialog left open for an older change does not come back with the next one. */}
-    {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} shares={shares} title={t("sidebar.pageChangedBy", { name })} onClose={() => setOpened(null)} />}
+    {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} shares={shares} title={t("sidebar.pageChangedBy", { name })} onClose={() => setOpened(null)}
+      action={canPutBack ? <PutBackButton pageId={pageId} item={item} onDone={() => setOpened(null)} /> : undefined} />}
   </>;
 }

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { markPageShown, pageLastShown } from "../../../lib/lastLooked";
 import type { PageHistoryItem, SharedStatus } from "../../../lib/tauri";
+import { getPageRevisions, updatePage } from "../../../lib/tauri";
 import { PageChangedLine } from "./PageChangedLine";
 
 vi.mock("../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/tauri")>()),
   getPageRevisions: vi.fn(async () => ({ page_id: "p", current_version: 2, user_edited: false, entries: [], history: [] })),
+  updatePage: vi.fn(async () => ({ outcome: "saved" })),
 }));
 
 // Midday, so "today" never crosses midnight; only Date is faked, so RTL's timers stay real.
@@ -20,9 +22,9 @@ const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHisto
 const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 };
 const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
 let client: QueryClient;
-const line = (history: PageHistoryItem[], version = history[0].version ?? 0, since?: number, shares?: readonly SharedStatus[]) => (
+const line = (history: PageHistoryItem[], version = history[0].version ?? 0, since?: number, shares?: readonly SharedStatus[], canPutBack = true) => (
   <QueryClientProvider client={client}>
-    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} since={since} shares={shares} />
+    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} since={since} shares={shares} canPutBack={canPutBack} />
   </QueryClientProvider>
 );
 
@@ -62,6 +64,20 @@ describe("PageChangedLine", () => {
       expect(screen.queryByText(/^Changed/), JSON.stringify(history[0])).toBeNull();
       unmount();
     }
+  });
+
+  it("puts the earlier text back from the change itself, and only for someone who may edit the page", async () => {
+    const texts = [aiEdit(2, { text: "Two." }), { ...ownEdit, version: 1, text: "One." }];
+    vi.mocked(getPageRevisions).mockResolvedValue(revisions(texts));
+    const user = userEvent.setup();
+    const { rerender } = render(line(texts, 2, undefined, undefined, false));
+    await user.click(screen.getByRole("button", { name: "See what changed" }));
+    await screen.findByTestId("history-change-text");
+    expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
+    rerender(line(texts));
+    await user.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
+    expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ id: "p", content: "One.", expectedVersion: 2 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("names the same writer, an AI tool Wenlan doesn't know included, on the line and in the dialog's title", async () => {

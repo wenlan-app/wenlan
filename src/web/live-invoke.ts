@@ -1296,6 +1296,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
         operation_id: a.operationId,
         ...(a.minor ? { minor: true } : undefined),
         ...(a.confirmBasis ? { confirm_basis: a.confirmBasis } : undefined),
+        ...(a.restoredFrom ? { restored_from: a.restoredFrom } : undefined),
       });
       if (!response?.ok) {
         return {

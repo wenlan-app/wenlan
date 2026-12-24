@@ -1533,7 +1533,7 @@ impl MemoryDB {
     /// and page incarnation at the time that version was active or archived.
     /// A current page also proves its own body. Older snapshots without either
     /// witness may date from a draft or another Space.
-    pub(crate) async fn list_shared_page_history(
+    pub async fn list_shared_page_history(
         &self,
         id: &str,
         scope: &ReadScope,
