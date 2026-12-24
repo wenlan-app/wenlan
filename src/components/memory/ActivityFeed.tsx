@@ -525,15 +525,14 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): S
 // The change "See what changed" opens: one version of one page.
 type SeenChange = { pageId: string; item: PageHistoryItem };
 
-// The page a row about a changed page names.
 const changedPage = (item: AgentActivityItem) => item.action === "page_update" || item.action === "page_grow"
   ? item.opens?.find((target) => target.kind === "page")?.id
   : undefined;
 
 // An event carries no version. Its change is the one edit by its writer logged
-// in the minute up to it; with none, or two, it is not certain. Version 1
-// changed nothing.
-function changeOfEvent(history: readonly PageHistoryItem[], event: AgentActivityItem) {
+// in the minute up to it, past version 1. A match is one to one: not with two, or
+// another row that could be after it. Growth names no writer: any two could.
+function changeOfEvent(history: readonly PageHistoryItem[], event: AgentActivityItem, feed: AgentActivityItem[]) {
   // As the daemon spells a writer in Activity (canonicalize_agent_id).
   const spelled = (name: string) => name.trim().toLowerCase().replace(/[ _.-]+/g, "-").replace(/^-|-$/g, "");
   const found = history.filter((entry) =>
@@ -544,7 +543,9 @@ function changeOfEvent(history: readonly PageHistoryItem[], event: AgentActivity
       : !isUnplaced(event.agent_name) && spelled(entry.agent ?? "") === event.agent_name)
     && (entry.version ?? 0) > 1
     && entry.at <= event.timestamp && event.timestamp - entry.at <= 60);
-  return found.length === 1 ? found[0] : undefined;
+  return found.length === 1 && !feed.some((other) => other.id !== event.id && changedPage(other) === changedPage(event)
+    && (other.agent_name === event.agent_name || (other.action === "page_grow" && event.action === "page_grow"))
+    && Math.abs(other.timestamp - event.timestamp) <= 60) ? found[0] : undefined;
 }
 
 // ── Filter dropdown ───────────────────────────────────────────────────
@@ -1005,6 +1006,7 @@ export default function ActivityFeed({
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
+                feed={activityQuery}
                 onSeeChange={setChange}
               />
             ))}
@@ -1142,6 +1144,7 @@ function ActivityEntry({
   onOpenRules,
   heldSkillNames,
   privateActivity,
+  feed,
   onSeeChange,
 }: {
   item: ActivityRow;
@@ -1153,6 +1156,7 @@ function ActivityEntry({
   onOpenRules?: () => void;
   heldSkillNames: string[];
   privateActivity: boolean;
+  feed: { data?: AgentActivityItem[]; dataUpdatedAt: number };
   onSeeChange: (change: SeenChange) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -1182,34 +1186,29 @@ function ActivityEntry({
         ? () => onOpenPage(sentencePageTarget.id)
         : undefined;
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
-  // On the person's side, a row about a changed page can open that change.
   const changedPageId = privateActivity ? changedPage(item) : undefined;
   // A save row knows its version. An event's is in the page's history, as
-  // answered over 2 s after it: an earlier answer may not list its change.
+  // answered over 2 s after it: an earlier answer may not list its change. That
+  // one is asked for again on a later render, once: the query stays marked.
+  const readsHistory = !!changedPageId && !item.save;
   const revisions = useQuery({
     queryKey: ["page-revisions", changedPageId],
     queryFn: () => getPageRevisions(changedPageId!),
-    enabled: !!changedPageId && !item.save,
+    enabled: readsHistory,
     staleTime: 30_000,
     retry: false,
   });
-  // An earlier answer is asked for once more, when the next one can count. The
-  // failed or pending read marks it, so no row asks twice for the same answer.
-  const readsHistory = !!changedPageId && !item.save;
   const answeredAt = revisions.dataUpdatedAt;
   const countsFrom = (item.timestamp + 2) * 1000;
   const queryClient = useQueryClient();
   useEffect(() => {
-    if (!readsHistory || !answeredAt || answeredAt > countsFrom) return;
+    if (!readsHistory || !answeredAt || answeredAt > countsFrom || Date.now() <= countsFrom) return;
     const history = { queryKey: ["page-revisions", changedPageId], exact: true };
-    const timer = setTimeout(() => {
-      if (!queryClient.getQueryState(history.queryKey)?.isInvalidated) void queryClient.invalidateQueries(history);
-    }, countsFrom + 1 - Date.now());
-    return () => clearTimeout(timer);
-  }, [readsHistory, changedPageId, answeredAt, countsFrom, queryClient]);
+    if (!queryClient.getQueryState(history.queryKey)?.isInvalidated) void queryClient.invalidateQueries(history);
+  }, [feed.dataUpdatedAt, readsHistory, changedPageId, answeredAt, countsFrom, queryClient]);
   const changed: PageHistoryItem | undefined = !changedPageId ? undefined
     : item.save ? { kind: "person_edit", at: item.save.at, version: item.save.version, edited_by: item.save.edited_by }
-    : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item)
+    : answeredAt > countsFrom && !revisions.isFetching ? changeOfEvent(revisions.data?.history ?? [], item, feed.data ?? [])
     : undefined;
   const agentDisplay = writerText(item.agent_name, connectedAgents, privateActivity, t);
 

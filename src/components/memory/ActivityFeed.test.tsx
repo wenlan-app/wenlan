@@ -1017,8 +1017,11 @@ describe("private Activity", () => {
 
     await screen.findByText("Page p1");
     expect(screen.queryByRole("button", { name: "See what changed" })).toBeNull();
-    await waitFor(() => expect(revisionsMock).toHaveBeenCalledTimes(1));
+    expect(revisionsMock).not.toHaveBeenCalled();
+    // The feed's next refresh finds it old enough.
     clock.mockReturnValue((now + 1) * 1000);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+    await waitFor(() => expect(revisionsMock).toHaveBeenCalledTimes(1));
     await act(async () => answer({ history: [edit(3, 2), edit(2, 100)] }));
     await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
     await within(await screen.findByRole("dialog")).findByTestId("history-change-text");
@@ -1041,8 +1044,9 @@ describe("private Activity", () => {
 
     // Only the first change's row may take it: it cannot list the second.
     await waitFor(() => expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(1));
-    await waitFor(() => expect(answers).toHaveLength(2));
     clock.mockReturnValue((now + 1) * 1000);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["agentActivity"] }));
+    await waitFor(() => expect(answers).toHaveLength(2));
     await act(async () => answers[1]({ history: [edit(3, 2), edit(2, 130)] }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(2));
     expect(answers).toHaveLength(2);
@@ -1059,6 +1063,34 @@ describe("private Activity", () => {
 
     await screen.findByRole("button", { name: "See what changed" });
     expect(revisionsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no See what changed on two rows that could be after the same change", async () => {
+    const grown = (id: number, writer: string) => ({ ...change(id, 100, writer, "p3"), action: "page_grow" });
+    activityMock.mockResolvedValue([
+      change(5, 100, "codex", "p2"), change(4, 100, "codex"), change(3, 130, "codex"),
+      grown(2, "codex"), grown(1, "claude-code"),
+    ]);
+    revisionsMock.mockImplementation(async (page: string) => ({ history: [page === "p3" ? growth(2, 101) : edit(2, 131)] }));
+
+    const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findAllByRole("button", { name: "See what changed" });
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["page-revisions"] })).toBe(0));
+    expect(screen.getAllByRole("button", { name: "See what changed" })).toHaveLength(1);
+    expect(linkOf("Page p2")).not.toBeNull();
+  });
+
+  it("does not keep reading history for an event dated ahead", async () => {
+    activityMock.mockResolvedValue([change(1, -30 * 86_400, "codex")]);
+    revisionsMock.mockResolvedValue({ history: [edit(2, 101)] });
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await screen.findByText("Page p1");
+    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 100); }));
+    expect(revisionsMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "See what changed" })).toBeNull();
   });
 
   it("reads a page's history once for two of its rows", async () => {
