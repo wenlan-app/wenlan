@@ -910,6 +910,19 @@ describe("private Activity", () => {
     expect(versionTextMock.mock.calls).toEqual([["p2", 1]]);
   });
 
+  it("See what changed on a run of saves compares from before its first save to its last", async () => {
+    activityMock.mockResolvedValue([]);
+    versionsMock.mockResolvedValue([{ ...save("p1", 5, 10), first_version: 3 }]);
+    versionTextMock.mockImplementation(async (_page: string, version: number) => (version === 5 ? "kept new" : "kept old"));
+
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("history-change-text");
+    expect(versionTextMock.mock.calls).toEqual([["p1", 2], ["p1", 5]]);
+  });
+
   it("counts a save as new until it was shown on an earlier visit, by page and version", async () => {
     activityMock.mockResolvedValue([read(1, 200, "Seen")]);
     versionsMock.mockResolvedValue([save("p1", 2, 100)]);

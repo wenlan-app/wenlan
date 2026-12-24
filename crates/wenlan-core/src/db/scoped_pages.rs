@@ -306,7 +306,9 @@ impl MemoryDB {
 
     /// The newest stored page versions of `page_ids` within the caller's scope,
     /// one entry per version. Reads `limit + 1` rows so `cut_short` is true
-    /// exactly when more than `limit` rows exist among those pages.
+    /// exactly when more than `limit` rows exist among those pages. With
+    /// `person_only` the person's saves are folded into runs as page history
+    /// lists them (UX-HIST-3) before the limit, so `limit` counts runs.
     pub async fn list_recent_version_changes_scoped(
         &self,
         limit: i64,
@@ -332,8 +334,9 @@ impl MemoryDB {
         );
         let ids_json = serde_json::to_string(page_ids)
             .map_err(|e| WenlanError::VectorDb(format!("serialize feed page ids: {e}")))?;
+        // Folding needs every save of a page: a run is decided from its start.
         let mut params = vec![
-            libsql::Value::Integer(limit + 1),
+            libsql::Value::Integer(if person_only { -1 } else { limit + 1 }),
             libsql::Value::Text(ids_json),
         ];
         params.extend(scope_value);
@@ -365,7 +368,11 @@ impl MemoryDB {
                 version: row.get(2).unwrap_or_default(),
                 at: row.get(3).unwrap_or_default(),
                 edited_by: row.get(4).unwrap_or_default(),
+                first_version: None,
             });
+        }
+        if person_only {
+            changes = crate::page_history::fold_version_changes(changes);
         }
         let cut_short = changes.len() as i64 > limit;
         changes.truncate(limit as usize);

@@ -1079,7 +1079,7 @@ export default function ActivityFeed({
         {change && (
           <HistoryChangeDialog
             pageId={change.page_id}
-            item={{ kind: "person_edit", at: change.at, version: change.version, edited_by: change.edited_by }}
+            item={{ kind: "person_edit", at: change.at, version: change.version, edited_by: change.edited_by, first_version: change.first_version }}
             exact
             onClose={() => setChange(null)}
           />

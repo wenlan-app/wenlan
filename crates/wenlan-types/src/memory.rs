@@ -509,6 +509,10 @@ pub struct PageVersionChange {
     pub version: i64,
     pub at: i64,
     pub edited_by: String,
+    /// For the person's saves listed as one change (UX-HIST-3): the first
+    /// version of the run. `version` is its last. None for a single version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_version: Option<i64>,
 }
 
 /// The kind of item in a recent-activity feed entry.
