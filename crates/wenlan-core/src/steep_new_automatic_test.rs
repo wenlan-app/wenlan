@@ -804,6 +804,7 @@ fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
     assert_eq!(parse("**SOURCES:** [2], [4]"), Some(vec![2, 4]));
     assert_eq!(parse("SOURCES: none"), Some(vec![]));
     assert_eq!(parse("SOURCES: 1, 2 (3 is unrelated)"), Some(vec![1, 2]));
+    assert_eq!(parse("1, 2, 4"), Some(vec![1, 2, 4]));
     assert_eq!(parse("SOURCES: 9"), None);
     assert_eq!(parse("I would keep them all."), None);
 }
