@@ -13,6 +13,8 @@ export interface FixNowEntry {
   readonly pinned: { readonly from: number; readonly to: number; readonly text: string } | null;
   readonly error: string | null;
   readonly draft: string;
+  /** A notice still to show: it waits while the page is not shown. */
+  readonly notice?: "changed" | "lost" | "undoChanged" | null;
   readonly done: {
     readonly from: number;
     readonly to: number;

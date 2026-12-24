@@ -65,8 +65,8 @@ function ownChange(tr: Transaction): boolean {
 const fixNowField = StateField.define<FixNowSettings | null>({
   create: () => null,
   update(value, transaction) {
-    // The person's first own change after a fix puts the strip away at once.
-    if (value?.done && ownChange(transaction)) value = { ...value, done: null };
+    // Any change of the text after a fix puts the strip away at once.
+    if (value?.done && transaction.docChanged) value = { ...value, done: null };
     for (const effect of transaction.effects) {
       if (effect.is(setFixNow)) value = effect.value;
     }
@@ -79,16 +79,21 @@ interface FixNowView {
   readonly open: { readonly from: number; readonly to: number } | null;
   /** False while a pointer or key is down, so the button waits for the selection to settle. */
   readonly settled: boolean;
+  /** The person selected in the text now shown. Any change of the text, and
+   * a newly started editor, wait for a new selection before Fix now is offered. */
+  readonly fresh: boolean;
 }
 
 const setOpen = StateEffect.define<{ from: number; to: number } | null>();
 const setSettled = StateEffect.define<boolean>();
 
 const viewField = StateField.define<FixNowView>({
-  create: () => ({ open: null, settled: true }),
+  create: () => ({ open: null, settled: true, fresh: false }),
   update(value, transaction) {
-    let { open, settled } = value;
+    let { open, settled, fresh } = value;
     if (open && transaction.docChanged) open = null;
+    if (transaction.docChanged) fresh = false;
+    else if (transaction.selection && transaction.isUserEvent("select")) fresh = true;
     const selection = transaction.state.selection.main;
     if (open && transaction.selection && (selection.from !== open.from || selection.to !== open.to)) open = null;
     for (const effect of transaction.effects) {
@@ -98,14 +103,19 @@ const viewField = StateField.define<FixNowView>({
       // takes its box along: the words have to be selected again.
       if (effect.is(setFixNow) && !effect.value?.pinned && transaction.startState.field(fixNowField, false)?.pinned) open = null;
     }
-    return open === value.open && settled === value.settled ? value : { open, settled };
+    return open === value.open && settled === value.settled && fresh === value.fresh ? value : { open, settled, fresh };
   },
 });
 
 /** Whether a fix or its Undo is running: the page takes no change then, undo included. */
 export function fixNowBusy(state: EditorState): boolean {
-  const phase = state.field(fixNowField, false)?.phase;
-  return phase !== undefined && phase !== "idle";
+  const settings = state.field(fixNowField, false);
+  if (!settings || settings.phase === "idle") return false;
+  // Once the text is not the one the fix was asked on, the fix is refused
+  // anyway, so typing is free again.
+  const { pinned } = settings;
+  if (settings.phase === "working" && pinned) return state.doc.length === pinned.text.length && state.doc.toString() === pinned.text;
+  return true;
 }
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -118,7 +128,8 @@ const OPEN_KEY_TEXT = isMac ? "\u2318\u21e7\u21a9" : "Ctrl+Shift+Enter";
 function openable(state: EditorState): { from: number; to: number } | null {
   const settings = state.field(fixNowField, false);
   const selection = state.selection.main;
-  if (!settings || settings.pinned || settings.phase !== "idle" || state.field(viewField).open) return null;
+  const { open, fresh } = state.field(viewField);
+  if (!settings || settings.pinned || settings.phase !== "idle" || open || !fresh) return null;
   if (selection.empty || state.sliceDoc(selection.from, selection.to).trim() === "") return null;
   return { from: selection.from, to: selection.to };
 }
@@ -264,10 +275,17 @@ class BeforeWidget extends WidgetType {
       && other.settings.error === this.settings.error;
   }
 
-  toDOM() {
+  toDOM(view: EditorView) {
     const { done, settings } = this;
     const root = document.createElement("div");
     root.className = "cm-fix-now-before";
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && settings.phase !== "undoing") {
+        event.preventDefault();
+        settings.onClose();
+        view.focus();
+      }
+    });
     root.dataset.testid = "fix-now-before";
     root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
     const old = document.createElement("del");
@@ -381,6 +399,21 @@ const settleWatcher = ViewPlugin.fromClass(class {
     // refusal: the field keeps the person where they were.
     const settings = view.state.field(fixNowField, false);
     if (settings?.phase === "idle" && settings.pinned && settings.error) this.focusBox();
+    // Started for the fixed text: the fix just landed.
+    if (settings?.phase === "idle" && settings.done) this.landed(settings.done);
+  }
+
+  private landed(done: FixNowDone) {
+    const view = this.view;
+    requestAnimationFrame(() => {
+      const at = Math.min(done.to, view.state.doc.length);
+      const { main } = view.state.selection;
+      if (!main.empty || main.head !== at) view.dispatch({ selection: { anchor: at } });
+      const active = view.dom.ownerDocument.activeElement;
+      if (!active || active === view.dom.ownerDocument.body || view.dom.contains(active)) {
+        view.dom.querySelector<HTMLElement>(".cm-fix-now-undo")?.focus();
+      }
+    });
   }
 
   private focusBox() {
@@ -415,18 +448,31 @@ const settleWatcher = ViewPlugin.fromClass(class {
     if (opened || refused || redrawn) this.focusBox();
     // Fixed, or dropped: the box is gone, so the page takes the keys again.
     if (before?.pinned && !after?.pinned) {
-      this.view.focus();
+      if (!this.view.hasFocus) this.view.focus();
       // Dropped: the old selection now covers other words, so it goes too.
       // After the page is drawn again, which can come a moment later.
+      // A selection the person made since is theirs and stays.
       if (!after?.done) {
         const view = this.view;
+        const { from, to } = before.pinned;
         requestAnimationFrame(() => requestAnimationFrame(() => {
-          const { head } = view.state.selection.main;
-          if (!view.state.selection.main.empty) view.dispatch({ selection: { anchor: head } });
+          const { main } = view.state.selection;
+          if (!main.empty && (main.from === from && main.to === to || !view.state.field(viewField).fresh)) view.dispatch({ selection: { anchor: main.head } });
         }));
       }
     }
-    if (before?.done && update.transactions.some(ownChange)) {
+    // A fix landed: a caret at the end of the new text, so no old highlight
+    // stays, and Undo takes the keys when they were in the page or the box.
+    if (!before?.done && after?.done) this.landed(after.done);
+    // Undone or put away: the page takes the keys back when they were on the strip.
+    if (before?.done && !after?.done) {
+      const view = this.view;
+      const onStrip = (active: Element | null) => !active || active === view.dom.ownerDocument.body || Boolean(active.closest(".cm-fix-now-before"));
+      if (onStrip(view.dom.ownerDocument.activeElement)) {
+        requestAnimationFrame(() => { if (onStrip(view.dom.ownerDocument.activeElement)) view.focus(); });
+      }
+    }
+    if (before?.done && update.docChanged) {
       const settings = before;
       queueMicrotask(() => settings.onClose());
     }
@@ -515,7 +561,7 @@ export function fixNow(initial: FixNowSettings | null): Extension {
         border: "1px solid var(--mem-accent-indigo)",
         borderRadius: "var(--mem-r-6, 6px)",
         background: "var(--mem-accent-indigo)",
-        color: "white",
+        color: "var(--mem-text-on-accent, #fff)",
         font: "inherit",
         fontSize: "var(--mem-text-sm)",
         cursor: "pointer",
@@ -571,7 +617,7 @@ export function fixNow(initial: FixNowSettings | null): Extension {
       ".cm-fix-now-button:not(:disabled)": {
         background: "var(--mem-accent-indigo)",
         borderColor: "var(--mem-accent-indigo)",
-        color: "white",
+        color: "var(--mem-text-on-accent, #fff)",
       },
       ".cm-fix-now-button:disabled, .cm-fix-now-undo:disabled": {
         opacity: "0.55",

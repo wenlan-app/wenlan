@@ -101,6 +101,13 @@ test("a refused fix says why and changes nothing", async ({ page }) => {
   await expect(page.getByTestId("fix-now-note")).toHaveValue("Tuesday");
   await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
   await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
+  // Other words: what was written waits there too, until a fix succeeds.
+  const laptop = page.locator(".cm-line", { hasText: "Bring a laptop" });
+  await laptop.click({ position: { x: 2, y: 4 } });
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-note")).toHaveValue("Tuesday");
 });
 
 async function openFixturePage(page: Page, pages: WenlanPage[], options: Parameters<typeof installTauriMock>[1]["pageScenario"] = {}, delays?: Record<string, number>) {
@@ -238,15 +245,27 @@ test("keyboard only: select, open the box, fix", async ({ page }) => {
   await expect(page.getByTestId("fix-now-note")).toHaveValue("Tuesday, south building");
   await page.keyboard.press("Enter");
   await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
-  await expect(page.getByTestId("fix-now-undo")).toBeVisible();
+  // Undo takes the keys; Tab reaches the close, and back.
+  await expect(page.getByTestId("fix-now-undo")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("fix-now-close")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
+  await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
+  await expect(page.locator(".cm-content")).toBeFocused();
 });
 
-test("after a fix, a new selection offers Fix now and puts the Fixed strip away", async ({ page }) => {
-  await openFixturePage(page, [fixture()]);
+test("after a short fix, Fix now waits for a new selection, which sends exactly its words", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()], { fixNowReply: "Offsite: Tuesday." });
   await openBox(page);
   await page.getByTestId("fix-now-note").fill("Tuesday");
   await page.getByTestId("fix-now-button").click();
   await expect(page.getByTestId("fix-now-before")).toBeVisible();
+  // The old selection would reach past the shorter text: nothing is offered on it.
+  await expect(page.getByTestId("fix-now-open")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
   const laptop = page.locator(".cm-line", { hasText: "Bring a laptop" });
   await laptop.click({ position: { x: 2, y: 4 } });
   await page.keyboard.press("Home");
@@ -256,6 +275,8 @@ test("after a fix, a new selection offers Fix now and puts the Fixed strip away"
   await expect(page.getByTestId("fix-now-note")).toBeFocused();
   await expect(page.getByTestId("fix-now-before")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  await page.getByTestId("fix-now-note").fill("Bring snacks too");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("fix-now-before")).toBeVisible();
+  expect(fixRequests(mock)).toEqual([LINE, "Bring a laptop and the notes from last time."]);
 });

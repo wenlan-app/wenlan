@@ -1389,15 +1389,22 @@ export default function PageDetail({
   // not at the selection the parent passed down when it last drew.
   const lastSelectionRef = useRef<{ pageId: string; selection: MarkdownEditorSelection } | null>(null);
   const dropFixNow = useCallback((id: string, notice: "changed" | "lost" | "undoChanged", draft: string, at: number) => {
-    setFixNowFor(id, draft ? { phase: "idle", pinned: null, error: null, draft, done: null } : null);
+    setFixNowFor(id, { phase: "idle", pinned: null, error: null, draft, done: null, notice });
     // The page is drawn again with the remembered selection, which would
     // cover other words now: keep only a caret.
     if (activePageIdRef.current === id) {
       lastSelectionRef.current = { pageId: id, selection: { anchor: at, head: at } };
       onSelectionChange?.({ anchor: at, head: at });
     }
-    toast(t(`pageDetail.fixNow.errors.${notice === "changed" ? "fix_page_changed" : notice}`));
-  }, [onSelectionChange, setFixNowFor, t]);
+  }, [onSelectionChange, setFixNowFor]);
+  // Said once the page is shown, so a fix that ended while the person was
+  // elsewhere still says how.
+  const fixNowNotice = fixNowLive?.notice ?? null;
+  useEffect(() => {
+    if (!pageId || !fixNowNotice) return;
+    toast(t(`pageDetail.fixNow.errors.${fixNowNotice === "changed" ? "fix_page_changed" : fixNowNotice}`));
+    setFixNowFor(pageId, (entry) => entry && entry.notice ? (entry.draft ? { ...entry, notice: null } : null) : entry);
+  }, [fixNowNotice, pageId, setFixNowFor, t]);
   const runFixNow = useCallback(async (from: number, to: number, note: string) => {
     const originPageId = pageId;
     if (!originPageId) return;
@@ -1430,6 +1437,12 @@ export default function PageDetail({
       const after = prepareMarkdownSource(result.replacement).editorDocument;
       // Still working until the fixed version is the one on screen.
       await refreshFixedPage(originPageId);
+      // The editor drawn for the fixed text starts with a caret after it.
+      if (activePageIdRef.current === originPageId) {
+        const at = from + after.length;
+        lastSelectionRef.current = { pageId: originPageId, selection: { anchor: at, head: at } };
+        onSelectionChange?.({ anchor: at, head: at });
+      }
       setFixNowFor(originPageId, {
         phase: "idle", pinned: null, error: null, draft: "",
         done: { from, to: from + after.length, before, content: current.content, fromVersion: current.version, version: result.version },
@@ -1441,7 +1454,7 @@ export default function PageDetail({
       dropFixNow(originPageId, error instanceof FixPageRangeError ? "changed" : "lost", note, from);
       void refreshFixedPage(originPageId);
     }
-  }, [dropFixNow, fixNowMessage, flushEditor, pageId, refetchPage, refreshFixedPage, setFixNowFor, t]);
+  }, [dropFixNow, fixNowMessage, flushEditor, onSelectionChange, pageId, refetchPage, refreshFixedPage, setFixNowFor, t]);
   const undoFixNow = useCallback(async () => {
     const id = pageId;
     const state = fixNowLive;
@@ -1469,10 +1482,22 @@ export default function PageDetail({
       dropFixNow(id, "undoChanged", "", done.from);
       return void refreshFixedPage(id);
     }
+    // The editor drawn for the old text starts with a caret after it.
+    const at = done.from + done.before.length;
+    lastSelectionRef.current = { pageId: id, selection: { anchor: at, head: at } };
+    onSelectionChange?.({ anchor: at, head: at });
     await queryClient.invalidateQueries({ queryKey: ["page", id] });
     queryClient.invalidateQueries({ queryKey: ["page-revisions", id] });
     setFixNowFor(id, null);
-  }, [dropFixNow, fixNowLive, flushEditor, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
+    // Undo had the keys: the text takes them back, also in an editor drawn anew.
+    const active = document.activeElement;
+    if (activePageIdRef.current === id && (!active || active === document.body || active.closest(".cm-editor"))) {
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (!now || now === document.body || now.closest(".cm-editor")) editorRef.current?.focus();
+      });
+    }
+  }, [dropFixNow, fixNowLive, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
   // A later save moves the page on; the old text and Undo no longer apply.
   const fixNowDone = fixNowLive?.done && page?.version === fixNowLive.done.version ? fixNowLive.done : null;
   // Pages Fix now does not change yet say so at once, as a locked one does.
@@ -2970,10 +2995,11 @@ export default function PageDetail({
   const handleEditorSelection = (selection: MarkdownEditorSelection) => {
     if (pageId) lastSelectionRef.current = { pageId, selection };
     onSelectionChange?.(selection);
-    // A refused fix stays until the person selects something else.
+    // A refused fix stays until the person selects something else; what
+    // they wrote waits for that selection, until a fix succeeds.
     const pinned = fixNowLive?.phase === "idle" && !fixNowLive.done ? fixNowLive.pinned : null;
-    if (pageId && pinned && (Math.min(selection.anchor, selection.head) !== pinned.from || Math.max(selection.anchor, selection.head) !== pinned.to)) {
-      setFixNowFor(pageId, null);
+    if (pageId && fixNowLive && pinned && (Math.min(selection.anchor, selection.head) !== pinned.from || Math.max(selection.anchor, selection.head) !== pinned.to)) {
+      setFixNowFor(pageId, fixNowLive.draft ? { phase: "idle", pinned: null, error: null, draft: fixNowLive.draft, done: null } : null);
     }
     const heading = titleLineRef.current ? leadingMarkdownH1(editDocumentRef.current) : null;
     if (heading && selection.head > heading.lineEnd) void renameFromTitleLine();

@@ -5875,9 +5875,9 @@ export async function fixPageRange(
       }
     }
     // The daemon did answer, without a Fix now code: a refusal, not a lost
-    // connection.
+    // connection. An answer that could not be read may still be a saved fix.
     const status = typeof error === "object" && error !== null ? Reflect.get(error, "status") : undefined;
-    if (typeof status === "number" || /returned \d{3}|^Parse /.test(text)) throw new FixPageRangeError(text, "other");
+    if (typeof status === "number" || /returned \d{3}/.test(text)) throw new FixPageRangeError(text, "other");
     throw error;
   }
 }
