@@ -55213,9 +55213,12 @@ impl MemoryDB {
             })? {
                 read += 1;
                 // A row whose time or id is not a number cannot place the next batch.
-                // Read as a value: libsql panics on a typed read of the wrong type.
-                let place = |column: i32| match row.get_value(column) {
-                    Ok(libsql::Value::Integer(value)) => Ok(value),
+                // Check the stored type before reading: libsql panics on a typed
+                // read of the wrong type, and on text that is not UTF-8.
+                let place = |column: i32| match row.column_type(column) {
+                    Ok(libsql::ValueType::Integer) => row.get::<i64>(column).map_err(|e| {
+                        WenlanError::VectorDb(format!("list_agent_activity_scoped cursor: {e}"))
+                    }),
                     // Says nothing of the value: the row may be another Space's.
                     _ => Err(WenlanError::VectorDb(
                         "list_agent_activity_scoped: an event's time or id is not a number"

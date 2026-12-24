@@ -1045,3 +1045,40 @@ async fn a_text_time_at_a_batch_edge_is_a_controlled_error() {
         "the error must not carry the row's value: {error}"
     );
 }
+
+#[tokio::test]
+async fn a_time_that_is_not_utf8_at_a_batch_edge_is_a_controlled_error() {
+    let (db, _temp) = test_db().await;
+    db.upsert_documents(vec![activity_memory("mem-work", "work")])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (CAST(X'FF' AS TEXT), 'codex', 'store', 'mem-work', NULL, NULL),
+                (5, 'codex', 'store', 'elsewhere', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let result = db
+        .list_agent_activity_in_scopes_with(
+            10,
+            None,
+            None,
+            &[ReadScope::Space("work".into())],
+            None,
+            ActivityOnly::All,
+            false,
+            Some(1),
+        )
+        .await;
+
+    let error = result.expect_err("a cursor that is not a number must fail safely");
+    assert!(
+        !error.to_string().contains('\u{fffd}'),
+        "the error must not carry the row's value: {error}"
+    );
+}
