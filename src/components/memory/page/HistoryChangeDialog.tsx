@@ -4,10 +4,9 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getPageRevisions, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
-import { diffWords } from "../../../lib/wordDiff";
-import { DiffText } from "../ReviewDialog";
 import { Button } from "../settings/primitives";
 import { historyItemLabel, historyItemQuote } from "./historyItems";
+import { PageChangeView } from "./PageChangeView";
 import "./BasisDiffDialog.css";
 
 interface HistoryChangeDialogProps {
@@ -19,6 +18,8 @@ interface HistoryChangeDialogProps {
   shares?: readonly SharedStatus[];
   /** Shown beside Close, such as a way back to the text before the change. */
   action?: ReactNode;
+  /** The title, when the opener already names who made the change: the page line's writer. */
+  title?: string;
 }
 
 function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
@@ -30,10 +31,10 @@ function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
 }
 
 /**
- * The text before and after one change. An edit compares with the edit just
- * before it; a source's new version compares with that source's version
- * before it in the same history. `before` is null when no earlier text is
- * kept.
+ * The text before and after one change. An edit compares with the version
+ * exactly before it, saves listed as one change counting from their first; a
+ * source's new version compares with that source's version before it in the
+ * same history. `before` is null when no earlier text is kept.
  */
 export function historyTexts(
   history: readonly PageHistoryItem[],
@@ -41,22 +42,28 @@ export function historyTexts(
 ): { before: string | null; after: string | null } {
   const index = history.findIndex((candidate) => sameItem(candidate, item));
   const found = index >= 0 ? history[index] : item;
-  // Newest first, so what came before sits later in the list.
-  const older = index >= 0 ? history.slice(index + 1) : [];
+  // What came before goes by version, highest first: the list is in time order, and computers' clocks can disagree.
+  const versionOf = (entry: PageHistoryItem) => (entry.kind === "source_update" ? entry.source?.version : entry.version) ?? 0;
+  const older = index >= 0
+    ? history.filter((entry) => versionOf(entry) < versionOf(found)).sort((a, b) => versionOf(b) - versionOf(a))
+    : [];
   if (found.kind === "source_update") {
     const previous = older.find((candidate) =>
       candidate.kind === "source_update" && candidate.source?.page_id === found.source?.page_id);
     return { before: previous?.source?.text ?? null, after: found.source?.text ?? null };
   }
-  const previous = older.find((candidate) => candidate.kind !== "source_update" && candidate.text != null);
+  // A history with a gap has no earlier text: an older version is never stood in for the missing one.
+  const wanted = (found.first_version ?? found.version ?? 0) - 1;
+  const previous = older.find((candidate) => candidate.kind !== "source_update" && candidate.version === wanted);
   return { before: previous?.text ?? null, after: found.text ?? null };
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
   const textsQuery = useQuery({
     queryKey: ["page-revisions-text", pageId],
     queryFn: () => getPageRevisions(pageId, true),
@@ -74,10 +81,19 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
     () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item) : null),
     [textsQuery.data, item],
   );
-  const segments = useMemo(
-    () => (texts?.after != null && texts.before != null ? diffWords(texts.before, texts.after) : []),
-    [texts],
-  );
+
+  // A long page opens at the start of its first change, not at its top; when that change is taller than the view,
+  // its first changed word comes into view too. Struck-through text the change left alone is also a <del>, so the
+  // word is looked for inside the change. It runs once per change opened: the opener draws the same change again
+  // as a new object, and that must not move the reader.
+  const before = texts?.before;
+  const after = texts?.after;
+  useEffect(() => {
+    const text = textRef.current;
+    const change = text?.querySelector("[data-page-change]");
+    (change ?? text)?.scrollIntoView?.({ block: "start" });
+    change?.querySelector("ins, del")?.scrollIntoView?.({ block: "nearest" });
+  }, [item.version, before, after]);
 
   let body;
   if (textsQuery.isPending) {
@@ -92,9 +108,8 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
       <div className="basis-diff__text" data-testid="history-change-text">{texts.after}</div>
     </>;
   } else {
-    const changed = segments.some((segment) => segment.kind !== "same");
-    body = <div className="basis-diff__text" data-testid="history-change-text">
-      {changed ? <DiffText segments={segments} /> : t("pageHistory.noTextChange")}
+    body = <div className="basis-diff__text" data-testid="history-change-text" ref={textRef}>
+      <PageChangeView before={texts.before} after={texts.after} />
     </div>;
   }
 
@@ -127,7 +142,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
           }
         }}
       >
-        <h2 id={titleId} className="basis-diff__title">{historyItemLabel(t, item, shares)}</h2>
+        <h2 id={titleId} className="basis-diff__title">{title ?? historyItemLabel(t, item, shares)}</h2>
         <p className="basis-diff__versions">{when}</p>
         {historyItemQuote(item) && (
           <p className="basis-diff__versions">{t("pageHistory.yourWords", { quote: historyItemQuote(item) })}</p>

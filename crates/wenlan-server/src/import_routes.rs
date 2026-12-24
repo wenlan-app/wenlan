@@ -152,8 +152,19 @@ static CHAT_EXPORT_INGEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::con
 /// later by the global ambient scheduler.
 pub async fn handle_chat_export_import(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(req): Json<ImportChatExportRequest>,
 ) -> Result<Json<ImportChatExportResponse>, ServerError> {
+    // Imported chats are filed in no Space, so a caller limited to one may
+    // not bring them in.
+    if header_space.is_some_and(|space| !space.trim().is_empty()) {
+        return Err(ServerError::ValidationError(
+            "This connection is limited to one Space, and imported chats belong to none. \
+             Import them in Wenlan or from a connection without a Space limit."
+                .into(),
+        ));
+    }
+
     // 1. Validate file size before reading (I4).
     let meta = tokio::fs::metadata(&req.path)
         .await
@@ -616,6 +627,7 @@ mod chat_export_route_tests {
 
         let response = super::handle_chat_export_import(
             axum::extract::State(state.clone()),
+            Default::default(),
             axum::Json(wenlan_types::import::ImportChatExportRequest {
                 path: archive_path.to_string_lossy().into_owned(),
             }),
@@ -873,6 +885,7 @@ mod chat_export_route_tests {
     ) -> impl std::future::Future<Output = ChatExportResult> + Send + 'static {
         super::handle_chat_export_import(
             axum::extract::State(state.clone()),
+            Default::default(),
             axum::Json(wenlan_types::import::ImportChatExportRequest {
                 path: archive_path.to_string_lossy().into_owned(),
             }),

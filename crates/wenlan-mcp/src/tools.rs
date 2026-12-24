@@ -847,7 +847,7 @@ pub struct WenlanMcpServer {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CaptureParams {
     #[schemars(
-        description = "The memory content. Write as a complete statement with context and reasoning, not shorthand. One idea per memory."
+        description = "The memory content. Write as a complete statement with context and reasoning, not shorthand, in the language the user wrote in. One idea per memory."
     )]
     pub content: String,
     #[schemars(description = wenlan_types::MEMORY_TYPE_CAPTURE_DESCRIPTION)]
@@ -8333,7 +8333,7 @@ impl WenlanMcpServer {
     // --- Primary Tools ---
 
     #[tool(
-        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the relevant people, projects, and tools. Atomic: one idea per memory. Each call is one atomic idea. Declarative, not narrative.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` only for an intended correction.",
+        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` only for an intended correction.",
         annotations(
             title = "Capture",
             read_only_hint = false,
@@ -19273,13 +19273,16 @@ mod tests {
             .collect()
     }
 
+    /// Without this line an AI tool often saves a Chinese or Japanese message
+    /// in English, and a page in the user's language then fails its check
+    /// against the memory it cites.
     #[test]
-    fn capture_description_calls_out_atomic() {
+    fn capture_asks_for_the_users_own_language() {
         let descriptions = tool_descriptions();
         let capture = descriptions.get("capture").expect("capture tool exists");
         assert!(
-            capture.contains("Each call is one atomic idea"),
-            "capture description must call out atomic-per-call explicitly, got: {capture}"
+            capture.contains("Write in the language the user used."),
+            "capture must ask for the user's own language, got: {capture}"
         );
     }
 

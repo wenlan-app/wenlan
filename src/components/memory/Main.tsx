@@ -64,7 +64,7 @@ import SettingsSidebar from "./settings/SettingsSidebar";
 import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
-import { ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
+import { SCOPE_PRIVATE, ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
 import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
@@ -82,7 +82,7 @@ import { openPageMapOnVisit } from "./page/usePageInspectorSession";
 import { WikiWorkspace } from "./pages/WikiWorkspace";
 import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./pages/WikiDirectory";
 import { useLibraryInventory } from "./pages/useLibraryInventory";
-import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
+import { SecondaryNoteGroup, type ParkedNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { focusGroup, NoteTabs } from "./pages/NoteTabs";
 import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
@@ -243,6 +243,15 @@ const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
  *  when the sidebar is narrower than they are. */
 const HEADER_TOOLS_WIDTH = 32 + 12 + 66;
 
+/** What one side of the library had open, set aside while another side shows. */
+interface ParkedSide {
+  readonly view: View;
+  readonly tabs: NoteTab[];
+  readonly drafts: ReadonlyMap<string, string>;
+  readonly past: View[];
+  readonly forward: View[];
+  readonly right?: ParkedNoteGroup;
+}
 type PageDraft = Extract<View, { kind: "page-draft" }>;
 
 export default function Main({
@@ -1397,6 +1406,76 @@ export default function Main({
       settled();
     }, settled, true);
   };
+  // With the new sidebar each side, Private or a team, keeps its own tabs, back
+  // history and open screen, and switching never carries one side's tabs to the other.
+  // Switching saves both editor groups first, under the same lock as above; a
+  // refused save keeps the person on the side they are on, with their text.
+  const side = teamSide?.key ?? SCOPE_PRIVATE;
+  const workspaceSide = useRef<string | null>(null);
+  const parkedSides = useRef(new Map<string, ParkedSide>());
+  /** What was set aside, without pages and drafts deleted since. */
+  const withoutDeleted = <T extends NoteTab>(tabs: readonly T[], drafts: ReadonlyMap<string, string>) => {
+    const deleted = deletedPageIdsRef.current;
+    const isGone = (candidate: View) => {
+      if (!isNoteView(candidate)) return false;
+      const tab = tabs.find(item => matchesNote(item, candidate));
+      return deleted.has(noteId(candidate) ?? "") || (tab !== undefined && deleted.has(drafts.get(tab.key) ?? ""));
+    };
+    return { isGone, tabs: tabs.filter(tab => !isGone(tab.view)) };
+  };
+  const switchSide = (key: string, onRefused?: () => void) => {
+    if (key === workspaceSide.current) { scope.setScope(key); return; }
+    if (movingNoteRef.current) return;
+    movingNoteRef.current = true;
+    setMovingNote(true);
+    const settled = () => { movingNoteRef.current = false; setMovingNote(false); };
+    afterNavigationGuards((sourceView) => {
+      // Settings belongs to no side: starting or joining a team there stays there,
+      // and each side keeps the screen behind Settings, which Back then opens.
+      const inSettings = sourceView.kind === "settings";
+      const trail = [...viewHistoryRef.current, sourceView].filter(entry => entry.kind !== "settings")
+        .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
+      if (workspaceSide.current !== null) {
+        parkedSides.current.set(workspaceSide.current, {
+          view: trail[trail.length - 1] ?? noteTabsRef.current[0]?.view ?? { kind: "home" }, tabs: noteTabsRef.current, drafts: new Map(primaryDraftIdentityByTab.current),
+          past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(),
+        });
+      }
+      const kept = parkedSides.current.get(key);
+      parkedSides.current.delete(key);
+      const left = withoutDeleted(kept?.tabs ?? [], kept?.drafts ?? new Map());
+      const right = withoutDeleted(kept?.right?.tabs ?? [], kept?.right?.drafts ?? new Map());
+      workspaceSide.current = key;
+      primaryDraftIdentityByTab.current = new Map(kept?.drafts);
+      updateNoteTabs(left.tabs);
+      updateHistory([...(kept?.past ?? []), ...(inSettings && kept ? [kept.view] : [])].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
+      secondaryGroupRef.current?.restore(kept?.right && {
+        ...kept.right, tabs: right.tabs,
+        view: kept.right.view && !right.isGone(kept.right.view) ? kept.right.view : right.tabs[0]?.view ?? null,
+      });
+      setPageInventoryFilter("");
+      scope.setScope(key);
+      if (!inSettings) {
+        focusPrimaryGroup();
+        showView(kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
+      }
+      settled();
+    }, () => { settled(); onRefused?.(); }, true);
+  };
+  // The side can also change by itself: a team joined, left or no longer
+  // shared. The tabs then follow it. When a save holds them back, the window
+  // goes back to the side they belong to; if that side is gone, they stay open.
+  useEffect(() => {
+    if (!newSidebarOn || scopeBlocked(scope)) return;
+    if (workspaceSide.current === null) workspaceSide.current = side;
+    else if (workspaceSide.current !== side) {
+      const from = workspaceSide.current;
+      switchSide(side, () => {
+        if (from === SCOPE_PRIVATE || scope.teams.some(team => team.key === from)) scope.setScope(from);
+        else workspaceSide.current = side;
+      });
+    }
+  }, [newSidebarOn, scope.blocked, side, movingNote]);
   useEffect(() => {
     if (!mobileSearchOpen) return;
     const pages = readRecentPageHistory().entries.map((entry) => ({
@@ -1991,7 +2070,8 @@ export default function Main({
                 compact={compact}
                 titled={newSidebarOn}
                 onSwitched={() => navigateTo({ kind: "home" })}
-                onJoined={(teamKey) => { scope.setScope(teamKey); navigateTo({ kind: "home" }); }}
+                onPick={newSidebarOn ? switchSide : undefined}
+                onJoined={(teamKey) => { scope.setScope(teamKey); if (!newSidebarOn) navigateTo({ kind: "home" }); }}
               />
             )}
             onNavigateSettings={() => navigateTo({ kind: "settings", section: "general" })}

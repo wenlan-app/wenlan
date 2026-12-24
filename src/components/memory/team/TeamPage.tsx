@@ -137,11 +137,11 @@ export function TeamWaiting({ group, onOpenPage }: { readonly group: TeamGroup; 
 }
 
 /** Who changed what lately in the shown team's Spaces. */
-export function TeamChanges({ group }: { readonly group: TeamGroup }) {
+export function TeamChanges({ group, onOpenPage }: { readonly group: TeamGroup; readonly onOpenPage: (id: string) => void }) {
   const shares = useShares();
   const status = useTeamStatus();
   const spaces = spacesOfTeam(group, group.hosted ? status.data?.spaces : undefined);
-  return <SpaceRecentChanges space={spaces} shares={shares.data} />;
+  return <SpaceRecentChanges space={spaces} shares={shares.data} onOpenPage={onOpenPage} />;
 }
 
 /** The team's people, opened from the switch at the top left. */

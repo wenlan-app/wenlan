@@ -27,6 +27,15 @@ export function pageShare(shares: readonly SharedStatus[] | undefined, pageId: s
   return shares?.find((share) => share.kind === "page" && share.target === pageId);
 }
 
+/** The lists that may name the people on the page line and in sidebar Recent:
+ *  only the page's own Space's, so an id two Spaces share never names the other
+ *  one's person; a page with no shared Space has none, and reads "a teammate". */
+export function sharesForRow(shares: readonly SharedStatus[] | undefined, space: string | null | undefined): readonly SharedStatus[] | undefined {
+  if (!shares) return shares;
+  const own = space ? shareOfSpace(shares, space) : undefined;
+  return own ? [own] : [];
+}
+
 /** The other members, by name. */
 export function others(share: SharedStatus): SharedMember[] {
   return share.members.filter((member) => member.id !== share.member_id);

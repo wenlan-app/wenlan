@@ -366,6 +366,20 @@ async fn saving_a_link_never_takes_it_from_another_space() {
     assert_eq!(save(CLINIC, None, "the clinic letter, again").await.0, 200);
     assert_eq!(save(None, WORK, "a work note").await.0, 409);
     assert!(saved_in("clinic").await);
+    // Only its own Space can delete it.
+    let copy = "/api/documents/webpage/https%3A%2F%2Fexample.com%2Fletter";
+    assert_eq!(call(&app, WORK, "DELETE", copy, json!({})).await.0, 404);
+    assert!(saved_in("clinic").await);
+    assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 200);
+    assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 404);
+    // No link can be saved under the id of a memory elsewhere.
+    let body = json!({"url": "mem_clinic_0", "title": "x", "content": "a work note"});
+    let save = call(&app, WORK, "POST", "/api/ingest/webpage", body).await;
+    assert_eq!(save.0, 422, "{}", save.1);
+    for source in ["webpage", "memory"] {
+        let path = format!("/api/documents/{source}/mem_clinic_0");
+        assert_eq!(call(&app, WORK, "DELETE", &path, json!({})).await.0, 404);
+    }
 }
 
 #[tokio::test]
@@ -417,4 +431,96 @@ async fn save_replies_and_the_brief_say_nothing_about_other_spaces() {
     assert!(limited["getting_started"].is_null(), "{limited}");
     let (_, open) = call(&app, None, "POST", "/api/brief", brief).await;
     assert!(open["getting_started"].is_object(), "{open}");
+}
+
+#[tokio::test]
+async fn files_and_chat_imports_that_belong_to_no_space_are_refused_inside_one() {
+    let (_, db, scratch) = fixture().await;
+    let pages = scratch.path().join("pages");
+    std::fs::create_dir_all(pages.join("clinic")).unwrap();
+    std::fs::write(pages.join("clinic/knee.png"), b"x").unwrap();
+    let state = ServerState {
+        db: Some(db),
+        lint_config: crate::state::LintServerConfig::new(Vec::new(), Some(pages)),
+        ..ServerState::default()
+    };
+    state.maintenance_coordinator.finish_recovery();
+    let app = build_router(Arc::new(RwLock::new(state)));
+
+    let resolve = "/api/attachments/resolve?name=knee.png";
+    let (status, reply) = call(&app, WORK, "GET", resolve, json!({})).await;
+    assert_eq!(status, 404, "{reply}");
+    assert!(!reply.to_string().contains("clinic"), "{reply}");
+    let (status, reply) = call(&app, None, "GET", resolve, json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+
+    // Without a limit the same request gets as far as looking for the file.
+    let body = json!({"path": scratch.path().join("no-such.zip")});
+    let import = "/api/import/chat-export";
+    let (status, reply) = call(&app, WORK, "POST", import, body.clone()).await;
+    assert_eq!(status, 422, "{reply}");
+    assert!(
+        reply.to_string().contains("limited to one Space"),
+        "{reply}"
+    );
+    let (_, reply) = call(&app, None, "POST", import, body.clone()).await;
+    assert!(reply.to_string().contains("failed to stat"), "{reply}");
+
+    // The same file sent by a browser is refused for the same reason.
+    let upload = "/api/import/chat-export/upload?name=claude-export.zip";
+    let (status, reply) = call(&app, WORK, "POST", upload, body.clone()).await;
+    assert_eq!(status, 422, "{reply}");
+    assert!(
+        reply.to_string().contains("limited to one Space"),
+        "{reply}"
+    );
+    let (_, reply) = call(&app, None, "POST", upload, body).await;
+    assert!(
+        !reply.to_string().contains("limited to one Space"),
+        "{reply}"
+    );
+}
+
+#[tokio::test]
+async fn whole_library_steps_by_raw_id_are_refused_inside_one_space() {
+    let (app, db, _scratch) = fixture().await;
+    let id = "mem_clinic_0";
+    let text = "a work note, long enough to be kept";
+    let steps = [
+        (
+            "POST",
+            "/api/ingest/text",
+            json!({"source": "memory", "source_id": id, "title": "x", "content": text}),
+        ),
+        (
+            "POST",
+            "/api/ingest/memory",
+            json!({"source": "memory", "source_id": id, "title": "x", "content": text}),
+        ),
+        (
+            "PUT",
+            "/api/chunks/mem_clinic_0/update",
+            json!({"content": text}),
+        ),
+        (
+            "DELETE",
+            "/api/chunks/time-range",
+            json!({"start": 0, "end": i64::MAX}),
+        ),
+        (
+            "POST",
+            "/api/chunks/delete-bulk",
+            json!({"items": [{"source": "memory", "source_id": id}]}),
+        ),
+    ];
+    for (method, path, body) in steps {
+        let (status, reply) = call(&app, WORK, method, path, body).await;
+        assert_eq!(status, 422, "{path}: {reply}");
+        assert!(
+            reply.to_string().contains("limited to one Space"),
+            "{path}: {reply}"
+        );
+    }
+    let kept = db.get_memory_detail(id).await.unwrap().unwrap();
+    assert!(kept.content.contains("knee surgery"), "{}", kept.content);
 }

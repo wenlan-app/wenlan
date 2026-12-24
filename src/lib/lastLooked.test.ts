@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, describe, expect, it } from "vitest";
-import { activityVisitStart, forgetPagesShown, LAST_LOOKED_STORAGE_PREFIX, markPageShown, pageLastShown } from "./lastLooked";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { activityVisitStart, forgetPagesShown, LAST_LOOKED_STORAGE_PREFIX, markPageShown, pageLastShown, subscribeLastLooked } from "./lastLooked";
 
 const key = `${LAST_LOOKED_STORAGE_PREFIX}private\npage`;
 
@@ -24,6 +24,17 @@ describe("last looked persistence", () => {
     expect(pageLastShown("private", "page-a")).toBe(4);
     expect(pageLastShown("team:one", "page-a")).toBe(2);
     expect(pageLastShown("private", "page-b")).toBeUndefined();
+  });
+
+  it("tells its subscribers when another tab records a visit", () => {
+    const listener = vi.fn();
+    const stop = subscribeLastLooked(listener);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "another-key" }));
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it("never moves a page's recorded version backwards", () => {
