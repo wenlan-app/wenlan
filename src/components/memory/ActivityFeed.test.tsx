@@ -183,6 +183,10 @@ describe("ActivityFeed i18n", () => {
       // Two people's tools read one page a second apart: each keeps the read.
       activity({ id: 14, timestamp: now - 116, agent_name: "claude-code@team-amy-1", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
       activity({ id: 15, timestamp: now - 117, agent_name: "claude-code@team-bob", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
+      activity({ id: 17, timestamp: now - 118, agent_name: "claude-code@team-zed", action: "page_read", detail: JSON.stringify({ page_title: "Shared plan" }) }),
+      activity({ id: 18, timestamp: now - 119, agent_name: "person:123", action: "store", memory_titles: ["Person id wrote"] }),
+      activity({ id: 19, timestamp: now - 120, agent_name: "ai:person:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["AI person id wrote"] }),
+      activity({ id: 20, timestamp: now - 121, agent_name: "wenlan-cli:01a10ab0-1111-4222-8333-444455556666", action: "store", memory_titles: ["Terminal command wrote"] }),
     ]);
     // Bob is named only by another team, which this side never reads.
     const teamShares = [{
@@ -199,14 +203,16 @@ describe("ActivityFeed i18n", () => {
     expect(within(amy).getByText(/Shared plan/)).toBeInTheDocument();
     const you = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonYou") }).closest("section")!;
     // A tool that named itself like a teammate is still a tool on this computer.
-    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Self-named tool wrote", "Self-named terminal wrote", "Self-named Wenlan wrote"]);
+    expect(within(you).getAllByText(/wrote/).map((node) => node.textContent)).toEqual(["Self-named tool wrote", "Self-named terminal wrote", "Self-named Wenlan wrote", "Terminal command wrote"]);
     const other = screen.getByRole("heading", { level: 2, name: i18n.t("activity.byPersonOther") }).closest("section")!;
-    for (const text of [/^Job wrote/, /^Terminal wrote/, /Rename job wrote/]) expect(within(other).getByText(text)).toBeInTheDocument();
+    for (const text of [/^Job wrote/, /^Terminal wrote/, /Rename job wrote/, /^Person id wrote/, /AI person id wrote/]) expect(within(other).getByText(text)).toBeInTheDocument();
     // Everyone this team's list does not name shares one card.
     const teammates = screen.getAllByRole("heading", { level: 2, name: i18n.t("activity.byPersonTeammate") });
     expect(teammates).toHaveLength(1);
     const unnamed = teammates[0].closest("section")!;
-    for (const text of [/Zed wrote/, /Bob wrote/, /Zed's AI wrote/, /Unlisted tool wrote/, /Shared plan/]) expect(within(unnamed).getByText(text)).toBeInTheDocument();
+    for (const text of [/Zed wrote/, /Bob wrote/, /Zed's AI wrote/, /Unlisted tool wrote/]) expect(within(unnamed).getByText(text)).toBeInTheDocument();
+    // Bob's and Zed's reads of one page stay two rows, though they share the card.
+    expect(within(unnamed).getAllByText(/Shared plan/)).toHaveLength(2);
     // Newest first, and no name from outside this team's list.
     expect([...document.querySelectorAll(".mem-activity-person > h2")].map((heading) => heading.textContent))
       .toEqual(["Amy", i18n.t("activity.byPersonYou"), i18n.t("activity.byPersonTeammate"), i18n.t("activity.byPersonOther")]);

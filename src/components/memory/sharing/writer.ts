@@ -150,18 +150,18 @@ export type PersonCard = { key: string; id: string | null };
  *  names gets their card; anyone else shares one "a teammate" card. Names come
  *  only from `context`, never from the event. */
 export function activityTeammate(agentName: string, context: WriterContext): PersonCard | null {
-  const agent = agentName.trim();
-  const marked = /^shared[_-](?:person|ai):([A-Za-z0-9_-]+)$/.exec(agent)?.[1]
-    ?? /@team[.-]([A-Za-z0-9_-]+)$/.exec(agent)?.[1];
-  if (marked === undefined) return null;
+  const marked = teamMark(agentName);
+  if (marked === null) return null;
   const id = storedMemberId(marked, context);
   if (id && isSelf(id, context)) return { key: "you", id: null };
   return id && members(context).has(id) ? { key: `person:${id}`, id } : { key: "teammate", id: null };
 }
 
-/** Wenlan's own job, as Activity spells it too: `link-rename` is `link_rename`. */
-export function isWenlanJob(agent: string): boolean {
-  return isWenlanWriter(agent) || isWenlanWriter(agent.replace(/-/g, "_"));
+/** The member id an Activity event's team mark names, as stored, or null. */
+export function teamMark(agentName: string): string | null {
+  const agent = agentName.trim();
+  return /^shared[_-](?:person|ai):([A-Za-z0-9_-]+)$/.exec(agent)?.[1]
+    ?? /@team[.-]([A-Za-z0-9_-]+)$/.exec(agent)?.[1] ?? null;
 }
 
 /** A member's name from this context's lists, for a card `personOf` keyed by them. */

@@ -27,7 +27,7 @@ import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
-import { activityTeammate, isWenlanJob, memberName, type PersonCard } from "./sharing/writer";
+import { activityTeammate, memberName, resolveWriter, teamMark, type PersonCard } from "./sharing/writer";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -491,18 +491,14 @@ type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
 const YOU_CARD: PersonCard = { key: "you", id: null };
 
 /** Whose card an event goes in on a team's side: a team member's mark first;
- *  then Wenlan's own jobs and tools with no name share one card; any other
- *  tool ran on this computer and is yours. */
+ *  otherwise as page history reads the writer: a tool on this computer is yours, and Wenlan and writers with no name share one card. */
 function personCard(name: string, context: Parameters<typeof activityTeammate>[1]): PersonCard | null {
   const teammate = activityTeammate(name, context);
   if (teammate) return teammate;
-  if (isThePerson(name)) return YOU_CARD;
-  // `tool:<name>` is kept whole: a tool that named itself, even "terminal" or "wenlan", is yours.
-  const bare = name.trim().replace(/^ai:/, "");
-  const base = bare.replace(SESSION_ID_TAIL, "").trim();
-  if (isAppActor(bare) || isWenlanJob(bare)) return null;
-  if (isUnplaced(name) || isUnnamedAgent(bare) || /^terminal$/i.test(base)) return null;
-  return YOU_CARD;
+  const read = resolveWriter({ agent_name: name }, context);
+  // A session tail makes no Wenlan job: `wenlan-cli:<session>` is the terminal tool.
+  const writer = read.kind === "wenlan" ? resolveWriter({ agent_name: name.trim().replace(SESSION_ID_TAIL, "") }, context) : read;
+  return writer.kind === "you" || writer.kind === "tool" ? YOU_CARD : null;
 }
 
 function byPerson(items: readonly ActivityRow[], context: Parameters<typeof activityTeammate>[1]) {
@@ -957,8 +953,8 @@ export default function ActivityFeed({
   // and their AI tools changed. Names come only from this team's own list.
   const teamContext = teamShares && spaces !== undefined && !privateActivity ? { shares: teamShares, t } : null;
   // Two people's reads never fold into one row, so neither card loses one.
-  const sameCard = (a: string, b: string) =>
-    !teamContext || personCard(a, teamContext)?.key === personCard(b, teamContext)?.key;
+  const sameCard = (a: string, b: string) => !teamContext
+    || (personCard(a, teamContext)?.key === personCard(b, teamContext)?.key && teamMark(a) === teamMark(b));
   // New and earlier fold apart, so a read from before the last visit keeps its row.
   const foldedActivities = privateActivity
     ? [true, false].flatMap((fresh) => foldReadEvents(visibleActivities.filter((item) => isNew(item) === fresh), sameActor))
