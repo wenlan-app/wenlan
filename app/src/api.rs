@@ -2823,6 +2823,34 @@ impl WenlanClient {
         .await
     }
 
+    /// Your own page saves, one entry per stored version, newest first, from
+    /// every Space: no Space header. Private Activity shows them.
+    pub async fn list_recent_version_changes(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<wenlan_types::memory::PageVersionChange>, String> {
+        #[derive(serde::Deserialize)]
+        struct Versions {
+            changes: Vec<wenlan_types::memory::PageVersionChange>,
+        }
+        let path =
+            format!("/api/pages/recent-changes?limit={limit}&per_version=true&person_only=true");
+        Ok(self.get_json::<Versions>(&path).await?.changes)
+    }
+
+    /// One stored version's whole text, as `{ version, text }`.
+    pub async fn get_page_version(
+        &self,
+        page_id: &str,
+        version: i64,
+    ) -> Result<serde_json::Value, String> {
+        let path = format!(
+            "/api/pages/{}/revisions?include=text&version={version}",
+            percent_encode_path_segment(page_id)
+        );
+        self.get_json(&path).await
+    }
+
     /// `include_text` puts each version's whole text on its history entry,
     /// so every change can be opened (UX-HIST-2).
     pub async fn get_page_revisions(
@@ -3758,6 +3786,47 @@ mod tests {
             request
         });
         (format!("http://{}", addr), handle)
+    }
+
+    #[tokio::test]
+    async fn list_recent_version_changes_asks_for_one_entry_per_version() {
+        let (base_url, request) = serve_json_once(
+            r#"{"changes":[{"page_id":"p1","title":"T","version":2,"at":10,"edited_by":"manual_edit"}],"cut_short":false}"#,
+        )
+        .await;
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+
+        let changes = client.list_recent_version_changes(100).await.unwrap();
+
+        assert_eq!((changes[0].page_id.as_str(), changes[0].version), ("p1", 2));
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with(
+                "GET /api/pages/recent-changes?limit=100&per_version=true&person_only=true "
+            ),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_page_version_asks_for_one_version_with_its_text() {
+        let (base_url, request) = serve_json_once(r#"{"version":2,"text":"body"}"#).await;
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+
+        let answer = client.get_page_version("p 1", 2).await.unwrap();
+
+        assert_eq!(answer["text"], "body");
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("GET /api/pages/p%201/revisions?include=text&version=2 "),
+            "{request}"
+        );
     }
 
     async fn read_complete_http_request(stream: &mut tokio::net::TcpStream) -> String {

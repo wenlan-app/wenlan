@@ -88,6 +88,66 @@ pub fn fold_save_runs(
     out
 }
 
+/// Folds the per-version feed's saves the way a page's history lists them
+/// ([`fold_save_runs`], per page), newest first. A folded row is its run's
+/// last version; `first_version` names where the run starts. `restored` names
+/// the versions that put an earlier one back, by page: each stays its own row.
+pub fn fold_version_changes(
+    changes: Vec<wenlan_types::PageVersionChange>,
+    restored: &HashMap<(String, i64), i64>,
+) -> Vec<wenlan_types::PageVersionChange> {
+    let mut by_page: HashMap<String, Vec<wenlan_types::PageVersionChange>> = HashMap::new();
+    for change in changes {
+        by_page
+            .entry(change.page_id.clone())
+            .or_default()
+            .push(change);
+    }
+    let mut out = Vec::new();
+    for (page_id, saves) in by_page {
+        let title = saves[0].title.clone();
+        let at_of: HashMap<i64, i64> = saves.iter().map(|save| (save.version, save.at)).collect();
+        let items = saves
+            .into_iter()
+            .map(|save| PageHistoryItem {
+                restored_from: restored.get(&(page_id.clone(), save.version)).copied(),
+                kind: kind_of_edit(&save.edited_by),
+                at: save.at,
+                version: Some(save.version),
+                edited_by: Some(save.edited_by),
+                agent: None,
+                delta_summary: None,
+                text: None,
+                source: None,
+                changed_sentences: None,
+                person_asked: None,
+                first_version: None,
+            })
+            .collect();
+        out.extend(
+            fold_save_runs(items, &[], &HashSet::new())
+                .into_iter()
+                .map(|item| wenlan_types::PageVersionChange {
+                    page_id: page_id.clone(),
+                    title: title.clone(),
+                    version: item.version.unwrap_or_default(),
+                    at: item.at,
+                    edited_by: item.edited_by.unwrap_or_default(),
+                    first_version: item.first_version,
+                    first_at: item
+                        .first_version
+                        .and_then(|first| at_of.get(&first).copied()),
+                }),
+        );
+    }
+    out.sort_by(|a, b| {
+        b.at.cmp(&a.at)
+            .then_with(|| a.page_id.cmp(&b.page_id))
+            .then_with(|| b.version.cmp(&a.version))
+    });
+    out
+}
+
 /// Sentences changed from `before` to `after`; the page's empty start when
 /// `before` is 0. `None` when either text is no longer kept.
 fn changed_between(rows: &[PageHistoryEntry], before: i64, after: Option<i64>) -> Option<u32> {

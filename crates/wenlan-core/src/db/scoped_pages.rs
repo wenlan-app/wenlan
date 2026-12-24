@@ -18,6 +18,15 @@ pub struct PageSourceSet {
 
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
+/// Narrows the per-version feed to the person's own saves on pages not
+/// archived: the writers the app reads as you, and `person_create`.
+const PERSON_SAVES_SQL: &str = " AND p.status = 'active' \
+    AND h.edited_by IN ('person', 'human', 'manual_edit', 'fs_edit', 'own_device', 'person_create')";
+
+/// How many of the person's newest saves are folded for the feed. Past it the
+/// list reads as cut short; a run reaching beyond it starts at the bound.
+const PERSON_SAVES_SCAN: i64 = 5_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedPageVersion {
     pub workspace: Option<String>,
@@ -268,6 +277,116 @@ impl MemoryDB {
             edited_by: row.get(4).unwrap_or_default(),
             created_at: row.get(5).unwrap_or(0),
         }))
+    }
+
+    /// Pages in the caller's scope that have stored versions: the candidates a
+    /// caller runs its visibility check over before listing their versions.
+    pub async fn list_versioned_page_ids_scoped(
+        &self,
+        scope: &ReadScope,
+        person_only: bool,
+    ) -> Result<Vec<String>, WenlanError> {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 1);
+        let sql = format!(
+            "SELECT DISTINCT h.page_id FROM page_history h JOIN pages p ON p.id = h.page_id \
+             WHERE p.status IN ('active', 'archived'){person_sql}{scope_sql}",
+            person_sql = if person_only { PERSON_SAVES_SQL } else { "" }
+        );
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, scope_value.into_iter().collect::<Vec<_>>())
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+        {
+            ids.push(row.get::<String>(0).unwrap_or_default());
+        }
+        Ok(ids)
+    }
+
+    /// The newest stored page versions of `page_ids` within the caller's scope,
+    /// one entry per version. Reads `limit + 1` rows so `cut_short` is true
+    /// exactly when more than `limit` rows exist among those pages. With
+    /// `person_only` the person's saves are folded into runs as page history
+    /// lists them (UX-HIST-3) before the limit, so `limit` counts runs.
+    pub async fn list_recent_version_changes_scoped(
+        &self,
+        limit: i64,
+        scope: &ReadScope,
+        page_ids: &[String],
+        person_only: bool,
+    ) -> Result<
+        (
+            Vec<wenlan_types::PageVersionChange>,
+            bool,
+            HashMap<String, ScopedPageVersion>,
+        ),
+        WenlanError,
+    > {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 3);
+        let sql = format!(
+            "SELECT h.page_id, p.title, h.version, h.created_at, h.edited_by, p.workspace, p.version, p.incarnation \
+             FROM page_history h JOIN pages p ON p.id = h.page_id \
+             WHERE p.status IN ('active', 'archived'){person_sql} \
+             AND h.page_id IN (SELECT CAST(value AS TEXT) FROM json_each(?2)){scope_sql} \
+             ORDER BY h.created_at DESC, h.page_id ASC, h.version DESC LIMIT ?1",
+            person_sql = if person_only { PERSON_SAVES_SQL } else { "" }
+        );
+        let ids_json = serde_json::to_string(page_ids)
+            .map_err(|e| WenlanError::VectorDb(format!("serialize feed page ids: {e}")))?;
+        // Folding needs a page's saves back to a run's start, so the
+        // person's newest saves are read up to a bound, not just `limit`.
+        let read = if person_only {
+            PERSON_SAVES_SCAN
+        } else {
+            limit + 1
+        };
+        let mut params = vec![libsql::Value::Integer(read), libsql::Value::Text(ids_json)];
+        params.extend(scope_value);
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(&sql, params).await.map_err(|e| {
+            WenlanError::VectorDb(format!("list_recent_version_changes_scoped: {e}"))
+        })?;
+        let mut changes = Vec::new();
+        let mut snapshot = HashMap::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+        {
+            let page_id = row.get::<String>(0).unwrap_or_default();
+            snapshot
+                .entry(page_id.clone())
+                .or_insert_with(|| ScopedPageVersion {
+                    workspace: row
+                        .get::<Option<String>>(5)
+                        .unwrap_or(None)
+                        .filter(|workspace| workspace != super::UNFILED_SPACE_ID),
+                    version: row.get(6).unwrap_or_default(),
+                    incarnation: row.get(7).unwrap_or_default(),
+                });
+            changes.push(wenlan_types::PageVersionChange {
+                page_id,
+                title: row.get(1).unwrap_or_default(),
+                version: row.get(2).unwrap_or_default(),
+                at: row.get(3).unwrap_or_default(),
+                edited_by: row.get(4).unwrap_or_default(),
+                first_version: None,
+                first_at: None,
+            });
+        }
+        let scan_full = person_only && changes.len() as i64 >= read;
+        if person_only {
+            let restored = restored_versions(&conn, &changes).await?;
+            changes = crate::page_history::fold_version_changes(changes, &restored);
+        }
+        let cut_short = scan_full || changes.len() as i64 > limit;
+        changes.truncate(limit as usize);
+        Ok((changes, cut_short, snapshot))
     }
 
     /// A member may introduce a new page, or upload to an existing published
@@ -2169,4 +2288,50 @@ pub fn is_topic_label(label: &str) -> bool {
         }
     }
     true
+}
+
+/// The versions of the feed's pages that put an earlier one back, read from
+/// each page's changelog (`restored_from`), keyed by page and version.
+async fn restored_versions(
+    conn: &libsql::Connection,
+    changes: &[wenlan_types::PageVersionChange],
+) -> Result<HashMap<(String, i64), i64>, WenlanError> {
+    let ids: std::collections::BTreeSet<&str> = changes
+        .iter()
+        .map(|change| change.page_id.as_str())
+        .collect();
+    let mut restored = HashMap::new();
+    if ids.is_empty() {
+        return Ok(restored);
+    }
+    let ids_json = serde_json::to_string(&ids)
+        .map_err(|e| WenlanError::VectorDb(format!("serialize restored page ids: {e}")))?;
+    let mut rows = conn
+        .query(
+            "SELECT id, changelog FROM pages \
+             WHERE id IN (SELECT CAST(value AS TEXT) FROM json_each(?1))",
+            vec![libsql::Value::Text(ids_json)],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("restored versions: {e}")))?;
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+    {
+        let page_id = row.get::<String>(0).unwrap_or_default();
+        let log = row.get::<String>(1).unwrap_or_default();
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&log).unwrap_or_default();
+        for entry in entries {
+            if let (Some(version), Some(from)) = (
+                entry.get("version").and_then(serde_json::Value::as_i64),
+                entry
+                    .get("restored_from")
+                    .and_then(serde_json::Value::as_i64),
+            ) {
+                restored.insert((page_id.clone(), version), from);
+            }
+        }
+    }
+    Ok(restored)
 }

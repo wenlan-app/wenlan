@@ -66,7 +66,7 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     case "set_traffic_lights_visible": case "set_editor_composing": case "set_setup_completed": case "set_ui_language": return null;
     case "list_agent_activity": return context.activityRows;
     case "list_agents": return [{ id: "agent-claude-code", name: "claude-code", display_name: "Claude Code", agent_type: "claude-code", description: null, enabled: true, trust_level: "full", last_seen_at: 1_783_728_000, memory_count: context.memoryCount, created_at: 1_783_728_000, updated_at: 1_783_728_000 }];
-    case "search_pages": case "search_entities_cmd": case "list_recent_retrievals": case "list_recent_changes": case "list_recent_memories": case "list_unconfirmed_memories": case "list_recent_pages": case "list_onboarding_milestones": case "list_pending_revisions": case "get_pending_contradictions": return [];
+    case "search_pages": case "search_entities_cmd": case "list_recent_retrievals": case "list_recent_changes": case "list_recent_version_changes": case "list_recent_memories": case "list_unconfirmed_memories": case "list_recent_pages": case "list_onboarding_milestones": case "list_pending_revisions": case "get_pending_contradictions": return [];
     case "get_memory_stats_cmd": return { total: context.memoryCount, new_today: 0, confirmed: context.memoryCount, domains: [], by_type: [] };
     case "get_home_stats": return { total: context.memoryCount, new_today: 0, confirmed: context.memoryCount, total_ingested: 0, active_insights: 0, distilled_today: 0, distilled_all: 0, sources_archived: 0, times_served_today: 0, words_saved_today: 0, times_served_week: 0, words_saved_week: 0, times_served_all: 0, words_saved_all: 0, corrections_active: 0, top_memories: [] };
     // The sidebar status line mounts on EVERY page, so an unregistered
@@ -171,6 +171,7 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     case "list_communities": return { schema_version: COMMUNITY_READ_SCHEMA_VERSION, communities: [], next_cursor: null };
     case "list_community_members": return { schema_version: COMMUNITY_READ_SCHEMA_VERSION, members: [], next_cursor: null };
     case "get_page_revisions": return { page_id: optionalString(args, "pageId") ?? "", current_version: 1, user_edited: false, entries: [] };
+    case "get_page_version": return { version: 1, text: null };
     // Settings export: a fixture writes no folder, so it reports an empty bundle.
     case "export_pages_as_okf": return { exported: 0, skipped: 0, failed: 0 };
     // No Obsidian vaults on a fixture computer and none linked yet.

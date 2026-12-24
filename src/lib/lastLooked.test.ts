@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { activityVisitStart, forgetPagesShown, LAST_LOOKED_STORAGE_PREFIX, markPageShown, pageLastShown, subscribeLastLooked } from "./lastLooked";
+import { activityVisitStart, forgetPagesShown, isNewSave, LAST_LOOKED_STORAGE_PREFIX, markPageShown, markSavesShown, pageLastShown, subscribeLastLooked } from "./lastLooked";
 
 const key = `${LAST_LOOKED_STORAGE_PREFIX}private\npage`;
 
@@ -15,6 +15,15 @@ describe("last looked persistence", () => {
 
     forgetPagesShown();
     expect(activityVisitStart()).toBeUndefined();
+  });
+
+  it("keeps a visit's new saves for the tab, until the next person", () => {
+    markSavesShown([]);
+    markSavesShown(["page:2"]);
+    expect(isNewSave("page:2")).toBe(true);
+
+    forgetPagesShown();
+    expect(isNewSave("page:2")).toBe(false);
   });
 
   it("keeps page versions independent by side", () => {

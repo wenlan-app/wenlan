@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPageRevisions, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
+import { getPageRevisions, getPageVersion, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { historyItemLabel, historyItemQuote } from "./historyItems";
 import { PageChangeView } from "./PageChangeView";
@@ -18,6 +18,8 @@ interface HistoryChangeDialogProps {
   shares?: readonly SharedStatus[];
   /** Shown beside Close, such as a way back to the text before the change. */
   action?: ReactNode;
+  /** Read only the versions before `item.first_version` (else `item.version`) and `item.version`, for an entry with no history beside it. */
+  exact?: boolean;
   /** The title, when the opener already names who made the change: the page line's writer. */
   title?: string;
 }
@@ -59,17 +61,32 @@ export function historyTexts(
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title, exact = false }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
-  const textsQuery = useQuery({
+  const historyQuery = useQuery({
     queryKey: ["page-revisions-text", pageId],
     queryFn: () => getPageRevisions(pageId, true),
     staleTime: 30_000,
     retry: false,
+    enabled: !exact,
   });
+  // A run of saves compares from before its first save.
+  const firstVersion = item.first_version ?? item.version!;
+  const versionsQuery = useQuery({
+    queryKey: ["page-version-texts", pageId, firstVersion, item.version],
+    // Version 1 has nothing before it.
+    queryFn: async () => ({
+      before: firstVersion === 1 ? "" : await getPageVersion(pageId, firstVersion - 1),
+      after: await getPageVersion(pageId, item.version!),
+    }),
+    staleTime: 30_000,
+    retry: false,
+    enabled: exact,
+  });
+  const textsQuery = exact ? versionsQuery : historyQuery;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -77,10 +94,10 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
     return () => previous?.focus?.();
   }, []);
 
-  const texts = useMemo(
-    () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item) : null),
-    [textsQuery.data, item],
-  );
+  const texts = useMemo(() => {
+    if (exact) return versionsQuery.data ?? null;
+    return historyQuery.data ? historyTexts(historyQuery.data.history ?? [], item) : null;
+  }, [exact, versionsQuery.data, historyQuery.data, item]);
 
   // A long page opens at the start of its first change, not at its top; when that change is taller than the view,
   // its first changed word comes into view too. Struck-through text the change left alone is also a <del>, so the

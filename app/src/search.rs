@@ -7774,6 +7774,16 @@ pub async fn get_page_revisions(
         .await
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_page_version(
+    state: tauri::State<'_, State>,
+    page_id: String,
+    version: i64,
+) -> Result<serde_json::Value, String> {
+    let client = daemon_client(&state).await;
+    client.get_page_version(&page_id, version).await
+}
+
 #[tauri::command]
 pub async fn list_orphan_links(
     state: tauri::State<'_, State>,
@@ -9189,6 +9199,15 @@ pub async fn list_recent_changes(
     client
         .list_recent_changes(limit.unwrap_or(10), space.as_deref())
         .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_recent_version_changes(
+    state: tauri::State<'_, State>,
+    limit: i64,
+) -> Result<Vec<wenlan_types::memory::PageVersionChange>, String> {
+    let client = daemon_client(&state).await;
+    client.list_recent_version_changes(limit).await
 }
 
 #[tauri::command]

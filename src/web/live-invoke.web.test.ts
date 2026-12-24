@@ -179,6 +179,15 @@ describe("owner web settings mappings", () => {
     };
   }
 
+  it("reads the per-version change list and one exact version", async () => {
+    const change = { page_id: "p1", version: 2 };
+    const last = stubDaemon({ changes: [change], cut_short: false });
+    await expect(liveInvoke("list_recent_version_changes", { limit: 100 })).resolves.toEqual([change]);
+    expect(last().url).toBe("/api/pages/recent-changes?limit=100&per_version=true&person_only=true");
+    await liveInvoke("get_page_version", { page_id: "p 1", version: 2 });
+    expect(last().url).toBe("/api/pages/p%201/revisions?include=text&version=2");
+  });
+
   it("previews and removes only the folders the person confirmed", async () => {
     const last = stubDaemon({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
     await expect(liveInvoke("skills_remove_preview", { name: "a", tool: "codexcli" })).resolves.toEqual({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });

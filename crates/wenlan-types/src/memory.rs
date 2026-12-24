@@ -501,6 +501,23 @@ pub struct PageChange {
     pub agent: Option<String>,
 }
 
+/// One stored page version in the per-version recent changes feed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PageVersionChange {
+    pub page_id: String,
+    pub title: String,
+    pub version: i64,
+    pub at: i64,
+    pub edited_by: String,
+    /// For the person's saves listed as one change (UX-HIST-3): the first
+    /// version of the run. `version` is its last. None for a single version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_version: Option<i64>,
+    /// For such a run: when its first save was made. None for a single version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_at: Option<i64>,
+}
+
 /// The kind of item in a recent-activity feed entry.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

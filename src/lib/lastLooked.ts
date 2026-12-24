@@ -44,11 +44,14 @@ export function markPageShown(side: string, id: string, version: number): void {
 // Where this visit to private Activity starts: the newest event seen when it
 // began. Kept per tab, so Back, refresh and links show the same things as new.
 const VISIT_KEY = `${LAST_LOOKED_STORAGE_PREFIX}activity-visit`;
+// The saves first shown during this visit, which stay new until the next one.
+const VISIT_SAVES_KEY = `${LAST_LOOKED_STORAGE_PREFIX}activity-visit-saves`;
 
 /** Starts a new visit: what has been seen by now is no longer new. */
 export function moveActivityVisit(): number | undefined {
   const seen = pageLastShown("private", "activity-id");
   try {
+    globalThis.sessionStorage.removeItem(VISIT_SAVES_KEY);
     globalThis.sessionStorage.setItem(VISIT_KEY, String(seen ?? ""));
   } catch {
     // Storage blocked: every opening starts its own visit.
@@ -65,6 +68,37 @@ export function activityVisitStart(): number | undefined {
     // Storage blocked: nothing was kept.
   }
   return moveActivityVisit();
+}
+
+function visitSaves(): string[] {
+  try {
+    return globalThis.sessionStorage.getItem(VISIT_SAVES_KEY)?.split("\n") ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a save (`page:version`) is new to this visit. A save has no growing
+ * number to compare, so each is marked when first shown. None is new until
+ * saves were listed once, or the first list would be new from end to end.
+ */
+export function isNewSave(id: string): boolean {
+  return visitSaves().includes(id)
+    || (pageLastShown("private", "activity-saves") !== undefined && pageLastShown("private", id) === undefined);
+}
+
+/** Records the saves now on screen as seen. */
+export function markSavesShown(ids: string[]): void {
+  const fresh = new Set([...visitSaves(), ...ids.filter(isNewSave)]);
+  try {
+    globalThis.sessionStorage.setItem(VISIT_SAVES_KEY, [...fresh].join("\n"));
+  } catch {
+    // Storage blocked: nothing is kept.
+  }
+  for (const id of [...ids, "activity-saves"]) {
+    if (pageLastShown("private", id) === undefined) markPageShown("private", id, 0);
+  }
 }
 
 /**
@@ -88,6 +122,7 @@ export function forgetActivitySeenAbove(newest: number, seen: number): boolean {
 export function forgetPagesShown(): void {
   try {
     globalThis.sessionStorage.removeItem(VISIT_KEY);
+    globalThis.sessionStorage.removeItem(VISIT_SAVES_KEY);
     const storage = globalThis.localStorage;
     // Read every key first: removing one moves the others' places.
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
