@@ -13543,7 +13543,7 @@ mod tests {
         let tools = make_server(TransportMode::Stdio, "agent", None).visible_tools();
         for (tool_name, fields) in [
             ("lint_repair_prepare", &["choice"][..]),
-            ("lint_repair_verify", &["general_report", "deep_report"][..]),
+            ("lint_repair_verify", &["next_apply"][..]),
         ] {
             let tool = tools
                 .iter()
@@ -13559,6 +13559,12 @@ mod tests {
                 assert!(
                     schema.is_object() && advertises_object(schema, tool.input_schema.as_ref()),
                     "{tool_name}.{field} must advertise a JSON object, got {schema}"
+                );
+            }
+            for kept in ["general_report", "deep_report"] {
+                assert!(
+                    !properties.contains_key(kept),
+                    "{tool_name}.{kept}: lint gives a tool no report to pass"
                 );
             }
         }
