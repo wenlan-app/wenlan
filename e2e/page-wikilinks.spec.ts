@@ -221,7 +221,7 @@ test("Escape from the keyboard preview returns to the same editable source link"
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("resolved link syntax is concealed outside its active editing range without changing source", async ({ page }) => {
+test("resolved link syntax shows only once the arrow keys reach it, without changing source", async ({ page }) => {
   const { editor } = await openSourcePage(page);
   const resolved = "[[Target Link|target alias]]";
   const sourceToken = await editor.evaluate((element) => {
@@ -241,7 +241,7 @@ test("resolved link syntax is concealed outside its active editing range without
 
   await editor.evaluate((element, from) => {
     const view = (element as CodeMirrorContent).cmTile?.root?.view;
-    view?.dispatch({ selection: { anchor: from + 4 } });
+    view?.dispatch({ selection: { anchor: from }, userEvent: "select" });
     view?.focus();
   }, sourceToken.from);
   await expect(editor).toContainText(resolved);
@@ -249,7 +249,7 @@ test("resolved link syntax is concealed outside its active editing range without
 
   await editor.evaluate((element, to) => {
     const view = (element as CodeMirrorContent).cmTile?.root?.view;
-    view?.dispatch({ selection: { anchor: to } });
+    view?.dispatch({ selection: { anchor: to + 1 } });
     view?.focus();
   }, sourceToken.to);
   await expect(editor).not.toContainText(resolved);
@@ -268,13 +268,13 @@ test("completing a resolved wikilink conceals syntax as soon as the caret passes
   const tokenFrom = expected.indexOf("[[Target Link|completed]]");
   await editor.evaluate((element, from) => {
     const view = (element as CodeMirrorContent).cmTile?.root?.view;
-    view?.dispatch({ selection: { anchor: from + 4 } });
+    view?.dispatch({ selection: { anchor: from }, userEvent: "select" });
     view?.focus();
   }, tokenFrom);
   await expect(editor).toContainText("[[Target Link|completed]]");
   expect(await editorSource(editor)).toBe(expected);
 
-  await moveCaretToDocumentEnd(editor);
+  await editor.press("ControlOrMeta+Home");
   await expect(editor).not.toContainText("[[Target Link|completed]]");
   expect(await editorSource(editor)).toBe(expected);
 });
@@ -302,8 +302,8 @@ test("native drag selection and Alt-click on a concealed link remain editing act
     && (call.args as { id?: string } | undefined)?.id === TARGET_ID)).toBe(false);
 
   await link.click({ modifiers: ["Alt"] });
-  await expect(editor).toBeVisible();
-  await expect(editor).toContainText("[[Target Link|target alias]]");
+  await expect(editor).toBeFocused();
+  await expect(editor).not.toContainText("[[Target Link|target alias]]");
   expect(await sameEditorSession(editor)).toBe(true);
   expect(await editorSource(editor)).toBe(INITIAL_SOURCE);
   expect(controller.calls().some((call) => call.command === "get_page_explicit_browse"

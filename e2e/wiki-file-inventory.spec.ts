@@ -1,46 +1,61 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import { openDocsFolder, sectionList, showWikiFolders } from "./helpers/wikiWorkspace";
+import { docsTree, openDocsFolder, openSection, showWikiFolders } from "./helpers/wikiWorkspace";
 import { expectEditorSource } from "./helpers/markdownEditor";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 const labels = {
- en:{all:"All pages",back:"Back",newFolder:"New folder",folderName:"Folder name",create:"Create",new:"New",newPage:"New page",empty:"This folder has no pages yet.",folders:"Folders"},
+ en:{folderName:"Folder name",create:"Create",newPage:"New page"},
 };
 for (const locale of ["en"] as const) for (const width of [1280,375]) {
  test(`real directories and reading workspace/history agree ${locale} ${width}`,async({page})=>{
   const copy=labels[locale]; const errors=collectBrowserErrors(page);
   await page.setViewportSize({width,height:800});
   const runtime=await installTauriMock(page,{locale,rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
-  await page.goto("/");const list=await showWikiFolders(page);await expect(page.locator(".wiki-workspace")).toBeVisible();
-  // Folders are cards on the Docs list; a card opens that folder's own pages.
-  await list.getByRole("button",{name:"Work",exact:true}).click();
-  await expect(list.getByRole("heading",{level:1,name:"Work",exact:true})).toBeVisible();
-  await expect(list.getByRole("button",{name:"Research",exact:true})).toBeVisible();
-  await expect(list.getByRole("button",{name:/Fixture architecture$/})).toBeVisible();
-  await expect(list.getByRole("button",{name:/Why fixtures stay deterministic$/})).toHaveCount(0);
-  await expect(list.getByRole("table")).toHaveCount(0);
-  await expect(list.locator(".wiki-page-link, .asset-card")).toHaveCount(0);
-  await expect(page.getByTestId("asset-lens-cards")).toHaveCount(0);
-  await list.getByRole("button",{name:/Fixture architecture$/}).click();
+  await page.goto("/");const tree=await showWikiFolders(page);await expect(page.locator(".wiki-workspace")).toBeVisible();
+  // The tree is the one list of folders and pages (UX-FIND-4); a folder opens in place.
+  const work=await openDocsFolder(page,"Work");
+  await expect(work.getByRole("button",{name:"Research",exact:true})).toBeVisible();
+  await expect(tree.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
+  await expect(tree.getByRole("button",{name:"Open Why fixtures stay deterministic",exact:true})).toHaveCount(0);
+  const start=page.locator(".section-list-start");
+  if(width===1280){
+   await expect(start.getByRole("button",{name:copy.newPage,exact:true})).toBeVisible();
+   await expect(page.locator(".section-list-folders")).toBeHidden();
+  } else {
+   await expect(start).toBeHidden();
+   // The narrow window keeps the folder cards; an empty folder says so.
+   await page.locator(".wiki-workspace-folders-toggle").click();
+   await page.locator('.section-list-folders > li[data-folder-path="Empty"] > button').click();
+   await expect(page.getByText("This folder has no pages yet.",{exact:true})).toBeVisible();
+   await showWikiFolders(page);
+  }
+  await tree.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
   const editor=page.locator(".cm-content[contenteditable=true]");
   await expect(editor).toContainText("Fixture architecture");
   // The open page lights its own row under Recent (the wide window shows the left side).
   if(width===1280) await expect(page.locator('.notes-rail-nav [aria-current="page"]')).toHaveText(/Fixture architecture/);
   await expect(page.locator(".notes-rail-nav .notes-inventory-page")).toHaveCount(0);
-  await page.locator(".workspace-history-navigation").getByRole("button",{name:copy.back,exact:true}).click();
-  // Back returns to the folder the page was opened from.
-  await expect(list.getByRole("heading",{level:1,name:"Work",exact:true})).toBeVisible();
-  await expect(list.getByRole("button",{name:/Fixture architecture$/})).toBeVisible();
-  await list.locator(".section-list-back").click();
-  await list.getByRole("button",{name:"Empty",exact:true}).click();
-  await expect(list.getByText(copy.empty,{exact:true})).toBeVisible();
-  await list.getByRole("button",{name:copy.new,exact:true}).click();
-  await page.getByRole("menuitem",{name:copy.newFolder,exact:true}).click();
-  await expect(list.getByRole("textbox",{name:copy.folderName,exact:true})).toBeFocused();
-  await list.getByRole("textbox",{name:copy.folderName,exact:true}).fill("New child");
-  await list.getByRole("button",{name:copy.create,exact:true}).click();
-  await expect(list.getByRole("button",{name:"New child",exact:true})).toBeVisible();
+  if(width===375){
+   // In a narrow window the row itself brings the waiting tree in.
+   await expect(tree).toBeHidden();
+   await page.locator("[data-sidebar-toggle]").first().click();
+   await page.locator(".notes-rail-nav").getByRole("button",{name:"Pages",exact:true}).click();
+   await expect(tree).toBeVisible();
+  }
+  // Leaving for Rules and clicking Pages again opens the same page.
+  await openSection(page,"rules");await openSection(page,"docs");
+  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
+  // With its tab closed, Pages still finds the page read last.
+  await page.getByRole("button",{name:"Close Fixture architecture",exact:true}).click();
+  await openSection(page,"docs");
+  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
+  await openDocsFolder(page,"Empty");
+  await tree.locator('li[data-folder-path="Empty"]').getByRole("button",{name:"New folder in Empty",exact:true}).click();
+  await expect(tree.getByRole("textbox",{name:copy.folderName,exact:true})).toBeFocused();
+  await tree.getByRole("textbox",{name:copy.folderName,exact:true}).fill("New child");
+  await tree.getByRole("button",{name:copy.create,exact:true}).click();
+  await expect(tree.getByRole("button",{name:"New child",exact:true})).toBeVisible();
   expect(runtime.calls().filter(call=>call.command==="knowledge_folder_create")).toMatchObject([{args:{parentPath:"Empty",name:"New child"}}]);
   expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
   expect(await page.locator("body").evaluate(el=>el.scrollWidth<=window.innerWidth)).toBe(true);
@@ -50,7 +65,7 @@ test("an existing folder-and-Space draft survives reload, then auto-finalizes an
  const errors=collectBrowserErrors(page);
  const runtime=await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
  await page.goto("/");await showWikiFolders(page);await expect(page.locator(".wiki-workspace")).toBeVisible();
- const sidebar=sectionList(page,"docs");
+ const sidebar=docsTree(page);
  // Seed a previously saved draft with both scopes. The current New-note form
  // inherits Space only from Space-origin creation and no longer edits Space.
  const draftId="page_10000000-0000-4000-8000-000000000001";
@@ -103,9 +118,9 @@ test("an existing folder-and-Space draft survives reload, then auto-finalizes an
  // The moved page is listed in its new folder and no longer in the old one.
  await openDocsFolder(page,"Reading");
  await expect(sidebar.getByRole("button",{name:"Open Folder draft after reload",exact:true})).toBeVisible();
- await openDocsFolder(page,"Work");
- await expect(sidebar.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
- await expect(sidebar.getByRole("button",{name:"Open Folder draft after reload",exact:true})).toHaveCount(0);
+ const work=await openDocsFolder(page,"Work");
+ await expect(work.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
+ await expect(work.getByRole("button",{name:"Open Folder draft after reload",exact:true})).toHaveCount(0);
  expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
 });
 
@@ -113,9 +128,9 @@ test("old daemon keeps every page available and disables unsupported folder oper
   const errors = collectBrowserErrors(page);
   await installTauriMock(page, { locale: "en", rawActions: [], fixture: createReviewDecisionFixture("wiki-folders"), failures: [{command:"knowledge_folders_list",message:"Unknown command",times:100}] });
   await page.goto("/");await showWikiFolders(page);await expect(page.locator(".wiki-workspace")).toBeVisible();
-  const sidebar = sectionList(page, "docs");
+  const sidebar = docsTree(page);
   await expect(sidebar.getByText("Folder browsing is unavailable. All pages are still accessible.")).toBeVisible();
-  await sidebar.getByRole("button",{name:"New",exact:true}).click();
+  await page.locator(".wiki-workspace-new").click();
   await expect(page.getByRole("menuitem",{name:/^New folder/})).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(sidebar.getByRole("button",{name:"Work",exact:true})).toHaveCount(0);
@@ -168,7 +183,27 @@ test("actual file-save failure survives Main navigation and safely replays the s
  },args.id)).toMatchObject({id:args.id,version:args.expectedVersion+1,storage_path:`Work/${args.id}.md`});
 });
 
-test("browsing folders in the Docs list keeps a page open beside it in the same editor session", async ({ page }) => {
+test("Pages clicked before the pages have listed still opens the page read last",async({page})=>{
+  await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders"),preserveLocalStorage:true});
+  await page.goto("/");
+  const work=await openDocsFolder(page,"Work");
+  await work.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
+  await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Fixture architecture");
+  await openSection(page,"rules");
+  await page.addInitScript(()=>{
+    // Hold the list of pages back until the test lets it go.
+    const waiting=new Promise<void>(done=>{(window as any).__listPages=done;});
+    const internals=window.__TAURI_INTERNALS__ as any,invoke=internals.invoke;
+    internals.invoke=async(command:string,...rest:unknown[])=>{if(command==="list_pages") await waiting;return invoke(command,...rest);};
+  });
+  await page.reload();
+  await page.locator(".notes-rail-nav").getByRole("button",{name:"Pages",exact:true}).click();
+  await expect(page.locator(".section-list-start")).toBeVisible();
+  await page.evaluate(()=>(window as any).__listPages());
+  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
+});
+
+test("browsing folders in the Docs tree keeps a page open beside it in the same editor session", async ({ page }) => {
   await page.setViewportSize({width:1440,height:900});
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
   await page.goto("/");
@@ -182,27 +217,48 @@ test("browsing folders in the Docs list keeps a page open beside it in the same 
   const editor=right.locator(".cm-content[contenteditable=true]");
   await expect(editor).toContainText("Decision: keep review fixtures deterministic.");
   await editor.evaluate(el=>el.setAttribute("data-session-proof","same"));
-  // Going through folders in the list never replaces the editor beside it.
+  // Going through folders in the tree never replaces the editor beside it.
   list=await openDocsFolder(page,"Work");
   await expect(list.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
-  await list.locator(".section-list-back").click();
-  await expect(list.getByRole("button",{name:"Work",exact:true})).toBeVisible();
+  // Pages brought back the page read last on this side, not in the group beside it.
+  await expect(page.locator('.note-group-frame[data-note-group-id="primary"]').getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
   await expect(editor).toHaveAttribute("data-session-proof","same");
 });
 
-test("a folder card opens its own pages and an empty folder says so", async ({ page }) => {
+test("Cmd-click adds a tab beside the open page, and the middle button closes one", async ({ page }) => {
   await page.setViewportSize({width:1280,height:900});
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
-  await page.goto("/");const directory=await showWikiFolders(page);
-  const work=directory.getByRole("button",{name:"Work",exact:true});await work.focus();await work.press("Enter");
-  await expect(directory.getByRole("button",{name:/Fixture architecture$/})).toBeVisible();
-  await directory.getByRole("button",{name:"Research",exact:true}).click();
-  await expect(directory.getByRole("button",{name:/Why fixtures stay deterministic$/})).toBeVisible();
-  // Nothing in the list expands or collapses (UX-FIND-4).
-  await expect(directory.locator("[aria-expanded]:not([aria-haspopup])")).toHaveCount(0);
-  await directory.getByRole("button",{name:/Why fixtures stay deterministic$/}).click();
+  await page.goto("/");const tree=await showWikiFolders(page);
+  await tree.getByRole("button",{name:"Work",exact:true}).click();
+  const row=tree.getByRole("button",{name:/Fixture architecture$/});
+  // As close as in Notion and Obsidian; the hidden folder button still opens up on focus.
+  expect((await row.boundingBox())!.height).toBe(30);
+  const newFolder=tree.getByRole("button",{name:"New folder in Research",exact:true});
+  expect((await newFolder.boundingBox())!.width).toBeLessThan(2);
+  await newFolder.focus();
+  expect((await newFolder.boundingBox())!.width).toBe(32);
+  await row.click();
+  await tree.getByRole("button",{name:"Research",exact:true}).click();
+  const architecture=page.getByRole("tab",{name:"Fixture architecture",exact:true});
+  const why=page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true});
+  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click({modifiers:["Meta"]});
+  await expect(why).toHaveAttribute("aria-selected","true");
+  await expect(architecture).toBeVisible();
+  // A kept tab: the next plain click does not take its place.
+  await expect(page.locator('.note-tab[data-active="true"]')).not.toHaveAttribute("data-preview","true");
+  await why.click({button:"middle"});
+  await expect(why).toHaveCount(0);
+  await expect(architecture).toHaveAttribute("aria-selected","true");
+});
+
+test("a folder opens from the keyboard and lists its pages in place", async ({ page }) => {
+  await page.setViewportSize({width:1280,height:900});
+  await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
+  await page.goto("/");const tree=await showWikiFolders(page);
+  const work=tree.getByRole("button",{name:"Work",exact:true});await work.focus();await work.press("Enter");
+  await expect(tree.getByRole("button",{name:/Fixture architecture$/})).toBeVisible();
+  await tree.getByRole("button",{name:"Research",exact:true}).click();
+  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click();
   await expect(page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true})).toHaveAttribute("aria-selected","true");
   await expect(page.locator(".cm-content")).toContainText("Decision: keep review fixtures deterministic.");
-  await openDocsFolder(page,"Empty");
-  await expect(directory.getByText("This folder has no pages yet.",{exact:true})).toBeVisible();
 });
