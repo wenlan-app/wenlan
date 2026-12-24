@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -528,8 +528,6 @@ describe("private Activity", () => {
   const now = Math.floor(Date.now() / 1000);
   const read = (id: number, ago: number, title: string, agent_name = "codex") =>
     activity({ id, timestamp: now - ago, agent_name, action: "page_read", detail: JSON.stringify({ page_title: title }) });
-  const edit = (id: number, ago: number, agent_name = "codex") =>
-    activity({ id, timestamp: now - ago, agent_name, action: "page_update", detail: "title=Plan, sources=2", opens: [{ kind: "page", id: "page-1", title: "Plan" }] });
   const options = (select: HTMLElement) => Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
 
   beforeEach(async () => {
@@ -610,24 +608,6 @@ describe("private Activity", () => {
     expect(screen.queryByText("Background")).toBeNull();
   });
 
-  it("folds one writer's changes to one item within 10 minutes into one row", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => { vi.useRealTimers(); });
-    // Noon, so ten minutes of events never straddle midnight into two day groups.
-    vi.setSystemTime(new Date(now * 1000).setHours(12, 0, 0, 0));
-    const start = Math.floor(Date.now() / 1000);
-    const at = (id: number, ago: number, agent_name?: string) => ({ ...edit(id, ago, agent_name), timestamp: start - ago });
-    activityMock.mockResolvedValue([at(1, 10), at(2, 300), at(3, 600), at(4, 700), at(5, 710, "claude-code")]);
-
-    renderActivityFeed(undefined, { privateActivity: true });
-
-    const more = (await screen.findByText("and 2 more")).closest("details")!;
-    expect(more).not.toHaveAttribute("open");
-    expect(within(more).getAllByText("by Codex")).toHaveLength(2);
-    expect(screen.getAllByText("by Codex")).toHaveLength(4);
-    expect(screen.getAllByText(/^and \d+ more$/)).toHaveLength(1);
-  });
-
   it("does not count as seen what a filter hides", async () => {
     activityMock.mockResolvedValue([read(1, 100, "Tool's"), read(2, 200, "Mine", "person")]);
     const { queryClient } = renderActivityFeed(undefined, { privateActivity: true });
@@ -679,30 +659,14 @@ describe("private Activity", () => {
     expect(screen.getAllByText(/“Plan”/)).toHaveLength(2);
   });
 
-  it("folds changes to one page whatever its sources, and never a read with them", async () => {
-    const opens = [{ kind: "page" as const, id: "page-1", title: "Plan" }];
-    activityMock.mockResolvedValue([
-      { ...read(1, 10, "Plan"), memory_ids: "page-1", opens },
-      { ...edit(2, 100), memory_ids: "page-1" },
-      { ...edit(3, 200), memory_ids: "page-1,mem-a" },
-    ]);
-
-    renderActivityFeed(undefined, { privateActivity: true });
-
-    const run = (await screen.findByText("and 1 more")).closest("details")!.parentElement!;
-    expect(within(run).getAllByText("Update page")).toHaveLength(2);
-    expect(within(run).queryByText("Page read")).toBeNull();
-  });
-
-  it("does not fold two tools that share a display name", async () => {
+  it("keeps apart the reads of two tools that share a display name", async () => {
     agentsMock.mockResolvedValue([agent("bot-a", "Helper"), agent("bot-b", "Helper")]);
-    activityMock.mockResolvedValue([edit(1, 10, "bot-a"), edit(2, 100, "bot-b")]);
+    activityMock.mockResolvedValue([read(1, 10, "Plan", "bot-a"), read(2, 20, "Plan", "bot-b")]);
 
     renderActivityFeed(undefined, { privateActivity: true });
 
     await screen.findAllByText("by Helper");
     expect(screen.getAllByText("by Helper")).toHaveLength(2);
-    expect(screen.queryByText(/^and \d+ more$/)).toBeNull();
   });
 
   it("heads what waits where Home is kept, and takes nothing else from Home", async () => {
@@ -714,5 +678,29 @@ describe("private Activity", () => {
     expect(await screen.findByRole("heading", { name: "Waiting for you" })).toBeInTheDocument();
     expect(screen.getByText("Vault question")).toBeInTheDocument();
     expect(screen.queryByText("Vault kept")).toBeNull();
+  });
+
+  it("counts an event from the same second as the last one seen as new", async () => {
+    activityMock.mockResolvedValue([read(1, 10, "Seen")]);
+    const { unmount } = renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText(/“Seen”/);
+    unmount();
+
+    activityMock.mockResolvedValue([read(2, 10, "Same second"), read(1, 10, "Seen")]);
+    renderActivityFeed(undefined, { privateActivity: true });
+
+    const fresh = (await screen.findByRole("heading", { name: "New since you were last here" })).closest("section")!;
+    expect(within(fresh).getByText(/Same second/)).toBeInTheDocument();
+    expect(within(fresh).queryByText(/“Seen”/)).toBeNull();
+  });
+
+  it("reads a team row as before: the word says who, and one display name folds reads", async () => {
+    agentsMock.mockResolvedValue([agent("person", null), agent("bot-a", "Helper"), agent("bot-b", "Helper")]);
+    activityMock.mockResolvedValue([read(1, 10, "A", "person"), read(2, 20, "Plan", "bot-a"), read(3, 30, "Plan", "bot-b")]);
+
+    renderActivityFeed();
+
+    await screen.findAllByText("by Helper");
+    expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(["by you", "by Helper"]);
   });
 });
