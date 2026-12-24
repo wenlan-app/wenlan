@@ -767,6 +767,36 @@ async fn a_short_item_set_aside_is_written_with_the_one_that_arrives_later() {
         .is_empty());
 }
 
+#[tokio::test]
+async fn a_failed_text_about_older_items_only_still_moves_the_new_one_on() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    for (id, text) in [("lp_1", BREAD_1), ("lp_2", BREAD_2)] {
+        row(&db, id, text, "claude-code", now).await;
+        let alone = Scripted::new(&format!("TOPIC: Sourdough timing\nITEMS: {id}"), BODY);
+        let done = turn(&db, &alone).await.expect("material waits");
+        assert_eq!(done.outcome, NewPageOutcome::Failed);
+    }
+    row(
+        &db,
+        "lp_3",
+        "The bicycle has a flat tyre.",
+        "codex",
+        now + 1,
+    )
+    .await;
+    // The new item is offered first, so the older two are not source 1.
+    let model = Scripted::with_subject(
+        "TOPIC: Sourdough timing\nITEMS: lp_1, lp_2, lp_3",
+        "SOURCES: 2, 3",
+        &["Bakers value consistency. It supports planning in many ways."],
+    );
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert!(!done.more);
+    assert!(turn(&db, &model).await.is_none(), "it does not start over");
+}
+
 #[test]
 fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
     let parse = |reply: &str| super::parse_sources(reply, 5);

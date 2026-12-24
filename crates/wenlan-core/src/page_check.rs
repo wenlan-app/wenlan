@@ -4,7 +4,7 @@
 //!
 //! It only counts; it does not judge meaning. Whether a page is about one
 //! thing is asked of the writer before it writes
-//! (`steep_new_automatic::pick_subject`).
+//! (`steep_new_automatic::keep_on_subject`).
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -221,6 +221,8 @@ fn passages(body: &str) -> Vec<String> {
         if let Some(heading) = heading(line).filter(|_| !in_code) {
             unsourced = OPEN_SECTIONS.contains(&heading.as_str())
                 || AI_SECTIONS.contains(&heading.as_str());
+            // An empty passage: a source named above does not reach below.
+            passages.push(String::new());
         }
         if in_code || fence || line.is_empty() || line.starts_with(['#', '|', '<']) {
             fresh = true;

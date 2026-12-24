@@ -99,6 +99,9 @@ fn a_page_that_mostly_names_no_source_is_found() {
     ] {
         assert_eq!(uncited_sentences(cited).0, 0, "{cited}");
     }
+    let next_section = "The baker keeps these close by [1]:\n- a wide steel scraper\n\n## Risks\n\
+                        - the whole loaf may collapse";
+    assert_eq!(uncited_sentences(next_section), (1, 2));
     assert_eq!(
         uncited_sentences(
             "酵頭四小時後達到高峰。[1]\n\n## 未解問題\n- 裸麥粉會不會改變時間還不清楚。"
