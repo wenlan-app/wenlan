@@ -1132,6 +1132,24 @@ pub struct RestorePageVersionRequest {
     pub person_asked: Option<String>,
 }
 
+/// Body for `POST /api/pages/{id}/fix`: the person selected a stretch of
+/// the page in the app and asks the person's own Claude Code to rewrite it
+/// as their note says ("Fix now").
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixPageRangeRequest {
+    /// The page's current version, as the app showed it.
+    pub expected_version: i64,
+    /// Where the selection starts in the page's Markdown body, in bytes.
+    pub start: usize,
+    /// Where the selection ends in the page's Markdown body, in bytes.
+    pub end: usize,
+    /// The selected Markdown, exactly as it stands between `start` and `end`.
+    pub text: String,
+    /// What the person wants changed, in their own words.
+    pub note: String,
+}
+
 /// Body for `POST /api/memory/{id}/update-page` (the human save). The edit
 /// itself is an [`UpdatePageRequest`]; the extra fields are flattened in
 /// so the wire stays one flat object.

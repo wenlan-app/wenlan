@@ -76,6 +76,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/pages/{id}/restore-version",
             post(handle_restore_page_version),
         )
+        .route("/api/pages/{id}/fix", post(fix::handle_fix_page_range))
         .route("/api/pages/{id}/review", post(handle_review_page))
         .route(
             "/api/pages/{id}/review-required",
@@ -2773,6 +2774,7 @@ pub async fn handle_update_page(
                 person_asked: None,
                 restored_from,
                 follows: false,
+                person_fix: false,
                 summary: None,
             },
         },
@@ -2919,6 +2921,7 @@ pub async fn handle_refresh_page(
         Json(req),
         None,
         private,
+        None,
     )
     .await;
     if let (Some(session), Some(db), Ok((wenlan_core::post_write::WriteOutcome::Wrote, _))) =
@@ -3069,6 +3072,7 @@ async fn space_locked_write_error(
     ServerError::from(error)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_refresh_page_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(id): Path<String>,
@@ -3077,6 +3081,9 @@ async fn handle_refresh_page_inner(
     Json(req): Json<wenlan_types::requests::RefreshPageRequest>,
     restored_from: Option<i64>,
     private: bool,
+    // A Fix now write: how many bytes at the start and at the end of the
+    // page must come through unchanged (everything outside the selection).
+    person_fix: Option<(usize, usize)>,
 ) -> Result<
     (
         wenlan_core::post_write::WriteOutcome,
@@ -3236,6 +3243,12 @@ async fn handle_refresh_page_inner(
     // `[n]` citations are checked against the sources this write names, so a
     // refused check stages and writes nothing.
     let mut req = req;
+    // A Fix now write keeps the page's sources as this read has them, so a
+    // source attached while Claude Code was answering is not dropped.
+    let fix_sent = person_fix.map(|_| {
+        req.source_memory_ids = existing.source_memory_ids.clone();
+        req.content.clone()
+    });
     let citation_scope = existing
         .space
         .as_deref()
@@ -3265,6 +3278,22 @@ async fn handle_refresh_page_inner(
         req.content = body;
         (json, summary)
     });
+    // A Fix now write lands whole or not at all: never as a card or a
+    // sentence proposal, and never changing a byte outside the selection,
+    // citation clean-up included.
+    if let (Some((head, tail)), Some(sent)) = (person_fix, fix_sent.as_deref()) {
+        let kept = |new: &str| {
+            let old = existing.content.as_str();
+            head + tail <= old.len()
+                && head + tail <= new.len()
+                && old.as_bytes()[..head] == new.as_bytes()[..head]
+                && old.as_bytes()[old.len() - tail..] == new.as_bytes()[new.len() - tail..]
+        };
+        if existing.review_required || requires_review || sent != req.content || !kept(&req.content)
+        {
+            return Err(fix::not_saved(Some(existing.version)));
+        }
+    }
     // A locked page whose write only changes sentences it already has goes
     // to the core gate, which turns each change into a sentence proposal.
     // A write the person asked for waits as one card instead: the Lock
@@ -3361,6 +3390,7 @@ async fn handle_refresh_page_inner(
                 person_asked: person_asked.clone(),
                 restored_from,
                 follows: false,
+                person_fix: person_fix.is_some(),
                 // A member's summary lands with the body, under its check.
                 summary: if private {
                     None
@@ -3452,7 +3482,8 @@ async fn handle_refresh_page_inner(
             None => {}
         }
         // A hosted refresh edits the prose without consuming local source updates.
-        if private {
+        // Nor does a Fix now: Claude Code saw one stretch, not the sources.
+        if private && person_fix.is_none() {
             let settled_revision = if result.outcome == WriteOutcome::Wrote {
                 source_revision + 1
             } else {
@@ -3656,6 +3687,7 @@ pub async fn handle_restore_page_version(
         Json(refresh),
         Some(req.version),
         true,
+        None,
     )
     .await?;
     if let (Some(session), wenlan_core::post_write::WriteOutcome::Wrote) = (&session, outcome) {
@@ -4100,6 +4132,9 @@ pub(crate) mod refresh_seam {
         }
     }
 }
+
+#[path = "page_routes/fix.rs"]
+pub mod fix;
 
 #[cfg(test)]
 #[path = "page_routes/page_routes_test.rs"]

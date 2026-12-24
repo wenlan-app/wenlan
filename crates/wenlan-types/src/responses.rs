@@ -1302,6 +1302,85 @@ impl RestorePageVersionErrorCode {
     }
 }
 
+/// Result of `POST /api/pages/{id}/fix`: the selection rewritten by Claude
+/// Code, saved as one new version credited to it. The existing put-back
+/// undoes it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FixPageRangeResponse {
+    /// The page's version with the fix in it.
+    pub version: i64,
+    /// The text that now stands where the selection was.
+    pub replacement: String,
+}
+
+/// Why `POST /api/pages/{id}/fix` wrote nothing, sent as `code` in the error
+/// body next to `error` (one plain sentence) and `current_version`. Clients
+/// switch on the code, never on the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixPageRangeErrorCode {
+    /// Only the person, in the app on this computer, may ask (403).
+    FixNotThePerson,
+    /// The page changed after the selection was made (409).
+    FixPageChanged,
+    /// The page is archived (422).
+    FixPageArchived,
+    /// The page is in a team or shared Space, or shared on its own (422).
+    FixSharedPage,
+    /// The page is locked (422).
+    FixPageLocked,
+    /// The page has citations, which this first version leaves alone.
+    FixCitedPage,
+    /// The selection is not on the page at that place, or is empty or too
+    /// long (422).
+    FixSelectionInvalid,
+    /// The note is blank or too long (422).
+    FixNoteInvalid,
+    /// Claude Code is turned off in Wenlan (422).
+    FixToolTurnedOff,
+    /// Claude Code is not installed here, or too old (503).
+    FixToolMissing,
+    /// Claude Code is not signed in (503).
+    FixToolSignedOut,
+    /// Claude Code took too long (504).
+    FixToolTimedOut,
+    /// Claude Code gave no answer (502).
+    FixNoAnswer,
+    /// The answer was empty (502).
+    FixAnswerEmpty,
+    /// The answer was the selection unchanged (422).
+    FixAnswerUnchanged,
+    /// The answer was too long for the selection, or broke a one-line
+    /// selection over lines (502).
+    FixAnswerTooLong,
+    /// The page's write path did not save the change (409).
+    FixNotSaved,
+}
+
+impl FixPageRangeErrorCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FixNotThePerson => "fix_not_the_person",
+            Self::FixPageChanged => "fix_page_changed",
+            Self::FixPageArchived => "fix_page_archived",
+            Self::FixSharedPage => "fix_shared_page",
+            Self::FixPageLocked => "fix_page_locked",
+            Self::FixCitedPage => "fix_cited_page",
+            Self::FixSelectionInvalid => "fix_selection_invalid",
+            Self::FixNoteInvalid => "fix_note_invalid",
+            Self::FixToolTurnedOff => "fix_tool_turned_off",
+            Self::FixToolMissing => "fix_tool_missing",
+            Self::FixToolSignedOut => "fix_tool_signed_out",
+            Self::FixToolTimedOut => "fix_tool_timed_out",
+            Self::FixNoAnswer => "fix_no_answer",
+            Self::FixAnswerEmpty => "fix_answer_empty",
+            Self::FixAnswerUnchanged => "fix_answer_unchanged",
+            Self::FixAnswerTooLong => "fix_answer_too_long",
+            Self::FixNotSaved => "fix_not_saved",
+        }
+    }
+}
+
 /// One change a machine write wanted to make to a sentence it may not change.
 /// The sentence stays on the page as `before`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

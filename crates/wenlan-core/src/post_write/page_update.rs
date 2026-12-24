@@ -1285,6 +1285,11 @@ async fn update_page_db_impl(
         }
         None => {}
     }
+    if basis.person_fix && (edited_by != "agent_refresh" || req.expected_version.is_none()) {
+        return Err(WenlanError::Validation(
+            "a fix the person asked for rides only an agent's version-checked write".into(),
+        ));
+    }
     if basis.restored_from.is_some()
         && !matches!(edited_by, "agent_refresh" | PERSON_ASKED)
         && Writer::classify(edited_by).is_machine()
@@ -1547,6 +1552,14 @@ async fn update_page_db_impl(
                 ));
             }
 
+            // A fix the person asked for lands whole or not at all: never as
+            // a card or a sentence proposal.
+            if basis.person_fix && current.review_required {
+                return Err(WenlanError::Validation(
+                    "a locked page takes no fix; unlock it first".into(),
+                ));
+            }
+
             // Ownership gate, re-evaluated on every attempt. Inside the CAS loop
             // it is no longer advisory: whatever it decided is what the write
             // guards on. A user-forced rebuild of a page the person edited or
@@ -1620,6 +1633,12 @@ async fn update_page_db_impl(
                     forced_over_person_text,
                 )
             {
+                if basis.person_fix {
+                    return Err(WenlanError::Validation(
+                        "a fix the person asked for would wait as a card, so it was not saved"
+                            .into(),
+                    ));
+                }
                 // `expected_source_revision` is the caller's compile fence
                 // when it supplied one. A caller with none (e.g. the generic
                 // `update_page` wrapper) gets an acceptance-time staging
@@ -1813,8 +1832,10 @@ async fn update_page_db_impl(
             // person's (see `authorship::VersionAuthor::PersonAsked`).
             // The other is a note the person set to follow other pages, when
             // it is not locked: bringing it in line with them is what they
-            // asked for (`BasisWrite::follows`).
-            let follows_unlocked = basis.follows && !current.review_required;
+            // asked for (`BasisWrite::follows`). A Fix now the person asked
+            // for in the app is the same on its one stretch
+            // (`BasisWrite::person_fix`).
+            let follows_unlocked = (basis.follows || basis.person_fix) && !current.review_required;
             let (gate, keeps_person_text) = if writer.is_machine()
                 && !projected_unchanged
                 && !person_asked_write
