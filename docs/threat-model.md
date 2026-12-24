@@ -1,0 +1,131 @@
+# Threat model
+
+**Status: draft, waiting for the maintainer's corrections.** Until he confirms it,
+treat it as a description of what the code does today, not as settled policy.
+
+This page says what Wenlan protects, from whom, and what it does not try to stop.
+Reviewers and coding agents use it to decide whether a security concern is a
+finding:
+
+- It breaks a line under "In scope": a finding. Fix it or hold the PR.
+- It is listed under "Out of scope": not a finding. Do not add code for it.
+- It is in neither list: ask the maintainer once, then add the answer here.
+
+How to report a vulnerability is in `.github/SECURITY.md`. What leaves the machine
+and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
+
+## What Wenlan protects
+
+1. **The library.** Memories, pages, sources and the record of searches stay on
+   the person's computer unless they turn on a way to send them.
+2. **The person's own yes.** Some actions are the person's alone. An AI tool must
+   not be able to take them by only saying it is the person.
+3. **Other tools' folders.** Wenlan writes rules, skills and connection settings
+   into AI tools' own folders. Those writes stay where they belong and can be undone.
+4. **Saved keys.** Model provider keys, team keys and connection tokens.
+5. **Edges between people.** A team member reaches only the Spaces their key
+   covers. A web or phone AI app reaches only what the person allowed.
+6. **What an AI tool takes as instructions.** Text from outside is data. Only the
+   person's own rules are instructions.
+
+## Who is on the other side
+
+| Who | Trusted for | Not trusted for |
+|---|---|---|
+| The person at this computer (the app, a browser opened with `wenlan open`, a terminal) | Everything | |
+| A local AI tool the person connected (MCP or CLI) | Reading and writing the library, proposing changes | The person-only actions below |
+| A web page open in the person's browser | Nothing | Any call to the daemon |
+| Another device on the network | Nothing, on a default install | |
+| A web or phone AI app, through Web access | What the person allowed: one Space or the whole library, search only or search and write | Anything beyond that; anything after it is removed |
+| Wenlan's web service and its host | Carrying requests. It can read what passes through. It keeps no copy of the library by design | |
+| A team member | The Spaces their key covers | Other Spaces, other teams |
+| Whoever runs a team server | All content on that server | |
+| Text from outside: imported files, web pages, a teammate's pages, text an AI tool saved | Being shown and searched | Becoming a rule, a skill or an instruction without the person |
+| A program running under the person's own account that sets out to act as them | Out of scope, see below | |
+
+Person-only actions today include: deleting a page or memory permanently, accepting
+review cards, installing a skill from outside, turning an AI tool on or off, and
+turning on Web access. The daemon tells the person from an AI tool by a key file
+that only the person's account can read (`crates/wenlan-core/src/person_key.rs`,
+`crates/wenlan-server/src/person_key.rs`); the CLI also needs a real terminal and
+no AI session around it.
+
+## In scope: a gap here is a finding
+
+- **A web page reaches the daemon.** Cross-site reads and writes, and a site that
+  pretends to be a local address, are refused (`crates/wenlan-server/src/security.rs`).
+- **Another device reaches a default install.** The daemon listens on this
+  computer only (`127.0.0.1:7878`).
+- **A caller that only claims to be the person gets a person-only action.** The
+  claim counts only with the key.
+- **An AI tool that is turned off still reads or writes under its name.**
+- **Text from outside becomes a rule or a skill, or comes back to an AI tool
+  framed as instructions, without the person.** `docs/ux/spec.md` ("A rule comes
+  only from the person's own words") is the rule.
+- **A Web access app goes past what was allowed**: another Space, writing with a
+  search-only grant, or working after it was removed or the key was renewed.
+- **A team member or outsider reaches a Space their key does not cover**, or
+  one Space's content shows up in a call limited to another Space.
+- **A key or token shows up where it should not**: a log, a page, a rule or
+  skill leaving a tool, usage statistics, an error message; or a saved key is
+  sent to a different address than the one it was saved for.
+- **A write into another tool's folder goes wrong**: it follows a link out of
+  the folder, overwrites the person's hand edit, or leaves no way to undo.
+- **Public web fetch reaches a private or local address**, follows a redirect to
+  one, or sends credentials (`crates/wenlan-server/src/web_fetch.rs`).
+- **Captured content leaves the computer with nothing turned on.** The one known
+  exception is remote images in a page (`docs/PRIVACY.md`).
+- **Permanent delete leaves text where `docs/PRIVACY.md` says it is removed.**
+- **A desktop app update installs without a valid signature.**
+
+## Out of scope: not a finding, do not add code
+
+- **A program already running under the person's account that goes after
+  Wenlan on purpose.** It can read the key file, or write the AI-tool marker
+  itself, and then act as the person. The code says so plainly
+  (`crates/wenlan-server/src/person_key.rs`,
+  `crates/wenlan-server/src/rulesync_routes/personal_rules/ai_tool.rs`,
+  `crates/wenlan-core/src/presence.rs`). The key stops callers that only *claim*
+  to be the person; it is not a wall against malware. Do not add confirm codes,
+  extra secrets or process checks to close this.
+- **Administrator access, another person at the unlocked computer, or a stolen
+  disk.** The library is not encrypted by Wenlan; the operating system's disk
+  encryption covers this.
+- **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
+  Docker image). Whoever did that owns the access control; the Docker file warns
+  about it.
+- **What an AI tool's provider, or a cloud model provider, does with text it
+  was sent.** Their terms decide (`docs/PRIVACY.md`).
+- **The web service and its host reading what passes through** while Web access
+  is on. It is stated to the person; it is not end-to-end encrypted.
+- **A team member reading what their key covers, a program that holds a
+  member's key acting as that member, and whoever runs the team server reading
+  its content** (`docs/team-server.md`).
+- **A team server reached over plain HTTP outside a private network.** The
+  client refuses it; setting up HTTPS or Tailscale is the operator's job.
+- **A local program slowing Wenlan down or stopping it.**
+
+## Limits the project already states
+
+These are known and written down where they live. Raising them again is not a
+finding; changing them is a product decision for the maintainer.
+
+- The local API has no sign-in; being on this computer is the access
+  (`crates/wenlan-server/src/security.rs`).
+- An AI tool's name is whatever it says it is; turning a tool off stops a
+  well-behaved tool, not one that lies about its name.
+- Model provider keys are kept in a settings file only the person's account can
+  read, not in the system keychain (`crates/wenlan-core/src/config.rs`).
+- On Windows, the key file's protection is its folder's
+  (`crates/wenlan-core/src/person_key.rs`).
+- Skills a teammate shares are placed for AI tools without a review step, after
+  checks that refuse scripts, hidden characters and keys (`docs/team-server.md`).
+- The install script checks the download against a checksum from the same
+  release. The macOS app is signed and notarized; Windows and command-line
+  downloads are not signed (`docs/code-signing.md`).
+
+## Which changes wait for the maintainer
+
+`.github/maintainer-gate.txt` lists the files and removed checks that make a PR
+wait for his yes. A change that moves a line on this page waits for him too, even
+when that file does not match.
