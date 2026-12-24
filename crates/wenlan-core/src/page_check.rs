@@ -96,9 +96,15 @@ pub async fn odd_pages(db: &MemoryDB, scope: &ReadScope) -> Result<OddPagesRespo
     for batch in pages.chunks(PAGES_PER_READ) {
         let ids: HashSet<&String> = batch.iter().flat_map(|page| &page.listed).collect();
         let ids: Vec<String> = ids.into_iter().cloned().collect();
+        // A damaged document must not hide the other pages: its batch is then
+        // judged on the text alone.
         let texts: HashMap<String, String> = db
             .get_refresh_source_contents_by_ids(&ids)
-            .await?
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("[page-check] sources unreadable: {error}");
+                Vec::new()
+            })
             .into_iter()
             .collect();
         for page in batch {
@@ -111,9 +117,11 @@ pub async fn odd_pages(db: &MemoryDB, scope: &ReadScope) -> Result<OddPagesRespo
                 .collect::<Option<_>>()
                 .unwrap_or_default();
             let mut problems = page_problems(&page.title, &page.content, &sources);
-            if page.listed.is_empty() {
-                // An AI tool's own page has no sources to number.
-                problems.retain(|problem| *problem != PageProblem::MostlyUncited);
+            if page.creation_kind == "authored" {
+                // An AI tool writes from the conversation, and need not cite.
+                problems.retain(|problem| {
+                    !matches!(problem, PageProblem::MostlyUncited | PageProblem::Padded)
+                });
             }
             if !problems.is_empty() {
                 found.pages.push(OddPage {

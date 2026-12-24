@@ -40,6 +40,8 @@ pub struct ScanPage {
     /// The page's own `source_memory_ids`.
     pub listed: Vec<String>,
     pub space: Option<String>,
+    /// `authored` for a page the person or an AI tool made.
+    pub creation_kind: String,
 }
 
 /// The version before a page's current one.
@@ -180,7 +182,7 @@ impl MemoryDB {
         let mut rows = conn
             .query(
                 &format!(
-                    "SELECT id, title, kind, version, content, COALESCE(source_memory_ids, '[]'), space
+                    "SELECT id, title, kind, version, content, COALESCE(source_memory_ids, '[]'), space, creation_kind
                        FROM pages WHERE status = 'active' {filter} ORDER BY id"
                 ),
                 (),
@@ -198,6 +200,7 @@ impl MemoryDB {
                 content: row.get(4).map_err(db_err("trust scan page content"))?,
                 listed: serde_json::from_str(&listed).unwrap_or_default(),
                 space: row.get(6).map_err(db_err("trust scan page space"))?,
+                creation_kind: row.get(7).map_err(db_err("trust scan page origin"))?,
             });
         }
         Ok(out)
