@@ -18,7 +18,7 @@ fn a_short_page_that_cites_its_sources_is_fine() {
 #[test]
 fn copies_of_one_sentence_are_one_source() {
     let copy = "the sourdough starter peaks four to six hours after feeding";
-    let longer = "The sourdough starter peaks four to six hours after a feeding.";
+    let longer = "In winter the sourdough starter peaks four to six hours after feeding, at best.";
     assert_eq!(distinct_sources(&[STARTER, copy, longer]).len(), 1);
     assert_eq!(distinct_sources(&[STARTER, BULK]).len(), 2);
     assert_eq!(
@@ -33,6 +33,17 @@ fn copies_of_one_sentence_are_one_source() {
             "The production daemon listens on port 7878.",
         ),
         ("It listens on port 7878 at home.", "It listens on port 78"),
+        (
+            "The staging daemon writes its nightly backup to the second disk, keeps seven of \
+             them and then removes the oldest one.",
+            "The production daemon writes its nightly backup to the second disk, keeps seven of \
+             them and then removes the oldest one.",
+        ),
+        (
+            "生產環境的資料庫備份每4小時執行一次並保留七天。",
+            "生產環境的資料庫備份每6小時執行一次並保留七天。",
+        ),
+        ("備份每14小時一次", "4小時一次"),
     ] {
         assert_eq!(distinct_sources(&[one, other]).len(), 2, "{other}");
     }
@@ -40,11 +51,14 @@ fn copies_of_one_sentence_are_one_source() {
 
 #[test]
 fn a_long_page_from_one_line_is_padded() {
-    let body = format!("{STARTER} [1] ").repeat(20);
+    let body = format!("{STARTER} [1] Good timing brings lasting confidence. ").repeat(15);
     assert_eq!(
         page_problems("Sourdough timing", &body, &[STARTER, STARTER]),
         [PageProblem::Padded]
     );
+    // As long, but every sentence names its source.
+    let cited = format!("{STARTER} [1] ").repeat(20);
+    assert_eq!(page_problems("Sourdough timing", &cited, &[STARTER]), []);
     // The same length from enough material is fine, and a page whose sources
     // cannot be read is not judged on length.
     let long = (0..40)
@@ -74,6 +88,17 @@ fn a_page_that_mostly_names_no_source_is_found() {
         ),
         (0, 0)
     );
+    // Wrapped prose, a list under a cited line, a quote before the number and
+    // a web address all name their source.
+    for cited in [
+        "The sourdough starter peaks four to six hours\nafter feeding and then falls back\nto \
+         where it began the day before. [1]",
+        "The baker keeps these tools close by [1]:\n\n- a wide steel scraper\n- a digital scale",
+        "師傅說「酵頭四小時後達到高峰。」[1]",
+        "The full schedule is kept at https://example.com/bread",
+    ] {
+        assert_eq!(uncited_sentences(cited).0, 0, "{cited}");
+    }
     assert_eq!(
         uncited_sentences(
             "酵頭四小時後達到高峰。[1]\n\n## 未解問題\n- 裸麥粉會不會改變時間還不清楚。"
@@ -106,6 +131,10 @@ fn ids_a_cut_end_and_a_title_that_says_nothing_are_found() {
 
     let link = format!("{STARTER} [1]\n\nThe full schedule is kept at https://example.com/bread");
     assert_eq!(page_problems("Sourdough timing", &link, &[STARTER]), []);
+    let rows = format!("```\nrows = [[1, 2],\n  [3, 4]]\n```\n\n{STARTER} [1]");
+    assert_eq!(page_problems("Sourdough timing", &rows, &[STARTER]), []);
+    let command = format!("{STARTER} [1]\n\n## Details for AI\nbake --hours 8 --rye");
+    assert_eq!(page_problems("Sourdough timing", &command, &[STARTER]), []);
     let code = format!("{STARTER} [1]\n\n```\nmem_0a1b2c3d4e5f\nmem_1a1b2c3d4e5f\n```");
     assert_eq!(page_problems("Sourdough timing", &code, &[STARTER]), []);
 

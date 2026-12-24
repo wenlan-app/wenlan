@@ -33,9 +33,8 @@ const SHORT_SOURCE_CHARS: usize = 600;
 const MOSTLY_UNCITED: f64 = 0.7;
 /// One id in a page may be its subject; two are leftovers.
 const MANY_IDS: usize = 2;
-/// Sources sharing this much of their words, and every number, say the same
-/// thing. High on purpose: folding two facts into one loses a page.
-const SAME_WORDS: f64 = 0.85;
+/// A long page that names a source for nearly every sentence is not padding.
+const NEARLY_ALL_CITED: f64 = 0.1;
 
 /// One thing wrong with a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,7 +67,8 @@ impl PageProblem {
     pub(crate) fn fix(self) -> &'static str {
         match self {
             Self::Padded => {
-                "it is much longer than its sources; say only what they say, in fewer sentences"
+                "it is much longer than its sources; say only what they say, in fewer sentences, each with \
+                 its source number"
             }
             Self::MostlyUncited => {
                 "most sentences have no source number; put [N] on each sentence that states a \
@@ -116,12 +116,16 @@ pub(crate) fn page_problems(title: &str, body: &str, sources: &[&str]) -> Vec<Pa
         .iter()
         .map(|text| text.chars().count())
         .sum::<usize>();
-    if source_chars > 0 && source_chars < SHORT_SOURCE_CHARS && prose_chars(body) > LONG_BODY_CHARS
+    let (uncited, sentences) = uncited_sentences(body);
+    let uncited_share = uncited as f64 / sentences.max(1) as f64;
+    if source_chars > 0
+        && source_chars < SHORT_SOURCE_CHARS
+        && prose_chars(body) > LONG_BODY_CHARS
+        && uncited_share > NEARLY_ALL_CITED
     {
         found.push(PageProblem::Padded);
     }
-    let (uncited, sentences) = uncited_sentences(body);
-    if sentences > 0 && uncited as f64 / sentences as f64 >= MOSTLY_UNCITED {
+    if sentences > 0 && uncited_share >= MOSTLY_UNCITED {
         found.push(PageProblem::MostlyUncited);
     }
     let ids: HashSet<&str> = text_lines(body)
@@ -141,27 +145,23 @@ pub(crate) fn page_problems(title: &str, body: &str, sources: &[&str]) -> Vec<Pa
     found
 }
 
-/// The sources without the ones that repeat another: the longest of each
-/// repeated text stays. Two copies of one sentence are one source.
+/// The sources without the ones another says word for word: two copies of one
+/// sentence are one source. Reworded copies count apart, because one changed
+/// word ("staging", "production") can make another fact.
 pub(crate) fn distinct_sources<'a>(sources: &[&'a str]) -> Vec<&'a str> {
-    let mut by_length: Vec<(&str, String, HashSet<String>)> = sources
+    let mut by_length: Vec<(&str, String)> = sources
         .iter()
-        .map(|text| (*text, plain(text), words(text)))
-        .filter(|(_, plain, _)| !plain.is_empty())
+        .map(|text| (*text, plain(text)))
+        .filter(|(_, plain)| !plain.is_empty())
         .collect();
-    by_length.sort_by_key(|(_, plain, _)| std::cmp::Reverse(plain.len()));
-    let mut kept: Vec<(&str, String, HashSet<String>)> = Vec::new();
+    by_length.sort_by_key(|(_, plain)| std::cmp::Reverse(plain.len()));
+    let mut kept: Vec<(&str, String)> = Vec::new();
     for source in by_length {
-        let repeats = kept.iter().any(|(_, text, words)| {
-            holds_words(text, &source.1)
-                || (numbers(words) == numbers(&source.2)
-                    && shared_share(words, &source.2) >= SAME_WORDS)
-        });
-        if !repeats {
+        if !kept.iter().any(|(_, text)| says(text, &source.1)) {
             kept.push(source);
         }
     }
-    kept.into_iter().map(|(text, _, _)| text).collect()
+    kept.into_iter().map(|(text, _)| text).collect()
 }
 
 /// Lowercase letters and digits, one space between words.
@@ -173,43 +173,23 @@ fn plain(text: &str) -> String {
         .join(" ")
 }
 
-/// Whether the longer text says the shorter one word for word: "port 78" is
-/// not in "port 7878". Chinese has no spaces to hold the words apart.
-fn holds_words(text: &str, part: &str) -> bool {
-    if part.is_ascii() {
-        format!(" {text} ").contains(&format!(" {part} "))
-    } else {
-        text.contains(part)
-    }
-}
-
-/// "Every 4 hours" and "every 6 hours" are two facts.
-fn numbers(words: &HashSet<String>) -> HashSet<&str> {
-    words
-        .iter()
-        .map(String::as_str)
-        .filter(|word| word.is_ascii() && word.contains(|c: char| c.is_ascii_digit()))
-        .collect()
-}
-
-/// Every word, short ones included. Chinese and Japanese runs come as two-character pieces.
-fn words(text: &str) -> HashSet<String> {
-    let mut words: HashSet<String> = plain(text).split(' ').map(str::to_string).collect();
-    words.extend(
-        crate::faithfulness::content_tokens(text)
-            .into_iter()
-            .filter(|token| crate::faithfulness::is_cjk_piece(token)),
-    );
-    words
-}
-
-fn shared_share(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
-    let shared = a.intersection(b).count();
-    let all = a.len() + b.len() - shared;
-    if all == 0 {
-        return 0.0;
-    }
-    shared as f64 / all as f64
+/// Whether `text` holds `part` without cutting a word or a number: "port 78"
+/// is not in "port 7878", nor "4小時" in "14小時".
+fn says(text: &str, part: &str) -> bool {
+    let joined = |a: Option<char>, b: Option<char>| {
+        let spaced = |c: Option<char>| {
+            c.is_some_and(|c| {
+                c.is_alphanumeric()
+                    && !crate::faithfulness::is_cjk_piece(c.encode_utf8(&mut [0; 4]))
+            })
+        };
+        spaced(a) && spaced(b)
+    };
+    text.match_indices(part).any(|(at, _)| {
+        let end = at + part.len();
+        !joined(text[..at].chars().next_back(), part.chars().next())
+            && !joined(part.chars().next_back(), text[end..].chars().next())
+    })
 }
 
 static INTERNAL_ID: LazyLock<Regex> = LazyLock::new(|| {
@@ -219,9 +199,16 @@ static INTERNAL_ID: LazyLock<Regex> = LazyLock::new(|| {
 static SECTION_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bsection_h\d").expect("static regex"));
 static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").expect("static regex"));
-/// A marker after the full stop belongs to the sentence before it.
-static MARKER_AFTER_STOP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([.!?。！？]+)\s*((?:\[\d+\]\s*)+)").expect("static regex"));
+/// A marker after the full stop, or its closing quote, belongs to the sentence
+/// before it.
+static MARKER_AFTER_STOP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:\[\d+\]\s*)+)"#).expect("static regex")
+});
+/// What names where a sentence comes from: a source number, or a web address.
+static NAMES_SOURCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[\d+\]|https?://").expect("static regex"));
+static LIST_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[-*+]|\d+[.)])\s").expect("static regex"));
 
 /// Words that name a page no better than no title.
 const EMPTY_TITLES: &[&str] = &[
@@ -239,9 +226,9 @@ pub(crate) fn is_raw_title(title: &str) -> bool {
         || SECTION_NAME.is_match(title)
 }
 
-/// Sections whose lines are not held to a source: what is still open, and the
-/// commands and paths kept for an AI.
-const UNSOURCED_SECTIONS: &[&str] = &[
+/// Sections whose lines are not held to a source: what is still open, and
+/// [`AI_SECTIONS`].
+const OPEN_SECTIONS: &[&str] = &[
     "open questions",
     "未解問題",
     "未解问题",
@@ -249,10 +236,9 @@ const UNSOURCED_SECTIONS: &[&str] = &[
     "开放问题",
     "待解問題",
     "待解问题",
-    "details for ai",
-    "給 ai 的細節",
-    "给 ai 的细节",
 ];
+/// The commands and paths kept for an AI: these need no full stop either.
+const AI_SECTIONS: &[&str] = &["details for ai", "給 ai 的細節", "给 ai 的细节"];
 
 /// Every line outside code blocks, trimmed, blank ones left out.
 fn text_lines(body: &str) -> Vec<&str> {
@@ -260,41 +246,73 @@ fn text_lines(body: &str) -> Vec<&str> {
     body.lines()
         .map(str::trim)
         .filter(|line| {
-            let fence = line.starts_with("```") || line.starts_with("~~~");
+            let fence = is_fence(line);
             in_code ^= fence;
             !in_code && !fence && !line.is_empty()
         })
         .collect()
 }
 
-/// The lines that state something: no headings, tables or unsourced sections.
-fn prose_lines(body: &str) -> Vec<&str> {
-    let mut unsourced = false;
-    text_lines(body)
-        .into_iter()
-        .filter(|line| {
-            if line.starts_with('#') {
-                let heading = line.trim_start_matches('#').trim().to_lowercase();
-                unsourced = UNSOURCED_SECTIONS.contains(&heading.as_str());
-                return false;
+/// The paragraphs and list items that state something, each on one line
+/// however the writer wrapped it: no headings, tables or [`OPEN_SECTIONS`].
+fn passages(body: &str) -> Vec<String> {
+    let mut passages: Vec<String> = Vec::new();
+    let (mut in_code, mut unsourced, mut fresh) = (false, false, true);
+    for line in body.lines().map(str::trim) {
+        let fence = is_fence(line);
+        in_code ^= fence;
+        if let Some(heading) = heading(line).filter(|_| !in_code) {
+            unsourced = OPEN_SECTIONS.contains(&heading.as_str())
+                || AI_SECTIONS.contains(&heading.as_str());
+        }
+        if in_code || fence || line.is_empty() || line.starts_with(['#', '|', '<']) {
+            fresh = true;
+            continue;
+        }
+        if unsourced {
+            continue;
+        }
+        match passages.last_mut() {
+            Some(last) if !fresh && !LIST_ITEM.is_match(line) => {
+                last.push(' ');
+                last.push_str(line);
             }
-            !unsourced && !line.starts_with(['|', '<'])
-        })
-        .collect()
+            _ => passages.push(line.to_string()),
+        }
+        fresh = false;
+    }
+    passages
+}
+
+fn is_fence(line: &str) -> bool {
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
+fn heading(line: &str) -> Option<String> {
+    line.starts_with('#')
+        .then(|| line.trim_start_matches('#').trim().to_lowercase())
 }
 
 fn prose_chars(body: &str) -> usize {
-    prose_lines(body)
-        .into_iter()
-        .map(|line| MARKER.replace_all(line, "").chars().count())
+    passages(body)
+        .iter()
+        .map(|text| MARKER.replace_all(text, "").chars().count())
         .sum()
 }
 
-/// `(sentences without a source number, all sentences)`.
+/// `(sentences without a source number, all sentences)`. A list under a line
+/// that names its source ("It needs [1]:") has that source.
 fn uncited_sentences(body: &str) -> (usize, usize) {
     let (mut uncited, mut all) = (0, 0);
-    for line in prose_lines(body) {
-        let line = MARKER_AFTER_STOP.replace_all(line, "$2$1 ");
+    let mut list_is_cited = false;
+    for passage in passages(body) {
+        let listed = LIST_ITEM.is_match(&passage);
+        if !listed {
+            let bare = MARKER.replace_all(&passage, "");
+            list_is_cited =
+                bare.trim_end().ends_with([':', '：']) && NAMES_SOURCE.is_match(&passage);
+        }
+        let line = MARKER_AFTER_STOP.replace_all(&passage, "$2$1 ");
         let cjk = crate::faithfulness::cjk_sentence_starts(&line);
         for (mut start, end) in crate::faithfulness::sentence_spans(&line) {
             let mut cuts: Vec<usize> = cjk
@@ -316,7 +334,8 @@ fn uncited_sentences(body: &str) -> (usize, usize) {
                     continue;
                 }
                 all += 1;
-                uncited += usize::from(!MARKER.is_match(sentence));
+                let cited = NAMES_SOURCE.is_match(sentence) || (listed && list_is_cited);
+                uncited += usize::from(!cited);
             }
         }
     }
@@ -324,27 +343,32 @@ fn uncited_sentences(body: &str) -> (usize, usize) {
 }
 
 /// Whether the text stops inside a sentence, a link or a code block. A list
-/// item that runs over several lines and a line ending in an address may end
-/// without a full stop.
+/// item that runs over several lines, a line ending in an address and a
+/// command kept for an AI may end without a full stop.
 fn is_cut_off(body: &str) -> bool {
     let bare = crate::citations::strip_markers(body);
-    let fences = bare
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```"))
-        .count();
-    if fences % 2 == 1 || crate::retrieval::integrity::half_wiki_link(&bare).is_some() {
+    if bare.lines().filter(|line| is_fence(line.trim())).count() % 2 == 1 {
         return true;
     }
-    let last_block = bare.rsplit("\n\n").next().unwrap_or(&bare);
-    let listed = last_block.trim_start().starts_with(['-', '*', '+'])
-        || last_block
-            .trim_start()
-            .starts_with(|c: char| c.is_ascii_digit());
+    let text = text_lines(&bare);
+    if text
+        .iter()
+        .any(|line| crate::retrieval::integrity::half_wiki_link(line).is_some())
+    {
+        return true;
+    }
+    let ends_for_ai = text
+        .iter()
+        .rev()
+        .find_map(|line| heading(line))
+        .is_some_and(|heading| AI_SECTIONS.contains(&heading.as_str()));
+    let last_block = bare.trim_end().rsplit("\n\n").next().unwrap_or(&bare);
+    let listed = LIST_ITEM.is_match(last_block.trim_start());
     let ends_in_address = bare
         .split_whitespace()
         .next_back()
         .is_some_and(|word| word.contains('/'));
-    !listed && !ends_in_address && crate::retrieval::integrity::looks_cut_off(&bare)
+    !ends_for_ai && !listed && !ends_in_address && crate::retrieval::integrity::looks_cut_off(&bare)
 }
 
 #[cfg(test)]
