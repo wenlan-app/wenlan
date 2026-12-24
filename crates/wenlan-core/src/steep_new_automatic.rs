@@ -498,6 +498,17 @@ pub async fn write_one_new_page(
             }));
         }
     };
+    let whole = group.clone();
+    // Only the items on the subject are set aside; the ones that were in the
+    // wrong group are still to be placed. When no new item is on it, the whole
+    // group is, so the next turn moves on.
+    let to_set_aside = |on_subject: Vec<_>| {
+        if on_subject.iter().any(|m| !set_aside.holds(m)) {
+            on_subject
+        } else {
+            whole.clone()
+        }
+    };
     // An existing page takes the sources under its own title.
     let (claim, group) = if claim.existing_page.is_some() {
         (claim, group)
@@ -511,14 +522,7 @@ pub async fn write_one_new_page(
                     SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
                     _ => SteepSetAsideReason::Other,
                 };
-                // Only the items on the subject are set aside; the ones that
-                // were in the wrong group are still to be placed. When no new
-                // item is on it, the whole group is, so the next turn moves on.
-                let aside = if belongs.iter().any(|m| !set_aside.holds(m)) {
-                    belongs
-                } else {
-                    group
-                };
+                let aside = to_set_aside(belongs);
                 remember_failed(db, &topic, reason, &aside).await?;
                 return Ok(Some(NewPageTurn {
                     outcome: NewPageOutcome::Failed,
@@ -527,7 +531,6 @@ pub async fn write_one_new_page(
             }
         }
     };
-    let more = more_than(&group);
     let outcome = land(db, llm, prompts, &claim, &topic, knowledge_path).await;
     // `commit_new` and `attach_new` end the claim; a turn that did neither
     // gives the items back.
@@ -544,9 +547,14 @@ pub async fn write_one_new_page(
             (NewPageOutcome::Failed, reason)
         }
     };
-    if outcome == NewPageOutcome::Failed {
-        remember_failed(db, &topic, reason, &group).await?;
-    }
+    let group = if outcome == NewPageOutcome::Failed {
+        let aside = to_set_aside(group);
+        remember_failed(db, &topic, reason, &aside).await?;
+        aside
+    } else {
+        group
+    };
+    let more = more_than(&group);
     log::info!("[steep-new-auto] '{topic}': {outcome:?}");
     Ok(Some(NewPageTurn { outcome, more }))
 }
