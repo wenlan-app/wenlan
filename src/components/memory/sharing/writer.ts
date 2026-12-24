@@ -141,36 +141,21 @@ function storedMemberId(stored: string, context: WriterContext): string | null {
   return ids.find((candidate) => candidate && canonical(candidate) === canonical(stored)) ?? null;
 }
 
-/** A teammate's own change in Activity, `shared_person:<id>` or `shared-person:<id>`
- *  (`shared_ai:` for their AI tool), stored canonicalized. An id no list names
- *  is still a teammate, never a tool, and is never printed. */
-function storedTeammateWriter(agent: string, context: WriterContext): Writer | null {
-  const shared = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/.exec(agent);
-  if (!shared) return null;
-  const id = storedMemberId(shared[2], context);
-  if (shared[1] === "ai") return id ? memberAiWriter(id, context) : { kind: "tool", id: SHARED_UNNAMED_AI, name: context.t("sharing.aTeammatesAi") };
-  return id ? personWriter(id, context) : { kind: "teammate", id: "", name: context.t("sharing.aTeammate") };
-}
-
-const SHARED_UNNAMED_AI = "shared_ai:";
-
 export type PersonCard = { key: string; id: string | null };
 
-const YOU_CARD: PersonCard = { key: "you", id: null };
-
-/** Whose card an Activity event goes in on a team's side: yours (you and the
- *  tools on this computer), a member this team's list names, or one shared
- *  "a teammate" card for anyone it does not. Null for Wenlan's own jobs and
- *  tools with no name. Names come only from `context`, never from the event. */
-export function activityPerson(agentName: string, context: WriterContext): PersonCard | null {
+/** The card of an Activity event a team member made: `shared_person:<id>` or
+ *  `shared_ai:<id>` (either joiner), or a tool ending in `@team.<id>` or, as
+ *  stored, `@team-<id>`, with or without `ai:` or `tool:` before it. Null for an
+ *  event with no such mark. Your own id is yours; a member this team's list
+ *  names gets their card; anyone else shares one "a teammate" card. Names come
+ *  only from `context`, never from the event. */
+export function activityTeammate(agentName: string, context: WriterContext): PersonCard | null {
   const agent = agentName.trim();
-  const writer = storedTeammateWriter(agent, context) ?? resolveWriter({ agent_name: agent }, context);
-  if (writer.kind === "wenlan") return null;
-  if (writer.kind === "unnamed") return isUnnamedAgent(agent) || PERSON_ID.test(agent) ? null : YOU_CARD;
-  if (writer.kind === "you") return YOU_CARD;
-  const id = writer.kind === "teammate" ? writer.id : SHARED_WRITER.exec(writer.id)?.[2] ?? (writer.id === SHARED_UNNAMED_AI ? "" : null);
-  // Any other tool is one on this computer: the person's own.
-  if (id === null || (id && isSelf(id, context))) return YOU_CARD;
+  const marked = /^shared[_-](?:person|ai):([A-Za-z0-9_-]+)$/.exec(agent)?.[1]
+    ?? /@team[.-]([A-Za-z0-9_-]+)$/.exec(agent)?.[1];
+  if (marked === undefined) return null;
+  const id = storedMemberId(marked, context);
+  if (id && isSelf(id, context)) return { key: "you", id: null };
   return id && members(context).has(id) ? { key: `person:${id}`, id } : { key: "teammate", id: null };
 }
 

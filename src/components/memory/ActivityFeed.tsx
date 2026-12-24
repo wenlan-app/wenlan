@@ -27,7 +27,7 @@ import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { HistoryChangeDialog } from "./page/HistoryChangeDialog";
-import { activityPerson, memberName, type PersonCard } from "./sharing/writer";
+import { activityTeammate, memberName, type PersonCard } from "./sharing/writer";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -488,10 +488,27 @@ function writerText(
 
 type ActivityRow = AgentActivityItem & { save?: PageVersionChange };
 
-function byPerson(items: readonly ActivityRow[], context: Parameters<typeof activityPerson>[1]) {
+const YOU_CARD: PersonCard = { key: "you", id: null };
+
+/** Whose card an event goes in on a team's side: a team member's mark first;
+ *  then Wenlan's own jobs and tools with no name share one card; any other
+ *  tool ran on this computer and is yours. */
+function personCard(name: string, context: Parameters<typeof activityTeammate>[1]): PersonCard | null {
+  const teammate = activityTeammate(name, context);
+  if (teammate) return teammate;
+  if (isThePerson(name)) return YOU_CARD;
+  const bare = name.trim().replace(/^(?:ai|tool):/, "");
+  const base = bare.replace(SESSION_ID_TAIL, "").trim();
+  // Activity stores names with hyphens: `citation-backfill` is the `citation_backfill` job.
+  if (isAppActor(bare) || isAppActor(bare.replace(/-/g, "_"))) return null;
+  if (isUnplaced(name) || isUnnamedAgent(bare) || /^terminal$/i.test(base)) return null;
+  return YOU_CARD;
+}
+
+function byPerson(items: readonly ActivityRow[], context: Parameters<typeof activityTeammate>[1]) {
   const cards = new Map<string, { card: PersonCard | null; items: ActivityRow[] }>();
   for (const item of items) {
-    const card = activityPerson(item.agent_name, context);
+    const card = personCard(item.agent_name, context);
     const key = card?.key ?? "other";
     const entry = cards.get(key) ?? { card, items: [] };
     entry.items.push(item);
