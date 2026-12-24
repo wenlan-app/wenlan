@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=a9ed8ee38cf2027ea5d8d9142220d3d41216ab2d1602cd26409fe7212eee6197 -->
+<!-- README_SYNC: source=README.md sha256=6f39cb0f9f2e9cbf4c69331078055864f5e16eef6b91b64dfc4b6b4b8f256f92 -->
 
 <p align="center">
   <picture>
@@ -42,10 +42,10 @@
 Wenlan es una alternativa gratuita y de código abierto a Notion para documentos y wikis. Funciona en tu ordenador. El navegador, la aplicación de escritorio, el terminal y tus agentes comparten la misma base de conocimiento.
 
 - **Díselo a un agente y los demás también lo saben.** Guarda una decisión y su motivo desde Claude Code. Después, Codex puede encontrarla, añadirla a tu plan de lanzamiento y citarla.
-- **Define una regla una sola vez.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md` y Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Una skill nueva de texto y un solo archivo se comparte igual. Puedes deshacer ambas cosas. Las skills con scripts o archivos adicionales esperan tu aprobación.
+- **Define una regla una sola vez.** Añade una línea como `- List risks first in code reviews.` al final de tu archivo personal `~/.claude/CLAUDE.md` y Wenlan la escribe en los archivos de reglas de tus otras herramientas conectadas. Una skill nueva de texto y un solo archivo se comparte igual. Puedes deshacer ambas cosas. Una skill nueva con varios archivos, o cualquier script, espera tu aprobación.
 - **Detecta respuestas desactualizadas.** Cambia la fecha de lanzamiento en una memoria y Wenlan marca la página de preguntas frecuentes que la cita.
 - **Retoma un trabajo anterior.** Guarda un diagrama SVG como página y pide más adelante una revisión a tu agente. La versión anterior sigue disponible.
-- **Mira quién cambió qué.** Activity muestra qué cambió y qué herramienta lo hizo. En el terminal, `wenlan activity` también muestra qué leyeron tus herramientas y cómo deshacer los cambios que se pueden revertir.
+- **Mira quién cambió qué.** Activity, o `wenlan activity` en el terminal, muestra qué cambió, qué herramienta lo hizo y qué leyeron tus herramientas. También ofrece deshacer los cambios que se pueden revertir.
 - **Comparte con el equipo.** Publica páginas, reglas y skills seleccionadas en un servidor que tú gestionas. Tus memorias personales quedan fuera de la biblioteca del equipo.
 
 **Ver las demos**
