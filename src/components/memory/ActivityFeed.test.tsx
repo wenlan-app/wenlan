@@ -971,7 +971,7 @@ describe("private Activity", () => {
   });
 
   it("offers in Who the writers as the rows read, and shows exactly those rows", async () => {
-    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)")]);
+    agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)"), agent("tool@team-zed", "Tool")]);
     // The stored writer, how its row reads, and the Who option that shows it.
     const writers = [
       ["manual_edit", "by you", "You"],
@@ -982,6 +982,8 @@ describe("private Activity", () => {
       ["bot-z", "by Who (bot-w)", "Who (bot-w) (bot-z)"],
       ["bot-a", "by Helper", "Helper (bot-a)"],
       ["bot-b:01a10ab0-1111-4222-8333-444455556666", "by Helper", "Helper (bot-b)"],
+      // A team ending changes nothing here: the tool reads by its own name.
+      ["tool@team-zed", "by Tool", "Tool"],
     ] as const;
     activityMock.mockResolvedValue(writers.map(([name], i) => changed(i + 1, i + 1, `Page ${i}`, name)));
 
@@ -989,7 +991,7 @@ describe("private Activity", () => {
 
     const who = await screen.findByRole("combobox", { name: "Who" });
     await waitFor(() => expect(options(who)).toEqual(
-      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Wenlan"]));
+      ["Who", "You", "Helper (bot-a)", "Helper (bot-b)", "Wenlan (bot-n)", "Who (bot-w) (bot-w)", "Who (bot-w) (bot-z)", "Tool", "Wenlan"]));
     expect(screen.getAllByText(/^by /).map((node) => node.textContent)).toEqual(writers.map(([, row]) => row));
     for (const [, , option] of writers) {
       await userEvent.selectOptions(who, option);

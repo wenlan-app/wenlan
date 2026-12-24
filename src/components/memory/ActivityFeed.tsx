@@ -503,7 +503,7 @@ function writerText(
     ? t("activity.unnamedTool")
     : privateActivity && isAppActor(name)
     ? t("team.changes.wenlan")
-    : teamToolText(name, ownTeamIds, connectedAgents, t) ?? resolveAgentDisplayName(name, connectedAgents);
+    : (privateActivity ? null : teamToolText(name, ownTeamIds, connectedAgents, t)) ?? resolveAgentDisplayName(name, connectedAgents);
 }
 
 // ── Your own saves ────────────────────────────────────────────────────
