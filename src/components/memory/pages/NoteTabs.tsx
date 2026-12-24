@@ -53,7 +53,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
   const createButton = useRef<HTMLButtonElement>(null);
   const homeButton = useRef<HTMLButtonElement>(null);
   const [newSidebar] = useExperiment("new-sidebar");
-  const closing = useRef<{ key: string; index: number } | null>(null);
+  const closing = useRef<{ key: string; index: number; keepFocus?: boolean } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);
   const [contextMenu, setContextMenu] = useState<TabContextMenu<T> | null>(null);
@@ -66,6 +66,8 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     const pending = closing.current;
     if (!pending || tabs.some(tab => tab.key === pending.key)) return;
     closing.current = null;
+    // The middle button never took focus, so whatever still holds it keeps it.
+    if (pending.keepFocus && document.activeElement && document.activeElement !== document.body) return;
     if (tabs.length === 0) {
       // Off, New page takes focus when it is there, as before.
       if (newSidebar) focusGroup([createButton.current, homeButton.current], contentId);
@@ -147,8 +149,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
           onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
           onAuxClick={event => {
             if (event.button !== 1) return;
-            // Closing a tab in the background leaves the cursor where the person is typing.
-            if (tab.key === activeKey || event.currentTarget.contains(document.activeElement)) closing.current = { key: tab.key, index };
+            closing.current = { key: tab.key, index, keepFocus: true };
             onClose(tab);
           }}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}

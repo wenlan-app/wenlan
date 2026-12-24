@@ -182,12 +182,13 @@ describe("NoteTabs", () => {
     expect(props.onClose).toHaveBeenCalledExactlyOnceWith(tabs[1]);
   });
 
-  it("leaves the cursor in the text when a background tab is closed with the middle button", () => {
+  it.each(["Second page", "First page"])("leaves the cursor in the text when the middle button closes %s", (name) => {
     const { rerender, props } = renderTabs();
     const text = document.body.appendChild(document.createElement("textarea"));
     text.focus();
-    fireEvent(screen.getByRole("tab", { name: "Second page" }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
-    rerender(<NoteTabs {...props} tabs={[tabs[0]]} />);
+    fireEvent(screen.getByRole("tab", { name }), new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    const left = tabs.filter(tab => tab.title !== name);
+    rerender(<NoteTabs {...props} tabs={left} activeKey={left[0].key} />);
     expect(text).toHaveFocus();
     text.remove();
   });
