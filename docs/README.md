@@ -21,6 +21,9 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 ## Current sources of truth
 
 - Repository overview and quickstart: `README.md`
+- How the parts fit together, where data lives, what must not break: [`ARCHITECTURE.md`](../ARCHITECTURE.md)
+- How the app looks: [`DESIGN.md`](../DESIGN.md)
+- Big choices, why they were made, what was turned down: [`decisions.md`](decisions.md)
 - Retrieval, graph, and model details: `technical-foundations.md`
 - Contributor workflow and CI commands: `.github/CONTRIBUTING.md`
 - Agent and developer conventions: `AGENTS.md` at the repo root (`CLAUDE.md` re-imports it)

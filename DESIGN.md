@@ -1,0 +1,139 @@
+# Design
+
+How the Wenlan app looks, written down so a person or an AI tool can match it
+without guessing. It covers the desktop app and the browser build, which share
+the same code. The website has [its own](https://github.com/7xuanlu/wenlan-site/blob/main/DESIGN.md).
+
+This page describes what is there; it does not decide anything new. Exact values
+live in [`src/index.css`](src/index.css) and win over this page. What a screen
+shows and how it behaves is set by the [UX spec](docs/ux/spec.md).
+
+## The feel
+
+A quiet place to read and think: dark ink or cool paper, thin borders, little
+shadow, few accent colors. The text is the loudest thing on the screen.
+
+## Color
+
+Always use a token, never a color value in a component. People can install custom
+themes, which work by changing the tokens. `src/cssTokenGuard.test.ts` fails on a
+color written in a `.ts` or `.tsx` file, apart from black shadows and a short list
+of exceptions. It does not check colors in CSS files, so take care there.
+
+| Use | Token | Dark | Light |
+|---|---|---|---|
+| App background | `--mem-bg` | `#191C24` | `#FCFCFB` |
+| Cards and panels | `--mem-surface` | `#202430` | `#FFFFFF` |
+| Main text | `--mem-text` | `#F1EFE8` | `#1A1A2E` |
+| Supporting text | `--mem-text-secondary` | `#C9C8D1` | `#586174` |
+| Borders | `--mem-border` | `#333A4B` | `#E3E7EE` |
+| Primary buttons, selected items | `--mem-accent-indigo` | `#A9AEF2` | `#5E58C8` |
+| Focus outlines, page highlights | `--mem-accent-page` | `#8FB3EA` | `#5E58C8` |
+| Text on the accent | `--mem-text-on-accent` | `#11131A` | `#FFFFFF` |
+| Links in reading text | `--mem-link` | `#9095D8` | `#5E58C8` |
+
+- Warning, success and danger each have a background, text and border token:
+  `--mem-status-warning-bg`, `-text`, `-border`, and so on. Use the three together.
+- The `--kg-*` colors name kinds of things (a person, a project) on the map and on
+  their own pages. Do not use them as decoration.
+- For a lighter tint, mix a token with `color-mix(...)` instead of adding a color.
+- Check both themes. The app follows the computer's setting until the person picks
+  one.
+
+## Type
+
+| Font | Token | For |
+|---|---|---|
+| Instrument Sans | `--mem-font-body` | Everything by default |
+| Fraunces | `--mem-font-heading` | Page and section titles, 20px and up |
+| JetBrains Mono | `--mem-font-mono` | Code, commands and small uppercase labels |
+
+Pick a size by its job, not its number:
+
+| Job | Token | Size |
+|---|---|---|
+| Uppercase label | `--mem-text-label` | 12px |
+| Caption, time, status | `--mem-text-meta` | 13px |
+| Button, input, menu | `--mem-text-control` | 14px |
+| Description, error, warning | `--mem-text-description` | 14px |
+| Row title, main body | `--mem-text-md` | 15px |
+| Card or list title | `--mem-text-card-title` | 16px |
+| Page or section title | `--mem-text-xl` | 20px |
+| Setup step title | `--mem-text-2xl` | 26px |
+| Home, Wiki and Spaces title | `--mem-destination-title-size` | 34px |
+
+Nothing is smaller than 12px in this scale. The sizes were raised in September
+2026 because the older ones read too small. Some older screens still use smaller
+text, or the heading font below 20px; do not copy that.
+
+## Spacing and density
+
+Spacing sits on a 4px grid: `--mem-space-1` (4px) to `--mem-space-12` (48px).
+Tailwind's spacing classes are on the same grid and are preferred in `className`.
+Use the tokens in inline styles and CSS.
+
+Controls on Wiki, Space and page screens are 34px high (`--mem-control-height`).
+Icon buttons there are 32px with a 16px icon. The shared settings controls are 32px
+high, or 26px for the small button and select.
+
+## Corners
+
+Aim for an element not to share the corner size of the box it sits in.
+
+| Token | Size | For |
+|---|---|---|
+| `--mem-radius-lg` | 12px | Cards, panels, dialogs, toasts |
+| `--mem-radius-md` | 8px | Shared buttons and inputs, cards inside cards |
+| `--mem-radius-sm` | 6px | Badges, small buttons, menus, controls on Wiki, Space and page screens |
+| `--mem-radius-full` | round | Pills, dots, switches |
+
+Themes change roundness through one number, so a fixed pixel radius fails
+`src/cssTokenGuard.test.ts`.
+
+## Depth
+
+Borders carry the structure. Use a shadow only for something that floats
+(`--mem-shadow-overlay`) or lifts on hover (`--mem-shadow-raised`).
+
+## Icons
+
+Use [Phosphor](https://phosphoricons.com/) (`@phosphor-icons/react`) for a new
+icon. Older screens draw their own; match the neighbours when you change one of
+those. An icon takes its color from the text around it. A button with only an
+icon needs a spoken label (`aria-label`).
+
+## Motion
+
+150ms for hover and color changes (`--mem-dur-fast`), 400ms for something
+arriving (`--mem-dur-enter`). Anything that moves needs a version for people who
+ask for reduced motion.
+
+## Shared components
+
+Look here before building a control:
+
+| Need | Use |
+|---|---|
+| Button, switch, input, select, card, status chip, loading shape | `src/components/memory/settings/primitives.tsx` |
+| "Are you sure?" | `confirmAction` in `src/lib/confirmAction.ts`, never the browser's own `confirm()`; or `ConfirmActionButton` in `primitives.tsx` to ask in place |
+| A page's reading layout | `src/components/memory/DetailLayout.tsx` |
+| A list screen's layout | `src/components/memory/CollectionLayout.tsx` |
+
+Buttons come in four kinds: `primary`, `secondary` (the default), `ghost` and
+`danger`.
+
+## Words
+
+One thing has one name in each language, such as "page", never "note"
+(UX-WORDS-1). Copy goes in `src/i18n/resources.ts`, in every language the app
+ships.
+
+## Before you finish
+
+Put the changed screen next to the screens around it, in both themes, and answer
+the questions under "Before a person sees it" in [AGENTS.md](AGENTS.md).
+
+## Not decided: ask first
+
+- Moving older screens with hand-written sizes and spacing onto these tokens.
+- One icon set everywhere.

@@ -63,6 +63,8 @@ See [app/AGENTS.md](../app/AGENTS.md) for the desktop app's full workflow.
 
 ## Architecture Overview
 
+Start with [ARCHITECTURE.md](../ARCHITECTURE.md): how the parts fit together, where data lives, and what must not break. In short:
+
 - **Shared types**: `crates/wenlan-types` (Apache-2.0). Lightweight wire types shared with `wenlan-mcp` and `wenlan-app` as in-workspace path deps.
 - **Core logic**: `crates/wenlan-core` (Apache-2.0). DB, embeddings, LLM engine, search, knowledge graph, distill cycles, eval. No tauri / no axum dependencies.
 - **HTTP daemon**: `crates/wenlan-server` (Apache-2.0), serves `127.0.0.1:7878`.
