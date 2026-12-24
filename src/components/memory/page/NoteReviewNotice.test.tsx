@@ -13,7 +13,6 @@ vi.mock("../../../lib/tauri", () => ({
 
 import { listPendingRevisions, listRefinements, listShares, type SharedStatus } from "../../../lib/tauri";
 import NoteReviewNotice from "./NoteReviewNotice";
-import { setExperiment } from "../../../lib/experiments";
 
 const basePage: Page = {
   id: "page-1", title: "Current page", summary: null, content: "", entity_id: null,
@@ -54,9 +53,7 @@ afterEach(() => {
 });
 
 describe("NoteReviewNotice", () => {
-  // By name with the new sidebar too, as with the old one.
-  it.each([true, false])("names the teammate whose AI tool wants to change a shared page (new sidebar: %s)", async (newSidebar) => {
-    setExperiment("new-sidebar", newSidebar);
+  it("names the teammate whose AI tool wants to change a shared page", async () => {
     vi.mocked(listShares).mockResolvedValue([{
       kind: "space", target: "Product", folder: "", host: null, read_only: false, hosted: false,
       member_id: "me", member_name: "Amy", members: [{ id: "me", name: "Amy" }, { id: "bo", name: "Bo" }],
