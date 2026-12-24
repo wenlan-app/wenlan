@@ -50,6 +50,7 @@ function client(client_type: string, name: string, configured = false): McpClien
     client_type,
     config_path: `/config/${client_type}.json`,
     detected: YES,
+    install_state: { kind: "installed" },
     already_configured: configured ? YES : NO,
     has_raw_entry: configured ? YES : NO,
     has_raw_duplicate: NO,
@@ -174,6 +175,18 @@ describe("Connections settings layout", () => {
     await waitFor(() => expect(toggle).toHaveAttribute("aria-pressed", "true"));
     expect(mocks.installClientPlugin).toHaveBeenCalledWith("codex_cli");
     expect(roster[0].enabled).toBe(true);
+  });
+
+  it("only turns a tool on when all that is left of it here is its config", async () => {
+    mocks.listAgents.mockResolvedValue([agent("codex", { enabled: false })]);
+    mocks.detectMcpClients.mockResolvedValue([
+      { ...client("codex_cli", "ChatGPT / Codex"), install_state: { kind: "config_only" } },
+    ]);
+    renderSection();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Disconnect ChatGPT / Codex" }));
+    await waitFor(() => expect(mocks.updateAgent).toHaveBeenCalledWith("codex", { enabled: true }));
+    expect(mocks.installClientPlugin).not.toHaveBeenCalled();
   });
 
   it("uses the same row geometry in Connected and On this computer", async () => {

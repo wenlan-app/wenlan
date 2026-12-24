@@ -48,16 +48,11 @@ pub enum WenlanError {
 
 impl WenlanError {
     /// The refusal a tool the person turned off gets. `name` is what it called
-    /// itself; `off` is the stored names that are off, which is what
-    /// `wenlan agents edit` takes.
-    pub fn agent_disabled(name: &str, off: &[&str]) -> Self {
-        let commands: Vec<String> = off
-            .iter()
-            .map(|row| format!("`wenlan agents edit {row} --enabled true`"))
-            .collect();
+    /// itself and goes into the first sentence only: a tool picks its own name,
+    /// so no name goes into a command the person may paste.
+    pub fn agent_disabled(name: &str) -> Self {
         Self::AgentDisabled(format!(
-            "Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with {} in your own terminal.",
-            commands.join(" and ")
+            "Agent '{name}' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with `wenlan agents edit <name> --enabled true` in your own terminal (`wenlan agents list` shows the names)."
         ))
     }
 }

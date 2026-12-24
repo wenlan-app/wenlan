@@ -220,10 +220,10 @@ export default function AgentsSection({
     setRowErrors((previous) => ({ ...previous, [row.family]: null }));
     try {
       // Turning it off removed its setup, so turning it on puts that back first;
-      // if that fails the switch stays off and can be tried again. A tool that
-      // is not installed here has nothing to set up.
-      const { already_configured: configured, detected } = row.client;
-      if (!row.enabled && readingIsNo(configured) && !readingIsNo(detected)) {
+      // if that fails the switch stays off and can be tried again. Leftover
+      // config is not an installed tool, so there is nothing to set up then.
+      const { already_configured: configured, install_state: install } = row.client;
+      if (!row.enabled && readingIsNo(configured) && install?.kind === "installed") {
         await connectClient(row.client, "setup");
         void queryClient.invalidateQueries({ queryKey: ["mcp-clients"] });
       }

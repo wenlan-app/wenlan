@@ -320,24 +320,15 @@ pub(crate) async fn refuse_changes_from_a_tool_turned_off(
             "could not tell whether the tool '{first}' is turned off, so nothing was changed"
         ))
     })?;
-    let off: Vec<&str> = agents
+    let off: Vec<String> = agents
         .iter()
         .filter(|agent| !agent.enabled)
-        .map(|agent| agent.name.as_str())
+        .map(|agent| tool_family(&agent.name))
         .collect();
-    for name in names {
-        let family = tool_family(name);
-        // Every name of that tool that is off, so one go turns it back on.
-        let rows: Vec<&str> = off
-            .iter()
-            .copied()
-            .filter(|row| tool_family(row) == family)
-            .collect();
-        if !rows.is_empty() {
-            return Err(WenlanError::agent_disabled(name, &rows).into());
-        }
+    match names.iter().find(|name| off.contains(&tool_family(name))) {
+        Some(name) => Err(WenlanError::agent_disabled(name).into()),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Log the outcome of a presence write. An error is never returned to the
