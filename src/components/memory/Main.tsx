@@ -1257,7 +1257,7 @@ export default function Main({
   };
   // The pages already loaded for Recent tell which section an open page
   // lights, and which folder a new page beside it lands in.
-  const { data: shellPages, isSuccess: shellPagesLoaded } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  const { data: shellPages, isSuccess: shellPagesLoaded, refetch: listShellPages } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
   restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
@@ -1313,7 +1313,8 @@ export default function Main({
   // Pages opens on the page read last, so its folders and pages show once, in
   // the tree beside it (UX-FIND-4). The pages screen itself is for when there
   // is no such page. A new page still open as a tab counts as the last one.
-  const pagesRowWaitingRef = useRef(false);
+  const pagesListed = shellPages !== undefined && !scopeBlocked(scope);
+  const pagesRowWaitingRef = useRef<View | null>(null);
   const openPagesRow = () => {
     setWikiInventoryMode("folders");
     if (view.kind !== "pages" && docsTreeShown) {
@@ -1321,31 +1322,34 @@ export default function Main({
       setWikiDirectoryOpenRequest(request => request + 1);
       return;
     }
-    // Before the pages have listed, which one to open is not known yet: wait on the pages screen.
-    pagesRowWaitingRef.current = !shellPagesLoaded;
-    if (!shellPagesLoaded) { navigateTo({ kind: "pages" }); return; }
-    const pageById = new Map((shellPages ?? []).map(page => [page.id, page]));
+    if (!pagesListed) {
+      // Which page to open is not known yet: wait on the pages screen, until the person moves on.
+      navigateTo({ kind: "pages" });
+      pagesRowWaitingRef.current = viewRef.current;
+      if (shellPages === undefined) void listShellPages();
+      return;
+    }
+    const pageById = new Map(shellPages.map(page => [page.id, page]));
     // The right-hand group keeps its own pages; this row is for the main one.
     const free = (note: View) => isNoteView(note) && !secondaryGroupRef.current?.contains(note);
     const listed = (pageId: string) => {
       const page = pageById.get(pageId);
       return !!page && page.status === "active" && scope.inScope(page.space) && pageSection(page, shellLayout, savedRulesPages) === "docs";
     };
-    // A page saved a moment ago may not be in the list yet; its open tab is enough, unless it is archived.
-    const open = ({ pageId }: Extract<View, { kind: "page" }>) => pageById.has(pageId) ? listed(pageId) : (loadedPageStatusRef.current.get(pageId) ?? "archived") === "active";
     const left = viewHistoryRef.current.slice().reverse().find(item => free(item) && findPrimaryNoteTab(item as NoteView)
-      && (item.kind === "page-draft" ? scope.inScope(item.space) && folderSection(item.folderPath ?? null, shellLayout) === "docs" : item.kind === "page" && open(item)));
+      && (item.kind === "page-draft" ? scope.inScope(item.space) && folderSection(item.folderPath ?? null, shellLayout) === "docs" : item.kind === "page" && listed(item.pageId)));
     if (left) { focusPrimaryGroup(); navigateTo(left); return; }
-    const last = readRecentPageHistory({ pages: shellPages ?? [] }).entries.find(entry => listed(entry.id) && free({ kind: "page", pageId: entry.id }));
+    const last = readRecentPageHistory({ pages: shellPages }).entries.find(entry => listed(entry.id) && free({ kind: "page", pageId: entry.id }));
     if (last) { focusPrimaryGroup(); navigateTo({ kind: "page", pageId: last.id }, undefined, { title: last.title }); }
     else navigateTo({ kind: "pages" });
   };
   useEffect(() => {
-    if (!shellPagesLoaded || !pagesRowWaitingRef.current) return;
-    pagesRowWaitingRef.current = false;
-    if (viewRef.current.kind === "pages" && (viewRef.current.section ?? "docs") === "docs") openPagesRow();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the pages have listed
-  }, [shellPagesLoaded]);
+    const stayed = pagesRowWaitingRef.current === view && wikiInventoryMode === "folders";
+    if (stayed && !pagesListed) return;
+    pagesRowWaitingRef.current = null;
+    if (stayed) openPagesRow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- finishes one waiting click, when the pages have listed
+  }, [pagesListed, view, wikiInventoryMode]);
   const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
     inventoryScope: retainWikiScope ? view.inventoryScope : undefined,

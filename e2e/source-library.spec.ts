@@ -60,7 +60,6 @@ async function setup(page: Page, empty = false, dark = false) {
       annotations.set(req.source_id, next);
       return { source: "webpage", source_id: req.source_id, ...next, updated_at: 2, pages: [] };
     }
-    if (command === "list_pages") return [];
     if (command === "plugin:dialog|open") { nativeDialogCalls.push(args); return dialogPick; }
     if (command === "uploads_folder") return "/Users/me/.wenlan/sources";
     if (command === "upload_source_files") {
@@ -97,7 +96,7 @@ async function setup(page: Page, empty = false, dark = false) {
     const bridge = window.__TAURI_INTERNALS__!;
     const original = bridge.invoke;
     bridge.invoke = (command, args) => {
-      if (["list_registered_sources", "list_indexed_files", "get_chunks", "get_source_annotation", "update_source_annotation", "list_pages", "ingest_webpage", "open_search_result", "plugin:dialog|open", "uploads_folder", "upload_source_files", "delete_uploaded_file"].includes(command)) {
+      if (["list_registered_sources", "list_indexed_files", "get_chunks", "get_source_annotation", "update_source_annotation", "ingest_webpage", "open_search_result", "plugin:dialog|open", "uploads_folder", "upload_source_files", "delete_uploaded_file"].includes(command)) {
         return (window as unknown as { __sourceFixtureInvoke: (name: string, args?: unknown) => Promise<unknown> }).__sourceFixtureInvoke(command, args) as ReturnType<typeof original>;
       }
       return original(command, args);
