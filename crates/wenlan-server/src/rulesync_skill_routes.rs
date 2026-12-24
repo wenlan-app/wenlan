@@ -120,9 +120,7 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
     if crate::memory_routes::caller_is_person(headers) {
         return Ok(Submitter::Person);
     }
-    headers
-        .get("x-agent-name")
-        .and_then(|name| name.to_str().ok())
+    crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|name| {
             !name.is_empty() && name.len() <= 128 && skill_registry::printable(name) == *name

@@ -79,8 +79,19 @@ pub(crate) fn note_session_read(
 /// `last_write_at` does not move: this records where a session ran, not a write.
 pub async fn handle_upsert_session(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(request): Json<UpsertSessionRequest>,
 ) -> Result<Json<AgentSession>, ServerError> {
+    // A handshake may name its session in the body alone.
+    let named = SessionRef::parse(&request.session)
+        .ok()
+        .map(|session| session.tool);
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        named.as_deref(),
+    )
+    .await?;
     let db = {
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?

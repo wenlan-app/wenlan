@@ -47926,10 +47926,7 @@ impl MemoryDB {
     pub async fn check_agent_for_write(&self, agent_name: &str) -> Result<String, WenlanError> {
         let agent = self.register_agent(agent_name).await?;
         if !agent.enabled {
-            return Err(WenlanError::AgentDisabled(format!(
-                "Agent '{}' is disabled",
-                agent_name
-            )));
+            return Err(WenlanError::agent_disabled(agent_name));
         }
         // A row the read path created (`agent_presence`) starts at "unknown";
         // its first write promotes it to the "full" a write-only first

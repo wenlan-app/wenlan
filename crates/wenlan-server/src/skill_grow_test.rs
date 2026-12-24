@@ -7763,6 +7763,44 @@ async fn ux_skill_14_a_tool_name_in_any_script_is_a_tool_never_the_terminal() {
     );
 }
 
+/// UX-SKILL-14: over the router, a tool with a Chinese name saves a rule
+/// under that name, and is refused once it is turned off.
+#[tokio::test]
+async fn ux_skill_14_a_chinese_tool_name_saves_a_rule_until_it_is_turned_off() {
+    use axum::http::StatusCode;
+
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _store = isolate_page_rule_store(&scratch);
+    let save = |text: &str| {
+        let body = serde_json::to_value(save_request(text, true)).unwrap();
+        page_rule_api(
+            &scratch,
+            "POST",
+            "/api/skills/rules",
+            body,
+            Some("文瀾助手"),
+        )
+    };
+
+    let (status, answer) = save("Saved over the wire.").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["saved_from"], "文瀾助手", "{answer}");
+
+    scratch.db.register_agent("文瀾助手").await.unwrap();
+    scratch
+        .db
+        .update_agent("文瀾助手", None, None, Some(false), None, None)
+        .await
+        .unwrap();
+    let (status, answer) = save("Saved while turned off.").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["error"], "Agent '文瀾助手' is disabled. Only you can turn it back on, in Wenlan's Settings > Connections or with `wenlan agents edit <name> --enabled true` in your own terminal (`wenlan agents list` shows the names).", "{answer}");
+}
+
 /// UX-SKILL-14: a tool that spells its name near the app's, the terminal's
 /// or the person's is recorded apart from them in the page's history too,
 /// and the rules list carries where a rule was saved from as its parts.

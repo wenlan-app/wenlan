@@ -83,7 +83,7 @@ async fn list(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Res
             }
             println!("{} agent(s)", agents.len());
             for a in &agents {
-                let display = a.display_name.as_deref().unwrap_or(&a.name);
+                let display = list_label(a);
                 let status = if a.enabled { "enabled" } else { "disabled" };
                 println!(
                     "  {:24} [{}] trust={} memories={}",
@@ -93,6 +93,14 @@ async fn list(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Res
         }
     }
     Ok(())
+}
+
+/// The name `agents edit` takes, with the display name after it when they differ.
+fn list_label(a: &wenlan_types::responses::AgentResponse) -> String {
+    match a.display_name.as_deref() {
+        Some(d) if d != a.name => format!("{} ({d})", a.name),
+        _ => a.name.clone(),
+    }
 }
 
 async fn show(
@@ -170,4 +178,32 @@ async fn edit(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::list_label;
+    use wenlan_types::responses::AgentResponse;
+
+    #[test]
+    fn the_list_shows_the_name_agents_edit_takes() {
+        let mut a = AgentResponse {
+            id: "a1".into(),
+            name: "codex".into(),
+            display_name: Some("ChatGPT / Codex".into()),
+            agent_type: "cli".into(),
+            description: None,
+            enabled: false,
+            trust_level: "full".into(),
+            last_seen_at: None,
+            memory_count: 0,
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert_eq!(list_label(&a), "codex (ChatGPT / Codex)");
+        a.display_name = Some("codex".into());
+        assert_eq!(list_label(&a), "codex");
+        a.display_name = None;
+        assert_eq!(list_label(&a), "codex");
+    }
 }

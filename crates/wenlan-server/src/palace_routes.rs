@@ -39,9 +39,7 @@ async fn store_of(state: &Arc<RwLock<ServerState>>) -> PalaceStore {
 }
 
 fn writer_of(headers: &HeaderMap) -> PalaceWriter {
-    match headers
-        .get("x-agent-name")
-        .and_then(|value| value.to_str().ok())
+    match crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|agent| !agent.is_empty())
     {

@@ -4,6 +4,7 @@ use crate::route_registry::{get, TrackedRouter};
 use crate::state::{ServerState, SharedState};
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     response::Json,
 };
 use serde::{Deserialize, Serialize};
@@ -226,18 +227,34 @@ pub async fn handle_get_agent(
     Ok(Json(agent_to_response(agent)))
 }
 
+/// The refusal when anyone but the person turns a tool on or off, renames
+/// it, sets how far it is trusted, or removes it.
+pub(crate) const SWITCH_NEEDS_THE_PERSON: &str =
+    "agent_switch_needs_the_person: only the person can turn a tool on or off, rename it, set \
+     how far it is trusted or remove it, in the Wenlan app or with `wenlan agents edit` in \
+     their own terminal";
+
 pub async fn handle_update_agent(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<UpdateAgentRequest>,
 ) -> Result<Json<AgentResponse>, ServerError> {
+    // Trust decides whether a tool's replacements wait for the person's OK
+    // (`memory_routes` proposal gate), so a tool may not set its own.
+    if (req.enabled.is_some() || req.display_name.is_some() || req.trust_level.is_some())
+        && !crate::memory_routes::caller_is_person(&headers)
+    {
+        return Err(ServerError::ValidationError(SWITCH_NEEDS_THE_PERSON.into()));
+    }
     // Snapshot the DB Arc; the guard must not be held across the DB awaits
     // below (AGENTS.md: never hold a tokio RwLock guard across .await).
-    let (db, page_root) = {
+    let (db, page_root, tool_switched_off) = {
         let s = state.read().await;
         (
             s.db.clone().ok_or(ServerError::DbNotInitialized)?,
             s.lint_config.page_root().map(std::path::Path::to_path_buf),
+            s.tool_switched_off.clone(),
         )
     };
     db.get_agent(&name)
@@ -254,6 +271,9 @@ pub async fn handle_update_agent(
     )
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))?;
+    if req.enabled == Some(false) {
+        tool_switched_off.send_replace(());
+    }
     if req.enabled.is_some() {
         // A tool turned off loses Wenlan's rules in its own file right away.
         crate::skill_grow::sync_rules_files_quietly(&db, page_root.as_deref()).await;
@@ -266,10 +286,16 @@ pub async fn handle_update_agent(
     Ok(Json(agent_to_response(updated)))
 }
 
+/// Removing a tool's row also forgets that it was turned off (its next write
+/// registers it again, turned on), so this is the person's alone too.
 pub async fn handle_delete_agent(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ServerError> {
+    if !crate::memory_routes::caller_is_person(&headers) {
+        return Err(ServerError::ValidationError(SWITCH_NEEDS_THE_PERSON.into()));
+    }
     // Snapshot the DB Arc; the guard must not be held across the DB awaits
     // below (AGENTS.md: never hold a tokio RwLock guard across .await).
     let (db, page_root) = {
