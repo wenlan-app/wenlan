@@ -1857,10 +1857,10 @@ export default function Main({
         <div className="workspace-history-navigation" role="group" aria-label={t("main.historyNavigation")}>
           <button type="button" aria-label={t("main.back")} title={t("main.back")}
             className="workspace-history-button" disabled={!canNavigateBack}
-            onClick={navigateBack}><ArrowLeft size={18} aria-hidden="true" /></button>
+            onClick={navigateBack}><ArrowLeft size={20} aria-hidden="true" /></button>
           <button type="button" aria-label={t("main.forward")} title={t("main.forward")}
             className="workspace-history-button" disabled={!viewForward.length}
-            onClick={navigateForward}><ArrowRight size={18} aria-hidden="true" /></button>
+            onClick={navigateForward}><ArrowRight size={20} aria-hidden="true" /></button>
         </div>
         {view.kind === "memory" && (
           <ContextBrowser

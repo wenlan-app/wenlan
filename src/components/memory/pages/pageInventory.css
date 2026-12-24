@@ -200,4 +200,5 @@
 .notes-inventory-panel--file-tree .notes-inventory-page { min-width: 0; font-size: 14px; line-height: 20px; min-height: 36px; }
 .notes-inventory-panel--file-tree .notes-inventory-page > svg { width: 16px; height: 16px; }
 @media (pointer: coarse) { .notes-inventory-panel--file-tree .notes-inventory-page { min-height: 44px; } }
-.notes-inventory-panel--file-tree .skills-list-search { height: 32px; margin: 0 2px 8px; }
+/* As calm as the rows under it, and it keeps its height when a long folder is open. */
+.notes-inventory-panel--file-tree .skills-list-search { box-sizing: border-box; flex: none; height: 36px; margin: 0 2px 8px; padding: 0 8px; border: 0; border-radius: var(--mem-r-6); background: var(--mem-hover); }
