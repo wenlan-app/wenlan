@@ -1285,9 +1285,12 @@ async fn update_page_db_impl(
         }
         None => {}
     }
-    if basis.restored_from.is_some() && !matches!(edited_by, "agent_refresh" | PERSON_ASKED) {
+    if basis.restored_from.is_some()
+        && !matches!(edited_by, "agent_refresh" | PERSON_ASKED)
+        && Writer::classify(edited_by).is_machine()
+    {
         return Err(WenlanError::Validation(
-            "restored_from rides only an agent's version-checked write".into(),
+            "restored_from rides only an agent's version-checked write or a person's save".into(),
         ));
     }
     // Local machine writers declare the sources they used. A hosted agent

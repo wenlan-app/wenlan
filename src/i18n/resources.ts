@@ -2172,6 +2172,8 @@ const en = {
   pageHistory: {
     open: "See what changed: {{change}}",
     restored: "Restored version {{version}}",
+    restoreVersion: "Restore this version",
+    putBackFailed: "Couldn't put this text back. The page may have just changed; close this and look again.",
     archivedBy: "{{who}} archived this page",
     restoredBy: "{{who}} restored this page",
     archivedUnnamed: "This page was archived",
@@ -6951,6 +6953,8 @@ const zhHans = {
   pageHistory: {
     open: "看改了什么：{{change}}",
     restored: "还原成第 {{version}} 版",
+    restoreVersion: "还原到这个版本",
+    putBackFailed: "没能换回这段文字。这一页可能刚被改过，请关掉后再看一次。",
     archivedBy: "{{who}}归档了这个页面",
     restoredBy: "{{who}}恢复了这个页面",
     archivedUnnamed: "这个页面已归档",
@@ -11683,6 +11687,8 @@ const zhHant = {
   pageHistory: {
     open: "看改了什麼：{{change}}",
     restored: "還原成第 {{version}} 版",
+    restoreVersion: "還原到這個版本",
+    putBackFailed: "沒能換回這段文字。這一頁可能剛被改過，請關掉後再看一次。",
     archivedBy: "{{who}}封存了這個頁面",
     restoredBy: "{{who}}還原了這個頁面",
     archivedUnnamed: "這個頁面已封存",

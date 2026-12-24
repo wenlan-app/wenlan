@@ -326,6 +326,33 @@ async fn round5_member_heading_edit_skips_hidden_backlinks() {
 }
 
 #[tokio::test]
+async fn a_member_puts_back_the_text_their_history_shows() {
+    let (f, db) = fixture_with_daemon().await;
+    team::set_url(&f.state.team_path, Some(ORIGIN)).unwrap();
+    let id = create_folder_test_page(&db, "Tea", "authored").await.id;
+    // The owner's text has a private source marker the member never sees.
+    for body in ["Tea is green.[1]", "Tea is black."] {
+        db.update_page_content(&id, body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    let version = db.get_page(&id).await.unwrap().unwrap().version;
+    for (text, expected) in [
+        ("Tea is red.", StatusCode::UNPROCESSABLE_ENTITY),
+        ("Tea is green.", StatusCode::OK),
+    ] {
+        let (status, reply) = browser_write(
+            &f,
+            Method::POST,
+            &format!("/api/memory/{id}/update-page"),
+            json!({"content": text, "expected_version": version, "restored_from": version - 1}),
+        )
+        .await;
+        assert_eq!(status, expected, "{reply}");
+    }
+}
+
+#[tokio::test]
 async fn round5_member_create_does_not_confirm_a_hidden_title() {
     let (f, db) = fixture_with_daemon().await;
     let (hidden, version) = seed_saved_rules(&db).await;

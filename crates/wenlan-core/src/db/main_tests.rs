@@ -50171,6 +50171,53 @@ async fn person_only_version_feed_folds_a_run_of_saves_before_the_limit() {
 }
 
 #[tokio::test]
+async fn person_only_version_feed_keeps_a_put_back_its_own_row() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page("back", "Back", None, "One.", None, None, &[], &now)
+        .await
+        .unwrap();
+    // You save, put version 1 back, and save again, all within a minute.
+    for body in ["Two.", "One.", "Three."] {
+        db.update_page_content("back", body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = version * 10 WHERE page_id = 'back'",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE pages SET changelog = '[{\"version\":3,\"at\":30,\"edited_by\":\"manual_edit\",\"restored_from\":1}]' \
+             WHERE id = 'back'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scope = crate::read_scope::ReadScope::Global;
+    let ids = db
+        .list_versioned_page_ids_scoped(&scope, true)
+        .await
+        .unwrap();
+    let (changes, _, _) = db
+        .list_recent_version_changes_scoped(10, &scope, &ids, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        changes
+            .into_iter()
+            .map(|c| (c.version, c.first_version))
+            .collect::<Vec<_>>(),
+        vec![(4, None), (3, None), (2, None)]
+    );
+}
+
+#[tokio::test]
 async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();

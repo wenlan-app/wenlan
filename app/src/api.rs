@@ -4136,6 +4136,7 @@ mod tests {
             },
             minor: None,
             confirm_basis: None,
+            restored_from: None,
         };
 
         let response = client
@@ -4180,6 +4181,7 @@ mod tests {
             },
             minor: None,
             confirm_basis: None,
+            restored_from: None,
         };
 
         let error = client
@@ -4249,6 +4251,7 @@ mod tests {
                 basis_page_id: "pricing".to_string(),
                 version: 5,
             }),
+            restored_from: None,
         };
 
         let response = client_at(base_url)

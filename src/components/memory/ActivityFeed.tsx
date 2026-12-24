@@ -15,7 +15,7 @@ import {
   type PageVersionChange,
 } from "../../lib/tauri";
 import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, SESSION_ID_TAIL, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
-import { activityVisitStart, isNewSave, markPageShown, markSavesShown, moveActivityVisit, READS_SEEN } from "../../lib/lastLooked";
+import { activityVisitStart, forgetActivitySeenAbove, isNewSave, markPageShown, markSavesShown, moveActivityVisit, pageLastShown, READS_SEEN } from "../../lib/lastLooked";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
@@ -43,8 +43,8 @@ interface ActivityFeedProps {
   privateActivity?: boolean;
   /** A team's side: only events in these Spaces. Undefined lists the whole library. */
   spaces?: readonly string[];
-  /** Reached by a link that promises the background work: its fold opens. */
-  openBackground?: true;
+  /** Reached by a link that promises the background work: its fold opens. A new object is a new arrival. */
+  openBackground?: true | object;
   /** Reached by the sidebar's Activity row: the person's own side starts a new visit. */
   newVisit?: true;
 }
@@ -624,7 +624,13 @@ export default function ActivityFeed({
   // The fold that holds steeping opens by itself only for a link that promises
   // it. Otherwise it is as the person leaves it, until they leave Activity.
   const steeping = useActivityLine();
-  const [foldOpen, setFoldOpen] = useState<boolean>(openBackground ?? false);
+  const [foldOpen, setFoldOpen] = useState<boolean>(!!openBackground);
+  useEffect(() => {
+    if (!openBackground) return;
+    setFoldOpen(true);
+    // Knowledge check stands where the fold is.
+    setKnowledgeOpen(false);
+  }, [openBackground]);
   // Events after the visit's start are new. Ids only grow. An object, so a new
   // visit that starts at the same event still renders: save rows ask again.
   // Reads have a start of their own: neither counts the other as seen.
@@ -642,11 +648,25 @@ export default function ActivityFeed({
   const readsLabel = t("activity.filters.reads");
   // The person's side lists changes; Action's read entry lists what tools read.
   const readView = privateActivity && actionFilter === readsLabel;
-  const visitStart = readView ? visit.reads : visit.start;
+  // Above the seen mark, or with no mark: another tab saw the library reset.
+  const changesStart = visit.start !== undefined && visit.start <= (pageLastShown("private", "activity-id") ?? -1) ? visit.start : undefined;
+  const visitStart = readView ? visit.reads : changesStart;
+  // Asks for a list of changes or of everything, and tells from it whether the
+  // seen mark is another library's: ids only grow. The mark is read before
+  // asking, since another tab may move it while the list is on its way.
+  const listChecked = async (only?: "changes") => {
+    const seen = pageLastShown("private", "activity-id") ?? 0;
+    const items = await listAgentActivity(NEWEST_EVENTS, undefined, undefined, only, spaces);
+    // Only the person's side: a team's list holds part of the ids.
+    if (privateActivity && items.length > 0 && forgetActivitySeenAbove(Math.max(...items.map((item) => item.id)), seen)) {
+      setVisit((current) => ({ ...current, start: undefined }));
+    }
+    return items;
+  };
   // Changes alone, so newer reads cannot push one past the newest 100.
   const changesQuery = useQuery({
     queryKey: ["agentActivity", "changes", spaces ?? null],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, "changes", spaces),
+    queryFn: () => listChecked("changes"),
     enabled: privateActivity,
     refetchInterval: 15000,
     staleTime: 30000,
@@ -662,7 +682,7 @@ export default function ActivityFeed({
   // Every event: a team's side, and the person's while changes alone fail.
   const activityQuery = useQuery({
     queryKey: ["agentActivity", "all", spaces ?? null],
-    queryFn: () => listAgentActivity(NEWEST_EVENTS, undefined, undefined, undefined, spaces),
+    queryFn: () => listChecked(),
     enabled: !privateActivity || changesQuery.isError,
     refetchInterval: 15000,
     staleTime: 30000,
@@ -709,7 +729,8 @@ export default function ActivityFeed({
   const newestShownId = shown && Math.max(0, ...shown.map((item) => item.id));
   useEffect(() => {
     if (newestShownId !== undefined) markPageShown("private", "activity-id", newestShownId);
-  }, [newestShownId]);
+  // Each read marks again: a reset forgets the mark without changing what is newest here.
+  }, [newestShownId, changesQuery.dataUpdatedAt, activityQuery.dataUpdatedAt]);
   const readsShown = unfiltered && readView && !listPending && readsQuery.data ? reads : undefined;
   const newestReadId = readsShown && Math.max(0, ...readsShown.map((item) => item.id));
   useEffect(() => {
