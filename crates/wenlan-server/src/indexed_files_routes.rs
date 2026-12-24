@@ -161,6 +161,7 @@ pub async fn handle_update_chunk(
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::UpdateChunkRequest>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -178,6 +179,7 @@ pub async fn handle_delete_by_time_range(
     headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::DeleteByTimeRangeRequest>,
 ) -> Result<Json<wenlan_types::responses::DeleteCountResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -202,6 +204,7 @@ pub async fn handle_delete_bulk(
     headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::BulkDeleteRequest>,
 ) -> Result<Json<wenlan_types::responses::DeleteCountResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?

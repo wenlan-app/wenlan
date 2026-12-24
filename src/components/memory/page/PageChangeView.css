@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.page-change {
+  display: grid;
+  gap: 10px;
+  white-space: normal;
+}
+
+.page-change__none {
+  margin: 0;
+}
+
+.page-change__unchanged {
+  display: grid;
+  gap: 4px;
+  color: var(--mem-text-secondary);
+}
+
+.page-change__fold {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-4);
+  background: transparent;
+  color: var(--mem-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.page-change__fold:hover {
+  color: var(--mem-text);
+}
+
+.page-change__fold:focus-visible {
+  outline: 2px solid var(--mem-focus-ring);
+  outline-offset: 2px;
+}
+
+.page-change__fold + .page-change__unchanged {
+  margin-top: 8px;
+}
+
+.page-change__block {
+  padding: 6px 12px 8px;
+  border-left: 3px solid var(--change-mark);
+  border-radius: var(--mem-r-4);
+  background: color-mix(in srgb, var(--change-mark) 12%, transparent);
+  /* Room above a change that opens at the top of the text, so a fold button just before it shows whole. */
+  scroll-margin-top: 3.5em;
+}
+
+.page-change__block--removed {
+  --change-mark: var(--mem-signal-clay);
+}
+
+.page-change__block--added {
+  --change-mark: var(--mem-signal-leaf);
+}
+
+.page-change__block--changed {
+  --change-mark: var(--mem-border);
+  background: transparent;
+}
+
+.page-change__label {
+  margin: 0 0 2px;
+  color: var(--mem-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* The page's own text color: on the clay tints, secondary text falls under 4.5:1. */
+.page-change__block--removed .page-change__body {
+  text-decoration: line-through;
+}
+
+.page-change__source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.page-change__words ins,
+.page-change__words del {
+  /* No padding: a marked run of spaces keeps the width it has in the text, so code stays aligned. */
+  border-radius: var(--mem-r-3);
+}
+
+/* A word and the one that replaced it are two marks, kept apart so they do not read as one. */
+.page-change__words del + ins,
+.page-change__words ins + del {
+  margin-inline-start: 0.3em;
+}
+
+/* Added words are underlined and removed words struck, so the marks read without color too. */
+.page-change__words ins {
+  background: color-mix(in srgb, var(--mem-signal-leaf) 26%, transparent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+/* Symbols standing in for spacing that alone changed, spaced apart so each one reads. A strike
+ * would cross a middle dot exactly, so a removed blank is boxed with a dashed line instead. */
+.page-change__blank {
+  padding: 0 2px;
+  letter-spacing: 0.2em;
+  font-weight: 600;
+  color: var(--mem-text-secondary);
+}
+
+/* Inside a removed block, symbols sit in their own box, which a strike does not cross. */
+.page-change__words del .page-change__blank {
+  display: inline-block;
+  color: var(--mem-text);
+}
+
+.page-change__words del.page-change__blank-mark {
+  text-decoration: none;
+  outline: 1px dashed var(--mem-signal-clay);
+  outline-offset: -1px;
+}
+
+.page-change__words del {
+  background: color-mix(in srgb, var(--mem-signal-clay) 24%, transparent);
+}

@@ -87,6 +87,10 @@ Call the `wenlan` MCP server's `capture` tool with the user's content as a
 complete, self-contained statement. Attach `topic` from cwd or the
 conversation — don't make the user type it.
 
+Write it in the main language of the user's message, not in English by habit,
+and keep names and terms as they wrote them. If they ask for another language,
+use that one.
+
 ```
 capture(content="<args, written as a full sentence with WHY>",
         memory_type="<picked from the 6 types>",

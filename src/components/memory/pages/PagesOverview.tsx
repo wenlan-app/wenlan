@@ -266,7 +266,7 @@ export function PagesOverview({
         {lookShown ? null : newPages}
         {/* A joined team's pages live on its server, not in this library. */}
         <JoinedTeamPages variant="home" onOpenPage={onOpenTeamPage} />
-        {team ? <TeamChanges group={team} /> : !teamAccess.teamLibrary && memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} /> : null}
+        {team ? <TeamChanges group={team} onOpenPage={onSelectPage} /> : !teamAccess.teamLibrary && memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} onOpenPage={onSelectPage} /> : null}
         {/* With no AI tool connected there is nothing to be working on yet:
             the pages lead, and one line says what connecting adds. Only
             while "what you're working on" is on: it is what the line names. */}

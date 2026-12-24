@@ -33,6 +33,11 @@ pub async fn unknown_selectors_are_rejected() {
         "/api/activities?limit=1",
         "/api/tags",
         "/api/memory/rejections?limit=1",
+        "/api/sources",
+        "/api/sources/missing-source/ai-changes?path=Plan.md",
+        "/api/sources/missing-source/unreadable-files",
+        "/api/notes/proposals",
+        "/api/notes/proposals/missing-proposal",
     ] {
         let response = fixture
             .send(HttpMethod::GET, uri, None, Some("missing-space"))

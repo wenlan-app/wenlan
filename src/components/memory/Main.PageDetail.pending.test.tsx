@@ -153,7 +153,7 @@ vi.mock("./DistillReviewPanel", async () => {
   } };
 });
 vi.mock("./SettingsPage", () => ({ default: (props: { onOpenActivity?: () => void }) => (
-  <button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button>
+  <div data-testid="settings-page"><button type="button" onClick={props.onOpenActivity}>Settings' Activity link</button></div>
 ) }));
 vi.mock("../SetupWizard", () => ({ SetupWizard: () => <div /> }));
 vi.mock("./Sidebar", () => ({
@@ -164,8 +164,10 @@ vi.mock("./Sidebar", () => ({
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     searchDisabled?: boolean;
     searchOpen?: boolean;
+    switcher?: (compact: boolean) => React.ReactNode;
   }) => (
     <aside>
+      {props.switcher?.(false)}
       <button
         aria-expanded={props.searchOpen ?? false}
         disabled={props.searchDisabled}
@@ -333,6 +335,7 @@ function renderMain(props: RenderMainProps = { initialPageId: "page-one" }, acce
   };
   const rendered = render(tree(props));
   return {
+    client,
     user: userEvent.setup(),
     ...rendered,
     rerenderMain: (nextProps: RenderMainProps) => rendered.rerender(tree(nextProps)),
@@ -796,6 +799,113 @@ describe("Main published PageDetail navigation guards", () => {
       expect(within(central).getAllByRole("tab")).toHaveLength(1);
       await user.click(within(central).getAllByRole("tab")[0]!);
       expect(within(central).getAllByRole("tab")).toHaveLength(1);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  const pickSide = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(await screen.findByRole("button", { name: /^Showing .*Switch$/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: new RegExp(`${name}$`) }));
+  };
+
+  it("each side keeps its own tabs, in both groups, and gives them back on return", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      await moveToRightGroup(user);
+      expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
+      expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
+      await pickSide(user, "Private");
+      await screen.findByRole("region", { name: "Right pages" });
+      expect(screen.getAllByTestId("page-detail")).toHaveLength(2);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a new page in the right group comes back with the draft its save made", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(true);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      const right = await moveToRightGroup(user);
+      await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      await within(right).findByTestId("draft-editor");
+      flushHarness.draftIdentity = { draftId: "draft-right", version: 1 };
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("draft-editor")).toBeNull());
+      await pickSide(user, "Private");
+      expect(await screen.findByTestId("draft-editor")).toHaveTextContent("Unhydrated draft");
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a page deleted while its side was set aside does not come back with it", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
+      await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+      await user.click(await screen.findByRole("button", { name: "Delete second page from directory" }));
+      await pickSide(user, "Private");
+      expect(await screen.findByTestId("page-detail")).toHaveTextContent("Pending page");
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a team that becomes the shown side by itself does not take the tabs when their save is refused", async () => {
+    // Chosen last time, but not loaded yet: it joins the window late.
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue([]);
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(false);
+    try {
+      const { client } = renderMain({ initialPageId: "page-one" });
+      const central = document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!;
+      await waitFor(() => expect(within(central).getByRole("button", { name: "New page" })).toBeEnabled());
+      vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+      await act(async () => { await client.invalidateQueries(); });
+      await waitFor(() => expect(flushHarness.flush).toHaveBeenCalled());
+      expect(await screen.findByRole("button", { name: "Showing Private. Switch" })).toBeInTheDocument();
+      expect(screen.getByTestId("page-detail")).toBeInTheDocument();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a team that starts while Settings is open leaves Settings open", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue([]);
+    try {
+      const { client } = renderMain({ initialView: { kind: "settings", section: "team" } as never });
+      const settings = await screen.findByTestId("settings-page");
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      localStorage.removeItem("wenlan-scope");
+      vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+      await act(async () => { await client.invalidateQueries(); });
+      // Written again once the tabs have followed to the team.
+      await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("team:t1"));
+      expect(settings).toBeInTheDocument();
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  it("a refused save keeps the person on the side they are on", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(false);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(flushHarness.flush).toHaveBeenCalled());
+      expect(screen.getByTestId("page-detail")).toBeInTheDocument();
+      expect(localStorage.getItem("wenlan-scope")).not.toBe("team:t1");
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 

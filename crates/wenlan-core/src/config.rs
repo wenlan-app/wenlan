@@ -592,6 +592,20 @@ pub fn update_config<R>(
     update_config_at(&config_path(), change)
 }
 
+/// Sources name the Space they file into; a renamed Space takes them along.
+pub fn rename_source_space(from: &str, to: &str) -> Result<(), WenlanError> {
+    let names_it = |source: &crate::sources::Source| source.space.as_deref() == Some(from);
+    if from == to || !load_config().sources.iter().any(names_it) {
+        return Ok(());
+    }
+    update_config(|config| {
+        for source in config.sources.iter_mut().filter(|s| names_it(s)) {
+            source.space = Some(to.to_string());
+        }
+        Ok(())
+    })
+}
+
 fn update_config_at<R>(
     path: &std::path::Path,
     change: impl FnOnce(&mut Config) -> Result<R, WenlanError>,

@@ -68,6 +68,19 @@ pub(crate) async fn guard_space_id(
     .into_response()
 }
 
+/// Refuses a caller limited to one Space on a route that names items by raw id
+/// or time across the whole library. Only the person's app uses those.
+pub(crate) fn refuse_space_limit(headers: &HeaderMap) -> Result<(), ServerError> {
+    match space_from_headers(headers)? {
+        Some(space) if !space.trim().is_empty() => Err(ServerError::ValidationError(
+            "This connection is limited to one Space, and this step works on the whole library. \
+             Nothing was changed. Do it in Wenlan, or without the limit."
+                .into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The Space a request names in its header, for a handler that already takes
 /// the whole header map.
 pub fn space_from_headers(headers: &HeaderMap) -> Result<Option<String>, ServerError> {

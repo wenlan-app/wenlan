@@ -89,3 +89,8 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.basis-diff__actions .basis-diff__status {
+  align-self: center;
+  margin-inline-end: auto;
+}

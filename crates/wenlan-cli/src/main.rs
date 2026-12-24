@@ -1069,7 +1069,12 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             // The daemon holds these requests to the Space they carry.
             (
                 Some(space),
-                Commands::Curate { .. } | Commands::Entities { .. } | Commands::Pages { .. },
+                Commands::Curate { .. }
+                | Commands::Entities { .. }
+                | Commands::Pages { .. }
+                | Commands::Sources {
+                    command: commands::ingest::SourcesCommand::Remove { .. },
+                },
             ) => client::WenlanClient::from_env_with_context(agent_name.as_deref(), Some(&space))?
                 .with_session(session.clone())?
                 .with_recovery(recovery_enabled),
@@ -1289,8 +1294,20 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 .await?
         }
         Commands::Sources { command } => {
+            // `--space` says where a new source goes. Only `WENLAN_SPACE` is a
+            // limit, so without it a source added before is found and read in
+            // whichever Space it is.
+            let registered = match strict_space() {
+                Some(_) => None,
+                None => Some(
+                    client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
+                        .with_session(session.clone())?
+                        .with_recovery(recovery_enabled),
+                ),
+            };
             commands::ingest::run_sources(
                 &client,
+                registered.as_ref().unwrap_or(&client),
                 format,
                 cli.quiet,
                 command,

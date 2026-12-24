@@ -193,8 +193,11 @@ async fn remove_source(client: &WenlanClient, quiet: bool, wanted: &str, yes: bo
     Ok(())
 }
 
+/// `registered` is the client without `--space`, for what is not filed by it:
+/// finding and reading sources already added, and importing past chats.
 pub async fn run_sources(
     client: &WenlanClient,
+    registered: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
     command: SourcesCommand,
@@ -211,10 +214,11 @@ pub async fn run_sources(
                     path.display()
                 );
             }
-            import_chats(client, format, quiet, &path, space).await
+            // Past chats go in no Space, so `--space` is not sent with them.
+            import_chats(registered, format, quiet, &path, space).await
         }
         SourcesCommand::Add { path, source_type } => {
-            run_in_space(client, format, quiet, path, source_type, space).await
+            run_in_space(client, registered, format, quiet, path, source_type, space).await
         }
         SourcesCommand::Remove { source, yes } => remove_source(client, quiet, &source, yes).await,
         SourcesCommand::AiMemory { action } => {
@@ -410,7 +414,7 @@ pub async fn run(
     path: PathBuf,
     source_type: SourceKind,
 ) -> Result<()> {
-    run_in_space(client, format, quiet, path, source_type, None).await
+    run_in_space(client, client, format, quiet, path, source_type, None).await
 }
 
 /// [`run`] for a client that sends `space` as its Space header, so a
@@ -418,6 +422,7 @@ pub async fn run(
 /// pages stay.
 async fn run_in_space(
     client: &WenlanClient,
+    registered: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
     path: PathBuf,
@@ -430,12 +435,12 @@ async fn run_in_space(
         .with_context(|| format!("resolving path: {}", path.display()))?;
     let abs_str = plain_path(abs.to_string_lossy().into_owned());
 
-    let source = register_source(client, source_type, &abs_str).await?;
+    let source = register_source(client, registered, source_type, &abs_str).await?;
     if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
         eprintln!("wenlan: {line}");
     }
     let id = source.id;
-    let stats = client.sync_source(&id).await?;
+    let stats = registered.sync_source(&id).await?;
 
     if quiet {
         return Ok(());
@@ -492,13 +497,14 @@ fn earlier_space_line(requested: Option<&str>, registered: Option<&str>) -> Opti
 /// because the list will not contain the path.
 async fn register_source(
     client: &WenlanClient,
+    registered: &WenlanClient,
     source_type: SourceKind,
     abs_path: &str,
 ) -> Result<Source> {
     match client.add_source(source_type.as_str(), abs_path).await {
         Ok(source) => Ok(source),
         Err(add_err) => {
-            let existing = client.list_sources().await.ok().and_then(|sources| {
+            let existing = registered.list_sources().await.ok().and_then(|sources| {
                 sources
                     .into_iter()
                     .find(|s| plain_path(s.path.to_string_lossy().into_owned()) == abs_path)

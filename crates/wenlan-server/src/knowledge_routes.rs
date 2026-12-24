@@ -85,8 +85,8 @@ pub struct ResolveEmbedQuery {
 /// pages folder, else (with `page_id`) the same path from that page's folder,
 /// else a file of that name, in the page's folder first, then the one with
 /// the shortest path. Never a hidden folder, a symbolic link, or anything
-/// outside the pages folder. 404 when nothing matches, or when `page_id` names
-/// a page the caller cannot see.
+/// outside the pages folder. 404 when nothing matches, when `page_id` names a
+/// page the caller cannot see, or when the caller is limited to one Space.
 pub async fn handle_resolve_embed(
     axum::extract::State(state): axum::extract::State<SharedState>,
     space: crate::space_header::SpaceHeader,
@@ -118,9 +118,13 @@ pub(crate) async fn find_embed(
     let root =
         root.unwrap_or_else(|| wenlan_core::config::load_config().knowledge_path_or_default());
     let not_found = || ServerError::NotFound("embed not found".to_string());
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    // Files belong to no Space, and the search takes a same-named one from any
+    // folder, so a caller limited to one Space gets none.
+    if scope != wenlan_core::read_scope::ReadScope::Global {
+        return Err(not_found());
+    }
     if let Some(id) = query.page_id.as_deref() {
-        let scope =
-            crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
         let ids = [id.to_string()];
         let visible = crate::page_basis_routes::visible_ids(&db, &view.grant, &scope, &ids).await?;
         match db.get_page(id).await? {
