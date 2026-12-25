@@ -1162,6 +1162,14 @@ impl RepairArtifactStore {
         Ok(true)
     }
 
+    /// The repairs whose apply stopped before its receipt was in place, so it
+    /// is not known whether it took effect.
+    pub fn interrupted_apply_manifest_ids(&self) -> Result<Vec<String>, WenlanError> {
+        let mut ids = self.pending_verification_manifest_ids()?;
+        ids.retain(|id| !self.root.join(id).join(APPLY_RECEIPT_FILE).is_file());
+        Ok(ids)
+    }
+
     /// Return every durably applied repair that still needs verification.
     ///
     /// Startup uses this to restore the daemon-owned writer fence after a
@@ -8611,6 +8619,8 @@ mod tests {
             store.pending_verification_manifest_ids().unwrap(),
             vec![manifest.manifest_id().to_string()]
         );
+        // Applied is applied: Wenlan starts without it being checked.
+        assert!(store.interrupted_apply_manifest_ids().unwrap().is_empty());
 
         let (general, deep) = verification_reports(&db).await;
         record_repair_verification(

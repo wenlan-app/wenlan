@@ -33,7 +33,16 @@ struct RepairLease {
     manifest_id: String,
     durable: bool,
     active_attempt: Option<RepairAttemptToken>,
+    /// Since when the repair is known to be applied and only its check is
+    /// missing. `None` while that is uncertain.
+    applied_at: Option<Instant>,
 }
+
+/// How long background work waits for the check of an applied repair whose AI
+/// tool may be gone. Two checks on a copy of a real library took up to 8
+/// minutes; past this the work goes on. The check can still be made, unless
+/// the work changed what it looks at.
+const UNCHECKED_REPAIR_WAIT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug)]
 struct PendingRepair {
@@ -88,7 +97,29 @@ struct CoordinatorState {
     runtime_resumption: Option<RuntimeResumptionSeal>,
 }
 
+impl RepairLease {
+    /// The repair is applied and nobody is checking it right now.
+    fn waits_for_check(&self) -> bool {
+        self.durable && self.active_attempt.is_none() && self.applied_at.is_some()
+    }
+}
+
 impl CoordinatorState {
+    /// A save a person or AI tool asked for waits for a check of the library
+    /// or a repair step that runs right now, never for a repair that is
+    /// applied and waits for its check. A check asks for reports made since
+    /// the last write, so a tool whose check a save overtook makes them again.
+    fn save_may_run(&self) -> bool {
+        self.recovery_complete
+            && self.active_analysis == 0
+            && self.pending_repair.is_none()
+            && self
+                .repair_lease
+                .as_ref()
+                .is_none_or(RepairLease::waits_for_check)
+            && self.runtime_resumption.is_none()
+    }
+
     fn repair_allows_analysis(&self) -> bool {
         self.repair_lease
             .as_ref()
@@ -141,6 +172,21 @@ impl CoordinatorState {
         {
             self.pending_repair = None;
         }
+    }
+
+    /// Ends the waits whose time is over; true when one ended.
+    fn expire(&mut self, now: Instant) -> bool {
+        let given_up = self.startup_claim.is_none()
+            && self.repair_lease.as_ref().is_some_and(|lease| {
+                lease.waits_for_check()
+                    && lease
+                        .applied_at
+                        .is_some_and(|since| now.duration_since(since) >= UNCHECKED_REPAIR_WAIT)
+            });
+        if given_up {
+            self.repair_lease = None;
+        }
+        self.expire_reservation(now) || given_up
     }
 
     fn expire_reservation(&mut self, now: Instant) -> bool {
@@ -239,7 +285,7 @@ impl MaintenanceCoordinator {
 
     pub fn try_begin_background(&self) -> Option<BackgroundMaintenanceGuard> {
         let mut state = self.state.lock().unwrap();
-        let expired = state.expire_reservation(Instant::now());
+        let expired = state.expire(Instant::now());
         if !state.recovery_complete
             || state.active_analysis != 0
             || state.pending_repair.is_some()
@@ -271,7 +317,7 @@ impl MaintenanceCoordinator {
             let notified = self.notify.notified();
             {
                 let mut state = self.state.lock().unwrap();
-                let expired = state.expire_reservation(Instant::now());
+                let expired = state.expire(Instant::now());
                 if state.recovery_complete
                     && state.active_analysis == 0
                     && state.pending_repair.is_none()
@@ -293,8 +339,33 @@ impl MaintenanceCoordinator {
                     self.notify.notify_waiters();
                 }
             }
+            // Wakes on its own too: nobody says when an unchecked repair has
+            // waited long enough.
+            let _ = tokio::time::timeout(Duration::from_secs(60), notified).await;
+        }
+    }
+
+    /// Register one save a person or AI tool asked for, once it may run.
+    pub async fn begin_save(&self) -> BackgroundMaintenanceGuard {
+        loop {
+            let notified = self.notify.notified();
+            if let Some(guard) = self.try_begin_save() {
+                return guard;
+            }
             notified.await;
         }
+    }
+
+    /// `begin_save` for a request that is told to try again instead of waiting.
+    pub fn try_begin_save(&self) -> Option<BackgroundMaintenanceGuard> {
+        let mut state = self.state.lock().unwrap();
+        if !state.save_may_run() {
+            return None;
+        }
+        state.active_background = state.active_background.saturating_add(1);
+        Some(BackgroundMaintenanceGuard {
+            coordinator: self.clone(),
+        })
     }
 
     /// Wait for daemon-owned writers and approved repair work to drain, then
@@ -304,7 +375,7 @@ impl MaintenanceCoordinator {
             let notified = self.notify.notified();
             {
                 let mut state = self.state.lock().unwrap();
-                let expired = state.expire_reservation(Instant::now());
+                let expired = state.expire(Instant::now());
                 if state.recovery_complete
                     && state.active_background == 0
                     && state.pending_repair.is_none()
@@ -364,7 +435,7 @@ impl MaintenanceCoordinator {
             let notified = self.notify.notified();
             {
                 let mut state = self.state.lock().unwrap();
-                let expired = state.expire_reservation(Instant::now());
+                let expired = state.expire(Instant::now());
                 if expired {
                     // The mutex still protects the transition; woken tasks
                     // re-check state only after this critical section exits.
@@ -393,25 +464,34 @@ impl MaintenanceCoordinator {
                     if approved_request != Some(&reserved.next_apply) {
                         return Err(MaintenanceFenceError::Conflict);
                     }
-                    if state.active_background != 0
-                        || state.active_analysis != 0
-                        || state.repair_lease.is_some()
-                    {
+                    if state.active_analysis != 0 || state.repair_lease.is_some() {
                         return Err(MaintenanceFenceError::Busy);
                     }
-                    let attempt_token = state.issue_repair_attempt();
                     state.reserved_repair = None;
-                    state.repair_lease = Some(RepairLease {
-                        manifest_id: manifest_id.to_string(),
-                        durable: false,
-                        active_attempt: Some(attempt_token),
-                    });
-                    return Ok(RepairFenceGuard {
-                        coordinator: self.clone(),
-                        manifest_id: manifest_id.to_string(),
-                        attempt_token: Some(attempt_token),
-                        retain_on_drop: false,
-                    });
+                    // A save may still run: then this repair waits its turn
+                    // below, and no new save starts before it.
+                    if state.active_background == 0 {
+                        let attempt_token = state.issue_repair_attempt();
+                        state.repair_lease = Some(RepairLease {
+                            manifest_id: manifest_id.to_string(),
+                            durable: false,
+                            active_attempt: Some(attempt_token),
+                            applied_at: None,
+                        });
+                        return Ok(RepairFenceGuard {
+                            coordinator: self.clone(),
+                            manifest_id: manifest_id.to_string(),
+                            attempt_token: Some(attempt_token),
+                            retain_on_drop: false,
+                            release_on_drop: false,
+                        });
+                    }
+                }
+                if state.repair_lease.as_ref().is_some_and(|lease| {
+                    lease.manifest_id != manifest_id && lease.waits_for_check()
+                }) {
+                    // Its check can still be made: see `reopen_repair_verification`.
+                    state.repair_lease = None;
                 }
                 if let Some(lease) = state.repair_lease.as_ref() {
                     if lease.manifest_id != manifest_id {
@@ -438,6 +518,7 @@ impl MaintenanceCoordinator {
                         manifest_id: manifest_id.to_string(),
                         attempt_token: Some(attempt_token),
                         retain_on_drop: false,
+                        release_on_drop: false,
                     });
                 }
                 match state.pending_repair.as_ref() {
@@ -475,6 +556,7 @@ impl MaintenanceCoordinator {
                         manifest_id: manifest_id.to_string(),
                         durable: false,
                         active_attempt: Some(attempt_token),
+                        applied_at: None,
                     });
                     pending_registration
                         .as_mut()
@@ -485,6 +567,7 @@ impl MaintenanceCoordinator {
                         manifest_id: manifest_id.to_string(),
                         attempt_token: Some(attempt_token),
                         retain_on_drop: false,
+                        release_on_drop: false,
                     });
                 }
             }
@@ -527,6 +610,9 @@ impl MaintenanceCoordinator {
         manifest_id: &str,
     ) -> Result<RepairFenceGuard, MaintenanceFenceError> {
         let mut state = self.state.lock().unwrap();
+        if state.expire(Instant::now()) {
+            self.notify.notify_waiters();
+        }
         if state.runtime_resumption.is_some() {
             return Err(MaintenanceFenceError::Busy);
         }
@@ -555,7 +641,35 @@ impl MaintenanceCoordinator {
             manifest_id: manifest_id.to_string(),
             attempt_token: Some(attempt_token),
             retain_on_drop: false,
+            release_on_drop: false,
         })
+    }
+
+    /// Hold the fence again to check a repair that was applied and never
+    /// checked: another repair or background work took its turn, or Wenlan
+    /// started since. The caller has read that the repair is applied. When the
+    /// check fails, nothing waits for this repair again.
+    pub async fn reopen_repair_verification(
+        &self,
+        manifest_id: &str,
+        wait: Duration,
+    ) -> Result<RepairFenceGuard, MaintenanceFenceError> {
+        let mut guard = self.acquire_repair_inner(manifest_id, None, wait).await?;
+        if let Some(lease) = self.state.lock().unwrap().repair_lease.as_mut() {
+            if !lease.durable {
+                lease.durable = true;
+                lease.applied_at = Some(Instant::now());
+                guard.release_on_drop = true;
+            }
+        }
+        Ok(guard)
+    }
+
+    /// The one repair a repair-only process was started for.
+    pub fn startup_repair(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        let claim = state.startup_claim.as_ref()?;
+        Some(claim.manifest_id().to_string())
     }
 
     pub fn matches_handoff(
@@ -564,7 +678,7 @@ impl MaintenanceCoordinator {
         next_apply: &ApplyRepairRequest,
     ) -> bool {
         let mut state = self.state.lock().unwrap();
-        let expired = state.expire_reservation(Instant::now());
+        let expired = state.expire(Instant::now());
         let matches = state.reserved_repair.as_ref().is_some_and(|reserved| {
             reserved.predecessor_manifest_id == predecessor_manifest_id
                 && reserved.next_apply == *next_apply
@@ -624,6 +738,7 @@ impl MaintenanceCoordinator {
             manifest_id: manifest_id.to_string(),
             durable: true,
             active_attempt: None,
+            applied_at: None,
         });
         Ok(())
     }
@@ -665,6 +780,7 @@ impl MaintenanceCoordinator {
             manifest_id: request.manifest_id().to_string(),
             durable: true,
             active_attempt: None,
+            applied_at: None,
         });
         state.startup_claim = Some(request);
         state.startup_claim_complete = false;
@@ -751,6 +867,7 @@ pub struct RepairFenceGuard {
     manifest_id: String,
     attempt_token: Option<RepairAttemptToken>,
     retain_on_drop: bool,
+    release_on_drop: bool,
 }
 
 impl RepairFenceGuard {
@@ -760,7 +877,17 @@ impl RepairFenceGuard {
         self.retain_on_drop = true;
     }
 
-    pub fn retain_until_verification(mut self) -> Result<(), MaintenanceFenceError> {
+    pub fn retain_until_verification(self) -> Result<(), MaintenanceFenceError> {
+        self.retain(Some(Instant::now()))
+    }
+
+    /// Keep the fence after an apply that may or may not have taken effect:
+    /// nothing else writes until that is settled.
+    pub fn retain_uncertain_apply(self) -> Result<(), MaintenanceFenceError> {
+        self.retain(None)
+    }
+
+    fn retain(mut self, applied_at: Option<Instant>) -> Result<(), MaintenanceFenceError> {
         let attempt_token = self.attempt_token.ok_or(MaintenanceFenceError::Expired)?;
         let mut state = self.coordinator.state.lock().unwrap();
         match state.repair_lease.as_mut() {
@@ -770,6 +897,7 @@ impl RepairFenceGuard {
             {
                 lease.durable = true;
                 lease.active_attempt = None;
+                lease.applied_at = applied_at;
                 state.clear_pending_manifest(&self.manifest_id);
                 self.attempt_token = None;
                 drop(state);
@@ -854,8 +982,8 @@ impl RepairFenceGuard {
     }
 
     /// Atomically replace the verified manifest's durable lease with a
-    /// bounded reservation for the next exact approved apply. Background
-    /// waiters are intentionally not notified during this handoff.
+    /// bounded reservation for the next exact approved apply. Waiting saves go
+    /// on; background work stays behind the reservation.
     pub fn handoff_after_verification(
         mut self,
         next_apply: ApplyRepairRequest,
@@ -900,6 +1028,7 @@ impl RepairFenceGuard {
         });
         self.attempt_token = None;
         drop(state);
+        self.coordinator.notify.notify_waiters();
 
         let coordinator = self.coordinator.clone();
         tokio::spawn(async move {
@@ -921,7 +1050,7 @@ impl Drop for RepairFenceGuard {
                 if lease.manifest_id == self.manifest_id
                     && lease.active_attempt == Some(attempt_token) =>
             {
-                if lease.durable || self.retain_on_drop {
+                if !self.release_on_drop && (lease.durable || self.retain_on_drop) {
                     lease.durable = true;
                     lease.active_attempt = None;
                 } else {
@@ -1077,6 +1206,95 @@ mod tests {
                 .try_begin_background()
                 .expect("verification release resumes background work"),
         );
+    }
+
+    /// An AI tool that applied a repair and went away holds back background
+    /// work for a while, never a save, and its check can still be made later.
+    #[tokio::test]
+    async fn an_applied_repair_nobody_checks_holds_up_no_save_and_gives_way() {
+        let coordinator = MaintenanceCoordinator::default();
+        coordinator.finish_recovery();
+        let apply = coordinator
+            .acquire_repair("repair_1", Duration::ZERO)
+            .await
+            .unwrap();
+        let save = coordinator.begin_save();
+        tokio::pin!(save);
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut save)
+            .await
+            .is_err());
+        apply.retain_until_verification().unwrap();
+        let saving = save.await;
+        // The check does not wait for the save either.
+        drop(coordinator.acquire_repair_verification("repair_1").unwrap());
+        drop(saving);
+        assert!(coordinator.try_begin_background().is_none());
+
+        let later = Instant::now() + UNCHECKED_REPAIR_WAIT;
+        assert!(coordinator.state.lock().unwrap().expire(later));
+        drop(coordinator.try_begin_background().unwrap());
+        assert!(matches!(
+            coordinator.acquire_repair_verification("repair_1"),
+            Err(MaintenanceFenceError::Expired)
+        ));
+        coordinator
+            .reopen_repair_verification("repair_1", Duration::ZERO)
+            .await
+            .unwrap()
+            .release_after_verification()
+            .unwrap();
+        drop(coordinator.try_begin_background().unwrap());
+
+        // Another repair takes its turn at once, and a check made late that
+        // fails holds nothing back.
+        let first = coordinator
+            .acquire_repair("repair_1", Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(coordinator.try_begin_save().is_none());
+        first.retain_until_verification().unwrap();
+        drop(coordinator.try_begin_save().unwrap());
+        let second = coordinator
+            .acquire_repair("repair_2", Duration::ZERO)
+            .await
+            .unwrap();
+        second.retain_until_verification().unwrap();
+        drop(
+            coordinator
+                .reopen_repair_verification("repair_1", Duration::ZERO)
+                .await
+                .unwrap(),
+        );
+        drop(coordinator.try_begin_background().unwrap());
+    }
+
+    /// A save running between two chained repairs delays the second one and
+    /// never costs it its approval; no new save starts before it.
+    #[tokio::test]
+    async fn a_save_between_two_chained_repairs_only_delays_the_second() {
+        let coordinator = MaintenanceCoordinator::default();
+        coordinator.finish_recovery();
+        let first = coordinator
+            .acquire_repair("repair_a", Duration::ZERO)
+            .await
+            .unwrap();
+        first.retain_until_verification().unwrap();
+        let saving = coordinator.try_begin_save().unwrap();
+        let next = approved("repair_550e8400-e29b-41d4-a716-446655440001", 'b');
+        coordinator
+            .acquire_repair_verification("repair_a")
+            .unwrap()
+            .handoff_after_verification(next.clone(), Duration::from_millis(20))
+            .unwrap();
+
+        let second = coordinator.acquire_approved_repair(&next, Duration::from_secs(5));
+        tokio::pin!(second);
+        assert!(tokio::time::timeout(Duration::from_millis(40), &mut second)
+            .await
+            .is_err());
+        assert!(coordinator.try_begin_save().is_none());
+        drop(saving);
+        drop(second.await.unwrap());
     }
 
     #[tokio::test]
