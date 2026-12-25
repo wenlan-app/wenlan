@@ -1137,6 +1137,13 @@ pub struct RestorePageVersionRequest {
     pub person_asked: Option<String>,
 }
 
+/// Sent with `POST /api/pages/{id}/fix` by a client that tells the person
+/// which tool answered (the `tool` field of the answer and of a refusal).
+/// Only then may the fix be asked of Codex, where Claude Code is not used;
+/// without it the fix is asked of Claude Code alone. A header, so a Wenlan
+/// from before it ignores it.
+pub const FIX_NAMES_TOOL_HEADER: &str = "x-wenlan-fix-names-tool";
+
 /// Body for `POST /api/pages/{id}/fix`: the person selected a stretch of
 /// the page in the app and asks the person's own Claude Code to rewrite it
 /// as their note says ("Fix now").

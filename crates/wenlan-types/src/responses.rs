@@ -1309,7 +1309,8 @@ impl RestorePageVersionErrorCode {
 }
 
 /// Result of `POST /api/pages/{id}/fix`: the selection rewritten by Claude
-/// Code, saved as one new version credited to it. The existing put-back
+/// Code (or Codex, see `FIX_NAMES_TOOL_HEADER`), saved as one new version
+/// credited to it. The existing put-back
 /// undoes it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FixPageRangeResponse {
@@ -1317,6 +1318,11 @@ pub struct FixPageRangeResponse {
     pub version: i64,
     /// The text that now stands where the selection was.
     pub replacement: String,
+    /// The tool that rewrote it, `claude-code` or `codex`. A refusal's
+    /// body has the same field when the tool is known. Missing from a
+    /// Wenlan from before Codex could fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
 }
 
 /// Why `POST /api/pages/{id}/fix` wrote nothing, sent as `code` in the error

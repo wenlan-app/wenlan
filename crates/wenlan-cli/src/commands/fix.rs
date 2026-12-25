@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `wenlan fix`: Fix now from the terminal. The person names a page, the
-//! exact words to change and what is wrong; their own Claude Code rewrites
-//! only those words, through the same `POST /api/pages/{id}/fix` the app's
+//! exact words to change and what is wrong; their own Claude Code (or,
+//! where Claude Code is not used, Codex) rewrites only those words, through the same `POST /api/pages/{id}/fix` the app's
 //! Fix now box uses. It is the person's own act, so it is refused for an AI
 //! tool or session and outside the person's own terminal, and every refusal
 //! says what to do in the terminal.
@@ -67,6 +67,7 @@ pub async fn run(
             "before": before,
             "after": after,
             "replacement": fixed.replacement,
+            "tool": fixed.tool,
             "undo": undo,
         }))?,
         ResolvedFormat::Table => format!(
@@ -141,33 +142,42 @@ fn lines_around(content: &str, start: usize, end: usize, replacement: &str) -> (
 }
 
 /// The app's Fix now sentence for the daemon's code, said for the terminal:
-/// what to do here, with the command where there is one (UX-CLI-4).
+/// what to do here, with the command where there is one (UX-CLI-4). It
+/// names the tool the daemon asked, in neutral words when it doesn't say.
 fn terminal_message(refusal: &FixRefusal, id: &str) -> String {
-    let line = match refusal.code.as_deref() {
-        Some("fix_not_the_person") => NOT_THE_PERSON,
-        Some("fix_page_changed") => "The page changed while Claude Code worked, so nothing was fixed. Run the same command again.",
-        Some("fix_page_archived") => ARCHIVED,
-        Some("fix_shared_page") => "Fix now works on your own pages, not shared ones.",
-        Some("fix_page_locked") => return format!("This page is locked. Unlock it with `wenlan pages unlock {id}`, then run this again."),
-        Some("fix_markers_changed") => "This change would move a source number, so nothing was changed. Leave the number out of --text and run it again.",
-        Some("fix_sources_dont_match") => "This page's source numbers don't match its sources, so Fix now can't change it safely. Edit the line yourself, or ask Claude Code to update the page.",
-        Some("fix_selection_invalid") => "Those words are too long. Give at most 2,000 characters in --text.",
-        Some("fix_note_invalid") => "Say what should change in --note, in at most 500 characters.",
-        Some("fix_tool_turned_off") => "Claude Code is turned off in Wenlan. Turn it on with `wenlan agents edit claude-code --enabled true`, then run this again.",
-        Some("fix_tool_missing") => "Claude Code isn't installed on this computer, or it is too old to use.",
-        Some("fix_tool_signed_out") => "Claude Code is signed out. Sign in to it and run this again.",
-        Some("fix_tool_timed_out") => "Claude Code took too long, so nothing was changed. Run this again.",
-        Some("fix_no_answer" | "fix_answer_empty") => "Claude Code didn't answer, so nothing was changed. Run this again.",
-        // Said by a Wenlan that lets Claude Code answer that the note is not enough.
-        Some("fix_note_unclear") => "Claude Code needs to know what should change, so nothing was changed. Say it in --note in a few words, like \"it moved to Tuesday\".",
-        Some("fix_answer_unchanged") => "Claude Code left this as it was, so nothing was changed. Say in --note what should change.",
-        Some("fix_answer_too_long") => "Claude Code's answer didn't fit the words you gave, so nothing was changed. Give the whole sentence in --text and run it again.",
-        Some("fix_not_saved") => "The fix couldn't be saved, so nothing was changed. Run this again.",
-        Some(_) => "Claude Code couldn't fix this, so nothing was changed. Run this again.",
-        // No code: not the fix route's own refusal (a missing page, say).
-        None => return refusal.error.clone(),
+    let (name, tool) = match refusal.tool.as_deref() {
+        Some("claude-code") => ("Claude Code", "claude-code"),
+        Some("codex") => ("Codex", "codex"),
+        _ => ("The AI tool", "<tool>"),
     };
-    line.to_string()
+    let line = match refusal.code.as_deref() {
+        Some("fix_not_the_person") => NOT_THE_PERSON.to_string(),
+        Some("fix_page_changed") => format!("The page changed while {name} worked, so nothing was fixed. Run the same command again."),
+        Some("fix_page_archived") => ARCHIVED.to_string(),
+        Some("fix_shared_page") => "Fix now works on your own pages, not shared ones.".to_string(),
+        Some("fix_page_locked") => format!("This page is locked. Unlock it with `wenlan pages unlock {id}`, then run this again."),
+        Some("fix_markers_changed") => "This change would move a source number, so nothing was changed. Leave the number out of --text and run it again.".to_string(),
+        Some("fix_sources_dont_match") => format!("This page's source numbers don't match its sources, so Fix now can't change it safely. Edit the line yourself, or ask {} to update the page.", if refusal.tool.is_some() { name } else { "your AI tool" }),
+        Some("fix_selection_invalid") => "Those words are too long. Give at most 2,000 characters in --text.".to_string(),
+        Some("fix_note_invalid") => "Say what should change in --note, in at most 500 characters.".to_string(),
+        Some("fix_tool_turned_off") => format!("{name} is turned off in Wenlan. Turn it on with `wenlan agents edit {tool} --enabled true`, then run this again."),
+        // The daemon says which tool was looked for, and why an installed
+        // Codex is not used.
+        Some("fix_tool_missing") if !refusal.error.is_empty() => refusal.error.clone(),
+        Some("fix_tool_missing") => "No AI tool on this computer can be used for Fix now.".to_string(),
+        Some("fix_tool_signed_out") => format!("{name} is signed out. Sign in to it and run this again."),
+        Some("fix_tool_timed_out") => format!("{name} took too long, so nothing was changed. Run this again."),
+        Some("fix_no_answer" | "fix_answer_empty") => format!("{name} didn't answer, so nothing was changed. Run this again."),
+        // Said by a Wenlan that lets the tool answer that the note is not enough.
+        Some("fix_note_unclear") => format!("{name} needs to know what should change, so nothing was changed. Say it in --note in a few words, like \"it moved to Tuesday\"."),
+        Some("fix_answer_unchanged") => format!("{name} left this as it was, so nothing was changed. Say in --note what should change."),
+        Some("fix_answer_too_long") => format!("{name}'s answer didn't fit the words you gave, so nothing was changed. Give the whole sentence in --text and run it again."),
+        Some("fix_not_saved") => "The fix couldn't be saved, so nothing was changed. Run this again.".to_string(),
+        Some(_) => format!("{name} couldn't fix this, so nothing was changed. Run this again."),
+        // No code: not the fix route's own refusal (a missing page, say).
+        None => refusal.error.clone(),
+    };
+    line
 }
 
 #[cfg(test)]
@@ -250,6 +260,8 @@ mod tests {
             "{sent}"
         );
         assert!(sent.contains("x-wenlan-caller: person\r\n"), "{sent}");
+        // It says which tool answered, so the daemon may ask Codex.
+        assert!(sent.contains("x-wenlan-fix-names-tool: 1\r\n"), "{sent}");
         assert!(sent.contains(&format!("x-wenlan-person-key: {}\r\n", "5e".repeat(32))));
         let start = CONTENT.find("Marhc").unwrap();
         assert_eq!(
@@ -309,6 +321,22 @@ mod tests {
             refused.unwrap_err().to_string(),
             "This page is locked. Unlock it with `wenlan pages unlock page_atlas`, then run this again."
         );
+        // The tool the daemon asked is named; a daemon that doesn't say
+        // gets neutral words.
+        for (tool, said) in [
+            (json!("codex"), "Codex is turned off in Wenlan. Turn it on with `wenlan agents edit codex --enabled true`, then run this again."),
+            (json!(null), "The AI tool is turned off in Wenlan. Turn it on with `wenlan agents edit <tool> --enabled true`, then run this again."),
+        ] {
+            let refusal = json!({"error": "daemon sentence", "code": "fix_tool_turned_off", "tool": tool});
+            let (refused, _) = fix(
+                vec![read("active"), format!("409:{refusal}")],
+                "page_atlas",
+                "Marhc",
+                ResolvedFormat::Table,
+            )
+            .await;
+            assert_eq!(refused.unwrap_err().to_string(), said);
+        }
         // A Wenlan from before `wenlan fix` has no route for it.
         let (older, _) = fix(
             vec![read("active"), r#"404:{"error":"not found"}"#.to_string()],

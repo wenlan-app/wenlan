@@ -1277,6 +1277,8 @@ impl WenlanClient {
         let request = self
             .person_request_here(reqwest::Method::POST, &path)
             .await?
+            // The terminal says which tool answered, so Codex may be asked.
+            .header(wenlan_types::requests::FIX_NAMES_TOOL_HEADER, "1")
             .json(req);
         let url = format!("{}{path}", self.base_url);
         let resp = self.send(request, &format!("POST {url} failed")).await?;
@@ -1292,6 +1294,7 @@ impl WenlanClient {
         let refusal = serde_json::from_str::<FixRefusal>(&body).unwrap_or(FixRefusal {
             code: None,
             error: daemon_error_message(&body),
+            tool: None,
         });
         Ok(Err(refusal))
     }
@@ -3197,6 +3200,9 @@ pub(crate) struct FixRefusal {
     pub code: Option<String>,
     #[serde(default)]
     pub error: String,
+    /// The tool that was asked, when the daemon says (`claude-code`, `codex`).
+    #[serde(default)]
+    pub tool: Option<String>,
 }
 
 /// A page id that is safe in a URL path.

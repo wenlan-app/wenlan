@@ -169,6 +169,8 @@ struct Fake {
     answer: Result<&'static str, fn() -> LlmError>,
     meanwhile: Option<(Scratch2, String)>,
     asked: std::sync::Mutex<Vec<LlmRequest>>,
+    /// The tool it stands in for; `claude-code` when not set.
+    tool: Option<&'static str>,
 }
 
 /// What `Fake` needs to edit the page while answering.
@@ -184,6 +186,7 @@ impl Fake {
             answer: Ok(answer),
             meanwhile: None,
             asked: Default::default(),
+            tool: None,
         }
     }
 }
@@ -231,7 +234,7 @@ impl LlmProvider for Fake {
         true
     }
     fn name(&self) -> &str {
-        "claude-code"
+        self.tool.unwrap_or("claude-code")
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::Api
@@ -251,13 +254,27 @@ async fn run(
         view: &view,
         settings: &settings,
     };
-    let checked = check(&scratch.state, id, &view, &settings, req)
-        .await
-        .map_err(error_body)?;
-    fix_with(&scratch.state, &place, req, checked, Some(model))
-        .await
-        .map(|Json(done)| done)
-        .map_err(error_body)
+    let checked = check(
+        &scratch.state,
+        id,
+        &view,
+        &settings,
+        req,
+        Tool::from_id(Some(model.name())),
+    )
+    .await
+    .map_err(error_body)?;
+    fix_with(
+        &scratch.state,
+        &place,
+        req,
+        checked,
+        Some(model),
+        Tool::ClaudeCode,
+    )
+    .await
+    .map(|Json(done)| done)
+    .map_err(error_body)
 }
 
 fn error_body(error: ServerError) -> serde_json::Value {
@@ -514,6 +531,7 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
             answer,
             meanwhile: None,
             asked: Default::default(),
+            tool: None,
         };
         let refused = run(&scratch, &id, &req, &model).await.unwrap_err();
         assert_eq!(refused["code"], code, "{refused}");
@@ -525,15 +543,29 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
         view: &view,
         settings: &settings,
     };
-    let checked = check(&scratch.state, &id, &view, &settings, &req)
-        .await
-        .unwrap();
-    let missing = fix_with(&scratch.state, &place, &req, checked, None)
-        .await
-        .map(|_| ())
-        .map_err(error_body)
-        .unwrap_err();
-    assert_eq!(missing["code"], "fix_tool_missing");
+    for (missing, said) in [
+        (Tool::ClaudeCode, "Claude Code isn't installed"),
+        // A client that names the tool: neither can be used.
+        (
+            Tool::Neither,
+            "Neither Claude Code nor Codex can be used here.",
+        ),
+    ] {
+        let checked = check(&scratch.state, &id, &view, &settings, &req, missing)
+            .await
+            .unwrap();
+        let refused = fix_with(&scratch.state, &place, &req, checked, None, missing)
+            .await
+            .map(|_| ())
+            .map_err(error_body)
+            .unwrap_err();
+        assert_eq!(refused["code"], "fix_tool_missing");
+        assert!(
+            refused["error"].as_str().unwrap().starts_with(said),
+            "{refused}"
+        );
+        assert_eq!(refused["tool"], serde_json::json!(missing.id()));
+    }
     let after = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.version, req.expected_version);
     assert_eq!(after.content, format!("# Plan\n\n{FIRST} {SECOND}\n"));
@@ -780,4 +812,82 @@ fn an_answer_that_reads_its_neighbours_twice_does_not_fit() {
             assert!(got.is_ok(), "{selected:?} -> {answer:?}: {got:?}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_fix_by_codex_is_credited_to_codex_and_says_so() {
+    let (scratch, id) = scratch().await;
+    // Its refusals name it.
+    let req = fix_of_first(&scratch, &id).await;
+    let model = Fake {
+        tool: Some("codex"),
+        ..Fake::answering("UNCLEAR")
+    };
+    let refused = run(&scratch, &id, &req, &model).await.unwrap_err();
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Codex needs"),
+        "{refused}"
+    );
+    assert_eq!(refused["tool"], "codex");
+    // Its fix is credited to it.
+    let model = Fake {
+        tool: Some("codex"),
+        ..Fake::answering("The launch is on Tuesday.")
+    };
+    let done = run(&scratch, &id, &req, &model).await.unwrap();
+    assert_eq!(done.tool.as_deref(), Some("codex"));
+    let history = crate::router::build_router(scratch.state.clone())
+        .oneshot(
+            Request::get(format!("/api/pages/{id}/revisions"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(history.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let history: wenlan_types::responses::ListPageRevisionsResponse =
+        serde_json::from_slice(&bytes).unwrap();
+    let fix = history
+        .history
+        .iter()
+        .find(|row| row.version == Some(done.version))
+        .unwrap();
+    assert_eq!(fix.agent.as_deref(), Some("codex"));
+}
+
+#[tokio::test]
+async fn codex_turned_off_in_wenlan_is_not_asked() {
+    let (scratch, id) = scratch().await;
+    scratch.db.record_agent_presence("codex").await.unwrap();
+    scratch
+        .db
+        .update_agent("codex", None, None, Some(false), None, None)
+        .await
+        .unwrap();
+    let req = fix_of_first(&scratch, &id).await;
+    let model = Fake {
+        tool: Some("codex"),
+        ..Fake::answering("The launch is on Tuesday.")
+    };
+    let refused = run(&scratch, &id, &req, &model).await.unwrap_err();
+    assert_eq!(refused["code"], "fix_tool_turned_off");
+    assert_eq!(
+        refused["error"],
+        "Codex is turned off in Wenlan, so nothing was changed."
+    );
+    assert!(model.asked.lock().unwrap().is_empty());
+    // Claude Code is still asked.
+    run(
+        &scratch,
+        &id,
+        &req,
+        &Fake::answering("The launch is on Tuesday."),
+    )
+    .await
+    .unwrap();
 }

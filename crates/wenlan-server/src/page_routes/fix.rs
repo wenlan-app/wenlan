@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `POST /api/pages/{id}/fix` ("Fix now"): the person selects a stretch of
 //! one of their own pages in the app, writes what is wrong, and the person's
-//! own Claude Code rewrites that stretch. The answer is saved as one new
-//! version credited to Claude Code, through the agent write path and its
-//! version check; the existing put-back undoes it.
+//! own Claude Code rewrites that stretch. Where Claude Code is not used,
+//! Codex is asked, as for background work, but only for a client that
+//! names the tool (`FIX_NAMES_TOOL_HEADER`). The answer is saved as one new
+//! version credited to the tool that wrote it, through the agent write path
+//! and its version check; the existing put-back undoes it.
 //!
 //! Only the stretch changes: the daemon splices the answer in itself, so
 //! nothing else on the page can move. The rewritten sentences are Claude
@@ -15,8 +17,42 @@ use wenlan_core::llm_provider::{LlmError, LlmProvider, LlmRequest};
 use wenlan_types::requests::FixPageRangeRequest;
 use wenlan_types::responses::{FixPageRangeErrorCode as Code, FixPageRangeResponse};
 
-/// The tool a fix is credited to and asked through.
-const FIXER: &str = "claude-code";
+/// The tool a fix is asked of and credited to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tool {
+    ClaudeCode,
+    Codex,
+    /// Neither can be used here.
+    Neither,
+}
+
+impl Tool {
+    fn from_id(id: Option<&str>) -> Self {
+        match id {
+            Some("claude-code") => Self::ClaudeCode,
+            Some("codex") => Self::Codex,
+            _ => Self::Neither,
+        }
+    }
+
+    /// Its Wenlan name: history, presence and the "turned off" switch.
+    fn id(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeCode => Some("claude-code"),
+            Self::Codex => Some("codex"),
+            Self::Neither => None,
+        }
+    }
+
+    /// Its name in a sentence.
+    fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Neither => "your AI tool",
+        }
+    }
+}
 
 /// Longest selection, in characters.
 const MAX_SELECTION_CHARS: usize = 2_000;
@@ -54,30 +90,46 @@ pub async fn handle_fix_page_range(
             .ok_or(ServerError::DbNotInitialized)?;
         crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     }
-    // The person check runs before Claude Code is looked for, so an AI tool
-    // or a teammate never starts it.
+    // The person check runs before a tool is looked for, so an AI tool or a
+    // teammate never starts one.
     if actor.is_some() || header_space.is_some() || !is_local_person(&headers) {
-        return Err(fix_error(Code::FixNotThePerson, None));
+        return Err(fix_error(Code::FixNotThePerson, None, Tool::Neither));
     }
+    use wenlan_core::agent_cli_llm::{AgentCliProvider, VERSION_WAIT};
+    // A client that cannot say which tool answered (the app's box says
+    // "Claude Code") is answered by Claude Code alone, as before.
+    let names_tool = headers.contains_key(wenlan_types::requests::FIX_NAMES_TOOL_HEADER);
+    let tool = if names_tool {
+        Tool::from_id(AgentCliProvider::tool_to_ask())
+    } else {
+        Tool::ClaudeCode
+    };
     let settings = wenlan_core::shared_space::settings_path();
-    let checked = check(&state, &id, &view, &settings, &req).await?;
+    // Before Codex's self-test: a tool turned off is not started at all.
+    let checked = check(&state, &id, &view, &settings, &req, tool).await?;
     #[cfg(test)]
     tests::LOOKED_FOR_CLAUDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find_claude_code(
-        wenlan_core::agent_cli_llm::VERSION_WAIT,
-    )
-    .await
+    let model = if names_tool {
+        AgentCliProvider::find(VERSION_WAIT).await
+    } else {
+        AgentCliProvider::find_claude_code(VERSION_WAIT).await
+    }
     .map(|p| Arc::new(p) as Arc<dyn LlmProvider>);
+    let missing = if names_tool {
+        Tool::Neither
+    } else {
+        Tool::ClaudeCode
+    };
     let place = Place {
         id: &id,
         view: &view,
         settings: &settings,
     };
-    fix_with(&state, &place, &req, checked, model.as_deref()).await
+    fix_with(&state, &place, &req, checked, model.as_deref(), missing).await
 }
 
 /// Which page, as whom, and where the sharing settings live: what [`check`]
-/// needs to run again once Claude Code has answered.
+/// needs to run again once the tool has answered.
 pub(super) struct Place<'a> {
     pub id: &'a str,
     pub view: &'a crate::truth_guard::TruthView,
@@ -105,14 +157,17 @@ pub(super) struct Checked {
 }
 
 /// Every check that needs no model, in the order the person would want to
-/// hear about them.
+/// hear about them. `tool` is the one that would be asked: it must not be
+/// turned off in Wenlan.
 pub(super) async fn check(
     state: &SharedState,
     id: &str,
     view: &crate::truth_guard::TruthView,
     settings: &std::path::Path,
     req: &FixPageRangeRequest,
+    tool: Tool,
 ) -> Result<Checked, ServerError> {
+    let fix_error = |code, current| fix_error(code, current, tool);
     let db = state
         .read()
         .await
@@ -163,13 +218,15 @@ pub(super) async fn check(
     if note.is_empty() || note.chars().count() > MAX_NOTE_CHARS {
         return Err(fix_error(Code::FixNoteInvalid, current));
     }
-    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
-        state,
-        &HeaderMap::new(),
-        Some(FIXER),
-    )
-    .await
-    .map_err(|_| fix_error(Code::FixToolTurnedOff, current))?;
+    if tool.id().is_some() {
+        crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+            state,
+            &HeaderMap::new(),
+            tool.id(),
+        )
+        .await
+        .map_err(|_| fix_error(Code::FixToolTurnedOff, current))?;
+    }
     Ok(Checked {
         version: page.version,
         sources: page.source_memory_ids,
@@ -191,24 +248,30 @@ fn is_shared(
     Ok(in_shared_space || wenlan_core::shared_space::pages_set_up_to_share(settings)?.contains(id))
 }
 
-/// Ask `model` for the new text and save it. `None` is Claude Code not found.
+/// Ask `model` for the new text and save it, credited to the tool it is.
+/// `None` is no tool found; `missing` says which was looked for.
 pub(super) async fn fix_with(
     state: &SharedState,
     place: &Place<'_>,
     req: &FixPageRangeRequest,
     checked: Checked,
     model: Option<&dyn LlmProvider>,
+    missing: Tool,
 ) -> Result<Json<FixPageRangeResponse>, ServerError> {
     let id = place.id;
     let version = checked.version;
     let current = Some(version);
-    let model = model.ok_or_else(|| fix_error(Code::FixToolMissing, current))?;
+    let tool = model.map_or(missing, |model| Tool::from_id(Some(model.name())));
+    let fix_error = |code, current| fix_error(code, current, tool);
+    let (Some(model), Some(tool_id)) = (model, tool.id()) else {
+        return Err(fix_error(Code::FixToolMissing, current));
+    };
     let (before, after) = context(&checked.content, req.start, req.end);
-    // Turned off while Claude Code was being looked for: it is not asked.
+    // Turned off while the tool was being looked for: it is not asked.
     crate::agent_presence::refuse_changes_from_a_tool_turned_off(
         state,
         &HeaderMap::new(),
-        Some(FIXER),
+        Some(tool_id),
     )
     .await
     .map_err(|_| fix_error(Code::FixToolTurnedOff, current))?;
@@ -233,11 +296,11 @@ pub(super) async fn fix_with(
     let replacement = usable_answer(&req.text, &answer, line_before, line_after)
         .map_err(|code| fix_error(code, current))?;
 
-    // Claude Code can take minutes: everything is checked again now, so a
+    // The tool can take minutes: everything is checked again now, so a
     // page that was shared, locked, archived, changed or given a source
-    // meanwhile, or Claude Code turned off, stops the fix here.
+    // meanwhile, or the tool turned off, stops the fix here.
     let _rules = crate::skill_grow::RulesPageWrite::begin(state, Some(id)).await;
-    let checked = check(state, id, place.view, place.settings, req).await?;
+    let checked = check(state, id, place.view, place.settings, req, tool).await?;
     let mut content = String::with_capacity(checked.content.len() + replacement.len());
     content.push_str(&checked.content[..req.start]);
     content.push_str(&replacement);
@@ -269,7 +332,7 @@ pub(super) async fn fix_with(
         State(state.clone()),
         Path(id.to_string()),
         None,
-        Some(FIXER),
+        Some(tool_id),
         Json(refresh),
         None,
         true,
@@ -297,6 +360,7 @@ pub(super) async fn fix_with(
                 return Ok(Json(FixPageRangeResponse {
                     version: row.version,
                     replacement,
+                    tool: Some(tool_id.into()),
                 }));
             }
             return Err(match now {
@@ -319,6 +383,7 @@ pub(super) async fn fix_with(
             Ok(Json(FixPageRangeResponse {
                 version,
                 replacement,
+                tool: Some(tool_id.into()),
             }))
         }
         _ => Err(fix_error(Code::FixNotSaved, current)),
@@ -374,13 +439,13 @@ fn keeps_other_sentences(
 
 /// The answer moved, added or dropped a source number: nothing is saved.
 pub(super) fn markers_changed(current_version: Option<i64>) -> ServerError {
-    fix_error(Code::FixMarkersChanged, current_version)
+    fix_error(Code::FixMarkersChanged, current_version, Tool::Neither)
 }
 
 /// "Not saved", for the write path to refuse a fix that would not land as
 /// one whole change.
 pub(super) fn not_saved(current_version: Option<i64>) -> ServerError {
-    fix_error(Code::FixNotSaved, current_version)
+    fix_error(Code::FixNotSaved, current_version, Tool::Neither)
 }
 
 /// The paragraph around the selection: from the blank line before it to the
@@ -677,7 +742,9 @@ fn tool_failure(error: &LlmError) -> Code {
         LlmError::Timeout => Code::FixToolTimedOut,
         LlmError::InferenceFailed(text) if text.contains("not signed in") => Code::FixToolSignedOut,
         LlmError::InferenceFailed(text)
-            if text.contains("older than") || text.contains("did not say its version") =>
+            if text.contains("older than")
+                || text.contains("did not say its version")
+                || text.contains("self-test") =>
         {
             Code::FixToolMissing
         }
@@ -686,90 +753,100 @@ fn tool_failure(error: &LlmError) -> Code {
     }
 }
 
-fn fix_error(code: Code, current_version: Option<i64>) -> ServerError {
+/// The refusal for `code`, naming `tool` where a sentence needs a tool.
+fn fix_error(code: Code, current_version: Option<i64>, tool: Tool) -> ServerError {
     use axum::http::StatusCode as S;
-    let (status, text) = match code {
+    let name = tool.name();
+    let (status, text): (S, String) = match code {
         Code::FixNotThePerson => (
             S::FORBIDDEN,
-            "Only you can ask for a fix, from the Wenlan app on this computer.",
+            "Only you can ask for a fix, from the Wenlan app on this computer or with \
+             `wenlan fix` in your own terminal."
+                .into(),
         ),
         Code::FixPageChanged => (
             S::CONFLICT,
             "The page changed after you selected the text, so nothing was changed. \
-             Select the text again.",
+             Select the text again."
+                .into(),
         ),
         Code::FixPageArchived => (
             S::UNPROCESSABLE_ENTITY,
-            "This page is archived. Restore it first.",
+            "This page is archived. Restore it first.".into(),
         ),
         Code::FixSharedPage => (
             S::UNPROCESSABLE_ENTITY,
-            "Fix now works on your own pages for now, not on team or shared pages.",
+            "Fix now works on your own pages for now, not on team or shared pages.".into(),
         ),
         Code::FixPageLocked => (
             S::UNPROCESSABLE_ENTITY,
-            "This page is locked, so AI tools can't change it. Unlock it first.",
+            "This page is locked, so AI tools can't change it. Unlock it first.".into(),
         ),
         Code::FixMarkersChanged => (
             S::UNPROCESSABLE_ENTITY,
             "This change would move a source number, so nothing was changed. Select text \
-             without the number and try again.",
+             without the number and try again."
+                .into(),
         ),
         Code::FixSourcesDontMatch => (
             S::UNPROCESSABLE_ENTITY,
-            "This page's source numbers don't match its sources, so Fix now can't change it \
-             safely. Edit the line yourself, or ask Claude Code to update the page.",
+            format!(
+                "This page's source numbers don't match its sources, so Fix now can't change \
+                 it safely. Edit the line yourself, or ask {name} to update the page."
+            ),
         ),
         Code::FixSelectionInvalid => (
             S::UNPROCESSABLE_ENTITY,
             "The selected text isn't on the page at that place, or it is empty or longer \
-             than 2,000 characters.",
+             than 2,000 characters."
+                .into(),
         ),
         Code::FixNoteInvalid => (
             S::UNPROCESSABLE_ENTITY,
-            "Say what to change, in at most 500 characters.",
+            "Say what to change, in at most 500 characters.".into(),
         ),
         Code::FixToolTurnedOff => (
             S::UNPROCESSABLE_ENTITY,
-            "Claude Code is turned off in Wenlan, so nothing was changed.",
+            format!("{name} is turned off in Wenlan, so nothing was changed."),
         ),
-        Code::FixToolMissing => (
-            S::SERVICE_UNAVAILABLE,
-            "Claude Code isn't installed on this computer, or it is too old to ask.",
-        ),
+        Code::FixToolMissing => (S::SERVICE_UNAVAILABLE, missing_text(tool)),
         Code::FixToolSignedOut => (
             S::SERVICE_UNAVAILABLE,
-            "Claude Code isn't signed in. Sign in to Claude Code, then try again.",
+            format!("{name} isn't signed in. Sign in to {name}, then try again."),
         ),
         Code::FixToolTimedOut => (
             S::GATEWAY_TIMEOUT,
-            "Claude Code took too long to answer, so nothing was changed.",
+            format!("{name} took too long to answer, so nothing was changed."),
         ),
         Code::FixNoAnswer => (
             S::BAD_GATEWAY,
-            "Claude Code didn't answer, so nothing was changed.",
+            format!("{name} didn't answer, so nothing was changed."),
         ),
         Code::FixAnswerEmpty => (
             S::BAD_GATEWAY,
-            "Claude Code's answer was empty, so nothing was changed.",
+            format!("{name}'s answer was empty, so nothing was changed."),
         ),
         Code::FixNoteUnclear => (
             S::UNPROCESSABLE_ENTITY,
-            "Claude Code needs to know what should change, so nothing was changed. Say it in a \
-             few words, like \"it moved to Tuesday\".",
+            format!(
+                "{name} needs to know what should change, so nothing was changed. Say it in a \
+                 few words, like \"it moved to Tuesday\"."
+            ),
         ),
         Code::FixAnswerUnchanged => (
             S::UNPROCESSABLE_ENTITY,
-            "Claude Code left the text as it was, so nothing was changed.",
+            format!("{name} left the text as it was, so nothing was changed."),
         ),
         Code::FixAnswerTooLong => (
             S::BAD_GATEWAY,
-            "Claude Code's answer didn't fit the selected text, so nothing was changed. \
-             Select the whole sentence and try again.",
+            format!(
+                "{name}'s answer didn't fit the selected text, so nothing was changed. \
+                 Select the whole sentence and try again."
+            ),
         ),
         Code::FixNotSaved => (
             S::CONFLICT,
-            "The change could not be saved, so nothing was changed.",
+            "The change could not be saved, so nothing was changed.".into(),
         ),
     };
     ServerError::Structured {
@@ -778,7 +855,34 @@ fn fix_error(code: Code, current_version: Option<i64>) -> ServerError {
             "code": code,
             "error": text,
             "current_version": current_version,
+            "tool": tool.id(),
         }),
+    }
+}
+
+/// No usable tool: which one, and why an installed Codex is not used, in the
+/// words the memory screens use.
+fn missing_text(tool: Tool) -> String {
+    use wenlan_core::agent_cli_llm::AgentCliProvider;
+    match tool {
+        Tool::ClaudeCode => {
+            "Claude Code isn't installed on this computer, or it is too old to ask.".into()
+        }
+        Tool::Codex => "Codex can't be used here: Wenlan couldn't make sure it stays out of \
+                        your files."
+            .into(),
+        Tool::Neither => {
+            let mut text = String::from("Neither Claude Code nor Codex can be used here.");
+            if AgentCliProvider::codex_refused() {
+                text.push_str(
+                    " Codex is installed, but Wenlan couldn't make sure it stays out of your \
+                     files, so it isn't used.",
+                );
+            } else if AgentCliProvider::codex_not_tried_here() {
+                text.push_str(" Codex is installed, but Wenlan doesn't use it on Windows yet.");
+            }
+            text
+        }
     }
 }
 
