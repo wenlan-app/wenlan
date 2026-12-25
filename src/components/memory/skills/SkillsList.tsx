@@ -186,12 +186,12 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   const removedNote = useRemovedNote();
   // A skill removed from one tool may still be in another: its line goes only once it is back where it was removed from.
   const removedLines = teamOnly ? [] : [
-    ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, folders: note.folders, tools: note.tool ? [targetDisplayName(note.tool)] : [], undoUnavailable: note.undoUnavailable, recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
-    ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending })),
-  ].filter((line) => line.tools.length === 0
+    ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, folders: note.folders, tools: note.tool ? [targetDisplayName(note.tool)] : [], undoUnavailable: note.undoUnavailable, byHand: false, recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
+    ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending, byHand: !!line.by_hand })),
+  ].filter((line) => line.byHand || (line.tools.length === 0
     ? line.recoveryPending || !held.some((skill) => skill.name === line.name)
     : line.recoveryPending || (!local.some((skill) => skill.name === line.name && skill.tools.some((tool) => line.tools.includes(targetDisplayName(tool))))
-      && !held.some((skill) => skill.name === line.name && toolNames(skill).some((tool) => line.tools.includes(tool)))));
+      && !held.some((skill) => skill.name === line.name && toolNames(skill).some((tool) => line.tools.includes(tool))))));
   const toolIds = new Map<string, string>();
   for (const skill of held) {
     const where = placed(skill);
@@ -249,7 +249,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
       {recentAnswers.map((line) => <TileUpdate key={line.id} line={line} otherWaiting={!!waiting(line.name)} onNote={setNote} />)}
-      {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
+      {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} byHand={line.byHand ? line.tools : undefined} onNote={setNote} />)}
       {note && (!note.waitingSkill || waiting(note.waitingSkill)) && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       {!listState && <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />}
       {/* Cached files can be filtered by tool without counting as personal tiles. */}

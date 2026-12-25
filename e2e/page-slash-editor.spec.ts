@@ -14,7 +14,7 @@ const labels = resources.en.translation.slashEditing;
 const OPTION_LABELS = [
   labels.heading1, labels.heading2, labels.heading3, labels.bulletList,
   labels.numberedList, labels.taskList, labels.pageLink, labels.blockquote,
-  labels.callout, labels.fencedCode,
+  labels.callout, labels.table, labels.fencedCode,
 ];
 const AUTOSAVE_TIMEOUT = { timeout: 10_000 };
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

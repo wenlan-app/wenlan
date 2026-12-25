@@ -79,6 +79,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
       <h3>{t("sourceAccess.aiMemoryHere")}</h3>
       {status.isPending ? null : <>
         {found.length === 0 ? <p>{t("sourceAccess.aiMemoryNone")}</p> : <>
+          {!status.data?.ready && status.data?.codex_refused && <p>{t("sourceAccess.codexRefused")}</p>}
           {!following && <p>{found.map((f) => t("sourceAccess.aiMemoryToolCount", { tool: toolName(f.tool), count: f.memories })).join(t("sourceAccess.aiMemoryListJoin"))}</p>}
           <p>{t("sourceAccess.aiMemoryFollows")}</p>
         </>}

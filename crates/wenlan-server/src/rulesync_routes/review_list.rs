@@ -352,6 +352,14 @@ pub(super) async fn list(
             tracing::warn!(error = %format!("{error:#}"), "Removed skills not listed");
             Vec::new()
         });
+        // One the person deleted by hand in a tool is told once too (UX-SKILL-46).
+        match setup.removed_by_hand_lines() {
+            Ok(lines) => queue.removed.extend(lines),
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "Skills deleted by hand not listed")
+            }
+        }
+        queue.removed.sort_by_key(|line| std::cmp::Reverse(line.at));
         Ok((queue, setup.home, skills, dismissed))
     })
     .await?;

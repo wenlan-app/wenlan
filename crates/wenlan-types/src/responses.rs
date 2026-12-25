@@ -1351,6 +1351,8 @@ pub enum FixPageRangeErrorCode {
     FixNoAnswer,
     /// The answer was empty (502).
     FixAnswerEmpty,
+    /// Claude Code said the note does not say what should change (422).
+    FixNoteUnclear,
     /// The answer was the selection unchanged (422).
     FixAnswerUnchanged,
     /// The answer was too long for the selection, or broke a one-line
@@ -1378,6 +1380,7 @@ impl FixPageRangeErrorCode {
             Self::FixToolTimedOut => "fix_tool_timed_out",
             Self::FixNoAnswer => "fix_no_answer",
             Self::FixAnswerEmpty => "fix_answer_empty",
+            Self::FixNoteUnclear => "fix_note_unclear",
             Self::FixAnswerUnchanged => "fix_answer_unchanged",
             Self::FixAnswerTooLong => "fix_answer_too_long",
             Self::FixNotSaved => "fix_not_saved",

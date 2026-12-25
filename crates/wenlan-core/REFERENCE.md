@@ -144,6 +144,7 @@ background sweeps and compile routing.
 ### Repository wiki flags
 
 - `WENLAN_GH_BIN` — path of the `gh` executable a repository wiki publish (`wenlan wiki publish`, `POST /api/spaces/{name}/wiki/publish`, the daily run) uses to open or update the pull request. Unset: `gh` is looked up on `PATH` and in the usual install folders. Pointing it at a missing file means no `gh`: the branch is still pushed and the result carries a compare link to open the pull request by hand. Read by `wenlan_core::repo_wiki::find_gh()`; tests use it to run without the user's `gh`.
+- `WENLAN_TEST_CODEX`: tests only. Path of a real `codex` for the two ignored tests in `src/agent_cli_llm/codex_test.rs`, which check that Codex stays out of files and, when signed in, that it answers. Run both on a Mac and on Linux after changing the locks or for a new Codex version that fails the self-test.
 
 ### Consolidation demotion (P3, always-on, no flag)
 

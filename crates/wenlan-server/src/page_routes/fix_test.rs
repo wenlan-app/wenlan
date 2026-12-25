@@ -188,10 +188,22 @@ impl Fake {
     }
 }
 
+/// The answer as Claude Code is asked to give it: inside the request's
+/// markers, `UNCLEAR` as the unclear line, and `RAW:` text as it is.
+fn wrapped(answer: &str, mark: &str) -> String {
+    match answer {
+        "UNCLEAR" => format!("{mark} UNCLEAR"),
+        _ => match answer.strip_prefix("RAW:") {
+            Some(raw) => raw.replace("{mark}", mark),
+            None => format!("<<<{mark} NEW TEXT\n{answer}\n{mark}>>>"),
+        },
+    }
+}
+
 #[async_trait]
 impl LlmProvider for Fake {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        self.asked.lock().unwrap().push(request);
+        self.asked.lock().unwrap().push(request.clone());
         if let Some((scratch, id)) = &self.meanwhile {
             let version = scratch.db.get_page(id).await.unwrap().unwrap().version;
             let (status, json) = call(
@@ -206,7 +218,14 @@ impl LlmProvider for Fake {
             .await;
             assert_eq!(status, StatusCode::OK, "{json}");
         }
-        self.answer.map(str::to_string).map_err(|error| error())
+        let mark = request.user_prompt[3..]
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_string();
+        self.answer
+            .map(|answer| wrapped(answer, &mark))
+            .map_err(|error| error())
     }
     fn is_available(&self) -> bool {
         true
@@ -481,6 +500,14 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
         ),
         // A source number the page never had.
         (Ok("The launch is on Tuesday [1]."), "fix_markers_changed"),
+        // The note is not enough: said, never written onto the page.
+        (Ok("UNCLEAR"), "fix_note_unclear"),
+        // Not in the asked form, or text outside the markers.
+        (Ok("RAW:The launch is on Tuesday."), "fix_no_answer"),
+        (
+            Ok("RAW:Sure!\n<<<{mark} NEW TEXT\nThe launch is on Tuesday.\n{mark}>>>"),
+            "fix_no_answer",
+        ),
     ];
     for (answer, code) in cases {
         let model = Fake {
@@ -630,4 +657,127 @@ async fn sources_that_do_not_match_the_numbers_are_refused_before_claude_code() 
 
     assert_eq!(refused["code"], "fix_sources_dont_match", "{refused}");
     assert!(model.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_an_answer_inside_the_markers_is_read() {
+    let read = |answer: &str, mark: &str| super::marked_answer(answer, mark, "Monday");
+    let m = "abc123";
+    assert_eq!(
+        read("<<<abc123 NEW TEXT\nTuesday\nabc123>>>", m),
+        Ok("Tuesday".into())
+    );
+    assert_eq!(
+        read("\r\n<<<abc123 NEW TEXT\r\nTwo\r\nlines\r\nabc123>>>\r\n", m),
+        Ok("Two\nlines".into())
+    );
+    assert_eq!(
+        read("<<<abc123 NEW TEXT \nTuesday\nabc123>>>", m),
+        Ok("Tuesday".into())
+    );
+    for unclear in [
+        "abc123 UNCLEAR",
+        "UNCLEAR\n",
+        "UNCLEAR.",
+        "**UNCLEAR**",
+        "abc123 UNCLEAR\nThe note does not say which day.",
+        "<<<abc123 NEW TEXT\nUNCLEAR\nabc123>>>",
+        "<<<abc123 NEW TEXT\nUNCLEAR: the note does not say which day.\nabc123>>>",
+    ] {
+        assert_eq!(read(unclear, m), Err(Code::FixNoteUnclear), "{unclear:?}");
+    }
+    // The selection itself has the word: it is text like any other.
+    assert_eq!(
+        super::marked_answer(
+            "<<<abc123 NEW TEXT\nUNCLEAR state\nabc123>>>",
+            m,
+            "UNCLEAR flag"
+        ),
+        Ok("UNCLEAR state".into())
+    );
+    for bad in [
+        "Tuesday",
+        "Unclear: say more.",
+        "The note is unclear. <<<abc123 NEW TEXT\nTuesday\nabc123>>>",
+        "<<<abc123 NEW TEXT\nTuesday\nabc123>>> I changed the day.",
+        "<<<abc123 NEW TEXT\nTuesday\nabc123>>>\n<<<abc123 NEW TEXT\nMonday\nabc123>>>",
+        "<<<other NEW TEXT\nTuesday\nother>>>",
+    ] {
+        assert_eq!(read(bad, m), Err(Code::FixNoAnswer), "{bad:?}");
+    }
+}
+
+#[test]
+fn an_answer_that_reads_its_neighbours_twice_does_not_fit() {
+    // (selected, answer, line before, line after, refused)
+    let cases = [
+        ("new logo", "the new logo", "Keep the ", " for now.", true),
+        (
+            "old logo",
+            "Keep the new logo",
+            "Keep the ",
+            " for now.",
+            true,
+        ),
+        ("大廳", "我們在主大廳", "我們在", "集合。", true),
+        (
+            "Monday",
+            "The launch is on Tuesday",
+            "The launch is on ",
+            ".",
+            true,
+        ),
+        (
+            "two weeks",
+            "three weeks for now",
+            "Stay ",
+            " for now.",
+            true,
+        ),
+        ("two weeks", "two weeks for", "Stay ", " for now.", true),
+        ("下午", "在下午", "我們在", "開會。", true),
+        ("大廳", "主大廳集", "在", "集合。", true),
+        ("大廳", "主大廳集合。", "我們在", "集合。", true),
+        (
+            "two weeks",
+            "three weeks for now!",
+            "Stay ",
+            " for now!",
+            true,
+        ),
+        ("day", "Monday", "Mon", ".", true),
+        ("item", "- new item", "- ", "", true),
+        ("Title", "# New title", "# ", "", true),
+        ("2 hours", "1.5 hours", "1. ", "", false),
+        ("Monday", "Tuesday!", "on ", "!", false),
+        // An outer space in the selection splits no word.
+        ("That ", "This", "", "is good.", false),
+        ("dog ", "cat", "The ", "at home.", false),
+        (" mistake", "annoying bug", "This is a", " here.", false),
+        // The selection already had it, or nothing repeats.
+        ("the old logo", "the new logo", "Keep ", " for now.", false),
+        ("Monday", "Tuesday", "The launch is on ", ".", false),
+        ("週一", "週二", "在", "開會。", false),
+        // A mark between the word and the stretch: nothing is compared.
+        (
+            "It is slow.",
+            "Notion is slow.",
+            "We use Notion. ",
+            "",
+            false,
+        ),
+        ("Open", "Done", "| Done | ", " |", false),
+        ("12", "11", "2026-11-", "", false),
+    ];
+    for (selected, answer, before, after, refused) in cases {
+        let got = super::usable_answer(selected, answer, before, after);
+        assert_eq!(
+            got == Err(Code::FixAnswerTooLong),
+            refused,
+            "{selected:?} -> {answer:?}: {got:?}"
+        );
+        if !refused {
+            assert!(got.is_ok(), "{selected:?} -> {answer:?}: {got:?}");
+        }
+    }
 }

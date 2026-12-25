@@ -75,6 +75,13 @@ export default mergeConfig(review, defineConfig({
         target: daemonTarget,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/daemon/, ""),
+        configure: (proxy) => {
+          // The daemon answers a page only at its own address, so this server's
+          // page is forwarded without its Origin. Any other stays, to be refused.
+          proxy.on("proxyReq", (outgoing, incoming) => {
+            if (incoming.headers.origin === `http://${incoming.headers.host}`) outgoing.removeHeader("origin");
+          });
+        },
       },
     },
   },

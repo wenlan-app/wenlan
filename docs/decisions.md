@@ -1,0 +1,86 @@
+# Decisions
+
+The big choices behind Wenlan: what was chosen, why, and what was turned down.
+Read it before reopening one. Newest first.
+
+**Add an entry** when a choice is hard to undo, or when someone will reasonably
+ask "why not the other way?". Keep it to a few lines and link its source. If the
+reason was never written down, say so instead of guessing. When a choice is
+reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
+Leave out private notes, names of people outside the project and anything not
+already public.
+
+## 2026-12-11: Rules come only from the person's own words
+
+- **Chosen:** a rule is a line the person typed, told an AI tool, wrote or accepted
+  on a page, or accepted from their team. Sentences an AI wrote never become rules.
+- **Why:** AI tools obey rules, so text nobody chose must not turn into one.
+- **Turned down:** making rules from sentences an AI wrote on a page.
+- **Source:** [UX spec](ux/spec.md), "Product goal" and UX-SKILL-51; [threat model](threat-model.md).
+
+## 2026-12-10: Shared keys are never copied
+
+- **Chosen:** a tool connection with a key pasted in stays in its own tool. One that
+  names its key by environment variable is shared.
+- **Why:** the reason was not recorded with the rule. The effect is that a key
+  stays in one place.
+- **Turned down:** copying the key into each tool's settings.
+- **Source:** [UX spec](ux/spec.md), "Product goal" and UX-SKILL-27.
+
+## 2026-11-05: Mac checks do not run on every pull request
+
+- **Chosen:** Mac checks run after merge and on the release. Windows checks also run
+  before merge when native code changes. This came in steps: Mac checks left pull
+  requests on 2026-11-05 and the merge queue on 2026-11-19, Windows was limited on
+  2026-12-02, and a Linux compile check for the app was added on 2026-12-11.
+- **Why:** only five Mac machines run at once, and the usual wait for one had
+  reached 26 minutes.
+- **Turned down:** running every check on every push. The cost is that a Mac-only
+  break can show up after merge.
+- **Source:** [#1173](https://github.com/wenlan-app/wenlan/pull/1173),
+  [#1329](https://github.com/wenlan-app/wenlan/pull/1329),
+  [#1465](https://github.com/wenlan-app/wenlan/pull/1465),
+  [#1598](https://github.com/wenlan-app/wenlan/pull/1598), [AGENTS.md](../AGENTS.md).
+
+## 2026-11-04: Files are the source of truth, the database is an index
+
+- **Chosen:** every change to lasting data is written to a log file before the
+  database accepts it, and a readable file copy follows.
+- **Why:** a lost database can be rebuilt with nothing missing, the last write
+  included.
+- **Turned down:** the database as the only copy. `WENLAN_FILES_MIRROR=0` still
+  allows it.
+- **Source:** [#1146](https://github.com/wenlan-app/wenlan/pull/1146),
+  [ARCHITECTURE.md](../ARCHITECTURE.md).
+
+## 2026-10-31: An AI does not rewrite a person's sentences
+
+- **Chosen:** AI tools update the sentences they wrote. For a sentence the person
+  wrote, edited or accepted, they propose, unless the person asked for the change.
+- **Why:** only a sentence that is yours counts as decided.
+- **Turned down:** a mode that lets an AI edit everything directly.
+- **Source:** [UX spec](ux/spec.md), UX-WHO-2 and "Words".
+
+## 2026-09-23: Web access goes through our own relay
+
+- **Chosen:** the computer opens a connection out to `relay.wenlan.app`, with
+  consent for each app. The library stays on the computer, which must be online.
+- **Why:** the reason for the switch was not recorded in the pull request.
+- **Turned down:** the earlier `cloudflared` tunnel shipped with the app.
+- **Source:** [#777](https://github.com/wenlan-app/wenlan/pull/777).
+
+## 2026-07-20: The desktop app lives in this repository
+
+- **Chosen:** the app was folded back in after about ten weeks on its own.
+- **Why:** the reason was not recorded.
+- **Turned down:** a separate app repository, tried from 2026-05-07.
+- **Source:** [history](history.md).
+
+## 2026-06-22: Search re-ranking uses a fixed number of candidates
+
+- **Chosen:** when re-ranking is on, it looks at a fixed pool of candidates.
+- **Why:** a pool that grows when scores are close did no better in our tests and
+  took longer.
+- **Turned down:** the adaptive pool, removed before it shipped.
+- **Source:** [#280](https://github.com/wenlan-app/wenlan/pull/280),
+  which has the larger test, and the earlier [sweep results](eval-sweep-results.md).

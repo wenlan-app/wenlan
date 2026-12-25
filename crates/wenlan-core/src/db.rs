@@ -36,6 +36,7 @@ mod community_grouping_state;
 mod count;
 mod derived_artifact_sweep;
 mod edges_rebuild;
+pub mod embedding_refresh;
 pub mod entity_alias_sources;
 mod entity_page_adapter;
 mod entity_type_fold;
@@ -141,6 +142,7 @@ pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
 pub mod sessions;
+pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
 mod source_sync;
@@ -1940,6 +1942,24 @@ pub const EMBEDDING_DIM: usize = 768;
 /// not.
 pub const SCHEMA_VERSION: u32 = 177;
 
+/// Largest `memories` table a whole-library search compares row by row.
+const EXACT_VECTOR_SCAN_ROWS: i64 = 30_000;
+
+/// Whether a whole-library search should compare the query with every vector
+/// instead of asking the vector index. The index is approximate and gets worse
+/// as rows are updated and deleted; up to `max_rows` rows the
+/// full comparison is as fast, misses nothing and needs no rebuild.
+async fn scan_every_vector(conn: &libsql::Connection, max_rows: i64) -> bool {
+    let count = async {
+        let mut rows = conn.query("SELECT count(*) FROM memories", ()).await?;
+        match rows.next().await? {
+            Some(row) => row.get::<i64>(0),
+            None => Ok(0),
+        }
+    };
+    count.await.is_ok_and(|rows| rows <= max_rows)
+}
+
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
 /// the content. Shared by the write path and the background catch-up of rows
@@ -3721,14 +3741,15 @@ pub fn is_person_like(entity_type: &str) -> bool {
 /// True iff `WENLAN_MAGNITUDE_FUSION` is set to a truthy value
 /// (`1`, `true`, or `yes`, case-insensitive). OPT-IN: when unset or falsey,
 /// `search_memory`'s FTS channel keeps the legacy rank-only RRF term
-/// `fts_weight/(rrf_k+rank)` (byte-identical default behavior).
+/// `share/(rrf_k+rank)`, where `share` is the row's word weight
+/// (`retrieval::ranking`).
 ///
 /// When enabled, the FTS channel preserves BM25 magnitude: the raw-negative
 /// FTS5 bm25 captured into `SearchResult::score` is negated, min-max normalized
-/// across the FTS result set, and contributed as `fts_weight * norm / rrf_k`. The
+/// across the FTS result set, and contributed as `share * norm / rrf_k`. The
 /// constant-`rrf_k` divisor scale-matches the vector channel (max `1.0/rrf_k`) so
 /// the FTS channel keeps the same relative weight the rank-only term gave it (max
-/// `fts_weight/rrf_k`) instead of overwhelming vector, while the normalized
+/// `share/rrf_k`) instead of overwhelming vector, while the normalized
 /// magnitude differentiates strong vs weak matches. This fixes the discard
 /// asymmetry where the vector channel already weights by cosine magnitude but the
 /// FTS channel threw its bm25 magnitude away.
@@ -26420,6 +26441,7 @@ impl MemoryDB {
             tx.execute(
                 "UPDATE memories
                  SET space = ?1, version = version + 1,
+                     needs_reembed = needs_reembed OR source = 'memory',
                      last_modified = CASE
                          WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                  WHERE space = ?2",
@@ -26554,6 +26576,7 @@ impl MemoryDB {
                 tx.execute(
                     "UPDATE memories
                      SET space = ?2, version = version + 1,
+                         needs_reembed = needs_reembed OR source = 'memory',
                          last_modified = CASE
                              WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                      WHERE space = ?1",
@@ -26803,6 +26826,7 @@ impl MemoryDB {
                 tx.execute(
                     "UPDATE memories
                      SET space = ?1, version = version + 1,
+                         needs_reembed = needs_reembed OR source = 'memory',
                          last_modified = CASE
                              WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                      WHERE space = ?2",
@@ -26945,6 +26969,7 @@ impl MemoryDB {
             .execute(
                 "UPDATE memories
                  SET space = ?1, version = version + 1,
+                     needs_reembed = needs_reembed OR source = 'memory',
                      last_modified = CASE
                          WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                  WHERE space = ?2",
@@ -29887,7 +29912,9 @@ impl MemoryDB {
                         c.version, c.pending_revision,
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash";
-            let sql = if matches!(scope, ReadScope::Global) {
+            let sql = if matches!(scope, ReadScope::Global)
+                && !scan_every_vector(&conn, EXACT_VECTOR_SCAN_ROWS).await
+            {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
@@ -30281,7 +30308,9 @@ impl MemoryDB {
                         c.version, c.pending_revision,
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash";
-            let sql = if matches!(scope, ReadScope::Global) {
+            let sql = if matches!(scope, ReadScope::Global)
+                && !scan_every_vector(&conn, EXACT_VECTOR_SCAN_ROWS).await
+            {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
@@ -30327,11 +30356,11 @@ impl MemoryDB {
 
         // --- FTS search ---
         let mut fts_results: Vec<SearchResult> = Vec::new();
-        // True when the first (all-words) query matched, false when only the
-        // relaxed-OR fallback did. Feeds `selective_fts_weight` below.
-        let mut fts_all_words_matched = false;
+        // For each row of `fts_results`, its share of the query's word rarity:
+        // the row's weight in the fusion below.
+        let mut fts_shares: Vec<f32> = Vec::new();
         {
-            // Renumber placeholders: ?1 = query, ?2 = limit, ?3.. = filters
+            // Renumber placeholders: ?1 = rowids, ?2 = limit, ?3.. = filters
             let mut fts_where_parts: Vec<String> = Vec::new();
             let mut param_idx = 3usize;
             for cond in &filter_conditions {
@@ -30352,6 +30381,9 @@ impl MemoryDB {
                 format!(" AND {}", fts_where_parts.join(" AND "))
             };
 
+            // ?1 holds the matching rowids, best first; `place` is the position
+            // in that list. Ordering by `w.rowid`, the same number, lets SQLite
+            // stop at the limit instead of sorting every matching row.
             let fts_sql = format!(
                 "SELECT c.id, c.content, c.source, c.source_id, c.title, c.summary, c.url,
                         c.chunk_index, c.last_modified, c.chunk_type, c.language, c.byte_start,
@@ -30360,45 +30392,34 @@ impl MemoryDB {
                         c.entity_id, c.quality, c.is_recap, c.supersede_mode,
                         c.structured_fields, c.retrieval_cue, c.source_text,
                         c.version, c.pending_revision,
-                        fts.rank,
+                        hit.place,
                         c.importance, c.event_date, c.content_hash
-                 FROM memories_fts fts
-                 JOIN memories c ON fts.rowid = c.rowid
-                 WHERE memories_fts MATCH ?1 {} {}
-                 ORDER BY fts.rank
-                 LIMIT ?2",
-                supersedes_exclusion, fts_extra
+                 FROM (SELECT c.rowid AS id, w.key AS place
+                         FROM json_each(?1) w
+                        CROSS JOIN memories c ON c.rowid = w.value
+                        WHERE 1=1 {supersedes_exclusion} {fts_extra}
+                        ORDER BY w.rowid
+                        LIMIT ?2) hit
+                 CROSS JOIN memories c ON c.rowid = hit.id
+                 ORDER BY hit.place"
             );
 
-            // Try AND matching first (implicit FTS5 default), fall back to OR
-            // if no results. OR matching broadens recall for multi-word queries
-            // where no single document contains all terms.
-            //
-            // When hardening is enabled: sanitize to neutralize FTS5 operators;
-            // skip the FTS block entirely for overlong queries (>128 tokens) so
-            // RRF degrades to vector-only by construction.
-            use crate::retrieval::fts_query::{
-                build_relaxed_or, fts_length_exceeded, fts_recall_hardening_enabled,
-                sanitize_fts_query, stopwords,
-            };
-            let fts_queries: Vec<String> = if fts_recall_hardening_enabled() {
-                if fts_length_exceeded(query, 128) {
-                    vec![] // skip FTS; vector-only path
-                } else {
-                    let mut v = vec![sanitize_fts_query(query)];
-                    if let Some(or) = build_relaxed_or(query, stopwords()) {
-                        v.push(or);
-                    }
-                    v
-                }
+            // Any word may match; a row's rare words then decide its place and
+            // weight. Overlong queries (>128 tokens) stay vector-only.
+            let word_hits = if crate::retrieval::fts_query::fts_length_exceeded(query, 128) {
+                Vec::new()
             } else {
-                // Flag OFF: exact legacy path (byte-identical)
-                vec![query.to_string(), Self::fts_or_query(query)]
+                crate::retrieval::ranking::rows_by_word_rarity(&conn, query)
+                    .await
+                    .unwrap_or_else(|e| {
+                        log::warn!("[memory_db] memory FTS search failed: {}", e);
+                        Vec::new()
+                    })
             };
-
-            for (attempt, fts_query) in fts_queries.iter().enumerate() {
+            if !word_hits.is_empty() {
+                let rowids: Vec<i64> = word_hits.iter().map(|hit| hit.rowid).collect();
                 let mut params: Vec<libsql::Value> = vec![
-                    libsql::Value::Text(fts_query.clone()),
+                    libsql::Value::Text(serde_json::json!(rowids).to_string()),
                     libsql::Value::Integer(fetch_limit),
                 ];
                 params.extend(filter_values.clone());
@@ -30413,18 +30434,19 @@ impl MemoryDB {
                                 break;
                             }
                         };
-                        let rank: f64 = row.get(30).unwrap_or(0.0);
-                        if let Ok(result) = Self::row_to_search_result(&row, rank as f32) {
+                        let place: i64 = row.get(30).unwrap_or(-1);
+                        let Some(hit) = usize::try_from(place).ok().and_then(|p| word_hits.get(p))
+                        else {
+                            continue;
+                        };
+                        if let Ok(result) = Self::row_to_search_result(&row, hit.bm25) {
+                            fts_shares.push(hit.share);
                             fts_results.push(result);
                         }
                     },
                     Err(e) => {
                         log::warn!("[memory_db] memory FTS search failed: {}", e);
                     }
-                }
-                if !fts_results.is_empty() {
-                    fts_all_words_matched = attempt == 0;
-                    break; // AND matched, no need for OR fallback
                 }
             }
         }
@@ -30449,21 +30471,6 @@ impl MemoryDB {
             result_map.entry(result.id.clone()).or_insert(result);
         }
 
-        // FTS weight: downweight keyword signal to reduce noise from keyword-heavy
-        // negatives that share surface terms but are semantically wrong.
-        let fts_weight = scoring.map(|s| s.fts_weight).unwrap_or(0.2);
-        // A query whose words appear together in only a few rows (a rare name,
-        // code or term) is an exact lookup: those rows get the full keyword
-        // weight. Otherwise a row only the keyword channel found can never
-        // outrank the vector pool once the library outgrows that pool.
-        let fts_channel_weight = crate::retrieval::fts_query::selective_fts_weight(
-            fts_weight,
-            fts_all_words_matched,
-            fts_results.len(),
-            limit,
-            crate::retrieval::fts_query::selective_fts_weight_enabled(),
-        );
-
         if magnitude_fusion_enabled() {
             // Magnitude-preserving FTS fusion (WENLAN_MAGNITUDE_FUSION).
             // FOOTGUN: `result.score` here holds the RAW NEGATIVE FTS5 bm25
@@ -30473,21 +30480,21 @@ impl MemoryDB {
             // channel and sink strong matches.
             let mags: Vec<f32> = fts_results.iter().map(|r| fts_magnitude(r.score)).collect();
             let norms = normalize_fts_magnitudes(&mags);
-            for (result, norm) in fts_results.into_iter().zip(norms) {
+            for ((result, norm), share) in fts_results.into_iter().zip(norms).zip(fts_shares) {
                 // Scale the normalized bm25 magnitude to the vector channel's
                 // range by dividing by the CONSTANT rrf_k (not rrf_k+rank — rank
                 // already correlates with magnitude, so dividing by it too would
                 // double-count and neuter the magnitude signal). Max contribution
-                // `fts_weight/rrf_k` equals the rank-only term's max, preserving
+                // `share/rrf_k` equals the rank-only term's max, preserving
                 // the FTS/vector scale balance (vector max `1.0/rrf_k`) while the
                 // normalized magnitude differentiates strong vs weak matches.
-                let rrf_score = cw.fts * fts_channel_weight * norm / rrf_k;
+                let rrf_score = cw.fts * share * norm / rrf_k;
                 *score_map.entry(result.id.clone()).or_default() += rrf_score;
                 result_map.entry(result.id.clone()).or_insert(result);
             }
         } else {
-            for (rank, result) in fts_results.into_iter().enumerate() {
-                let rrf_score = cw.fts * fts_channel_weight / (rrf_k + rank as f32);
+            for (rank, (result, share)) in fts_results.into_iter().zip(fts_shares).enumerate() {
+                let rrf_score = cw.fts * share / (rrf_k + rank as f32);
                 *score_map.entry(result.id.clone()).or_default() += rrf_score;
                 result_map.entry(result.id.clone()).or_insert(result);
             }
@@ -30768,6 +30775,18 @@ impl MemoryDB {
             final_results.retain(|r| seen_sources.insert(r.source_id.clone()));
         }
 
+        // Both checks below compare every pair of results, so each text is read
+        // once here. A source id occurs only once from here on.
+        let bigrams: HashMap<String, HashSet<(char, char)>> = final_results
+            .iter()
+            .map(|r| {
+                (
+                    r.source_id.clone(),
+                    crate::contradiction::bigrams(&r.content),
+                )
+            })
+            .collect();
+
         // Content-based dedup: if a recap overlaps heavily with an original, drop the recap.
         // Uses bigram Jaccard similarity (0.5 threshold — lower than capture dedup because
         // recaps reformulate content rather than copy it verbatim).
@@ -30785,9 +30804,9 @@ impl MemoryDB {
                     if !final_results[i].is_recap && !final_results[j].is_recap {
                         continue;
                     }
-                    let sim = crate::contradiction::bigram_jaccard(
-                        &final_results[i].content,
-                        &final_results[j].content,
+                    let sim = crate::contradiction::bigram_overlap(
+                        &bigrams[&final_results[i].source_id],
+                        &bigrams[&final_results[j].source_id],
                     );
                     if sim > 0.5 {
                         // Drop the lower-scoring one (j, since results are sorted by score desc)
@@ -30818,9 +30837,9 @@ impl MemoryDB {
                     if drop_indices.contains(&j) {
                         continue;
                     }
-                    let sim = crate::contradiction::bigram_jaccard(
-                        &final_results[i].content,
-                        &final_results[j].content,
+                    let sim = crate::contradiction::bigram_overlap(
+                        &bigrams[&final_results[i].source_id],
+                        &bigrams[&final_results[j].source_id],
                     );
                     if sim > 0.92 {
                         // Drop the lower-scoring one (j, since results are sorted by score desc)
@@ -30886,11 +30905,11 @@ impl MemoryDB {
         // even when it's irrelevant garbage. Instead, divide by the theoretical best-case RRF
         // score so genuinely good matches score high and poor matches score low.
         {
-            // Theoretical best-case base score: vector best `1.0/rrf_k` (similarity
-            // 1.0 at rank 0) + FTS best `fts_weight/rrf_k` (norm 1.0 at rank 0).
-            // Magnitude fusion keeps the FTS rank divisor, so this ceiling holds
-            // for both flag states — no saturation, byte-identical when OFF.
-            let theoretical_max_rrf = (1.0 + fts_weight) / rrf_k;
+            // Best meaning match (`1.0/rrf_k`) plus a middling word match
+            // (0.2). A strong word match weighs up to 1.0 and can reach the cap
+            // of 1.0 below; the order is already set, and other results keep
+            // the score they had when every word match weighed 0.2.
+            let theoretical_max_rrf = (1.0 + 0.2) / rrf_k;
             let eff_confirm = scoring.map(|s| s.confirmation_boost).unwrap_or(2.5);
             let eff_space = scoring.map(|s| s.domain_boost).unwrap_or(1.5);
             let peak_multiplier = eff_confirm * eff_space;
@@ -37476,7 +37495,11 @@ impl MemoryDB {
                 // sentinel, matching `effective_space` above.
                 let space = space.unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
                 conn.execute(
-                    "UPDATE memories SET space = ?1 WHERE source_id = ?2",
+                    "UPDATE memories
+                     SET needs_reembed = needs_reembed
+                             OR (source = 'memory' AND space IS NOT ?1),
+                         space = ?1
+                     WHERE source_id = ?2",
                     libsql::params![space.as_str(), source_id],
                 )
                 .await
@@ -48472,6 +48495,7 @@ impl MemoryDB {
             // An imported chat turn is conversation text, not a memory the
             // person stated: there is nothing of theirs to confirm (UX-ADD-4).
             chat_turns::refuse_chat_turn_on_connection(&conn, source_id).await?;
+            settled_decisions::note_confirmation(&conn, source_id).await?;
         }
         let confirmed_int: i64 = if stability == "confirmed" { 1 } else { 0 };
         let rows_affected = if stability == "confirmed" {
@@ -52458,6 +52482,8 @@ impl MemoryDB {
         conn.execute(
             "UPDATE memories SET
                 memory_type = ?1,
+                needs_reembed = needs_reembed
+                    OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                 space = COALESCE(?2, space),
                 quality = COALESCE(?3, quality),
                 supersede_mode = ?4,
@@ -52482,7 +52508,8 @@ impl MemoryDB {
                 "UPDATE memories SET
                     structured_fields = COALESCE(?1, structured_fields),
                     retrieval_cue = COALESCE(?2, retrieval_cue),
-                    needs_reembed = CASE WHEN ?1 IS NOT NULL THEN 1 ELSE needs_reembed END
+                    needs_reembed = CASE WHEN ?1 IS NOT NULL OR ?2 IS NOT NULL
+                                    THEN 1 ELSE needs_reembed END
                  WHERE source_id = ?3 AND chunk_index = 0",
                 libsql::params![structured_fields, retrieval_cue, source_id],
             )
@@ -53302,6 +53329,8 @@ impl MemoryDB {
             conn.execute(
                 "UPDATE memories SET
                      memory_type = COALESCE(?1, memory_type),
+                     needs_reembed = needs_reembed
+                         OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                      space = COALESCE(?2, space),
                      quality = COALESCE(?3, quality),
                      supersede_mode = COALESCE(?4, supersede_mode),
@@ -53444,7 +53473,8 @@ impl MemoryDB {
                      event_date = COALESCE(?3, event_date),
                      event_end = COALESCE(?4, event_end),
                      needs_reembed = CASE
-                         WHEN ?1 IS NOT NULL THEN 1 ELSE needs_reembed END
+                         WHEN ?1 IS NOT NULL OR ?2 IS NOT NULL
+                         THEN 1 ELSE needs_reembed END
                  WHERE source_id = ?5 AND chunk_index = 0 AND version = ?6",
                 libsql::params![
                     structured_fields,
@@ -57894,6 +57924,11 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_page_content begin: {e}")))?;
 
+        // A person's own edit, a renamed link and a Fix now read no sources, so
+        // a page that waits for one still does, as it did before.
+        let keeps_waiting = basis.person_fix
+            || matches!(link_reason, "manual_edit" | "fs_edit" | "link_rename")
+            || link_reason.starts_with("shared_person:");
         // Selection loss can arrive after the Page ownership gate without
         // changing its version. Recheck the durable review fact in this
         // transaction before any body, citation, or history mutation.
@@ -58248,6 +58283,9 @@ impl MemoryDB {
                  WHERE id = ?5"
             }
             .to_string();
+            if keeps_waiting {
+                sql = settled_decisions::keep_waiting(&sql);
+            }
             if expected_version.is_some() {
                 sql.push_str(" AND version = ?8 AND status = 'active'");
             }
@@ -58435,6 +58473,9 @@ impl MemoryDB {
                  WHERE id = ?5"
             }
             .to_string();
+            if keeps_waiting {
+                sql = settled_decisions::keep_waiting(&sql);
+            }
             if expected_version.is_some() {
                 sql.push_str(" AND version = ?7 AND status = 'active'");
             }

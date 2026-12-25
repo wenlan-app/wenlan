@@ -40323,79 +40323,10 @@ async fn test_global_prelude_summary_rows_respect_space_filter() {
 
 // ── T12: FTS recall hardening integration tests ──────────────────────────
 
-/// Regression guard: with hardening explicitly OFF, the behavior of
-/// `search_memory` must be byte-identical to pre-T12 — a clean query
-/// ("rust programming") still surfaces the seeded memory. Hardening is
-/// default ON since T14, so the unset case is exercised as the "on" arm here.
+/// A query containing special FTS5 chars (parens) must return results without
+/// surfacing an FTS error.
 #[tokio::test]
-async fn fts_hardening_default_on_preserves_exact_current_behavior() {
-    let (db, _tmp) = test_db().await;
-    db.upsert_documents(vec![make_memory_doc(
-        "m_rust_prog",
-        "rust programming language systems memory safety",
-        "fact",
-        "work",
-        "claude-code",
-    )])
-    .await
-    .unwrap();
-
-    // Unset flag → default ON path
-    let results =
-        temp_env::async_with_vars([("WENLAN_ENABLE_FTS_HARDENING", None::<&str>)], async {
-            db.search_memory(
-                "rust programming",
-                10,
-                None,
-                &ReadScope::Global,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await
-            .unwrap()
-        })
-        .await;
-    assert!(
-        !results.is_empty(),
-        "flag-unset (default ON): search_memory must return results for clean query"
-    );
-    assert!(
-        results.iter().any(|r| r.content.contains("rust")),
-        "flag-unset (default ON): seeded rust memory must appear; got {:?}",
-        results.iter().map(|r| &r.content).collect::<Vec<_>>()
-    );
-
-    // Flag explicitly OFF must also surface the same hit (legacy path preserved)
-    let results_off =
-        temp_env::async_with_vars([("WENLAN_ENABLE_FTS_HARDENING", Some("0"))], async {
-            db.search_memory(
-                "rust programming",
-                10,
-                None,
-                &ReadScope::Global,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await
-            .unwrap()
-        })
-        .await;
-    assert!(
-        results_off.iter().any(|r| r.content.contains("rust")),
-        "flag-OFF: clean query must still surface the seeded memory; got {:?}",
-        results_off.iter().map(|r| &r.content).collect::<Vec<_>>()
-    );
-}
-
-/// With hardening ON, a query containing special FTS5 chars (parens) must
-/// return Ok results without surfacing an FTS error, and the FTS channel
-/// contributes hits containing the rare lexical token.
-#[tokio::test]
-async fn fts_hardening_on_handles_special_char_query_without_error() {
+async fn search_memory_handles_special_char_query_without_error() {
     let (db, _tmp) = test_db().await;
     // Seed a memory with a rare, highly-distinctive token
     db.upsert_documents(vec![make_memory_doc(
@@ -40411,29 +40342,16 @@ async fn fts_hardening_on_handles_special_char_query_without_error() {
     // This query contains parens — FTS5 would normally error on it
     let query = "the libsqlXYZ7 (libSQL)";
 
-    // Flag OFF: FTS branch errors, returns Ok but FTS may contribute 0 rows
-    let _results_off =
-        temp_env::async_with_vars([("WENLAN_ENABLE_FTS_HARDENING", Some("0"))], async {
-            db.search_memory(query, 10, None, &ReadScope::Global, None, None, None, None)
-                .await
-                .unwrap() // must not panic/error regardless
-        })
-        .await;
-
-    // Flag ON: sanitize_fts_query neutralizes parens, FTS channel fires
-    let results_on =
-        temp_env::async_with_vars([("WENLAN_ENABLE_FTS_HARDENING", Some("1"))], async {
-            db.search_memory(query, 10, None, &ReadScope::Global, None, None, None, None)
-                .await
-                .unwrap()
-        })
-        .await;
+    let results = db
+        .search_memory(query, 10, None, &ReadScope::Global, None, None, None, None)
+        .await
+        .unwrap();
     // The rare token "libsqlXYZ7" is distinctive enough that the seeded
     // memory must appear via FTS (and/or vector)
     assert!(
-        results_on.iter().any(|r| r.content.contains("libsqlXYZ7")),
-        "flag-ON: special-char query must surface the seeded memory; got {:?}",
-        results_on.iter().map(|r| &r.content).collect::<Vec<_>>()
+        results.iter().any(|r| r.content.contains("libsqlXYZ7")),
+        "special-char query must surface the seeded memory; got {:?}",
+        results.iter().map(|r| &r.content).collect::<Vec<_>>()
     );
 }
 
@@ -40500,12 +40418,32 @@ async fn search_memory_finds_rare_word_in_old_note_beyond_vector_pool() {
         "the only note containing the rare word must rank first; got {:?}",
         results.iter().map(|r| &r.source_id).collect::<Vec<_>>()
     );
+
+    // The same rare word inside a question whose other words fill the library.
+    let results = db
+        .search_memory(
+            "which list from the planning notes had the Quillnorbet stove",
+            10,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        results.first().map(|r| r.source_id.as_str()),
+        Some("vault::notes/old-trip.md::0"),
+        "common words in the question must not bury the rare one; got {:?}",
+        results.iter().map(|r| &r.source_id).collect::<Vec<_>>()
+    );
 }
 
-/// With hardening ON, an overlong query (>128 tokens) must succeed (Ok)
-/// and return non-empty results via the vector-only path; no panic or error.
+/// An overlong query (>128 tokens) must succeed and still find the memory.
 #[tokio::test]
-async fn fts_hardening_on_skips_fts_for_overlong_query() {
+async fn search_memory_answers_an_overlong_query() {
     let (db, _tmp) = test_db().await;
     db.upsert_documents(vec![make_memory_doc(
         "m_overlong",
@@ -40517,8 +40455,6 @@ async fn fts_hardening_on_skips_fts_for_overlong_query() {
     .await
     .unwrap();
 
-    // Build a >128-token query; include the rare token at position 0 so
-    // vector similarity can still find it even without FTS.
     let mut tokens: Vec<String> = vec!["overlong".to_string()];
     for i in 0..130 {
         tokens.push(format!("padding{i}"));
@@ -40529,8 +40465,8 @@ async fn fts_hardening_on_skips_fts_for_overlong_query() {
         "test setup: query must exceed 128 tokens"
     );
 
-    let result = temp_env::async_with_vars([("WENLAN_ENABLE_FTS_HARDENING", Some("1"))], async {
-        db.search_memory(
+    let result = db
+        .search_memory(
             &long_query,
             10,
             None,
@@ -40540,68 +40476,17 @@ async fn fts_hardening_on_skips_fts_for_overlong_query() {
             None,
             None,
         )
-        .await
-    })
-    .await;
+        .await;
     assert!(
         result.is_ok(),
         "overlong query must not error; got {:?}",
         result
     );
-    // Vector path should still find the seeded memory
     let hits = result.unwrap();
     assert!(
         hits.iter().any(|r| r.content.contains("overlong")),
-        "overlong query: vector path must surface the seeded memory; got {:?}",
+        "overlong query: must surface the seeded memory; got {:?}",
         hits.iter().map(|r| &r.content).collect::<Vec<_>>()
-    );
-}
-
-/// With hardening ON, a mostly-stopword query does NOT flood results via
-/// OR-joined stopwords. The relaxed-OR eligibility gate (<2 content
-/// survivors → None) prevents stopword-noise OR matches.
-#[tokio::test]
-async fn fts_hardening_relaxed_or_is_eligibility_gated() {
-    let (db, _tmp) = test_db().await;
-    // Seed one memory with a rare token
-    db.upsert_documents(vec![make_memory_doc(
-        "m_rare_xylophone",
-        "xylophoneZZZ9 instrument music wooden percussion",
-        "fact",
-        "work",
-        "claude-code",
-    )])
-    .await
-    .unwrap();
-    // Seed a bunch of other memories to act as potential false positives
-    for i in 0..5 {
-        db.upsert_documents(vec![make_memory_doc(
-            &format!("m_noise_{i}"),
-            &format!("noise memory number {i} unrelated content filler"),
-            "fact",
-            "work",
-            "claude-code",
-        )])
-        .await
-        .unwrap();
-    }
-
-    // "what is the xylophoneZZZ9" — what/is/the are stopwords; only one
-    // content token survives → relaxed-OR must NOT fire (None), so no
-    // stopword-OR flood; the rare memory surfaces via AND match or vector.
-    let query = "what is the xylophoneZZZ9";
-
-    let results = temp_env::async_with_vars([("WENLAN_ENABLE_FTS_HARDENING", Some("1"))], async {
-        db.search_memory(query, 10, None, &ReadScope::Global, None, None, None, None)
-            .await
-            .unwrap()
-    })
-    .await;
-    // The rare memory should rank at or near the top
-    assert!(
-        results.iter().any(|r| r.content.contains("xylophoneZZZ9")),
-        "eligibility-gated OR: rare token memory must surface; got {:?}",
-        results.iter().map(|r| &r.content).collect::<Vec<_>>()
     );
 }
 

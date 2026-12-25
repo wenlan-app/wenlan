@@ -989,7 +989,7 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
 }
 
 /// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
-fn normalize_markers(body: &str) -> String {
+pub(crate) fn normalize_markers(body: &str) -> String {
     let normalized = RE_SPACED_MARKER.replace_all(body, "[$1]");
 
     RE_COMMA_MARKER
@@ -1885,24 +1885,11 @@ pub enum WriteCitations {
 }
 
 /// The refusal for a write naming sources the target scope cannot read, or
-/// `None` when every source was read. It names each unreadable source only by
+/// `None` when there are none. It names each unreadable source only by
 /// its 1-based position in the caller's own `source_ids` and says whether the
 /// target is unfiled, so the caller can tell which ids to fix without learning
 /// anything about a memory outside its scope: a memory in another Space reads
 /// exactly like one that is gone.
-pub(crate) fn source_read_refusal<T>(
-    resolved: &[Option<T>],
-    scope: &crate::read_scope::ReadScope,
-) -> Option<String> {
-    let positions: Vec<usize> = resolved
-        .iter()
-        .enumerate()
-        .filter(|(_, source)| source.is_none())
-        .map(|(index, _)| index + 1)
-        .collect();
-    refusal_for_positions(&positions, scope)
-}
-
 fn refusal_for_positions(
     positions: &[usize],
     scope: &crate::read_scope::ReadScope,
@@ -2032,7 +2019,7 @@ pub async fn check_write_citations(
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    check_write_citations_keeping(db, content, source_ids, scope, None).await
+    check_write_citations_keeping(db, content, source_ids, scope, None, false).await
 }
 
 /// [`check_write_citations`] for a write the person explicitly asked for.
@@ -2041,12 +2028,17 @@ pub async fn check_write_citations(
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
 /// their recorded citations, and only the changed ones are checked. A changed
 /// sentence citing an unreadable source is refused exactly as before.
+///
+/// `restoring`: the page puts back text it had before, so too few matches
+/// refuse nothing; the ones that don't match are marked as weak. Nor does a
+/// source a newer memory has replaced since, which no longer backs anything.
 pub async fn check_write_citations_keeping(
     db: &MemoryDB,
     content: &str,
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
     current: Option<PageAsItStands<'_>>,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     // Without sources a bracketed number is just text the writer typed.
     if source_ids.is_empty() {
@@ -2056,17 +2048,25 @@ pub async fn check_write_citations_keeping(
     }
     let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
-    if let Some(refusal) = source_read_refusal(&resolved, scope) {
+    let replaced = if restoring {
+        db.replaced_sources(source_ids, scope).await?
+    } else {
+        Default::default()
+    };
+    let unread: Vec<usize> = resolved
+        .iter()
+        .enumerate()
+        .filter(|(index, source)| source.is_none() && !replaced.contains(&source_ids[*index]))
+        .map(|(index, _)| index + 1)
+        .collect();
+    if let Some(refusal) = refusal_for_positions(&unread, scope) {
         let Some(current) = current else {
             return Err(WenlanError::Validation(refusal));
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, &current, source_ids);
-        let blocking: Vec<usize> = resolved
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| source.is_none())
-            .map(|(index, _)| index + 1)
+        let blocking: Vec<usize> = unread
+            .into_iter()
             .filter(|&position| {
                 !current.source_ids.contains(&source_ids[position - 1])
                     || u32::try_from(position)
@@ -2109,8 +2109,8 @@ pub async fn check_write_citations_keeping(
         })
         .collect();
     let mut checked = match &carried {
-        None => check_numbered_citations(content, &numbered, &chunks)?,
-        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks)?,
+        None => check_numbered_citations(content, &numbered, &chunks, restoring)?,
+        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, restoring)?,
     };
     if let Ok(WriteCitations::Checked {
         citations_json,
@@ -2333,9 +2333,10 @@ fn check_carried_citations(
     numbered: &[NumberedSource],
     carry: &CarriedCitations,
     chunks: &MemoryChunks,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
-    if RE_MARKER.is_match(&carry.changed) {
+    if !restoring && RE_MARKER.is_match(&carry.changed) {
         let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
@@ -2370,9 +2371,10 @@ fn check_numbered_citations(
     content: &str,
     numbered: &[NumberedSource],
     chunks: &MemoryChunks,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
-    if stats.insufficient_support() {
+    if !restoring && stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {
@@ -2585,19 +2587,15 @@ mod tests {
     #[test]
     fn a_source_read_refusal_names_positions_and_target_only() {
         use crate::read_scope::ReadScope;
-        let resolved = [Some(()), None, Some(()), None];
-        let unfiled = source_read_refusal(&resolved, &ReadScope::Uncategorized).unwrap();
+        let unfiled = refusal_for_positions(&[2, 4], &ReadScope::Uncategorized).unwrap();
         assert!(
             unfiled.starts_with("source_read_refused: positions=2,4 target=unfiled;"),
             "{unfiled}"
         );
-        let space = source_read_refusal(&resolved, &ReadScope::Space("secret".into())).unwrap();
+        let space = refusal_for_positions(&[2, 4], &ReadScope::Space("secret".into())).unwrap();
         assert!(space.contains("target=space;"), "{space}");
         assert!(!space.contains("secret"), "{space}");
-        assert_eq!(
-            source_read_refusal(&[Some(()), Some(())], &ReadScope::Global),
-            None
-        );
+        assert_eq!(refusal_for_positions(&[], &ReadScope::Global), None);
     }
 
     use super::*;
@@ -5170,6 +5168,7 @@ mod tests {
             "The daemon binds to port 7878 by default [2].",
             &sources,
             &MemoryChunks::new(),
+            false,
         )
         .unwrap();
         let Ok(WriteCitations::Checked {
@@ -5193,7 +5192,7 @@ mod tests {
         let content = "Quarterly revenue tripled after the marketing launch [1]. \
                        The cafeteria serves lunch at noon every weekday [2].";
         let Err(counts) =
-            check_numbered_citations(content, &sources, &MemoryChunks::new()).unwrap()
+            check_numbered_citations(content, &sources, &MemoryChunks::new(), false).unwrap()
         else {
             panic!("unsupported citations must be refused");
         };
