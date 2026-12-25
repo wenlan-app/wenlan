@@ -22,8 +22,8 @@ When a person finds a problem, or a check should have found one:
    check is not possible, say why in the same line.
 3. See the check fail on the problem: run it on the release that had it
    (`scripts/product-check.sh --fresh --bin <that release>`), or put the
-   problem back on a scratch copy. Record the release as `seen_red`. A check
-   nobody has seen fail is a guess.
+   problem back on a scratch copy. Record the release, or "put back by hand", as
+   `seen_red`. A check nobody has seen fail is a guess.
 
 ## Rules for a check
 
