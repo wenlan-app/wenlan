@@ -95,26 +95,28 @@ describe("slash editing", () => {
   });
 
   it.each(slashItems.filter((item) => item.id !== "pageLink"))("accepts $id as one source change with isolated undo and redo", (item) => {
+    // A table takes text right under it as a row, so it brings a blank line.
+    const insert = item.id === "table" ? `${item.insert}\n` : item.insert;
     const editor = make("before\n\nafter", 7);
     editor.type("/");
     for (let i = 0; i < slashItems.indexOf(item); i++) pressKey(editor.view.contentDOM, "ArrowDown");
     editor.onChange.mockClear();
     expect(pressKey(editor.view.contentDOM, "Enter").defaultPrevented).toBe(true);
-    expect(editor.view.state.doc.toString()).toBe(`before\n${item.insert}\nafter`);
+    expect(editor.view.state.doc.toString()).toBe(`before\n${insert}\nafter`);
     expect(editor.view.state.selection.main.head).toBe(7 + item.caret);
-    expect(editor.onChange.mock.calls).toEqual([[`before\n${item.insert}\nafter`]]);
+    expect(editor.onChange.mock.calls).toEqual([[`before\n${insert}\nafter`]]);
     expect(editor.menu()).toBeNull();
     undo(editor.view);
     expect(editor.view.state.doc.toString()).toBe("before\n/\nafter");
     expect(editor.menu()).toBeNull();
     redo(editor.view);
-    expect(editor.view.state.doc.toString()).toBe(`before\n${item.insert}\nafter`);
+    expect(editor.view.state.doc.toString()).toBe(`before\n${insert}\nafter`);
     // CodeMirror history maps its saved pre-command caret on redo. For a
     // multiline skeleton it lands at the end; the source remains exact.
-    expect(editor.view.state.selection.main.head).toBe(7 + item.insert.length);
+    expect(editor.view.state.selection.main.head).toBe(7 + insert.length);
     editor.type("x");
     undo(editor.view);
-    expect(editor.view.state.doc.toString()).toBe(`before\n${item.insert}\nafter`);
+    expect(editor.view.state.doc.toString()).toBe(`before\n${insert}\nafter`);
   });
 
   it("Link to page types [[ so the page picker opens, and one undo brings back the slash", () => {

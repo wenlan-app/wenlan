@@ -267,15 +267,15 @@ async fn normal_distill_stamps_last_distilled_at() {
     // Build a distillation body whose embedding will be similar to the source
     // memories (> 0.6 cosine similarity).  The content closely paraphrases the
     // seeded memories, so the hallucination gate passes.
-    let body = "- TLDR: Rust async internals\n\n\
+    let body = "\
         Tokio's async runtime uses a work-stealing multi-threaded scheduler where \
         each thread maintains a local task queue and steals from sibling threads \
-        when idle.  The I/O reactor polls epoll on Linux and kqueue on macOS for \
-        readiness events.  Blocking tasks run on a dedicated thread pool so they \
-        never starve the async futures on the reactor threads.  Async Rust futures \
+        when idle [1].  The I/O reactor polls epoll on Linux and kqueue on macOS for \
+        readiness events [1].  Blocking tasks run on a dedicated thread pool so they \
+        never starve the async futures on the reactor threads [2].  Async Rust futures \
         are zero-cost state machines compiled from async fn bodies; they only \
         allocate on the heap when polled, keeping memory usage proportional to \
-        the depth of concurrent work.";
+        the depth of concurrent work [3].";
 
     let llm: Arc<dyn LlmProvider> = Arc::new(DistillStubLlm::new(body));
 

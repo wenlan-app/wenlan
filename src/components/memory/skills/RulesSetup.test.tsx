@@ -6,9 +6,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "../../../i18n";
 import { resources } from "../../../i18n/resources";
-import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
+import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewItem, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
-import { planParts, RulesSetupReviews } from "./RulesSetupReviews";
+import { planParts, reviewItemWhy, RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
@@ -261,6 +261,27 @@ it.each([
   await userEvent.click(within(card).getByRole("button", { name: keep }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "heading-drop" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+});
+
+it("UX-SKILL-55: the same change in two tools is one question that names both, with no file to choose", async () => {
+  await i18n.changeLanguage("en");
+  const second = ".claude/CLAUDE.md";
+  const card: PullbackCard = { id: "same", kind: "conflict", files: [file, second], reason: raw, reason_code: "unverified_rule",
+    diff: `--- ${file}\n+++ ${file}\n@@ -1,1 +1,2 @@\n One rule.\n+Check the receipt.\n` };
+  mock.mockImplementation(async (command) => command === "rules_setup_review_preview" ? { diff: card.diff, plan: "" } : undefined);
+  const tools = { [file]: codex, [second]: { ...codex, id: "claudecode", name: "Claude Code" } };
+  const item: RulesReviewItem = { id: "same", kind: "tool_edit", card, answers: ["all_tools", "tool_only", "revert"] };
+  const review = { review_tools: tools, items: [item] };
+  expect(reviewItemWhy(i18n.t, item, review)[0]).toBe("Use it in all tools, keep it in Codex and Claude Code only, or undo it.");
+  mount(<RulesSetupReviews review={review} />);
+  const article = await screen.findByRole("article", { name: /Codex.*Claude Code/ });
+  expect(within(article).queryAllByRole("radio")).toEqual([]);
+  const buttons = within(article).getAllByRole("button");
+  for (const button of buttons) expect(button).toBeEnabled();
+  expect(article).toHaveTextContent("Codex and Claude Code changed a file");
+  expect(article).toHaveTextContent("Keep in Codex and Claude Code only");
+  await userEvent.click(buttons[0]);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_review_preview", { decision: expect.objectContaining({ id: "same" }) }));
 });
 
 it.each([

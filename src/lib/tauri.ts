@@ -1492,6 +1492,8 @@ export interface SkillRemovedLine {
   at: number;
   /** The removal stopped before Wenlan could prove recovery is complete. */
   recovery_pending?: boolean;
+  /** The person deleted the copy in the tool itself; Wenlan leaves it out there only. */
+  by_hand?: boolean;
 }
 export interface AppliedChangeLine {
   /** Names this change for Undo. */
@@ -2732,6 +2734,8 @@ export interface ThingDetail extends ThingSummary {
   /** Its conversations due for reading that wait because the latest night
    *  had no AI model. */
   waiting?: number;
+  /** Codex is installed, but Wenlan could not make sure it stays out of files. */
+  codex_refused?: boolean;
 }
 
 /** Where a point on a thing's map stands; apart from its kind, since an
@@ -2997,6 +3001,8 @@ export interface AiMemoryStatus {
   found: { tool: string; memories: number }[];
   /** A model to read them with is set up. */
   ready: boolean;
+  /** Codex is installed, but Wenlan could not make sure it stays out of files. */
+  codex_refused?: boolean;
   import: AiMemoryFollow | null;
   /** Why following, though on, cannot read the tools now, and what to do. */
   problem?: string;
@@ -5042,6 +5048,8 @@ export interface AiMemorySources {
   projects?: AiMemoryProject[];
   /** Why no project is sorted into topics by itself now (UX-MEM-12). */
   topics_wait?: MemoryTopicProblem | null;
+  /** Codex is installed, but Wenlan could not make sure it stays out of files. */
+  codex_refused?: boolean;
   /** Work folders did not answer in time: names may be wrong or out of date (UX-MEM-11). */
   folders_unread?: boolean;
   /** Folders the system held back: some names are a guess (UX-MEM-11). */

@@ -79,6 +79,14 @@ impl MemoryDB {
                 linked_from: linked_from.remove(&page.id).unwrap_or_default(),
                 point: page_point(&page.content),
                 confirmed: crate::pages::page_is_trusted(&page),
+                updated: chrono::DateTime::parse_from_rfc3339(&page.last_modified)
+                    .ok()
+                    .map(|at| {
+                        at.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d")
+                            .to_string()
+                    }),
+                waiting_for_update: page.stale_reason.is_some(),
                 id: page.id,
                 title: page.title,
                 space: page.space,

@@ -16,7 +16,7 @@ export interface TextEdit {
 }
 
 /** The daemon's wikilink pattern (`sources::obsidian::WIKILINK_RE`). */
-const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]/g;
+const WIKILINK = /(!?)\[\[([^\]|#]+?)(?:#([^\]|]+?))?(?:\\?\|([^\]]+))?\]\]/g;
 /** Characters that end or split a wikilink target (`WIKILINK_TARGET_BREAKERS`). */
 const TARGET_BREAKERS = /[[\]|#]/;
 

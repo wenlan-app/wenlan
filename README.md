@@ -210,7 +210,7 @@ Your AI tool writes an overview and a page for each part, and links key sentence
 - **Automatic Steep** is off on new installs. If you turn it on, Wenlan also reads Claude Code's and Codex's own notes and your conversations with them, and saves points as memories. Any cloud model you choose receives the text it works on. Anthropic receives text from those notes and conversations, through your Anthropic model or your installed Claude Code. `wenlan steep disable` turns it off.
 - When you hand off work, Wenlan can add later messages from that conversation to it, even with automatic Steep off.
 - Usage statistics are off by default.
-- **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on.
+- **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on. An app you allow to write also saves a decision you settle in its chat, with your words, tells you in one line, and takes it back if you say so.
 
 [Privacy details](docs/PRIVACY.md) · [Backup and removal](docs/setup-and-data.md#backup-and-removal)
 

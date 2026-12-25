@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use wenlan_core::{
     rulesync_adopt::AdoptedSkill,
     rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS},
+    rulesync_skill::SkillFiles,
     skill_locations::AGENT_SKILLS_DIR,
     skill_registry,
 };
@@ -26,7 +27,7 @@ use wenlan_types::{
     skill_registry::SkillRemoveResponse,
 };
 
-use super::{storage::remove_skill_paths, Delivery, Kind, Manifest, Setup};
+use super::{storage::remove_skill_paths, Delivery, Kind, Manifest, Setup, SkillPackages};
 use crate::{
     rulesync_apply::{ApplyOutcome, FileRoot, Snapshot},
     rulesync_registry,
@@ -92,6 +93,13 @@ impl std::error::Error for RemoveRefused {}
 
 fn refuse<T>(words: String) -> Result<T> {
     Err(RemoveRefused(words).into())
+}
+
+/// Names a skill folder the person deleted by hand in one tool, for Undo.
+const BY_HAND_ID: &str = "removed:by-hand:";
+
+pub(crate) fn is_removed_by_hand(id: &str) -> bool {
+    id.starts_with(BY_HAND_ID)
 }
 
 pub(crate) fn is_removed(id: &str) -> bool {
@@ -632,6 +640,7 @@ fn line<Content, Copies: Place>(
             .collect(),
         at: removed.at,
         recovery_pending,
+        by_hand: false,
     }
 }
 
@@ -1662,6 +1671,78 @@ impl Setup {
                     .flat_map(|removed| removed.copies.iter().map(|copy| copy.folder.clone())),
             )
             .collect())
+    }
+
+    /// Skills the person lately deleted by hand from one tool, which Wenlan
+    /// leaves out of that tool: told once, each can be put back (UX-SKILL-46).
+    pub(crate) fn removed_by_hand_lines(&self) -> Result<Vec<SkillRemovedLine>> {
+        let oldest = now().saturating_sub(KEPT_FOR_SECS);
+        let times = rulesync_registry::removed_by_hand_times(&self.data)?;
+        let Some(manifest) = self.load_if_present()?.filter(|_| !times.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        // One no longer held in Wenlan has nothing to be put back from.
+        // A tool may hold it under another folder name, so the name is Wenlan's.
+        let held: BTreeMap<&PathBuf, &String> = manifest
+            .master
+            .skills
+            .iter()
+            .flat_map(|skill| {
+                let folders = skill.locations.values().flatten();
+                folders.map(move |folder| (folder, &skill.name))
+            })
+            .collect();
+        Ok(times
+            .into_iter()
+            .filter(|(_, at)| *at >= oldest)
+            .filter_map(|(folder, at)| {
+                let name = (*held.get(&folder)?).clone();
+                let parent = folder.parent()?;
+                let tools = tool_names(
+                    PERSONAL_TARGETS
+                        .iter()
+                        .filter(|target| target.skill_roots().any(|root| parent == Path::new(root)))
+                        .map(|target| target.id),
+                );
+                let folder = folder.display().to_string();
+                let digest = hex::encode(Sha256::digest(format!("{at}:{folder}")));
+                Some(SkillRemovedLine {
+                    id: format!("{BY_HAND_ID}{}", &digest[..16]),
+                    name,
+                    tools,
+                    folders: vec![folder],
+                    at,
+                    recovery_pending: false,
+                    by_hand: true,
+                })
+            })
+            .collect())
+    }
+
+    /// Undo of a skill deleted by hand from one tool: it is put back there,
+    /// and nowhere else.
+    pub(crate) fn undo_removed_by_hand(
+        &self,
+        id: &str,
+        render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<SkillUpdateTaken> {
+        let Some(line) = self
+            .removed_by_hand_lines()?
+            .into_iter()
+            .find(|line| line.id == id)
+        else {
+            return refuse(NOT_UNDOABLE.into());
+        };
+        let only: BTreeSet<PathBuf> = line.folders.iter().map(PathBuf::from).collect();
+        if !self.put_back_removed_copies(&line.name, Some(&only), &render)? {
+            return refuse(NOT_UNDOABLE.into());
+        }
+        Ok(SkillUpdateTaken {
+            name: line.name,
+            to: String::new(),
+            tools: line.tools,
+            waiting: Vec::new(),
+        })
     }
 
     /// The removals that can still be undone, newest first. Ones past their
@@ -4094,6 +4175,7 @@ mod tests {
                 folders: vec!["~/.config/muse/skills/forget".into()],
                 at: 1,
                 recovery_pending: false,
+                by_hand: false,
             }],
             ..Default::default()
         };

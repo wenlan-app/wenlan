@@ -247,6 +247,7 @@ async fn t1_remember_roundtrip() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -403,6 +404,7 @@ async fn t2_remember_surfaces_warnings_when_present() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -469,6 +471,7 @@ async fn t3_structured_fields_schema_is_object() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -605,6 +608,7 @@ async fn t5_memory_type_hint_preserved_without_forcing_domain() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -819,6 +823,7 @@ async fn t10_remember_request_does_not_contain_user_id() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -877,6 +882,7 @@ async fn t11_extraction_method_none_not_in_text() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -919,6 +925,7 @@ async fn t12_forward_compat_response_missing_extraction_method() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed against pre-D9 response");
@@ -981,6 +988,7 @@ async fn explicit_identity_wins_over_handshake_for_header_and_source() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");
@@ -1090,6 +1098,7 @@ async fn handshake_identity_replaces_implicit_default_for_header_and_source() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl failed");

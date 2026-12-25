@@ -601,6 +601,22 @@ impl WenlanClient {
             .unwrap_or(Err(WenlanError::Busy))
     }
 
+    /// [`Self::post_with_header`] for a save, with [`SAVE_DEADLINE`].
+    pub async fn post_save_with_header<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        name: &'static str,
+        value: &str,
+    ) -> Result<R, WenlanError> {
+        tokio::time::timeout(
+            SAVE_DEADLINE,
+            self.post_with_header(path, body, name, value),
+        )
+        .await
+        .unwrap_or(Err(WenlanError::Busy))
+    }
+
     /// [`Self::put`] for a save, with [`SAVE_DEADLINE`].
     pub async fn put_save<B: Serialize, R: DeserializeOwned>(
         &self,

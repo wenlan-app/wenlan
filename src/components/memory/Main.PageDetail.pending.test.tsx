@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { rememberCurrentView } from "../../lib/currentView";
+import { PARKED_SIDES_STORAGE_KEY, rememberCurrentView } from "../../lib/currentView";
+import { forgetLoadedExperiments } from "../../lib/experiments";
+import { setExampleWikiActive } from "../../lib/exampleWiki/mode";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -865,6 +867,142 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
+  it("a refresh on a team's side gives Private back its own tabs and the one it showed, and shows none of them on the team", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const first = renderMain({ initialPageId: "page-one" });
+      await first.user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+      await pickSide(first.user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
+      first.unmount();
+      const user = userEvent.setup();
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Acme/ });
+      expect(screen.queryByTestId("page-detail")).toBeNull();
+      expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
+      await pickSide(user, "Private");
+      expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+      const tabs = within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getAllByRole("tab");
+      expect(tabs).toHaveLength(2);
+      expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
+  const sideTest = async (body: () => Promise<void>) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try { await body(); } finally { setExampleWikiActive(false); localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  };
+  const primaryTabs = () => within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getAllByRole("tab");
+  /** Private with two page tabs, the team with one, and the window back on Private. */
+  const tabsOnBothSides = async () => {
+    const first = renderMain({ initialPageId: "page-one" });
+    await first.user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+    await pickSide(first.user, "Acme");
+    await screen.findByTestId("activity-feed");
+    await first.user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await first.user.click(await screen.findByRole("button", { name: "Wiki directory second page" }));
+    await screen.findByRole("heading", { name: "Second page" });
+    await pickSide(first.user, "Private");
+    await waitFor(() => expect(primaryTabs()).toHaveLength(2));
+    return first;
+  };
+
+  it("UX-HOME-8: a refresh with nothing touched stays on Private with its page, though another window chose a team since", () => sideTest(async () => {
+    const first = renderMain({ initialPageId: "page-two" });
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+    await screen.findByRole("button", { name: /^Showing Private/ });
+    first.unmount();
+    localStorage.setItem("wenlan-scope", "team:t1");
+    renderMain({});
+    await screen.findByRole("button", { name: /^Showing Private/ });
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+  }));
+
+  it("UX-HOME-8: a refresh gives this window its own side back, not the team another window chose since", () => sideTest(async () => {
+    (await tabsOnBothSides()).unmount();
+    localStorage.setItem("wenlan-scope", "team:t1");
+    renderMain({});
+    await screen.findByRole("button", { name: /^Showing Private/ });
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+    expect(primaryTabs()).toHaveLength(2);
+    expect(screen.queryByTestId("activity-feed")).toBeNull();
+  }));
+
+  it("a page deleted since a refresh leaves no tab on the side set aside", () => sideTest(async () => {
+    const first = await tabsOnBothSides();
+    await pickSide(first.user, "Acme");
+    await screen.findByRole("button", { name: /^Showing Acme/ });
+    first.unmount();
+    vi.mocked(listPages).mockResolvedValue([{ ...listed("page-one", "one.md"), space: null }] as never);
+    const { user } = renderMain({});
+    await pickSide(user, "Private");
+    await waitFor(() => expect(primaryTabs()).toHaveLength(1));
+  }));
+
+  it("a team gone since a refresh keeps no tabs, and shows none on Private", () => sideTest(async () => {
+    const first = await tabsOnBothSides();
+    await pickSide(first.user, "Acme");
+    await screen.findByRole("button", { name: /^Showing Acme/ });
+    first.unmount();
+    vi.mocked(listShares).mockResolvedValue([]);
+    renderMain({});
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+    await waitFor(() => expect(primaryTabs()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull();
+  }));
+
+  it("a team set aside that is gone after a refresh can't be opened, and Private keeps its own tabs", () => sideTest(async () => {
+    (await tabsOnBothSides()).unmount();
+    vi.mocked(listShares).mockResolvedValue([]);
+    renderMain({});
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+    await waitFor(() => expect(primaryTabs()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull();
+    expect(screen.queryByRole("menuitemradio", { name: /Acme$/ })).toBeNull();
+  }));
+
+  it("with the new sidebar turned off, no side is kept, so a team chosen in the old sidebar stays after a refresh", () => sideTest(async () => {
+    (await tabsOnBothSides()).unmount();
+    // The switch shows after a reload.
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
+    forgetLoadedExperiments();
+    const old = renderMain({});
+    await screen.findByRole("heading", { name: "Second page" });
+    await waitFor(() => expect(sessionStorage.getItem(PARKED_SIDES_STORAGE_KEY)).toBeNull());
+    old.unmount();
+    // A team chosen in the old sidebar, then the new one turned on again.
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    forgetLoadedExperiments();
+    renderMain({});
+    expect(await screen.findByRole("button", { name: /^Showing Acme/ })).toBeInTheDocument();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(screen.getByRole("button", { name: /^Showing Acme/ })).toBeInTheDocument();
+  }));
+
+  it("the example's empty team list drops no team's tabs", () => sideTest(async () => {
+    // Every answer is a new object, as from the daemon.
+    vi.mocked(teamStatus).mockImplementation(async () => ({ members: [], spaces: [] }) as never);
+    const { user, client } = await tabsOnBothSides();
+    // As the example's switch does: every read is reset on the way in and out.
+    // The example has no teams; on the way out the person's own come a moment later.
+    vi.mocked(listShares).mockResolvedValue([]);
+    act(() => { setExampleWikiActive(true); void client.resetQueries(); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Showing/ })).toBeNull());
+    let teamsBack!: () => void;
+    vi.mocked(listShares).mockReturnValue(new Promise(resolve => { teamsBack = () => resolve(teamShares("Team A")); }));
+    act(() => { setExampleWikiActive(false); void client.resetQueries(); });
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    act(() => teamsBack());
+    await pickSide(user, "Acme");
+    expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+    expect(screen.queryByTestId("activity-feed")).toBeNull();
+  }));
+
   it("Back on Private after a visit to a team ends where it did, not on the team's Activity", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
@@ -1062,7 +1200,7 @@ describe("Main published PageDetail navigation guards", () => {
       await user.click(within(central).getByRole("button", { name: "New page" }));
       expect(screen.queryByTestId("draft-editor")).toBeNull();
       expect(error).toHaveBeenCalledTimes(2);
-      expect(error).toHaveBeenCalledWith("You can’t create pages in this team.");
+      expect(error).toHaveBeenCalledWith("You can’t create pages in this team.", { id: "team-new-page" });
     } finally {
       error.mockRestore();
       localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar");

@@ -393,7 +393,7 @@ static MD_LINK_RE: LazyLock<regex::Regex> =
 // Mirrors `sources::obsidian::WIKILINK_RE` (kept local: that static is
 // private, and this module only needs the match shape, not the extractor).
 static WIKILINK_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(!?)\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]").unwrap()
+    regex::Regex::new(r"(!?)\[\[([^\]|#]+?)(?:#([^\]|]+?))?(?:\\?\|([^\]]+))?\]\]").unwrap()
 });
 
 /// True when `entry` names a file this exporter owns: `index.md`,

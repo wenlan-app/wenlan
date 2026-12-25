@@ -6012,10 +6012,12 @@ fn ux_skill_37_a_shared_change_over_a_tool_edit_names_the_tool() {
         for name in names {
             assert!(error.contains(name), "{error}");
         }
-        // The step it names clears it: the line put back, the card answered.
+        // The step it names clears it: the line put back, with nothing asked.
         for path in &tools {
-            keep(&fixture, path, "# My heading\n", "# Shared\n");
+            let text = fixture.text(path);
+            fixture.write(path, &text.replacen("# My heading\n", "# Shared\n", 1));
         }
+        assert!(fixture.sync_with("").proposals.is_empty());
         let plan = propose_heading(&fixture).unwrap();
         assert!(plan.blocked_tools.is_empty(), "{plan:?}");
     }

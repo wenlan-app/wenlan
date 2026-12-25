@@ -8,13 +8,15 @@
 //! [`claim_new_on`] holds one group (the two-source / one-long-source floor,
 //! folder documents included), and the writer's text lands through
 //! [`commit_new`] (the citation check) or [`attach_new`] when a page on that
-//! subject exists. Only the model differs. A turn makes at most two model
-//! calls: one to group, one to write.
+//! subject exists. Only the model differs. A turn makes at most four model
+//! calls: one to group, one to read the sources and leave out the
+//! ones about something else ([`keep_on_subject`]), one to write, and one to fix a refused text.
 //!
 //! A group that does not become a note (too little to say, a citation
 //! refusal, a model error) is set aside: remembered in app metadata with its
 //! name, the reason, and its items as they were (item and last change), so
-//! the next turn moves on; an item that changes is tried again. The person
+//! the next turn moves on; an item that changes is tried again, and one that
+//! only had too little beside it is offered again with the next new item. The person
 //! sees the set-aside groups ([`set_aside_groups`]) and can give one back
 //! ([`release_set_aside`]) for Automatic to try again. A note that lands
 //! needs no record: its items are cited and leave the list.
@@ -70,6 +72,16 @@ Answer with exactly two lines and nothing else:\n\
 TOPIC: <a short page title for the group, in the items' language; reuse an existing page title when the group belongs to that page>\n\
 ITEMS: <the ids of the group's items, separated by commas>\n\
 If no items belong together, answer with the one item that has the most to say.";
+
+/// Grouping sees only titles and first lines, so the writer reads the sources
+/// in full before it writes: unrelated notes under one title make a page about
+/// nothing.
+const SUBJECT_SYSTEM: &str = "\
+You check a planned wiki page before it is written.\n\
+You get its planned title and the numbered sources it would be written from.\n\
+Which sources are about what the title names? A source belongs only if it says something about that subject itself; sharing a project, a tool or a date with the others is not enough. Judge every source, the last ones as carefully as the first.\n\
+Answer with exactly one line and nothing else:\n\
+SOURCES: <the numbers of the sources that belong, separated by commas, or none>";
 
 /// New pages a paid page writer (the Anthropic or external API route) may
 /// write per local calendar day, across every automatic round and import
@@ -197,6 +209,13 @@ impl SetAsideRecord {
         self.groups
             .iter()
             .any(|group| group.items.iter().any(|key| key.matches(material)))
+    }
+
+    fn holds_as_too_short(&self, material: &NewMaterial) -> bool {
+        self.groups.iter().any(|group| {
+            group.reason == SteepSetAsideReason::TooShort
+                && group.items.iter().any(|key| key.matches(material))
+        })
     }
 
     fn push(&mut self, entry: SetAsideEntry) {
@@ -402,9 +421,16 @@ pub async fn write_one_new_page(
         .clone()
         .map(ReadScope::Space)
         .unwrap_or(ReadScope::Uncategorized);
+    // An item set aside for having too little beside it is offered again next
+    // to new ones: the note that arrives today may be what it waited for.
     let offered: Vec<_> = open
         .iter()
         .copied()
+        .chain(
+            material
+                .iter()
+                .filter(|m| !m.item.held && set_aside.holds_as_too_short(m)),
+        )
         .filter(|m| scope.matches(m.item.space.as_deref()))
         .take(GROUP_ITEMS)
         .collect();
@@ -419,6 +445,8 @@ pub async fn write_one_new_page(
     )
     .await
     .and_then(|reply| parse_group(&reply, offered))
+    // Each turn must move a new item on.
+    .filter(|(_, group)| group.iter().any(|m| !set_aside.holds(m)))
     {
         Some(group) => group,
         // A reply that names no usable group still moves the run on: the
@@ -446,7 +474,10 @@ pub async fn write_one_new_page(
             (newest.item.title.clone(), vec![newest])
         }
     };
-    let more = open.len() > group.len();
+    let more_than = |taken: &[&NewMaterial]| {
+        open.iter()
+            .any(|m| !taken.iter().any(|t| std::ptr::eq(*t, *m)))
+    };
     let ids: Vec<String> = group.iter().map(|m| m.item.item_id.clone()).collect();
     let claim = match claim_new_on(db, &scope, &ids, None, Some(&topic)).await {
         Ok(claim) => claim,
@@ -463,8 +494,31 @@ pub async fn write_one_new_page(
             remember_failed(db, &topic, reason, &group).await?;
             return Ok(Some(NewPageTurn {
                 outcome: NewPageOutcome::Failed,
-                more,
+                more: more_than(&group),
             }));
+        }
+    };
+    let whole = group.clone();
+    // An existing page takes the sources under its own title.
+    let (claim, group) = if claim.existing_page.is_some() {
+        (claim, group)
+    } else {
+        match keep_on_subject(db, llm, &scope, claim, &topic, &group).await {
+            Ok(picked) => picked,
+            Err((SteepError::Db(error), _)) => return Err(error),
+            Err((error, belongs)) => {
+                log::info!("[steep-new-auto] '{topic}' has too little on one subject: {error}");
+                let reason = match error {
+                    SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
+                    _ => SteepSetAsideReason::Other,
+                };
+                let aside = to_set_aside(&set_aside, belongs, &whole);
+                remember_failed(db, &topic, reason, &aside).await?;
+                return Ok(Some(NewPageTurn {
+                    outcome: NewPageOutcome::Failed,
+                    more: more_than(&aside),
+                }));
+            }
         }
     };
     let outcome = land(db, llm, prompts, &claim, &topic, knowledge_path).await;
@@ -483,11 +537,83 @@ pub async fn write_one_new_page(
             (NewPageOutcome::Failed, reason)
         }
     };
-    if outcome == NewPageOutcome::Failed {
-        remember_failed(db, &topic, reason, &group).await?;
-    }
+    let group = if outcome == NewPageOutcome::Failed {
+        let aside = to_set_aside(&set_aside, group, &whole);
+        remember_failed(db, &topic, reason, &aside).await?;
+        aside
+    } else {
+        group
+    };
+    let more = more_than(&group);
     log::info!("[steep-new-auto] '{topic}': {outcome:?}");
     Ok(Some(NewPageTurn { outcome, more }))
+}
+
+/// What a failed group sets aside: only the items on its subject, because the
+/// ones that were in the wrong group are still to be placed. When no new item
+/// is among them it is the `whole` group, so the next turn moves on.
+fn to_set_aside<'a>(
+    set_aside: &SetAsideRecord,
+    on_subject: Vec<&'a NewMaterial>,
+    whole: &[&'a NewMaterial],
+) -> Vec<&'a NewMaterial> {
+    if on_subject.iter().any(|m| !set_aside.holds(m)) {
+        on_subject
+    } else {
+        whole.to_vec()
+    }
+}
+
+/// The claim narrowed to the sources that are about its title: the writer
+/// reads them in full and leaves out the ones about something else, which keep
+/// waiting. A reply that cannot be read changes nothing.
+async fn keep_on_subject<'a>(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    scope: &ReadScope,
+    claim: NewPageClaim,
+    topic: &str,
+    group: &[&'a NewMaterial],
+) -> Result<(NewPageClaim, Vec<&'a NewMaterial>), (SteepError, Vec<&'a NewMaterial>)> {
+    let reply = ask(
+        llm,
+        Some(SUBJECT_SYSTEM),
+        &sources_prompt("Planned title", &claim, topic),
+        256,
+        "steep_new_subject",
+    )
+    .await;
+    let Some(numbers) = reply.and_then(|reply| {
+        parse_sources(
+            &crate::llm_provider::strip_think_tags(&reply),
+            claim.sources.len(),
+        )
+    }) else {
+        return Ok((claim, group.to_vec()));
+    };
+    let belongs: Vec<&'a NewMaterial> = group
+        .iter()
+        .copied()
+        .filter(|m| {
+            claim
+                .sources
+                .iter()
+                .any(|s| numbers.contains(&(s.n as usize)) && m.source_ids.contains(&s.memory_id))
+        })
+        .collect();
+    if belongs.len() == group.len() {
+        return Ok((claim, belongs));
+    }
+    let _ = release_new(&claim.token);
+    if belongs.is_empty() {
+        let error = SteepError::Invalid("no source is about the planned title".to_string());
+        return Err((error, group.to_vec()));
+    }
+    let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
+    match claim_new_on(db, scope, &ids, None, Some(topic)).await {
+        Ok(claim) => Ok((claim, belongs)),
+        Err(error) => Err((error, belongs)),
+    }
 }
 
 async fn land(
@@ -504,17 +630,52 @@ async fn land(
             NewPageOutcome::Attached { page_id }
         }));
     }
-    let Some(reply) = ask(
+    let title: String = topic.chars().take(MAX_TITLE_CHARS).collect();
+    if crate::page_check::is_raw_title(&title) {
+        return Err(SteepError::Changed(format!(
+            "no title that says what the page is about ('{title}')"
+        )));
+    }
+    let prompt = write_prompt(claim, topic);
+    let Some(body) = write(llm, prompts, &prompt, topic).await else {
+        return Ok(NewPageOutcome::Failed);
+    };
+    let done = match commit_new(db, &claim.token, &title, &body, AGENT, knowledge_path).await {
+        // The refusal says what to change, and the hold is kept for it: the
+        // writer gets one try, as an AI tool would.
+        Err(SteepError::CitationGate(why)) => {
+            log::info!("[steep-new-auto] '{topic}' refused once: {why}");
+            // Shown its last text, a small writer copies it again.
+            let again = format!("{prompt}\nAn earlier try was refused: {why}");
+            let Some(body) = write(llm, prompts, &again, topic).await else {
+                return Err(SteepError::CitationGate(why));
+            };
+            commit_new(db, &claim.token, &title, &body, AGENT, knowledge_path).await?
+        }
+        done => done?,
+    };
+    Ok(match (done.outcome, done.page_id) {
+        ("attached", Some(page_id)) => NewPageOutcome::Attached { page_id },
+        (_, Some(page_id)) => NewPageOutcome::Written { page_id },
+        (_, None) => NewPageOutcome::Failed,
+    })
+}
+
+/// One page text from the writer, ready to commit.
+async fn write(
+    llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
+    prompt: &str,
+    topic: &str,
+) -> Option<String> {
+    let reply = ask(
         llm,
         Some(&prompts.distill_page),
-        &write_prompt(claim, topic),
+        prompt,
         llm.recommended_max_output(),
         "steep_new_write",
     )
-    .await
-    else {
-        return Ok(NewPageOutcome::Failed);
-    };
+    .await?;
     let body = without_title_heading(&crate::llm_provider::strip_think_tags(&reply));
     let (body, dropped) = crate::diagrams::drop_broken_diagrams(&crate::steep::unfence(&body));
     if dropped > 0 {
@@ -522,13 +683,7 @@ async fn land(
             "[steep-new-auto] '{topic}': dropped {dropped} diagram(s) Mermaid could not draw"
         );
     }
-    let title: String = topic.chars().take(MAX_TITLE_CHARS).collect();
-    let done = commit_new(db, &claim.token, &title, &body, AGENT, knowledge_path).await?;
-    Ok(match (done.outcome, done.page_id) {
-        ("attached", Some(page_id)) => NewPageOutcome::Attached { page_id },
-        (_, Some(page_id)) => NewPageOutcome::Written { page_id },
-        (_, None) => NewPageOutcome::Failed,
-    })
+    Some(body)
 }
 
 /// One model call; `None` for an error, a timeout or an empty reply.
@@ -599,6 +754,18 @@ fn group_prompt(items: &[&NewMaterial], page_titles: &[String]) -> String {
     prompt
 }
 
+/// The rest of the reply's `NAME: …` line.
+fn reply_field(reply: &str, name: &str) -> Option<String> {
+    reply.lines().find_map(|line| {
+        let line = line.trim().trim_start_matches(['-', '*', ' ']);
+        let (head, rest) = line.split_once(':')?;
+        head.trim()
+            .trim_matches('*')
+            .eq_ignore_ascii_case(name)
+            .then(|| rest.trim().to_string())
+    })
+}
+
 /// The group a reply names: its topic and the offered items its ids name
 /// (short ids or item ids), in the order offered. `None` without a topic or
 /// a known item.
@@ -606,23 +773,13 @@ fn parse_group<'a>(
     reply: &str,
     offered: &[&'a NewMaterial],
 ) -> Option<(String, Vec<&'a NewMaterial>)> {
-    let field = |name: &str| {
-        reply.lines().find_map(|line| {
-            let line = line.trim().trim_start_matches(['-', '*', ' ']);
-            let (head, rest) = line.split_once(':')?;
-            head.trim()
-                .trim_matches('*')
-                .eq_ignore_ascii_case(name)
-                .then(|| rest.trim().to_string())
-        })
-    };
-    let topic = field("TOPIC")?
+    let topic = reply_field(reply, "TOPIC")?
         .trim_matches(['"', '\'', '*', '`', ' '])
         .to_string();
     if topic.is_empty() {
         return None;
     }
-    let named: Vec<String> = field("ITEMS")?
+    let named: Vec<String> = reply_field(reply, "ITEMS")?
         .split([',', ' ', ';'])
         .map(|id| {
             id.trim()
@@ -644,11 +801,43 @@ fn parse_group<'a>(
     (!group.is_empty()).then_some((topic, group))
 }
 
-fn write_prompt(claim: &NewPageClaim, topic: &str) -> String {
-    let mut prompt = format!("Topic: {topic}\n\nNumbered sources (cite only these numbers):\n");
+/// The source numbers a subject reply names, "1-3" as 1, 2 and 3; empty for
+/// "none". `None` for a reply that is neither.
+fn parse_sources(reply: &str, sources: usize) -> Option<Vec<usize>> {
+    // Some replies are the bare numbers, without the label.
+    let named = reply_field(reply, "SOURCES").or_else(|| {
+        let mut lines = reply.lines().filter(|line| !line.trim().is_empty());
+        lines
+            .next()
+            .filter(|_| lines.next().is_none())
+            .map(str::to_string)
+    })?;
+    // "1, 2 (3 is about something else)"
+    let named = named.split('(').next().unwrap_or_default();
+    let named = named.trim_matches(['"', '\'', '*', '`', '.', ' ']);
+    if named.eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let mut numbers = Vec::new();
+    for part in named.split([',', ';', ' ']).filter(|part| !part.is_empty()) {
+        let part = part.trim_matches(['[', ']']);
+        let (from, to) = part.split_once(['-', '–']).unwrap_or((part, part));
+        let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
+        numbers.extend((from..=to.min(sources)).filter(|n| *n >= 1));
+    }
+    (!numbers.is_empty()).then_some(numbers)
+}
+
+fn sources_prompt(name: &str, claim: &NewPageClaim, topic: &str) -> String {
+    let mut prompt = format!("{name}: {topic}\n\nNumbered sources (cite only these numbers):\n");
     for source in &claim.sources {
         prompt.push_str(&format!("[{}] {}\n\n", source.n, source.text));
     }
+    prompt
+}
+
+fn write_prompt(claim: &NewPageClaim, topic: &str) -> String {
+    let mut prompt = sources_prompt("Topic", claim, topic);
     if !claim.link_targets.is_empty() {
         prompt.push_str("Existing pages you may link as [[Title]] where relevant:\n");
         for title in &claim.link_targets {

@@ -835,8 +835,8 @@ async fn distill_one_cluster_with_tuning(
     let user_prompt =
         build_page_compile_user_prompt(db, topic, cluster.space.as_deref(), &memories_block).await;
 
-    let response = llm
-        .generate(LlmRequest {
+    let ask = |user_prompt: String| {
+        llm.generate(LlmRequest {
             system_prompt: Some(prompts.distill_page.clone()),
             user_prompt,
             max_tokens: llm.recommended_max_output(),
@@ -844,7 +844,23 @@ async fn distill_one_cluster_with_tuning(
             label: Some("distill_body".into()),
             timeout_secs: Some(crate::llm_provider::PAGE_OUTPUT_TIMEOUT_SECS),
         })
-        .await;
+    };
+    let source_texts: Vec<&str> = cleaned_contents.iter().map(String::as_str).collect();
+    let mut response = ask(user_prompt.clone()).await;
+    if let Ok(raw) = &response {
+        // One more try, told what is wrong. The title comes later, so only
+        // the text is checked here.
+        let text = crate::citations::normalize_markers(&crate::llm_provider::strip_think_tags(raw));
+        let problems = crate::page_check::page_problems("", text.trim(), &source_texts);
+        if !text.trim().is_empty() && !problems.is_empty() {
+            let fixes: Vec<&str> = problems.iter().map(|problem| problem.fix()).collect();
+            response = ask(format!(
+                "{user_prompt}\n\nAn earlier try was refused: {}",
+                fixes.join(". Also, ")
+            ))
+            .await;
+        }
+    }
 
     match response {
         Ok(raw) if !raw.trim().is_empty() => {
@@ -910,6 +926,11 @@ async fn distill_one_cluster_with_tuning(
             // a verified/unverified status via union-of-cited-sources overlap.
             let (content, cites, stats) =
                 crate::citations::process_citation_output(&content, &numbered);
+            let problems = crate::page_check::page_problems(&title, &content, &source_texts);
+            if !problems.is_empty() {
+                log::warn!("[distill] page for topic='{topic}' not saved: {problems:?}");
+                return Ok(None);
+            }
             let citations_json = serde_json::to_string(&cites).unwrap_or_else(|_| "[]".into());
 
             let projection = knowledge_writer.map(|writer| writer.begin_projection_write());
@@ -4817,9 +4838,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             ..Default::default()
         };
         let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
-            "- Tokio is an asynchronous runtime for the Rust programming language.\n\
+            "- Tokio is an asynchronous runtime for the Rust programming language [1].\n\
              - It provides a multi-threaded work-stealing scheduler, an async TCP and UDP \
-             socket API, and a reactor backed by the operating system event queue.",
+             socket API, and a reactor backed by the operating system event queue [1].",
         ));
         let prompts = PromptRegistry::default();
 

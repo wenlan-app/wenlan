@@ -3,6 +3,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, StateEffect, StateField, type EditorState, type Extension, type Transaction } from "@codemirror/state";
 import { EditorView, keymap, showTooltip, tooltips, type Tooltip } from "@codemirror/view";
+import { findTables } from "./tableModel";
 import { setWritingCompositionActive } from "./writingPresentation";
 
 // The basic blocks Obsidian's editor offers, in the order people reach for them.
@@ -17,6 +18,7 @@ export const slashItems = [
   { id: "pageLink", insert: "[", caret: 1, syntax: "[[", keywords: "link page wiki" },
   { id: "blockquote", insert: "> ", caret: 2, syntax: ">", keywords: "quote blockquote" },
   { id: "callout", insert: "> [!note]\n> ", caret: 12, syntax: "> [!]", keywords: "callout note tip warning" },
+  { id: "table", insert: "|  |  |\n| --- | --- |\n|  |  |", caret: 2, syntax: "| |", keywords: "table grid rows columns" },
   { id: "fencedCode", insert: "```\n\n```", caret: 4, syntax: "```", keywords: "code block" },
 ] as const;
 export type SlashItemId = typeof slashItems[number]["id"];
@@ -128,9 +130,15 @@ export function createSlashEditing(options: {
     if (!menu || options.blocked(view) || menuQuery(view.state, menu) === null) return false;
     const item = matchingSlashItems(options.labels(), menu.query)[menu.active];
     if (!item) return false;
+    // A table takes text right under it as one more row.
+    const { doc } = view.state;
+    const line = doc.lineAt(menu.from);
+    const isTable = item.id === "table";
+    const before = isTable && findTables(view.state).some((table) => table.to + 1 === line.from) ? "\n" : "";
+    const after = isTable && line.number < doc.lines && doc.line(line.number + 1).text.trim() ? "\n" : "";
     view.dispatch({
-      changes: { from: menu.from, to: menu.to, insert: item.insert },
-      selection: EditorSelection.cursor(menu.from + item.caret),
+      changes: { from: menu.from, to: menu.to, insert: before + item.insert + after },
+      selection: EditorSelection.cursor(menu.from + before.length + item.caret),
       effects: closeSlashEditing.of(null),
       // "Link to page" finishes in a second step below; both undo together.
       annotations: isolateHistory.of(item.id === "pageLink" ? "before" : "full"),

@@ -52,6 +52,9 @@ pub(super) fn status_text(status: &AiMemoryImportStatus, can_prompt: bool) -> St
     )];
     if !status.off && !status.ready {
         lines.push("Waiting until an AI is set up in Wenlan.".into());
+        if status.codex_refused {
+            lines.push(wenlan_types::ai_memory_import::CODEX_REFUSED.into());
+        }
     }
     let import = status.import.as_ref();
     let brought_in = import

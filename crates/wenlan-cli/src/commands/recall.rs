@@ -101,7 +101,18 @@ fn format_table(response: &SearchMemoryResponse, base_url: &str) -> String {
         .iter()
         .flatten()
         .map(|page| {
-            let mut section = format!("{}\n", page.title.lines().next().unwrap_or("(no title)"));
+            let mut section = page
+                .title
+                .lines()
+                .next()
+                .unwrap_or("(no title)")
+                .to_string();
+            super::push_day(
+                &mut section,
+                page.updated.as_deref(),
+                page.waiting_for_update,
+            );
+            section.push('\n');
             if let (_, Some(line)) = opener.open_parts(&OpenItem::Page(&page.id)) {
                 section.push_str("  ");
                 section.push_str(&line);
@@ -179,11 +190,13 @@ mod tests {
                 linked_from: vec!["Trip plan".to_string()],
                 space: None,
                 confirmed: true,
+                updated: Some("2025-11-16".to_string()),
+                waiting_for_update: true,
             }]),
         };
         assert_eq!(
             format_table(&response, "http://127.0.0.1:7878"),
-            "Travel dates\n  Open http://127.0.0.1:7878/#/memory/mem_1\n\nPages:\nTrip plan\n  Open http://127.0.0.1:7878/#/page/page-source-1\n\nLinked pages:\nTickets\n  Open http://127.0.0.1:7878/#/page/page-tickets\n"
+            "Travel dates\n  Open http://127.0.0.1:7878/#/memory/mem_1\n\nPages:\nTrip plan\n  Open http://127.0.0.1:7878/#/page/page-source-1\n\nLinked pages:\nTickets (2025-11-16, waiting for an update)\n  Open http://127.0.0.1:7878/#/page/page-tickets\n"
         );
     }
 

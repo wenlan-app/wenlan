@@ -512,6 +512,18 @@ and wait for evidence that people need them.
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
 
+- **UX-WHO-12** `shipped` An AI app on the web that you let write in your whole
+  library (claude.ai, ChatGPT) saves a decision you settle in the chat without
+  being asked, keeps the line where you settled it, and tells you in one line
+  what it saved and that you can take it back. Taking it back makes the
+  earlier decision count again. Something you only weigh, a suggestion you did
+  not accept, and anything private or about someone else are not saved.
+  Wenlan refuses an unasked save that is not a decision with your own line, and
+  any into a Space other people read. A connection to one Space, and a team
+  member's, still save only what they are asked to. Tests
+  `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
+  `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -1234,11 +1246,12 @@ and wait for evidence that people need them.
   原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
 - **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
-  terminal, says the day each memory and page last changed, and marks a page
-  that is waiting for an update because a source it was written from changed or
-  was removed. AI tools are told to trust a memory that disagrees with such a
-  page, whichever day is later. A page that follows another page or code says
-  so in its own way, and a team member's connection shows no mark yet. Tests
+  terminal, says the day each memory and page last changed (a page the results
+  link to as well), and marks a page that is waiting for an update because a
+  source it was written from changed or was removed. AI tools are told to trust
+  a memory that disagrees with such a page, whichever day is later. A page that
+  follows another page or code says so in its own way, and a team member's
+  connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
@@ -1464,6 +1477,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the AI. Only the person sees topics, also in
   `wenlan memories --project <name> --topics`.
   原文：選擇卡「Yes, measure first, then build」（2026-12-16 08:24Z）。選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。「Why I need to press sort?」（2026-12-16 23:51Z）。選擇卡「Yes, sort by itself」（2026-12-16 23:52Z，問「Sort projects into topics automatically, with no button to press?」）。
+
+- **UX-MEM-13** `shipped` A page Wenlan writes says what its sources say and no
+  more. Before writing a new page, the writer reads the sources in full and keeps to one
+  subject; an item about something else is left out and keeps waiting. Copies
+  of one line count once. Items with too little to say are set aside instead of
+  becoming a page, and are tried again next to the next new item. A text that is much
+  longer than its few sources without citing them throughout, names no source for most
+  sentences, shows internal ids, stops mid-sentence, or has a title that says
+  nothing ("Overview", an id, a path) is not saved: the refusal says what to
+  fix. This does not promise a page is right; it only refuses what can be
+  counted.
+  原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 
 ## Sharing pages with a team
 
@@ -4515,7 +4540,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that tool is still there and no write or Undo of Wenlan's own was cut off
   in that folder, is another stated reason: Wenlan leaves it out of that tool
   and does not put it back, and the tile says "Not in <tool> because you
-  removed it there." Use in all tools puts it back and ends the leave-out. A
+  removed it there." It is also told once, for as long as any removal can be
+  undone: "You deleted <skill> in <tool>, so Wenlan leaves it out there." with
+  Put it back, on the Skills page, in `wenlan rules review` and in
+  `wenlan undo`; Put it back restores that tool's copy only. Use in all tools puts it back and ends the leave-out. A
   copy whose Wenlan write was cut off is put back; a tool whose own folder is
   gone gets nothing back. Qi-Xuan chose "Leave it out of that tool",
   2026-12-11.
@@ -4882,7 +4910,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   suggests 1 change to your shared rules"); the tools it reaches are named under
   it, and "other text changed" when it also edits text the count leaves out. The
   same proposal made twice is one row, and an answer covers both. A change
-  that waits for a tool's rule file shows Undo like one that went through. On a
+  that waits for a tool's rule file shows Undo like one that went through. The very
+  same edit made in several tools' rules files (the same lines added and removed under the same heading)
+  is one question that names those tools, needs no choice of file, and one answer
+  covers them all; a plain added line in several files is shared by itself, told
+  once. On a
   phone the filter chips wrap onto more lines; none is cut off. An AI tool's
   waiting skill has Update in all tools or Use in all tools, See changes, and
   Leave it out on its own row, beside its reason, the tools it updates, the also-waiting line and any line
@@ -4895,7 +4927,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   earlier skill in the tools; the same text saved again waits for an answer. Undo refuses a later skill change or a new
   waiting suggestion. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
-  Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
+  Tests `ux_skill_55_the_same_change_in_two_tools_is_one_question`,
+  `ux_skill_55_the_same_plain_line_in_two_tools_is_shared_once`,
+  `ux_skill_55_the_same_reworded_rule_in_two_tools_is_one_question`,
+  `ux_skill_55_a_different_rewording_in_each_tool_asks_which_one`,
+  `ux_skill_55_the_same_line_under_another_heading_is_not_the_same_change`,
+  `ux_skill_55_an_answer_leaves_a_tool_its_card_did_not_show`,
+  `UX-SKILL-55: the same change in two tools is one question that names both, with no file to choose`,
+  `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
   `UX-SKILL-55: a yes turned off as outdated stays off while it is checked again`,
   `UX-SKILL-55: a rule card says when plain text changed too, beside the rules it counts`,

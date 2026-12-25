@@ -15,7 +15,7 @@ import { clearPendingPairingCode } from "../../lib/pairingLink";
 import { setExperiment } from "../../lib/experiments";
 import Main from "./Main";
 import { editorViewFromTextbox, installCodeMirrorDomPolyfills, replaceDocument } from "./editor/editorTestUtils";
-import { toast } from "sonner";
+import { toast, Toaster } from "sonner";
 
 const testScope = vi.hoisted(() => ({ value: null as import("./team/scope").ScopeState | null }));
 vi.mock("./team/scope", async (original) => {
@@ -927,10 +927,10 @@ describe("Main search", () => {
     expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
     await show({ sort: { done: 0, total: 30, problem: "no_answer" } });
     expect(await screen.findByText(/Nothing was changed\. Wenlan will try again by itself/)).toBeInTheDocument();
-    await show({ sort: { done: 0, total: 30, problem: "no_answer" } }, { topics_wait: "no_model" });
+    await show({ sort: { done: 0, total: 30, problem: "no_answer" } }, { topics_wait: "no_model", codex_refused: true });
     expect(await screen.findByRole("button", { name: "Open Settings" })).toBeInTheDocument();
     // It names what works: Claude Code or Anthropic, not any AI tool.
-    expect(screen.getByRole("status")).toHaveTextContent(/^To sort into topics, add or update Claude Code, or choose Anthropic as the synthesis model in Settings\./);
+    expect(screen.getByRole("status")).toHaveTextContent(/^To sort into topics, add or update Claude Code, or choose Anthropic as the synthesis model in Settings\. Codex is installed, but Wenlan couldn’t make sure/);
     expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
     // On demand nothing starts by itself, so the person can.
     await show({}, { topics_wait: "on_demand" });
@@ -1659,15 +1659,17 @@ describe("Main search", () => {
     expect(list).toHaveAttribute("data-directory-tab", tab);
   });
 
-  it("tells an owner to share a Space when their team has none", async () => {
+  it("tells the hosted team's owner to start the page in Private, in one message however often pressed", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
-    const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    const team = { key: "hosted", hosted: true, team: { id: "t1", name: "Acme" }, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
     const error = vi.spyOn(toast, "error");
     const user = userEvent.setup();
+    render(<Toaster />);
     renderMain();
-    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
-    expect(error).toHaveBeenCalledWith("This team has no Space yet. Share one of your Spaces with the team first.");
+    for (let i = 0; i < 4; i += 1) await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(error).toHaveBeenLastCalledWith("Start the page in Private, then share it with Acme from the page.", { id: "team-new-page" });
+    await waitFor(() => expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1));
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
     error.mockRestore();
   });

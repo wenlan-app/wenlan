@@ -383,6 +383,7 @@ pub(super) fn edit_card(
         },
         paths: BTreeSet::from([path.to_path_buf()]),
         share_plans: BTreeMap::new(),
+        same_edit: false,
     }))
 }
 

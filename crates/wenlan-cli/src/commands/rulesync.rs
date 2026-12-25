@@ -2402,6 +2402,16 @@ fn leaving_file<'a>(
         .map(String::as_str)
 }
 
+/// Several tools changed the same thing differently. One same change in
+/// several tools' rules files needs no choice.
+fn must_choose_a_file(card: &PullbackCard) -> bool {
+    card.files.len() > 1
+        && !matches!(
+            card.reason_code,
+            Some(RulesSetupCode::UnverifiedRule | RulesSetupCode::ScopeEdit)
+        )
+}
+
 /// The tool whose rule file is `file`, by its display name.
 fn rule_file_tool(file: &str) -> Option<&'static str> {
     rulesync_personal::PERSONAL_TARGETS
@@ -3651,6 +3661,15 @@ fn removed_skills_for_a_person(review: &RulesReviewList) -> String {
                 one_line(&line.id)
             )
             .unwrap();
+        } else if line.by_hand {
+            writeln!(
+                out,
+                "  {} deleted in {}, so Wenlan leaves it out there.  Put it back: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                removed_from(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
         } else {
             writeln!(
                 out,
@@ -4346,7 +4365,7 @@ fn report_for_a_person(
     if !report.proposals.is_empty() {
         writeln!(out, "\nSee answers with `{TO_REVIEW_COMMAND}`.").unwrap();
     }
-    if report.proposals.iter().any(|card| card.files.len() > 1) {
+    if report.proposals.iter().any(must_choose_a_file) {
         out.push_str("Use `--file <path>` to choose a file when tools changed the same rule.\n");
     }
     if show_kept_in_place {
@@ -6549,6 +6568,28 @@ mod tests {
         }
     }
 
+    /// UX-SKILL-46: a skill deleted by hand in one tool is told once, with how
+    /// to put it back.
+    #[test]
+    fn ux_skill_46_a_skill_deleted_by_hand_is_listed_with_how_to_put_it_back() {
+        let review = RulesReviewList {
+            removed: vec![wenlan_types::rulesync::SkillRemovedLine {
+                id: "removed:by-hand:1".into(),
+                name: "forget".into(),
+                tools: vec!["Codex".into()],
+                folders: Vec::new(),
+                at: 0,
+                recovery_pending: false,
+                by_hand: true,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert!(review_for_a_person(&review).contains(
+            "  forget deleted in Codex, so Wenlan leaves it out there.  \
+             Put it back: wenlan rules review removed:by-hand:1\n"
+        ));
+    }
+
     /// UX-SKILL-42: a skill the person removed is a line with its undo, and
     /// its ID finds it.
     #[test]
@@ -6561,6 +6602,7 @@ mod tests {
                 folders: Vec::new(),
                 at: 0,
                 recovery_pending,
+                by_hand: false,
             }
         };
         let mut first = line("removed:skill:2-b", &["Muse Code"], false);

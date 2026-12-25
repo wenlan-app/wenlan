@@ -35,6 +35,10 @@ fn production_web_fetch_guard_rejects_untrusted_browser_and_rebinding_headers() 
         for headers in [
             vec![("origin", "https://attacker.example")],
             vec![("origin", "null")],
+            vec![
+                ("host", "127.0.0.1:7878"),
+                ("origin", "http://127.0.0.1:3000"),
+            ],
             vec![("host", "attacker.example:7878")],
             vec![("sec-fetch-site", "cross-site")],
             vec![("sec-fetch-site", "same-site")],

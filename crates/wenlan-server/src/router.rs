@@ -35,18 +35,13 @@ pub fn build_router(state: SharedState) -> AppRouter {
 /// Build the router with an out-of-band lifecycle handle. The daemon uses this
 /// form so `/api/shutdown` never waits behind the workload-state lock.
 pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) -> AppRouter {
-    // Reflect CORS only for local origins so a legit localhost/Tauri browser
-    // can read responses; every other origin is refused. The real protection
+    // Reflect CORS only for Wenlan's own page and desktop app so they can read
+    // responses; every other origin is refused. The real protection
     // is `security::guard_local_only` below — this just stops browsers from
-    // exposing responses to non-local sites. Native clients (app/CLI/MCP over
+    // exposing responses to other pages. Native clients (app/CLI/MCP over
     // reqwest) send no Origin and are unaffected.
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::predicate(|origin, _parts| {
-            origin
-                .to_str()
-                .map(crate::security::origin_is_local)
-                .unwrap_or(false)
-        }))
+        .allow_origin(allow_wenlan_origin())
         .allow_methods(Any)
         .allow_headers(Any);
 
@@ -164,6 +159,19 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
         .with_state(state)
 }
 
+/// CORS answers for the origins `security::guard_local_only` lets in.
+fn allow_wenlan_origin() -> AllowOrigin {
+    AllowOrigin::predicate(|origin, parts| {
+        let host = parts
+            .headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok());
+        origin
+            .to_str()
+            .is_ok_and(|origin| crate::security::origin_is_wenlan(origin, host))
+    })
+}
+
 /// Runs a page write in its own task, so it finishes when the client goes
 /// away (a reload during a save). Stopped halfway, the database could hold
 /// the new text while the page's file was put back to the old.
@@ -192,12 +200,7 @@ async fn finish_page_writes(
 /// manifest, and verify its receipts.
 pub fn build_repair_router(state: SharedState) -> AppRouter {
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::predicate(|origin, _parts| {
-            origin
-                .to_str()
-                .map(crate::security::origin_is_local)
-                .unwrap_or(false)
-        }))
+        .allow_origin(allow_wenlan_origin())
         .allow_methods(Any)
         .allow_headers(Any);
 
@@ -280,7 +283,7 @@ mod repair_only_tests {
     }
 
     #[tokio::test]
-    async fn sec_fetch_site_cross_site_with_local_origin_passes() {
+    async fn sec_fetch_site_cross_site_from_the_desktop_app_passes() {
         assert_eq!(
             status_with_headers(
                 Method::GET,
@@ -293,6 +296,25 @@ mod repair_only_tests {
             .await,
             StatusCode::OK
         );
+    }
+
+    #[tokio::test]
+    async fn a_page_on_another_local_port_is_refused() {
+        for (origin, expected) in [
+            ("http://127.0.0.1:7878", StatusCode::OK),
+            ("http://127.0.0.1:3000", StatusCode::FORBIDDEN),
+        ] {
+            assert_eq!(
+                status_with_headers(
+                    Method::GET,
+                    "/api/health",
+                    &[("host", "127.0.0.1:7878"), ("origin", origin)],
+                )
+                .await,
+                expected,
+                "{origin}"
+            );
+        }
     }
 
     #[tokio::test]
