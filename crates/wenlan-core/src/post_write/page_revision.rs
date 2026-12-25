@@ -60,6 +60,8 @@ pub(super) struct PageRevisionCard {
     citation_body_digest: Option<String>,
     steep_sources: Option<crate::steep::SteepSources>,
     research_write: Option<crate::db::research_write::ResearchWriteFence>,
+    /// The earlier version this card puts back.
+    restored_from: Option<i64>,
 }
 
 pub(super) async fn resolve_page_revision_card(
@@ -183,6 +185,7 @@ pub(super) async fn resolve_page_revision_card(
             .cloned()
             .map(serde_json::from_value)
             .transpose()?,
+        restored_from: structured.get("restored_from").and_then(|v| v.as_i64()),
         citation_body_digest: structured
             .get("citation_body_digest")
             .and_then(|v| v.as_str())
@@ -280,7 +283,18 @@ pub(super) async fn accept_page_revision_card_with_edit(
         .get_page(&card.page_id)
         .await?
         .ok_or_else(|| WenlanError::NotFound(format!("Page not found: {}", card.page_id)))?;
-    let source_memory_ids = if card.source_memory_ids.is_empty() && card.steep_sources.is_none() {
+    // An earlier version put back gets the links it can have now, not when the
+    // card was made: a source may have been forgotten since.
+    let restored = match card.restored_from {
+        Some(version) if card.citation_snapshots.is_empty() => {
+            db.restored_page_links(&card.page_id, version, &current.source_memory_ids)
+                .await?
+        }
+        _ => None,
+    };
+    let source_memory_ids = if let Some(links) = &restored {
+        links.source_ids.clone()
+    } else if card.source_memory_ids.is_empty() && card.steep_sources.is_none() {
         current.source_memory_ids.clone()
     } else {
         card.source_memory_ids.clone()
@@ -343,6 +357,22 @@ pub(super) async fn accept_page_revision_card_with_edit(
             citation_snapshots = original_snapshots;
             original_json
         }
+    } else if let Some(links) = &restored {
+        // The person may have adjusted the text: its numbers keep pointing
+        // where they did, unless the numbers themselves were changed.
+        let staged = edit.map_or(card.content.as_str(), |edit| edit.expected_content.as_str());
+        links
+            .citations
+            .as_ref()
+            .filter(|_| {
+                card.citation_body_digest.as_deref()
+                    == Some(crate::pdf_citations::body_digest(staged).as_str())
+            })
+            .and_then(|records| {
+                crate::citations::carry_citations_over_one_change(staged, records, &card.content)
+            })
+            .map(|records| serde_json::to_string(&records))
+            .transpose()?
     } else if citation_snapshots.is_empty() {
         // None of the page's sources could be read when the card was made: it
         // can only hold records its page already has, and keeps those.
@@ -361,6 +391,12 @@ pub(super) async fn accept_page_revision_card_with_edit(
             .then(|| serde_json::to_string(&card.citations))
             .transpose()?
     } else {
+        let missing: Vec<String> = source_memory_ids
+            .iter()
+            .filter(|id| !current.source_memory_ids.contains(id))
+            .cloned()
+            .collect();
+        let earlier = db.earlier_page_sources(&current.id, &missing).await?;
         // Read the same way as when the card was made: against the page the
         // write read, whose untouched sentences keep their records.
         match crate::citations::check_write_citations_keeping(
@@ -372,8 +408,9 @@ pub(super) async fn accept_page_revision_card_with_edit(
                 body: &current.content,
                 citations: &current.citations,
                 source_ids: &current.source_memory_ids,
+                earlier: &earlier,
             }),
-            false,
+            card.restored_from.is_some(),
         )
         .await?
         {

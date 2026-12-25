@@ -1932,6 +1932,9 @@ pub struct PageAsItStands<'a> {
     pub body: &'a str,
     pub citations: &'a [PageCitation],
     pub source_ids: &'a [String],
+    /// Sources an earlier version of this page linked, which may be linked
+    /// again though the page's Space cannot read them.
+    pub earlier: &'a [String],
 }
 
 /// The page's own source order, when a write sends its source list back as
@@ -2073,7 +2076,7 @@ pub async fn check_write_citations(
 
 /// [`check_write_citations`] for a rewrite of a page the writer read first.
 /// When some named sources cannot be read where the page lives, the write is
-/// still accepted if each of those sources was already on the page and no
+/// still accepted if each of those sources is or was on the page and no
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
 /// their recorded citations, and only the changed ones are checked. A changed
 /// sentence citing an unreadable source is refused exactly as before.
@@ -2124,7 +2127,8 @@ pub async fn check_write_citations_keeping(
         let mut blocking: Vec<usize> = unread
             .into_iter()
             .filter(|&position| {
-                !current.source_ids.contains(&source_ids[position - 1])
+                let id = &source_ids[position - 1];
+                !(current.source_ids.contains(id) || current.earlier.contains(id))
                     || u32::try_from(position)
                         .is_ok_and(|marker| carry.changed_markers.contains(&marker))
             })
@@ -2240,6 +2244,70 @@ pub(crate) fn plain_citation_summary(
 /// Said on a version whose one changed stretch kept its source numbers.
 pub const CARRIED_NOTE: &str = "The changed lines keep their sources and are not checked yet.";
 
+/// The records for an earlier version's text that is put back: every number
+/// keeps the source it had then and waits to be checked again. `recorded` is
+/// what was kept for that version, empty when its text had no citations. A
+/// version nothing was kept for reads `[n]` as the n-th of `linked`.
+/// A source no longer among `source_ids` is kept as a past reference, so the
+/// numbers after it do not move to another source.
+pub(crate) fn restored_citations(
+    body: &str,
+    recorded: Option<Vec<PageCitation>>,
+    linked: &[String],
+    kinds: &std::collections::HashMap<String, String>,
+    source_ids: &[String],
+) -> Option<Vec<PageCitation>> {
+    let mut records = match recorded {
+        Some(records) if citations_line_up(body, &records) => records,
+        Some(_) => return None,
+        None => marker_numbers(&normalize_markers(body))
+            .into_iter()
+            .enumerate()
+            .map(|(index, marker)| {
+                let locator = linked.get((marker as usize).checked_sub(1)?)?;
+                Some(PageCitation {
+                    occurrence: u32::try_from(index + 1).ok()?,
+                    marker,
+                    source_kind: kinds
+                        .get(locator)
+                        .cloned()
+                        .unwrap_or_else(|| "memory".into()),
+                    locator: locator.clone(),
+                    score: 0.0,
+                    status: String::new(),
+                    scope: "sentence".into(),
+                    cited_version: None,
+                    cited_digest: None,
+                    disproven: false,
+                    pdf_target: None,
+                    historical: false,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    for record in &mut records {
+        record.status = "unevaluated".into();
+        record.score = 0.0;
+        record.disproven = false;
+        if source_ids.contains(&record.locator) {
+            record.historical = false;
+        } else if linked.contains(&record.locator) {
+            record.historical = true;
+        }
+    }
+    (!records.is_empty()).then_some(records)
+}
+
+/// The citation line for a version put back by [`restored_citations`].
+pub fn restored_citation_summary(records: &[PageCitation]) -> String {
+    plain_citation_summary(
+        0,
+        0,
+        records.len(),
+        "These lines point to the sources they had in that version.",
+    )
+}
+
 /// Whether `new` has the same `[n]` numbers as `old`, in the same order.
 pub fn same_marker_numbers(old: &str, new: &str) -> bool {
     marker_numbers(&normalize_markers(old)) == marker_numbers(&normalize_markers(new))
@@ -2269,7 +2337,8 @@ fn marker_numbers(body: &str) -> Vec<u32> {
 /// `old` in one stretch and has the same source numbers in the same order.
 /// Nothing is read again: each record keeps its source and its check, except
 /// those of a sentence the stretch touches (and, for a record checked by its
-/// paragraph, that paragraph), which are set to not checked. `None` when the
+/// paragraph, that paragraph), which are set to not checked and lose their PDF
+/// passage. `None` when the
 /// numbers moved or the records do not match them one for one.
 pub fn carry_citations_over_one_change(
     old: &str,
@@ -2328,6 +2397,8 @@ pub fn carry_citations_over_one_change(
             record.status = "unevaluated".into();
             record.score = 0.0;
             record.disproven = false;
+            // The passage was picked for the words that changed.
+            record.pdf_target = None;
         }
     }
     Some(records)
@@ -2447,6 +2518,19 @@ fn check_numbered_citations(
 
 #[cfg(test)]
 mod tests {
+    /// A version kept with no citations had bracketed numbers as plain text;
+    /// only a version nothing was kept for is read by its source order.
+    #[test]
+    fn restored_citations_never_turn_plain_numbers_into_references() {
+        let ids = ["a".to_string(), "b".to_string()];
+        let kinds = std::collections::HashMap::new();
+        let read = |kept| {
+            super::restored_citations("Water boils at sea level [2].", kept, &ids, &kinds, &ids)
+        };
+        assert!(read(Some(Vec::new())).is_none());
+        assert_eq!(read(None).unwrap()[0].locator, "b");
+    }
+
     fn sentence_reference(occurrence: u32, marker: u32, locator: &str) -> PageCitation {
         PageCitation {
             occurrence,
@@ -2481,6 +2565,7 @@ mod tests {
         let carried = carry_citations_over_one_change(old, &records, new).unwrap();
         let status: Vec<&str> = carried.iter().map(|c| c.status.as_str()).collect();
         assert_eq!(status, ["unevaluated", "verified"]);
+        assert!(carried[0].pdf_target.is_none() && carried[1].pdf_target.is_some());
     }
 
     #[test]
@@ -5375,6 +5460,7 @@ mod tests {
             body: "Apples [1].\n\nBears [2].\n\nCats [3].",
             citations: &citations,
             source_ids: &ids,
+            earlier: &[],
         };
         let read = |text: &str| order_the_text_kept(text, &ids, &page);
         assert_eq!(

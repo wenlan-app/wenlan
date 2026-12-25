@@ -79,6 +79,7 @@ pub mod page_map_independent;
 mod page_rename;
 mod page_restore;
 mod page_reuse;
+mod page_source_links;
 mod page_space_move;
 mod permanent_deletes;
 mod removal;
@@ -58089,6 +58090,18 @@ impl MemoryDB {
             }
         }
         if let Err(error) = citation_sources::guard_on(&conn, &basis.citation_snapshots).await {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            return Err(error);
+        }
+        if let Err(error) = page_source_links::refuse_gone_sources(
+            &conn,
+            id,
+            source_memory_ids,
+            expected_version,
+            expected_source_revision,
+        )
+        .await
+        {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
         }

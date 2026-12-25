@@ -3378,18 +3378,15 @@ fn source_read_refused_result(reason: &str, source_ids: &[String]) -> CallToolRe
         text.push_str(
             "This page is in no Space, so it can cite only pages that are in no Space. If \
              those sources all share one Space, move the page there with set_page_space and \
-             retry; otherwise leave out the ones it cannot read and retry, or tell the person \
-             which ones were left out. ",
+             retry. ",
         );
     } else {
-        text.push_str(
-            "Reread those sources with read_source in the page's Space, or leave them out, \
-             and retry. ",
-        );
+        text.push_str("Reread those sources with read_source in the page's Space and retry. ");
     }
     text.push_str(
-        "On a refresh with expected_version, a paragraph you leave exactly as it is may keep \
-         citing a source that is gone or in another Space. ",
+        "If the page already has or once had such a source, keep it in the list, send \
+         expected_version, and leave every paragraph that cites it exactly as it is. Leave \
+         out only a source the page never had, and tell the person which. ",
     );
     text.push_str(
         "Do not edit the page's file directly instead: that shows up as the person's own \
@@ -8177,7 +8174,7 @@ fn restore_version_refusal(reason: &str, page_id: &str, version: i64) -> Option<
     } else if code == Code::PersonAskedInvalid.as_str() {
         "Not restored: person_asked must quote the person's own words, not blank and at most 500 characters.".to_string()
     } else if is_source_read_refusal(reason) {
-        format!("Not restored: version {version} of page {page_id} cites a source that cannot be read where the page lives: it is gone, in another Space, changing, or too large. Write the part you need again with write_page, and cite only sources you can still read.")
+        format!("Not restored: version {version} of page {page_id} cites a source that cannot be read where the page lives: it is gone, in another Space, changing, or too large. The person can put it back from the page's history in the Wenlan app, or write the part you need again with write_page, and cite only sources you can still read.")
     } else if code == "page_sources_required" {
         format!("Not restored: version {version} of page {page_id} had no sources, and the page has some now. Write that text with write_page and the ids get_page_sources lists.")
     } else {
@@ -17051,7 +17048,8 @@ mod tests {
             text.contains("in no Space")
                 && text.contains("share one Space")
                 && text.contains("set_page_space")
-                && text.contains("leave out the ones it cannot read"),
+                && text.contains("keep it in the list")
+                && text.contains("Leave out only a source the page never had"),
             "{text}"
         );
         assert!(text.contains("nothing was written"), "{text}");

@@ -473,6 +473,14 @@ and wait for evidence that people need them.
   citations as they were, and only what it changed is checked against its
   sources. A changed sentence citing an unreadable source is still refused,
   and so is a page citing a source too long to read in full.
+  A page also keeps the link to a source its Space cannot read when an AI
+  tool's write leaves it out; the tool is told how many stayed, never which or
+  what they say. Only a change you asked for takes such a link off. A page may
+  link again a source one of its own earlier versions had, unless that source
+  was deleted or forgotten. Tests:
+  `an_ai_write_keeps_the_links_it_could_not_read_and_a_person_asked_one_takes_them_off`,
+  `a_page_links_again_only_a_source_it_once_had`,
+  `a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links`.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
   sentences: it adds one new line to the "Rules I saved" page, or takes one
   saved line out, and never changes or removes a sentence that was already
@@ -5375,6 +5383,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   changed. Renames, moves and locking are not listed. Putting an earlier
   version back is listed as "restored version N", and a change you asked an
   AI tool for shows your words.
+  An earlier version comes back with its source links, so its numbers point to
+  the sources they had then. A source deleted or forgotten since stays gone,
+  and no source the page has now is taken off. Tests:
+  `restoring_in_the_app_brings_back_links_and_numbers_point_where_they_did`,
+  `restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source`.
   原文：一頁一本歷史，三種變動在同一個列表。選擇卡「你改的、AI 改的、来源变了」（2026-10-31 17:34）
 - **UX-HIST-2** `shipped` Every entry opens to show what changed.
   原文：每筆都能打開看改了什麼。
