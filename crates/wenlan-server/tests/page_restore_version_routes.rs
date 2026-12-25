@@ -414,7 +414,7 @@ async fn restore_version_of_a_page_outside_the_callers_space_reads_as_missing() 
 async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();
-    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let (router, tmp, db) = common::test_app_no_gate().await;
     db.create_space("work", None, false).await.unwrap();
     db.create_space("home", None, false).await.unwrap();
     let facts = [
@@ -473,7 +473,23 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
 
     // The second source moves to another Space: the page's Space cannot read it.
     put(facts[1].0, facts[1].1, "home").await;
+    // Old pages can list their sources in another order than their text
+    // numbers them. An AI tool sends that list back as it read it.
+    let sources: Vec<&str> = sources.into_iter().rev().collect();
+    libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE pages SET source_memory_ids = ?1 WHERE id = ?2",
+            libsql::params![json!(sources).to_string(), id.clone()],
+        )
+        .await
+        .unwrap();
     let moved = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(moved.source_memory_ids, sources);
 
     let asked = cited.replace("Status: draft.", "Status: replaced by the new page.");
     let uri = format!("/api/pages/{id}");
@@ -489,7 +505,7 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
     let reworded = asked.replace("forget the tags", "never use the tags");
     let (status, body) = write(reworded).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.to_string().contains("positions=2 "), "{body}");
+    assert!(body.to_string().contains("positions=1 "), "{body}");
     assert_eq!(
         db.get_page(&id).await.unwrap().unwrap().version,
         before.version

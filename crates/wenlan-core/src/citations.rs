@@ -103,12 +103,25 @@ pub fn sources_in_marker_order(
             .position(|id| *id == source.source.memory_source_id)
             .unwrap_or(usize::MAX)
     });
+    in_marker_order(sources, |s| &s.source.memory_source_id, citations)
+}
+
+/// A page's own source ids in the order [`sources_in_marker_order`] lists them.
+pub fn source_ids_in_marker_order(ids: &[String], citations: &[PageCitation]) -> Vec<String> {
+    in_marker_order(ids.to_vec(), |id| id, citations)
+}
+
+fn in_marker_order<T>(
+    sources: Vec<T>,
+    id: impl Fn(&T) -> &String,
+    citations: &[PageCitation],
+) -> Vec<T> {
     let mut cited = std::collections::BTreeMap::new();
     let mut uncited = std::collections::VecDeque::new();
     for source in sources {
         let marker = citations
             .iter()
-            .filter(|c| c.locator == source.source.memory_source_id)
+            .filter(|c| c.locator == *id(&source))
             .map(|c| c.marker)
             .find(|marker| !cited.contains_key(marker));
         match marker {
@@ -2054,6 +2067,14 @@ pub async fn check_write_citations_keeping(
             snapshots: Vec::new(),
         }));
     }
+    // A page can list its sources in another order than its text numbers
+    // them. Sent back as read, `[n]` still means what the text meant.
+    let sent = source_ids;
+    let own_order = current
+        .as_ref()
+        .filter(|current| current.source_ids == sent)
+        .map(|current| source_ids_in_marker_order(sent, current.citations));
+    let source_ids = own_order.as_deref().unwrap_or(sent);
     let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
     if let Some(refusal) = source_read_refusal(&resolved, scope) {
@@ -2062,7 +2083,7 @@ pub async fn check_write_citations_keeping(
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, &current, source_ids);
-        let blocking: Vec<usize> = resolved
+        let mut blocking: Vec<usize> = resolved
             .iter()
             .enumerate()
             .filter(|(_, source)| source.is_none())
@@ -2072,7 +2093,11 @@ pub async fn check_write_citations_keeping(
                     || u32::try_from(position)
                         .is_ok_and(|marker| carry.changed_markers.contains(&marker))
             })
+            // The writer knows the sources by their place in its own list.
+            .filter_map(|position| sent.iter().position(|id| *id == source_ids[position - 1]))
+            .map(|index| index + 1)
             .collect();
+        blocking.sort_unstable();
         if let Some(refusal) = refusal_for_positions(&blocking, scope) {
             return Err(WenlanError::Validation(refusal));
         }
@@ -5295,6 +5320,11 @@ mod tests {
             sentence_reference(4, 4, "gone"),
         ];
         assert_eq!(order(&[], &cited), ["c", "b", "a", "d"]);
+        let ids = ["a", "b", "c", "d"].map(String::from);
+        assert_eq!(
+            source_ids_in_marker_order(&ids, &cited),
+            ["c", "b", "a", "d"]
+        );
         // Without citation records, the ids the page was written with decide.
         assert_eq!(order(&["d", "b"], &[]), ["d", "b", "a", "c"]);
     }
