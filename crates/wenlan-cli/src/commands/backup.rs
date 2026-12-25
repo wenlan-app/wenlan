@@ -108,7 +108,10 @@ fn listed(backups: &[Backup], failure: Option<&str>) -> String {
             out += "No daily backup yet. Wenlan makes the first one about ten minutes after it \
                     starts.\n";
         }
-        Some(_) => out += "Daily backups of your library, rules and skills:\n",
+        Some(_) => {
+            out += "Daily backups of your library, rules and skills (pages counts archived and \
+                    automatic ones too):\n";
+        }
     }
     for backup in &daily {
         out += &format!(
@@ -120,7 +123,7 @@ fn listed(backups: &[Backup], failure: Option<&str>) -> String {
         );
     }
     if !kept.is_empty() {
-        out += "Set aside by a restore, until you delete them:\n";
+        out += "Set aside by a restore. To free the space, delete a folder you no longer need:\n";
     }
     for backup in &kept {
         out += &format!("  {}  {}\n", backup.name, size(backup.bytes));
@@ -143,7 +146,10 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
     let Some(chosen) = chosen else {
         match name {
             Some(name) => bail!("There is no backup named {name}. See them with `wenlan backup`."),
-            None => bail!("There is no backup to go back to yet."),
+            None => bail!(
+                "There is no backup to go back to yet. Wenlan makes the first one about ten \
+                 minutes after it starts."
+            ),
         }
     };
     ensure!(
@@ -293,9 +299,10 @@ mod tests {
         );
         assert_eq!(
             text,
-            "Daily backups of your library, rules and skills:\n  \
+            "Daily backups of your library, rules and skills (pages counts archived and \
+             automatic ones too):\n  \
              2023-11-14-120000  1 page, 2 memories, 1.5 GB\n\
-             Set aside by a restore, until you delete them:\n  \
+             Set aside by a restore. To free the space, delete a folder you no longer need:\n  \
              before-restore-x  1.5 GB\n\
              Go back to the newest: wenlan backup restore 2023-11-14-120000\n"
         );

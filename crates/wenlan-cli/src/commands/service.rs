@@ -1842,8 +1842,8 @@ pub async fn print_status() -> Result<()> {
         Ok(resp) => {
             println!("Health: unhealthy (status {})", resp.status());
         }
-        Err(e) => {
-            println!("Health: not reachable ({})", e);
+        Err(_) => {
+            println!("Health: not reachable ({url}). See why with `wenlan doctor`.");
         }
     }
     println!("{}", icon::status_line(&wenlan_core::config::data_root()));
