@@ -224,7 +224,7 @@ describe("ActivityFeed i18n", () => {
     expect(entry(/Zed's tool wrote/)).not.toContain(i18n.t("activity.teammateAi"));
   });
 
-  it("groups a team's side by person, named only from that team's own member list", async () => {
+  it("UX-ACT-5 groups a team's side by person, named only from that team's own member list", async () => {
     const now = Math.floor(Date.now() / 1000);
     activityMock.mockResolvedValue([
       activity({ id: 1, timestamp: now - 10, agent_name: "shared_person:amy", action: "store", memory_titles: ["Amy wrote"] }),
@@ -725,7 +725,7 @@ describe("private Activity", () => {
     await i18n.changeLanguage("en");
   });
 
-  it("shows what waits, then what is new since the last visit, then earlier, newest first", async () => {
+  it("UX-ACT-1 shows what waits, then what is new since the last visit, then earlier, newest first", async () => {
     // A visit in an earlier session saw one event.
     activityMock.mockResolvedValue([changed(1, 200, "Seen")]);
     const before = renderActivityFeed(undefined, { privateActivity: true });
@@ -882,7 +882,7 @@ describe("private Activity", () => {
     expect(line.closest("summary")).toHaveTextContent("Steeping and suggestions");
   });
 
-  it("opens the fold for a link, never for a status", async () => {
+  it("UX-ACT-4 opens the fold for a link, never for a status", async () => {
     getActivityMock.mockResolvedValue(steeping("organizing", true));
     activityMock.mockResolvedValue([]);
     const { queryClient, container, unmount } = renderActivityFeed(undefined, { privateActivity: true });
@@ -983,7 +983,7 @@ describe("private Activity", () => {
     expect(pageLastShown("private", "activity-id")).toBe(2);
   });
 
-  it("offers in Who the writers as the rows read, and shows exactly those rows", async () => {
+  it("UX-ACT-2 offers in Who the writers as the rows read, and shows exactly those rows", async () => {
     agentsMock.mockResolvedValue([agent("codex", "You"), agent("bot-w", "Who"), agent("bot-n", "Wenlan"), agent("bot-a", "Helper"), agent("bot-b", "Helper"), agent("bot-z", "Who (bot-w)"), agent("tool@team-zed", "Tool")]);
     // The stored writer, how its row reads, and the Who option that shows it.
     const writers = [
@@ -1538,7 +1538,7 @@ describe("private Activity", () => {
     expect(revisionsMock.mock.calls).toEqual([["p1"]]);
   });
 
-  it("See what changed on a run of saves compares from before its first save to its last", async () => {
+  it("UX-ACT-3 See what changed on a run of saves compares from before its first save to its last", async () => {
     activityMock.mockResolvedValue([]);
     versionsMock.mockResolvedValue([{ ...save("p1", 5, 10), first_version: 3 }]);
     versionTextMock.mockImplementation(async (_page: string, version: number) => (version === 5 ? "kept new" : "kept old"));

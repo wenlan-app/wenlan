@@ -1267,6 +1267,25 @@ and wait for evidence that people need them.
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 
+## Activity
+
+Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問：Add six lines to the design rules saying how Activity works today?）
+
+- **UX-ACT-1** `shipped` On your own side, the list is newest first, in two
+  parts: "New since you were last here" and "Earlier". What waits for you
+  stands above both.
+- **UX-ACT-2** `shipped` A "Who" filter offers you, each AI tool and Wenlan.
+  Each row shows the same name the filter offers.
+- **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
+  with See what changed.
+- **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
+  and open only when you open them or a link leads there.
+- **UX-ACT-5** `shipped` On a team's side, Activity shows only that team's
+  changes, grouped by person. A teammate's AI tool reads "a teammate's AI
+  tool", never its stored name.
+- **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
+  on Activity.
+
 ## What AI tools made (HTML, images)
 
 - **UX-ART-1** `shipped` Saved HTML opens in Wenlan looking exactly like the
