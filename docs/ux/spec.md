@@ -460,7 +460,8 @@ and wait for evidence that people need them.
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
-  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited` and
+  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
+  `ux_hand_7_a_long_page_is_checked_over_several_turns` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
   project-file test bounds the offline write to the one handoff file.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第二項「Any saved decision fixes just the sentences it contradicts」）
@@ -1472,6 +1473,25 @@ and wait for evidence that people need them.
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
+
+## Activity
+
+Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問：Add six lines to the design rules saying how Activity works today?）；「Yes, correct both」（17:18Z，問：Correct two of the six Activity lines?）
+
+- **UX-ACT-1** `shipped` On your own side, the list is newest first, in two
+  parts: "New since you were last here" and "Earlier". What waits for you
+  stands above both.
+- **UX-ACT-2** `shipped` On your own side, a "Who" filter offers you, each AI
+  tool and Wenlan. Each row shows the same name the filter offers.
+- **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
+  with See what changed.
+- **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
+  and open only when you open them or a link leads there.
+- **UX-ACT-5** `shipped` On a team's side, Activity shows only what
+  happened in that team's Spaces, changes and reads, grouped by person. A
+  teammate's AI tool reads "a teammate's AI tool", never its stored name.
+- **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
+  on Activity.
 
 ## What AI tools made (HTML, images)
 
