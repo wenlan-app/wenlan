@@ -177,8 +177,8 @@ fn host_is_local(host: &str) -> bool {
 /// to (`host`, the request's `Host`). A page some other program on this
 /// computer serves on another port is not Wenlan.
 pub(crate) fn origin_is_wenlan(origin: &str, host: Option<&str>) -> bool {
-    // The webview's origin; Windows cannot use the `tauri` scheme.
-    if origin == "tauri://localhost" || (cfg!(windows) && origin == "http://tauri.localhost") {
+    // The desktop webview's origins; the second is the one on Windows.
+    if origin == "tauri://localhost" || origin == "http://tauri.localhost" {
         return true;
     }
     let Some((_, address)) = origin.split_once("://") else {
@@ -222,11 +222,7 @@ mod tests {
     fn origin_allows_only_the_app_and_the_page_at_the_same_address() {
         for (origin, host, expected) in [
             ("tauri://localhost", Some("127.0.0.1:7878"), true),
-            (
-                "http://tauri.localhost",
-                Some("127.0.0.1:7878"),
-                cfg!(windows),
-            ),
+            ("http://tauri.localhost", Some("127.0.0.1:7878"), true),
             ("http://127.0.0.1:7878", Some("127.0.0.1:7878"), true),
             ("http://localhost:7878", Some("localhost:7878"), true),
             ("http://[::1]:7878", Some("[::1]:7878"), true),
