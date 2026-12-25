@@ -88,7 +88,17 @@ no AI session around it.
   (`crates/wenlan-server/src/person_key.rs`,
   `crates/wenlan-server/src/rulesync_routes/personal_rules/ai_tool.rs`,
   `crates/wenlan-core/src/presence.rs`). The key stops callers that only *claim*
-  to be the person; it is not a wall against malware.
+  to be the person; it is not a wall against malware. Decided by the
+  maintainer on 2026-12-24: Wenlan adds no further locks against such a program (confirm
+  codes, extra secrets, process checks).
+- **Someone who has the computer itself**: administrator access, another
+  person at the unlocked computer, or a stolen disk. Wenlan does not encrypt
+  the library itself; that protection is left to the operating system's login
+  and disk encryption, where the person has them on. Decided by the maintainer on 2026-12-24: accepted, and no
+  library encryption is planned.
+- **A local program slowing Wenlan down or stopping it.** A program on the
+  person's computer can use up the machine or stop other programs; Wenlan does
+  not try to prevent that. Decided by the maintainer on 2026-12-24.
 - **A daemon someone chose to open to the network** (`WENLAN_BIND_ADDR`, the
   Docker image). Whoever did that owns the access control; the Docker file warns
   about it.
@@ -107,11 +117,8 @@ no AI session around it.
 The code and docs do not settle these. Until the maintainer answers, treat a
 concern here as a question for him, not as a finding and not as accepted.
 
-- Whether to refuse further locks against a same-account program (confirm
-  codes, extra secrets, process checks), or to add some.
-- Administrator access, another person at the unlocked computer, or a stolen
-  disk. No Wenlan encryption of the library was found in the code.
-- A local program slowing Wenlan down or stopping it.
+Nothing is waiting here right now. A concern that is in no list on this page
+still goes to the maintainer once, and its answer is added to the page.
 
 ## Limits the project already states
 
@@ -121,7 +128,7 @@ finding; changing them is a product decision for the maintainer.
 - The local API has no sign-in; being on this computer is the access
   (`crates/wenlan-server/src/security.rs`).
 - An AI tool's name is whatever it says it is; turning a tool off stops a
-  well-behaved tool, not one that lies about its name.
+  well-behaved tool, not one that lies about its name or leaves its name out.
 - Model provider keys are kept in a settings file, not in the system keychain.
   On macOS and Linux the file is saved with owner-only permissions; on Windows
   it has its folder's access (`crates/wenlan-core/src/config.rs`).

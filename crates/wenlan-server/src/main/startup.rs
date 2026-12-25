@@ -136,7 +136,17 @@ pub(super) async fn prepare_startup_state(
             emitter,
             wenlan_core::db::MemoryEmbeddingRecovery::Deferred,
         )
-        .await?;
+        .await
+        .map_err(|error| {
+            let backups = wenlan_core::store::backup::backups_dir();
+            if wenlan_core::store::backup::list(&backups).is_empty() {
+                return anyhow::Error::from(error);
+            }
+            anyhow::anyhow!(
+                "Your library can't be opened. If it is damaged, see the days you can go back to \
+                 with `wenlan backup`. ({error})"
+            )
+        })?;
         files_mirror::arm_write_log(&db).await;
         db
     };

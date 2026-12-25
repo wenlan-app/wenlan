@@ -751,8 +751,11 @@ async fn rename_keeps_current_human_review_but_requeues_machine_derivation() {
 }
 
 #[tokio::test]
-async fn unsupported_rename_is_refused_without_projecting() {
+async fn unsupported_page_is_renamed_and_its_file_follows_later() {
     let fixture = fixture().await;
+    let root = fixture.page_root.path();
+    let target = root.join(projected_filename(root, "page-rename"));
+    let before_file = std::fs::read(&target).unwrap();
     seed_supported_truth(&fixture.db, "page-rename", 7).await;
     fixture
         .db
@@ -772,48 +775,66 @@ async fn unsupported_rename_is_refused_without_projecting() {
         effective_truth(&fixture.db, "page-rename").await.0,
         crate::truth_contract::Support::Unsupported
     );
-    let empty_projection_root = tempfile::tempdir().unwrap();
 
     let before = fixture.db.get_page("page-rename").await.unwrap().unwrap();
-    let error = rename_page(
+    rename_page(
         &fixture.db,
         "page-rename",
-        "Hidden title",
+        "Clearer title",
         7,
         &ReadScope::Global,
-        Some(empty_projection_root.path()),
+        Some(root),
     )
     .await
-    .expect_err("unsupported pages require review before rename");
-    assert!(matches!(
-        error,
-        crate::error::WenlanError::Conflict(message)
-            if message == "page_review_required: review this page before renaming"
-    ));
+    .unwrap();
 
     let after_page = fixture.db.get_page("page-rename").await.unwrap().unwrap();
-    assert_eq!(after_page.title, before.title);
-    assert_eq!(after_page.version, before.version);
+    assert_eq!(after_page.title, "Clearer title");
+    assert_eq!(after_page.content, before.content);
     let after = effective_truth(&fixture.db, "page-rename").await;
-    assert_eq!(after.0, crate::truth_contract::Support::Unsupported);
+    // As after any edit, the old verdict no longer counts and the new version
+    // is in line to be checked against its sources again.
+    assert_eq!(after.0, crate::truth_contract::Support::Unevaluated);
     assert!(!after.1);
+    let mut jobs = fixture
+        .db
+        .conn
+        .lock()
+        .await
+        .query(
+            "SELECT status FROM claim_derivation_jobs
+              WHERE page_id='page-rename' AND page_version=8",
+            (),
+        )
+        .await
+        .unwrap();
     assert_eq!(
-        fixture
-            .db
-            .page_visibility(
-                &crate::truth_contract::TruthGrant::Automatic,
-                &["page-rename".to_string()],
-            )
+        jobs.next()
             .await
-            .unwrap()["page-rename"],
-        crate::truth_contract::Visibility::Hidden
-    );
-    assert_eq!(
-        std::fs::read_dir(empty_projection_root.path())
             .unwrap()
-            .count(),
-        0
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "pending"
     );
+    drop(jobs);
+    assert_eq!(std::fs::read(&target).unwrap(), before_file);
+
+    // The old verdict no longer holds the file back, so the next rename writes
+    // the file this one left behind.
+    rename_page(
+        &fixture.db,
+        "page-rename",
+        "Clearest title",
+        8,
+        &ReadScope::Global,
+        Some(root),
+    )
+    .await
+    .unwrap();
+    assert!(std::fs::read_to_string(&target)
+        .unwrap()
+        .contains("title: \"Clearest title\""));
 }
 
 #[tokio::test]

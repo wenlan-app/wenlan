@@ -133,7 +133,13 @@ if [ -n "$cwd" ] && [ -d "$cwd" ]; then
         if "$wenlan_bin" spaces show "$repo_name" --format json >/dev/null 2>&1; then
             emit "$repo_name" cwd-repo
         elif [ "$new_repo_fallback" = "1" ]; then
-            emit "$repo_name" cwd-repo-new
+            # A tool that names its work folder after the first message turns a
+            # pasted link into `https-www-...`. Nobody chose that name, so it
+            # must not become a new Space.
+            case "$repo_name" in
+                http-www-*|https-www-*|http-*-com-*|https-*-com-*) ;;
+                *) emit "$repo_name" cwd-repo-new ;;
+            esac
         fi
     fi
 fi

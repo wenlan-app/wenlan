@@ -10,118 +10,7 @@ mod runtime;
 #[path = "main/startup.rs"]
 mod startup;
 
-struct DaemonDataLock {
-    _file: std::fs::File,
-}
-
-impl DaemonDataLock {
-    fn acquire(root: &std::path::Path, require_existing: bool) -> anyhow::Result<Self> {
-        use sha2::Digest as _;
-
-        let absolute_root = if root.is_absolute() {
-            root.to_path_buf()
-        } else {
-            std::env::current_dir()
-                .map_err(|error| anyhow::anyhow!("resolve current directory: {error}"))?
-                .join(root)
-        };
-        if require_existing && !absolute_root.is_dir() {
-            anyhow::bail!(
-                "repair-only startup requires an existing Wenlan data root: {}",
-                root.display()
-            );
-        }
-        if absolute_root.exists() && !absolute_root.is_dir() {
-            anyhow::bail!("Wenlan data root is not a directory: {}", root.display());
-        }
-
-        let canonical_root = if absolute_root.is_dir() {
-            std::fs::canonicalize(&absolute_root).map_err(|error| {
-                anyhow::anyhow!("resolve Wenlan data root {}: {error}", root.display())
-            })?
-        } else {
-            let parent = absolute_root.parent().ok_or_else(|| {
-                anyhow::anyhow!("Wenlan data root has no parent: {}", root.display())
-            })?;
-            std::fs::create_dir_all(parent).map_err(|error| {
-                anyhow::anyhow!(
-                    "create Wenlan data-root parent {}: {error}",
-                    parent.display()
-                )
-            })?;
-            let canonical_parent = std::fs::canonicalize(parent).map_err(|error| {
-                anyhow::anyhow!(
-                    "resolve Wenlan data-root parent {}: {error}",
-                    parent.display()
-                )
-            })?;
-            canonical_parent.join(absolute_root.file_name().ok_or_else(|| {
-                anyhow::anyhow!("Wenlan data root has no name: {}", root.display())
-            })?)
-        };
-        let mut hasher = sha2::Sha256::new();
-        hasher.update(b"wenlan-daemon-data-root-lock-v1\0");
-        #[cfg(windows)]
-        hasher.update(canonical_root.to_string_lossy().to_lowercase().as_bytes());
-        #[cfg(not(windows))]
-        hasher.update(canonical_root.as_os_str().as_encoded_bytes());
-        let lock_key = hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        // Keep operational lock state in the canonical root's stable parent,
-        // not in process-dependent TMPDIR and not inside the data being
-        // verified. Lock files are intentionally never unlinked: removing one
-        // can split contenders across two inodes.
-        let lock_path = canonical_root
-            .parent()
-            .ok_or_else(|| {
-                anyhow::anyhow!("Wenlan data root has no lock parent: {}", root.display())
-            })?
-            .join(format!(".wenlan-daemon-{lock_key}.lock"));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    "open Wenlan data-root lock {}: {error}{}",
-                    lock_path.display(),
-                    folder_permission_hint(&error, &lock_path)
-                )
-            })?;
-        fs2::FileExt::try_lock_exclusive(&file).map_err(|error| {
-            anyhow::anyhow!(
-                "Wenlan data root {} is already owned by another process: {error}",
-                canonical_root.display()
-            )
-        })?;
-        Ok(Self { _file: file })
-    }
-}
-
-/// In a container, a data folder mounted from the host (as NAS setups do)
-/// often belongs to a user the image does not run as. Say how to fix it.
-fn folder_permission_hint(error: &std::io::Error, lock_path: &std::path::Path) -> String {
-    let in_container = std::path::Path::new("/.dockerenv").exists()
-        || std::path::Path::new("/run/.containerenv").exists();
-    if error.kind() != std::io::ErrorKind::PermissionDenied || !in_container {
-        return String::new();
-    }
-    let folder = lock_path
-        .parent()
-        .map(|parent| parent.display().to_string())
-        .unwrap_or_default();
-    format!(
-        ". This container cannot write {folder}, which is mounted from the host: \
-         give the host folder to the user the image runs as \
-         (`chown -R 65532:65532 <host folder>`), or start the container as the \
-         folder's owner (`--user <uid>:<gid>`, from `ls -n`; `user:` in compose)"
-    )
-}
+use wenlan_core::data_lock::DaemonDataLock;
 
 /// Resolve the bind address. Honors the `WENLAN_BIND_ADDR` env var when set
 /// (e.g. inside Docker where the daemon must listen on `0.0.0.0`). Falls back
@@ -507,8 +396,8 @@ mod bind_addr_tests;
 // All other modules live in the library target (src/lib.rs) so that
 // integration tests in tests/ can reference them as wenlan_server::<mod>.
 use wenlan_server::{
-    brief_files, files_mirror, icon_supervisor, ingest_batcher, lifecycle, repo_wiki_daily, router,
-    scheduler,
+    brief_files, daily_backup, files_mirror, icon_supervisor, ingest_batcher, lifecycle,
+    repo_wiki_daily, router, scheduler,
     state::{ServerState, SharedState},
     things_intake,
 };
@@ -908,6 +797,13 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     // The file name mirrors `MemoryDB` in wenlan-core (`db.rs`).
     tracing::info!("{}", data_root_log_line(&wenlan_root, &data_dir));
     let _data_root_lock = DaemonDataLock::acquire(&wenlan_root, startup_repair_claimed)?;
+    if let Some(stopped) = wenlan_core::store::backup::unfinished(&wenlan_root) {
+        anyhow::bail!(
+            "going back to a backup stopped part way, so the library is not opened. Finish it \
+             with `wenlan backup restore {}`.",
+            stopped.backup
+        );
+    }
     // Who counts as the person: the key the app and the `wenlan` command
     // read from this data root. Made on the first start; never logged.
     wenlan_server::person_key::install_from(&wenlan_root);
@@ -1049,6 +945,7 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         repo_wiki_daily::start(shared.clone(), shutdown.subscribe());
         things_intake::start(shared.clone(), shutdown.subscribe());
         files_mirror::start(shared.clone(), shutdown.subscribe());
+        daily_backup::start(shared.clone(), shutdown.subscribe());
         icon_supervisor::start(
             &resolve_wenlan_root(),
             wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?),

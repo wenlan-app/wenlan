@@ -3360,6 +3360,10 @@ fn source_read_refused_result(reason: &str, source_ids: &[String]) -> CallToolRe
         );
     }
     text.push_str(
+        "On a refresh with expected_version, a paragraph you leave exactly as it is may keep \
+         citing a source that is gone or in another Space. ",
+    );
+    text.push_str(
         "Do not edit the page's file directly instead: that shows up as the person's own \
          edit. This is a source-read failure, not a request to rewrite the claim.",
     );
@@ -5113,9 +5117,26 @@ impl WenlanMcpServer {
                 .map_err(|error| McpError::internal_error(error.to_string(), None))?;
             return Ok(CallToolResult::structured(value));
         }
-        Ok(CallToolResult::success(vec![ContentBlock::text(
-            report.render_text(),
-        )]))
+        let odd: Result<wenlan_types::odd_pages::OddPagesResponse, _> = self
+            .client
+            .get_with_query(
+                "/api/pages/odd",
+                &wenlan_types::lint::LintQuery::new(None, effective_space),
+            )
+            .await;
+        // The report stands on its own when the pages could not be read.
+        let odd = odd.map_or_else(
+            |_| {
+                "The pages' text could not be checked: Wenlan on this computer may be older than \
+                 this tool. Update or restart Wenlan, then run lint again.\n"
+                    .to_string()
+            },
+            |odd| odd.render_text(),
+        );
+        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+            "{}{odd}",
+            report.render_text()
+        ))]))
     }
 
     /// `lint` with `work_digest`: one bounded page of the cached agent-assisted
@@ -8676,7 +8697,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Run Wenlan's read-only system lint on demand. General is the default bounded deterministic profile. Deep adds expensive deterministic checks plus full-store local semantic candidate generation; bounded candidate packets are adjudicated either by the daemon's configured provider or, with explicit agent_assist consent, by the calling agent through a typed prepare-and-submit protocol. General returns the text `wenlan lint` prints; Deep returns the canonical typed report. Incomplete takes precedence over findings. With work_digest (plus offset and limit) it instead pages the cached agent-assisted Deep work packet from this local MCP process: each page holds candidates plus only their referenced records; follow next_offset until absent, then submit exactly one verdict per candidate in the second lint call.",
+        description = "Run Wenlan's read-only system lint on demand. General (default) runs bounded deterministic checks. Deep adds expensive ones plus full-store semantic candidates, judged by the daemon's configured provider or, with explicit agent_assist consent, by the calling agent through a typed prepare-and-submit protocol. General returns the text `wenlan lint` prints, ending with the AI-written pages that need a look and why; Deep returns the canonical typed report. Incomplete takes precedence over findings. With work_digest (plus offset and limit) it pages the cached agent-assisted Deep work packet from this local MCP process: candidates plus their referenced records; follow next_offset until absent, then submit exactly one verdict per candidate in the second lint call.",
         annotations(
             title = "Lint",
             read_only_hint = true,

@@ -1100,8 +1100,6 @@ crates/wenlan-core/src/importer.rs|crate::importer::tests::legacy_overview_archi
 crates/wenlan-core/src/importer.rs|crate::importer::tests::legacy_overview_archive_preserves_edits_and_original_content|test_primary_session|1
 crates/wenlan-core/src/importer.rs|crate::importer::tests::legacy_overview_archive_preserves_edits_and_original_content|test_primary_session|2
 crates/wenlan-core/src/importer.rs|crate::importer::tests::legacy_overview_archive_preserves_edits_and_original_content|test_primary_session|3
-crates/wenlan-core/src/synthesis/overview.rs|crate::synthesis::overview::tests::user_edited_overview_is_untouched|TestDbSession::execute|1
-crates/wenlan-core/src/synthesis/overview.rs|crate::synthesis::overview::tests::user_edited_overview_is_untouched|test_primary_session|1
 crates/wenlan-core/src/lint/semantic_test.rs|crate::lint::semantic::tests::provider_and_calling_agent_share_candidate_contract|TestDbSession::execute|1
 crates/wenlan-core/src/lint/semantic_test.rs|crate::lint::semantic::tests::provider_and_calling_agent_share_candidate_contract|test_primary_session|1
 crates/wenlan-core/src/lint/semantic_test.rs|crate::lint::semantic::tests::provider_classification_finding_retains_packet_with_other_checks_empty|TestDbSession::execute|1

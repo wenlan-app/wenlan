@@ -52,7 +52,7 @@ pub async fn run(
     let report = match client
         .lint(
             profile,
-            space,
+            space.clone(),
             external_egress,
             agent_assist,
             submission.as_ref(),
@@ -76,6 +76,13 @@ pub async fn run(
             ResolvedFormat::Json => print_json(&report),
             ResolvedFormat::Table => {
                 print!("{}", report.render_text());
+                match client.odd_pages(space.as_deref()).await {
+                    Ok(odd) => print!("{}", odd.render_text()),
+                    Err(error) => eprintln!(
+                        "wenlan lint: could not check the pages' text: {}. Update or restart Wenlan, then run it again.",
+                        crate::client::recovery::display_error(&error)
+                    ),
+                }
                 Ok(())
             }
         }

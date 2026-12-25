@@ -94,6 +94,7 @@ pub const WAVE_3_PAGES: &[ExpectedContract] = &[
     page_header(Method::Get, "/api/pages/recent"),
     page_header(Method::Get, "/api/pages/recent-changes"),
     page_query(Method::Get, "/api/pages"),
+    page_query(Method::Get, "/api/pages/odd"),
     page_body(Method::Post, "/api/pages/search"),
     page_header(Method::Post, "/api/pages/export"),
     page_header(Method::Get, "/api/pages/orphan-links"),
@@ -343,8 +344,8 @@ pub fn assert_wave_3_pages_catalog_contract() {
         .collect::<BTreeSet<_>>();
     assert_eq!(
         keys.len(),
-        14,
-        "Wave 3 Pages must contain fourteen unique keys"
+        15,
+        "Wave 3 Pages must contain fifteen unique keys"
     );
 
     for expected in WAVE_3_PAGES {
@@ -479,9 +480,10 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // listed and answered in the AI tool's question box adds two more.
     // Reading one memory whole adds one scoped reader. The Spaces the team
     // host's library holds, for its owner's status, add one more Global route.
+    // The odd pages lint names add one scoped reader.
     // Fix now on a selected stretch of a page adds one scoped writer.
     // A conversation reading the AI tools' notes adds one more Global route.
-    assert_eq!(rows.len(), 243);
+    assert_eq!(rows.len(), 244);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
@@ -492,7 +494,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        133
+        134
     );
     assert_eq!(
         rows.iter()

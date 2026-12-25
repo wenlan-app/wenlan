@@ -467,10 +467,12 @@ and wait for evidence that people need them.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
-  Such a change is not refused because the page also cites sources its Space
-  can no longer read: sentences the change leaves as they were keep their
+  No rewrite of a page is refused because the page also cites sources its
+  Space can no longer read, whether you asked for the change or the AI tool
+  read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
-  sources. A changed sentence citing an unreadable source is still refused.
+  sources. A changed sentence citing an unreadable source is still refused,
+  and so is a page citing a source too long to read in full.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
   sentences: it adds one new line to the "Rules I saved" page, or takes one
   saved line out, and never changes or removes a sentence that was already
@@ -5203,6 +5205,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and
   `explicit_page_root_clears_default_flag`.
+- **UX-CLI-21** `shipped` `wenlan lint`, and lint in any AI tool, ends by
+  naming the pages an AI wrote that need a look, by title under their main
+  reason in plain words, the most common reason first, using the same check a new page must pass
+  (UX-MEM-13), and says how to fix one. It changes no page, leaves out pages
+  the person wrote or edited and the rules pages Wenlan keeps itself, tells two pages of one title apart by their Space, and says nothing when every page is fine. It
+  does not count as a finding: the exit code stays as it was. What only a
+  reader can tell, such as two subjects on one page, is not in this list.
+  原文："It's a great way to fix the pages (lint) and meta improve the lint process itself from first principles"（2026-12-24 19:02Z）。
 - **UX-CLI-14** `planned` `wenlan open` is the one everyday command. It
   starts Wenlan if it is off (with its menu bar icon), then opens the page,
   one line per step: `Starting Wenlan…` only when it had to start it, then
@@ -5319,6 +5329,26 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
   Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
+- **UX-CLI-22** `shipped` Once a day, when something changed, Wenlan keeps a
+  dated backup of the pages, memories, rules and skills, apart from the library.
+  `wenlan backup` lists them; `wenlan backup restore` goes back to the newest or
+  to a named one, also when a damaged library keeps Wenlan from starting. Going
+  back is the person's own: it says what will happen and asks in their terminal,
+  and an AI tool is told the command to pass on. What was there is kept, and the
+  receipt names the command that undoes it. Saved keys, sign-ins and settings are
+  in no backup and stay as they are. A backup that can't be used changes nothing
+  and says why, and a restore that stopped part way keeps the library closed
+  until the same command finishes it. Seven are kept, plus any that hold more
+  than twice as much as the newest, so a library that came back empty never
+  pushes out the whole ones. `wenlan status` names the last one, and why the last
+  try failed when it did. Tests
+  `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
+  `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
+  `a_backup_that_cannot_be_restored_changes_nothing`,
+  `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
+  `the_list_says_what_there_is_and_how_to_go_back`.
+  原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
+  restore: one copy a day, and one step to go back".
 
 ## Adding to Wenlan
 

@@ -2526,8 +2526,8 @@ pub async fn handle_export_page(
 }
 
 /// Explicit title edit shared by the desktop app and local agent clients.
-/// Scope and the automatic-reader write permit are rechecked by the core
-/// capability; no content-refresh or delete/recreate path is involved.
+/// Scope is rechecked by the core capability, and the page's file is written
+/// only with the automatic-reader permit; no content-refresh or delete/recreate path is involved.
 pub async fn handle_rename_page(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -3369,10 +3369,10 @@ async fn handle_refresh_page_inner(
                 &req.source_memory_ids,
                 &citation_scope,
                 &req.citation_targets,
-                // A write the person asked for may leave sentences citing
-                // sources this Space can no longer read, as long as it does
-                // not change them.
-                person_asked
+                // A write that says which version it read may leave
+                // sentences citing sources this Space can no longer read, as
+                // long as it does not change them.
+                req.expected_version
                     .is_some()
                     .then(|| wenlan_core::citations::PageAsItStands {
                         body: &existing.content,

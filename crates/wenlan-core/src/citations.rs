@@ -103,12 +103,25 @@ pub fn sources_in_marker_order(
             .position(|id| *id == source.source.memory_source_id)
             .unwrap_or(usize::MAX)
     });
+    in_marker_order(sources, |s| &s.source.memory_source_id, citations)
+}
+
+/// A page's own source ids in the order [`sources_in_marker_order`] lists them.
+pub fn source_ids_in_marker_order(ids: &[String], citations: &[PageCitation]) -> Vec<String> {
+    in_marker_order(ids.to_vec(), |id| id, citations)
+}
+
+fn in_marker_order<T>(
+    sources: Vec<T>,
+    id: impl Fn(&T) -> &String,
+    citations: &[PageCitation],
+) -> Vec<T> {
     let mut cited = std::collections::BTreeMap::new();
     let mut uncited = std::collections::VecDeque::new();
     for source in sources {
         let marker = citations
             .iter()
-            .filter(|c| c.locator == source.source.memory_source_id)
+            .filter(|c| c.locator == *id(&source))
             .map(|c| c.marker)
             .find(|marker| !cited.contains_key(marker));
         match marker {
@@ -1910,8 +1923,8 @@ fn refusal_for_positions(
     ))
 }
 
-/// The page as it stands, for a write the person explicitly asked for
-/// (UX-WHO-2). Such a write may keep sources the page's Space can no longer
+/// The page as it stands, for a write that read it first (UX-WHO-2). Such a
+/// write may keep sources the page's Space can no longer
 /// read, as long as it leaves every sentence citing them exactly as it was:
 /// those sentences keep their recorded citations, and only what the write
 /// changed is checked against its sources.
@@ -1919,6 +1932,42 @@ pub struct PageAsItStands<'a> {
     pub body: &'a str,
     pub citations: &'a [PageCitation],
     pub source_ids: &'a [String],
+}
+
+/// The page's own source order, when a write sends its source list back as
+/// read and its text still uses the page's numbers: at least one statement
+/// came back word for word with a number the two orders read differently. A
+/// writer that renumbered the text to match the list is taken at its word.
+fn order_the_text_kept(
+    content: &str,
+    sent: &[String],
+    current: &PageAsItStands<'_>,
+) -> Option<Vec<String>> {
+    if current.source_ids != sent {
+        return None;
+    }
+    let own = source_ids_in_marker_order(sent, current.citations);
+    let old_body = normalize_markers(current.body);
+    let old: std::collections::HashSet<(&str, u32)> = cited_statements(&old_body).collect();
+    let content = normalize_markers(content);
+    let kept_numbers = cited_statements(&content).any(|(text, marker)| {
+        let index = (marker as usize).wrapping_sub(1);
+        sent.get(index) != own.get(index) && old.contains(&(text, marker))
+    });
+    kept_numbers.then_some(own)
+}
+
+/// Each marker with the words before it, back to the marker or line before.
+fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
+    let mut start = 0;
+    RE_MARKER.captures_iter(text).filter_map(move |cap| {
+        let marker = cap.get(0)?;
+        let before = &text[start..marker.start()];
+        start = marker.end();
+        let words = before.rsplit('\n').next()?;
+        let words = words.trim_matches(|c: char| !c.is_alphanumeric());
+        (!words.is_empty()).then_some((words, cap[1].parse().ok()?))
+    })
 }
 
 /// Which cited paragraphs of a write are carried over unchanged from the
@@ -2022,7 +2071,7 @@ pub async fn check_write_citations(
     check_write_citations_keeping(db, content, source_ids, scope, None, false).await
 }
 
-/// [`check_write_citations`] for a write the person explicitly asked for.
+/// [`check_write_citations`] for a rewrite of a page the writer read first.
 /// When some named sources cannot be read where the page lives, the write is
 /// still accepted if each of those sources was already on the page and no
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
@@ -2046,6 +2095,13 @@ pub async fn check_write_citations_keeping(
             snapshots: Vec::new(),
         }));
     }
+    // A page can list its sources in another order than its text numbers
+    // them. A write that keeps those numbers still means what the text meant.
+    let sent = source_ids;
+    let own_order = current
+        .as_ref()
+        .and_then(|current| order_the_text_kept(content, sent, current));
+    let source_ids = own_order.as_deref().unwrap_or(sent);
     let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
     let replaced = if restoring {
@@ -2065,14 +2121,18 @@ pub async fn check_write_citations_keeping(
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, &current, source_ids);
-        let blocking: Vec<usize> = unread
+        let mut blocking: Vec<usize> = unread
             .into_iter()
             .filter(|&position| {
                 !current.source_ids.contains(&source_ids[position - 1])
                     || u32::try_from(position)
                         .is_ok_and(|marker| carry.changed_markers.contains(&marker))
             })
+            // The writer knows the sources by their place in its own list.
+            .filter_map(|position| sent.iter().position(|id| *id == source_ids[position - 1]))
+            .map(|index| index + 1)
             .collect();
+        blocking.sort_unstable();
         if let Some(refusal) = refusal_for_positions(&blocking, scope) {
             return Err(WenlanError::Validation(refusal));
         }
@@ -5294,7 +5354,41 @@ mod tests {
             sentence_reference(4, 4, "gone"),
         ];
         assert_eq!(order(&[], &cited), ["c", "b", "a", "d"]);
+        let ids = ["a", "b", "c", "d"].map(String::from);
+        assert_eq!(
+            source_ids_in_marker_order(&ids, &cited),
+            ["c", "b", "a", "d"]
+        );
         // Without citation records, the ids the page was written with decide.
         assert_eq!(order(&["d", "b"], &[]), ["d", "b", "a", "c"]);
+    }
+
+    #[test]
+    fn the_pages_own_order_counts_only_while_its_numbers_are_kept() {
+        let ids = ["b", "a", "c"].map(String::from);
+        let citations = [
+            sentence_reference(1, 1, "a"),
+            sentence_reference(2, 2, "b"),
+            sentence_reference(3, 3, "c"),
+        ];
+        let page = PageAsItStands {
+            body: "Apples [1].\n\nBears [2].\n\nCats [3].",
+            citations: &citations,
+            source_ids: &ids,
+        };
+        let read = |text: &str| order_the_text_kept(text, &ids, &page);
+        assert_eq!(
+            read("New.\n\nApples [1].\n\nMore cats [3].").unwrap(),
+            ["a", "b", "c"]
+        );
+        // One word changed in a one-paragraph page.
+        let line = PageAsItStands {
+            body: "Apples fall [1]. Bears sleep [2].",
+            ..page
+        };
+        assert!(order_the_text_kept("Apples drop [1]. Bears sleep [2].", &ids, &line).is_some());
+        // Renumbered to match the list: `[3]` is the same either way.
+        assert_eq!(read("Apples [2].\n\nBears [1].\n\nCats [3]."), None);
+        assert!(order_the_text_kept("Apples [1].", &ids[..2], &page).is_none());
     }
 }

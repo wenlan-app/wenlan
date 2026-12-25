@@ -375,16 +375,11 @@ impl MemoryDB {
                 "page writes are fenced during truth cutover".to_string(),
             ));
         }
-        let permit = crate::truth_adapter::page_write_permit(self, id)
-            .await?
-            .ok_or_else(|| {
-                WenlanError::Conflict(
-                    "page_review_required: review this page before renaming".to_string(),
-                )
-            })?;
-        // Missing roots are valid DB-only installation states. Existing
-        // projections are writable only after the automatic-reader permit.
-        let projection = if visible.title == title {
+        // A page whose lines are not backed by its sources can still be
+        // renamed, like it can be rewritten. Its file waits for the permit.
+        let permit = crate::truth_adapter::page_write_permit(self, id).await?;
+        // Missing roots are valid DB-only installation states.
+        let projection = if visible.title == title || permit.is_none() {
             None
         } else if let Some(path) = knowledge_path {
             match std::fs::symlink_metadata(path) {
@@ -618,7 +613,7 @@ impl MemoryDB {
                 })?;
             }
 
-            if projection_before.is_some() {
+            if let (Some(_), Some(permit)) = (&projection_before, &permit) {
                 let page = page_for_title_rename_on_connection(&conn, id).await?;
                 let latest_projection = projection
                     .as_ref()
@@ -635,7 +630,7 @@ impl MemoryDB {
                     .as_ref()
                     .expect("projection snapshot requires a session")
                     .locked()
-                    .write_page_permitted(&permit, &page)?;
+                    .write_page_permitted(permit, &page)?;
                 let expected_file = projection_before
                     .as_ref()
                     .and_then(|(path, _)| Path::new(path).file_name())

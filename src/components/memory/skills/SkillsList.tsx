@@ -139,7 +139,7 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
+export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team, teamOnly = false }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
   readonly onOpenPlugin?: (key: string, skill?: string) => void;
@@ -165,6 +165,8 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   /** Team skills (UX-SKILL-SHARE-3): the owner's shared ones, by name, for
    *  their chip; and the team tiles after the person's own (received, or
    *  shared and no longer held), under All only and outside the counts. */
+  /** A team's side: only its tiles, none of the person's own lines. */
+  readonly teamOnly?: boolean;
   readonly team?: { readonly name?: string; readonly shared?: readonly TeamSkillsSharedRow[]; readonly tiles: readonly TeamSkillEntry[]; readonly received?: TeamRulesReceived };
 }) {
   const { t, i18n } = useTranslation();
@@ -183,7 +185,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   // What the person just removed, then what the review list still holds Undo for (a skill that is back has no line).
   const removedNote = useRemovedNote();
   // A skill removed from one tool may still be in another: its line goes only once it is back where it was removed from.
-  const removedLines = [
+  const removedLines = teamOnly ? [] : [
     ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, folders: note.folders, tools: note.tool ? [targetDisplayName(note.tool)] : [], undoUnavailable: note.undoUnavailable, byHand: false, recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
     ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending, byHand: !!line.by_hand })),
   ].filter((line) => line.byHand || (line.tools.length === 0
@@ -207,7 +209,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   ].sort((a, b) => a.skill.name.localeCompare(b.skill.name));
   // A skill with no tile of its own, or whose tile shows it waits for an answer, keeps its Undo here.
   const recentAnswers = done.filter((line) => !!line.answer && line.at >= openedAt);
-  const otherUpdates = done.filter((line) => line.answer && line.at >= openedAt ? false : line.answer === "dismissed" ? true : !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
+  const otherUpdates = teamOnly ? [] : done.filter((line) => line.answer && line.at >= openedAt ? false : line.answer === "dismissed" ? true : !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
   // A tool's chip shows the skills that tool has; an every-tool skill counts for every tool.
   const has = (tool: string) => (entry: typeof entries[number]) => {
     if (entry.kind === "local") return entry.skill.tools.some((id) => targetDisplayName(id) === tool);
@@ -251,7 +253,8 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
       {note && (!note.waitingSkill || waiting(note.waitingSkill)) && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       {!listState && <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />}
       {/* Cached files can be filtered by tool without counting as personal tiles. */}
-      {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips bundled={bundled} all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
+      {/* A team's side shows its few tiles without chips: they would count only some of them. */}
+      {!teamOnly && (entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips bundled={bundled} all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
         everywhere={sharedCount ?? entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
         tools={tools.map(([name, id]) => {
@@ -270,7 +273,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
       </ul>
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
       {showBundles && <BundledSkills rows={pluginSkills} query={query} tool={shownFilter} onOpen={onOpenPlugin} />}
-      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
+      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0 || (team?.tiles.length ?? 0) > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>

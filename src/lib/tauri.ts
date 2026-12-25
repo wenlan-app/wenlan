@@ -2389,6 +2389,10 @@ export interface TeamRulesReceivedTeam {
   url: string;
   fetched_at?: string | null;
   reachable: boolean;
+  /** This computer has not asked the server yet, so `reachable` says nothing. */
+  not_asked?: boolean;
+  /** The link this computer joined with stopped working (UX-TEAM-MEMBER-8). */
+  link_ended?: boolean;
   /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
   scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[];
     /** The approved version received: the owner or an admin locks on it from here (UX-RULE-SHARE-8). */ revision?: string | null;

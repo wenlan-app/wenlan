@@ -72,7 +72,7 @@ import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
 import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
-import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
+import { sideTileListMemory, TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
 import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
@@ -555,8 +555,8 @@ export default function Main({
   };
   const pageSelectionsRef = useRef(new Map<string, MarkdownEditorSelection>());
   const readingPositions = noteReadingPositionsFor(pageSelectionsRef.current);
-  // The Skills and Rules lists keep their filters and search while a tile is open as a tab.
-  const [tileListMemory] = useState<TileListMemory>(() => new Map());
+  // The Skills and Rules lists keep their filters and search while a tile is open as a tab, per side.
+  const [tileListMemories] = useState(() => new Map<string, TileListMemory>());
   const [readyEditorView, setReadyEditorView] = useState<View | null>(null);
   const [readySourceView, setReadySourceView] = useState<View | null>(null);
   const [sourceLibraryState, setSourceLibraryState] = useState<SourceLibraryState>({ search: "", filter: "all" });
@@ -1500,7 +1500,7 @@ export default function Main({
       updateHistory([], []);
       pageSelectionsRef.current.clear();
       readingPositions.clear();
-      tileListMemory.clear();
+      tileListMemories.clear();
       setOwnershipNotice(null);
       setSecondaryOpen(false);
       setExampleWorkspaceEpoch(value => value + 1);
@@ -2050,7 +2050,7 @@ export default function Main({
 
   return (
     <ScopeProvider value={scope}>
-    <TileListMemoryContext.Provider value={tileListMemory}>
+    <TileListMemoryContext.Provider value={sideTileListMemory(tileListMemories, scope.team?.key ?? SCOPE_PRIVATE)}>
     <ReferenceNavigationProvider
       onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
       onOpenMemory={(sourceId) => navigateTo({ kind: "memory", sourceId })}

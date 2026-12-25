@@ -62,6 +62,13 @@ export type TeamGroup = {
  *  and so does one just started here. A team whose server is elsewhere and
  *  that this person owns (`status.remote`) is theirs to manage from here,
  *  even before it has a Space. */
+/** Whether two addresses name the same team server: the scheme and a
+ *  trailing slash aside, as `teamGroups` matches a membership to its shares. */
+export function sameTeamServer(a: string, b: string): boolean {
+  const bare = (url: string) => url.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "").toLowerCase();
+  return bare(a) === bare(b);
+}
+
 export function teamGroups(
   shares: readonly SharedStatus[] | undefined,
   status: TeamStatus | undefined,

@@ -10,7 +10,7 @@
 // a tile too (UX-SKILL-SHARE-4): its tab shows each file now and after, with
 // Accept and Not now. Once accepted, the owner's skill says whose change the
 // team's copy holds, and Update asks before replacing it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import { Button } from "../settings/primitives";
 import type { TFunction } from "i18next";
@@ -25,6 +25,7 @@ import { confirmAction } from "../../../lib/confirmAction";
 import { CommandText } from "../../../web/CommandText";
 import { DetailReadingFrame } from "../DetailLayout";
 import { useTeamStatus } from "../sharing/team";
+import { DirectoryMark, directoryName } from "./PluginSkillList";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { skillBodyText } from "./RulesNeedYou";
 import { offeredBy, ReceivedStateLines, receivedUpdated, receivedWhen, useReceivedTeamRules, receivedTeamUnreachable } from "./RulesStoreList";
@@ -65,7 +66,7 @@ export function teamSkillRefusal(t: TFunction, error: unknown, name: string, spa
 
 /** The team this computer hosts and the skills its owner shares with it.
  *  A team managed on a server elsewhere shares from there: none here. */
-export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean; settled: boolean } {
+export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean; settled: boolean; retry: () => void } {
   const host = useTeamStatus({ enabled });
   const hosting = enabled && Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY, queryFn: teamSkillsShared, enabled: hosting, retry: false });
@@ -75,8 +76,10 @@ export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: s
     rows: hosting ? shared.data?.skills : undefined,
     offers: hosting ? shared.data ? shared.data.offers ?? [] : undefined : undefined,
     spaces: hosting ? [...host.data?.spaces ?? []].sort((a, b) => a.localeCompare(b)) : [],
-    failed: host.isError || (hosting && shared.isError && shared.data === undefined),
-    settled: !enabled || (host.isSuccess && (!hosting || shared.data !== undefined)),
+    // Failed only when nothing was ever read: a failed refresh keeps what was shown.
+    failed: (host.isError && host.data === undefined) || (hosting && shared.isError && shared.data === undefined),
+    settled: !enabled || (host.data !== undefined && (!hosting || shared.data !== undefined)),
+    retry: () => void (host.isError && host.data === undefined ? host.refetch() : shared.refetch()),
   };
 }
 
@@ -154,11 +157,17 @@ export function RefusedSkillLines({ received, teams }: { readonly received: Team
 /** One team tile in the Skills grid. */
 export function TeamSkillTile({ entry, onOpen }: { readonly entry: TeamSkillEntry; readonly onOpen: () => void }) {
   const { t } = useTranslation();
+  const id = useId();
+  // As the person's own skill tiles: a mark, the name, and the chips under it; the description is read out.
+  // A skill's name reads as a title; an offered change's line ("Change to …") stays as written.
   return <li className="skills-list-tile" data-skill={entry.name} data-team data-received={entry.received ? true : undefined}>
-    <button type="button" className="skills-tile-button" aria-label={t("rulesSetup.store.teamSkill.open", { name: entry.name, team: entry.chip })} onClick={onOpen}>
-      <span className="skills-tile-title" title={entry.name}>{entry.name}</span>
-      {entry.description && <span className="skills-tile-description" title={entry.description}>{entry.description}</span>}
-      <span className="skills-tile-tags"><span className="skills-tile-tag" data-team>{entry.chip}</span>{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</span>
+    <button type="button" className="skills-tile-button" aria-label={t("rulesSetup.store.teamSkill.open", { name: entry.name, team: entry.chip })} aria-describedby={entry.description ? id : undefined} onClick={onOpen}>
+      <DirectoryMark name={entry.name} skill />
+      <span className="skills-tile-copy">
+        <span className="skills-tile-title" title={entry.name}>{/\s/u.test(entry.name) ? entry.name : directoryName(entry.name)}</span>
+        {entry.description && <span id={id} className="sr-only">{entry.description}</span>}
+        <span className="skills-tile-tags"><span className="skills-tile-tag" data-team>{entry.chip}</span>{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</span>
+      </span>
     </button>
   </li>;
 }

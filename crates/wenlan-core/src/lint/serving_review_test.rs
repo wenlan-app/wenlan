@@ -261,6 +261,7 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/pages/recent"),
         (Method::Get, "/api/pages/recent-changes"),
         (Method::Get, "/api/pages"),
+        (Method::Get, "/api/pages/odd"),
         (Method::Post, "/api/pages/search"),
         (Method::Post, "/api/pages/export"),
         (Method::Get, "/api/pages/orphan-links"),

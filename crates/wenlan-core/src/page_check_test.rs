@@ -96,6 +96,9 @@ fn a_page_that_mostly_names_no_source_is_found() {
         "The baker keeps these tools close by [1]:\n\n- a wide steel scraper\n- a digital scale",
         "師傅說「酵頭四小時後達到高峰。」[1]",
         "The full schedule is kept at https://example.com/bread",
+        "The sourdough starter peaks after four hours. [[mem_1a2b3c4d5e6f]]",
+        "The sourdough starter peaks after four hours (source: merged_1a2b3c4d).",
+        "The sourdough starter peaks after four hours [[bakery::/notes/starter.md::0]].",
     ] {
         assert_eq!(uncited_sentences(cited).0, 0, "{cited}");
     }

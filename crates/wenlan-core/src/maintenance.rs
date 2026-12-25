@@ -36,7 +36,6 @@ pub enum MaintenanceStage {
     OrphanInventory,
     CrossSpaceDiscovery,
     StalePage,
-    Overview,
 }
 
 impl MaintenanceStage {
@@ -46,7 +45,6 @@ impl MaintenanceStage {
         Self::OrphanInventory,
         Self::CrossSpaceDiscovery,
         Self::StalePage,
-        Self::Overview,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -56,15 +54,14 @@ impl MaintenanceStage {
             Self::OrphanInventory => "orphan_inventory",
             Self::CrossSpaceDiscovery => "cross_space_discovery",
             Self::StalePage => "stale_page",
-            Self::Overview => "overview",
         }
     }
 
-    /// True for the stages that rewrite pages with a model. The others only
+    /// True for the stage that rewrites pages with a model. The others only
     /// detect work (review cards, orphan labels) from what is already
     /// stored, so they run in both steep modes.
     pub const fn needs_model(self) -> bool {
-        matches!(self, Self::StalePage | Self::Overview)
+        matches!(self, Self::StalePage)
     }
 }
 
@@ -92,7 +89,6 @@ pub struct MaintenanceTickResult {
     pub stale_human_cards: usize,
     pub stale_human_queued: usize,
     pub orphan_labels_checked: usize,
-    pub overview_refreshed: usize,
     pub discovery_cards_emitted: usize,
     pub retro_expected_card_volume: usize,
     pub retro_cards_emitted: usize,
@@ -431,37 +427,6 @@ pub async fn run_maintenance_stage_slice(
                     retryable = true;
                 }
             }
-        }
-        MaintenanceStage::Overview => {
-            let Some(provider) = llm.filter(|provider| provider.is_available()) else {
-                paused = true;
-                return Ok(MaintenanceSliceReport {
-                    stage,
-                    result,
-                    selected,
-                    progressed,
-                    more,
-                    retryable,
-                    paused,
-                    work,
-                });
-            };
-            selected = true;
-            let overview = crate::synthesis::overview::refresh_overview_page(
-                db,
-                provider,
-                prompts,
-                "maintenance",
-                knowledge_path,
-            )
-            .await?;
-            if let Some(reason) = overview.discard_reason {
-                return Err(WenlanError::Llm(format!(
-                    "Overview was not updated: {reason}"
-                )));
-            }
-            progressed = overview.wrote;
-            result.overview_refreshed = usize::from(overview.wrote);
         }
     }
 
@@ -1210,13 +1175,6 @@ mod tests {
         assert_eq!(
             db.list_stale_pages("source_updated").await.unwrap().len(),
             1
-        );
-        assert!(
-            db.find_active_page_id_by_title("Overview")
-                .await
-                .unwrap()
-                .is_none(),
-            "the stale stage must not also run Overview"
         );
         assert!(
             db.get_pending_refinements().await.unwrap().is_empty(),
