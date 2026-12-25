@@ -61,10 +61,14 @@ the release could have changed:
   total alone says little: the same release scores differently twice, and one
   full run notices only a drop of about 7 in 26.
 - A paid run waits for the maintainer's yes, each time.
-- The replay cannot see an AI that stops saving, which is what the 20 chats are
-  for.
-- Not ready yet: the replay is not built, the 20-chat runs have no command, and
-  the full run's command has not been proven in a paid run. Until a run exists,
+- The replay runs on the maintainer's Mac, because its chats are private: ask the
+  benchmark thread, or run `./bench replay OLD NEW` in `~/Repos/wenlan-bench-trial`.
+  It takes a minute or two. When it says something is worse, look at each item
+  before holding a release: a tie can fall either way.
+- The replay cannot see whether an AI saves, or uses what it is given. The 20
+  chats are for that.
+- Not ready yet: the 20-chat runs have no command, and the full run's command
+  has not been proven in a paid run. Until a run exists,
   the release thread says it was not checked.
 
 ## Every week
