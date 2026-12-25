@@ -4532,7 +4532,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Put it back, on the Skills page, in `wenlan rules review` and in
   `wenlan undo`; Put it back restores that tool's copy only. Use in all tools puts it back and ends the leave-out. A
   copy whose Wenlan write was cut off is put back; a tool whose own folder is
-  gone gets nothing back. Qi-Xuan chose "Leave it out of that tool",
+  gone gets nothing back. A skill saved in Wenlan is told and put back the same
+  way, its last copy too; a later change still goes to the other tools, and Put
+  it back gives the current text. Qi-Xuan chose "Leave it out of that tool",
   2026-12-11.
   Tests named `ux_skill_46_*`, among them those in `walk_fixes_tests.rs`.
 - **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
