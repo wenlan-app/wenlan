@@ -25,6 +25,8 @@ pub struct MemoryProjects {
     /// because the system held the folder back and neither Wenlan nor Codex
     /// remembers its project.
     unsure: BTreeSet<(String, MemoryProject)>,
+    /// Memories, with the project, whose name is only their folder's own.
+    guessed: BTreeSet<(String, MemoryProject)>,
     /// Every folder the system held back in this read.
     held_folders: Vec<String>,
     /// The one spelling of a name that differs only in capitals, by its
@@ -57,6 +59,12 @@ impl MemoryProjects {
     /// system held back: shown, never sorted or filed by.
     pub fn is_unsure(&self, id: &str, project: &MemoryProject) -> bool {
         self.unsure.contains(&(id.to_string(), project.clone()))
+    }
+
+    /// Whether nothing but a folder's own name puts memory `id` in `project`:
+    /// "src" or "app" can be anybody's, so no Space is chosen by it.
+    pub fn is_guess(&self, id: &str, project: &MemoryProject) -> bool {
+        self.is_unsure(id, project) || self.guessed.contains(&(id.to_string(), project.clone()))
     }
 
     fn spelled(&self, project: MemoryProject) -> MemoryProject {
@@ -137,10 +145,14 @@ impl MemoryProjects {
             }
         }
         self.noted = folded;
-        self.unsure = std::mem::take(&mut self.unsure)
-            .into_iter()
-            .map(|(id, project)| (id, self.spelled(project)))
-            .collect();
+        let respelled = |names: &BTreeSet<(String, MemoryProject)>| {
+            names
+                .iter()
+                .map(|(id, project)| (id.clone(), self.spelled(project.clone())))
+                .collect()
+        };
+        let (unsure, guessed) = (respelled(&self.unsure), respelled(&self.guessed));
+        (self.unsure, self.guessed) = (unsure, guessed);
     }
 }
 
@@ -195,6 +207,7 @@ fn memory_projects_with(
         learned: Vec::new(),
         looked: !looks.is_none(),
         unsure: BTreeSet::new(),
+        guessed: BTreeSet::new(),
         held_folders: Vec::new(),
         spelling: BTreeMap::new(),
     };
@@ -284,11 +297,11 @@ fn memory_projects_with(
             }
         }
         let named = (id.clone(), found.project.clone());
-        if found.held {
-            out.unsure.insert(named);
-        } else {
-            certain.insert(named);
-        }
+        match (found.held, found.guessed) {
+            (true, _) => out.unsure.insert(named),
+            (false, true) => out.guessed.insert(named),
+            (false, false) => certain.insert(named),
+        };
         out.noted
             .entry(id.clone())
             .or_default()

@@ -1364,6 +1364,59 @@ async fn facts_split_from_one_list_with_a_long_intro_are_not_repeats_of_each_oth
 }
 
 #[tokio::test]
+async fn a_note_from_a_folder_that_is_gone_goes_in_its_projects_space() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.create_space("orchard", None, false).await.unwrap();
+    on(&db).await;
+    let codex = |text: &str, folder: &str| {
+        let mut memory = memory(text);
+        memory.tool = MemoryTool::Codex;
+        memory.cwd = Some(dir.path().join(folder));
+        memory
+    };
+    // An earlier note, read while its folder was still there.
+    let earlier = codex("The orchard gate opens at six.", "worktree-7");
+    let key = gates::memory_key(&earlier);
+    db.set_ai_memory_decided(&key, "MEMORY.md", &Decided::Already)
+        .await
+        .unwrap();
+    db.set_ai_memory_projects(&[(key, "orchard".into())])
+        .await
+        .unwrap();
+    let writer = keep(&db);
+    let model = Judge::new(false);
+    follow_with_facts(
+        &db,
+        Some(model.as_ref()),
+        &writer,
+        seen(vec![
+            earlier,
+            codex("Lore: the orchard build signs every release.", "worktree-7"),
+            codex("Lore: the shed build signs nothing at all.", "other-9"),
+        ]),
+        &wenlan_core::db::derived_space::SpaceFacts::nothing_shared(),
+    )
+    .await
+    .unwrap();
+    let written = writer.2.lock().unwrap();
+    let space_of = |words: &str| {
+        let wrote = written.iter().find(|w| w.content.contains(words));
+        wrote.expect("written").space.clone()
+    };
+    assert_eq!(
+        space_of("orchard build"),
+        WriteSpaceTarget::Named("orchard".into())
+    );
+    assert_eq!(space_of("shed build"), WriteSpaceTarget::Uncategorized);
+}
+
+#[tokio::test]
 async fn a_project_whose_conversations_name_two_folders_is_never_guessed_into_a_space() {
     let _one = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
@@ -1555,6 +1608,7 @@ async fn conflict_holds_only_named_point_and_gone_does_not_release_it() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
             id: "mem_release".into(),
@@ -1803,6 +1857,7 @@ async fn conflict_with_page_does_not_hold_point() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Page,
             id: "page".into(),
@@ -2022,6 +2077,7 @@ async fn conflict_with_gone_point_records_no_hold() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
             id: "gone".into(),
@@ -2066,6 +2122,7 @@ async fn conflict_with_forgotten_point_records_no_hold() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
             id: "mem_release".into(),
@@ -2126,6 +2183,7 @@ async fn conflict_with_replaced_point_records_no_hold() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
             id: "mem_release".into(),
@@ -2187,6 +2245,7 @@ async fn cross_space_replacement_does_not_block_conflict_hold() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
             id: "mem_release".into(),
@@ -2250,6 +2309,7 @@ async fn conflict_with_a_preference_the_person_confirmed_records_no_hold() {
         },
         personal: true,
         space: None,
+        in_scope: 1,
         candidates: vec![Candidate {
             kind: CandidateKind::Point,
             id: "mem_pref".into(),
