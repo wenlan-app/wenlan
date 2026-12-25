@@ -642,7 +642,7 @@ pub(crate) fn citation_claim_groups(
         entry.0.insert(owner);
         entry.1 |= citations.iter().any(|c| {
             c.occurrence as usize == index + 1
-                && c.checked_by.is_none()
+                && !(c.status == "verified" && c.checked_by.is_some())
                 && c.shares_words()
                 && c.score < 0.5
         });
