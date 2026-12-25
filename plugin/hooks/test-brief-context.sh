@@ -18,6 +18,7 @@ import http.server, json, os, sys, time
 base = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
+        if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
         n = int(self.headers.get("content-length") or 0)
         open(os.path.join(base, "request"), "wb").write(self.rfile.read(n))
         open(os.path.join(base, "headers"), "w").write(str(self.headers))
@@ -176,6 +177,8 @@ done
 # A slow answer still means Wenlan is there; a tool turned off hears nothing.
 : >"$tmpbase/slow"
 slow=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$slow" | grep -Fq 'call recall for it'
+slow=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
 printf '%s' "$slow" | grep -Fq 'call recall for it'
 : >"$tmpbase/refuse"
 refused=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" bash "$HOOK")

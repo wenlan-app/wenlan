@@ -546,8 +546,8 @@ and wait for evidence that people need them.
 - **UX-WHO-14** `shipped` Claude Code and Codex look in Wenlan before they
   answer about something you decided, planned or told an AI tool earlier, and
   use the newest answer. They are told this at the start of each chat once their
-  Wenlan hooks are set up, in a folder with no Space too. Test (that they are
-  told) `plugin/hooks/test-brief-context.sh`.
+  Wenlan hooks are set up, in a folder with no Space too; Codex hooks set up
+  before need `wenlan setup` again. Test (that they are told) `plugin/hooks/test-brief-context.sh`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each

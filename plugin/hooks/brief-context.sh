@@ -94,6 +94,8 @@ if os.environ["WENLAN_BRIEF_SPACE"]:
     try:
         body = ask("/api/brief", 1, {"topic": None, "space": os.environ["WENLAN_BRIEF_SPACE"]})
         up = True
+    except socket.timeout:
+        up = True  # Slow, but there: a tool the person turned off is refused at once.
     except Exception:
         pass
 unread = 0
@@ -104,7 +106,7 @@ if not os.environ.get("WENLAN_SPACE"):
         up = True
         unread = int(waiting.get("unread") or 0) if waiting.get("state") == "waiting" else 0
     except socket.timeout:
-        up = True  # Slow, but there: a tool the person turned off is refused at once.
+        up = True
     except Exception:
         pass
 brief = body.get("brief") or {}
