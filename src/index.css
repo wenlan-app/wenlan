@@ -4265,6 +4265,10 @@ p.entity-error {
 .mem-toast-icon svg { width: 14px; height: 14px; }
 .mem-toast-action { flex-shrink: 0; padding: 0; border: 0; background: none; color: inherit; font: 600 13px/1.4 var(--mem-font-body); cursor: pointer; }
 .mem-toast-action:hover { text-decoration: underline; }
+/* A message with steps and two buttons: the text keeps the full width, the buttons go under it. */
+.mem-toast-stacked { flex-wrap: wrap; row-gap: 8px; }
+.mem-toast-stacked .mem-toast-content { flex: 1 1 calc(100% - 24px); }
+.mem-toast-stacked > button:first-of-type { margin-inline-start: auto; }
 
 /* Quick Capture: the Markdown editor scrolls inside the fixed window; state
    lines sit between it and the bottom bar. */

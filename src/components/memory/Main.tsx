@@ -10,6 +10,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { teamLabel } from "./sharing/sharing";
+import { useTeamStatus } from "./sharing/team";
 import {
   listMemoriesRich,
   getAiMemoryImport,
@@ -258,6 +260,9 @@ interface ParkedSide {
   readonly tab: "home" | "pages" | "activity";
 }
 type PageDraft = Extract<View, { kind: "page-draft" }>;
+
+/** The one message a New page on the hosted team shows; a new press replaces it. */
+const TEAM_NEW_PAGE_TOAST = "team-new-page";
 
 export default function Main({
   initialView,
@@ -879,9 +884,34 @@ export default function Main({
   };
   // With the new sidebar, a new page on a team's side goes in a Space of the
   // team this person may write in: with none, it is refused, never Private.
+  // The team this computer hosts takes new pages by publishing them from
+  // Private: one message says so and stays until closed, and its button
+  // starts the page in Private. A team turned off here can't be published to,
+  // so the message says to turn it on first.
+  const hostedTeamStatus = useTeamStatus({ enabled: !!teamSide?.hosted });
+  const refuseTeamNewPage = (hosted: boolean) => {
+    if (!hosted || !teamSide) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+    const team = teamLabel(t, teamSide.team);
+    const off = !!hostedTeamStatus.data && !hostedTeamStatus.data.listening;
+    const newPageInPrivate = () => {
+      const draft: View = { kind: "page-draft", space: null };
+      if (!newSidebarOn) { scope.setScope(SCOPE_PRIVATE); navigateToRef.current(draft); }
+      else if (workspaceSide.current === SCOPE_PRIVATE) navigateToRef.current(draft);
+      else switchSideRef.current(SCOPE_PRIVATE, undefined, true);
+    };
+    toast.error(t(off ? "sidebar.teamOffNoNewPage" : "sidebar.teamHasNoSpace", { team }), {
+      id: TEAM_NEW_PAGE_TOAST,
+      duration: Infinity,
+      action: off
+        ? { label: t("sidebar.openTeamSettings"), onClick: () => navigateToRef.current({ kind: "settings", section: "team" }) }
+        : { label: t("sidebar.newPageInPrivate"), onClick: newPageInPrivate },
+      cancel: { label: t("common.close"), onClick: () => {} },
+      classNames: { toast: "mem-toast-stacked", cancelButton: "mem-toast-action" },
+    });
+  };
   const refusesTeamDraft = (next: View): boolean => {
     if (!newSidebarOn || !teamSide || next.kind !== "page-draft" || next.space || next.draftId || next.sessionKey != null) return false;
-    toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam"));
+    refuseTeamNewPage(teamSide.hosted);
     return true;
   };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
@@ -1491,7 +1521,8 @@ export default function Main({
     };
     return { isGone, tabs: tabs.filter(tab => !isGone(tab.view)) };
   };
-  const switchSide = (key: string, onRefused?: () => void) => {
+  // `newPage`: once the side shows, a new page starts there.
+  const switchSide = (key: string, onRefused?: () => void, newPage = false) => {
     if (key === workspaceSide.current) { scope.setScope(key); return; }
     if (movingNoteRef.current) return;
     movingNoteRef.current = true;
@@ -1527,7 +1558,10 @@ export default function Main({
       scope.setScope(key);
       // Back with no history left ends where it did on that side, not on the other side's Activity.
       setActiveTab(kept?.tab ?? "home");
-      if (!inSettings) {
+      if (newPage) {
+        focusPrimaryGroup();
+        showView({ kind: "page-draft", space: null, sessionKey: ++nextDraftSessionRef.current });
+      } else if (!inSettings) {
         focusPrimaryGroup();
         // A team shown for the first time in this window opens on its Activity;
         // a side shown before goes back to what it showed.
@@ -1537,6 +1571,10 @@ export default function Main({
       settled();
     }, () => { settled(); onRefused?.(); }, true);
   };
+  const switchSideRef = useRef(switchSide);
+  switchSideRef.current = switchSide;
+  // The hosted team's New page message belongs to the side it was shown on.
+  useEffect(() => { toast.dismiss(TEAM_NEW_PAGE_TOAST); }, [side]);
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window
   // goes back to the side they belong to; if that side is gone, they stay open.
@@ -2143,7 +2181,7 @@ export default function Main({
                 : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
               // The owner writes in every Space of the team, so an empty list
               // means the team has none yet, not that this person may not write.
-              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam")); return; }
+              if (teamSide && createSpace === null) { refuseTeamNewPage(teamSide.hosted && scope.teamWritable.length === 0); return; }
               navigateTo({
                 kind: "page-draft",
                 space: createSpace,

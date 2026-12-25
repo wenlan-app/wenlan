@@ -15,7 +15,7 @@ import { clearPendingPairingCode } from "../../lib/pairingLink";
 import { setExperiment } from "../../lib/experiments";
 import Main from "./Main";
 import { editorViewFromTextbox, installCodeMirrorDomPolyfills, replaceDocument } from "./editor/editorTestUtils";
-import { toast } from "sonner";
+import { toast, Toaster } from "sonner";
 
 const testScope = vi.hoisted(() => ({ value: null as import("./team/scope").ScopeState | null }));
 vi.mock("./team/scope", async (original) => {
@@ -1659,16 +1659,94 @@ describe("Main search", () => {
     expect(list).toHaveAttribute("data-directory-tab", tab);
   });
 
-  it("tells an owner to share a Space when their team has none", async () => {
+  /** The hosted team's side, a Private side the switch shows, and the message's spy. */
+  function hostedTeamSide(listening: string | null) {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
-    const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
-    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
+    vi.mocked(teamStatus).mockImplementation(async () => ({ members: [], spaces: [], listening }) as never);
+    const team = { key: "hosted", hosted: true, team: { id: "t1", name: "Acme" }, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    const privateSide = { teams: [team], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => true, teamWritable: [] };
+    // Choosing Private shows Private, as the real side switch does.
+    const setScope = vi.fn((key: string) => { if (key === "private") testScope.value = privateSide; });
+    testScope.value = { teams: [team], team, setScope, teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
     const error = vi.spyOn(toast, "error");
+    const press = (call = 0) => act(() => (error.mock.calls[call]![1] as unknown as { action: { onClick: () => void } }).action.onClick());
+    return { privateSide, setScope, error, press };
+  }
+
+  it("shows the hosted team's owner one New page message that stays until closed, and starts the page in Private in one press", async () => {
+    const { setScope, error, press } = hostedTeamSide("127.0.0.1:7879");
     const user = userEvent.setup();
+    render(<Toaster />);
     renderMain();
-    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
-    expect(error).toHaveBeenCalledWith("This team has no Space yet. Share one of your Spaces with the team first.");
+    await waitFor(() => expect(teamStatus).toHaveBeenCalled());
+    for (let i = 0; i < 4; i += 1) await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(error).toHaveBeenLastCalledWith(
+      "A new page for Acme starts in Private. Write it there, then on the page choose Share with people…, With Acme, and Publish to Acme.",
+      expect.objectContaining({ duration: Infinity, action: { label: "New page in Private", onClick: expect.any(Function) }, cancel: expect.objectContaining({ label: "Close" }) }),
+    );
+    await waitFor(() => expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1));
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
+    press();
+    await waitFor(() => expect(setScope).toHaveBeenCalledWith("private"));
+    expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-space", "none");
+    error.mockRestore();
+  });
+
+  it("tells the owner to turn the hosted team on first when it is off here, in the same one message", async () => {
+    const { error } = hostedTeamSide(null);
+    const user = userEvent.setup();
+    render(<Toaster />);
+    renderMain();
+    await waitFor(() => expect(teamStatus).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(error).toHaveBeenLastCalledWith(
+      "Acme is off on this computer. Turn it on in Settings, Team, before you publish a page to it.",
+      expect.objectContaining({ duration: Infinity, action: { label: "Open Team settings", onClick: expect.any(Function) } }),
+    );
+    expect(new Set(error.mock.calls.map(([, options]) => (options as { id?: string } | undefined)?.id))).toEqual(new Set(["team-new-page"]));
+    await waitFor(() => expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1));
+    error.mockRestore();
+  });
+
+  it("a New page in Private pressed once Private shows opens the page at once, and nothing more later", async () => {
+    const { privateSide, error, press } = hostedTeamSide("127.0.0.1:7879");
+    const user = userEvent.setup();
+    const { rerenderMain } = renderMain();
+    await waitFor(() => expect(teamStatus).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    testScope.value = privateSide;
+    rerenderMain();
+    await waitFor(() => expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument());
+    press();
+    expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-draft-id", "new");
+    await user.click(screen.getByRole("button", { name: "Draft back" }));
+    await waitFor(() => expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Open wiki" }));
+    expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
+    error.mockRestore();
+  });
+
+  it("a New page in Private whose side switch is refused leaves nothing to start later", async () => {
+    const { privateSide, setScope, error, press } = hostedTeamSide("127.0.0.1:7879");
+    const user = userEvent.setup();
+    const { rerenderMain } = renderMain();
+    await waitFor(() => expect(teamStatus).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Open home" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    // A draft whose save is refused holds the switch back.
+    await user.click(screen.getByRole("button", { name: "Resume draft" }));
+    expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-draft-id", "draft-resume");
+    draftFlushMock.mockResolvedValue(false);
+    press();
+    await waitFor(() => expect(draftFlushMock).toHaveBeenCalled());
+    expect(setScope).not.toHaveBeenCalled();
+    expect(screen.getByTestId("page-draft-editor")).toHaveAttribute("data-draft-id", "draft-resume");
+    // Private shown later, by another switch, starts no page.
+    draftFlushMock.mockResolvedValue(true);
+    testScope.value = privateSide;
+    rerenderMain();
+    await waitFor(() => expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument());
     error.mockRestore();
   });
 
