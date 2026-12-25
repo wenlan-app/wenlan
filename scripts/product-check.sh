@@ -248,7 +248,9 @@ if ((YOURS)); then
   fi
 fi
 
-python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" \
+published=()
+((PUBLISH)) && published=(--published)
+python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" ${published[@]+"${published[@]}"} \
   --catches "$REPO/scripts/product_check_catches.json" >/dev/null
 log "page: $OUT/scorecard.md"
 # Astra (through Codex) adds look-and-wording notes to the page; never a pass or fail.
@@ -304,10 +306,11 @@ print((("worse: " + ", ".join(d["worse"]) + "; ") if d["worse"] else "")
     [[ -z $GH && -x $g ]] && GH=$g
   done
   if [[ -n $sha && -n $GH ]]; then
-    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
-      -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
-      && "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$found_state" \
-        -f context=product-check/found -f description="${found:0:140}" >>"$LOGF" 2>&1 \
+    # What it found goes first: without it the night counts as missed.
+    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$found_state" \
+      -f context=product-check/found -f description="${found:0:140}" >>"$LOGF" 2>&1 \
+      && "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
+        -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
       && log "published: commit statuses on $sha" || log "could not post the commit status (the daily alarm will say so)"
   else
     log "no gh or no commit: the daily alarm will say the check did not run"

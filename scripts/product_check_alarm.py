@@ -48,11 +48,11 @@ def decide(statuses, now, hours=30):
     return True, "The nightly product check ran %.0f hours ago: %s." % (age, desc)
 
 
-def newly_broken(statuses):
-    """What the last run says got worse, or None. Known gaps alone are on the page."""
-    found = sorted((s for s in statuses if s.get("context") == FOUND), key=lambda s: s["created_at"])
-    desc = (found[-1].get("description") or "") if found else ""
-    return desc if desc.startswith("worse:") else None
+def newly_broken(statuses, now, hours=30):
+    """What the nights of the last `hours` say got worse, newest first."""
+    found = [s for s in statuses if s.get("context") == FOUND and now - parse(s["created_at"]) <= hours * 3600]
+    found.sort(key=lambda s: s["created_at"], reverse=True)
+    return [s["description"] for s in found if (s.get("description") or "").startswith("worse:")]
 
 
 def gh(path):
@@ -71,11 +71,10 @@ def main(argv=None):
         statuses += gh("repos/%s/commits/%s/statuses?per_page=100" % (args.repo, c["sha"]))
     ok, msg = decide(statuses, time.time(), args.hours)
     print(msg)
-    worse = newly_broken(statuses) if ok else None
+    worse = newly_broken(statuses, time.time(), args.hours)
     if worse:
-        print("Something got worse since the run before (%s)." % worse)
-        return 3
-    return 0 if ok else 1
+        print("Something got worse since the night before (%s)." % "; ".join(worse))
+    return 1 if not ok else 3 if worse else 0
 
 
 if __name__ == "__main__":

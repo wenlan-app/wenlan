@@ -141,6 +141,7 @@ LINES = [
 ]
 
 PROBE = "pc-probe"
+CHECK_FAILED = "The check itself failed"
 
 # Settings that send AI tools' folders somewhere other than HOME. Left set, a
 # scratch run would read and write the real folders they name.
@@ -322,13 +323,13 @@ CLAUDE_SKILLS = ".claude/skills"
 RULE_FILES = {
     "claude-code": ".claude/CLAUDE.md", "codex": ".codex/AGENTS.md", "gemini-cli": ".gemini/GEMINI.md",
     "cursor": ".cursor/rules/wenlan.mdc", "opencode": ".config/opencode/AGENTS.md",
-    "copilot-cli": ".copilot/copilot-instructions.md", "antigravity": ".gemini/antigravity/GEMINI.md",
-    "muse-code": ".muse/AGENTS.md",
+    "copilot-cli": ".copilot/copilot-instructions.md", "antigravity": ".gemini/config/GEMINI.md",
+    "muse-code": ".config/muse/AGENTS.md",
 }
 
 
-def spreads(s, stale, seconds=90):
-    """Waits for a change to spread with nobody asking; `stale` lists where it has not
+def spreads(s, stale, seconds=200):
+    """Waits (Wenlan looks every two minutes) for a change to spread with nobody asking; `stale` lists where it has not
     arrived. Only then asks for a sync, to tell "slow or stuck" from "never":
     (still missing, whether the sync was needed)."""
     if wait_until(lambda: not stale(), seconds):
@@ -372,7 +373,7 @@ def add_rule(s):
         return PARTLY, "A rule line added in Claude Code reached the other tools only after a sync was asked for.", proof
     if asks > 0:
         return PARTLY, "A rule line added in Claude Code spread, but Wenlan also asked a question.", proof
-    return TRUE, "A rule line added in Claude Code reached every other tool, with nothing pressed.", proof
+    return TRUE, ("A rule line added in Claude Code reached %s, with nothing pressed." % tool_names(others)), proof
 
 
 def add_skill(s):
@@ -417,9 +418,7 @@ def add_skill(s):
 
 def rule_files(s):
     out = []
-    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/rules/wenlan.mdc",
-                ".config/opencode/AGENTS.md", ".copilot/copilot-instructions.md",
-                ".gemini/antigravity/GEMINI.md", ".muse/AGENTS.md"):
+    for rel in RULE_FILES.values():
         p = os.path.join(s.home, rel)
         if os.path.isfile(p):
             out.append(p)
@@ -436,9 +435,9 @@ def edit_rule(s):
     path = os.path.join(s.home, CLAUDE_RULES)
     new = line.replace("say which file", "always say which file")
     text = open(path).read()
+    asks_before = {i.get("id") for i in s.review_items()}
     with open(s.guard(path), "w") as f:
         f.write(text.replace(line, new))
-    asks_before = {i.get("id") for i in s.review_items()}
     others = [p for p in holders if not p.endswith(CLAUDE_RULES)]
     stale, pushed = spreads(s, lambda: [os.path.relpath(p, s.home) for p in others if new not in open(p).read()])
     new_asks = [i for i in s.review_items() if i.get("id") not in asks_before]
@@ -1955,7 +1954,7 @@ def run(args):
         try:
             status, summary, proof = JOURNEYS[name](s)
         except Exception as e:  # a broken step is unchecked, never a pass
-            status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
+            status, summary, proof = UNCHECKED, CHECK_FAILED + ": %s" % str(e)[:300], []
         results[name] = {"status": status, "summary": summary, "proof": proof}
         print("%-18s %-9s %s" % (name, status, summary))
     os.makedirs(args.out, exist_ok=True)
@@ -1991,22 +1990,32 @@ def strict(rows):
     return worst([r["status"] for r in rows])
 
 
-def got_worse(rows, out):
-    """Lines a setup did better on the last time it tried them, from the earlier
-    runs beside this one."""
-    earlier = [p for p in glob.glob(os.path.join(os.path.dirname(os.path.abspath(out)), "*", "scorecard.json"))
-               if os.path.dirname(p) < os.path.abspath(out)]
+def got_worse(runs, out):
+    """Checks that did better the last time a published night tried them, or that
+    now fail to run at all: the ids of their lines."""
     last = {}
-    for p in sorted(earlier):
+    for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(out)), "*", "scorecard.json"))):
+        if os.path.dirname(p) >= os.path.abspath(out):
+            continue
         with open(p) as f:
-            for r in json.load(f).get("lines", []):
-                for setup, status in (r.get("per_setup") or {}).items():
-                    if status not in (None, UNCHECKED):
-                        last[r["id"], setup] = status
+            night = json.load(f)
+        # A run by hand, of another build, says nothing about main.
+        for setup, seen in (night.get("journeys") or {}).items() if night.get("published") else ():
+            last.setdefault(setup, {}).update((c, x) for c, x in seen.items() if x != UNCHECKED)
     rank = [NOT_YET, PARTLY, TRUE]
-    return [r["id"] for r in rows if any(
-        now in rank and (r["id"], setup) in last and rank.index(now) < rank.index(last[r["id"], setup])
-        for setup, now in r["per_setup"].items())]
+    worse = set()
+    for r in runs:
+        for c, j in r["journeys"].items():
+            now, before = j["status"], last.get(r["setup"], {}).get(c)
+            crashed = now == UNCHECKED and j["summary"].startswith(CHECK_FAILED) and before != NOT_YET
+            if before and (crashed or (now in rank and rank.index(now) < rank.index(before))):
+                worse.add(c)
+    return lines_of(worse)
+
+
+def lines_of(journeys):
+    journeys = set(journeys)
+    return [x["id"] for x in LINES if journeys & set(x["checks"])]
 
 
 def line_status(line, runs, missing=()):
@@ -2068,8 +2077,8 @@ def page(args):
     md.append("%d of %d promises kept as far as checked, %d partly, %d not yet, %d not checked."
               % tuple([sum(1 for p in promises if p["status"] == TRUE), len(promises)]
                       + [sum(1 for p in promises if p["status"] == k) for k in (PARTLY, NOT_YET, UNCHECKED)]))
-    broken = [r["id"] for r in rows if r["status"] == NOT_YET]
-    worse = got_worse(rows, args.out)
+    broken = lines_of(c for r in runs for c, j in r["journeys"].items() if j["status"] == NOT_YET)
+    worse = got_worse(runs, args.out)
     if worse:
         md += ["", "**Worse than last time:** " + " ".join(r["text"] for r in rows if r["id"] in worse)]
     if missing:
@@ -2087,6 +2096,8 @@ def page(args):
     md += ["- %s: %s" % ("True" if x["status"] == TRUE else names[x["status"]], x["text"]) for x in stories]
     md.append("")
     md.append("Your catches with a permanent check: %d of %d." % (len(catches) - len(unmapped), len(catches)))
+    red = sum(1 for c in catches if c.get("seen_red"))
+    md.append("Seen to fail on a release that had the problem: %d of those %d." % (red, len(catches) - len(unmapped)))
     for c in catches:
         if c.get("check"):
             got = [r["journeys"].get(c["check"], {}).get("status") for r in runs]
@@ -2102,7 +2113,8 @@ def page(args):
         f.write("\n".join(md) + "\n")
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
-                   "broken": broken, "worse": worse,
+                   "broken": broken, "worse": worse, "published": args.published,
+                   "journeys": {r["setup"]: {c: j["status"] for c, j in r["journeys"].items()} for r in runs},
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
     print("\n".join(md))
 
@@ -2207,6 +2219,7 @@ def main(argv=None):
     p = sub.add_parser("page")
     p.add_argument("--out", required=True)
     p.add_argument("--catches")
+    p.add_argument("--published", action="store_true", help="main's nightly run: later nights are compared with it")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
     j = sub.add_parser("judge")
