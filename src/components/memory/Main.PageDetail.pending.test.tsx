@@ -864,8 +864,30 @@ describe("Main published PageDetail navigation guards", () => {
       expect(shell.dataset.side).toBe("team");
       await pickSide(user, "Private");
       expect(await screen.findAllByTestId("page-detail")).toHaveLength(2);
+      // The review list holds Private's items: opened from the menu bar panel
+      // on a team's side, the window goes to Private first, and Back returns
+      // to what Private showed.
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(shell.dataset.side).toBe("team"));
+      act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "review" } }));
+      expect(await screen.findByRole("button", { name: "Review's Activity link" })).toBeInTheDocument();
+      expect(shell.dataset.side).toBeUndefined();
+      await screen.findByRole("button", { name: /^Showing Private/ });
+      await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+      expect(await screen.findAllByTestId("page-detail")).toHaveLength(2);
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
+
+  it("a window opened at the review list starts on Private, though the team was chosen last", () => sideTest(async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    window.history.replaceState(null, "", "#/review");
+    try {
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Private/ });
+      expect(screen.queryByTestId("activity-feed")).toBeNull();
+      expect(localStorage.getItem("wenlan-scope")).toBe("team:t1");
+    } finally { window.history.replaceState(null, "", window.location.pathname); }
+  }));
 
   it("a refresh on a team's side gives Private back its own tabs and the one it showed, and shows none of them on the team", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");

@@ -1449,7 +1449,7 @@ export default function Main({
   const trayPanelNavigateRef = useRef<(target: TrayPanelTarget) => void>(() => {});
   trayPanelNavigateRef.current = (target) => {
     if (target.kind === "page") navigateTo({ kind: "page", pageId: target.pageId });
-    else if (target.kind === "review") navigateTo({ kind: "distill-review" });
+    else if (target.kind === "review") openReviewList();
   };
   useEffect(() => {
     const unlisten = listen<TrayPanelTarget>("tray-panel-navigate", ({ payload }) => {
@@ -1534,7 +1534,7 @@ export default function Main({
     };
     return { isGone, tabs: tabs.filter(tab => !isGone(tab.view)) };
   };
-  const switchSide = (key: string, onRefused?: () => void) => {
+  const switchSide = (key: string, onRefused?: () => void, arrive?: View) => {
     if (key === workspaceSide.current) { scope.setScope(key); return; }
     if (movingNoteRef.current) return;
     movingNoteRef.current = true;
@@ -1570,17 +1570,31 @@ export default function Main({
       scope.setScope(key);
       // Back with no history left ends where it did on that side, not on the other side's Activity.
       setActiveTab(kept?.tab ?? "home");
-      if (!inSettings) {
+      if (!inSettings || arrive) {
         focusPrimaryGroup();
         // A team shown for the first time in this window opens on its Activity;
-        // a side shown before goes back to what it showed.
-        showView(key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
-          : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
+        // a side shown before goes back to what it showed. A screen asked for
+        // from outside opens over it, and Back goes there.
+        const landing: View = key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
+          : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" };
+        if (arrive && !inSettings) updateHistory([...viewHistoryRef.current, landing], []);
+        showView(arrive ?? landing);
       }
       keepParkedSides();
       settled();
     }, () => { settled(); onRefused?.(); }, true);
   };
+  // The review list holds Private's items, so opened from outside this window
+  // (the menu bar panel, a link) it opens on Private, the way the side switch
+  // goes there; a save that refuses keeps the person where they are.
+  const openReviewList = () => {
+    const review: View = { kind: "distill-review" };
+    if (!scope.team) navigateTo(review);
+    else if (newSidebarOn) switchSide(SCOPE_PRIVATE, undefined, review);
+    else { scope.setScope(SCOPE_PRIVATE); navigateTo(review); }
+  };
+  const openReviewListRef = useRef(openReviewList);
+  openReviewListRef.current = openReviewList;
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window
   // goes back to the side they belong to; if that side is gone, they stay open.
@@ -1869,7 +1883,7 @@ export default function Main({
         });
       };
       if (target.kind === "page") open({ kind: "page", pageId: target.pageId });
-      else if (target.kind === "review") open({ kind: "distill-review" });
+      else if (target.kind === "review") openReviewListRef.current();
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
       else if (target.kind === "activity") open({ kind: "activity" });
