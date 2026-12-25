@@ -653,8 +653,10 @@ and wait for evidence that people need them.
   that no longer holds is replaced by a newer one of the same kind in the
   same Space, never deleted for its age. A preference is the person's across
   everything, so each night is shown the ones already kept from every thing.
-  Where it goes. What the night keeps goes in the Space of its conversation,
-  except a Space shared with other people (a team's, or one shared by folder
+  Where it goes. What the night keeps goes in the Space of its conversation
+  (its label's, else the one its repository's conversation is recorded under,
+  else the one its folder points at when nobody else reads it, else that of
+  the thing's other conversations), except a Space shared with other people (a team's, or one shared by folder
   with someone else): it goes there only when something you set up ties the
   conversation to it (a repository tied to the Space, a folder mapped to it,
   a repository named like it, or a folder inside the Space's shared folder).
@@ -1456,7 +1458,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   folder a Space covers as that Space, and Codex chats are one group. One no tool
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
-  project is remembered after its folder is deleted. Deleted work folders are grouped
+  project is remembered after its folder is deleted. A new note goes in the
+  Space named like its project, also when its folder is gone, but never in a
+  Space shared with other people and never by a guessed name. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
   in capitals ("Savoir", "savoir") are one project, spelled as its topics were
   sorted under, else as its Space is, else as most of its memories were noted.

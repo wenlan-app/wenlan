@@ -8,7 +8,8 @@
 //! - A rewrite keeps exactly the Space of what it takes the place of
 //!   ([`rewrite_space`]); never "whatever the default is".
 //! - A new write from a conversation goes to the Space the conversation's
-//!   label named, else the repository's or the thing's other conversations',
+//!   label named, else the one its repository's conversation is recorded
+//!   under, else its folder's, else the thing's other conversations',
 //!   else the default Space. But a Space shared with other people (a team's,
 //!   or one shared by folder) is written only when a fact the person set up
 //!   backs that Space for the conversation ([`SpaceFacts::backs`]); a label
@@ -190,7 +191,7 @@ impl SpaceFacts {
     }
 
     /// The Space `spaces.toml` gives a folder.
-    pub(crate) fn mapped_space(&self, folder: &Path) -> Option<String> {
+    pub fn mapped_space(&self, folder: &Path) -> Option<String> {
         let file = self.spaces_file.as_deref()?;
         wenlan_types::folder_space::mapped_space(folder, file, self.home.as_deref())
     }
@@ -262,8 +263,14 @@ pub struct Place<'a> {
 
 impl MemoryDB {
     /// The Space a conversation points at, before the sharing check: its
-    /// label, else its repository's or the thing's other conversations'.
-    async fn conversation_candidate(&self, place: &Place<'_>) -> Option<String> {
+    /// label, else the one its repository's conversation is recorded under,
+    /// else its folder's when nobody else reads that one, else the thing's
+    /// other conversations'.
+    async fn conversation_candidate(
+        &self,
+        facts: &SpaceFacts,
+        place: &Place<'_>,
+    ) -> Option<String> {
         if !place.label.is_empty() {
             return Some(place.label.to_string());
         }
@@ -271,12 +278,31 @@ impl MemoryDB {
             .cwd
             .and_then(crate::conversation_intake::repo_root_of)
             .is_some();
-        self.dream_point_space(place.thing_id, place.session_id, in_repo)
-            .await
-            .unwrap_or_else(|error| {
-                log::warn!("[things] a Space for {}: {error}", place.thing_id);
-                None
-            })
+        let recorded = |thing_id: &'_ str| {
+            let thing_id = thing_id.to_string();
+            async move {
+                self.dream_point_space(&thing_id, place.session_id, in_repo)
+                    .await
+                    .unwrap_or_else(|error| {
+                        log::warn!("[things] a Space for {thing_id}: {error}");
+                        None
+                    })
+            }
+        };
+        // No thing: only what this conversation itself is recorded under.
+        if let Some(space) = recorded("").await {
+            return Some(space);
+        }
+        if let Some(cwd) = place.cwd.filter(|cwd| !cwd.is_empty()) {
+            if let Some(space) = self
+                .derived_folder_space(facts, Path::new(cwd))
+                .await
+                .filter(|space| facts.is_shared(space) == Some(false))
+            {
+                return Some(space);
+            }
+        }
+        recorded(place.thing_id).await
     }
 
     /// Whether a write may go to `space` for a conversation that ran in
@@ -363,7 +389,7 @@ impl MemoryDB {
         facts: &SpaceFacts,
         place: &Place<'_>,
     ) -> (WriteSpaceTarget, Option<String>) {
-        let space = match self.conversation_candidate(place).await {
+        let space = match self.conversation_candidate(facts, place).await {
             Some(space) => Some(space),
             None => match self.get_default_space().await {
                 Ok(default) => default.map(|space| space.name),
