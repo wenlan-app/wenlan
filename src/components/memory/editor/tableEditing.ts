@@ -45,6 +45,8 @@ export interface TableEditingOptions {
   labels(): TableLabels;
   /** What else a cell understands: hidden marks, links, the `[[` menu. */
   cellExtensions(page: EditorView): Extension;
+  /** The page takes no change for now, so a cell must not show one it would lose. */
+  held?(page: EditorView): boolean;
 }
 
 const tableOptions = Facet.define<TableEditingOptions, TableEditingOptions | null>({
@@ -401,6 +403,8 @@ class TableEditor {
         extensions: [
           Prec.high(keymap.of(this.cellKeys())),
           options.cellExtensions(view),
+          EditorState.transactionFilter.of((transaction) =>
+            transaction.docChanged && !transaction.annotation(fromPage) && options.held?.(view) ? [] : transaction),
           cellLanguage,
           EditorView.editorAttributes.of({ class: "cm-md-cell-editor" }),
           EditorView.lineWrapping,
@@ -410,6 +414,10 @@ class TableEditor {
           EditorView.contentAttributes.of({ "aria-label": options.labels().cell(spot.row + 1, spot.column + 1) }),
           EditorView.domEventHandlers({
             beforeinput: (event) => {
+              if (options.held?.(view)) {
+                event.preventDefault();
+                return true;
+              }
               if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
               event.preventDefault();
               this.onPage(event.inputType === "historyUndo" ? undo : redo);
@@ -467,8 +475,10 @@ class TableEditor {
   /** Puts the caret in a cell and opens it. */
   goTo(table: TableModel, row: number, column: number, place: "start" | "end" | { x: number; y?: number }): void {
     const { view } = this;
-    if (column >= table.rows[row].cells.length) this.dispatch(fillRow(view.state, table, row, column));
-    else {
+    if (column >= table.rows[row].cells.length) {
+      if (this.isHeld()) return;
+      this.dispatch(fillRow(view.state, table, row, column));
+    } else {
       const cell = table.rows[row].cells[column];
       view.dispatch({ selection: { anchor: place === "end" ? cell.to : cell.from }, filter: false });
     }
@@ -523,9 +533,13 @@ class TableEditor {
     this.change(table, action, spot);
   }
 
+  private isHeld(): boolean {
+    return !!this.view.state.facet(tableOptions)?.held?.(this.view);
+  }
+
   private change(table: TableModel, action: TableAction, spot: TableSpot): boolean {
     const spec = changeFor(this.view.state, table, action, spot);
-    if (!spec || !editable(this.view.state)) return true;
+    if (!spec || !editable(this.view.state) || this.isHeld()) return true;
     this.onPage(() => this.dispatch(spec));
     this.reveal();
     return true;

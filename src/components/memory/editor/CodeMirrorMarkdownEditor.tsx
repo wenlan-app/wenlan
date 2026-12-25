@@ -687,6 +687,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             writingPresentation(),
             markdownBlocks({
               labels: () => tableLabelsRef.current,
+              held: (page) => fixNowBusy(page.state),
               cellExtensions: (page) => [
                 linkCompletion(),
                 wikiLinks(cellReferences(latestLinksRef.current.context)),
