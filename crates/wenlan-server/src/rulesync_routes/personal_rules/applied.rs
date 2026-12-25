@@ -1951,7 +1951,7 @@ async fn recheck(state: &SharedState) -> Result<(), ServerError> {
 
 /// The ones of `lines` that were read where they came from, a page or a
 /// preference, and are not the person's own words there. One whose origin is
-/// not on record any more is left alone.
+/// not on record any more, or whose page was reworded since, is left alone.
 pub(crate) async fn not_their_words(
     db: &wenlan_core::db::MemoryDB,
     lines: Vec<AutoLine>,
@@ -1970,8 +1970,8 @@ pub(crate) async fn not_their_words(
         } else {
             match states.iter().flat_map(|s| &s.lines).find(|l| l.id == id) {
                 Some(rule) if db.get_page(&rule.source_page_id).await?.is_some() => {
-                    let wrote = wenlan_core::rule_evidence::skill_line_ai_wrote;
-                    !wrote(db, &mut reads, rule).await?
+                    let ais = wenlan_core::rule_evidence::quotes_an_ai_sentence;
+                    !ais(db, &mut reads, rule).await?
                 }
                 _ => true,
             }

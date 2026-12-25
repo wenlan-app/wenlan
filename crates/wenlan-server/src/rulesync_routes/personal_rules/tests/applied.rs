@@ -963,6 +963,7 @@ async fn ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more() {
     const SAID: &str = "I want one question at a time.";
     const WORDED: &str = "Robin prefers tools without lock-in.";
     const UNKNOWN: &str = "Every claim names its file and line.";
+    const REWORDED: &str = "Never push on a Friday afternoon.";
     let scratch = Scratch::new(true).await;
     for (id, text, typed) in [("mem_said", SAID, true), ("mem_ai", WORDED, false)] {
         let mut metadata = std::collections::HashMap::new();
@@ -992,29 +993,38 @@ async fn ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more() {
             "id": "rule-7", "kind": "rule", "text": on_page, "source_page_id": page,
             "source_page_title": "Page 7", "source_revision": 1, "source_revision_at": 1,
             "source_quote": on_page, "person_edited": false, "general": true,
+        }, {
+            // The page says it differently now: nobody can tell who wrote it.
+            "id": "rule-8", "kind": "rule", "text": REWORDED, "source_page_id": page,
+            "source_page_title": "Page 7", "source_revision": 1, "source_revision_at": 1,
+            "source_quote": REWORDED, "person_edited": false, "general": true,
         }],
     });
     let state = serde_json::from_value(state).unwrap();
     scratch.db.set_space_rules_state(&state).await.unwrap();
     let mut from_page = page_rule(&on_page, "rules-page", 1);
     from_page.rule_id = "rule-7".into();
+    let mut reworded = page_rule(REWORDED, "rules-page", 2);
+    reworded.rule_id = "rule-8".into();
     let f = page_rules_moved_fixture();
     let rules = vec![
         preference_rule(SAID, "mem_said", 1),
         preference_rule(WORDED, "mem_ai", 2),
         from_page,
+        reworded,
         page_rule(UNKNOWN, "page-gone", 1),
     ];
     assert!(matches!(
         add(&f, rules, None),
-        AutoOutcome::Applied { count: 4, .. }
+        AutoOutcome::Applied { count: 5, .. }
     ));
 
     let lines = f.setup.lines_to_recheck().unwrap().unwrap();
-    assert_eq!(lines.len(), 4, "the person's own lines are not asked about");
+    assert_eq!(lines.len(), 5, "the person's own lines are not asked about");
     let failing = applied::not_their_words(&scratch.db, lines).await.unwrap();
-    let texts: Vec<_> = failing.iter().map(|line| line.text.as_str()).collect();
-    assert_eq!(texts, [WORDED, &on_page]);
+    let mut texts: Vec<_> = failing.iter().map(|line| line.text.as_str()).collect();
+    texts.sort_unstable();
+    assert_eq!(texts, [&on_page, WORDED]);
 
     let render = &fixture_rule_renderer;
     let generated = crate::skill_grow::tfl(&["One rule.".to_string()]);
@@ -1034,7 +1044,7 @@ async fn ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more() {
         panic!("{taken_out:?}");
     };
     f.setup.mark_rechecked().unwrap();
-    for kept in [SAID, UNKNOWN, "One rule."] {
+    for kept in [SAID, UNKNOWN, REWORDED, "One rule."] {
         assert!(shared(&f).contains(kept), "{kept}");
     }
     assert!(!shared(&f).contains(WORDED) && !shared(&f).contains(&on_page));
