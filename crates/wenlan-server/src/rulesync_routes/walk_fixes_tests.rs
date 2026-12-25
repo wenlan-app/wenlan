@@ -305,6 +305,30 @@ fn ux_skill_46_a_shared_skill_removed_by_hand_from_one_tool_is_left_out_there() 
         .find(|row| row.name == "cite")
         .unwrap();
     assert_eq!(row.left_out, ["claudecode"]);
+    // It is told once, however many syncs ran, and Undo puts back that copy.
+    let told = f.setup.removed_by_hand_lines().unwrap();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].by_hand);
+    assert_eq!(
+        (told[0].name.as_str(), &told[0].tools[..]),
+        ("cite", &["Claude Code".to_owned()][..])
+    );
+    let undone = f
+        .setup
+        .undo_removed_by_hand(&told[0].id, fixture_skill_renderer)
+        .unwrap();
+    assert_eq!(undone.tools, ["Claude Code"]);
+    assert_eq!(f.text(".claude/skills/cite/SKILL.md"), CITE);
+    assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
+    assert!(f
+        .setup
+        .undo_removed_by_hand(&told[0].id, fixture_skill_renderer)
+        .is_err());
+    // Moved out of the tool, it is left out again.
+    let cite = f.setup.home.join(".claude/skills/cite");
+    fs::rename(cite, f.setup.home.join("cite")).unwrap();
+    assert!(f.sync_with("").blocked.is_empty());
+    assert_eq!(f.setup.removed_by_hand_lines().unwrap().len(), 1);
     // Use in all tools puts it back, and no tool is left out any more.
     let (result, elsewhere) = crate::rulesync_registry::share_tool_skills(
         &f.setup,

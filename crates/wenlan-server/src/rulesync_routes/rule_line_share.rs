@@ -150,7 +150,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
     let wire = &card.wire;
     if wire.reason_code != Some(Code::UnverifiedRule)
         || wire.kind != PullbackKind::Conflict
-        || card.paths.len() != 1
+        || card.paths.len() != 1 && !card.same_edit
         || !card.share_plans.is_empty()
         || !wire.removed.is_empty()
         || !wire.leaves_shared.is_empty()
@@ -185,11 +185,13 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
     let Kind::Rule { target, .. } = &manifest.delivered.get(path)?.kind else {
         return None;
     };
-    if manifest.master.overrides.contains_key(target)
-        || manifest
-            .scope_reviews
-            .values()
-            .any(|review| review.path == *path)
+    if card.paths.iter().any(|path| {
+        matches!(&manifest.delivered.get(path).map(|delivery| &delivery.kind),
+            Some(Kind::Rule { target, .. }) if manifest.master.overrides.contains_key(target))
+    }) || manifest
+        .scope_reviews
+        .values()
+        .any(|review| card.paths.contains(&review.path))
     {
         return None;
     }
@@ -899,6 +901,241 @@ mod tests {
     fn refused(plain: &str, with: &str) {
         assert!(plain_list_item(plain), "{plain:?}");
         assert!(!plain_list_item(with), "{with:?}");
+    }
+
+    /// Every tool's rules file with the same lines added.
+    fn add_everywhere(f: &Fixture, added: &str) {
+        for path in [CLAUDE, CODEX] {
+            f.write(path, &format!("{}{added}", f.text(path)));
+        }
+    }
+
+    #[test]
+    fn ux_skill_55_the_same_change_in_two_tools_is_one_question() {
+        for action in [
+            PullbackAction::AllTools,
+            PullbackAction::ToolOnly,
+            PullbackAction::Revert,
+        ] {
+            let f = Fixture::new();
+            f.adopt_from_plan();
+            let before = [f.text(CLAUDE), f.text(CODEX)];
+            add_everywhere(&f, "\n# Deploys\n\nAsk before a deploy.\n");
+            let after = [f.text(CLAUDE), f.text(CODEX)];
+            let cards = f.sync_with("").proposals;
+            assert_eq!(cards.len(), 1, "{cards:?}");
+            assert_eq!(cards[0].files, [CLAUDE, CODEX]);
+            assert_eq!(cards[0].diff.matches("+Ask before a deploy.").count(), 1);
+            let answer = PullbackDecision {
+                id: cards[0].id.clone(),
+                action,
+                file: None,
+            };
+            let left = f
+                .setup
+                .review_using(&answer, |root, manifest| f.sync_review(root, manifest))
+                .unwrap();
+            assert!(left.proposals.is_empty(), "{action:?}: {left:?}");
+            assert!(left.blocked.is_empty(), "{action:?}: {left:?}");
+            let now = [f.text(CLAUDE), f.text(CODEX)];
+            match action {
+                PullbackAction::Revert => assert_eq!(now, before),
+                PullbackAction::ToolOnly => assert_eq!(now, after),
+                // A shared line sits above each tool's own lines.
+                _ => {
+                    for (text, own) in now.iter().zip(["Claude only.", "Codex only."]) {
+                        assert_eq!(text.matches("Ask before a deploy.").count(), 1);
+                        assert!(text.contains(own));
+                    }
+                }
+            }
+            let shared = f.setup.load().unwrap().unwrap().master.shared;
+            assert_eq!(
+                shared.contains("Ask before a deploy."),
+                action == PullbackAction::AllTools
+            );
+            assert!(f.sync_with("").written.is_empty());
+        }
+    }
+
+    #[test]
+    fn ux_skill_55_the_same_plain_line_in_two_tools_is_shared_once() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        add_everywhere(&f, "- Use pnpm, not npm.\n");
+        assert!(share(&f).answered);
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert_eq!(shared_lines(&manifest).len(), 1);
+        assert_eq!(
+            manifest
+                .master
+                .shared
+                .matches("- Use pnpm, not npm.")
+                .count(),
+            1
+        );
+        for path in [CLAUDE, CODEX] {
+            assert_eq!(f.text(path).matches("- Use pnpm, not npm.").count(), 1);
+        }
+        assert!(f.sync_with("").proposals.is_empty());
+    }
+
+    #[test]
+    fn ux_skill_55_the_same_reworded_rule_in_two_tools_is_one_question() {
+        for action in [
+            PullbackAction::AllTools,
+            PullbackAction::ToolOnly,
+            PullbackAction::Revert,
+        ] {
+            let f = Fixture::new();
+            f.adopt_from_plan();
+            let before = [f.text(CLAUDE), f.text(CODEX)];
+            for path in [CLAUDE, CODEX] {
+                f.write(path, &f.text(path).replace("One rule.", "One better rule."));
+            }
+            let after = [f.text(CLAUDE), f.text(CODEX)];
+            let cards = f.sync_with("").proposals;
+            assert_eq!(cards.len(), 1, "{cards:?}");
+            assert_eq!(cards[0].files, [CLAUDE, CODEX]);
+            assert_eq!(cards[0].leaves_shared, [CLAUDE, CODEX]);
+            let answer = PullbackDecision {
+                id: cards[0].id.clone(),
+                action,
+                file: None,
+            };
+            let left = f
+                .setup
+                .review_using(&answer, |root, manifest| f.sync_review(root, manifest))
+                .unwrap();
+            assert!(left.proposals.is_empty(), "{action:?}: {left:?}");
+            assert!(left.blocked.is_empty(), "{action:?}: {left:?}");
+            let expected = if action == PullbackAction::Revert {
+                before
+            } else {
+                after
+            };
+            assert_eq!([f.text(CLAUDE), f.text(CODEX)], expected, "{action:?}");
+            let master = f.setup.load().unwrap().unwrap().master;
+            assert_eq!(
+                master.shared.contains("One better rule."),
+                action == PullbackAction::AllTools
+            );
+            assert!(master.overrides.is_empty(), "{action:?}");
+            assert!(f.sync_with("").proposals.is_empty());
+        }
+    }
+
+    #[test]
+    fn ux_skill_55_a_different_rewording_in_each_tool_asks_which_one() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        for (path, with) in [(CLAUDE, "One better rule."), (CODEX, "One other rule.")] {
+            f.write(path, &f.text(path).replace("One rule.", with));
+        }
+        let cards = f.sync_with("").proposals;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(cards[0].reason_code, Some(Code::CompetingRules));
+        assert_eq!(cards[0].diff.matches("-One rule.").count(), 2);
+    }
+
+    /// The same words under another heading are another rule.
+    #[test]
+    fn ux_skill_55_the_same_line_under_another_heading_is_not_the_same_change() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        add_everywhere(&f, "\n# Deploys\n\nFirst.\n\n# Git\n\nFirst.\n");
+        let id = f.sync_with("").proposals[0].id.clone();
+        f.setup
+            .review_using(
+                &PullbackDecision {
+                    id,
+                    action: PullbackAction::AllTools,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        for (path, heading) in [(CLAUDE, "# Deploys\n\n"), (CODEX, "# Git\n\n")] {
+            f.write(
+                path,
+                &f.text(path)
+                    .replace(heading, &format!("{heading}- Ask first.\n")),
+            );
+        }
+        let cards = f.sync_with("").proposals;
+        assert!(cards.iter().all(|card| card.files.len() == 1), "{cards:?}");
+        // Neither tool loses its line.
+        share(&f);
+        for path in [CLAUDE, CODEX] {
+            assert!(f.text(path).contains("- Ask first."), "{path}");
+        }
+    }
+
+    /// Putting the old words back by hand answers the question.
+    #[test]
+    fn ux_skill_55_the_old_words_put_back_by_hand_end_the_question() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let before = [CLAUDE, CODEX].map(|path| (path, f.text(path)));
+        for (path, text) in &before {
+            f.write(path, &text.replace("One rule.", "One better rule."));
+        }
+        assert_eq!(f.sync_with("").proposals.len(), 1);
+        for (path, text) in &before {
+            f.write(path, text);
+        }
+        let cards = f.sync_with("").proposals;
+        assert!(cards.is_empty(), "{cards:?}");
+        for (path, text) in &before {
+            assert_eq!(&f.text(path), text, "{path}");
+        }
+    }
+
+    /// A subheading used twice still names two places.
+    #[test]
+    fn ux_skill_55_the_same_subheading_under_two_headings_is_two_places() {
+        let before = "# Git\n## Rules\n- One.\n# Deploys\n## Rules\n- One.\n";
+        let placed = |after: &str| {
+            super::super::placed_changes(
+                before,
+                &super::super::line_changes(before, after).unwrap(),
+            )
+            .unwrap()
+        };
+        assert_ne!(
+            placed(&before.replacen("- One.", "- Two.", 1)),
+            placed("# Git\n## Rules\n- One.\n# Deploys\n## Rules\n- Two.\n"),
+        );
+    }
+
+    /// An answer reaches only the tools its card named.
+    #[test]
+    fn ux_skill_55_an_answer_leaves_a_tool_its_card_did_not_show() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let edit =
+            |path: &str| f.write(path, &f.text(path).replace("One rule.", "One better rule."));
+        edit(CLAUDE);
+        let shown = f.sync_with("").proposals.remove(0);
+        assert_eq!(shown.files, [CLAUDE]);
+        edit(CODEX);
+        let both = f.sync_with("").proposals.remove(0);
+        assert_eq!(both.files, [CLAUDE, CODEX]);
+        assert_ne!(both.id, shown.id);
+        let left = f
+            .setup
+            .review_using(
+                &PullbackDecision {
+                    id: shown.id,
+                    action: PullbackAction::Revert,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        assert!(f.text(CLAUDE).contains("One rule."));
+        assert!(f.text(CODEX).contains("One better rule."));
+        assert_eq!(left.proposals[0].files, [CODEX]);
     }
 
     #[test]

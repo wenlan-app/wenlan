@@ -146,10 +146,35 @@ fn rule_items(setup: &Setup) -> Result<Vec<RulesReviewItem>> {
     }).collect())
 }
 
+/// Several tools got the very same edit, so one answer covers them.
+fn same_edit(card: &PullbackCard) -> bool {
+    card.files.len() > 1
+        && matches!(
+            card.reason_code,
+            Some(Code::ScopeEdit | Code::UnverifiedRule)
+        )
+}
+
+fn tool_names(card: &PullbackCard) -> String {
+    let names: Vec<&str> = card
+        .files
+        .iter()
+        .filter_map(|file| tool_for_path(Path::new(file)))
+        .map(|target| target.tool.display_name())
+        .collect();
+    super::share::tool_list(&names)
+}
+
 fn reason(item: &RulesReviewItem) -> String {
     let RulesReviewContent::ToolEdit { card } = &item.content else {
         return "A proposed rule change needs your review.".into();
     };
+    if same_edit(card) {
+        return format!(
+            "The same change was made in the rules files of {}.",
+            tool_names(card)
+        );
+    }
     if card.files.len() != 1 {
         return "Several tools changed the same rule.".into();
     }
@@ -197,7 +222,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
     let RulesReviewContent::ToolEdit { card } = &item.content else {
         return Ok(None);
     };
-    if card.files.len() != 1
+    if card.files.len() != 1 && !same_edit(card)
         || matches!(
             card.reason_code,
             Some(Code::RuleFileRemoved | Code::ReadWhenNeededEdit)
@@ -219,7 +244,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         return Ok(None);
     };
     let mut only_changed_lines = false;
-    let (before, after) = if let Some(scope) = manifest.scope_reviews.get(&item.id) {
+    let (before, after) = if let Some(scope) = scope_reviews_on_card(&manifest, &item.id)?.first() {
         if item.answers.contains(&PullbackAction::Revert)
             && rulesync_layers::only_personal(base)? != scope.before
         {
@@ -282,7 +307,11 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         id: item.id.clone(),
         token: String::new(),
         reason: reason(item),
-        tool: tool.tool.display_name().into(),
+        tool: if same_edit(card) {
+            tool_names(card)
+        } else {
+            tool.tool.display_name().into()
+        },
         before,
         after,
         answers,

@@ -4527,7 +4527,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that tool is still there and no write or Undo of Wenlan's own was cut off
   in that folder, is another stated reason: Wenlan leaves it out of that tool
   and does not put it back, and the tile says "Not in <tool> because you
-  removed it there." Use in all tools puts it back and ends the leave-out. A
+  removed it there." It is also told once, for as long as any removal can be
+  undone: "You deleted <skill> in <tool>, so Wenlan leaves it out there." with
+  Put it back, on the Skills page, in `wenlan rules review` and in
+  `wenlan undo`; Put it back restores that tool's copy only. Use in all tools puts it back and ends the leave-out. A
   copy whose Wenlan write was cut off is put back; a tool whose own folder is
   gone gets nothing back. Qi-Xuan chose "Leave it out of that tool",
   2026-12-11.
@@ -4894,7 +4897,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   suggests 1 change to your shared rules"); the tools it reaches are named under
   it, and "other text changed" when it also edits text the count leaves out. The
   same proposal made twice is one row, and an answer covers both. A change
-  that waits for a tool's rule file shows Undo like one that went through. On a
+  that waits for a tool's rule file shows Undo like one that went through. The very
+  same edit made in several tools' rules files (the same lines added and removed under the same heading)
+  is one question that names those tools, needs no choice of file, and one answer
+  covers them all; a plain added line in several files is shared by itself, told
+  once. On a
   phone the filter chips wrap onto more lines; none is cut off. An AI tool's
   waiting skill has Update in all tools or Use in all tools, See changes, and
   Leave it out on its own row, beside its reason, the tools it updates, the also-waiting line and any line
@@ -4907,7 +4914,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   earlier skill in the tools; the same text saved again waits for an answer. Undo refuses a later skill change or a new
   waiting suggestion. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
-  Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
+  Tests `ux_skill_55_the_same_change_in_two_tools_is_one_question`,
+  `ux_skill_55_the_same_plain_line_in_two_tools_is_shared_once`,
+  `ux_skill_55_the_same_reworded_rule_in_two_tools_is_one_question`,
+  `ux_skill_55_a_different_rewording_in_each_tool_asks_which_one`,
+  `ux_skill_55_the_same_line_under_another_heading_is_not_the_same_change`,
+  `ux_skill_55_an_answer_leaves_a_tool_its_card_did_not_show`,
+  `UX-SKILL-55: the same change in two tools is one question that names both, with no file to choose`,
+  `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
   `UX-SKILL-55: a yes turned off as outdated stays off while it is checked again`,
   `UX-SKILL-55: a rule card says when plain text changed too, beside the rules it counts`,

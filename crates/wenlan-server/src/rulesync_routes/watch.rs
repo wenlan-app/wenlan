@@ -972,6 +972,21 @@ mod tests {
     }
 
     #[test]
+    fn rulesync_watch_old_words_put_back_by_hand_end_the_question() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let before = f.text(CODEX);
+        let mut watch = RulesWatch::default();
+        edit(&f);
+        round(&mut watch, &f).unwrap();
+        assert_eq!(f.setup.status().unwrap().proposals.len(), 1);
+        f.write(CODEX, &before);
+        round(&mut watch, &f).unwrap();
+        assert!(f.setup.status().unwrap().proposals.is_empty());
+        assert_eq!(f.text(CODEX), before);
+    }
+
+    #[test]
     fn rulesync_watch_leaves_competing_edits_for_live_status() {
         let f = Fixture::new();
         f.adopt_from_plan();
