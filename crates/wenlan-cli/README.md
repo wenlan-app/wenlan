@@ -1061,7 +1061,7 @@ wenlan setup [OPTIONS]
 
 Options:
 
-- `--basic`: Set up without a model or API key.
+- `--basic`: Set up without asking for a model or API key; saved ones are kept.
 - `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
 - `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
 - `-y, --yes`: Skip confirmation prompts where possible.
@@ -2500,6 +2500,14 @@ Arguments:
 Options:
 
 - `-y, --yes`: Skip confirmation before downloading.
+
+#### `wenlan models clear`
+
+Stop using the selected local model; its downloaded files stay.
+
+```text
+wenlan models clear [OPTIONS]
+```
 
 ### `wenlan keys`
 
