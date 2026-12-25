@@ -270,6 +270,9 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     // ink is measured on a 2x picture of it, the way a person sees it.
     try {
       await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
+      // The dot for something waiting sits on Activity's corner; it isn't part of the drawing.
+      await page.evaluate(() => document.querySelectorAll(".notes-new-sidebar-activity-icon i")
+        .forEach((dot) => { dot.style.visibility = "hidden"; }));
       const icons = [];
       for (const b of await page.$$("nav > button")) {
         const svg = await b.$("svg");
