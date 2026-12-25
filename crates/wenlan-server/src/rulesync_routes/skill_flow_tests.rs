@@ -626,6 +626,30 @@ fn ux_skill_55_undo_adopted_skill_restores_original_folder() {
     assert_eq!(pending(&f)[0].id, card.id);
 }
 
+/// Not when the person deleted that folder since: nothing is half undone.
+#[test]
+fn ux_skill_55_undo_adopted_skill_refuses_when_its_folder_was_deleted() {
+    let f = Fixture::new();
+    let folder = format!(".claude/skills/{NAME}");
+    fs::create_dir_all(f.setup.home.join(&folder)).unwrap();
+    f.write(&format!("{folder}/SKILL.md"), &skill_md(FIRST));
+    f.adopt_from_plan();
+    f.sync_with("");
+    save(&f, "codex", "Updated skill.\n");
+    let card = pending(&f).remove(0);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    fs::remove_dir_all(f.setup.home.join(&folder)).unwrap();
+    f.sync_with("");
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap_err();
+    assert!(f.sync_with("").blocked.is_empty());
+    assert!(copy(&f).contains("Updated skill."));
+}
+
 #[test]
 fn ux_skill_55_undo_refuses_a_changed_tool_copy() {
     use wenlan_types::rulesync_skill::SkillReviewAction::Accept;

@@ -1865,9 +1865,13 @@ fn undo_answer(
             .collect();
         // A tool the person deleted its copy from has none to look at, and
         // stays without it, when the version put back is for every tool too.
-        let every = answer.previous.as_ref().is_none_or(|previous| {
-            flowed.tools.len() > 1 && flowed.tools.iter().all(|tool| previous.applies_to(*tool))
-        });
+        // A copy that was the person's own before Wenlan is not that.
+        let every = match &answer.previous {
+            None => answer.adopted.is_empty(),
+            Some(previous) => {
+                flowed.tools.len() > 1 && flowed.tools.iter().all(|tool| previous.applies_to(*tool))
+            }
+        };
         let left_out = if every {
             super::removed_by_hand_folders(&setup.data)?
         } else {
