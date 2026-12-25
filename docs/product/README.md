@@ -5,7 +5,13 @@ One page per big feature, between the promises and stories in
 below them. A story says what a person does. A requirement says exactly what
 must be true for it to count as done.
 
+In the order of "What matters now":
+
+- [Pages you can trust](trusted-pages.md)
+- [One set of rules and skills](rules-and-skills.md)
+- [It remembers, and finds it again](memory.md)
 - [Stays right by itself](stays-right.md)
+- [The first day](first-day.md)
 
 Each page has the same five parts: the story it serves, what must be true,
 about ten examples with their expected results, what falls short today, and
