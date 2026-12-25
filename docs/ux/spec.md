@@ -103,50 +103,61 @@ README, the website and this list change together. "Planned" rules below say wha
 is not built yet.
 
 1. **Tell one agent, and the others know it.** What a person told any of their AI
-   tools is there in the next one. It comes from three places together: the
-   tools' own memories, what Wenlan saved, and the pages made from both.
-   - Kept when: a decision told to one tool is found, used and cited by another,
-     without the person repeating it.
-   - Broken when: it sits in one tool's notes, or the other tool gives the old
-     answer.
-2. **It remembers your decisions.** A decision is saved with its reason and where
-   it came from, and comes back when it matters.
+   tools is there in the next one. It comes from three places together: what
+   Wenlan saved, the tools' own memories, and the pages made from both. Reading
+   the tools' own memories needs automatic Steep today.
+   - Kept when: a decision saved from one tool is found, used and cited by
+     another, without the person repeating it.
+   - Broken when: the other tool can't find it or gives the old answer; with
+     automatic Steep on, also when it sits only in one tool's notes.
+2. **It remembers your decisions.** A saved decision keeps its reason and where it
+   came from, and comes back when it matters.
    - Kept when: asked weeks later in other words, the tool gives the latest
      decision and its source.
    - Broken when: it is saved but not found, or a replaced decision is given as
      the current one.
 3. **Pages stay current with their sources.** When a decision or a source
-   changes, every page that relied on it catches up. With automatic Steep Wenlan
+   changes, every page that cites it catches up. With automatic Steep Wenlan
    updates them; without it, Wenlan flags them and the person's AI tool can.
-   - Kept when: after a change, no page still states the old answer unflagged,
-     and sentences the change did not touch are as they were.
-   - Broken when: one page is fixed and another still says the old thing.
+   - Kept when: after a change, every page that cites it is updated, flagged, or
+     has an update waiting for the person's OK, and sentences the change did not
+     touch are as they were.
+   - Broken when: a page that cites it shows the old answer with none of these.
 4. **Weak sources are marked.** Each cited sentence is checked against its
-   source, and a weak match says so. This is a check, not a guarantee that the
+   source, and a weak match says so. The check compares words; it never proves a
    sentence is right.
-   - Kept when: the person can open the source of any cited sentence, and one
-     its source does not support is marked.
-   - Broken when: an unsupported sentence looks as trustworthy as a checked one.
-5. **Set a rule or skill once, and every connected tool has it.** Nobody presses
-   anything to make that happen.
+   - Kept when: the person can open the source of a cited sentence, and a
+     sentence whose words do not match its source is marked.
+   - Broken when: a sentence that failed the check, or was never checked, looks
+     checked.
+5. **Set a rule or skill once, and your other connected tools have it.** Nobody
+   presses anything to make that happen. A project's own items stay in that
+   project, and a tool the person set to keep its own version keeps it.
    - Kept when: a rule or skill added or changed in one tool is in the others,
      and the newest wins when two differ.
    - Broken when: a tool is missing one, or has an old copy, and the person was
      not told.
 6. **You can go back.** The person sees what changed and who changed it, and can
    undo it.
-   - Kept when: an earlier version of a page comes back with its sources, and a
-     rule or skill change Wenlan made can be undone from where it is shown.
+   - Kept when: an earlier version of a page comes back with its sources (except
+     any deleted or forgotten since), and a rule or skill change Wenlan made can
+     be undone from where it is shown.
    - Broken when: a change by an AI tool or Wenlan leaves no trace or no way back.
-7. **It stays on your computer.** Pages are Markdown files and memories a
-   database, both on the person's computer. Personal memories never reach a team
-   unless the person shares them.
+7. **You choose what is shared and what AI may change.** A team gets only what the
+   person publishes or shares; personal memories stay with them. AI changes to a
+   locked page wait for the person's OK.
+   - Kept when: teammates see the shared items and nothing else, and a locked
+     page changes only after a yes.
+   - Broken when: something private reaches a team, or AI changes a locked page
+     by itself.
+8. **It stays on your computer.** Pages are Markdown files and memories a
+   database, both on the person's computer.
    - Kept when: the library leaves only through something the person turned on
      or a tool they connected, and `docs/PRIVACY.md` lists every way, small
      exceptions included (a web image in a page loads from its host). A cloud AI
      tool sends what it reads to its provider, and we say so.
-   - Broken when: anything of theirs is sent that they did not choose or that we
-     did not say.
+   - Broken when: anything of theirs is sent that they did not choose and
+     `docs/PRIVACY.md` does not list.
 
 ## The whole experience
 
