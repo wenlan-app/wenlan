@@ -1544,7 +1544,8 @@ export default function Main({
       // Settings belongs to no side: starting or joining a team there stays there,
       // and each side keeps the screen behind Settings, which Back then opens.
       const inSettings = sourceView.kind === "settings";
-      const trail = [...viewHistoryRef.current, sourceView].filter(entry => entry.kind !== "settings")
+      // A screen already open that is to arrive on the other side leaves this side's trail.
+      const trail = [...viewHistoryRef.current, ...(arrive && sameDestination(sourceView, arrive) ? [] : [sourceView])].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
@@ -1560,7 +1561,8 @@ export default function Main({
       primaryDraftIdentityByTab.current = new Map(kept?.drafts);
       updateNoteTabs(left.tabs);
       // Behind Settings: the screen that side showed, or a new team's Activity.
-      const behindSettings: View[] = !inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" }] : [];
+      const behindSettings = (!inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" } as View] : [])
+        .filter(entry => !arrive || !sameDestination(entry, arrive));
       updateHistory([...(kept?.past ?? []), ...behindSettings].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
       secondaryGroupRef.current?.restore(kept?.right && {
         ...kept.right, tabs: right.tabs,
@@ -1586,14 +1588,11 @@ export default function Main({
   };
   // The review list holds Private's items, so opened from outside this window
   // (the menu bar panel, a link) it opens on Private, the way the side switch
-  // goes there; a save that refuses keeps the person where they are. Asked
-  // before the sides are known (teams loading, a window just opened), it
-  // waits for them, so it never lands on a team.
-  const reviewWaiting = useRef(false);
+  // goes there; a save that refuses keeps the person where they are. Before
+  // the sides are known it opens at once, and the start below moves it.
   const openReviewList = () => {
     const review: View = { kind: "distill-review" };
-    if (newSidebarOn && (scopeBlocked(scope) || workspaceSide.current === null || movingNoteRef.current)) reviewWaiting.current = true;
-    else if (!scope.team) navigateTo(review);
+    if (!scope.team || (newSidebarOn && (workspaceSide.current === null || movingNoteRef.current))) navigateTo(review);
     else if (newSidebarOn) switchSide(SCOPE_PRIVATE, undefined, review);
     else navigateTo(review, undefined, undefined, () => scope.setScope(SCOPE_PRIVATE));
   };
@@ -1608,6 +1607,13 @@ export default function Main({
       // After a refresh this window shows its own side again, with its tabs,
       // also when another window chose another side since (UX-HOME-8).
       const shown = startSides.shown;
+      // The review list showing when the sides become known opens on Private.
+      if (view.kind === "distill-review" && (shown ?? side) !== SCOPE_PRIVATE) {
+        workspaceSide.current = shown ?? side;
+        keepParkedSides();
+        switchSide(SCOPE_PRIVATE, undefined, view);
+        return;
+      }
       if (shown !== null && shown !== side && sideLives(shown)) {
         workspaceSide.current = shown;
         keepParkedSides();
@@ -1618,7 +1624,7 @@ export default function Main({
       workspaceSide.current = shown ?? side;
       keepParkedSides();
       // An app start on a team opens its Activity; a link or a refresh keeps what it named.
-      if (side === workspaceSide.current && side !== SCOPE_PRIVATE && startsFresh && view.kind === "home" && !reviewWaiting.current) showView({ kind: "activity" }, false);
+      if (side === workspaceSide.current && side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
     }
     if (workspaceSide.current !== side) {
       const from = workspaceSide.current;
@@ -1626,9 +1632,6 @@ export default function Main({
         if (from === SCOPE_PRIVATE || scope.teams.some(team => team.key === from)) scope.setScope(from);
         else workspaceSide.current = side;
       });
-    } else if (reviewWaiting.current && !movingNoteRef.current) {
-      reviewWaiting.current = false;
-      openReviewList();
     }
   }, [newSidebarOn, scope.blocked, side, movingNote]);
   useEffect(() => {
