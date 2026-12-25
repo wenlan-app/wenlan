@@ -128,7 +128,7 @@ finding; changing them is a product decision for the maintainer.
 - The local API has no sign-in; being on this computer is the access
   (`crates/wenlan-server/src/security.rs`).
 - An AI tool's name is whatever it says it is; turning a tool off stops a
-  well-behaved tool, not one that lies about its name.
+  well-behaved tool, not one that lies about its name or leaves its name out.
 - Model provider keys are kept in a settings file, not in the system keychain.
   On macOS and Linux the file is saved with owner-only permissions; on Windows
   it has its folder's access (`crates/wenlan-core/src/config.rs`).
