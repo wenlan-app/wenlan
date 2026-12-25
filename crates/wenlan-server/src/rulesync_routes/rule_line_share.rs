@@ -1071,6 +1071,23 @@ mod tests {
         }
     }
 
+    /// A subheading used twice still names two places.
+    #[test]
+    fn ux_skill_55_the_same_subheading_under_two_headings_is_two_places() {
+        let before = "# Git\n## Rules\n- One.\n# Deploys\n## Rules\n- One.\n";
+        let placed = |after: &str| {
+            super::super::placed_changes(
+                before,
+                &super::super::line_changes(before, after).unwrap(),
+            )
+            .unwrap()
+        };
+        assert_ne!(
+            placed(&before.replacen("- One.", "- Two.", 1)),
+            placed("# Git\n## Rules\n- One.\n# Deploys\n## Rules\n- Two.\n"),
+        );
+    }
+
     /// An answer reaches only the tools its card named.
     #[test]
     fn ux_skill_55_an_answer_leaves_a_tool_its_card_did_not_show() {

@@ -1682,17 +1682,21 @@ impl Setup {
             return Ok(Vec::new());
         };
         // One no longer held in Wenlan has nothing to be put back from.
-        let held: BTreeSet<&PathBuf> = manifest
+        // A tool may hold it under another folder name, so the name is Wenlan's.
+        let held: BTreeMap<&PathBuf, &String> = manifest
             .master
             .skills
             .iter()
-            .flat_map(|skill| skill.locations.values().flatten())
+            .flat_map(|skill| {
+                let folders = skill.locations.values().flatten();
+                folders.map(move |folder| (folder, &skill.name))
+            })
             .collect();
         Ok(times
             .into_iter()
-            .filter(|(folder, at)| *at >= oldest && held.contains(folder))
+            .filter(|(_, at)| *at >= oldest)
             .filter_map(|(folder, at)| {
-                let name = folder.file_name()?.to_string_lossy().into_owned();
+                let name = (*held.get(&folder)?).clone();
                 let parent = folder.parent()?;
                 let tools = tool_names(
                     PERSONAL_TARGETS

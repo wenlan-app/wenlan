@@ -10160,9 +10160,9 @@ struct Draft {
     same_as: Option<Vec<PlacedChange>>,
 }
 
-/// One change to a rules file: the heading it is under, then the lines taken
+/// One change to a rules file: every heading above it, then the lines taken
 /// out and put in. The same line under another heading is another rule.
-type PlacedChange = (String, Vec<String>, Vec<String>);
+type PlacedChange = (Vec<String>, Vec<String>, Vec<String>);
 
 fn placed_changes(before: &str, changes: &[LineChange]) -> Option<Vec<PlacedChange>> {
     let lines: Vec<&str> = before.lines().collect();
@@ -10170,15 +10170,12 @@ fn placed_changes(before: &str, changes: &[LineChange]) -> Option<Vec<PlacedChan
         changes
             .iter()
             .map(|change| {
-                let heading = lines[..change.start.min(lines.len())]
+                let headings = lines[..change.start.min(lines.len())]
                     .iter()
-                    .rfind(|line| line.starts_with('#'))
-                    .map_or("", |line| line.trim());
-                (
-                    heading.to_owned(),
-                    change.removed.clone(),
-                    change.added.clone(),
-                )
+                    .filter(|line| line.starts_with('#'))
+                    .map(|line| line.trim().to_owned())
+                    .collect();
+                (headings, change.removed.clone(), change.added.clone())
             })
             .collect()
     })
