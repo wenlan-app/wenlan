@@ -3360,6 +3360,10 @@ fn source_read_refused_result(reason: &str, source_ids: &[String]) -> CallToolRe
         );
     }
     text.push_str(
+        "On a refresh with expected_version, a paragraph you leave exactly as it is may keep \
+         citing a source that is gone or in another Space. ",
+    );
+    text.push_str(
         "Do not edit the page's file directly instead: that shows up as the person's own \
          edit. This is a source-read failure, not a request to rewrite the claim.",
     );

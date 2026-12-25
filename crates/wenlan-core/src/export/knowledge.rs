@@ -3258,6 +3258,22 @@ impl LockedProjection<'_> {
         let expected_state = page_file_state_value(page, &path);
         let target_bytes = hex::decode(entries[1].content_hex())
             .map_err(|_| WenlanError::Conflict("repair_target_stale".to_string()))?;
+        // A file left at an earlier version (the page changed while it had no
+        // write permit) holds no edit when its bytes are the ones recorded.
+        let behind = stored_page.is_some_and(|stored| {
+            stored.get("file") == expected_state.get("file")
+                && stored
+                    .get("version")
+                    .and_then(serde_json::Value::as_i64)
+                    .is_some_and(|version| version < page.version)
+                && stored
+                    .get("content_sha256")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(projection_digest(&target_bytes).as_str())
+        });
+        if behind {
+            return Ok(Some((path, entries)));
+        }
         // A note the person put in the folder is not Wenlan's render: it is
         // in sync when its bytes are the ones recorded for it and its text is
         // the page's.

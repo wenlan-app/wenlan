@@ -407,15 +407,14 @@ async fn restore_version_of_a_page_outside_the_callers_space_reads_as_missing() 
     );
 }
 
-/// UX-WHO-2 over HTTP: a one-line change the person asked for lands even
-/// though the page also cites a source its Space can no longer read, because
-/// the sentence citing it is left as it was. Changing that sentence is still
-/// refused, and so is the same write without the person's words.
+/// UX-WHO-2 over HTTP: an AI tool's one-line change lands even though the page
+/// also cites a source its Space can no longer read, because the sentence
+/// citing it is left as it was. Changing that sentence is still refused.
 #[tokio::test]
-async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() {
+async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();
-    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let (router, tmp, db) = common::test_app_no_gate().await;
     db.create_space("work", None, false).await.unwrap();
     db.create_space("home", None, false).await.unwrap();
     let facts = [
@@ -474,35 +473,45 @@ async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreada
 
     // The second source moves to another Space: the page's Space cannot read it.
     put(facts[1].0, facts[1].1, "home").await;
+    // Old pages can list their sources in another order than their text
+    // numbers them. An AI tool sends that list back as it read it.
+    let sources: Vec<&str> = sources.into_iter().rev().collect();
+    libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE pages SET source_memory_ids = ?1 WHERE id = ?2",
+            libsql::params![json!(sources).to_string(), id.clone()],
+        )
+        .await
+        .unwrap();
     let moved = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(moved.source_memory_ids, sources);
 
     let asked = cited.replace("Status: draft.", "Status: replaced by the new page.");
     let uri = format!("/api/pages/{id}");
-    let write = |content: String, person_asked: Option<&'static str>| {
-        let mut request = json!({
+    let write = |content: String| {
+        let request = json!({
             "content": content,
             "source_memory_ids": sources,
             "expected_version": before.version,
         });
-        if let Some(quote) = person_asked {
-            request["person_asked"] = json!(quote);
-        }
         call(&router, Method::PUT, &uri, Some(request), Caller::Agent)
     };
-    let (status, body) = write(asked.clone(), None).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.to_string().contains("source_read_refused"), "{body}");
 
     let reworded = asked.replace("forget the tags", "never use the tags");
-    let (status, body) = write(reworded, Some(QUOTE)).await;
+    let (status, body) = write(reworded).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.to_string().contains("positions=2 "), "{body}");
+    assert!(body.to_string().contains("positions=1 "), "{body}");
     assert_eq!(
         db.get_page(&id).await.unwrap().unwrap().version,
         before.version
     );
 
-    let (status, body) = write(asked.clone(), Some(QUOTE)).await;
+    let (status, body) = write(asked.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let landed = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(landed.content, asked);
@@ -514,7 +523,29 @@ async fn a_person_asked_change_lands_when_an_untouched_sentence_cites_an_unreada
         landed.citations[1].cited_digest,
         before.citations[1].cited_digest
     );
-    assert_eq!(last_entry(&db, &id).await.edited_by, "person_asked");
+    assert_eq!(last_entry(&db, &id).await.edited_by, "agent_refresh");
+
+    // On a locked page the same change waits, and lands when it is accepted,
+    // also when no source is left that the page's Space can read.
+    put(facts[0].0, facts[0].1, "home").await;
+    assert!(db.set_page_review_required(&id, true).await.unwrap());
+    let again = asked.replace("the new page.", "the newest page.\n\nOld notes follow.");
+    let request = json!({
+        "content": again,
+        "source_memory_ids": landed.source_memory_ids,
+        "expected_version": landed.version,
+    });
+    let (status, body) = call(&router, Method::PUT, &uri, Some(request), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card = body["revision_card_id"].as_str().expect("a card waits");
+    let accept = format!("/api/memory/revision/{card}/accept");
+    let (status, body) = call(&router, Method::POST, &accept, None, Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let accepted = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(accepted.content, again);
+    assert_eq!(accepted.citations.len(), 2, "no source number is lost");
+    assert_eq!(accepted.citations[0].locator, landed.citations[0].locator);
+    assert_eq!(accepted.citations[1].locator, landed.citations[1].locator);
 }
 
 /// The text was on the page before, so a source that does not back it marks
