@@ -4,6 +4,7 @@ import {
   normalizeMarkdownSourceToLf,
   prepareMarkdownSource,
   serializeMarkdownSource,
+  storedRangeForEditorRange,
   validateMarkdownDraft,
 } from "./markdownSourceContract";
 
@@ -186,5 +187,31 @@ describe("markdown source contract", () => {
     expect(
       serializeMarkdownSource(prepared.editorDocument, prepared.profile),
     ).toBe(source);
+  });
+});
+
+describe("stored range for an editor range", () => {
+  it.each([
+    ["plain", "Hi.\n\nThe launch is on Monday."],
+    ["a byte-order mark", "\uFEFFHi.\n\nThe launch is on Monday."],
+    ["Windows line endings", "Hi.\r\n\r\nThe launch is on Monday."],
+    ["wide letters before it", "日本語 é 😀\n\nThe launch is on Monday."],
+  ])("finds the stored bytes with %s", (_, raw) => {
+    const editor = prepareMarkdownSource(raw).editorDocument;
+    const from = editor.indexOf("on Monday");
+    const range = storedRangeForEditorRange(raw, from, from + "on Monday".length);
+    const bytes = new TextEncoder().encode(raw);
+    expect(range?.text).toBe("on Monday");
+    expect(new TextDecoder().decode(bytes.slice(range!.start, range!.end))).toBe("on Monday");
+  });
+
+  it("keeps Windows line endings inside the stretch", () => {
+    const raw = "One\r\nTwo";
+    expect(storedRangeForEditorRange(raw, 0, 7)?.text).toBe("One\r\nTwo");
+  });
+
+  it("refuses text it cannot map exactly", () => {
+    expect(storedRangeForEditorRange("a\r\nb\nc", 0, 1)).toBeNull();
+    expect(storedRangeForEditorRange("abc", 2, 9)).toBeNull();
   });
 });

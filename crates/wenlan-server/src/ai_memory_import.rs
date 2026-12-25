@@ -1250,6 +1250,7 @@ pub async fn handle_status(
             held: db.held_memory_count().await?,
             found: tool_counts(&count_by_tool(&seen.found)),
             ready,
+            codex_refused: !ready && crate::things_intake::codex_refused(),
             import,
             problem,
             reading: reading_now(),

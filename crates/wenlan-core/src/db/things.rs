@@ -1122,6 +1122,7 @@ impl MemoryDB {
             unread_tools,
             // The daemon fills this in from what it knows of its own nights.
             waiting: 0,
+            codex_refused: false,
             tidied,
         }))
     }
