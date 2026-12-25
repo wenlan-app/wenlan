@@ -5674,7 +5674,8 @@ const FTS_SCHEMA: &str = "
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
     content, title,
     content=memories,
-    content_rowid=rowid
+    content_rowid=rowid,
+    tokenize='porter unicode61'
 );
 ";
 

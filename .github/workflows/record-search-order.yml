@@ -1,7 +1,7 @@
 name: measure small libraries (temporary, never merged)
 on:
   push:
-    branches: [claude/small-library-new-1798215462]
+    branches: [claude/small-library-forms-1798228097]
 permissions:
   contents: read
 jobs:
