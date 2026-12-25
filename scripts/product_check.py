@@ -830,21 +830,21 @@ TYPE_WORDS = {"rules", "rule", "docs", "doc", "skills", "skill", "spaces", "spac
 
 
 def web_sidebar_even(s):
-    """Sidebar icons drawn at one size (within 1 px); Recent rows show the title,
+    """Sidebar icons drawn at one size (within 1 px on their longer side); Recent rows show the title,
     with no type word (his 12-12 catch). They are all pages now, so they carry no icon."""
     seen = web_walk(s)
     side = seen.get("sidebar") or {}
     all_icons = side.get("icons") or []
-    icons = [i for i in all_icons if i.get("height")]
+    icons = [i for i in all_icons if i.get("size")]
     if seen.get("error") or side.get("error") or len(icons) < 2:
         return UNCHECKED, "Sidebar not looked at: %s." % (seen.get("error") or side.get("error")
                                                          or "fewer than two icons could be measured"), []
-    unmeasured = [i.get("name") for i in all_icons if not i.get("height")]
-    hs = [i["height"] for i in icons]
-    proof = ["icon heights: " + ", ".join("%s %.1f px" % (i["name"], i["height"]) for i in icons)]
+    unmeasured = [i.get("name") for i in all_icons if not i.get("size")]
+    sizes = [i["size"] for i in icons]
+    proof = ["icon sizes: " + ", ".join("%s %.1f px" % (i["name"], i["size"]) for i in icons)]
     gaps = []
-    if max(hs) - min(hs) > 1:
-        gaps.append("sidebar icons are drawn %.1f to %.1f px high" % (min(hs), max(hs)))
+    if max(sizes) - min(sizes) > 1:
+        gaps.append("sidebar icons are drawn %.1f to %.1f px on their longer side" % (min(sizes), max(sizes)))
     rows = side.get("rows") or []
     typed = [r["title"] for r in rows if set(re.findall(r"[a-z]+", (r.get("extra") or "").lower())) & TYPE_WORDS]
     proof.append("Recent rows: %d, with a type word: %d" % (len(rows), len(typed)))

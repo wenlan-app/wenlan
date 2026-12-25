@@ -264,7 +264,8 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     } catch (e) {
       out.refresh.push({ what: "a Space", error: clean(e) });
     }
-    // Sidebar: icons drawn at one size (within 1 px), and a Recent row shows its
+    // Sidebar: icons drawn at one size (within 1 px on their longer side, as
+    // notes-sidebar.css sizes them: a pulse line is wide and low), and a Recent row shows its
     // title with no type word (his 12-12 catch). Each icon's
     // ink is measured on a 2x picture of it, the way a person sees it.
     try {
@@ -275,7 +276,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         if (!svg) continue;
         const name = await b.getAttribute("aria-label");
         const png = (await svg.screenshot()).toString("base64");
-        const height = await page.evaluate(async (data) => {
+        const size = await page.evaluate(async (data) => {
           const img = new Image();
           img.src = "data:image/png;base64," + data;
           await img.decode();
@@ -285,20 +286,21 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
           g.drawImage(img, 0, 0);
           const d = g.getImageData(0, 0, c.width, c.height).data;
           const bg = [d[0], d[1], d[2]];
-          let top = -1, bottom = -1;
+          let top = -1, bottom = -1, left = c.width, right = -1;
           for (let y = 0; y < c.height; y++) {
             for (let x = 0; x < c.width; x++) {
               const i = (y * c.width + x) * 4;
               if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) {
                 if (top < 0) top = y;
                 bottom = y;
-                break;
+                left = Math.min(left, x);
+                right = Math.max(right, x);
               }
             }
           }
-          return top < 0 ? null : (bottom - top + 1) / 2;
+          return top < 0 ? null : Math.max(bottom - top + 1, right - left + 1) / 2;
         }, png);
-        icons.push({ name, height });
+        icons.push({ name, size });
       }
       await page.evaluate(() => { document.documentElement.style.zoom = ""; });
       const rows = await page.evaluate(() => [...document.querySelectorAll("[role=group].notes-recent-pages button")].map((b) => {
