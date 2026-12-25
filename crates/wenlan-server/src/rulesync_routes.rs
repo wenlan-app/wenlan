@@ -10919,7 +10919,23 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     )?)?;
     let after = rulesync_layers::only_personal(text(&draft.current)?)?;
     let id = fingerprint(&(&draft.path, &before, &after))?;
+    // The person put the old words back in the tool: nothing is left to ask,
+    // and the tool reads the shared rules again.
+    let Kind::Rule { target, base, .. } = &delivery.kind else {
+        bail!("a scope review belongs to a rules file");
+    };
+    let shared = rulesync_layers::only_personal(base)?;
+    let put_back = same_rule_lines(&after, &shared);
+    let target = target.clone();
     accept_tool_edit(manifest, draft)?;
+    if put_back {
+        manifest.master.overrides.remove(&target);
+        manifest
+            .scope_reviews
+            .retain(|_, review| review.path != draft.path);
+        manifest.scope_review_heads.remove(&draft.path);
+        return Ok(());
+    }
     manifest
         .scope_review_heads
         .insert(draft.path.clone(), id.clone());

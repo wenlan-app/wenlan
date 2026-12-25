@@ -1071,6 +1071,26 @@ mod tests {
         }
     }
 
+    /// Putting the old words back by hand answers the question.
+    #[test]
+    fn ux_skill_55_the_old_words_put_back_by_hand_end_the_question() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let before = [CLAUDE, CODEX].map(|path| (path, f.text(path)));
+        for (path, text) in &before {
+            f.write(path, &text.replace("One rule.", "One better rule."));
+        }
+        assert_eq!(f.sync_with("").proposals.len(), 1);
+        for (path, text) in &before {
+            f.write(path, text);
+        }
+        let cards = f.sync_with("").proposals;
+        assert!(cards.is_empty(), "{cards:?}");
+        for (path, text) in &before {
+            assert_eq!(&f.text(path), text, "{path}");
+        }
+    }
+
     /// A subheading used twice still names two places.
     #[test]
     fn ux_skill_55_the_same_subheading_under_two_headings_is_two_places() {
