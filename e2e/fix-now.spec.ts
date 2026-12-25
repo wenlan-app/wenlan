@@ -386,7 +386,15 @@ test("a box with no tool to ask looks again when it is opened, and names the too
   await selectLine(page);
   await page.getByTestId("fix-now-open").click();
   await expect(page.getByTestId("fix-now-box")).toContainText("To Claude Code");
+  // The new note field has the keys: typing lands there, and Escape closes
+  // only the box.
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  await page.keyboard.type("Bring snacks");
+  await expect(page.getByTestId("fix-now-note")).toHaveValue("Bring snacks");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-none-then-claude-code.png` });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
 });
 
 test("a Codex that is signed out or doesn't answer is said so, not called unsafe", async ({ page }) => {

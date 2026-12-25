@@ -491,7 +491,11 @@ const focusKeeper = ViewPlugin.fromClass(class {
     // draws the box again: focus follows it for a moment.
     if (refused) this.refocusUntil = Date.now() + 1000;
     const redrawn = update.docChanged && Date.now() < this.refocusUntil;
-    if (opened || ((refused || redrawn) && focusIsFree(this.view))) this.focusBox();
+    // The open box found a tool to ask after it opened: its note field is
+    // new, and takes the keys unless they are somewhere else now.
+    const nowAvailable = Boolean(update.startState.field(viewField).open && update.state.field(viewField).open
+      && before?.unavailable && !after?.unavailable);
+    if (opened || ((refused || redrawn || nowAvailable) && focusIsFree(this.view))) this.focusBox();
     // Fixed, or dropped: the box is gone, so the page takes the keys again.
     if (before?.pinned && !after?.pinned) {
       // A landed fix gives the keys to Undo instead (see landed).
