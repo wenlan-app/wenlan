@@ -3591,7 +3591,11 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
-          older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
+          # PRs opened before this check (#2007) keep their descriptions.
+          older=""
+          if [ "$PR" -ge 2007 ]; then
+            older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
+          fi
           python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older"
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
