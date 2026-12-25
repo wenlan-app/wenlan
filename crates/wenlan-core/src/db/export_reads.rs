@@ -830,6 +830,14 @@ pub async fn copy_database_file(
     Ok(())
 }
 
+fn remove_wal(file: &std::path::Path) {
+    for suffix in ["-wal", "-shm"] {
+        let mut beside = file.as_os_str().to_os_string();
+        beside.push(suffix);
+        let _ = std::fs::remove_file(beside);
+    }
+}
+
 /// Whether `file`, a database nothing has open, passes SQLite's own check.
 /// Leaves no files next to it.
 pub async fn database_file_is_sound(file: &std::path::Path) -> bool {
@@ -847,12 +855,80 @@ pub async fn database_file_is_sound(file: &std::path::Path) -> bool {
         rows.next().await.ok()??.get::<String>(0).ok()
     }
     .await;
-    for suffix in ["-wal", "-shm"] {
-        let mut beside = file.as_os_str().to_os_string();
-        beside.push(suffix);
-        let _ = std::fs::remove_file(beside);
-    }
+    remove_wal(file);
     checked.as_deref() == Some("ok")
+}
+
+/// Gives `to` the settings that `from` holds: which tools are on, how far each
+/// is trusted, and the team whose rules a project gets. Both are databases
+/// nothing has open; `from` is only read. False when it can't be, and `to` is
+/// then as it was.
+pub async fn keep_settings(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> Result<bool, WenlanError> {
+    let today = async {
+        let conn = libsql::Builder::new_local(from.to_str()?)
+            .flags(libsql::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .build()
+            .await
+            .ok()?
+            .connect()
+            .ok()?;
+        let mut read = Vec::new();
+        for (select, columns) in [
+            (
+                "SELECT id, name, display_name, agent_type, description, enabled, trust_level,
+                        created_at, updated_at
+                   FROM agent_connections",
+                9,
+            ),
+            (
+                "SELECT key, value FROM app_metadata WHERE key LIKE 'rulesync.project.team:%'",
+                2,
+            ),
+        ] {
+            let mut rows = conn.query(select, ()).await.ok()?;
+            let mut found = Vec::new();
+            while let Some(row) = rows.next().await.ok()? {
+                let row: Result<Vec<_>, _> = (0..columns).map(|at| row.get_value(at)).collect();
+                found.push(row.ok()?);
+            }
+            read.push(found);
+        }
+        Some(read)
+    };
+    let Some(today) = today.await else {
+        return Ok(false);
+    };
+    let written = async {
+        let conn = libsql::Builder::new_local(to).build().await?.connect()?;
+        let tx = conn.transaction().await?;
+        let upserts = [
+            "INSERT INTO agent_connections
+                    (id, name, display_name, agent_type, description, enabled, trust_level,
+                     created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(name) DO UPDATE
+                SET enabled = excluded.enabled, trust_level = excluded.trust_level",
+            "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ];
+        for (upsert, rows) in upserts.into_iter().zip(today) {
+            for row in rows {
+                tx.execute(upsert, row).await?;
+            }
+        }
+        tx.commit().await?;
+        // Its own files are removed below, so everything goes into the file.
+        let mut done = conn.query("PRAGMA wal_checkpoint(TRUNCATE)", ()).await?;
+        while done.next().await?.is_some() {}
+        Ok::<_, libsql::Error>(())
+    }
+    .await;
+    remove_wal(to);
+    written.map_err(|error| WenlanError::VectorDb(format!("keep the settings: {error}")))?;
+    Ok(true)
 }
 
 impl MemoryDB {

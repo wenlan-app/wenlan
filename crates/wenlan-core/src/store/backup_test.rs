@@ -88,6 +88,8 @@ impl Library {
         );
         put(&places.data.join("rulesync/settings-hmac.key"), "secret");
         put(&places.data.join("config.json"), "secret");
+        put(&places.data.join("rulesync.on"), "on");
+        put(&places.data.join("intelligence.toml"), "as it was");
         put(&places.data.join("person.key"), "secret");
         let mut library = Self {
             db: None,
@@ -135,6 +137,8 @@ impl Library {
         put(&self.places.home.join("skills/later/SKILL.md"), "Later.");
         std::fs::remove_dir_all(self.places.home.join("rules")).unwrap();
         put(&self.places.data.join("config.json"), "newer secret");
+        std::fs::remove_file(self.places.data.join("rulesync.on")).unwrap();
+        put(&self.places.data.join("intelligence.toml"), "changed");
     }
 }
 
@@ -160,6 +164,14 @@ async fn ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_und
     assert_eq!((backup.pages, backup.memories), whole);
     no_secret_in(&backup.dir);
 
+    // A backup from before settings were left out holds the switch.
+    put(&backup.dir.join("data/rulesync.on"), "on");
+    let record = backup.dir.join(RECORD_FILE);
+    let mut older: serde_json::Value = serde_json::from_str(&read(&record)).unwrap();
+    let parts = older["parts"].as_array_mut().unwrap();
+    parts.push("data/rulesync.on".into());
+    put(&record, &older.to_string());
+
     library.damage();
     let places = library.places.clone();
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
@@ -182,7 +194,10 @@ async fn ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_und
         "secret"
     );
     assert_eq!(read(&places.data.join("config.json")), "newer secret");
+    assert!(!places.data.join("rulesync.on").exists());
+    assert_eq!(read(&places.data.join("intelligence.toml")), "changed");
     assert!(!done.rules_need_a_new_start);
+    assert!(!done.settings_kept);
     for kept in [
         SIGN_IN_FILE,
         "personal-displaced/1/0.previous",
@@ -225,14 +240,36 @@ async fn a_linked_pages_folder_is_copied_and_put_back_behind_its_link() {
 }
 
 #[tokio::test]
-async fn going_back_can_be_undone() {
+async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
     let mut library = Library::new().await;
+    let db = library.db.as_ref().unwrap();
+    db.register_agent("codex").await.unwrap();
+    let team = "rulesync.project.team:here";
+    db.set_app_metadata(team, "ours").await.unwrap();
     let backup = library.take(NOON).await.unwrap();
+    // Turned off since, and one that came since and is off too.
+    let db = library.db.as_ref().unwrap();
+    db.register_agent("cursor").await.unwrap();
+    for tool in ["codex", "cursor"] {
+        db.update_agent(tool, None, None, Some(false), None, None)
+            .await
+            .unwrap();
+    }
+    db.set_app_metadata(team, "").await.unwrap();
     library.db = None;
     let places = library.places.clone();
     put(&places.pages.join("a-page.md"), "a later edit");
-    restore(&places, &backup, NOON + DAY).await.unwrap();
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
     assert_eq!(read(&places.pages.join("a-page.md")), "as it was");
+    assert!(done.settings_kept);
+    library.open().await;
+    let db = library.db.as_ref().unwrap();
+    assert_eq!(db.get_app_metadata(team).await.unwrap().unwrap(), "");
+    let tools = db.list_agents().await.unwrap();
+    for name in ["codex", "cursor"] {
+        assert!(tools.iter().any(|tool| tool.name == name && !tool.enabled));
+    }
+    library.db = None;
 
     let kept = list(&places.backups)
         .into_iter()
@@ -289,6 +326,11 @@ async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
     let kept = places.backups.join(before);
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::rename(&places.pages, kept.join("pages")).unwrap();
+    // The database moved too, its log not yet.
+    std::fs::create_dir_all(kept.join("data/memorydb")).unwrap();
+    std::fs::rename(places.data.join(DATABASE), kept.join("data").join(DATABASE)).unwrap();
+    put(&places.data.join(format!("{DATABASE}-wal")), "today's log");
+    let wal = format!("data/{DATABASE}-wal");
     put(&places.pages.join("a-page.md"), "half of the backup");
     put(&places.home.join("rules/rules.md"), "from the backup");
     put(
@@ -304,6 +346,8 @@ async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
 
     let done = restore(&places, &backup, NOON + DAY).await.unwrap();
     assert_eq!(done.before_restore, kept);
+    assert_eq!(read(&kept.join(&wal)), "today's log");
+    assert!(!done.settings_kept);
     assert_eq!(read(&kept.join("pages/a-page.md")), "scrambled");
     assert!(!kept.join("home/rules").exists());
     assert_eq!(read(&places.pages.join("a-page.md")), "as it was");

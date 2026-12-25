@@ -5201,7 +5201,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reason in plain words, the most common reason first, using the same check a new page must pass
   (UX-MEM-13), and says how to fix one. It changes no page, leaves out pages
   the person wrote or edited and the rules pages Wenlan keeps itself, tells two pages of one title apart by their Space, and says nothing when every page is fine. It
-  does not count as a finding: the exit code stays as it was. What only a
+  does not count as a finding: the exit code stays as it was. `--format json`
+  holds the same list as `odd_pages`. What only a
   reader can tell, such as two subjects on one page, is not in this list.
   原文："It's a great way to fix the pages (lint) and meta improve the lint process itself from first principles"（2026-12-24 19:02Z）。
 - **UX-CLI-14** `planned` `wenlan open` is the one everyday command. It
@@ -5327,13 +5328,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
   receipt names the command that undoes it. Saved keys, sign-ins and settings are
-  in no backup and stay as they are. A backup that can't be used changes nothing
+  in no backup and stay as they are: rules sync that was turned off stays off,
+  and so does a tool that was turned off. That goes back only in an undo, or
+  when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
   pushes out the whole ones. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
+  `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
