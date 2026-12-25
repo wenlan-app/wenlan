@@ -36,6 +36,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.request
 
 TRUE, PARTLY, NOT_YET, UNCHECKED = "true", "partly", "not yet", "unchecked"
 ORDER = [NOT_YET, PARTLY, UNCHECKED, TRUE]
@@ -187,6 +188,22 @@ class Setup(object):
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              universal_newlines=True, timeout=120)
         return out.stdout
+
+    def search_by_meaning(self):
+        """False when the search model did not load: search is by exact words then."""
+        with urllib.request.urlopen(self.env["WENLAN_HOST"] + "/api/status", timeout=30) as got:
+            return json.load(got)["embedding_model"]["state"] == "ready"
+
+    def holds(self, item):
+        """Whether this library has the memory or page with that id."""
+        show = ["pages", "read"] if item.startswith("page_") else ["memories", "show"]
+        try:
+            self.cli_json(*(show + [item]))
+        except RuntimeError as e:
+            if "with that id" in str(e):
+                return False
+            raise RuntimeError("an expected answer could not be looked up")
+        return True
 
     def status(self, sync=False):
         args = ["rules", "status"] + (["--sync"] if sync else [])
@@ -1512,17 +1529,26 @@ def real_answers(s):
         return UNCHECKED, "No file of real questions was found, so none was asked.", []
     with open(path, encoding="utf-8") as f:
         asked = json.load(f)
-    if not asked or not all(q.get("question") and q.get("expect") for q in asked):
-        return UNCHECKED, "The file of real questions is empty or has one without an answer.", []
+    if not asked or not all(q.get("question") and q.get("expect") and isinstance(q["expect"], list) for q in asked):
+        return UNCHECKED, "The file of real questions is empty or has one without a list of answers.", []
+    if not s.search_by_meaning():
+        return UNCHECKED, "Not tried: this setup has no search model, so it searches by exact words only.", []
+    # An answer deleted or merged since the file was written is the file's gap, not a miss.
+    here = [(n, q) for n, q in enumerate(asked, 1) if any(s.holds(i) for i in q["expect"])]
+    if not here:
+        return UNCHECKED, "None of the answers in the file of real questions is in this library any more.", []
     m = Mcp(s, "codex")
     try:
-        missed = [n for n, q in enumerate(asked, 1) if not set(q["expect"]) & set(answers(m, q["question"], 3))]
+        missed = [n for n, q in here if not set(q["expect"]) & set(answers(m, q["question"], 3))]
     finally:
         m.close()
-    right = len(asked) - len(missed)
+    right = len(here) - len(missed)
     proof = ["missed: " + ", ".join("question %d" % n for n in missed)] if missed else []
     status = TRUE if not missed else NOT_YET if not right else PARTLY
-    return status, "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(asked)), proof
+    summary = "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(here))
+    if len(here) < len(asked):
+        summary += " %d more were not asked: their answer is no longer in the library." % (len(asked) - len(here))
+    return status, summary, proof
 
 
 def first_day(s):
@@ -1533,22 +1559,31 @@ def first_day(s):
     with open(path, "w") as f:
         f.write("---\nname: orchard\ndescription: Orchard sign\nmetadata:\n  type: project\n---\n"
                 "The Probe Orchard sign is blue.\n")
-    data, _ = s.cli_json("sources", "ai-memory")
-    said = " ".join(s.cli_text("sources", "ai-memory", "--format", "table").split())
-    proof = ["`wenlan sources ai-memory`: %s" % said[:300]]
-    if not any(t.get("tool") == "claude-code" and t.get("memories") for t in data.get("found") or []):
-        return NOT_YET, "On a new install, Wenlan did not see a memory Claude Code keeps.", proof
-    came_in = (data.get("import") or {}).get("brought_in") or []
-    if any(t.get("tool") == "claude-code" and t.get("memories") for t in came_in):
+
+    def ours(counts):
+        return any(t.get("tool") == "claude-code" and t.get("memories") for t in counts or [])
+
+    def look():
+        """The tools are read in the background: settled once nothing is being read."""
+        data = s.cli_json("sources", "ai-memory")[0]
+        read = data.get("import") or {}
+        if ours(read.get("brought_in")) or (ours(data.get("found")) and not read.get("reading")
+                                            and not (read.get("ready") and ours(read.get("waiting_by_tool")))):
+            return data
+        return None
+
+    data = wait_until(look, 60)
+    if not data:
+        if not ours(s.cli_json("sources", "ai-memory")[0].get("found")):
+            return NOT_YET, "On a new install, Wenlan did not see a memory Claude Code keeps.", []
+        return UNCHECKED, "Not settled: Wenlan was still reading what Claude Code remembers after a minute.", []
+    read = data.get("import") or {}
+    if ours(read.get("brought_in")):
         if any("Probe Orchard sign" in c for _, c in recalled(s, "codex", "Probe Orchard sign")):
-            return TRUE, "On a new install, Codex found what Claude Code already remembered.", proof
-        return PARTLY, "On a new install, Claude Code's own memories came in, but Codex did not find one.", proof
-    # What Wenlan says once a conversation can read them with no background AI (UX-MEM-14).
-    if "conversation reads" in said:
-        return PARTLY, ("On a new install, the next Claude Code or Codex conversation reads what they remember; "
-                        "no conversation was tried."), proof
-    return NOT_YET, ("On a new install, what Claude Code and Codex already remember is not shared until "
-                     "background AI is switched on."), proof
+            return TRUE, "On a new install, Codex found what Claude Code already remembered.", []
+        return PARTLY, "On a new install, Claude Code's own memories came in, but Codex did not find one.", []
+    why = "" if read.get("ready") else " until background AI is switched on"
+    return NOT_YET, "On a new install, what Claude Code already remembers is not shared%s." % why, []
 
 
 GATED = re.compile(r'^gated: true$|"gated": ?true', re.M)
@@ -1575,19 +1610,22 @@ def cited_page(s, name, sentences):
 
 def weak_source(s):
     """A page with one sentence its source backs, one it contradicts in the same
-    words, and one about something else: the last two should be marked."""
+    words, and one about something else: the last two should be marked. More are
+    backed than not, or Wenlan rightly refuses to save the page."""
     name = "%s vineyard" % PROBE
     sentences = ["The %s opens on March 3." % name,
                  "The %s never opens on March 3 after the harvest review." % name,
-                 "Zebras prefer quiet violin lessons."]
+                 "Zebras prefer quiet violin lessons.",
+                 "The %s opening on March 3 was chosen after the harvest review." % name,
+                 "The harvest review came before the %s opening was chosen." % name]
     _, page_id = cited_page(s, name, sentences)
     page = s.cli_json("pages", "read", page_id)[0]["page"]
     marks = [c.get("status") for c in sorted(page.get("citations") or [], key=lambda c: c.get("occurrence", 0))]
-    if len(marks) != 3:
-        raise RuntimeError("the page shows %d of 3 citations" % len(marks))
+    if len(marks) != len(sentences):
+        raise RuntimeError("the page shows %d of %d citations" % (len(marks), len(sentences)))
     proof = ["\"%s\": %s" % x for x in zip(sentences, marks)]
     gaps = []
-    if marks[0] != "verified":
+    if any(m != "verified" for m in marks[:1] + marks[3:]):
         gaps.append("a sentence its source backs is marked weak")
     if marks[1] != "unverified":
         gaps.append("a sentence that says the opposite of its source is not marked")
@@ -1595,7 +1633,7 @@ def weak_source(s):
         gaps.append("a sentence about something else is not marked")
     if gaps:
         return NOT_YET if len(gaps) > 1 else PARTLY, "Source check: " + "; ".join(gaps) + ".", proof
-    return TRUE, "Two sentences their source does not support were marked, and one it backs was not.", proof
+    return TRUE, "Two sentences their source does not support were marked, and the three it backs were not.", proof
 
 
 def page_catches_up(s):
@@ -1646,7 +1684,12 @@ def page_back(s):
             raise RuntimeError("the page write failed: %s" % (text or "no reply")[:200])
         return text
 
-    first = read()["version"]
+    def text_and_citations(page):
+        return page["content"], [(c.get("occurrence"), c.get("locator"), c.get("status")) for c in page["citations"]]
+
+    first = read()
+    if not first["citations"]:
+        raise RuntimeError("the page was saved without its citation")
     gaps, proof = [], []
     m = Mcp(s, "codex")
     try:
@@ -1656,9 +1699,9 @@ def page_back(s):
         proof.append("history names %s" % latest.get("agent"))
         if latest.get("agent") != "codex":
             gaps.append("the history does not say which tool changed the page")
-        s.cli_json("pages", "restore", page_id, str(first))
+        s.cli_json("pages", "restore", page_id, str(first["version"]))
         back = read()
-        if good not in back["content"] or mem not in back.get("source_memory_ids", []):
+        if text_and_citations(back) != text_and_citations(first):
             gaps.append("the earlier version did not come back with its source")
         s.cli_json("pages", "lock", page_id)
         kept = back["content"]

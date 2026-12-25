@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import product_check as pc  # noqa: E402
@@ -249,7 +250,13 @@ class PageTest(unittest.TestCase):
 
     def test_real_questions_are_counted_and_never_named(self):
         class S(object):
-            pass
+            model = True
+
+            def search_by_meaning(self):
+                return self.model
+
+            def holds(self, item):
+                return item != "gone"
 
         class M(object):
             def __init__(self, s, tool):
@@ -278,6 +285,58 @@ class PageTest(unittest.TestCase):
                 pc.Mcp = real
         self.assertEqual((status, proof), (pc.PARTLY, ["missed: question 1"]))
         self.assertIn("1 of 2 real questions", summary)
+        self.assertEqual(self.ask(s, M, [{"question": "where is it", "expect": ["gone"]}])[0], pc.UNCHECKED)
+        self.assertEqual(self.ask(s, M, [{"question": "who said so", "expect": "right"}])[0], pc.UNCHECKED)
+        s.model = False
+        self.assertEqual(self.ask(s, M, [{"question": "who said so", "expect": ["right"]}])[0], pc.UNCHECKED)
+
+    def ask(self, s, mcp, asked):
+        with tempfile.TemporaryDirectory() as out:
+            s.questions = os.path.join(out, "q.json")
+            with open(s.questions, "w") as f:
+                json.dump(asked, f)
+            with mock.patch.object(pc, "Mcp", mcp):
+                return pc.real_answers(s)
+
+    def test_a_new_install_is_judged_once_nothing_is_being_read(self):
+        one = [{"tool": "claude-code", "memories": 1}]
+
+        def first_day(*looks):
+            looks = [{"found": one, "import": x} for x in looks]
+            with tempfile.TemporaryDirectory() as home:
+                s = mock.Mock(home=home, guard=lambda p: p)
+                s.cli_json.side_effect = lambda *a: ((looks.pop(0) if len(looks) > 1 else looks[0]), "")
+                with mock.patch.object(pc, "wait_until", lambda look, _: look() or look()), \
+                        mock.patch.object(pc, "recalled", lambda *a: [("mem", "The Probe Orchard sign is blue.")]):
+                    return pc.first_day(s)[0]
+        self.assertEqual(first_day({"ready": False}), pc.NOT_YET)
+        self.assertEqual(first_day({"ready": True, "reading": True}, {"ready": True, "brought_in": one}), pc.TRUE)
+        self.assertEqual(first_day({"ready": True, "reading": True}), pc.UNCHECKED)
+
+    def test_a_page_that_comes_back_without_its_citation_is_not_true(self):
+        def page_back(restored_citations):
+            cited = [{"occurrence": 1, "locator": "mem_1", "status": "verified"}]
+            page = {"version": 1, "content": "Good. [1]", "citations": cited}
+            s, m, locked = mock.Mock(), mock.Mock(), []
+
+            def write(name, args):
+                if locked:
+                    return "gated: true", False
+                page.update(version=2, content="Spoiled.", citations=[])
+                return "saved", False
+
+            def cli(area, verb, *rest):
+                if verb == "restore":
+                    page.update(version=3, content="Good. [1]", citations=restored_citations(cited))
+                if verb == "lock":
+                    locked.append(True)
+                return {"page": dict(page), "history": [{"agent": "codex"}]}, ""
+            m.call.side_effect, s.cli_json.side_effect = write, cli
+            with mock.patch.object(pc, "Mcp", lambda *a: m), \
+                    mock.patch.object(pc, "cited_page", lambda *a: ("mem_1", "page_1")):
+                return pc.page_back(s)[0]
+        self.assertEqual(page_back(lambda c: c), pc.TRUE)
+        self.assertEqual(page_back(lambda c: []), pc.NOT_YET)
 
     def test_every_line_names_known_journeys(self):
         for line in pc.LINES:
