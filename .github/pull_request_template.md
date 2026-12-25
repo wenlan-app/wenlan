@@ -17,7 +17,8 @@ reports each line; a line this PR breaks shows there. -->
 ## Overlaps checked
 <!-- PRs merged since you branched that touched the same files:
 git log --oneline $(git merge-base origin/main HEAD)..origin/main -- $(git diff --name-only origin/main...HEAD)
-For each one, say in a line whether its intent still holds after your change. "None" is fine. -->
+For each one, say in a line whether its intent still holds after your change. "None" is fine.
+Open PRs touching the same files: `python3 scripts/pr_open_overlaps.py`; CI requires each older one named as #number. -->
 
 ## Checklist
 - [ ] Tests pass (`cargo test --workspace`)

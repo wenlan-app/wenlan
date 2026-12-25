@@ -475,6 +475,8 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - 'scripts/pr_open_overlaps.py'
+              - 'scripts/pr_open_overlaps.test.py'
               - 'scripts/release_files_check.py'
               - 'scripts/release_files_check.test.py'
               - 'scripts/product_check.py'
@@ -3366,7 +3368,9 @@ jobs:
           python3 scripts/check-agents-budget.test.py
           python3 scripts/check-agents-budget.py
       - name: PR description check
-        run: python3 scripts/pr_body_check.test.py
+        run: |
+          python3 scripts/pr_body_check.test.py
+          python3 scripts/pr_open_overlaps.test.py
       - name: Release-please files check
         run: python3 scripts/release_files_check.test.py
 
@@ -3572,8 +3576,10 @@ jobs:
       pull-requests: read
     steps:
       # The PR template asks which intent line a change serves and how it was
-      # verified; the nightly product check reads them. The description is read
-      # fresh, so editing it and re-running this job is enough.
+      # verified; the nightly product check reads them. It also has to name each
+      # older open PR that changes the same files, so two fixes for one problem
+      # meet before either lands. The description is read fresh, so editing it
+      # and re-running this job is enough.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         with:
@@ -3585,7 +3591,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
-          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md"
+          older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older"
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
       - name: PR leaves release-please files alone

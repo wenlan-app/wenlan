@@ -9,6 +9,7 @@ so editing the description and re-running that one job is enough.
 
 Usage: pr_body_check.py <body-file>   (exit 1 with what to fix)
 """
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -28,7 +29,7 @@ def section(body, heading):
     return None if m is None else m.group(1).strip()
 
 
-def problems(body, ids):
+def problems(body, ids, must_name=()):
     out = []
     intent = section(body, "Intent served")
     if not intent:
@@ -36,12 +37,20 @@ def problems(body, ids):
                    "(" + ", ".join(sorted(ids)) + ") or the spec rule id, or write none for internal work.")
     if not section(body, "How verified"):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
+    overlap = section(body, "Overlaps checked") or ""
+    for number in must_name:
+        if not re.search(r"#" + re.escape(str(number)) + r"(?![0-9])", overlap):
+            out.append(f"Overlaps checked does not name open PR #{number}, which changes some of the same files: say in a line whether both changes can land.")
     return out
 
 
 def main(argv):
-    body = Path(argv[1]).read_text() if len(argv) > 1 else sys.stdin.read()
-    found = problems(body, intent_ids())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("body_file", nargs="?")
+    parser.add_argument("--must-name", default="")
+    args = parser.parse_args(argv[1:])
+    body = Path(args.body_file).read_text() if args.body_file else sys.stdin.read()
+    found = problems(body, intent_ids(), filter(None, args.must_name.split(",")))
     for p in found:
         print(p)
     if found:
