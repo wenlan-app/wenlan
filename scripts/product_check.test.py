@@ -188,7 +188,7 @@ class PageTest(unittest.TestCase):
                 by_hand = night.endswith("hand")
                 md, data = self.page(out, expect="fresh", published=() if by_hand else ("--published",))
                 if not by_hand:
-                    self.assertEqual(data["worse"], ["keys"] if night == "3" else [])
+                    self.assertEqual(data["worse"], ["keys"] if night in "23" else [])
             self.assertIn("**Worse than last time:**", md)
 
     def test_one_broken_check_shows_through_a_line_where_another_is_fine(self):
@@ -200,20 +200,29 @@ class PageTest(unittest.TestCase):
                 _, data = self.page(out, expect="fresh", published=("--published",))
             self.assertEqual((data["broken"], data["worse"]), (["spreads"], ["spreads"]))
 
-    def test_a_check_that_starts_to_crash_is_worse(self):
+    def test_a_check_that_stops_running_is_worse_once_and_goes_by_its_name(self):
         with tempfile.TemporaryDirectory() as nights:
-            for night, status in (("1", pc.TRUE), ("2", pc.UNCHECKED)):
+            for night, status, worse in (("1", pc.TRUE, []), ("2", pc.UNCHECKED, ["web_back_once"]), ("3", pc.UNCHECKED, [])):
                 out = os.path.join(nights, night)
                 os.mkdir(out)
-                write_run(out, "fresh", keys=status)
-                path = os.path.join(out, "fresh.json")
+                write_run(out, "fresh", keys=pc.TRUE, web_back_once=status)
+                _, data = self.page(out, expect="fresh", published=("--published",))
+                self.assertEqual(data["worse"], worse)
+
+    def test_fewer_right_answers_is_worse(self):
+        with tempfile.TemporaryDirectory() as nights:
+            for night, score in (("1", 0.95), ("2", 0.05)):
+                out = os.path.join(nights, night)
+                os.mkdir(out)
+                write_run(out, "your-setup", real_answers=pc.PARTLY)
+                path = os.path.join(out, "your-setup.json")
                 with open(path) as f:
                     run = json.load(f)
-                run["journeys"]["keys"]["summary"] = pc.CHECK_FAILED + ": gone"
+                run["journeys"]["real_answers"]["score"] = score
                 with open(path, "w") as f:
                     json.dump(run, f)
-                _, data = self.page(out, expect="fresh", published=("--published",))
-            self.assertEqual(data["worse"], ["keys"])
+                _, data = self.page(out, expect="your-setup", published=("--published",))
+            self.assertEqual(data["worse"], ["real-answers"])
 
     def test_team_line_counts_only_the_setup_that_ran_it(self):
         # The copy of a real setup never gets a team, so it does not run the team checks.
@@ -704,10 +713,12 @@ class AlarmTest(unittest.TestCase):
     def test_something_newly_broken_alarms_and_a_known_gap_does_not(self):
         def found(desc):
             return alarm.newly_broken([dict(self.status(5, desc), context=alarm.FOUND)], self.NOW)
-        self.assertEqual(found("worse: keys; broken: keys, spreads"), ["worse: keys; broken: keys, spreads"])
-        self.assertEqual(found("broken: spreads"), [])
-        self.assertEqual(alarm.newly_broken([self.status(5)], self.NOW), [])
-        self.assertEqual(alarm.newly_broken([dict(self.status(40, "worse: keys"), context=alarm.FOUND)], self.NOW), [])
+        self.assertEqual(found("worse: keys; broken: keys, spreads"), "worse: keys; broken: keys, spreads")
+        self.assertIsNone(found("broken: spreads"))
+        self.assertIsNone(alarm.newly_broken([self.status(5)], self.NOW))
+        nights = [dict(self.status(h, d), context=alarm.FOUND) for h, d in ((29, "worse: keys"), (5, "nothing broken"))]
+        self.assertIsNone(alarm.newly_broken(nights, self.NOW))
+        self.assertIsNone(alarm.newly_broken(nights[:1], self.NOW + 2 * 3600))
 
     def test_run_that_checked_nothing_alarms(self):
         ok, msg = alarm.decide([self.status(5, "0 true, 0 partly, 0 not yet, 11 unchecked; nothing was checked")],

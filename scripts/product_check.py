@@ -141,7 +141,6 @@ LINES = [
 ]
 
 PROBE = "pc-probe"
-CHECK_FAILED = "The check itself failed"
 
 # Settings that send AI tools' folders somewhere other than HOME. Left set, a
 # scratch run would read and write the real folders they name.
@@ -1111,8 +1110,8 @@ def project(s):
     s.cli_json("rules", "add", rule, cwd=repo)
     s.cli_json("wiki", "bind", "--repo", repo, cwd=repo)
     proof.append("inside it ran `wenlan spaces add`, `wenlan rules add \"%s\"`, `wenlan wiki bind`" % rule)
-    s.status(sync=True)
-    proof.append("ran `wenlan rules status --sync`")
+    local = os.path.join(repo, "CLAUDE.local.md")
+    _, pushed = spreads(s, lambda: [] if os.path.isfile(local) and rule in open(local).read() else [local])
     gaps = []
     read, _ = s.cli_json("tool", "call", "read_space_rules", "space=%s" % space, cwd=repo)
     repo_rules = (read or {}).get("repo_rules") or ""
@@ -1122,10 +1121,11 @@ def project(s):
         gaps.append("the project's own AGENTS.md is not read as its rules")
     if rule not in lines:
         gaps.append("a rule saved for the project is not among its rules")
-    local = os.path.join(repo, "CLAUDE.local.md")
     local_text = open(local).read() if os.path.isfile(local) else ""
     if rule not in local_text:
         gaps.append("the project's rule did not reach its own folder")
+    elif pushed:
+        gaps.append("the project's rule reached its own folder only after a sync was asked for")
     leaked = [os.path.relpath(p, s.home) for p in rule_files(s) if rule in open(p, errors="replace").read()]
     if leaked:
         gaps.append("the project's rule was put in rules for everywhere (%s)" % ", ".join(leaked))
@@ -1971,8 +1971,11 @@ def run(args):
         try:
             status, summary, proof = JOURNEYS[name](s)
         except Exception as e:  # a broken step is unchecked, never a pass
-            status, summary, proof = UNCHECKED, CHECK_FAILED + ": %s" % str(e)[:300], []
+            status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
         results[name] = {"status": status, "summary": summary, "proof": proof}
+        if hasattr(s, "score"):
+            results[name]["score"] = s.score
+            del s.score
         print("%-18s %-9s %s" % (name, status, summary))
     os.makedirs(args.out, exist_ok=True)
     out = {"setup": args.setup, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -2008,9 +2011,9 @@ def strict(rows):
 
 
 def got_worse(runs, out):
-    """Checks that did better the last time a published night tried them, or that
-    now fail to run at all: the ids of their lines."""
-    last = {}
+    """Checks that did better the last time a published night tried them, that the
+    night before still ran, or that got fewer answers right: the ids of their lines."""
+    last, ran = {}, {}
     for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(out)), "*", "scorecard.json"))):
         if os.path.dirname(p) >= os.path.abspath(out):
             continue
@@ -2018,21 +2021,29 @@ def got_worse(runs, out):
             night = json.load(f)
         # A run by hand, of another build, says nothing about main.
         for setup, seen in (night.get("journeys") or {}).items() if night.get("published") else ():
-            last.setdefault(setup, {}).update((c, x) for c, x in seen.items() if x != UNCHECKED)
+            last.setdefault(setup, {}).update((c, x) for c, x in seen.items() if x["status"] != UNCHECKED)
+            ran[setup] = {c for c, x in seen.items() if x["status"] in (TRUE, PARTLY)}
     rank = [NOT_YET, PARTLY, TRUE]
     worse = set()
     for r in runs:
         for c, j in r["journeys"].items():
-            now, before = j["status"], last.get(r["setup"], {}).get(c)
-            crashed = now == UNCHECKED and j["summary"].startswith(CHECK_FAILED) and before != NOT_YET
-            if before and (crashed or (now in rank and rank.index(now) < rank.index(before))):
+            before = last.get(r["setup"], {}).get(c)
+            if j["status"] == UNCHECKED:
+                fell = c in ran.get(r["setup"], ())
+            else:
+                fell = before and (rank.index(j["status"]) < rank.index(before["status"])
+                                   or j.get("score", 1) < before.get("score", 0))
+            if fell:
                 worse.add(c)
     return lines_of(worse)
 
 
 def lines_of(journeys):
+    """The ids of the lines these checks belong to; a check of a past problem has none
+    and goes by its own name."""
     journeys = set(journeys)
-    return [x["id"] for x in LINES if journeys & set(x["checks"])]
+    loose = journeys - {c for x in LINES for c in x["checks"]}
+    return [x["id"] for x in LINES if journeys & set(x["checks"])] + sorted(loose)
 
 
 def line_status(line, runs, missing=()):
@@ -2097,7 +2108,8 @@ def page(args):
     broken = lines_of(c for r in runs for c, j in r["journeys"].items() if j["status"] == NOT_YET)
     worse = got_worse(runs, args.out)
     if worse:
-        md += ["", "**Worse than last time:** " + " ".join(r["text"] for r in rows if r["id"] in worse)]
+        said = dict((r["id"], r["text"]) for r in rows)
+        md += ["", "**Worse than last time:** " + " ".join(said.get(x, x.replace("_", " ") + ".") for x in worse)]
     if missing:
         md.append("")
         md.append("**Could not run on: %s.** Those lines are not checked tonight." % ", ".join(missing))
@@ -2131,7 +2143,8 @@ def page(args):
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
                    "broken": broken, "worse": worse, "published": args.published,
-                   "journeys": {r["setup"]: {c: j["status"] for c, j in r["journeys"].items()} for r in runs},
+                   "journeys": {r["setup"]: {c: {k: j[k] for k in ("status", "score") if k in j}
+                                             for c, j in r["journeys"].items()} for r in runs},
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
     print("\n".join(md))
 
