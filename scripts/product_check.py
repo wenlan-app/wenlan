@@ -56,7 +56,7 @@ PROMISES = [
 # The page's user stories, and the lines below that try each one.
 STORIES = [
     {"story": "first-day", "text": "A new user goes back to chatting, and both tools know what they knew.",
-     "lines": ["first-day"]},
+     "lines": ["first-day", "every-tool"]},
     {"story": "two-tools", "text": "A decision told to one tool is used by the other.",
      "lines": ["memory-private", "real-answers"]},
     {"story": "changed-decision", "text": "A decision changes, and the pages catch up.",
@@ -109,7 +109,7 @@ LINES = [
      "text": "Person-only confirms appear inside the AI tool; nothing needs the app or the terminal.",
      "checks": ["confirm_in_tool"]},
     {"id": "first-day", "promise": "tell-one",
-     "text": "A new user's AI tools share what they remember, with nothing switched on first.",
+     "text": "On a new install, Codex knows what Claude Code already remembered, with nothing switched on.",
      "checks": ["first_day"]},
     {"id": "real-answers", "promise": "remembers",
      "text": "Real questions in plain words bring back the right saved item.",
@@ -1540,7 +1540,9 @@ def first_day(s):
         return NOT_YET, "On a new install, Wenlan did not see a memory Claude Code keeps.", proof
     came_in = (data.get("import") or {}).get("brought_in") or []
     if any(t.get("tool") == "claude-code" and t.get("memories") for t in came_in):
-        return TRUE, "On a new install, Claude Code's own memories came in with nothing switched on.", proof
+        if any("Probe Orchard sign" in c for _, c in recalled(s, "codex", "Probe Orchard sign")):
+            return TRUE, "On a new install, Codex found what Claude Code already remembered.", proof
+        return PARTLY, "On a new install, Claude Code's own memories came in, but Codex did not find one.", proof
     # What Wenlan says once a conversation can read them with no background AI (UX-MEM-14).
     if "conversation reads" in said:
         return PARTLY, ("On a new install, the next Claude Code or Codex conversation reads what they remember; "
@@ -1660,15 +1662,17 @@ def page_back(s):
             gaps.append("the earlier version did not come back with its source")
         s.cli_json("pages", "lock", page_id)
         kept = back["content"]
-        spoil(m)
+        waits = GATED.search(spoil(m))
         if read()["content"] != kept:
             gaps.append("an AI tool changed a locked page")
+        elif not waits:
+            gaps.append("a change to a locked page was dropped instead of waiting for you")
     finally:
         m.close()
     if gaps:
         return NOT_YET, "Going back: " + "; ".join(gaps) + ".", proof
     return TRUE, ("An AI tool's change to a page was named and undone, and once the page was locked "
-                  "the next change did not land."), proof
+                  "the next change waited for your OK."), proof
 
 
 def asked_line(m):
