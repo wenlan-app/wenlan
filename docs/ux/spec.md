@@ -5070,7 +5070,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   this computer without asking, asks once whether to bring a folder in (Enter
   skips), and says what to try; the one thing left by hand is restarting the
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
-  run, is left as it is. It works the same outside a repository; inside one
+  run, is left as it is. Running it again keeps a saved key, local model and
+  Steep choice; only the command that names one removes it. Test
+  `ux_cli_6_running_setup_again_keeps_saved_settings`. It works the same
+  outside a repository; inside one
   it names `wenlan init` and ties nothing. `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
   or as script updates when already installed; `--details` shows the full

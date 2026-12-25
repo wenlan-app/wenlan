@@ -252,7 +252,7 @@ Configure Wenlan's runtime mode.
 
 ```bash
 wenlan setup                  # interactive
-wenlan setup --basic          # local memory, no local model or API key
+wenlan setup --basic          # local memory, no local model or API key needed; keeps saved ones
 wenlan setup --model qwen3.5-4b # download/select a local model
 wenlan setup --anthropic-api-key-env ANTHROPIC_API_KEY
 ```

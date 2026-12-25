@@ -160,9 +160,6 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     }
     if args.basic {
         configure_basic_memory().await?;
-        println!("Wenlan is set up for local memory.");
-        println!("Storage, search, recall, and MCP memory work without a local model or API key.");
-        println!("Steep (background upkeep) is off.");
     } else if let Some(model_id) = args.model.as_deref() {
         install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
@@ -590,11 +587,7 @@ async fn interactive_setup() -> anyhow::Result<()> {
 
     let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
     match choice.trim() {
-        "" | "1" => {
-            configure_basic_memory().await?;
-            println!("Wenlan is set up for local memory.");
-            Ok(())
-        }
+        "" | "1" => configure_basic_memory().await,
         "2" => {
             let default = on_device_models::get_default_model();
             print_model_list();
@@ -787,6 +780,9 @@ fn mark_setup_completed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Setup runs again on a computer that already has Wenlan (an upgrade, a
+/// repair, a stopped daemon), so it only marks setup as done. A saved key,
+/// model or Steep choice goes only through the command that names it.
 async fn configure_basic_memory() -> anyhow::Result<()> {
     // The daemon is asked first: if it answers with a refusal, nothing is
     // written.
@@ -795,13 +791,27 @@ async fn configure_basic_memory() -> anyhow::Result<()> {
             return Err(err);
         }
     }
-    let mut cfg = config::load_config();
-    cfg.setup_completed = true;
-    cfg.on_device_model = None;
-    cfg.anthropic_api_key = None;
-    cfg.everyday_source = None;
-    cfg.synthesis_source = None;
-    config::save_config_with_background_ai(&cfg, false)?;
+    let (kept, steep_on) = config::update_config(|cfg| {
+        cfg.setup_completed = true;
+        let mut kept = Vec::new();
+        if cfg.anthropic_api_key.is_some() {
+            kept.push("Anthropic key");
+        }
+        if cfg.on_device_model.is_some() {
+            kept.push("local model");
+        }
+        Ok((kept, cfg.background_ai_enabled()))
+    })?;
+    println!("Wenlan is set up for local memory.");
+    println!("Storage, search, recall, and MCP memory work without a local model or API key.");
+    if !kept.is_empty() {
+        println!("Kept your saved {}.", kept.join(" and "));
+    }
+    if steep_on {
+        println!("Steep (background upkeep) is on. `wenlan steep disable` turns it off.");
+    } else {
+        println!("Steep (background upkeep) is off.");
+    }
     Ok(())
 }
 

@@ -405,27 +405,74 @@ fn disable_does_not_claim_success_when_current_or_legacy_daemon_keeps_work_enabl
     }
 }
 
+/// `npx wenlan setup` and the plugin's setup run this again on a computer that
+/// already has Wenlan. Both a finished setup and a config that never recorded
+/// one keep what the person saved.
 #[test]
-fn basic_setup_explicitly_disables_previously_enabled_background_work() {
-    let data = tempfile::tempdir().expect("basic setup data dir");
-    let config_path = data.path().join("config.json");
-    std::fs::write(
-        &config_path,
-        r#"{"background_ai_enabled":true,"everyday_source":"anthropic","synthesis_source":"on_device"}"#,
-    )
-    .expect("seed opted-in config");
+fn ux_cli_6_running_setup_again_keeps_saved_settings() {
+    for args in [
+        &["setup", "--basic", "--config-only"][..],
+        &["setup", "--config-only"][..],
+    ] {
+        for completed in [true, false] {
+            let data = tempfile::tempdir().expect("setup data dir");
+            let config_path = data.path().join("config.json");
+            let before = serde_json::json!({
+                "setup_completed": completed,
+                "anthropic_api_key": "fixture-kept",
+                "on_device_model": "qwen3.5-4b",
+                "background_ai_enabled": true,
+                "everyday_source": "anthropic",
+                "synthesis_source": "on_device",
+            });
+            std::fs::write(&config_path, before.to_string()).expect("seed config");
+            cli("http://127.0.0.1:9")
+                .env("WENLAN_DATA_DIR", data.path())
+                .args(args)
+                // Enter takes the interactive default, Local Memory.
+                .write_stdin("\n")
+                .assert()
+                .success()
+                .stdout(predicate::str::contains(
+                    "Kept your saved Anthropic key and local model.",
+                ))
+                .stdout(predicate::str::contains("Steep (background upkeep) is on."));
+            let saved: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(config_path).expect("read saved config"),
+            )
+            .expect("saved config json");
+            assert_eq!(saved["setup_completed"], true, "{args:?}");
+            for key in [
+                "anthropic_api_key",
+                "on_device_model",
+                "background_ai_enabled",
+                "everyday_source",
+                "synthesis_source",
+            ] {
+                assert_eq!(saved[key], before[key], "{args:?} {key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn basic_setup_on_a_new_computer_leaves_background_work_off() {
+    let data = tempfile::tempdir().expect("setup data dir");
     cli("http://127.0.0.1:9")
         .env("WENLAN_DATA_DIR", data.path())
         .args(["setup", "--basic", "--config-only"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Steep (background upkeep) is off"));
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(config_path).expect("read saved config"))
-            .expect("saved config json");
-    assert_eq!(saved["background_ai_enabled"], false, "{saved}");
-    assert!(saved["everyday_source"].is_null(), "{saved}");
-    assert!(saved["synthesis_source"].is_null(), "{saved}");
+        .stdout(predicate::str::contains("Kept your saved").not())
+        .stdout(predicate::str::contains(
+            "Steep (background upkeep) is off.",
+        ));
+    let saved: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(data.path().join("config.json")).expect("read saved config"),
+    )
+    .expect("saved config json");
+    assert_eq!(saved["setup_completed"], true);
+    assert_eq!(saved["background_ai_enabled"], false);
 }
 
 #[test]
