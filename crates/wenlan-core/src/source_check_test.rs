@@ -254,3 +254,96 @@ async fn a_check_an_earlier_version_made_from_words_is_put_back() {
     assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
     assert_eq!(db.uncheck_word_matches().await.unwrap(), 0);
 }
+
+/// Answer a Steep claim's questions with `judge` and hand them back.
+async fn steep(db: &MemoryDB, judge: &Reader<'_>) -> String {
+    use crate::read_scope::ReadScope;
+    let claim = crate::steep::claim(db, "p", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    let mut answers = Vec::new();
+    for check in &claim.code_checks {
+        let answer = judge
+            .generate(LlmRequest {
+                system_prompt: claim.judge_instructions.clone(),
+                user_prompt: check.prompt.clone(),
+                max_tokens: MAX_ANSWER_TOKENS,
+                temperature: 0.0,
+                label: None,
+                timeout_secs: None,
+            })
+            .await
+            .unwrap();
+        answers.push(wenlan_types::steep::SteepCodeAnswer { n: check.n, answer });
+    }
+    let token = claim.token.unwrap();
+    crate::steep::commit(db, &token, "judge", None, &answers, None, Some("codex"))
+        .await
+        .unwrap()
+        .judged
+        .unwrap()
+}
+
+/// Pages waiting for steep, and those of them only waiting for a check.
+async fn waiting(db: &MemoryDB) -> (u32, u32) {
+    let scope = crate::read_scope::ReadScope::Global;
+    let list = crate::steep::list_work(db, &scope, |_| true, 20, None, true)
+        .await
+        .unwrap();
+    assert_eq!(list.items.len() as u32, list.total + list.to_check);
+    (list.total, list.to_check)
+}
+
+#[tokio::test]
+async fn steep_has_the_ai_tool_read_the_sources_of_new_pages() {
+    let (db, _dir) =
+        page("The alarm is armed every night. The alarm is armed on Sundays, not only weekdays.")
+            .await;
+    // Saved before this version first ran: the old library waits for a person.
+    db.uncheck_word_matches().await.unwrap();
+    assert_eq!(waiting(&db).await, (0, 0));
+
+    db.execute_batch_for_test("UPDATE pages SET last_compiled = '9999-01-01T00:00:00+00:00'")
+        .await;
+    assert_eq!(waiting(&db).await, (0, 1), "new, but not out of date");
+
+    let agrees = Reader {
+        agrees: true,
+        ..Reader::new("agrees")
+    };
+    assert!(steep(&db, &agrees).await.starts_with("nothing"));
+    assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
+
+    let said = steep(&db, &Reader::new("honest")).await;
+    assert!(said.starts_with("1 confirmed by their source, 1 not confirmed"));
+    assert_eq!(statuses(&db).await, ["verified", "unverified"]);
+    let stored = db.get_page("p").await.unwrap().unwrap().citations;
+    assert_eq!(
+        stored[0].checked_by.as_deref(),
+        Some("codex/source-quotes-v1")
+    );
+    assert_eq!(waiting(&db).await, (0, 0));
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_not_asked_again_on_every_steep() {
+    let (db, _dir) =
+        page("The alarm is armed every night. The alarm is not armed on Sundays.").await;
+    let (asked, questions) = claim(&db, "p").await.unwrap().unwrap();
+    assert_eq!(questions.len(), PROBES.len() + 2);
+    let quote = |sentence: &str, yes: bool| {
+        let quote = if yes { sentence } else { "NONE" };
+        serde_json::json!({"facts": [{"fact": "f", "quote": quote}], "backed": yes}).to_string()
+    };
+    let mut answers: Vec<String> = PROBES
+        .iter()
+        .map(|(_, source, backed)| quote(source, *backed))
+        .collect();
+    answers.push("I would say yes".into());
+    let answers: Vec<Option<&str>> = answers.iter().map(|text| Some(text.as_str())).collect();
+    land(&db, "p", &asked, &answers, "codex").await.unwrap();
+    assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
+    // The unanswered one is asked again, the unreadable one is not.
+    let (_, questions) = claim(&db, "p").await.unwrap().unwrap();
+    assert_eq!(questions.len(), PROBES.len() + 1);
+}

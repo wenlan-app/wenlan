@@ -41,6 +41,40 @@ impl MemoryDB {
         Ok(pages)
     }
 
+    /// Active notes with a sentence nobody has checked against its source
+    /// ([`crate::source_check::waits`]), written since
+    /// [`super::sentence_history::SOURCE_CHECKS_SINCE`]: the pages saved
+    /// before it wait for a person to ask, so an upgrade never sends a whole
+    /// library to a model. A page whose rewrite waits for the person is not
+    /// read before they answer.
+    pub(crate) async fn list_source_check_pages(&self) -> Result<Vec<Page>, WenlanError> {
+        let failed = |e| WenlanError::VectorDb(format!("list_source_check_pages: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, title, summary, content, entity_id, space, source_memory_ids, version, status, created_at, last_compiled, last_modified, COALESCE(sources_updated_count, 0), stale_reason, COALESCE(user_edited, 0), COALESCE(changelog, '[]'), COALESCE(creation_kind, 'distilled'), COALESCE(review_status, 'confirmed'), workspace, citations, COALESCE(kind, 'concept'), refresh_blocked_reason, COALESCE(review_required, 0)
+                 FROM pages
+                 WHERE status = 'active' AND COALESCE(kind, 'concept') != 'entity'
+                   AND last_compiled >= (SELECT value FROM app_metadata WHERE key = ?1)
+                   AND citations LIKE '%\"status\":\"unevaluated\"%'
+                   AND citations LIKE '%\"words\":true%'
+                   AND NOT EXISTS (SELECT 1 FROM memories card
+                         WHERE card.supersedes = pages.id AND card.pending_revision = 1
+                           AND card.source = 'memory')",
+                libsql::params![super::sentence_history::SOURCE_CHECKS_SINCE],
+            )
+            .await
+            .map_err(failed)?;
+        let mut pages = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            let page = Self::row_to_page(&row)?;
+            if page.citations.iter().any(crate::source_check::waits) {
+                pages.push(page);
+            }
+        }
+        Ok(pages)
+    }
+
     /// Active notes not otherwise waiting for steep that hold code basis rows
     /// steep can act on, newest change first, ties by id. Each comes with how
     /// many rows need the note rewritten (`pending` rows a model judged
