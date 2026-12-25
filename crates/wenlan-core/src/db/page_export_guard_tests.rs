@@ -59,8 +59,7 @@ async fn stage(db: &MemoryDB) -> String {
         Some(&scope()),
         &snapshots,
         Some(&citations_json),
-        None,
-    )
+        None, None)
     .await
     .unwrap()
     .revision_card_id

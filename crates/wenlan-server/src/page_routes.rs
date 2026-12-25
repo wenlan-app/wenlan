@@ -2841,8 +2841,13 @@ pub async fn handle_update_page(
                 code_basis: Vec::new(),
                 // A member's save lands only while the page is still in the
                 // Space the team gate checked, checked again in the write's
-                // own transaction: a move in between is not seen above.
-                space_guard: member_space_guard(!private, header_space.as_deref()),
+                // own transaction: a move in between is not seen above. A
+                // caller held to one Space restores only a page in it, and
+                // (as in restore-version) without the links it had elsewhere.
+                space_guard: member_space_guard(
+                    !private || (restored_from.is_some() && header_space.is_some()),
+                    header_space.as_deref(),
+                ),
                 member_write: !private,
                 member_projected_body: !private,
                 person_asked: None,
@@ -3279,6 +3284,22 @@ async fn handle_refresh_page_inner(
     {
         return Err(page_read_required_conflict(&id, existing.version));
     }
+    let mut req = req;
+    let whole_library = matches!(scope, wenlan_core::read_scope::ReadScope::Global);
+    // An earlier version comes back with the source links it had. A caller
+    // held to one Space takes the ordinary checked path instead: what came
+    // back would tell it which sources are saved in other Spaces.
+    let restored = match restored_from {
+        Some(version) if private && whole_library => {
+            db.restored_page_links(&id, version, &existing.source_memory_ids)
+                .await?
+        }
+        _ => None,
+    };
+    let links_restored = restored.is_some();
+    if let Some(links) = &restored {
+        req.source_memory_ids = links.source_ids.clone();
+    }
     if private && req.source_memory_ids.is_empty() && !existing.source_memory_ids.is_empty() {
         return Err(ServerError::ValidationError(
             "source_memory_ids must not be empty for a page that has sources; \
@@ -3316,7 +3337,6 @@ async fn handle_refresh_page_inner(
         .map_err(crate::code_basis_routes::code_basis_error)?;
     // `[n]` citations are checked against the sources this write names, so a
     // refused check stages and writes nothing.
-    let mut req = req;
     // A Fix now write keeps the page's sources as this read has them, so a
     // source attached while Claude Code was answering is not dropped.
     let fix_sent = person_fix.map(|_| {
@@ -3353,8 +3373,30 @@ async fn handle_refresh_page_inner(
         },
         None => None,
     };
+    let missing: Vec<String> = req
+        .source_memory_ids
+        .iter()
+        .filter(|id| !existing.source_memory_ids.contains(id))
+        .cloned()
+        .collect();
+    let earlier = if whole_library && private {
+        db.earlier_page_sources(&id, &missing).await?
+    } else {
+        Vec::new()
+    };
     let (checked_citations, citation_snapshots) = match carried {
         _ if no_records => (None, Vec::new()),
+        _ if restored.is_some() => {
+            let records = restored.and_then(|links| links.citations);
+            let checked = records
+                .map(|records| {
+                    let summary = wenlan_core::citations::restored_citation_summary(&records);
+                    serde_json::to_string(&records).map(|json| (req.content.clone(), json, summary))
+                })
+                .transpose()
+                .map_err(wenlan_core::WenlanError::from)?;
+            (checked, Vec::new())
+        }
         Some(records) => {
             let summary = wenlan_core::citations::carried_citation_summary(&records);
             let json = serde_json::to_string(&records).map_err(wenlan_core::WenlanError::from)?;
@@ -3376,11 +3418,35 @@ async fn handle_refresh_page_inner(
                         body: &existing.content,
                         citations: &existing.citations,
                         source_ids: &existing.source_memory_ids,
+                        earlier: &earlier,
                     }),
             )
             .await?
         }
     };
+    // A source the page's Space holds nothing for stays on the page when the
+    // write leaves it out: the writer could not read it, so it cannot have
+    // judged it. Added after the numbers were checked, so no `[n]` can point
+    // to it. A write the person asked for does take them off, and says so.
+    let mut left_out_note = None;
+    if private && research_write.is_none() {
+        let left_out: Vec<String> = existing
+            .source_memory_ids
+            .iter()
+            .filter(|id| !req.source_memory_ids.contains(id))
+            .cloned()
+            .collect();
+        if restored_from.is_some() {
+            // Putting a version back takes no link off the page.
+            req.source_memory_ids.extend(left_out);
+        } else if !left_out.is_empty() {
+            let unread = db.sources_outside_space(&left_out, &citation_scope).await?;
+            left_out_note = left_out_links_note(unread.len(), person_asked.is_some());
+            if person_asked.is_none() {
+                req.source_memory_ids.extend(unread);
+            }
+        }
+    }
     let citations_summary = checked_citations.as_ref().map(|(_, _, s)| s.clone());
     let citations = checked_citations.map(|(body, json, summary)| {
         req.content = body;
@@ -3406,7 +3472,9 @@ async fn handle_refresh_page_inner(
     // to the core gate, which turns each change into a sentence proposal.
     // A write the person asked for waits as one card instead: the Lock
     // holds, and the card is theirs to accept as a whole.
+    // An earlier version is put back whole or not at all.
     let lock_proposes = citation_snapshots.is_empty()
+        && !links_restored
         && person_asked.is_none()
         && research_write.is_none()
         && existing.review_required
@@ -3438,6 +3506,7 @@ async fn handle_refresh_page_inner(
             &citation_snapshots,
             citations.as_ref().map(|(json, _)| json.as_str()),
             research_write.as_ref(),
+            restored_from.filter(|_| links_restored),
         )
         .await;
         let result = match result {
@@ -3454,7 +3523,10 @@ async fn handle_refresh_page_inner(
                 ok: true,
                 revision_card_id: result.revision_card_id,
                 gated: true,
-                warnings: gated_code_basis_warning(&prepared_code_basis),
+                warnings: gated_code_basis_warning(&prepared_code_basis)
+                    .into_iter()
+                    .chain(left_out_note.map(|note| format!("Once the person accepts: {note}")))
+                    .collect(),
                 citations: citations_summary.clone(),
                 link_targets: Vec::new(),
                 next_step:
@@ -3666,6 +3738,7 @@ async fn handle_refresh_page_inner(
                 Vec::new()
             }
             .into_iter()
+            .chain(left_out_note)
             .chain(not_applied)
             .chain(wenlan_core::diagrams::diagram_warnings(&diagram_content))
             .collect(),
@@ -3914,6 +3987,26 @@ fn page_refresh_outcome(
         Core::Contended => Wire::Contended,
         Core::Gated => Wire::Gated,
     }
+}
+
+/// Says what became of the sources the write left out and the page's Space
+/// cannot read. Only a count: which they are and what they say is not the
+/// writer's to know.
+fn left_out_links_note(count: usize, taken_off: bool) -> Option<String> {
+    (count > 0).then(|| {
+        if taken_off {
+            format!(
+                "{count} source(s) this page's Space cannot read came off the page, because this \
+                 write left them out. If the person did not ask for that, write the page again \
+                 with those ids back in the list."
+            )
+        } else {
+            format!(
+                "{count} source(s) this write left out stay on the page, because its Space \
+                 cannot read them. To take them off, the person has to ask for it (person_asked)."
+            )
+        }
+    })
 }
 
 /// A refresh staged as a revision card records no code bases: the prose the

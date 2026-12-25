@@ -374,6 +374,7 @@ pub async fn stage_page_revision_card_with_citation_snapshot(
         citation_snapshots,
         None,
         None,
+        None,
     )
     .await
 }
@@ -393,6 +394,7 @@ pub async fn stage_page_revision_card_with_citations(
     citation_snapshots: &[crate::db::CitationSourceSnapshot],
     citations_json: Option<&str>,
     research_write: Option<&crate::db::research_write::ResearchWriteFence>,
+    restored_from: Option<i64>,
 ) -> Result<WriteResult, WenlanError> {
     stage_page_revision_card_inner(
         db,
@@ -412,6 +414,7 @@ pub async fn stage_page_revision_card_with_citations(
         research_write,
         None,
         None,
+        restored_from,
     )
     .await?
     .ok_or_else(|| match space_guard {
@@ -469,6 +472,7 @@ pub(crate) async fn stage_page_revision_card_at_fence(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -504,6 +508,7 @@ pub(crate) async fn stage_basis_preview_card(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -527,6 +532,7 @@ async fn stage_page_revision_card_inner(
     research_write: Option<&crate::db::research_write::ResearchWriteFence>,
     member_basis: Option<&BasisWrite>,
     steep_sources: Option<&crate::steep::SteepSources>,
+    restored_from: Option<i64>,
 ) -> Result<Option<WriteResult>, WenlanError> {
     let checked_scope = page
         .space
@@ -678,6 +684,9 @@ async fn stage_page_revision_card_inner(
         };
         structured["citation_body_digest"] =
             serde_json::json!(crate::pdf_citations::body_digest(digest_body));
+    }
+    if let Some(version) = restored_from {
+        structured["restored_from"] = serde_json::json!(version);
     }
     if let Some(sources) = steep_sources {
         structured["steep_sources"] = serde_json::to_value(sources)?;
@@ -1460,10 +1469,25 @@ async fn update_page_db_impl(
                     "page must cite at least one source memory".into(),
                 ));
             }
-            let effective_sources = if preserve_sources {
-                &current.source_memory_ids
-            } else {
-                &req.source_memory_ids
+            // The person puts an earlier version back: its source links come
+            // with its text. A save held to one Space, a team member's too,
+            // leaves the links alone: what came back would tell which sources
+            // are saved in other Spaces.
+            let restored = match basis.restored_from {
+                Some(version)
+                    if preserve_sources
+                        && basis.space_guard.is_none()
+                        && matches!(writer, Writer::Human(_)) =>
+                {
+                    db.restored_page_links(page_id, version, &current.source_memory_ids)
+                        .await?
+                }
+                _ => None,
+            };
+            let effective_sources = match &restored {
+                Some(links) => &links.source_ids,
+                None if preserve_sources => &current.source_memory_ids,
+                None => &req.source_memory_ids,
             };
             if preserve_sources && !writer.skips_hallucination_guard() {
                 let passed =
@@ -1782,6 +1806,7 @@ async fn update_page_db_impl(
                         basis.research_write.as_ref(),
                         basis.member_write.then_some(basis),
                         basis.steep_sources.as_ref(),
+                        basis.restored_from,
                     )
                     .await?
                     .ok_or_else(|| match basis.space_guard {
@@ -1874,6 +1899,7 @@ async fn update_page_db_impl(
                     &basis.citation_snapshots,
                     citations.as_ref().map(|(json, _)| json.as_str()),
                     basis.research_write.as_ref(),
+                    basis.restored_from,
                 )
                 .await;
             }
@@ -1904,6 +1930,14 @@ async fn update_page_db_impl(
                         .unwrap_or_else(|| "citations kept on your sentences".to_string());
                     (json, summary)
                 }),
+                None if restored.is_some() => restored
+                    .as_ref()
+                    .and_then(|links| links.citations.as_ref())
+                    .map(|records| {
+                        let summary = crate::citations::restored_citation_summary(records);
+                        serde_json::to_string(records).map(|json| (json, summary))
+                    })
+                    .transpose()?,
                 None if preserve_sources
                     && matches!(writer, Writer::Human(_))
                     && citations.is_none() =>

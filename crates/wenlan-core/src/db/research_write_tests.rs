@@ -156,6 +156,7 @@ async fn research_stage_and_adopt_bind_in_same_transactions() {
         &[],
         None,
         Some(&fence),
+        None,
     )
     .await
     .unwrap();
@@ -283,6 +284,7 @@ async fn research_update_and_adoption_source_conflicts_roll_back_all_state() {
         &[],
         None,
         Some(&fence),
+        None,
     )
     .await
     .unwrap();
@@ -347,7 +349,8 @@ async fn research_staging_failure_leaves_no_card_or_waiting_progress() {
         Some(&ReadScope::Space("Research".into())),
         &[],
         None,
-        Some(&fence)
+        Some(&fence),
+        None
     )
     .await
     .is_err());
@@ -513,6 +516,7 @@ async fn research_old_run_rejects_recreated_target_even_at_same_version() {
         &[],
         None,
         Some(&fence),
+        None,
     )
     .await;
     assert!(result.is_err());
@@ -539,6 +543,7 @@ async fn research_pending_old_target_cannot_adopt_into_recreated_page() {
         &[],
         None,
         Some(&fence),
+        None,
     )
     .await
     .unwrap();
@@ -708,6 +713,7 @@ async fn stage_refresh(
         &snapshots,
         None,
         fence,
+        None,
     )
     .await
     .unwrap()

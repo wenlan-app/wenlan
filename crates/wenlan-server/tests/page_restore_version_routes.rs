@@ -547,3 +547,474 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
     assert_eq!(accepted.citations[0].locator, landed.citations[0].locator);
     assert_eq!(accepted.citations[1].locator, landed.citations[1].locator);
 }
+
+/// One subject each, so a citation that moved to another source cannot pass.
+const NOTES: [(&str, &str); 4] = [
+    (
+        "mem_b",
+        "Interview notes say people forget the tags they invent.",
+    ),
+    (
+        "mem_a",
+        "Tokio runs async tasks on a work-stealing runtime scheduler.",
+    ),
+    (
+        "mem_c",
+        "Bakers proof sourdough overnight inside cold refrigerators.",
+    ),
+    (
+        "mem_d",
+        "Glaciers carve valleys while moving slowly downhill.",
+    ),
+];
+/// What an AI tool writes when it leaves out the two it cannot read.
+const SHORTER: &str = "Tokio runs async tasks on a work-stealing runtime scheduler [1].\n\n\
+                       Glaciers carve valleys while moving slowly downhill [2].";
+
+/// A page in no Space that cites four sources, two of which then sit in other
+/// Spaces, as recall over the whole library lets an AI tool write it.
+struct SpreadPage {
+    router: common::AppRouter,
+    db: Arc<MemoryDB>,
+    conn: libsql::Connection,
+    id: String,
+    full: String,
+    full_version: i64,
+    _tmp: tempfile::TempDir,
+}
+
+impl SpreadPage {
+    async fn new() -> Self {
+        let (router, tmp, db) = common::test_app_no_gate().await;
+        db.create_space("work", None, false).await.unwrap();
+        db.create_space("home", None, false).await.unwrap();
+        for (id, text) in NOTES.into_iter().chain([(
+            "mem_stranger",
+            "Violins need rosin so the bow grips each string.",
+        )]) {
+            let now = chrono::Utc::now().timestamp();
+            common::insert_memory(&db, id, text, "memory", Some("test"), None, false, now).await;
+        }
+        let ids = NOTES.map(|(id, _)| id);
+        let plain = NOTES.map(|(_, text)| text).join("\n\n");
+        let id = common::create_page_fixture(&db, "Notes", &plain, None, &ids, "distilled").await;
+        let conn = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+            .build()
+            .await
+            .unwrap()
+            .connect()
+            .unwrap();
+        let mut page = Self {
+            router,
+            db,
+            conn,
+            id,
+            full: String::new(),
+            full_version: 0,
+            _tmp: tmp,
+        };
+        let cited: Vec<String> = NOTES
+            .iter()
+            .enumerate()
+            .map(|(i, (_, text))| format!("{} [{}].", text.trim_end_matches('.'), i + 1))
+            .collect();
+        let (status, body) = page
+            .write(&cited.join("\n\n"), &ids, None, Caller::Agent)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let now = page.now().await;
+        (page.full, page.full_version) = (now.content, now.version);
+        for (id, space) in [
+            ("mem_b", "home"),
+            ("mem_c", "work"),
+            ("mem_stranger", "home"),
+        ] {
+            page.sql(
+                "UPDATE memories SET space = ?2 WHERE source_id = ?1",
+                id,
+                space,
+            )
+            .await;
+        }
+        page
+    }
+
+    async fn sql(&self, query: &str, id: &str, value: &str) {
+        let changed = self
+            .conn
+            .execute(query, libsql::params![id, value])
+            .await
+            .unwrap();
+        assert!(changed > 0, "{query}");
+    }
+
+    async fn now(&self) -> wenlan_types::pages::Page {
+        self.db.get_page(&self.id).await.unwrap().unwrap()
+    }
+
+    /// An AI tool's write on the version the page has now.
+    async fn write(
+        &self,
+        content: &str,
+        ids: &[&str],
+        asked: Option<&str>,
+        caller: Caller,
+    ) -> (StatusCode, Value) {
+        let mut body = json!({
+            "content": content,
+            "source_memory_ids": ids,
+            "expected_version": self.now().await.version,
+        });
+        if let Some(asked) = asked {
+            body["person_asked"] = json!(asked);
+        }
+        let uri = format!("/api/pages/{}", self.id);
+        call(&self.router, Method::PUT, &uri, Some(body), caller).await
+    }
+
+    /// The page as the bug left it: shorter text, and only the two sources
+    /// its Space can read.
+    async fn lose_links(&self) {
+        let (status, body) = self
+            .write(SHORTER, &["mem_a", "mem_d"], Some(QUOTE), Caller::Agent)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(self.now().await.source_memory_ids, ["mem_a", "mem_d"]);
+        assert!(body["warnings"][0]
+            .as_str()
+            .is_some_and(|w| w.starts_with("2 source(s)") && w.contains("came off")));
+    }
+
+    async fn restore_in_app(&self, caller: Caller) -> (StatusCode, Value) {
+        call(
+            &self.router,
+            Method::POST,
+            &format!("/api/memory/{}/update-page", self.id),
+            Some(json!({
+                "content": self.full,
+                "source_memory_ids": [],
+                "expected_version": self.now().await.version,
+                "restored_from": self.full_version,
+            })),
+            caller,
+        )
+        .await
+    }
+}
+
+/// `[n]` and the source it points to, in reading order.
+fn numbers(page: &wenlan_types::pages::Page) -> Vec<(u32, &str)> {
+    page.citations
+        .iter()
+        .map(|c| (c.marker, c.locator.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_ai_write_keeps_the_links_it_could_not_read_and_a_person_asked_one_takes_them_off() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+
+    let (status, body) = page
+        .write(SHORTER, &["mem_a", "mem_d"], None, Caller::Agent)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(
+        now.source_memory_ids,
+        ["mem_a", "mem_d", "mem_b", "mem_c"],
+        "kept links go last, so no number moves"
+    );
+    assert_eq!(numbers(&now), [(1, "mem_a"), (2, "mem_d")]);
+    let warnings = body["warnings"].to_string();
+    assert!(
+        warnings.contains("2 source(s) this write left out stay"),
+        "{warnings}"
+    );
+    for private in ["mem_b", "mem_c", "home", "work", "Interview", "Bakers"] {
+        assert!(!warnings.contains(private), "{warnings}");
+    }
+
+    // One the page's Space can read is still the AI tool's to drop.
+    let only_first = "Tokio runs async tasks on a work-stealing runtime scheduler [1].";
+    let (status, body) = page
+        .write(only_first, &["mem_a"], None, Caller::Agent)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        page.now().await.source_memory_ids,
+        ["mem_a", "mem_b", "mem_c"]
+    );
+
+    let (status, body) = page
+        .write(only_first, &["mem_a", "mem_b"], Some(QUOTE), Caller::Agent)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page.now().await.source_memory_ids, ["mem_a", "mem_b"]);
+}
+
+#[tokio::test]
+async fn restoring_in_the_app_brings_back_links_and_numbers_point_where_they_did() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    page.lose_links().await;
+    // What the numbers pointed to is kept wherever the page is moved.
+    page.sql(
+        "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
+        &page.id,
+        "work",
+    )
+    .await;
+
+    let (status, body) = page.restore_in_app(Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(now.content, page.full);
+    assert_eq!(now.source_memory_ids, NOTES.map(|(id, _)| id));
+    assert_eq!(
+        numbers(&now),
+        [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")]
+    );
+}
+
+#[tokio::test]
+async fn restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    page.lose_links().await;
+    page.db
+        .forget_memory("mem_b", "test", "test")
+        .await
+        .unwrap();
+
+    let request = json!({
+        "version": page.full_version,
+        "expected_version": page.now().await.version,
+        "person_asked": QUOTE,
+    });
+    let (status, body) = restore(&page.router, &page.id, request, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(now.content, page.full);
+    assert_eq!(now.source_memory_ids, ["mem_a", "mem_c", "mem_d"]);
+    assert_eq!(
+        numbers(&now),
+        [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")],
+        "the numbers after the forgotten source must not move"
+    );
+    assert!(now.citations[0].historical && !now.citations[1].historical);
+
+    // Nor does it come back when a write names it.
+    let (status, body) = page
+        .write(&page.full, &NOTES.map(|(id, _)| id), None, Caller::Agent)
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+/// A locked page: the restore waits as a card, a source is forgotten and the
+/// page moves meanwhile, and accepting it still points every number right.
+#[tokio::test]
+async fn accepting_a_restore_card_brings_back_links_but_not_one_forgotten_since() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    page.lose_links().await;
+    page.db
+        .set_page_review_required(&page.id, true)
+        .await
+        .unwrap();
+    let request = json!({
+        "version": page.full_version,
+        "expected_version": page.now().await.version,
+        "person_asked": QUOTE,
+    });
+    let (status, body) = restore(&page.router, &page.id, request, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card = body["write"]["revision_card_id"]
+        .as_str()
+        .expect("a card")
+        .to_string();
+    assert_eq!(page.now().await.source_memory_ids, ["mem_a", "mem_d"]);
+
+    page.db
+        .forget_memory("mem_b", "test", "test")
+        .await
+        .unwrap();
+    let (status, body) = call(
+        &page.router,
+        Method::POST,
+        &format!("/api/memory/revision/{card}/accept"),
+        Some(json!({})),
+        Caller::Person,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(now.content, page.full);
+    assert_eq!(now.source_memory_ids, ["mem_a", "mem_c", "mem_d"]);
+    assert_eq!(
+        numbers(&now),
+        [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")]
+    );
+    assert!(now.citations[0].historical);
+}
+
+#[tokio::test]
+async fn a_page_links_again_only_a_source_it_once_had() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    page.lose_links().await;
+
+    let never_had = ["mem_a", "mem_d", "mem_stranger"];
+    let (status, body) = page.write(SHORTER, &never_had, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // A changed sentence may not cite one nobody could check it against.
+    let again = ["mem_a", "mem_d", "mem_b", "mem_c"];
+    let citing =
+        format!("{SHORTER}\n\nInterview notes say people forget the tags they invent [3].");
+    let (status, body) = page.write(&citing, &again, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, body) = page.write(SHORTER, &again, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(now.source_memory_ids, again);
+    assert_eq!(now.content, SHORTER);
+    assert_eq!(numbers(&now), [(1, "mem_a"), (2, "mem_d")]);
+}
+
+#[tokio::test]
+async fn a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    page.sql(
+        "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
+        &page.id,
+        "work",
+    )
+    .await;
+    for id in ["mem_a", "mem_d"] {
+        page.sql(
+            "UPDATE memories SET space = ?2 WHERE source_id = ?1",
+            id,
+            "work",
+        )
+        .await;
+    }
+    let locked = Caller::AgentInSpace("work");
+    let shorter_ids = ["mem_a", "mem_d", "mem_c"];
+    let (status, body) = page.write(SHORTER, &shorter_ids, Some(QUOTE), locked).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // `mem_b` is alive in Home. Naming it, or restoring the version that had
+    // it, reads the same to this caller as when it is gone for good.
+    let mut answers = Vec::new();
+    for gone in [false, true] {
+        if gone {
+            page.db.delete_memory_permanently("mem_b").await.unwrap();
+        }
+        let named = page
+            .write(SHORTER, &["mem_a", "mem_d", "mem_b"], None, locked)
+            .await;
+        let request = json!({
+            "version": page.full_version,
+            "expected_version": page.now().await.version,
+            "person_asked": QUOTE,
+        });
+        let restored = restore(&page.router, &page.id, request, locked).await;
+        assert_eq!(named.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", named.1);
+        assert_eq!(
+            restored.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{}",
+            restored.1
+        );
+        answers.push((named, restored));
+    }
+    assert_eq!(answers[0], answers[1]);
+
+    // The person puts it all back; this caller still reads nothing of Home.
+    let page = SpreadPage::new().await;
+    page.lose_links().await;
+    let lost = page.now().await;
+    page.sql(
+        "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
+        &page.id,
+        "work",
+    )
+    .await;
+    assert_eq!(page.restore_in_app(Caller::Person).await.0, StatusCode::OK);
+    let uri = format!("/api/pages/{}/sources", page.id);
+    let (status, body) = call(&page.router, Method::GET, &uri, None, locked).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains("Interview notes"), "{body}");
+
+    // Its own restore takes no link off, not even one it cannot read, and the
+    // app's route gives it no link back.
+    for id in ["mem_a", "mem_d"] {
+        page.sql(
+            "UPDATE memories SET space = ?2 WHERE source_id = ?1",
+            id,
+            "work",
+        )
+        .await;
+    }
+    let before = page.now().await;
+    let request = json!({
+        "version": lost.version,
+        "expected_version": before.version,
+        "person_asked": QUOTE,
+    });
+    let (status, body) = restore(&page.router, &page.id, request, locked).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut kept = page.now().await.source_memory_ids;
+    kept.sort();
+    assert_eq!(kept, ["mem_a", "mem_b", "mem_c", "mem_d"]);
+
+    let (status, body) = page
+        .write(SHORTER, &["mem_a", "mem_d"], Some(QUOTE), Caller::Agent)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = page.restore_in_app(locked).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page.now().await.source_memory_ids, ["mem_a", "mem_d"]);
+}
+
+/// A card made before one of its sources was deleted is outdated: accepting it
+/// says so and clears it, instead of failing the same way every time.
+#[tokio::test]
+async fn accepting_a_card_whose_source_was_deleted_clears_it() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    let now = page.now().await;
+    let staged = wenlan_core::post_write::stage_page_revision_card(
+        &page.db,
+        &now,
+        &format!("{}\n\nOne more line.", page.full),
+        &now.source_memory_ids,
+        page.db.get_page_source_revision(&page.id).await.unwrap(),
+        "page_growth",
+        None,
+    )
+    .await
+    .unwrap();
+    let card = staged.revision_card_id.unwrap();
+    page.db.delete_memory_permanently("mem_b").await.unwrap();
+
+    let accept = format!("/api/memory/revision/{card}/accept");
+    let (status, body) = call(&page.router, Method::POST, &accept, None, Caller::Person).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.to_string().contains("page_revision_outdated"),
+        "{body}"
+    );
+    let (status, body) = call(&page.router, Method::POST, &accept, None, Caller::Person).await;
+    assert_ne!(status, StatusCode::CONFLICT, "{body}");
+}

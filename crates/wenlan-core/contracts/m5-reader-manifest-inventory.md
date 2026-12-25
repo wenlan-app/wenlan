@@ -1546,6 +1546,7 @@ carrying the authority of agreement.
 | `core/db/page_export.rs::capture_pending_on` | `pub(super)` | no | no | — | `core/db/page_export.rs::state_on` |
 | `core/db/page_export.rs::page_export_bundle` | `pub` | no | **yes** | `server/page_export_routes.rs::bundle` | `core/db/page_export.rs::state_on` |
 | `core/db/page_export.rs::page_export_versions` | `pub` | no | **yes** | `server/page_export_routes.rs::versions` | `core/db/page_export.rs::state_on` |
+| `core/db/page_export.rs::saved_citations_on` | `pub(super)` | no | no | — | `core/db/page_export.rs::state_on` |
 | `core/db/page_rename.rs::rename_page` | `pub` | yes | no | — | `core/db/page_rename.rs::commit_page_title_rename` |
 | `core/db/page_restore.rs::commit_page_restore` | `pub(crate)` | no | no | — | `core/db/page_restore.rs::restore_page_in_transaction` |
 | `core/db/page_space_move.rs::set_page_space` | `pub` | yes | no | — | `core/db/page_space_move.rs::set_page_space_in_transaction` |
@@ -1727,6 +1728,7 @@ carrying the authority of agreement.
 | `core/db/page_drafts.rs::publish_page_draft_by` | `pub` | no | no | — | `core/db/page_drafts.rs::publish_page_draft_scoped` |
 | `core/db/page_export.rs::pending_on` | `private` | yes | no | — | `core/db/citation_sources.rs::guard_on` |
 | `core/db/page_restore.rs::restore_page` | `pub` | yes | no | — | `core/db/page_restore.rs::commit_page_restore` |
+| `core/db/page_source_links.rs::restored_page_links` | `pub` | no | **yes** | `server/page_routes.rs::handle_refresh_page_inner` | `core/db/page_export.rs::saved_citations_on` |
 | `core/db/presence_review.rs::review_page_with_presence` | `pub` | no | **yes** | `server/page_routes.rs::handle_review_page` | `core/db/presence_review.rs::review_in_txn` |
 | `core/db/repair_page_rename.rs::recover_rename_page_title_apply_receipt` | `pub(crate)` | no | no | — | `core/db/repair_page_rename.rs::rename_page_projection_matches_post` |
 | `core/db/scoped_pages.rs::list_pages_scoped_inner` | `private` | no | no | — | `core/db.rs::entity_row_browse_fence`, `core/db.rs::list_pages`, `core/db.rs::list_pages_browse` |
@@ -2001,7 +2003,7 @@ carrying the authority of agreement.
 | `core/post_write/page_link_rename.rs::update_links_to_renamed_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write/page_removal.rs::delete_page_permanently` | `pub` | no | **yes** | `server/page_routes.rs::handle_delete_page` | `core/db.rs::delete_page_recorded` |
 | `core/post_write/page_removal.rs::page_in_scope` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/post_write/page_revision.rs::accept_page_revision_card_with_edit` | `pub(super)` | no | no | — | `core/db.rs::get_page`, `core/db.rs::try_accept_page_revision` |
+| `core/post_write/page_revision.rs::accept_page_revision_card_with_edit` | `pub(super)` | no | no | — | `core/db.rs::get_page`, `core/db.rs::try_accept_page_revision`, `core/db/page_source_links.rs::restored_page_links` |
 | `core/post_write/page_revision.rs::resolve_page_revision_card` | `pub(super)` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write/page_update.rs::project_latest_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write/page_update.rs::stage_page_revision_card_inner` | `private` | no | no | — | `core/db.rs::get_page` |
