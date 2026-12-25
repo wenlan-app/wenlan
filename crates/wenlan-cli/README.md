@@ -307,6 +307,7 @@ Manage opt-in local models.
 wenlan models list
 wenlan models status
 wenlan models install qwen3.5-4b
+wenlan models clear          # stop using it; the downloaded files stay
 wenlan models reranker lite
 ```
 

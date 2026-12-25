@@ -433,9 +433,8 @@ fn ux_cli_6_running_setup_again_keeps_saved_settings() {
                 .write_stdin("\n")
                 .assert()
                 .success()
-                .stdout(predicate::str::contains(
-                    "Kept your saved Anthropic key and local model.",
-                ))
+                .stdout(predicate::str::contains("Kept your Anthropic key."))
+                .stdout(predicate::str::contains("Kept your local model."))
                 .stdout(predicate::str::contains("Steep (background upkeep) is on."));
             let saved: serde_json::Value = serde_json::from_str(
                 &std::fs::read_to_string(config_path).expect("read saved config"),
@@ -456,6 +455,28 @@ fn ux_cli_6_running_setup_again_keeps_saved_settings() {
 }
 
 #[test]
+fn models_clear_removes_only_the_model_choice() {
+    let data = tempfile::tempdir().expect("models clear data dir");
+    let config_path = data.path().join("config.json");
+    std::fs::write(
+        &config_path,
+        r#"{"anthropic_api_key":"fixture-kept","on_device_model":"qwen3.5-4b"}"#,
+    )
+    .expect("seed config");
+    cli("http://127.0.0.1:9")
+        .env("WENLAN_DATA_DIR", data.path())
+        .args(["models", "clear"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No local model is selected."));
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(config_path).expect("read saved config"))
+            .expect("saved config json");
+    assert!(saved["on_device_model"].is_null());
+    assert_eq!(saved["anthropic_api_key"], "fixture-kept");
+}
+
+#[test]
 fn basic_setup_on_a_new_computer_leaves_background_work_off() {
     let data = tempfile::tempdir().expect("setup data dir");
     cli("http://127.0.0.1:9")
@@ -463,7 +484,7 @@ fn basic_setup_on_a_new_computer_leaves_background_work_off() {
         .args(["setup", "--basic", "--config-only"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Kept your saved").not())
+        .stdout(predicate::str::contains("Kept your").not())
         .stdout(predicate::str::contains(
             "Steep (background upkeep) is off.",
         ));

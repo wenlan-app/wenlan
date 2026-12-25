@@ -97,7 +97,7 @@ enum Commands {
     },
     /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
-        /// Set up without a model or API key.
+        /// Set up without asking for a model or API key; saved ones are kept.
         #[arg(long)]
         basic: bool,
         /// Download and select a local model, for example qwen3.5-4b.

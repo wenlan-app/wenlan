@@ -46,6 +46,8 @@ pub enum ModelCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+    /// Stop using the selected local model; its downloaded files stay.
+    Clear,
     /// Set the cross-encoder reranker mode (off/lite/full).
     #[command(hide = true)]
     Reranker {
@@ -153,6 +155,7 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     // helper it started to quit.
     super::icon::clear_leftover_icon(&wenlan_core::config::data_root(), true);
     if args.finish {
+        mark_setup_completed()?;
         return finish(client, &args).await;
     }
     if let Some(note) = super::home_bin::refresh_for_setup() {
@@ -357,6 +360,7 @@ pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
             print_enrichment_opt_in("on-device");
             Ok(())
         }
+        ModelCommand::Clear => clear_model().await,
         ModelCommand::Reranker { mode } => run_reranker(mode).await,
     }
 }
@@ -773,41 +777,53 @@ async fn clear_anthropic_key() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn mark_setup_completed() -> anyhow::Result<()> {
-    let mut cfg = config::load_config();
-    cfg.setup_completed = true;
-    config::save_config(&cfg)?;
+async fn clear_model() -> anyhow::Result<()> {
+    ensure_daemon_does_not_refuse().await?;
+    config::update_config(|cfg| {
+        cfg.on_device_model = None;
+        Ok(())
+    })?;
+    println!("No local model is selected. Its downloaded files were kept.");
+    println!("If Wenlan is running, `wenlan restart` unloads it.");
     Ok(())
+}
+
+fn mark_setup_completed() -> anyhow::Result<()> {
+    config::update_config(|cfg| {
+        cfg.setup_completed = true;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// The daemon is asked before a command writes the config itself: if it
+/// answers with a refusal, nothing is written.
+async fn ensure_daemon_does_not_refuse() -> anyhow::Result<()> {
+    match get_json("/api/config").await {
+        Err(err) if !daemon_unreachable(&err) => Err(err),
+        _ => Ok(()),
+    }
 }
 
 /// Setup runs again on a computer that already has Wenlan (an upgrade, a
 /// repair, a stopped daemon), so it only marks setup as done. A saved key,
 /// model or Steep choice goes only through the command that names it.
 async fn configure_basic_memory() -> anyhow::Result<()> {
-    // The daemon is asked first: if it answers with a refusal, nothing is
-    // written.
-    if let Err(err) = get_json("/api/config").await {
-        if !daemon_unreachable(&err) {
-            return Err(err);
-        }
-    }
-    let (kept, steep_on) = config::update_config(|cfg| {
+    ensure_daemon_does_not_refuse().await?;
+    let cfg = config::update_config(|cfg| {
         cfg.setup_completed = true;
-        let mut kept = Vec::new();
-        if cfg.anthropic_api_key.is_some() {
-            kept.push("Anthropic key");
-        }
-        if cfg.on_device_model.is_some() {
-            kept.push("local model");
-        }
-        Ok((kept, cfg.background_ai_enabled()))
+        Ok(cfg.clone())
     })?;
     println!("Wenlan is set up for local memory.");
     println!("Storage, search, recall, and MCP memory work without a local model or API key.");
-    if !kept.is_empty() {
-        println!("Kept your saved {}.", kept.join(" and "));
+    let saved = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if saved(&cfg.anthropic_api_key) {
+        println!("Kept your Anthropic key. `wenlan keys clear anthropic` removes it.");
     }
-    if steep_on {
+    if saved(&cfg.on_device_model) {
+        println!("Kept your local model. `wenlan models clear` stops using it.");
+    }
+    if steep_is_on(&cfg) {
         println!("Steep (background upkeep) is on. `wenlan steep disable` turns it off.");
     } else {
         println!("Steep (background upkeep) is off.");
@@ -815,7 +831,16 @@ async fn configure_basic_memory() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// As `wenlan status` counts it: allowed, with a source chosen to run on.
+fn steep_is_on(cfg: &config::Config) -> bool {
+    cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
+}
+
 fn print_enrichment_opt_in(source: &str) {
+    if steep_is_on(&config::load_config()) {
+        println!("{source} is available. Steep is on, with the sources you chose before.");
+        return;
+    }
     println!("{source} is available, but Steep is still off.");
     println!("To review the task mapping and turn it on, run `wenlan steep configure --help`.");
 }
