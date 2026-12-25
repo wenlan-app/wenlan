@@ -45,7 +45,7 @@ Like an LLM wiki, it turns your notes and what your agents remember into pages t
 
 - **Save a decision once.** Tell Claude Code, and Codex can find it, use it and cite it.
 - **Set a rule or skill once.** Wenlan [writes it to your other connected tools](https://wenlan.app/docs/rules-and-skills).
-- **Pages catch up together.** Ask an agent to fix one page, and the others can stay wrong. When a saved answer changes, Wenlan flags every page that cites it, and your AI tool can update them from the new source.
+- **Pages catch up together.** Ask an agent to fix one page, and the others can stay wrong. When you change a decision, Wenlan changes the sentences that contradict it on the pages that cite it and leaves the rest as they were. That needs automatic Steep; without it, Wenlan flags those pages and your AI tool can update them.
 - **Trust what you read.** Wenlan checks each cited sentence against its source and marks weak matches.
 - **Share what you pick.** Publish pages, rules and skills to your team. Your personal memories stay with you.
 

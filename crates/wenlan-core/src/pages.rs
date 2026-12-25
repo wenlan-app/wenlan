@@ -89,7 +89,7 @@ pub(crate) fn page_embedding_text(title: &str, summary: Option<&str>, content: &
 /// M6's re-derivation of `kind` on the rename, archive, and replace paths,
 /// which have the same staleness for the same reason.
 ///
-/// Readers still resolve the Overview by title (`synthesis::overview`); this
+/// Readers still resolve the Overview by title; this
 /// makes the column honest without moving any reader onto it, and
 /// `drift_guard::no_production_read_routes_on_a_non_entity_page_kind` is what
 /// keeps it that way.

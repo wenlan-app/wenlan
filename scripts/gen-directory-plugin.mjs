@@ -209,7 +209,7 @@ export function resolverProse(fenceLines, indent) {
     "The `WENLAN_DEFAULT_SPACE` environment variable, when set (`default-env`).",
     "In `~/.wenlan/spaces.toml`, the `[[mapping]]` entry whose `prefix` is the current folder or contains it, the longest one when several do; use its `space` (`cwd-config`).",
     "Inside a Git repository: the main repository's folder name, when `wenlan spaces show <name> --format json` succeeds (`cwd-repo`)." +
-      (newRepo ? " When that command fails, still use the folder name (`cwd-repo-new`)." : ""),
+      (newRepo ? " When that command fails, still use the folder name (`cwd-repo-new`), unless it is a pasted link such as `https-www-...`." : ""),
     "Otherwise none: leave it empty (`unscoped`).",
   ];
   const keep = [`\`${spaceVar}\` is the name`];

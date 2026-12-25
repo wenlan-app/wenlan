@@ -368,7 +368,7 @@ pub fn resolve_synthesis<'a>(
 ///   the safe default for any code path that doesn't know better.
 /// - `BurstEnd`: only `recaps` + `refinement_queue`.
 /// - `Idle`: only synthesis phases (`community_detection`, `emergence`,
-///   `re-distill`, `overview`, `decision_logs`).
+///   `re-distill`, `decision_logs`).
 /// - `Daily`: only maintenance phases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerKind {
@@ -393,7 +393,6 @@ impl TriggerKind {
                     | Phase::Emergence
                     | Phase::SummaryRollup
                     | Phase::ReDistill
-                    | Phase::Overview
                     | Phase::DecisionLogs
                     | Phase::PageMaps
             ),
@@ -404,7 +403,6 @@ impl TriggerKind {
                     | Phase::Reweave
                     | Phase::Reembed
                     | Phase::EntityExtraction
-                    | Phase::Overview
                     | Phase::PruneRejections
                     | Phase::Evict
                     | Phase::KgRethink
@@ -682,7 +680,14 @@ pub async fn run_periodic_steep_phase_with_api(
         let compile_llm =
             resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
         let started = std::time::Instant::now();
-        return match run_redistill_page_slice(db, compile_llm, prompts, knowledge_path).await {
+        return match Box::pin(run_redistill_page_slice(
+            db,
+            compile_llm,
+            prompts,
+            knowledge_path,
+        ))
+        .await
+        {
             Ok(slice) => {
                 let refreshed = slice.items_processed;
                 let (nudge, headline) = classify_redistill(refreshed);
@@ -1184,35 +1189,9 @@ async fn run_periodic_steep_with_api_scope(
                 log::info!("[re-distill] queued {enqueued} pages with changed explicit sources");
             }
             // Re-distill every explicitly stale page through the single CAS writer.
-            let stale = re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref).await?;
+            let stale =
+                Box::pin(re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref)).await?;
             let count = stale;
-            let (nudge, headline) = classify_redistill(count);
-            Ok(PhaseOutput {
-                items_processed: count,
-                nudge,
-                headline,
-            })
-        })
-        .await;
-        phases.push(phase);
-    }
-
-    if runs_phase(Phase::Overview)
-        && {
-            let elapsed = steep_start.elapsed().as_secs();
-            if elapsed >= deadline {
-                if !deadline_hit {
-                    log::warn!("[refinery] deadline exceeded ({}s >= {}s) — skipping remaining deadline-gated phases", elapsed, deadline);
-                    deadline_hit = true;
-                }
-                false
-            } else {
-                true
-            }
-        }
-    {
-        let phase = run_phase_checked(db_ref, Phase::Overview, || async {
-            let count = maybe_refresh_overview_page(db_ref, compile_llm, prompts, kp_ref).await?;
             let (nudge, headline) = classify_redistill(count);
             Ok(PhaseOutput {
                 items_processed: count,
@@ -1520,23 +1499,34 @@ pub(crate) async fn re_distill_stale_pages(
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<usize, WenlanError> {
-    let stale = db.list_stale_pages("source_updated").await?;
-    if stale.is_empty() {
+    let Some(llm_ref) = llm.filter(|l| l.is_available()) else {
+        log::debug!("[re-distill-stale] no LLM available, skipping stale concepts");
         return Ok(0);
-    }
-
-    let llm_ref = match llm {
-        Some(l) if l.is_available() => l,
-        _ => {
-            log::debug!(
-                "[re-distill-stale] no LLM available, skipping {} stale concepts",
-                stale.len()
-            );
-            return Ok(0);
-        }
     };
 
     let mut recompiled = 0usize;
+    // A changed decision does not wait behind whole rewrites, which can take
+    // a long time (UX-HAND-7).
+    while let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+
+    let stale = db.list_stale_pages("source_updated").await?;
     for page in &stale {
         // A page whose last automatic refresh the citation gate discarded
         // keeps `refresh_blocked_reason` until a real source change (any
@@ -1561,6 +1551,15 @@ pub(crate) async fn re_distill_stale_pages(
             );
             continue;
         };
+        if settled_by_sentence(db, llm_ref.as_ref(), page, knowledge_path)
+            .await
+            .is_some_and(|report| {
+                recompiled += usize::from(report.did_something());
+                true
+            })
+        {
+            continue;
+        }
         // Synthesis, citation verification, the fail-closed guard, and the
         // atomic content+citations+changelog write all live in the ONE
         // re-distill op (`refresh_page`); this loop just owns the staleness
@@ -1601,10 +1600,58 @@ pub(crate) async fn re_distill_stale_pages(
         }
     }
 
+    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+
     if recompiled > 0 {
         log::info!("[re-distill-stale] refreshed {} stale concepts", recompiled);
     }
     Ok(recompiled)
+}
+
+/// Whether a stale page is one to bring up to date sentence by sentence, so
+/// the whole of it is not rewritten, also when that did not finish yet.
+async fn settled_by_sentence(
+    db: &MemoryDB,
+    llm: &dyn LlmProvider,
+    page: &crate::pages::Page,
+    knowledge_path: Option<&std::path::Path>,
+) -> Option<crate::contradiction_fix::FixReport> {
+    match Box::pin(crate::contradiction_fix::settle_page(
+        db,
+        &page.id,
+        &[],
+        llm,
+        knowledge_path,
+    ))
+    .await
+    {
+        Ok(done) => done,
+        Err(error) => {
+            log::warn!(
+                "[re-distill] '{}' not checked by sentence: {error}",
+                page.id
+            );
+            None
+        }
+    }
+}
+
+fn contradiction_fix_slice(report: &crate::contradiction_fix::FixReport) -> RedistillSliceReport {
+    RedistillSliceReport {
+        selected: true,
+        progressed: true,
+        items_processed: usize::from(report.did_something()),
+        more: true,
+        ..RedistillSliceReport::default()
+    }
 }
 
 // v1 stored a numeric OFFSET that cannot be translated after stale-set
@@ -1681,7 +1728,10 @@ fn over_cap_redistill_report() -> RedistillSliceReport {
 
 /// Refresh at most one stale/changed Page, then return to the scheduler.
 ///
-/// Explicit stale work has priority. A persisted cursor rotates failures so a
+/// A decision that was just settled comes first, checked against the pages
+/// closest to it, then a page whose sources were replaced, which changes only
+/// the sentences that contradicts ([`crate::contradiction_fix`]). Then the
+/// other explicit stale work, which is rewritten whole. A persisted cursor rotates failures so a
 /// citation-gated or otherwise retryable Page cannot pin every later Page.
 /// Next comes one note whose code changed and was judged `stale`
 /// ([`crate::steep::rewrite_one_code_page`]). When neither is waiting, exactly
@@ -1699,6 +1749,25 @@ pub async fn run_redistill_page_slice(
             ..RedistillSliceReport::default()
         });
     };
+
+    if let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
+    }
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
+    }
 
     let cursor = load_background_stale_cursor(db).await;
     let selected = match db
@@ -1736,6 +1805,11 @@ pub async fn run_redistill_page_slice(
                 ..RedistillSliceReport::default()
             });
         };
+        if let Some(report) =
+            settled_by_sentence(db, provider.as_ref(), &page, knowledge_path).await
+        {
+            return Ok(contradiction_fix_slice(&report));
+        }
         // The write clears the staleness it settled, fenced on the source
         // revision read before generation, so a mark that lands meanwhile is
         // kept for the next turn.
@@ -1776,6 +1850,16 @@ pub async fn run_redistill_page_slice(
                 })
             }
         };
+    }
+
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
     }
 
     // Then a note whose code changed, once a model judged it `stale`: the
@@ -1822,7 +1906,9 @@ pub async fn run_redistill_page_slice(
         );
         return Ok(over_cap_redistill_report());
     }
-    let changed = db.has_page_sources_changed(page).await?;
+    // One held back is brought up to date by sentence, above, never rewritten.
+    let changed =
+        page.refresh_blocked_reason.is_none() && db.has_page_sources_changed(page).await?;
     if !changed {
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(RedistillSliceReport {
@@ -1847,6 +1933,10 @@ pub async fn run_redistill_page_slice(
     // selected Page first both makes that CAS valid and prevents the historical
     // spend-inference-then-drop loop for timestamp-only changes.
     db.set_page_stale(&page.id, "source_updated").await?;
+    if let Some(report) = settled_by_sentence(db, provider.as_ref(), page, knowledge_path).await {
+        persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
+        return Ok(contradiction_fix_slice(&report));
+    }
     let outcome = refresh_page(
         db,
         provider,
@@ -1883,37 +1973,6 @@ pub async fn run_redistill_page_slice(
             })
         }
     }
-}
-
-/// Spec §5.3: refresh the reserved, machine-owned Overview page as part of
-/// the maintenance re-distill phase — the "wiki is alive" signal. No-op
-/// (returns 0, creates nothing) when no LLM lane is available, mirroring the
-/// `enqueue_changed_pages` guard above: a steep cycle with no LLM must not
-/// create the placeholder row just to leave it unrefreshed.
-async fn maybe_refresh_overview_page(
-    db: &MemoryDB,
-    llm: Option<&Arc<dyn LlmProvider>>,
-    prompts: &PromptRegistry,
-    knowledge_path: Option<&std::path::Path>,
-) -> Result<usize, WenlanError> {
-    let llm = match llm {
-        Some(l) if l.is_available() => l,
-        _ => return Ok(0),
-    };
-    let outcome = crate::synthesis::overview::refresh_overview_page(
-        db,
-        llm,
-        prompts,
-        "refinery",
-        knowledge_path,
-    )
-    .await?;
-    if let Some(reason) = outcome.discard_reason {
-        return Err(WenlanError::Llm(format!(
-            "Overview was not updated: {reason}"
-        )));
-    }
-    Ok(if outcome.wrote { 1 } else { 0 })
 }
 
 /// Group memories by Space, then by activity bursts (30-min gap → new burst).
@@ -2754,7 +2813,6 @@ mod tests {
         assert!(t.runs_phase(Phase::Detect));
         assert!(t.runs_phase(Phase::Emergence));
         assert!(t.runs_phase(Phase::ReDistill));
-        assert!(t.runs_phase(Phase::Overview));
         assert!(t.runs_phase(Phase::DecisionLogs));
         // Should NOT run burst/maintenance/backfill phases
         assert!(!t.runs_phase(Phase::Recaps));
@@ -2776,7 +2834,6 @@ mod tests {
         assert!(t.runs_phase(Phase::Reweave));
         assert!(t.runs_phase(Phase::Reembed));
         assert!(t.runs_phase(Phase::EntityExtraction));
-        assert!(t.runs_phase(Phase::Overview));
         assert!(t.runs_phase(Phase::PruneRejections));
         assert!(t.runs_phase(Phase::Evict));
         // Should NOT run synthesis or burst phases
@@ -3162,7 +3219,6 @@ mod tests {
             "detect",
             "emergence",
             "re-distill",
-            "overview",
             "decision_logs",
             "page_maps",
         ];
@@ -3243,7 +3299,6 @@ mod tests {
             "reweave",
             "reembed",
             "entity_extraction",
-            "overview",
             "prune_rejections",
             "kg_rethink",
         ];
@@ -3337,7 +3392,6 @@ mod tests {
             "detect",
             "emergence",
             "re-distill",
-            "overview",
             "refinement_queue",
             "decision_logs",
             "page_maps",
@@ -3960,10 +4014,7 @@ mod tests {
             "without cloud, default routing must leave eligible clusters pending for the agent lane instead of invoking the healthy on-device provider"
         );
         // The eligible cluster must NOT have grown a page: check the cluster
-        // page by title, not total active-page count. The ReDistill phase's
-        // reserved "Overview" page may be minted once meaningful evidence
-        // exists, so a raw count can be nonzero and would test the wrong
-        // thing. Mirrors the sibling default-routing test, which
+        // page by title. Mirrors the sibling default-routing test, which
         // asserts the same "Test Topic" cluster page IS present.
         let cluster_page = db.find_active_page_id_by_title("Test Topic").await.unwrap();
         assert!(
@@ -4136,230 +4187,6 @@ mod tests {
         assert!(
             depth > 0,
             "a full Emergence tick with no available lane must persist a non-zero compile queue depth, got {depth}"
-        );
-    }
-
-    /// The real scheduler path must not invent a starting page, even with
-    /// multiple sourced topic pages and a configured model.
-    #[tokio::test]
-    async fn test_overview_phase_never_invents_a_starting_page() {
-        let _serial = COMPILE_ROUTING_ENV_LOCK.lock().await;
-        let (db, _dir) = test_db().await;
-        let data_dir = tempfile::tempdir().unwrap();
-        let knowledge_dir = tempfile::tempdir().unwrap();
-        let data_dir_var = data_dir.path().to_string_lossy().to_string();
-        let knowledge_path = knowledge_dir.path().to_path_buf();
-
-        // Two pre-existing pages for the Overview to summarize — first
-        // creation needs at least two sourced concept pages, never a
-        // placeholder. Mirrors `synthesis::overview`'s own fixture helper.
-        let mem_content = "Rust is a systems programming language with memory safety guarantees";
-        db.upsert_documents(vec![make_memory(
-            "overview_wiring_rust",
-            mem_content,
-            "fact",
-            "engineering",
-        )])
-        .await
-        .unwrap();
-        let req = wenlan_types::requests::CreateConceptRequest {
-            title: "Rust".to_string(),
-            content: mem_content.to_string(),
-            summary: None,
-            entity_id: None,
-            space: None.into(),
-            source_memory_ids: vec!["overview_wiring_rust".to_string()],
-            creation_kind: Some("research".to_string()),
-            workspace: None,
-        };
-        crate::post_write::create_page(&db, req, "test", None)
-            .await
-            .unwrap();
-        let mem_content2 =
-            "Python is a dynamically typed programming language emphasizing readability";
-        db.upsert_documents(vec![make_memory(
-            "overview_wiring_python",
-            mem_content2,
-            "fact",
-            "engineering",
-        )])
-        .await
-        .unwrap();
-        let req2 = wenlan_types::requests::CreateConceptRequest {
-            title: "Python".to_string(),
-            content: mem_content2.to_string(),
-            summary: None,
-            entity_id: None,
-            space: None.into(),
-            source_memory_ids: vec!["overview_wiring_python".to_string()],
-            creation_kind: Some("research".to_string()),
-            workspace: None,
-        };
-        crate::post_write::create_page(&db, req2, "test", None)
-            .await
-            .unwrap();
-
-        let llm: Arc<dyn LlmProvider> = Arc::new(crate::llm_provider::MockProvider::new(&format!(
-            "{mem_content}.[1] {mem_content2}.[2]"
-        )));
-
-        let result =
-            temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(data_dir_var.as_str()))], async {
-                let config = crate::config::Config {
-                    knowledge_path: Some(knowledge_path),
-                    synthesis_source: Some("on_device".to_string()),
-                    ..crate::config::Config::default()
-                };
-                crate::config::save_config(&config).unwrap();
-
-                run_periodic_steep_with_api(
-                    &db,
-                    Some(&llm),
-                    None,
-                    None,
-                    None,
-                    &PromptRegistry::default(),
-                    &crate::tuning::RefineryConfig::default(),
-                    &crate::tuning::ConfidenceConfig::default(),
-                    &crate::tuning::DistillationConfig::default(),
-                    None,
-                    TriggerKind::Idle,
-                )
-                .await
-            })
-            .await
-            .unwrap();
-
-        let overview = result
-            .phases
-            .iter()
-            .find(|p| p.name == "overview")
-            .expect("Idle trigger must run the overview phase");
-        assert!(
-            overview.error.is_none(),
-            "overview phase must not error: {:?}",
-            overview.error
-        );
-
-        assert!(
-            db.find_active_page_id_by_title("Overview")
-                .await
-                .unwrap()
-                .is_none(),
-            "real sources do not authorize inventing an Overview"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_daily_maintenance_never_invents_a_starting_page() {
-        let _serial = COMPILE_ROUTING_ENV_LOCK.lock().await;
-        let (db, _dir) = test_db().await;
-        let data_dir = tempfile::tempdir().unwrap();
-        let knowledge_dir = tempfile::tempdir().unwrap();
-        let data_dir_var = data_dir.path().to_string_lossy().to_string();
-        let knowledge_path = knowledge_dir.path().to_path_buf();
-
-        // Daily maintenance must not invent an Overview even with real pages.
-        let mem_content = "Rust ownership lets the compiler enforce aliasing and mutation rules";
-        db.upsert_documents(vec![make_memory(
-            "overview_daily_rust",
-            mem_content,
-            "fact",
-            "engineering",
-        )])
-        .await
-        .unwrap();
-        let req = wenlan_types::requests::CreateConceptRequest {
-            title: "Rust Ownership".to_string(),
-            content: mem_content.to_string(),
-            summary: None,
-            entity_id: None,
-            space: None.into(),
-            source_memory_ids: vec!["overview_daily_rust".to_string()],
-            creation_kind: Some("research".to_string()),
-            workspace: None,
-        };
-        crate::post_write::create_page(&db, req, "test", None)
-            .await
-            .unwrap();
-        let mem_content2 =
-            "Python readability comes from significant whitespace and dynamic typing";
-        db.upsert_documents(vec![make_memory(
-            "overview_daily_python",
-            mem_content2,
-            "fact",
-            "engineering",
-        )])
-        .await
-        .unwrap();
-        let req2 = wenlan_types::requests::CreateConceptRequest {
-            title: "Python Readability".to_string(),
-            content: mem_content2.to_string(),
-            summary: None,
-            entity_id: None,
-            space: None.into(),
-            source_memory_ids: vec!["overview_daily_python".to_string()],
-            creation_kind: Some("research".to_string()),
-            workspace: None,
-        };
-        crate::post_write::create_page(&db, req2, "test", None)
-            .await
-            .unwrap();
-
-        let llm: Arc<dyn LlmProvider> = Arc::new(crate::llm_provider::MockProvider::new(&format!(
-            "{mem_content}.[1] {mem_content2}.[2]"
-        )));
-
-        let result =
-            temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(data_dir_var.as_str()))], async {
-                let config = crate::config::Config {
-                    knowledge_path: Some(knowledge_path),
-                    synthesis_source: Some("on_device".to_string()),
-                    ..crate::config::Config::default()
-                };
-                crate::config::save_config(&config).unwrap();
-
-                run_periodic_steep_with_api(
-                    &db,
-                    Some(&llm),
-                    None,
-                    None,
-                    None,
-                    &PromptRegistry::default(),
-                    &crate::tuning::RefineryConfig::default(),
-                    &crate::tuning::ConfidenceConfig::default(),
-                    &crate::tuning::DistillationConfig::default(),
-                    None,
-                    TriggerKind::Daily,
-                )
-                .await
-            })
-            .await
-            .unwrap();
-
-        let overview = result
-            .phases
-            .iter()
-            .find(|phase| phase.name == "overview")
-            .unwrap_or_else(|| {
-                let phase_names: Vec<&str> =
-                    result.phases.iter().map(|phase| phase.name.as_str()).collect();
-                panic!(
-                    "Daily maintenance must run the reserved Overview refresh phase, got {phase_names:?}"
-                )
-            });
-        assert!(
-            overview.error.is_none(),
-            "Daily Overview phase must not error: {:?}",
-            overview.error
-        );
-
-        assert!(
-            db.find_active_page_id_by_title("Overview")
-                .await
-                .unwrap()
-                .is_none(),
-            "daily maintenance must not invent an Overview"
         );
     }
 

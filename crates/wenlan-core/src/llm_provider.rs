@@ -840,7 +840,7 @@ impl OnDeviceProvider {
                             // before either persistent or per-call inference can truncate.
                             if matches!(
                                 req.label.as_deref(),
-                                Some("refresh_page" | "refresh_source_notes")
+                                Some("refresh_page" | "refresh_source_notes" | "things_read_page")
                             ) {
                                 let input_tokens = engine
                                     .count_prompt_tokens(req.system_prompt.as_deref(), &req.prompt);
