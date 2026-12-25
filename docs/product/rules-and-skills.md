@@ -5,11 +5,12 @@ others have it. **Promises:** `set-once`, `by-itself`, `go-back`.
 
 ## What must be true
 
-1. A rule or skill you add or change in one tool reaches your other connected
-   tools, with nothing pressed. Taking a skill out of one tool by hand leaves
-   the others alone.
-2. When two tools hold different versions, the newest wins. You are told once,
-   with Undo.
+1. A rule you add, or a skill you add or change, in one tool reaches your other
+   connected tools, with nothing pressed. Taking a skill out of one tool by hand
+   leaves the others alone.
+2. When two tools hold different versions of a skill, the newest wins. You are
+   told once, with Undo. Changing or deleting a shared rule line by hand asks
+   once: every tool, or only this one?
 3. Rules come only from your own words. Each one says who set it.
 4. A project's own rules stay in that project. A tool you set to keep its own
    version keeps it.
@@ -25,7 +26,7 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
 | # | When | Then | Checked by |
 |---|---|---|---|
 | 1 | You add a rule line in Claude Code | The same line is in the other tools' files soon after | nightly `spreads` |
-| 2 | You change that line in Claude Code | The others have the new wording and no old copy | nightly `spreads` |
+| 2 | You change that line in Claude Code | One question shows the new line and asks which tools it is for; until you answer, the others keep the old one | nightly `spreads` |
 | 3 | You undo a rule line that was shared | The shared rules are exactly as before | test `ux_skill_10_undo_of_a_shared_line_is_byte_exact` |
 | 4 | You add a skill in one tool | Every other tool has it | nightly `spreads` |
 | 5 | Codex and then Claude Code save different versions of a skill | Claude Code's goes everywhere, and Undo gives back the text before both | test `ux_skill_50_two_tools_with_different_text_the_newest_wins` |
@@ -39,9 +40,6 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
 
 ## Where it falls short today
 
-- Example 2 does not hold. When you change or remove a shared rule line, Wenlan
-  asks whether to do it in every tool. The older detailed rule (UX-SKILL-10)
-  still says to ask; the product goal says the newest wins, with Undo.
 - When two tools already had different skills under the same name, Wenlan leaves
   both and you choose. The newest does not win there.
 - A new skill you put in one tool yourself goes to the others even if it holds a
