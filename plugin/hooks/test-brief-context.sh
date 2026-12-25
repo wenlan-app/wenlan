@@ -105,6 +105,7 @@ printf '%s' "$out" | grep -Fq 'item-2: Later work'
 ! printf '%s' "$out" | grep -Fq 'SECRET DETAIL'
 [ "$(printf '%s' "$out" | wc -c | tr -d ' ')" -le 8000 ]
 codex=$(printf '{"cwd":"%s","model":"gpt-6.2","source":"startup","hook_event_name":"SessionStart"}' "$PWD" | WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
+# UX-WHO-13: Codex is told to save what the person settles.
 printf '%s' "$codex" | python3 -c 'import json,sys
 body=json.load(sys.stdin)
 assert body["hookSpecificOutput"]["hookEventName"] == "SessionStart"
@@ -169,7 +170,7 @@ if printf '%s' "$locked" | grep -Fq 'note(s)'; then echo "a locked conversation 
 printf '{"state":"off","unread":7}' >"$tmpbase/notes"
 off=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
 if printf '%s' "$off" | grep -Fq 'note(s)'; then echo "asked to read notes after they were turned off" >&2; exit 1; fi
-# Every conversation is told to look in Wenlan first, in a folder with no Space too.
+# UX-WHO-14: every conversation is told to look in Wenlan first, in a folder with no Space too.
 for said in "$off" "$notes" "$locked" "$named"; do
     printf '%s' "$said" | grep -Fq 'call recall for it' ||
         { echo "a conversation was not told to look in Wenlan first" >&2; exit 1; }
