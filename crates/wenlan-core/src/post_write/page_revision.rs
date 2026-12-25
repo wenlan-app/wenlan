@@ -343,7 +343,7 @@ pub(super) async fn accept_page_revision_card_with_edit(
             citation_snapshots = original_snapshots;
             original_json
         }
-    } else if citation_snapshots.is_empty() {
+    } else if citation_snapshots.is_empty() && card.citations.is_empty() {
         None
     } else {
         // Read the same way as when the card was made: against the page the

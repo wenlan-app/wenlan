@@ -1948,7 +1948,7 @@ pub struct PageAsItStands<'a> {
 }
 
 /// The page's own source order, when a write sends its source list back as
-/// read and its text still uses the page's numbers: at least one paragraph
+/// read and its text still uses the page's numbers: at least one statement
 /// came back word for word with a number the two orders read differently. A
 /// writer that renumbered the text to match the list is taken at its word.
 fn order_the_text_kept(
@@ -1961,17 +1961,26 @@ fn order_the_text_kept(
     }
     let own = source_ids_in_marker_order(sent, current.citations);
     let old_body = normalize_markers(current.body);
-    let old: std::collections::HashSet<&str> = RE_PARAGRAPH_BREAK.split(&old_body).collect();
+    let old: std::collections::HashSet<(&str, u32)> = cited_statements(&old_body).collect();
     let content = normalize_markers(content);
-    let kept_numbers = RE_PARAGRAPH_BREAK
-        .split(&content)
-        .filter(|paragraph| old.contains(paragraph))
-        .flat_map(marker_numbers)
-        .any(|marker| {
-            let index = (marker as usize).wrapping_sub(1);
-            sent.get(index) != own.get(index)
-        });
+    let kept_numbers = cited_statements(&content).any(|(text, marker)| {
+        let index = (marker as usize).wrapping_sub(1);
+        sent.get(index) != own.get(index) && old.contains(&(text, marker))
+    });
     kept_numbers.then_some(own)
+}
+
+/// Each marker with the words before it, back to the marker or line before.
+fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
+    let mut start = 0;
+    RE_MARKER.captures_iter(text).filter_map(move |cap| {
+        let marker = cap.get(0)?;
+        let before = &text[start..marker.start()];
+        start = marker.end();
+        let words = before.rsplit('\n').next()?;
+        let words = words.trim_matches(|c: char| !c.is_alphanumeric());
+        (!words.is_empty()).then_some((words, cap[1].parse().ok()?))
+    })
 }
 
 /// Which cited paragraphs of a write are carried over unchanged from the
@@ -5373,6 +5382,12 @@ mod tests {
             read("New.\n\nApples [1].\n\nMore cats [3].").unwrap(),
             ["a", "b", "c"]
         );
+        // One word changed in a one-paragraph page.
+        let line = PageAsItStands {
+            body: "Apples fall [1]. Bears sleep [2].",
+            ..page
+        };
+        assert!(order_the_text_kept("Apples drop [1]. Bears sleep [2].", &ids, &line).is_some());
         // Renumbered to match the list: `[3]` is the same either way.
         assert_eq!(read("Apples [2].\n\nBears [1].\n\nCats [3]."), None);
         assert!(order_the_text_kept("Apples [1].", &ids[..2], &page).is_none());

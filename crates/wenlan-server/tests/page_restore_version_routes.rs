@@ -525,7 +525,9 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
     );
     assert_eq!(last_entry(&db, &id).await.edited_by, "agent_refresh");
 
-    // On a locked page the same change waits, and lands when it is accepted.
+    // On a locked page the same change waits, and lands when it is accepted,
+    // also when no source is left that the page's Space can read.
+    put(facts[0].0, facts[0].1, "home").await;
     assert!(db.set_page_review_required(&id, true).await.unwrap());
     let again = asked.replace("the new page.", "the newest page.\n\nOld notes follow.");
     let request = json!({
@@ -541,6 +543,7 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
     assert_eq!(status, StatusCode::OK, "{body}");
     let accepted = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(accepted.content, again);
+    assert_eq!(accepted.citations.len(), 2, "no source number is lost");
     assert_eq!(accepted.citations[0].locator, landed.citations[0].locator);
     assert_eq!(accepted.citations[1].locator, landed.citations[1].locator);
 }
