@@ -22,6 +22,7 @@ import time
 
 CONTEXT = "product-check/nightly"
 FOUND = "product-check/found"
+LOOK = "Look for last night's result"  # this alarm's step in product-check.yml
 
 
 def iso(t):
@@ -62,6 +63,18 @@ def gh(path):
     return json.loads(out)
 
 
+def last_look(repo):
+    """When the last alarm that got to read the results started: one that crashed told nobody."""
+    runs = gh("repos/%s/actions/workflows/product-check.yml/runs?event=schedule&per_page=10" % repo)
+    for r in runs["workflow_runs"]:
+        if str(r["id"]) == os.environ.get("GITHUB_RUN_ID"):
+            continue
+        jobs = gh("repos/%s/actions/runs/%s/jobs" % (repo, r["id"]))["jobs"]
+        if any(x["name"] == LOOK and x["conclusion"] == "success" for j in jobs for x in j.get("steps") or []):
+            return r["created_at"]
+    return ""
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
@@ -73,13 +86,15 @@ def main(argv=None):
         statuses += gh("repos/%s/commits/%s/statuses?per_page=100" % (args.repo, c["sha"]))
     ok, msg = decide(statuses, time.time(), args.hours)
     print(msg)
-    runs = gh("repos/%s/actions/workflows/product-check.yml/runs?event=schedule&per_page=2" % args.repo)
-    earlier = [r["created_at"] for r in runs["workflow_runs"] if str(r["id"]) != os.environ.get("GITHUB_RUN_ID")]
-    worse = newly_broken(statuses, max(earlier, default=""))
+    worse = newly_broken(statuses, last_look(args.repo))
     if worse:
         print("Something got worse (%s)." % worse)
     return 1 if not ok else 3 if worse else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as e:  # not 1: that says a night was missed
+        print("The alarm could not read GitHub: %s" % e)
+        sys.exit(2)
