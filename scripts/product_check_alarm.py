@@ -6,7 +6,8 @@ The maintainer's Mac posts a `product-check/nightly` status on main's commit
 after each nightly run. This looks at main's recent commits: no such status in
 the last 30 hours, or a run that could not reach the copy of the real setup,
 fails (exit 1) with one line saying so. A silent night must never look like a
-good night.
+good night. A line that got worse since the last run (`product-check/found`) fails
+too (exit 3): it ran, and found something new.
 
   python3 scripts/product_check_alarm.py --repo OWNER/NAME [--hours 30]
 """
@@ -19,6 +20,7 @@ import sys
 import time
 
 CONTEXT = "product-check/nightly"
+FOUND = "product-check/found"
 
 
 def iso(t):
@@ -46,6 +48,13 @@ def decide(statuses, now, hours=30):
     return True, "The nightly product check ran %.0f hours ago: %s." % (age, desc)
 
 
+def newly_broken(statuses, now, hours=30):
+    """What the nights of the last `hours` say got worse, newest first."""
+    found = [s for s in statuses if s.get("context") == FOUND and now - parse(s["created_at"]) <= hours * 3600]
+    found.sort(key=lambda s: s["created_at"], reverse=True)
+    return [s["description"] for s in found if (s.get("description") or "").startswith("worse:")]
+
+
 def gh(path):
     out = subprocess.run(["gh", "api", "-X", "GET", path], check=True, capture_output=True, text=True).stdout
     return json.loads(out)
@@ -62,7 +71,10 @@ def main(argv=None):
         statuses += gh("repos/%s/commits/%s/statuses?per_page=100" % (args.repo, c["sha"]))
     ok, msg = decide(statuses, time.time(), args.hours)
     print(msg)
-    return 0 if ok else 1
+    worse = newly_broken(statuses, time.time(), args.hours)
+    if worse:
+        print("Something got worse since the night before (%s)." % "; ".join(worse))
+    return 1 if not ok else 3 if worse else 0
 
 
 if __name__ == "__main__":

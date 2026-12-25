@@ -24,7 +24,8 @@
 #                  `product-check/nightly` commit status on the commit given by
 #                  --sha (the build that was checked; default: this checkout's HEAD),
 #                  which the daily alarm (.github/workflows/product-check.yml)
-#                  looks for
+#                  looks for. What it found is a second status, product-check/found:
+#                  a failure while any line is broken or worse than last time
 #   --web-from DIR a checkout whose node_modules holds Playwright: each
 #                  setup's web screens (served by its own daemon from --bin) are
 #                  then walked. Without it, the web_* journeys are unchecked
@@ -64,7 +65,7 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,46p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,48p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -247,7 +248,9 @@ if ((YOURS)); then
   fi
 fi
 
-python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" \
+published=()
+((PUBLISH)) && published=(--published)
+python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" ${published[@]+"${published[@]}"} \
   --catches "$REPO/scripts/product_check_catches.json" >/dev/null
 log "page: $OUT/scorecard.md"
 # Astra (through Codex) adds look-and-wording notes to the page; never a pass or fail.
@@ -287,6 +290,13 @@ sys.exit(0 if p.get("title") == "Nightly product check" and p.get("space") == "w
 tried = c["true"] + c["partly"] + c["not yet"]
 print(("%d true, %d partly, %d not yet, %d unchecked" % (c["true"], c["partly"], c["not yet"], c["unchecked"]))
       + ("; not run: " + ", ".join(m) if m else "") + ("" if tried else "; nothing was checked"))' "$OUT/scorecard.json")"
+  # Whether it ran, and what it found, are two marks: a night that ran and found
+  # promises broken is never all green.
+  found="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
+print((("worse: " + ", ".join(d["worse"]) + "; ") if d["worse"] else "")
+      + ("broken: " + ", ".join(d["broken"]) if d["broken"] else "nothing broken"))' "$OUT/scorecard.json")"
+  found_state=success
+  case "$found" in worse:*|broken:*) found_state=failure ;; esac
   # A night that missed a setup or checked nothing is a failure, never a green mark.
   state=success
   case "$desc" in *"not run:"*|*"nothing was checked"*) state=failure ;; esac
@@ -296,9 +306,12 @@ print(("%d true, %d partly, %d not yet, %d unchecked" % (c["true"], c["partly"],
     [[ -z $GH && -x $g ]] && GH=$g
   done
   if [[ -n $sha && -n $GH ]]; then
-    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
-      -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
-      && log "published: commit status on $sha" || log "could not post the commit status (the daily alarm will say so)"
+    # What it found goes first: without it the night counts as missed.
+    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$found_state" \
+      -f context=product-check/found -f description="${found:0:140}" >>"$LOGF" 2>&1 \
+      && "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
+        -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
+      && log "published: commit statuses on $sha" || log "could not post the commit status (the daily alarm will say so)"
   else
     log "no gh or no commit: the daily alarm will say the check did not run"
   fi
