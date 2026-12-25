@@ -79,7 +79,7 @@ LINES = [
      "text": "Every rule and skill works in every tool, and nobody presses anything.",
      "checks": ["every_tool"]},
     {"id": "spreads", "promise": "set-once",
-     "text": "Add or change one in any tool and it shows up everywhere.",
+     "text": "Add or change one in any tool and it shows up everywhere; a shared rule line changed by hand asks once.",
      "checks": ["add_rule", "add_skill", "edit_rule"]},
     {"id": "newest-wins", "promise": "set-once",
      "text": "If two copies differ, the newest wins, and you are told once with Undo.",
@@ -425,6 +425,8 @@ def rule_files(s):
 
 
 def edit_rule(s):
+    """A shared line changed by hand in one tool's file asks one question (UX-SKILL-10): which
+    tools the new wording is for is the person's call. Until then the others keep the old one."""
     line = getattr(s, "probe_rule", None)
     if not line:
         return UNCHECKED, "Skipped: the add-a-rule step did not run first.", []
@@ -438,22 +440,26 @@ def edit_rule(s):
     with open(s.guard(path), "w") as f:
         f.write(text.replace(line, new))
     others = [p for p in holders if not p.endswith(CLAUDE_RULES)]
-    stale, pushed = spreads(s, lambda: [os.path.relpath(p, s.home) for p in others if new not in open(p).read()])
-    new_asks = [i for i in s.review_items() if i.get("id") not in asks_before]
+
+    def asked():
+        return [i for i in s.review_items() if i.get("id") not in asks_before]
+    wait_until(lambda: asked() or all(line not in open(p).read() for p in others), 270)
+    asks = asked()
+    s.edit_asks = {i.get("id") for i in asks}
     proof = ["edited the shared probe line in Claude Code"]
-    for i in new_asks:
+    for i in asks:
         card = i.get("card") or {}
         proof.append("new question: %s (%s)" % (card.get("reason", i.get("kind")), card.get("reason_code", "")))
-    if stale and new_asks:
-        return NOT_YET, ("Editing a shared rule line in Claude Code did not reach the other tools; "
-                         "Wenlan asked instead (\"%s\")." % ((new_asks[0].get("card") or {}).get("reason", ""))), proof
-    if stale:
-        return NOT_YET, "Editing a shared rule line in Claude Code did not reach %s." % ", ".join(stale), proof
-    if pushed:
-        return PARTLY, "Editing a shared rule line reached the other tools only after a sync was asked for.", proof
-    if new_asks:
-        return PARTLY, "The edit spread, but Wenlan also asked a question.", proof
-    return TRUE, "Editing a shared rule line in one tool updated every tool, with nothing pressed.", proof
+    if not asks:
+        changed = [os.path.relpath(p, s.home) for p in others if line not in open(p).read()]
+        return NOT_YET, ("Changing a shared rule line in Claude Code asked nothing; %s."
+                         % ("it was sent to %s" % ", ".join(changed) if changed else "the other tools have the old one")), proof
+    if len(asks) > 1 or new not in (asks[0].get("card") or {}).get("diff", ""):
+        return NOT_YET, "Changing one shared rule line made %d question(s), not one that shows the new line." % len(asks), proof
+    lost = [os.path.relpath(p, s.home) for p in others if line not in open(p).read()]
+    if lost or new not in open(path).read():
+        return NOT_YET, "While Wenlan asks about a changed rule line, %s changed." % (", ".join(lost) or CLAUDE_RULES), proof
+    return TRUE, "Changing a shared rule line in one tool asked once whether every tool should have it.", proof
 
 
 def skill_copies(s):
@@ -514,7 +520,8 @@ def differ_skill(s):
 
 
 def asks(s):
-    items = s.review_items()
+    # A shared line changed by hand asks on purpose (edit_rule).
+    items = [i for i in s.review_items() if i.get("id") not in getattr(s, "edit_asks", ())]
     kinds = {}
     for i in items:
         card = i.get("card") or {}
