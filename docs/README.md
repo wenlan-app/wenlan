@@ -11,8 +11,13 @@ This directory contains user guides and project documentation for contributors a
 
 - `assets/`: images used by the READMEs.
 - `eval/`: evaluation method, receipts, and the README snapshot workflow.
+- `product/`: for one page per big feature, saying what must be true. The rules for each screen stay in `ux/spec.md`.
 
 `plans/` and `superpowers/` are gitignored local scratch space for working design docs. They are not part of the repository. Nothing under `docs/` is read by code or CI: the two specs that are live test fixtures live in `crates/wenlan-core/contracts/`, next to the tests that parse them.
+
+## Where a new file goes
+
+A new document goes here, not in the repository root. The root holds only what GitHub, a build tool, a release or an AI tool looks for there, and top-level source folders. `scripts/root_files_check.py` lists what is allowed, and CI refuses anything else. If a tool really needs a new root file, add it to that list with the reason.
 
 ## Reading a local plan file safely
 
@@ -23,7 +28,7 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 - Design principles for visual and interaction changes: [design-principles.md](design-principles.md)
 - Repository overview and quickstart: `README.md`
 - How the parts fit together, where data lives, what must not break: [`ARCHITECTURE.md`](../ARCHITECTURE.md)
-- How the app looks: [`DESIGN.md`](../DESIGN.md)
+- How the app looks: [`DESIGN.md`](DESIGN.md)
 - Big choices, why they were made, what was turned down: [`decisions.md`](decisions.md)
 - Retrieval, graph, and model details: `technical-foundations.md`
 - Contributor workflow and CI commands: `.github/CONTRIBUTING.md`
