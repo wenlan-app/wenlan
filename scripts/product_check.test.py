@@ -322,7 +322,7 @@ class PageTest(unittest.TestCase):
         one = [{"tool": "claude-code", "memories": 1}]
 
         def first_day(*looks):
-            looks = [{"found": one, "import": x} for x in looks]
+            looks = [{"found": one, "ready": x.pop("ready"), "reading": x.pop("reading", False), "import": x} for x in looks]
             with tempfile.TemporaryDirectory() as home:
                 s = mock.Mock(home=home, guard=lambda p: p)
                 s.cli_json.side_effect = lambda *a: ((looks.pop(0) if len(looks) > 1 else looks[0]), "")
