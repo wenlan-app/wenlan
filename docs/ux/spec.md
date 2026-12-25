@@ -4713,8 +4713,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
-  an edit when the review list is read or a sync is run (`wenlan rules
-  status --sync`), so the terminal alone is enough. A deleted command or
+  an edit by itself a few minutes after the last change to the file, and also
+  when the review list is read or a sync is run (`wenlan rules
+  status --sync`), so nobody has to open or run anything. A deleted command or
   subagent that no other tool holds or could take (its text does not suit
   them) is only reported: "Only <tool> had it. Keep it removed, or put it
   back.", with neither answer pushed as the main one, and never "your other
@@ -4741,7 +4742,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read or a sync is run. Each tool keeps its own
+  edit when UX-SKILL-44 says. Each tool keeps its own
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
