@@ -143,9 +143,7 @@ struct Kept {
 /// The ledger shape this build writes: one row per fact, keyed by tool,
 /// project folder and text.
 const LEDGER_VERSION: u32 = 2;
-const OLD_LEDGER: &str = "What your AI tools remember was set up by an older Wenlan and has stopped reading them. Turn it off, then on again to read them afresh.";
-const NEWER_LEDGER: &str =
-    "What your AI tools remember was set up by a newer Wenlan; update Wenlan to keep reading them";
+use wenlan_types::ai_memory_import::{NEWER_LEDGER, OLD_LEDGER};
 
 /// The person turns following on, also after they turned it off. Does
 /// nothing when it is already on.
@@ -165,7 +163,10 @@ pub async fn start(db: &MemoryDB) -> Result<(), String> {
     Ok(())
 }
 
-async fn ensure_compatible(db: &MemoryDB, record: &AiMemoryImport) -> Result<(), String> {
+pub(crate) async fn ensure_compatible(
+    db: &MemoryDB,
+    record: &AiMemoryImport,
+) -> Result<(), String> {
     if record.version > LEDGER_VERSION {
         return Err(NEWER_LEDGER.into());
     }
@@ -315,7 +316,10 @@ async fn follow_with_facts(
     // Asked once, before the first old hold is lifted: whether the model
     // answers at all. When it does not (an expired sign-in, for one) old
     // holds stay as they are and wait for a pass in which it does.
-    let mut model_up: Option<bool> = None;
+    // A conversation answering (UX-MEM-14) is not probed: those holds wait
+    // for a background model.
+    let by_session = model.is_some_and(|m| m.name() == crate::ai_memory_session::SESSION_MODEL);
+    let mut model_up: Option<bool> = by_session.then_some(false);
     let result = async {
     let mut released = 0;
     for row in &ledger {
@@ -483,6 +487,12 @@ async fn follow_with_facts(
     let known_folders = facts.known_folders();
     let mut waiting: Vec<Sorted> = Vec::new();
     let mut written = HashMap::new();
+    // A conversation may leave partway: what it left is reported as not read.
+    let asked: Vec<(String, MemoryTool)> = if by_session {
+        clean.iter().map(|f| (f.key.clone(), f.memory.tool)).collect()
+    } else {
+        Vec::new()
+    };
     for batch in chunked(clean, gates::KEEP_BATCH) {
         match between_batches(db, &stopped).await? {
             Between::Off => return Ok(record),
@@ -544,7 +554,16 @@ async fn follow_with_facts(
     if let Between::Off = between_batches(db, &stopped).await? {
         return Ok(record);
     }
-    finish(db, counts, by_tool, Vec::new()).await
+    let decided: HashSet<String> = db.ai_memory_ledger().await.map_err(err)?.into_iter().map(|row| row.key).collect();
+    let mut left: Vec<(String, usize)> = Vec::new();
+    for (_, tool) in asked.iter().filter(|(key, tool)| !decided.contains(key) && !stopped.contains(tool)) {
+        match left.iter_mut().find(|(name, _)| name == tool.as_str()) {
+            Some((_, notes)) => *notes += 1,
+            None => left.push((tool.as_str().into(), 1)),
+        }
+    }
+    counts.waiting = left.iter().map(|(_, notes)| notes).sum();
+    finish(db, counts, by_tool, left).await
     }.await;
     let Some(following) = db.ai_memory_import().await.map_err(err)? else {
         return result;
@@ -679,7 +698,14 @@ async fn match_and_write(
             (Some(space), false) => ReadScope::Space(space.clone()),
             (None, false) => ReadScope::Uncategorized,
         };
-        let candidates = candidates(db, &s.fresh.memory.text, &scope).await?;
+        // A conversation is handed no page text here: what a page says may be
+        // out of date, and the points it was written from are compared anyway.
+        let pages = if model.name() == crate::ai_memory_session::SESSION_MODEL {
+            0
+        } else {
+            CANDIDATE_PAGES
+        };
+        let candidates = candidates(db, &s.fresh.memory.text, &scope, pages).await?;
         kept.push(Kept {
             fresh: s.fresh,
             personal: s.personal,
@@ -1013,6 +1039,7 @@ async fn candidates(
     db: &MemoryDB,
     text: &str,
     scope: &ReadScope,
+    page_limit: usize,
 ) -> Result<Vec<Candidate>, String> {
     // Words only: page search reads its query as full-text syntax, where a
     // stray period or quote is an error, not a character.
@@ -1025,10 +1052,13 @@ async fn candidates(
         .join(" ");
     let text = text.as_str();
     let mut out = Vec::new();
-    let pages = db
-        .search_pages_scoped(text, CANDIDATE_PAGES, None, scope)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pages = if page_limit == 0 {
+        Vec::new()
+    } else {
+        db.search_pages_scoped(text, page_limit, None, scope)
+            .await
+            .map_err(|e| e.to_string())?
+    };
     for page in pages {
         out.push(Candidate {
             kind: CandidateKind::Page,
@@ -1150,7 +1180,7 @@ fn tool_counts(
         .collect()
 }
 
-async fn open_db(
+pub(crate) async fn open_db(
     state: &crate::state::SharedState,
 ) -> Result<std::sync::Arc<MemoryDB>, crate::error::ServerError> {
     let state = state.read().await;
@@ -1400,10 +1430,10 @@ pub async fn handle_undo(
             NEWER_LEDGER.into(),
         ));
     }
+    let undone = db.undo_ai_memory_import().await?.as_ref().map(summary);
+    crate::ai_memory_session::end();
     Ok(axum::Json(
-        wenlan_types::ai_memory_import::AiMemoryImportUndo {
-            undone: db.undo_ai_memory_import().await?.as_ref().map(summary),
-        },
+        wenlan_types::ai_memory_import::AiMemoryImportUndo { undone },
     ))
 }
 
@@ -1448,6 +1478,7 @@ pub async fn handle_undo_tool(
     let Some(taken_back) = db.undo_ai_memory_tool(tool).await? else {
         return Err(not_on(&db).await?);
     };
+    crate::ai_memory_session::end();
     let import = match db.ai_memory_import().await? {
         Some(record) => Some(summary_now(&db, &record).await?),
         None => None,

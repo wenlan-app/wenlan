@@ -159,7 +159,7 @@ Your AI tool turns what you bring in into linked pages with sources. Wenlan trac
 To have this happen by itself, turn on automatic Steep and choose a local or cloud model. It works while your computer is idle, and can also merge repeated memories that AI wrote.
 
 - **A match is not proof:** The citation check compares words. Wenlan refuses an AI-written page when most of its citations don't match.
-- **One answer, not two:** With automatic Steep on, when Claude Code's or Codex's own notes disagree with a saved memory, Wenlan can stop using that memory until you pick the right one.
+- **One answer, not two:** When Claude Code's or Codex's own notes disagree with a saved memory, Wenlan can stop using that memory until you pick the right one.
 - **You decide:** Lock a page, and every AI change to it waits for your OK. Some updates to pages you wrote wait too. You can restore any earlier version of a page, and run `wenlan activity` to see which tool changed what.
 - **Decisions come back by themselves:** Link a folder to a Space, your area for one project. Codex, and Claude Code with the [Wenlan plugin](docs/setup-with-ai.md#claude-code), then get the saved memories that clearly match your message.
 
@@ -207,7 +207,8 @@ Your AI tool writes an overview and a page for each part, and links key sentence
 - Your library is on your computer. Pages are Markdown files.
 - A cloud AI tool may send what it reads from Wenlan to its provider, like any file it reads.
 - A team server receives only what you share with it. Read a page before you share it.
-- **Automatic Steep** is off on new installs. If you turn it on, Wenlan also reads Claude Code's and Codex's own notes and your conversations with them, and saves points as memories. Any cloud model you choose receives the text it works on. Anthropic receives text from those notes and conversations, through your Anthropic model or your installed Claude Code. `wenlan steep disable` turns it off.
+- **Automatic Steep** is off on new installs. If you turn it on, Wenlan also reads your conversations with Claude Code and Codex, and saves points as memories. Any cloud model you choose receives the text it works on. Anthropic receives text from those conversations and from your AI tools' own notes, through your Anthropic model or your installed Claude Code. On a Mac or Linux computer that never had Claude Code, your signed-in Codex can do it instead, and OpenAI receives that text. `wenlan steep disable` turns it off.
+- **Your AI tools' own notes.** Wenlan reads the notes Claude Code and Codex keep on this computer, never changes them, and saves what is worth keeping as private memories. With automatic Steep on and one of those set up, its provider receives them as described above. Otherwise your next Claude Code or Codex conversation reads them, so that tool's provider receives them, including notes the other tool wrote. `wenlan sources ai-memory stop` turns it off.
 - When you hand off work, Wenlan can add later messages from that conversation to it, even with automatic Steep off.
 - Usage statistics are off by default.
 - **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on. An app you allow to write also saves a decision you settle in its chat, with your words, tells you in one line, and takes it back if you say so.
