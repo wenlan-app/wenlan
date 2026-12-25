@@ -32,7 +32,7 @@ of these rules: read it when you reach the moment it is named for.
 |Touch CI, or add a native check or a test that starts a daemon or browser|`docs/test-layers.md`, "CI time budget"|
 |Rerun or quarantine an intermittent CI failure|`docs/ci-flake-policy.md`|
 |Start a scratch daemon, CLI or MCP server|`scripts/REFERENCE.md`, "Scratch runs"|
-|Change or test how the CLI or MCP server picks its agent name, Space or daemon|`crates/wenlan-cli/REFERENCE.md`, "Request defaults and daemon recovery"|
+|Write a test that runs the CLI or MCP server, or change how they pick their agent name, Space or daemon|`crates/wenlan-cli/REFERENCE.md`, "Request defaults and daemon recovery"|
 |Share or free build folders, or a build stops on low disk|`docs/build-folders.md`|
 
 Before the first task, read the person's Wenlan rules (`read_personal_rules`, layer `shared`);
@@ -75,9 +75,10 @@ These apply in every session, cloud included.
 
 - Agents never walk screens in the maintainer's connected browser: a page there is the
   maintainer and can answer their own confirms.
-- Dev and production share a port and data folders by default. A test that starts a
-  daemon isolates its port, `WENLAN_DATA_DIR` and its pages path, and checks the running
-  daemon reports those, so it never reaches the real library.
+- Dev and production share a port and data folders by default. A test that starts
+  or talks to a daemon, or can create pages, isolates the port, `WENLAN_DATA_DIR` and the
+  pages path, and checks the daemon it reaches reports those, so it never reaches the
+  real library.
 - Every test harness and CI job must set `WENLAN_NO_AUTOSTART=1`: without it, a CLI that
   cannot connect starts the developer's real daemon.
 - A worker AI tool keeps its native login; never copy its login files into a temp home.
