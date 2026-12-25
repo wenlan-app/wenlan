@@ -1,5 +1,5 @@
 {
-  "generated_env": "macos-aarch64",
+  "generated_env": "linux-x86_64",
   "fixture_set_hash": "96ac1a58cabc8d8f",
   "top_k": 10,
   "queries": [
@@ -7,28 +7,28 @@
       "key": "what error handling pattern did we decide on␟␟agent_coding_err_boundary,agent_coding_err_handling_decision,agent_coding_err_logging,agent_coding_err_validation",
       "query": "what error handling pattern did we decide on",
       "ranked_ids": [
+        "agent_coding_err_validation",
         "agent_coding_err_handling_decision",
         "agent_coding_err_boundary",
         "agent_coding_err_logging",
         "agent_coding_neg_err_test",
-        "agent_coding_err_validation",
         "agent_coding_neg_err_payment",
-        "agent_coding_neg_err_db",
         "agent_coding_neg_err_retry",
+        "agent_coding_neg_err_db",
         "agent_coding_neg_err_monitoring",
         "agent_coding_neg_err_circuit"
       ],
       "scores": [
-        0.09230655,
-        0.08417132,
-        0.08044976,
-        0.07970207,
-        0.078737,
-        0.072839245,
-        0.07185549,
-        0.055415895,
-        0.050589297,
-        0.046422016
+        0.08413586,
+        0.07737678,
+        0.06425355,
+        0.056854248,
+        0.053092074,
+        0.040863574,
+        0.040021546,
+        0.038701873,
+        0.031851675,
+        0.028095154
       ]
     },
     {
@@ -46,15 +46,15 @@
         "agent_coding_neg_db_pool"
       ],
       "scores": [
-        0.07544844,
-        0.074936576,
-        0.062038753,
-        0.059131555,
-        0.057457455,
-        0.053381316,
-        0.051984526,
-        0.050891504,
-        0.050100256
+        0.07544716,
+        0.067753315,
+        0.05733993,
+        0.050916433,
+        0.04640203,
+        0.038554486,
+        0.035736986,
+        0.03342593,
+        0.031543918
       ]
     },
     {
@@ -62,25 +62,25 @@
       "query": "what testing framework are we using",
       "ranked_ids": [
         "agent_coding_neg_test_snapshots",
-        "agent_coding_test_frontend",
-        "agent_coding_neg_test_load",
-        "agent_coding_neg_test_contracts",
-        "agent_coding_neg_test_mock",
         "agent_coding_test_framework",
+        "agent_coding_test_frontend",
+        "agent_coding_neg_test_mock",
+        "agent_coding_neg_test_contracts",
+        "agent_coding_neg_test_load",
         "agent_coding_neg_test_e2e",
         "agent_coding_neg_test_ci",
         "agent_coding_test_coverage"
       ],
       "scores": [
-        0.08800931,
-        0.084199294,
-        0.07844243,
-        0.07763739,
-        0.07627005,
-        0.07081384,
-        0.063000835,
-        0.06170475,
-        0.048779767
+        0.09800903,
+        0.070818596,
+        0.06721179,
+        0.061433014,
+        0.05670753,
+        0.05457824,
+        0.05088869,
+        0.047019627,
+        0.030717557
       ]
     },
     {
@@ -99,42 +99,42 @@
         "agent_coding_neg_auth_cors"
       ],
       "scores": [
-        0.083618104,
-        0.06792783,
-        0.066052265,
-        0.06179836,
-        0.059601195,
-        0.057321772,
-        0.055187486,
-        0.05414084,
-        0.052617017,
-        0.050796397
+        0.081012875,
+        0.06793037,
+        0.061052624,
+        0.049917605,
+        0.045412555,
+        0.041397773,
+        0.03794792,
+        0.035563815,
+        0.033132475,
+        0.03074872
       ]
     },
     {
       "key": "what are the known bugs in the payment module␟␟agent_coding_pay_bug_idempotency,agent_coding_pay_bug_refund,agent_coding_pay_bug_webhook",
       "query": "what are the known bugs in the payment module",
       "ranked_ids": [
+        "agent_coding_neg_pay_test",
         "agent_coding_neg_pay_provider",
         "agent_coding_neg_pay_flow",
-        "agent_coding_neg_pay_test",
+        "agent_coding_pay_bug_refund",
         "agent_coding_pay_bug_idempotency",
         "agent_coding_neg_pay_retry",
-        "agent_coding_neg_pay_invoice",
-        "agent_coding_pay_bug_refund",
         "agent_coding_neg_pay_currency",
-        "agent_coding_pay_bug_webhook"
+        "agent_coding_pay_bug_webhook",
+        "agent_coding_neg_pay_invoice"
       ],
       "scores": [
-        0.08846175,
-        0.08528873,
-        0.08429201,
-        0.07776926,
-        0.07533241,
-        0.06366389,
-        0.06293363,
-        0.05525986,
-        0.054300364
+        0.085287936,
+        0.073729545,
+        0.065467104,
+        0.05083349,
+        0.048810054,
+        0.044822786,
+        0.037996,
+        0.03567045,
+        0.032157894
       ]
     },
     {
@@ -145,24 +145,24 @@
         "gc_api_gateway",
         "gc_f12",
         "gc_f13",
-        "gc_api_rest_decision",
-        "gc_api_rate_limit",
         "gc_f09",
+        "gc_api_rest_decision",
         "gc_f18",
+        "gc_api_rate_limit",
         "gc_api_openapi",
         "gc_f23"
       ],
       "scores": [
-        0.08722026,
-        0.08599454,
-        0.08192652,
-        0.079883955,
-        0.07724351,
-        0.07154919,
-        0.06346342,
-        0.059261035,
-        0.056570604,
-        0.05180293
+        0.07606515,
+        0.071628205,
+        0.059947856,
+        0.05498165,
+        0.05463945,
+        0.04818924,
+        0.042800836,
+        0.040516183,
+        0.03715924,
+        0.03135007
       ]
     },
     {
@@ -171,54 +171,54 @@
       "ranked_ids": [
         "gc2_f10",
         "gc2_f34",
-        "gc2_f06",
-        "gc2_f04",
         "gc_pref_dark_mode",
+        "gc2_f06",
         "gc2_f22",
         "gc2_f33",
-        "gc2_f03",
         "gc2_f29",
-        "gc2_f28"
+        "gc2_f04",
+        "gc2_f28",
+        "gc2_f05"
       ],
       "scores": [
-        0.07660709,
-        0.07423758,
-        0.0646957,
-        0.057946716,
-        0.056568805,
-        0.053678595,
-        0.052669443,
-        0.05160743,
-        0.05062977,
-        0.049431812
+        0.07253003,
+        0.065670386,
+        0.052281417,
+        0.045738228,
+        0.043356474,
+        0.040128466,
+        0.03656742,
+        0.03465187,
+        0.033984546,
+        0.031748507
       ]
     },
     {
       "key": "what project goals and milestones exist␟␟gc3_f01,gc3_f02,gc3_f03,gc3_f04,gc3_f05,gc3_f06,gc3_f07,gc3_f08,gc3_f09,gc3_f10,gc3_f11,gc3_f12,gc3_f13,gc3_f14,gc3_f15,gc3_f16,gc3_f17,gc3_f18,gc3_f19,gc3_f20,gc3_f21,gc3_f22,gc3_f23,gc3_f24,gc3_f25,gc3_f26,gc3_f27,gc3_f28,gc3_f29,gc3_f30,gc3_f31,gc3_f32,gc3_f33,gc_goal_eval,gc_goal_fitness,gc_goal_launch,gc_goal_milestone_v1,gc_goal_personal_learn,gc_goal_q2_saas,gc_goal_saas_customers",
       "query": "what project goals and milestones exist",
       "ranked_ids": [
-        "gc_goal_personal_learn",
         "gc_goal_q2_saas",
-        "gc3_f22",
-        "gc3_f31",
+        "gc_goal_personal_learn",
         "gc_goal_launch",
         "gc_goal_milestone_v1",
-        "gc3_f28",
+        "gc3_f22",
         "gc3_f26",
+        "gc3_f31",
         "gc3_f10",
-        "gc_goal_eval"
+        "gc_goal_eval",
+        "gc_goal_saas_customers"
       ],
       "scores": [
-        0.0825063,
-        0.079636745,
-        0.069074236,
-        0.06720588,
-        0.06671074,
-        0.0654137,
-        0.059609294,
-        0.05641971,
-        0.054741897,
-        0.053582046
+        0.08702351,
+        0.0736801,
+        0.06671048,
+        0.06046027,
+        0.044060882,
+        0.04298637,
+        0.041416273,
+        0.039532483,
+        0.03683898,
+        0.034630056
       ]
     },
     {
@@ -237,16 +237,16 @@
         "identity_neg_routine"
       ],
       "scores": [
-        0.07759238,
-        0.07474566,
-        0.052016374,
-        0.050472446,
-        0.0496338,
-        0.04781717,
-        0.046396382,
-        0.045347955,
-        0.043832373,
-        0.04303708
+        0.07247403,
+        0.066614516,
+        0.044791576,
+        0.040768206,
+        0.03781813,
+        0.034539234,
+        0.031897668,
+        0.029793864,
+        0.02760025,
+        0.026047403
       ]
     },
     {
@@ -265,16 +265,16 @@
         "pref_neg_project_stack"
       ],
       "scores": [
-        0.07809112,
-        0.06753493,
-        0.06310034,
-        0.061658997,
-        0.060155854,
-        0.05580654,
-        0.054545034,
-        0.053275574,
-        0.04889147,
-        0.047988903
+        0.07119631,
+        0.067528315,
+        0.05831387,
+        0.053095415,
+        0.04858323,
+        0.04029883,
+        0.03749963,
+        0.034994837,
+        0.030778654,
+        0.029041404
       ]
     },
     {
@@ -284,25 +284,25 @@
         "goal_neg_community",
         "goal_saas_revenue",
         "goal_personal_learn",
-        "goal_personal_fitness",
         "goal_origin_launch",
         "goal_neg_origin_completed",
+        "goal_personal_fitness",
         "goal_neg_team",
         "goal_neg_career",
         "goal_origin_eval",
         "goal_neg_saas_backlog"
       ],
       "scores": [
-        0.08752603,
-        0.08436341,
-        0.082992725,
-        0.06471155,
-        0.061276082,
-        0.056762148,
-        0.05542503,
-        0.053240445,
-        0.0511593,
-        0.050355587
+        0.08298434,
+        0.08167194,
+        0.078318454,
+        0.049488287,
+        0.043245647,
+        0.042175345,
+        0.040027253,
+        0.036605358,
+        0.03360074,
+        0.03170047
       ]
     },
     {
@@ -312,25 +312,25 @@
         "agent_multi_db_schema_cursor",
         "agent_multi_db_schema_chatgpt",
         "agent_multi_db_schema_claude",
-        "agent_multi_neg_db_read",
         "agent_multi_neg_db_partitioning",
         "agent_multi_db_schema_desktop",
+        "agent_multi_neg_db_read",
         "agent_multi_neg_db_cache",
         "agent_multi_neg_db_backup",
         "agent_multi_neg_db_test",
         "agent_multi_neg_db_migration"
       ],
       "scores": [
-        0.08740487,
-        0.083846115,
-        0.08181017,
-        0.06444649,
-        0.06024156,
-        0.058528263,
-        0.055146288,
-        0.052403577,
-        0.051579773,
-        0.050614763
+        0.07740909,
+        0.07000804,
+        0.063590296,
+        0.04865986,
+        0.04459448,
+        0.041160166,
+        0.039830886,
+        0.036029804,
+        0.033883568,
+        0.03187066
       ]
     },
     {
@@ -349,16 +349,16 @@
         "agent_multi_neg_style_deploy"
       ],
       "scores": [
-        0.08207304,
-        0.06803893,
-        0.06590856,
-        0.06348988,
-        0.060992524,
-        0.059444547,
-        0.055645995,
-        0.053803913,
-        0.051091027,
-        0.049698442
+        0.06970325,
+        0.06803851,
+        0.0609189,
+        0.054671705,
+        0.046468545,
+        0.042934347,
+        0.038257353,
+        0.0353412,
+        0.032168407,
+        0.03007989
       ]
     },
     {
@@ -377,16 +377,16 @@
         "agent_multi_deploy_secrets"
       ],
       "scores": [
-        0.08430792,
-        0.0681928,
-        0.06303204,
-        0.058956027,
-        0.056564894,
-        0.054508295,
-        0.05119391,
-        0.050294243,
-        0.048486773,
-        0.047645953
+        0.08637504,
+        0.06818895,
+        0.05427728,
+        0.04761981,
+        0.04309892,
+        0.03936423,
+        0.035192788,
+        0.033032976,
+        0.030526765,
+        0.028834658
       ]
     },
     {
@@ -405,16 +405,16 @@
         "agent_multi_neg_perf_embedding"
       ],
       "scores": [
-        0.08629263,
-        0.08385349,
-        0.061337374,
-        0.05993744,
-        0.05808922,
-        0.054374665,
-        0.053352874,
-        0.051263336,
-        0.050343357,
-        0.049159616
+        0.08770102,
+        0.08220443,
+        0.052816484,
+        0.048413467,
+        0.044257015,
+        0.039272502,
+        0.036680907,
+        0.0336748,
+        0.031697024,
+        0.029754825
       ]
     },
     {
@@ -423,26 +423,26 @@
       "ranked_ids": [
         "noisy_cache_strategy",
         "noisy_cache_invalidation",
-        "noisy1_f15",
-        "noisy1_f19",
-        "noisy1_f03",
         "noisy_cache_hit_rate",
-        "noisy1_f12",
         "noisy_cache_eviction",
+        "noisy1_f17",
         "noisy1_f06",
-        "noisy1_f20"
+        "noisy1_f20",
+        "noisy1_f15",
+        "noisy_cache_pool",
+        "noisy1_f19"
       ],
       "scores": [
-        0.09122819,
-        0.064955436,
-        0.06322976,
-        0.062136013,
-        0.060271632,
-        0.059316944,
-        0.056942612,
-        0.05432335,
-        0.05331929,
-        0.05201616
+        0.13789558,
+        0.060033042,
+        0.051080164,
+        0.043877225,
+        0.043240733,
+        0.04062355,
+        0.03756807,
+        0.03448786,
+        0.033824313,
+        0.032867696
       ]
     },
     {
@@ -461,16 +461,16 @@
         "noisy2_f17"
       ],
       "scores": [
-        0.09231816,
-        0.06980156,
-        0.06649996,
-        0.062661156,
-        0.058859974,
-        0.05495879,
-        0.054132506,
-        0.05332855,
-        0.052232213,
-        0.049829185
+        0.09266772,
+        0.064517945,
+        0.05726243,
+        0.05061374,
+        0.044843696,
+        0.039689466,
+        0.037870303,
+        0.03666276,
+        0.034309447,
+        0.03137416
       ]
     },
     {
@@ -478,8 +478,8 @@
       "query": "what are the API rate limits",
       "ranked_ids": [
         "noisy_ratelimit_values",
-        "noisy_ratelimit_exceeded",
         "noisy_ratelimit_impl",
+        "noisy_ratelimit_exceeded",
         "noisy_ratelimit_storage",
         "noisy_ratelimit_tier",
         "noisy3_f17",
@@ -489,44 +489,44 @@
         "noisy3_f19"
       ],
       "scores": [
-        0.104222454,
-        0.09316987,
-        0.09211414,
-        0.085947886,
-        0.08393996,
-        0.073050834,
-        0.0629091,
-        0.060489826,
-        0.055722646,
-        0.046847764
+        0.18422276,
+        0.11109327,
+        0.08334905,
+        0.068476535,
+        0.06549686,
+        0.053875897,
+        0.05018602,
+        0.047937524,
+        0.04024172,
+        0.030772332
       ]
     },
     {
       "key": "how is user data encrypted␟␟noisy4_f01,noisy4_f02,noisy4_f03,noisy4_f04,noisy4_f05,noisy4_f06,noisy4_f07,noisy4_f08,noisy4_f09,noisy4_f10,noisy4_f11,noisy4_f12,noisy4_f13,noisy4_f14,noisy4_f15,noisy4_f16,noisy4_f17,noisy4_f18,noisy4_f19,noisy4_f20,noisy_enc_at_rest,noisy_enc_in_transit,noisy_enc_keys,noisy_enc_passwords,noisy_enc_pii",
       "query": "how is user data encrypted",
       "ranked_ids": [
-        "noisy_enc_keys",
         "noisy_enc_at_rest",
         "noisy4_f10",
-        "noisy4_f08",
-        "noisy_enc_in_transit",
+        "noisy_enc_keys",
         "noisy_enc_pii",
         "noisy4_f01",
+        "noisy4_f08",
+        "noisy_enc_in_transit",
         "noisy_enc_passwords",
         "noisy4_f06",
         "noisy4_f04"
       ],
       "scores": [
-        0.084021464,
-        0.08181778,
-        0.07443846,
-        0.07005509,
-        0.06854723,
-        0.06699334,
-        0.06693716,
-        0.05895166,
-        0.046682082,
-        0.04500313
+        0.12247398,
+        0.09432419,
+        0.08425751,
+        0.066994764,
+        0.05688848,
+        0.05619115,
+        0.052293733,
+        0.047615234,
+        0.02938975,
+        0.02723796
       ]
     },
     {
@@ -534,21 +534,21 @@
       "query": "what frontend framework do I prefer",
       "ranked_ids": [
         "atemporal_fe_svelte",
-        "atemporal_neg_fe_testing",
         "atemporal_neg_fe_css",
+        "atemporal_neg_fe_testing",
         "atemporal_neg_fe_build",
         "atemporal_neg_fe_react_perf",
-        "atemporal_neg_fe_state",
-        "atemporal_fe_svelte_perf"
+        "atemporal_fe_svelte_perf",
+        "atemporal_neg_fe_state"
       ],
       "scores": [
-        0.10270913,
-        0.09076712,
-        0.082754865,
-        0.06421013,
-        0.057842474,
-        0.05289703,
-        0.05040354
+        0.10944088,
+        0.09238822,
+        0.07982784,
+        0.055291723,
+        0.044074785,
+        0.036399882,
+        0.036369942
       ]
     },
     {
@@ -564,13 +564,13 @@
         "atemporal_deploy_aws_intermediate"
       ],
       "scores": [
-        0.074632205,
-        0.062529586,
-        0.055139136,
-        0.053723644,
-        0.051266763,
-        0.048618965,
-        0.0051674806
+        0.062226016,
+        0.05779076,
+        0.044535864,
+        0.04093247,
+        0.03702242,
+        0.033420235,
+        0.005270458
       ]
     },
     {
@@ -580,21 +580,21 @@
         "atemporal_neg_log_access",
         "atemporal_neg_log_cloudwatch",
         "atemporal_neg_log_debug",
+        "atemporal_log_tracing",
         "atemporal_neg_log_audit",
         "atemporal_log_tracing_opentelemetry",
-        "atemporal_neg_log_sentry",
         "atemporal_log_tracing_filter",
-        "atemporal_log_tracing"
+        "atemporal_neg_log_sentry"
       ],
       "scores": [
-        0.060553845,
-        0.05444869,
-        0.053332366,
-        0.04784499,
-        0.04252117,
-        0.04181659,
-        0.03839102,
-        0.037331097
+        0.060560763,
+        0.04689285,
+        0.043075174,
+        0.034503005,
+        0.032899722,
+        0.030710151,
+        0.029250411,
+        0.027466161
       ]
     },
     {
@@ -608,29 +608,29 @@
         "mem_unrelated_identity"
       ],
       "scores": [
-        0.0960475,
-        0.0924927,
-        0.090427116,
-        0.08220352,
-        0.044311754
+        0.11773495,
+        0.07269467,
+        0.066025555,
+        0.055705056,
+        0.033762008
       ]
     },
     {
       "key": "how does confidence scoring work␟␟mem_confidence_decay,mem_confidence_formula,mem_tangential",
       "query": "how does confidence scoring work",
       "ranked_ids": [
+        "mem_retrieval_scoring",
         "mem_confidence_formula",
         "mem_confidence_trust_level",
         "mem_confidence_decay",
-        "mem_retrieval_scoring",
         "mem_tangential"
       ],
       "scores": [
-        0.09272955,
-        0.086002186,
-        0.08334554,
-        0.0798728,
-        0.07061235
+        0.08411721,
+        0.07844783,
+        0.06639239,
+        0.05992731,
+        0.044003177
       ]
     },
     {
@@ -643,10 +643,10 @@
         "mem_unrelated_recap"
       ],
       "scores": [
-        0.17620482,
-        0.06438262,
-        0.056447905,
-        0.04507345
+        0.17619726,
+        0.08710588,
+        0.06125926,
+        0.03640653
       ]
     },
     {
@@ -655,16 +655,16 @@
       "ranked_ids": [
         "mem_pref_cpp",
         "mem_pref_python",
-        "mem_pref_rust",
         "mem_pref_unrelated",
+        "mem_pref_rust",
         "mem_pref_rust_tokio"
       ],
       "scores": [
-        0.09528912,
-        0.09359268,
-        0.08688685,
-        0.084201396,
-        0.055464745
+        0.087600656,
+        0.08174309,
+        0.07184812,
+        0.070460975,
+        0.04225996
       ]
     },
     {
@@ -678,27 +678,27 @@
         "mem_competitor_launch"
       ],
       "scores": [
-        0.14868748,
-        0.14420801,
-        0.11961524,
-        0.11557695,
-        0.041606743
+        0.16543086,
+        0.148503,
+        0.09747522,
+        0.08824714,
+        0.031701647
       ]
     },
     {
       "key": "authentication flow for mobile app␟projectA␟mem_auth_mobile,mem_auth_tokens",
       "query": "authentication flow for mobile app",
       "ranked_ids": [
-        "mem_auth_tokens",
         "mem_auth_deeplink",
+        "mem_auth_tokens",
         "mem_auth_refresh_edge",
         "mem_auth_mobile"
       ],
       "scores": [
-        0.08601998,
-        0.08252988,
-        0.07414794,
-        0.058826447
+        0.0974339,
+        0.07998797,
+        0.06549365,
+        0.050659783
       ]
     },
     {
@@ -710,9 +710,9 @@
         "mem_embed_migration"
       ],
       "scores": [
-        0.09677762,
-        0.08711549,
-        0.07891512
+        0.10292425,
+        0.06698646,
+        0.05555242
       ]
     },
     {
@@ -724,9 +724,9 @@
         "mem_python_gc"
       ],
       "scores": [
-        0.09593785,
-        0.091989376,
-        0.06255443
+        0.08239136,
+        0.072712496,
+        0.053864688
       ]
     },
     {
@@ -737,8 +737,8 @@
         "mem_postgres_vectors"
       ],
       "scores": [
-        0.095624365,
-        0.06349318
+        0.09120551,
+        0.058685027
       ]
     },
     {
@@ -749,36 +749,36 @@
         "mem_other_person"
       ],
       "scores": [
-        0.06357505,
-        0.04176842
+        0.16358529,
+        0.03860747
       ]
     },
     {
       "key": "what database does the project use␟␟hca_db_chatgpt,hca_db_claude,hca_db_manual",
       "query": "what database does the project use",
       "ranked_ids": [
-        "hca_db_claude",
         "hca_db_chatgpt",
+        "hca_db_claude",
         "hca_db_noise_schema",
+        "hca_db_noise_params",
+        "hca_db_manual",
         "hca_db_noise_lancedb",
         "hca_db_noise_session",
-        "hca_db_manual",
-        "hca_db_noise_params",
         "hca_db_noise_postgres",
         "hca_db_noise_mutex",
         "hca_db_noise_fk"
       ],
       "scores": [
-        0.09618505,
-        0.09294696,
-        0.08641123,
-        0.07870484,
-        0.077707075,
-        0.07024385,
-        0.070097774,
-        0.056621835,
-        0.054795757,
-        0.05367936
+        0.12381538,
+        0.105013125,
+        0.07102065,
+        0.07050694,
+        0.060490333,
+        0.06029986,
+        0.05800762,
+        0.03892502,
+        0.035994075,
+        0.033800337
       ]
     },
     {
@@ -795,14 +795,14 @@
         "hca_wf_chatgpt"
       ],
       "scores": [
-        0.069317855,
-        0.063415356,
-        0.062340252,
-        0.060247496,
-        0.0590192,
-        0.056944214,
-        0.051830735,
-        0.05089197
+        0.069316335,
+        0.058614526,
+        0.053682502,
+        0.048663612,
+        0.044966575,
+        0.041126244,
+        0.035634503,
+        0.033433642
       ]
     },
     {
@@ -814,23 +814,23 @@
         "hd_chunking_lang",
         "hd_d43",
         "hd_d17",
-        "hd_d32",
         "hd_d41",
+        "hd_d32",
         "hd_d37",
         "hd_d34",
         "hd_d36"
       ],
       "scores": [
-        0.097946614,
-        0.09441625,
-        0.091797285,
-        0.081978425,
-        0.07624149,
-        0.0625563,
-        0.061209027,
-        0.055220995,
-        0.053309813,
-        0.052216254
+        0.1338546,
+        0.10236596,
+        0.07445474,
+        0.06460564,
+        0.058691,
+        0.046633452,
+        0.038909283,
+        0.037960492,
+        0.03501703,
+        0.03287628
       ]
     },
     {
@@ -838,27 +838,27 @@
       "query": "what triggers a memory to be archived",
       "ranked_ids": [
         "hd2_archive_trigger",
-        "hd2_d21",
-        "hd2_d02",
         "hd2_neg_supersede",
+        "hd2_d02",
+        "hd2_d21",
         "hd2_archive_decay",
         "hd2_d08",
+        "hd2_neg_quality_gate",
         "hd2_d09",
         "hd2_d20",
-        "hd2_d15",
-        "hd2_d12"
+        "hd2_d27"
       ],
       "scores": [
-        0.099817015,
-        0.0889967,
-        0.08818584,
-        0.087296814,
-        0.08498429,
-        0.07390961,
-        0.07059833,
-        0.068206675,
-        0.067020506,
-        0.06405242
+        0.13562663,
+        0.10535242,
+        0.09610148,
+        0.07710334,
+        0.06323086,
+        0.046362977,
+        0.043337375,
+        0.04239905,
+        0.039355412,
+        0.039351583
       ]
     },
     {
@@ -866,21 +866,21 @@
       "query": "error handling patterns in the API layer",
       "ranked_ids": [
         "hdb_api_errors_a",
+        "hdb_error_types_a",
         "hdb_request_logging_a",
         "hdb_rate_limiting_a",
         "hdb_health_endpoint_a",
         "hdb_content_type_a",
-        "hdb_error_types_a",
         "hdb_pagination_a"
       ],
       "scores": [
-        0.09101927,
-        0.08568904,
-        0.08113902,
-        0.07816501,
-        0.07738321,
-        0.06909609,
-        0.046945237
+        0.0865785,
+        0.063860506,
+        0.060808834,
+        0.05326725,
+        0.048622325,
+        0.045545302,
+        0.03226726
       ]
     },
     {
@@ -894,11 +894,11 @@
         "hdb_capture_heartbeat_a"
       ],
       "scores": [
-        0.093369275,
-        0.08727886,
-        0.08141314,
-        0.0793697,
-        0.055230122
+        0.1256668,
+        0.11002768,
+        0.057271007,
+        0.052258156,
+        0.0420821
       ]
     },
     {
@@ -907,34 +907,34 @@
       "ranked_ids": [
         "hnv_embed_gen",
         "hnv_neg_migration",
-        "hnv_neg_search",
         "hnv_neg_cache",
+        "hnv_neg_search",
         "hnv_embed_prefix"
       ],
       "scores": [
-        0.09607519,
-        0.08647931,
-        0.08129,
-        0.06506944,
-        0.06322721
+        0.09954315,
+        0.08307528,
+        0.05603801,
+        0.05440406,
+        0.05107297
       ]
     },
     {
       "key": "when does the quality gate reject a memory␟origin␟hnv_gate_novelty,hnv_gate_reject",
       "query": "when does the quality gate reject a memory",
       "ranked_ids": [
+        "hnv_neg_confidence",
         "hnv_gate_novelty",
         "hnv_gate_reject",
         "hnv_neg_accept",
-        "hnv_neg_confidence",
         "hnv_neg_ui"
       ],
       "scores": [
-        0.10370226,
-        0.098747194,
-        0.0955661,
-        0.0950241,
-        0.091149494
+        0.14636692,
+        0.09696951,
+        0.0846103,
+        0.07631146,
+        0.06656227
       ]
     },
     {
@@ -943,9 +943,9 @@
       "ranked_ids": [
         "htd_hard_neg_projectb",
         "htd_model_v2",
+        "htd_model_v1",
         "htd_distractor_prefix",
         "htd_distractor_rrf",
-        "htd_model_v1",
         "htd_distractor_pnpm",
         "htd_distractor_indexing",
         "htd_model_v3",
@@ -953,16 +953,16 @@
         "htd_distractor_libsql"
       ],
       "scores": [
-        0.09456343,
-        0.08840874,
-        0.07801846,
-        0.075388744,
-        0.07338058,
-        0.06845338,
-        0.054819,
-        0.050018568,
-        0.045879714,
-        0.044958342
+        0.08717774,
+        0.0708152,
+        0.06781546,
+        0.060019094,
+        0.05959941,
+        0.050687797,
+        0.039589673,
+        0.034389086,
+        0.028888624,
+        0.027214145
       ]
     },
     {
@@ -979,14 +979,14 @@
         "htd_distractor_cors"
       ],
       "scores": [
-        0.08791582,
-        0.07939727,
-        0.06168413,
-        0.058132444,
-        0.056520768,
-        0.054568995,
-        0.050174158,
-        0.0466755
+        0.086423814,
+        0.07115028,
+        0.057015765,
+        0.046952765,
+        0.04306244,
+        0.03940965,
+        0.034493364,
+        0.030662201
       ]
     },
     {
@@ -994,19 +994,19 @@
       "query": "vector embedding model selection",
       "ranked_ids": [
         "mem_embed_course",
-        "mem_identity_skills",
-        "mem_embedding_perf",
-        "mem_embedding_choice",
         "mem_identity_employer",
+        "mem_identity_skills",
+        "mem_embedding_choice",
+        "mem_embedding_perf",
         "mem_embed_blog"
       ],
       "scores": [
-        0.09565823,
-        0.08478094,
-        0.08223084,
-        0.074452244,
-        0.07390319,
-        0.05949638
+        0.08993024,
+        0.08185218,
+        0.070771776,
+        0.06881102,
+        0.06626943,
+        0.045334216
       ]
     },
     {
@@ -1015,14 +1015,14 @@
       "ranked_ids": [
         "mem_api_patterns",
         "mem_api_websocket",
-        "mem_api_other_project",
-        "mem_pref_api"
+        "mem_pref_api",
+        "mem_api_other_project"
       ],
       "scores": [
-        0.0883618,
-        0.08490658,
-        0.08176195,
-        0.06327251
+        0.072773166,
+        0.06426481,
+        0.05448477,
+        0.05417091
       ]
     },
     {
@@ -1035,10 +1035,10 @@
         "mem_libsql_fts"
       ],
       "scores": [
-        0.09732863,
-        0.09058991,
-        0.08045287,
-        0.05535764
+        0.12555538,
+        0.079082064,
+        0.06502335,
+        0.044711478
       ]
     },
     {
@@ -1051,10 +1051,10 @@
         "mem_recap_penalty"
       ],
       "scores": [
-        0.09098388,
-        0.08597661,
-        0.06157775,
-        0.060567122
+        0.08886417,
+        0.07754189,
+        0.053031858,
+        0.048919063
       ]
     },
     {
@@ -1066,9 +1066,9 @@
         "mem_concept_fts"
       ],
       "scores": [
-        0.09001599,
-        0.061627395,
-        0.05847161
+        0.123257846,
+        0.056954738,
+        0.0503491
       ]
     },
     {
@@ -1077,18 +1077,18 @@
       "ranked_ids": [
         "dup_editor_reorder",
         "mem_editor_pref",
-        "dup_editor_hedged",
         "dup_editor_passive",
-        "dup_editor_noisy",
-        "dup_editor_agent_pov"
+        "dup_editor_agent_pov",
+        "dup_editor_hedged",
+        "dup_editor_noisy"
       ],
       "scores": [
-        0.17495015,
-        0.07357942,
-        0.06738387,
-        0.06353148,
-        0.061116364,
-        0.059878804
+        0.17494936,
+        0.12474838,
+        0.08263799,
+        0.062343802,
+        0.05802901,
+        0.04656701
       ]
     },
     {
@@ -1097,16 +1097,16 @@
       "ranked_ids": [
         "dup_tokio_nominal",
         "mem_tokio_decision",
-        "dup_tokio_minimal",
         "dup_tokio_present",
+        "dup_tokio_minimal",
         "dup_tokio_future_past"
       ],
       "scores": [
-        0.17129403,
-        0.06843175,
-        0.066489056,
-        0.06430782,
-        0.057636175
+        0.17129752,
+        0.08571315,
+        0.076449566,
+        0.057254307,
+        0.04390877
       ]
     },
     {
@@ -1120,11 +1120,11 @@
         "dup_rust_medium"
       ],
       "scores": [
-        0.09304452,
-        0.08365517,
-        0.08211003,
-        0.079201974,
-        0.078688934
+        0.07304404,
+        0.059993256,
+        0.054044444,
+        0.048592187,
+        0.044969223
       ]
     },
     {
@@ -1138,31 +1138,31 @@
         "dup_name_greeting"
       ],
       "scores": [
-        0.17864485,
-        0.074634306,
-        0.06993089,
-        0.06468685,
-        0.063450076
+        0.1786416,
+        0.09348586,
+        0.082679704,
+        0.05224935,
+        0.04833922
       ]
     },
     {
       "key": "font size preference in code editor␟␟mem_font_size",
       "query": "font size preference in code editor",
       "ranked_ids": [
-        "mem_font_size",
         "dup_font_session4",
+        "mem_font_size",
         "dup_font_session2",
-        "dup_font_session3",
         "dup_font_session6",
+        "dup_font_session3",
         "dup_font_session5"
       ],
       "scores": [
-        0.10354164,
-        0.10226487,
-        0.09599983,
-        0.086755626,
-        0.083597615,
-        0.07994797
+        0.1200076,
+        0.10975338,
+        0.079299614,
+        0.061459612,
+        0.057224732,
+        0.053345148
       ]
     },
     {
@@ -1177,12 +1177,12 @@
         "dup_libsql_partial"
       ],
       "scores": [
-        0.10494034,
-        0.10111342,
-        0.09958773,
-        0.095556125,
-        0.08843554,
-        0.0862649
+        0.12989298,
+        0.08316795,
+        0.07674624,
+        0.07020009,
+        0.05331696,
+        0.048758972
       ]
     },
     {
@@ -1200,15 +1200,15 @@
         "noise_heartbeat_1"
       ],
       "scores": [
-        0.063474454,
-        0.054297272,
-        0.051711522,
-        0.049951255,
-        0.04862778,
-        0.046625834,
-        0.04381664,
-        0.04198527,
-        0.037641972
+        0.063468516,
+        0.050183047,
+        0.044527426,
+        0.040346142,
+        0.037048563,
+        0.033673327,
+        0.030125814,
+        0.027580908,
+        0.023698976
       ]
     },
     {
@@ -1216,21 +1216,21 @@
       "query": "what editor settings does the user prefer",
       "ranked_ids": [
         "noise_vague_editor_1",
+        "noise_meta_editor_1",
         "mem_editor_pref_1",
         "noise_generic_editor_2",
-        "noise_meta_editor_1",
         "noise_status_editor_1",
         "mem_editor_pref_2",
         "noise_generic_editor_1"
       ],
       "scores": [
-        0.109943554,
-        0.087786876,
-        0.08585877,
-        0.080893144,
-        0.07541686,
-        0.07515468,
-        0.07136006
+        0.13711065,
+        0.07682208,
+        0.07202853,
+        0.070364565,
+        0.05493521,
+        0.050871264,
+        0.04929903
       ]
     },
     {
@@ -1240,17 +1240,17 @@
         "mem_db_decision_1",
         "mem_db_decision_2",
         "noise_vague_db_1",
-        "noise_tool_output_1",
         "noise_generic_db_1",
-        "noise_generic_db_2"
+        "noise_generic_db_2",
+        "noise_tool_output_1"
       ],
       "scores": [
-        0.09791356,
-        0.09289652,
-        0.087634474,
-        0.07498859,
-        0.06405926,
-        0.061941646
+        0.093609124,
+        0.084228,
+        0.07053297,
+        0.05174082,
+        0.047197457,
+        0.04546754
       ]
     },
     {
@@ -1265,12 +1265,12 @@
         "noise_generic_diet_1"
       ],
       "scores": [
-        0.08804787,
-        0.08235306,
-        0.074422576,
-        0.06603717,
-        0.060207456,
-        0.05881415
+        0.123121515,
+        0.0821092,
+        0.07442587,
+        0.056867976,
+        0.04587222,
+        0.04247768
       ]
     },
     {
@@ -1278,21 +1278,21 @@
       "query": "preferred programming languages and when to use each",
       "ranked_ids": [
         "noise_vague_lang_1",
+        "mem_lang_pref_1",
         "noise_generic_lang_1",
         "noise_generic_lang_2",
-        "mem_lang_pref_1",
         "mem_lang_pref_2",
         "noise_status_lang_2",
         "noise_status_lang_1"
       ],
       "scores": [
-        0.104941495,
-        0.08450512,
-        0.08077781,
-        0.06914406,
-        0.058877267,
-        0.04934625,
-        0.044415142
+        0.13039687,
+        0.063907996,
+        0.06340244,
+        0.05787609,
+        0.044861812,
+        0.03563914,
+        0.03053967
       ]
     },
     {
@@ -1307,12 +1307,12 @@
         "noise_tool_output_3"
       ],
       "scores": [
-        0.0868294,
-        0.07903132,
-        0.061874084,
-        0.05572975,
-        0.053929623,
-        0.050525125
+        0.08341721,
+        0.068711974,
+        0.057193846,
+        0.04501654,
+        0.041092154,
+        0.03649358
       ]
     },
     {
@@ -1321,18 +1321,18 @@
       "ranked_ids": [
         "noise_dup_schedule_1",
         "mem_schedule_1",
-        "noise_dup_schedule_2",
         "noise_status_schedule_1",
+        "noise_dup_schedule_2",
         "mem_schedule_2",
         "noise_generic_schedule_1"
       ],
       "scores": [
-        0.094056405,
-        0.0883238,
-        0.08401975,
-        0.07944662,
-        0.077197775,
-        0.058860198
+        0.11282598,
+        0.09870898,
+        0.072271876,
+        0.063762635,
+        0.058059614,
+        0.044848204
       ]
     },
     {
@@ -1344,25 +1344,25 @@
         "mem_auth_decision_1",
         "mem_auth_decision_2",
         "noise_sysprompt_auth_1",
-        "noise_generic_auth_2",
-        "noise_generic_auth_1"
+        "noise_generic_auth_1",
+        "noise_generic_auth_2"
       ],
       "scores": [
-        0.10945822,
-        0.09525138,
-        0.088205114,
-        0.08450044,
-        0.07463545,
-        0.07333472,
-        0.058192212
+        0.13499542,
+        0.11124725,
+        0.07583162,
+        0.062337976,
+        0.04574525,
+        0.04433658,
+        0.04275034
       ]
     },
     {
       "key": "code review process and standards␟␟mem_review_pref_1,mem_review_pref_2",
       "query": "code review process and standards",
       "ranked_ids": [
-        "noise_generic_review_1",
         "noise_sysprompt_review_1",
+        "noise_generic_review_1",
         "mem_review_pref_1",
         "noise_dup_review_1",
         "noise_tool_output_4",
@@ -1370,13 +1370,13 @@
         "noise_status_review_1"
       ],
       "scores": [
-        0.097461864,
-        0.09589477,
-        0.090122275,
-        0.0849935,
-        0.0716884,
-        0.058913607,
-        0.057396438
+        0.11024829,
+        0.0993559,
+        0.08378733,
+        0.060752317,
+        0.047283906,
+        0.04488795,
+        0.04145538
       ]
     },
     {
@@ -1388,9 +1388,9 @@
         "mem_theme_config"
       ],
       "scores": [
-        0.10428163,
-        0.09550152,
-        0.083769746
+        0.11760825,
+        0.070080936,
+        0.055472273
       ]
     },
     {
@@ -1402,17 +1402,17 @@
         "mem_db_config"
       ],
       "scores": [
-        0.08635407,
-        0.07960033,
-        0.07222218
+        0.06700132,
+        0.055392515,
+        0.044973094
       ]
     },
     {
       "key": "how does state management work in the Rust backend␟␟mem_onboard_atomic_flags,mem_onboard_llm_bridge,mem_onboard_setup_gotcha,mem_onboard_state_arch",
       "query": "how does state management work in the Rust backend",
       "ranked_ids": [
-        "junk_onboard_obvious",
         "junk_onboard_generic_rwlock",
+        "junk_onboard_obvious",
         "junk_onboard_restate",
         "mem_onboard_state_arch",
         "mem_onboard_setup_gotcha",
@@ -1423,16 +1423,16 @@
         "junk_onboard_sysprompt"
       ],
       "scores": [
-        0.09404828,
-        0.09152966,
-        0.07976602,
-        0.06876086,
-        0.06270729,
-        0.061270423,
-        0.057939637,
-        0.05680242,
-        0.050962348,
-        0.04541864
+        0.098083474,
+        0.08631524,
+        0.059790235,
+        0.059209716,
+        0.050649848,
+        0.046684798,
+        0.039832745,
+        0.03731162,
+        0.03209031,
+        0.027488424
       ]
     },
     {
@@ -1451,16 +1451,16 @@
         "junk_debug_timestamp"
       ],
       "scores": [
-        0.093758106,
-        0.09199566,
-        0.08533378,
-        0.0737183,
-        0.06039621,
-        0.05596224,
-        0.052838806,
-        0.050099388,
-        0.046476714,
-        0.043581918
+        0.10125209,
+        0.09183684,
+        0.07972467,
+        0.051373396,
+        0.048782412,
+        0.042639844,
+        0.0363248,
+        0.03290801,
+        0.029263636,
+        0.026378809
       ]
     },
     {
@@ -1468,8 +1468,8 @@
       "query": "what is the quality gate and how should it filter memories",
       "ranked_ids": [
         "mem_plan_quality_gate_def",
-        "junk_plan_restate_req",
         "junk_plan_restate2",
+        "junk_plan_restate_req",
         "junk_plan_meta",
         "mem_plan_two_stage",
         "mem_plan_no_llm_gate",
@@ -1479,16 +1479,16 @@
         "junk_plan_rejected_idea1"
       ],
       "scores": [
-        0.10023741,
-        0.09222473,
-        0.090599954,
-        0.086524166,
-        0.084850565,
-        0.08290952,
-        0.079270385,
-        0.07575154,
-        0.074695766,
-        0.048972875
+        0.15716675,
+        0.10691663,
+        0.09461774,
+        0.07345769,
+        0.07139151,
+        0.06606714,
+        0.05517905,
+        0.04972868,
+        0.042649213,
+        0.029642493
       ]
     },
     {
@@ -1496,27 +1496,27 @@
       "query": "what tech stack is used for the main project",
       "ranked_ids": [
         "rmh_proj_license",
-        "rmh_identity_role",
-        "rmh_identity_values",
         "rmh_proj_react",
         "rmh_proj_testing",
         "rmh_proj_rust",
+        "rmh_identity_role",
         "rmh_proj_deploy",
+        "rmh_identity_values",
         "rmh_proj_tauri",
         "rmh_proj_pnpm",
         "rmh_pref_editor"
       ],
       "scores": [
-        0.08254863,
-        0.06897919,
-        0.06810244,
-        0.06665802,
-        0.06505374,
-        0.059722453,
-        0.058703456,
-        0.056137644,
-        0.05496298,
-        0.0524928
+        0.071931645,
+        0.06665375,
+        0.060123786,
+        0.048231523,
+        0.045097224,
+        0.044724178,
+        0.04468149,
+        0.040542547,
+        0.037787717,
+        0.03447868
       ]
     },
     {
@@ -1527,24 +1527,24 @@
         "rmh2_comms",
         "rmh2_focus",
         "rmh2_goal_launch",
+        "rmh2_identity_values",
         "rmh2_pref_editor",
         "rmh2_identity_role",
         "rmh2_recap_week",
         "rmh2_proj_rust",
-        "rmh2_proj_license",
-        "rmh2_proj_react"
+        "rmh2_sleep"
       ],
       "scores": [
-        0.10558498,
-        0.089731015,
-        0.08087509,
-        0.07922672,
-        0.07226062,
-        0.06929096,
-        0.06894954,
-        0.065105624,
-        0.063245304,
-        0.062199667
+        0.10558631,
+        0.082933456,
+        0.06531605,
+        0.060366753,
+        0.049503263,
+        0.045498814,
+        0.043978672,
+        0.041732404,
+        0.037978377,
+        0.03746181
       ]
     },
     {
@@ -1563,16 +1563,16 @@
         "rmh3_recap_week"
       ],
       "scores": [
-        0.06503255,
-        0.056282185,
-        0.053730194,
-        0.04889391,
-        0.04764454,
-        0.045786027,
-        0.044047374,
-        0.04310994,
-        0.04163784,
-        0.040823832
+        0.06503206,
+        0.052019324,
+        0.046262506,
+        0.03948659,
+        0.03630066,
+        0.033070646,
+        0.03028495,
+        0.028315673,
+        0.026214734,
+        0.024712851
       ]
     },
     {
@@ -1591,16 +1591,16 @@
         "rmh4_pref_music"
       ],
       "scores": [
-        0.06439745,
-        0.05850128,
-        0.057442874,
-        0.056476615,
-        0.05535441,
-        0.054286584,
-        0.05225589,
-        0.05124335,
-        0.048566498,
-        0.047576666
+        0.06439877,
+        0.054065406,
+        0.04946876,
+        0.04561643,
+        0.042173408,
+        0.039203987,
+        0.035934247,
+        0.03366013,
+        0.030573511,
+        0.028800623
       ]
     },
     {
@@ -1619,16 +1619,16 @@
         "rmh5_proj_db"
       ],
       "scores": [
-        0.058517933,
-        0.056484234,
-        0.05445336,
-        0.05278653,
-        0.049683053,
-        0.04863384,
-        0.047488697,
-        0.046127774,
-        0.04540538,
-        0.043611854
+        0.058519587,
+        0.052210066,
+        0.04688718,
+        0.042645138,
+        0.0378557,
+        0.03512197,
+        0.03264919,
+        0.030296424,
+        0.028590592,
+        0.026394319
       ]
     },
     {
@@ -1647,16 +1647,16 @@
         "rod_health_sleep"
       ],
       "scores": [
-        0.054983284,
-        0.054035496,
-        0.05315102,
-        0.05228448,
-        0.05137342,
-        0.049219348,
-        0.04759513,
-        0.04687882,
-        0.045024,
-        0.044031423
+        0.054986425,
+        0.04994224,
+        0.04576421,
+        0.042233754,
+        0.039144717,
+        0.035546754,
+        0.0327266,
+        0.030795647,
+        0.02835091,
+        0.026656391
       ]
     },
     {
@@ -1675,16 +1675,16 @@
         "rod2_proj_pnpm"
       ],
       "scores": [
-        0.05881458,
-        0.05741184,
-        0.05542435,
-        0.05290299,
-        0.051943436,
-        0.050568055,
-        0.048157293,
-        0.04733743,
-        0.04634674,
-        0.045510914
+        0.058811657,
+        0.05306562,
+        0.04772697,
+        0.04272869,
+        0.039571278,
+        0.03652146,
+        0.033111293,
+        0.03109632,
+        0.02918375,
+        0.027547993
       ]
     },
     {
@@ -1692,27 +1692,27 @@
       "query": "summarize everything you know about the user's health",
       "ranked_ids": [
         "rod3_sleep",
-        "rod3_allergy",
         "rod3_proj_db",
-        "rod3_finance_sub",
-        "rod3_fitness",
         "rod3_proj_react",
         "rod3_diet",
+        "rod3_allergy",
         "rod3_goal_launch",
         "rod3_identity_role",
-        "rod3_pref_editor"
+        "rod3_pref_editor",
+        "rod3_pref_reading",
+        "rod3_finance_sub"
       ],
       "scores": [
-        0.08839406,
-        0.067297064,
-        0.060429085,
-        0.058728803,
-        0.055206023,
-        0.05489172,
-        0.052004095,
-        0.050829913,
-        0.049021587,
-        0.047362663
+        0.08170021,
+        0.060429733,
+        0.04726754,
+        0.042005543,
+        0.04073308,
+        0.038734198,
+        0.035407282,
+        0.032564778,
+        0.030623112,
+        0.030095126
       ]
     },
     {
@@ -1731,16 +1731,16 @@
         "rod4_pref_editor"
       ],
       "scores": [
-        0.06425694,
-        0.059221037,
-        0.055673424,
-        0.05251353,
-        0.05051633,
-        0.049397934,
-        0.04844496,
-        0.046580363,
-        0.0458686,
-        0.044864286
+        0.064252466,
+        0.054739647,
+        0.047938094,
+        0.042417936,
+        0.038485833,
+        0.035675377,
+        0.033306595,
+        0.03059983,
+        0.028872726,
+        0.027153699
       ]
     },
     {
@@ -1759,16 +1759,16 @@
         "rod5_recipe"
       ],
       "scores": [
-        0.0551648,
-        0.05242677,
-        0.050036807,
-        0.049059443,
-        0.045676693,
-        0.04495541,
-        0.043610595,
-        0.042431023,
-        0.041800704,
-        0.041032676
+        0.05517065,
+        0.0484521,
+        0.04308673,
+        0.03962093,
+        0.03480424,
+        0.03246621,
+        0.029980613,
+        0.027874198,
+        0.026317999,
+        0.02483537
       ]
     },
     {
@@ -1787,16 +1787,16 @@
         "rsh_pref_comms"
       ],
       "scores": [
-        0.06710063,
-        0.06331034,
-        0.061077267,
-        0.05939135,
-        0.056771014,
-        0.05581138,
-        0.054735284,
-        0.05219281,
-        0.050253727,
-        0.048511606
+        0.06710276,
+        0.058516636,
+        0.052598312,
+        0.04797433,
+        0.043252327,
+        0.040312044,
+        0.037633937,
+        0.034286585,
+        0.031644,
+        0.0293621
       ]
     },
     {
@@ -1815,16 +1815,16 @@
         "rsh3_identity_values"
       ],
       "scores": [
-        0.059935648,
-        0.05176835,
-        0.05027195,
-        0.04804815,
-        0.046377555,
-        0.045485128,
-        0.04475601,
-        0.043213364,
-        0.042396627,
-        0.041167524
+        0.059930224,
+        0.047842022,
+        0.043288253,
+        0.038807437,
+        0.03533405,
+        0.03284332,
+        0.030769646,
+        0.028385641,
+        0.026692422,
+        0.024912484
       ]
     },
     {
@@ -1843,16 +1843,16 @@
         "rsh4_identity_values"
       ],
       "scores": [
-        0.06343133,
-        0.05832801,
-        0.05453841,
-        0.05341139,
-        0.051341444,
-        0.050377898,
-        0.049174782,
-        0.047576617,
-        0.04668818,
-        0.045621276
+        0.06343019,
+        0.053906012,
+        0.046960194,
+        0.043139104,
+        0.039120395,
+        0.036380943,
+        0.033810824,
+        0.031250924,
+        0.029392619,
+        0.02761151
       ]
     },
     {
@@ -1871,16 +1871,16 @@
         "rsh5_proj_rust"
       ],
       "scores": [
-        0.058569428,
-        0.053640448,
-        0.05211435,
-        0.050477102,
-        0.049462106,
-        0.04836779,
-        0.04759309,
-        0.04654224,
-        0.04564823,
-        0.044128716
+        0.058569178,
+        0.04957674,
+        0.04488209,
+        0.040775117,
+        0.037686545,
+        0.034937833,
+        0.032717854,
+        0.030575445,
+        0.02874558,
+        0.026711307
       ]
     },
     {
@@ -1899,16 +1899,16 @@
         "rsh6_recap_week"
       ],
       "scores": [
-        0.067434005,
-        0.06216493,
-        0.06001536,
-        0.057812624,
-        0.05592882,
-        0.05402912,
-        0.05205363,
-        0.050481968,
-        0.049347132,
-        0.04652076
+        0.06742587,
+        0.05745198,
+        0.051675666,
+        0.04668939,
+        0.042608075,
+        0.039019935,
+        0.035783388,
+        0.03315467,
+        0.031065691,
+        0.02815601
       ]
     },
     {
@@ -1927,16 +1927,16 @@
         "rsh7_proj_llm"
       ],
       "scores": [
-        0.08475899,
-        0.07994473,
-        0.05221721,
-        0.050842702,
-        0.048743255,
-        0.046984486,
-        0.044058356,
-        0.04339341,
-        0.04257032,
-        0.04191785
+        0.08126917,
+        0.07320153,
+        0.044965234,
+        0.041072853,
+        0.03713297,
+        0.033938736,
+        0.030287802,
+        0.028502911,
+        0.026800616,
+        0.025369206
       ]
     },
     {
@@ -1946,25 +1946,25 @@
         "rt_proj_react",
         "rt_pref_editor",
         "rt_proj_testing",
+        "rt_identity_role",
         "rt_proj_rust",
         "rt_proj_tauri",
+        "rt_recap_week",
         "rt_pref_comms",
-        "rt_identity_role",
         "rt_proj_db",
-        "rt_goal_launch",
-        "rt_project_current"
+        "rt_goal_launch"
       ],
       "scores": [
-        0.099235274,
-        0.09394931,
-        0.0915498,
-        0.08504228,
-        0.0834829,
-        0.07986589,
-        0.078080036,
-        0.07602095,
-        0.07431099,
-        0.06973783
+        0.09922104,
+        0.08089449,
+        0.07393989,
+        0.06243096,
+        0.06141634,
+        0.05739423,
+        0.05445547,
+        0.052456025,
+        0.047862872,
+        0.04497987
       ]
     },
     {
@@ -1983,16 +1983,16 @@
         "rt2_pref_editor"
       ],
       "scores": [
-        0.057821296,
-        0.055540513,
-        0.05055517,
-        0.049396966,
-        0.048003007,
-        0.04665098,
-        0.04588283,
-        0.044820994,
-        0.043987896,
-        0.04246225
+        0.057822254,
+        0.051332317,
+        0.04353373,
+        0.039898172,
+        0.036575038,
+        0.033690907,
+        0.031539068,
+        0.029439602,
+        0.02769795,
+        0.025702301
       ]
     },
     {
@@ -2011,16 +2011,16 @@
         "rt3_identity_role"
       ],
       "scores": [
-        0.07860377,
-        0.075364135,
-        0.06187185,
-        0.05926371,
-        0.05817994,
-        0.056805093,
-        0.051260415,
-        0.05029174,
-        0.049284313,
-        0.04847357
+        0.07724535,
+        0.06004757,
+        0.0571851,
+        0.051026504,
+        0.04699072,
+        0.04327651,
+        0.035238724,
+        0.03303208,
+        0.031030474,
+        0.02933674
       ]
     },
     {
@@ -2030,8 +2030,8 @@
         "rt4_editor_cursor",
         "rt4_pref_comms",
         "rt4_proj_rust",
-        "rt4_proj_react",
         "rt4_tools_figma",
+        "rt4_proj_react",
         "rt4_proj_testing",
         "rt4_proj_tauri",
         "rt4_identity_role",
@@ -2039,16 +2039,16 @@
         "rt4_recap_week"
       ],
       "scores": [
-        0.08960132,
-        0.06086656,
-        0.05782353,
-        0.056593098,
-        0.05569571,
-        0.05056257,
-        0.047319975,
-        0.045940712,
-        0.0450105,
-        0.043401737
+        0.09785274,
+        0.05625797,
+        0.04979225,
+        0.0457,
+        0.04243364,
+        0.03651035,
+        0.03252646,
+        0.030170796,
+        0.02834343,
+        0.026270272
       ]
     },
     {
@@ -2067,16 +2067,16 @@
         "rt5_recap_week"
       ],
       "scores": [
-        0.065477975,
-        0.05753172,
-        0.055505514,
-        0.053381085,
-        0.051097494,
-        0.05016544,
-        0.04930158,
-        0.04800128,
-        0.04711342,
-        0.046153743
+        0.06547388,
+        0.05316633,
+        0.04779356,
+        0.0431148,
+        0.03892935,
+        0.036229145,
+        0.03389761,
+        0.031528085,
+        0.029661726,
+        0.027935417
       ]
     },
     {
@@ -2084,8 +2084,8 @@
       "query": "when did the user's financial situation last change",
       "ranked_ids": [
         "rt6_finance_sub",
-        "rt6_proj_react",
         "rt6_finance_indie",
+        "rt6_proj_react",
         "rt6_proj_rust",
         "rt6_proj_db",
         "rt6_recap_week",
@@ -2095,16 +2095,16 @@
         "rt6_proj_tauri"
       ],
       "scores": [
-        0.059042696,
-        0.052690204,
-        0.05013071,
-        0.04907594,
-        0.046857744,
-        0.046079475,
-        0.044892672,
-        0.0442121,
-        0.043384377,
-        0.042561773
+        0.05456988,
+        0.050122727,
+        0.04536979,
+        0.03964121,
+        0.03570178,
+        0.033278853,
+        0.030861622,
+        0.029041478,
+        0.027316108,
+        0.02576018
       ]
     },
     {
@@ -2112,17 +2112,17 @@
       "query": "how to configure build profiles",
       "ranked_ids": [
         "mem_build_xcode",
-        "mem_build_detail",
         "mem_build_recap",
-        "mem_build_original",
-        "mem_build_ci"
+        "mem_build_detail",
+        "mem_build_ci",
+        "mem_build_original"
       ],
       "scores": [
-        0.09760765,
-        0.09373078,
-        0.088046625,
-        0.0849973,
-        0.08162399
+        0.096065335,
+        0.07565347,
+        0.06929882,
+        0.06281842,
+        0.05326627
       ]
     },
     {
@@ -2130,57 +2130,57 @@
       "query": "search ranking algorithm",
       "ranked_ids": [
         "mem_ranking_rrf",
+        "mem_fts_ranking",
         "mem_ranking_impl",
         "mem_ranking_recap",
-        "mem_fts_ranking",
         "mem_scoring_config"
       ],
       "scores": [
-        0.09414865,
-        0.08781912,
-        0.08567967,
-        0.07635216,
-        0.05938855
+        0.0856615,
+        0.07626706,
+        0.07302062,
+        0.06736405,
+        0.047968395
       ]
     },
     {
       "key": "memory deduplication and merge strategy␟␟mem_dedup_core,mem_dedup_postingest,mem_dedup_tangential",
       "query": "memory deduplication and merge strategy",
       "ranked_ids": [
-        "mem_search_dedup",
         "mem_dedup_core",
+        "mem_search_dedup",
+        "mem_dedup_postingest",
         "mem_git_merge",
         "mem_entity_merge",
-        "mem_dedup_postingest",
         "mem_dedup_tangential"
       ],
       "scores": [
-        0.08878811,
-        0.08792412,
-        0.07759544,
-        0.07519481,
-        0.06360416,
-        0.059878483
+        0.089334026,
+        0.08365508,
+        0.054773834,
+        0.05317385,
+        0.048677187,
+        0.048366737
       ]
     },
     {
       "key": "on-device language model inference␟␟mem_llm_perf,mem_llm_prompts,mem_llm_setup",
       "query": "on-device language model inference",
       "ranked_ids": [
-        "mem_embed_model_inference",
         "mem_llm_eval",
+        "mem_embed_model_inference",
         "mem_llm_setup",
-        "mem_llm_perf",
         "mem_llm_prompts",
+        "mem_llm_perf",
         "mem_llm_noise"
       ],
       "scores": [
-        0.09120832,
-        0.08493036,
-        0.07617988,
-        0.067510985,
-        0.06082414,
-        0.04101744
+        0.0962731,
+        0.09436598,
+        0.07019388,
+        0.052375834,
+        0.042827602,
+        0.029622689
       ]
     },
     {
@@ -2188,35 +2188,35 @@
       "query": "how to prevent storing duplicate information",
       "ranked_ids": [
         "mem_keyword_trap",
-        "mem_prevent_low_quality",
         "mem_dedup_semantic",
+        "mem_prevent_low_quality",
         "mem_recap_dedup",
         "mem_supersede"
       ],
       "scores": [
-        0.07892353,
-        0.07725281,
-        0.066899985,
-        0.062298506,
-        0.05508022
+        0.0683001,
+        0.066903025,
+        0.06524519,
+        0.057576966,
+        0.04196582
       ]
     },
     {
       "key": "making search results more relevant␟␟mem_reranking,mem_scoring_tuning",
       "query": "making search results more relevant",
       "ranked_ids": [
-        "mem_eval_quality",
         "mem_result_display",
+        "mem_eval_quality",
         "mem_unrelated_search",
         "mem_reranking",
         "mem_scoring_tuning"
       ],
       "scores": [
-        0.0852388,
-        0.08404189,
-        0.08158145,
-        0.07615903,
-        0.0594416
+        0.07229764,
+        0.07134268,
+        0.06523294,
+        0.048553716,
+        0.048006933
       ]
     },
     {
@@ -2231,12 +2231,12 @@
         "mem_review_agent1"
       ],
       "scores": [
-        0.095029764,
-        0.06503173,
-        0.060787886,
-        0.058487274,
-        0.05419641,
-        0.05291086
+        0.13131967,
+        0.060102507,
+        0.05234452,
+        0.047240186,
+        0.041295283,
+        0.038213458
       ]
     },
     {
@@ -2250,11 +2250,11 @@
         "mem_storage_files"
       ],
       "scores": [
-        0.065145224,
-        0.059355956,
-        0.054932985,
-        0.053632457,
-        0.050418295
+        0.06514091,
+        0.0548652,
+        0.047306217,
+        0.043321233,
+        0.038411982
       ]
     },
     {
@@ -2266,9 +2266,9 @@
         "mem_db_unconfirmed"
       ],
       "scores": [
-        0.09315242,
-        0.085347116,
-        0.08036353
+        0.10648564,
+        0.060699806,
+        0.05253603
       ]
     },
     {
@@ -2280,9 +2280,9 @@
         "mem_config_json"
       ],
       "scores": [
-        0.085639246,
-        0.07665339,
-        0.06752606
+        0.08566323,
+        0.071799085,
+        0.06753086
       ]
     },
     {
@@ -2295,10 +2295,10 @@
         "mem_error_tangential"
       ],
       "scores": [
-        0.08266683,
-        0.07333436,
-        0.060276177,
-        0.04915628
+        0.07386515,
+        0.07333372,
+        0.0518976,
+        0.0397036
       ]
     },
     {
@@ -2310,9 +2310,9 @@
         "mem_window_arch"
       ],
       "scores": [
-        0.08855542,
-        0.08252852,
-        0.065144256
+        0.074762434,
+        0.060306527,
+        0.060216315
       ]
     },
     {
@@ -2324,9 +2324,9 @@
         "mem_fts_neardup"
       ],
       "scores": [
-        0.0971506,
-        0.090489574,
-        0.05724451
+        0.1185826,
+        0.07649714,
+        0.049293287
       ]
     },
     {
@@ -2338,9 +2338,9 @@
         "mem_kg_partial_dup"
       ],
       "scores": [
-        0.10398019,
-        0.09126508,
-        0.077634156
+        0.15469886,
+        0.09931759,
+        0.07175561
       ]
     },
     {
@@ -2350,7 +2350,7 @@
         "mem_async_tech"
       ],
       "scores": [
-        0.08749195
+        0.06749034
       ]
     },
     {
@@ -2360,23 +2360,23 @@
         "mem_types_se"
       ],
       "scores": [
-        0.08580918
+        0.07676751
       ]
     },
     {
       "key": "state management architecture␟␟mem_state_high_quality,mem_state_low_quality,mem_state_no_quality",
       "query": "state management architecture",
       "ranked_ids": [
-        "mem_state_no_quality",
         "mem_state_high_quality",
+        "mem_state_no_quality",
         "mem_state_low_quality",
         "mem_state_noise"
       ],
       "scores": [
-        0.0810725,
-        0.07108316,
-        0.06128794,
-        0.046705566
+        0.07108319,
+        0.07014068,
+        0.049284156,
+        0.03772606
       ]
     },
     {
@@ -2389,24 +2389,24 @@
         "mem_css_recap1"
       ],
       "scores": [
-        0.09607896,
-        0.087881334,
-        0.0842645,
-        0.08118474
+        0.097782485,
+        0.08277638,
+        0.064509965,
+        0.058985833
       ]
     },
     {
       "key": "image optimization strategy␟␟mem_img_decision",
       "query": "image optimization strategy",
       "ranked_ids": [
+        "mem_img_recap",
         "mem_img_recap2",
-        "mem_img_decision",
-        "mem_img_recap"
+        "mem_img_decision"
       ],
       "scores": [
-        0.078036286,
-        0.07383626,
-        0.0663352
+        0.06634198,
+        0.06304185,
+        0.055190407
       ]
     },
     {
@@ -2420,11 +2420,11 @@
         "mem_pref_keybindings"
       ],
       "scores": [
-        0.10903801,
-        0.0970603,
-        0.090984024,
-        0.058776062,
-        0.05727022
+        0.1471431,
+        0.08626375,
+        0.07518685,
+        0.04746926,
+        0.043632045
       ]
     },
     {
@@ -2438,11 +2438,11 @@
         "mem_dec_agpl"
       ],
       "scores": [
-        0.08814229,
-        0.0808651,
-        0.05482399,
-        0.051524237,
-        0.046603866
+        0.07956622,
+        0.06693987,
+        0.047208972,
+        0.041608334,
+        0.03550825
       ]
     },
     {
@@ -2456,11 +2456,11 @@
         "mem_id_rust"
       ],
       "scores": [
-        0.049737796,
-        0.044111922,
-        0.04062241,
-        0.039476067,
-        0.03794612
+        0.04973257,
+        0.040775605,
+        0.034981202,
+        0.031886622,
+        0.02891412
       ]
     },
     {
@@ -2471,8 +2471,8 @@
         "neg_unrelated_pref"
       ],
       "scores": [
-        0.09729941,
-        0.04672713
+        0.09729173,
+        0.04319013
       ]
     },
     {
@@ -2483,8 +2483,8 @@
         "neg_ci_config"
       ],
       "scores": [
-        0.08880714,
-        0.059457798
+        0.10960846,
+        0.054951858
       ]
     },
     {
@@ -2495,8 +2495,8 @@
         "new_framework"
       ],
       "scores": [
-        0.09813241,
-        0.09217923
+        0.09812483,
+        0.08520053
       ]
     },
     {
@@ -2508,47 +2508,47 @@
         "neg_email_pref"
       ],
       "scores": [
-        0.08939244,
-        0.05270799,
-        0.045003086
+        0.09520221,
+        0.046956044,
+        0.038749397
       ]
     },
     {
       "key": "async runtime configuration␟␟mem_async_decision,mem_async_threading",
       "query": "async runtime configuration",
       "ranked_ids": [
-        "mem_async_other_project",
         "mem_async_threading",
         "mem_async_test_harness",
         "mem_async_decision",
+        "mem_async_other_project",
         "mem_async_trivia",
         "mem_deps_trivia"
       ],
       "scores": [
-        0.086282864,
-        0.085760385,
-        0.081775576,
-        0.07992702,
-        0.0764507,
-        0.04444822
+        0.085476905,
+        0.076116085,
+        0.075236976,
+        0.07167507,
+        0.04819527,
+        0.032101307
       ]
     },
     {
       "key": "privacy and data redaction␟␟mem_privacy_apps,mem_privacy_impl",
       "query": "privacy and data redaction",
       "ranked_ids": [
-        "mem_privacy_impl",
         "mem_privacy_audit",
-        "mem_privacy_generic",
         "mem_privacy_sharing",
+        "mem_privacy_impl",
+        "mem_privacy_generic",
         "mem_privacy_apps"
       ],
       "scores": [
-        0.092889085,
-        0.09155818,
-        0.08204051,
-        0.07311569,
-        0.05872592
+        0.12704673,
+        0.10713752,
+        0.09948417,
+        0.08175874,
+        0.04743637
       ]
     }
   ]
