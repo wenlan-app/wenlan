@@ -1946,9 +1946,9 @@ const EXACT_VECTOR_SCAN_ROWS: i64 = 30_000;
 
 /// Whether a whole-library search should compare the query with every vector
 /// instead of asking the vector index. The index is approximate and gets worse
-/// as rows are updated and deleted; up to [`EXACT_VECTOR_SCAN_ROWS`] rows the
+/// as rows are updated and deleted; up to `max_rows` rows the
 /// full comparison is as fast, misses nothing and needs no rebuild.
-async fn scan_every_vector(conn: &libsql::Connection) -> bool {
+async fn scan_every_vector(conn: &libsql::Connection, max_rows: i64) -> bool {
     let count = async {
         let mut rows = conn.query("SELECT count(*) FROM memories", ()).await?;
         match rows.next().await? {
@@ -1956,7 +1956,7 @@ async fn scan_every_vector(conn: &libsql::Connection) -> bool {
             None => Ok(0),
         }
     };
-    count.await.is_ok_and(|rows| rows <= EXACT_VECTOR_SCAN_ROWS)
+    count.await.is_ok_and(|rows| rows <= max_rows)
 }
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
@@ -4479,6 +4479,17 @@ pub fn best_overlapping_page_in_index(
 // Re-export wire type from wenlan-types so existing consumers keep working.
 pub use wenlan_types::responses::PendingRevision;
 pub use wenlan_types::MemoryRevisionEntry;
+
+/// A memory chunk that needs its embedding refreshed.
+#[derive(Debug, Clone)]
+pub struct PendingReembed {
+    /// The `id` primary key of the chunk row (passed to `reembed_memory`).
+    pub chunk_id: String,
+    /// The `source_id` of the parent memory (used for look-ups and assertions).
+    pub source_id: String,
+    /// The text to embed (source_text when available, otherwise content).
+    pub embed_text: String,
+}
 
 /// An activity row from the consolidated activities table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26428,6 +26439,7 @@ impl MemoryDB {
             tx.execute(
                 "UPDATE memories
                  SET space = ?1, version = version + 1,
+                     needs_reembed = needs_reembed OR source = 'memory',
                      last_modified = CASE
                          WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                  WHERE space = ?2",
@@ -26562,6 +26574,7 @@ impl MemoryDB {
                 tx.execute(
                     "UPDATE memories
                      SET space = ?2, version = version + 1,
+                         needs_reembed = needs_reembed OR source = 'memory',
                          last_modified = CASE
                              WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                      WHERE space = ?1",
@@ -26811,6 +26824,7 @@ impl MemoryDB {
                 tx.execute(
                     "UPDATE memories
                      SET space = ?1, version = version + 1,
+                         needs_reembed = needs_reembed OR source = 'memory',
                          last_modified = CASE
                              WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                      WHERE space = ?2",
@@ -26953,6 +26967,7 @@ impl MemoryDB {
             .execute(
                 "UPDATE memories
                  SET space = ?1, version = version + 1,
+                     needs_reembed = needs_reembed OR source = 'memory',
                      last_modified = CASE
                          WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                  WHERE space = ?2",
@@ -27969,6 +27984,89 @@ impl MemoryDB {
             tags: tags.into_iter().collect(),
             document_tags,
         })
+    }
+
+    /// Get memories that need re-embedding (structured content was set but embedding is stale).
+    pub async fn get_reembed_candidates(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, content, source_text, structured_fields FROM memories
+                 WHERE needs_reembed = 1 AND source = 'memory'
+                 ORDER BY last_modified DESC LIMIT ?1",
+                libsql::params![limit as i64],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("get_reembed_candidates: {}", e)))?;
+        let mut results = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("get_reembed_candidates row scan: {e}")))?
+        {
+            let id: String = row.get(0).unwrap_or_default();
+            let content: String = row.get(1).unwrap_or_default();
+            let source_text: Option<String> = row.get::<Option<String>>(2).unwrap_or(None);
+            let _sf: Option<String> = row.get::<Option<String>>(3).unwrap_or(None);
+            // Embed from prose when available (natural language embeds better)
+            let embed_text = source_text.unwrap_or(content);
+            results.push((id, embed_text));
+        }
+        Ok(results)
+    }
+
+    /// Get memories that need re-embedding, keyed by source_id (needs_reembed = 1).
+    pub async fn get_pending_reembeds(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<PendingReembed>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, source_id, content, source_text FROM memories
+                 WHERE needs_reembed = 1 AND source = 'memory'
+                 ORDER BY last_modified DESC LIMIT ?1",
+                libsql::params![limit as i64],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("get_pending_reembeds: {}", e)))?;
+        let mut results = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("get_pending_reembeds row scan: {e}")))?
+        {
+            let chunk_id: String = row.get(0).unwrap_or_default();
+            let source_id: String = row.get(1).unwrap_or_default();
+            let content: String = row.get(2).unwrap_or_default();
+            let source_text: Option<String> = row.get::<Option<String>>(3).unwrap_or(None);
+            let embed_text = source_text.unwrap_or_else(|| content.clone());
+            results.push(PendingReembed {
+                chunk_id,
+                source_id,
+                embed_text,
+            });
+        }
+        Ok(results)
+    }
+
+    /// Re-embed a single memory with fresh embedding from its current content.
+    pub async fn reembed_memory(&self, chunk_id: &str, content: &str) -> Result<(), WenlanError> {
+        let embeddings = self.generate_embeddings(&[content.to_string()])?;
+        if embeddings.is_empty() {
+            return Err(WenlanError::VectorDb("empty embedding result".into()));
+        }
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET embedding = vector32(?1), enrichment_status = 'legacy', needs_reembed = 0 WHERE id = ?2",
+            libsql::params![Self::vec_to_sql(&embeddings[0]), chunk_id],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("reembed_memory: {}", e)))?;
+        Ok(())
     }
 
     /// Get memories that need classification (memory_type IS NULL).
@@ -29812,7 +29910,9 @@ impl MemoryDB {
                         c.version, c.pending_revision,
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash";
-            let sql = if matches!(scope, ReadScope::Global) && !scan_every_vector(&conn).await {
+            let sql = if matches!(scope, ReadScope::Global)
+                && !scan_every_vector(&conn, EXACT_VECTOR_SCAN_ROWS).await
+            {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
@@ -30206,7 +30306,9 @@ impl MemoryDB {
                         c.version, c.pending_revision,
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash";
-            let sql = if matches!(scope, ReadScope::Global) && !scan_every_vector(&conn).await {
+            let sql = if matches!(scope, ReadScope::Global)
+                && !scan_every_vector(&conn, EXACT_VECTOR_SCAN_ROWS).await
+            {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
@@ -37401,7 +37503,11 @@ impl MemoryDB {
                 // sentinel, matching `effective_space` above.
                 let space = space.unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
                 conn.execute(
-                    "UPDATE memories SET space = ?1 WHERE source_id = ?2",
+                    "UPDATE memories
+                     SET needs_reembed = needs_reembed
+                             OR (source = 'memory' AND space IS NOT ?1),
+                         space = ?1
+                     WHERE source_id = ?2",
                     libsql::params![space.as_str(), source_id],
                 )
                 .await
@@ -52383,6 +52489,8 @@ impl MemoryDB {
         conn.execute(
             "UPDATE memories SET
                 memory_type = ?1,
+                needs_reembed = needs_reembed
+                    OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                 space = COALESCE(?2, space),
                 quality = COALESCE(?3, quality),
                 supersede_mode = ?4,
@@ -53228,6 +53336,8 @@ impl MemoryDB {
             conn.execute(
                 "UPDATE memories SET
                      memory_type = COALESCE(?1, memory_type),
+                     needs_reembed = needs_reembed
+                         OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                      space = COALESCE(?2, space),
                      quality = COALESCE(?3, quality),
                      supersede_mode = COALESCE(?4, supersede_mode),

@@ -153,21 +153,26 @@ const EMBEDDING_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::fro
 const EMBEDDING_REFRESH_REST: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Embed again the memories marked outdated, one small batch per background
-/// maintenance lease. Stopping at any point loses at most the batch in hand:
-/// its rows stay marked and are found again after the next start.
+/// maintenance lease, while the computer can spare light work (UX-QUIET-1).
+/// Stopping at any point loses at most the batch in hand: its rows stay marked
+/// and are found again after the next start.
 async fn refresh_outdated_embeddings_in_background(
     db: Arc<wenlan_core::db::MemoryDB>,
     maintenance: wenlan_server::maintenance_coordinator::MaintenanceCoordinator,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     use wenlan_core::db::embedding_refresh::EMBEDDING_REFRESH_BATCH;
+    if let Err(error) = db.mark_embeddings_from_older_versions().await {
+        tracing::warn!("[memory_db] embedding refresh: {error}");
+    }
     let mut wait = EMBEDDING_REFRESH_INTERVAL;
+    let mut cursor = None;
     loop {
         if lifecycle::sleep_or_shutdown(&mut shutdown, wait).await {
             return;
         }
         wait = EMBEDDING_REFRESH_INTERVAL;
-        if !db.embedder_ready() {
+        if !db.embedder_ready() || !wenlan_server::scheduler::local_light_work_may_run_now() {
             continue;
         }
         let guard = tokio::select! {
@@ -176,12 +181,12 @@ async fn refresh_outdated_embeddings_in_background(
             guard = maintenance.begin_background() => guard,
         };
         let batch = db
-            .refresh_outdated_embeddings_batch(EMBEDDING_REFRESH_BATCH)
+            .refresh_outdated_embeddings_batch(EMBEDDING_REFRESH_BATCH, &mut cursor)
             .await;
         drop(guard);
         match batch {
-            Ok(0) => {}
-            Ok(_) => wait = EMBEDDING_REFRESH_REST,
+            Ok(_) if cursor.is_some() => wait = EMBEDDING_REFRESH_REST,
+            Ok(_) => {}
             Err(error) => tracing::warn!("[memory_db] embedding refresh: {error}"),
         }
     }

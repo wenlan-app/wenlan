@@ -128,14 +128,107 @@ async fn a_cue_added_after_storing_reaches_the_vector_in_small_batches() {
     assert_eq!(outdated(&db).await, 3);
 
     // A stop after the first batch leaves the rest marked, not lost.
-    assert_eq!(db.refresh_outdated_embeddings_batch(2).await.unwrap(), 2);
-    assert_eq!(outdated(&db).await, 1);
-    assert_eq!(db.refresh_outdated_embeddings_batch(2).await.unwrap(), 1);
-    assert_eq!(db.refresh_outdated_embeddings_batch(2).await.unwrap(), 0);
+    let mut cursor = None;
+    for (refreshed, left) in [(2, 1), (1, 0), (0, 0)] {
+        let written = db.refresh_outdated_embeddings_batch(2, &mut cursor).await;
+        assert_eq!(written.unwrap(), refreshed);
+        assert_eq!(outdated(&db).await, left);
+    }
+    assert!(cursor.is_none(), "the pass is over");
     for i in 0..3 {
         let refreshed = vector(&db, &format!("late-{i}")).await.unwrap();
         assert!(cosine(&refreshed, &wanted) > 0.9999);
     }
+}
+
+async fn run(db: &MemoryDB, sql: &str) {
+    db.conn.lock().await.execute(sql, ()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_renamed_space_reaches_the_vector() {
+    let (db, _dir) = test_db().await;
+    db.create_space("Cartography", None, false).await.unwrap();
+    db.upsert_documents(vec![doc("moved", Some("Cartography"), None)])
+        .await
+        .unwrap();
+    db.update_space("Cartography", "Cooking", None)
+        .await
+        .unwrap();
+    assert_eq!(outdated(&db).await, 1);
+    db.refresh_outdated_embeddings_batch(2, &mut None)
+        .await
+        .unwrap();
+    db.upsert_documents(vec![doc("fresh", Some("Cooking"), None)])
+        .await
+        .unwrap();
+    let wanted = vector(&db, "fresh").await.unwrap();
+    assert!(cosine(&vector(&db, "moved").await.unwrap(), &wanted) > 0.9999);
+}
+
+#[tokio::test]
+async fn an_edit_during_the_refresh_keeps_the_row_marked() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![doc("edited", None, None)])
+        .await
+        .unwrap();
+    run(&db, "UPDATE memories SET needs_reembed = 1").await;
+    let before = vector(&db, "edited").await;
+    let batch = db.outdated_rows(8, None).await.unwrap();
+    run(&db, "UPDATE memories SET content = 'Another text.'").await;
+    let stale = vec![Some(vec![0.5; super::EMBEDDING_DIM])];
+    assert_eq!(db.store_refreshed(batch, stale).await.unwrap(), 0);
+    assert_eq!(outdated(&db).await, 1);
+    assert_eq!(vector(&db, "edited").await, before);
+}
+
+#[tokio::test]
+async fn rows_that_always_fail_do_not_hold_back_older_ones() {
+    let (db, _dir) = test_db().await;
+    for name in ["older", "broken"] {
+        db.upsert_documents(vec![doc(name, None, None)])
+            .await
+            .unwrap();
+    }
+    run(&db, "UPDATE memories SET needs_reembed = 1").await;
+    run(
+        &db,
+        "CREATE TRIGGER refuse BEFORE UPDATE OF embedding ON memories
+         WHEN OLD.source_id = 'broken' BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    )
+    .await;
+    let mut cursor = None;
+    for refreshed in [0, 1] {
+        let written = db.refresh_outdated_embeddings_batch(1, &mut cursor).await;
+        assert_eq!(written.unwrap(), refreshed);
+    }
+}
+
+#[tokio::test]
+async fn rows_from_older_versions_are_marked_once() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![
+        doc("cued", None, Some("river")),
+        doc("plain", None, None),
+    ])
+    .await
+    .unwrap();
+    for marked in [1, 0] {
+        db.mark_embeddings_from_older_versions().await.unwrap();
+        assert_eq!(outdated(&db).await, marked);
+        run(&db, "UPDATE memories SET needs_reembed = 0").await;
+    }
+}
+
+#[tokio::test]
+async fn a_library_over_the_limit_uses_the_vector_index() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![doc("one", None, None), doc("two", None, None)])
+        .await
+        .unwrap();
+    let conn = db.conn.lock().await;
+    assert!(super::scan_every_vector(&conn, 2).await);
+    assert!(!super::scan_every_vector(&conn, 1).await);
 }
 
 #[tokio::test]

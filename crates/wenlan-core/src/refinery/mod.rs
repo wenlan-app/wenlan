@@ -977,7 +977,9 @@ async fn run_periodic_steep_with_api_scope(
         }
     {
         let phase = run_phase_checked(db_ref, Phase::Reembed, || async {
-            let count = crate::migrations::reembed::run(db_ref, 5).await?;
+            let count = db_ref
+                .refresh_outdated_embeddings_batch(5, &mut None)
+                .await?;
             let (nudge, headline) = classify_backfill(count);
             Ok(PhaseOutput {
                 items_processed: count,

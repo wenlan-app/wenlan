@@ -416,6 +416,12 @@ pub(crate) fn light_background_may_run_now() -> bool {
     ))
 }
 
+/// The same check for light work that always runs on this computer and loads
+/// no language model, whatever model the person chose.
+pub fn local_light_work_may_run_now() -> bool {
+    light_background_may_run_now_for(Some(wenlan_core::refinery::EverydaySource::Basic))
+}
+
 pub(crate) fn light_background_may_run_now_for(
     everyday_pin: Option<wenlan_core::refinery::EverydaySource>,
 ) -> bool {
