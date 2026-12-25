@@ -1360,6 +1360,8 @@ describe("private Activity", () => {
     await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByTestId("history-change-text");
+    // Opened away from the page, it names the page.
+    expect(within(dialog).getByText(/^Page p1 · /)).toBeInTheDocument();
     expect(dialog.querySelector("del")).toHaveTextContent("old");
     expect(dialog.querySelector("ins")).toHaveTextContent("new");
     expect(versionTextMock.mock.calls).toEqual([["p1", 2], ["p1", 3]]);

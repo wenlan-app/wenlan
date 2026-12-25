@@ -761,6 +761,20 @@ describe("Main published PageDetail navigation guards", () => {
     return { fromRight, fromCentral };
   };
 
+  it("on a team's side, the tray's review list opens on Private's side, not mixed into the team's", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team Space"));
+    try {
+      renderMain({ initialPageId: "page-one" });
+      await screen.findByTestId("page-detail");
+      await waitFor(() => expect(eventListeners.get("tray-panel-navigate")).toBeDefined());
+      act(() => { eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "review" } }); });
+      expect(await screen.findByRole("button", { name: "Review's Activity link" })).toBeInTheDocument();
+      await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("private"));
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
   it("on a team's side, the right group's New page opens in the team's writable Space", async () => {
     localStorage.setItem("wenlan-scope", "team:t1");
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");

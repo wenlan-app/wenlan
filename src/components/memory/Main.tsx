@@ -1449,7 +1449,7 @@ export default function Main({
   const trayPanelNavigateRef = useRef<(target: TrayPanelTarget) => void>(() => {});
   trayPanelNavigateRef.current = (target) => {
     if (target.kind === "page") navigateTo({ kind: "page", pageId: target.pageId });
-    else if (target.kind === "review") navigateTo({ kind: "distill-review" });
+    else if (target.kind === "review") openReviewList();
   };
   useEffect(() => {
     const unlisten = listen<TrayPanelTarget>("tray-panel-navigate", ({ payload }) => {
@@ -1534,7 +1534,7 @@ export default function Main({
     };
     return { isGone, tabs: tabs.filter(tab => !isGone(tab.view)) };
   };
-  const switchSide = (key: string, onRefused?: () => void) => {
+  const switchSide = (key: string, onRefused?: () => void, then?: View) => {
     if (key === workspaceSide.current) { scope.setScope(key); return; }
     if (movingNoteRef.current) return;
     movingNoteRef.current = true;
@@ -1561,7 +1561,9 @@ export default function Main({
       updateNoteTabs(left.tabs);
       // Behind Settings: the screen that side showed, or a new team's Activity.
       const behindSettings: View[] = !inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" }] : [];
-      updateHistory([...(kept?.past ?? []), ...behindSettings].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
+      // A screen asked for on arrival goes in front of what that side showed, which Back then opens.
+      const behindThen: View[] = then && kept ? [kept.view] : [];
+      updateHistory([...(kept?.past ?? []), ...behindSettings, ...behindThen].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
       secondaryGroupRef.current?.restore(kept?.right && {
         ...kept.right, tabs: right.tabs,
         view: kept.right.view && !right.isGone(kept.right.view) ? kept.right.view : right.tabs[0]?.view ?? null,
@@ -1570,7 +1572,8 @@ export default function Main({
       scope.setScope(key);
       // Back with no history left ends where it did on that side, not on the other side's Activity.
       setActiveTab(kept?.tab ?? "home");
-      if (!inSettings) {
+      if (then) showView(then);
+      else if (!inSettings) {
         focusPrimaryGroup();
         // A team shown for the first time in this window opens on its Activity;
         // a side shown before goes back to what it showed.
@@ -1581,6 +1584,13 @@ export default function Main({
       settled();
     }, () => { settled(); onRefused?.(); }, true);
   };
+  // The review list is the person's own: from a team's side it opens on Private's, never mixed into the team's.
+  const openReviewList = (here = () => navigateTo({ kind: "distill-review" })) => {
+    if (newSidebarOn && workspaceSide.current !== null && workspaceSide.current !== SCOPE_PRIVATE) switchSide(SCOPE_PRIVATE, undefined, { kind: "distill-review" });
+    else here();
+  };
+  const openReviewListRef = useRef(openReviewList);
+  openReviewListRef.current = openReviewList;
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window
   // goes back to the side they belong to; if that side is gone, they stay open.
@@ -1869,7 +1879,7 @@ export default function Main({
         });
       };
       if (target.kind === "page") open({ kind: "page", pageId: target.pageId });
-      else if (target.kind === "review") open({ kind: "distill-review" });
+      else if (target.kind === "review") openReviewListRef.current(() => open({ kind: "distill-review" }));
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
       else if (target.kind === "activity") open({ kind: "activity" });
@@ -2151,6 +2161,7 @@ export default function Main({
         ) : view.kind === "connect-agent" ? null : (
           <Sidebar
             activeNavigation={view.kind === "activity" ? "activity" : activeNavigation}
+            scopeNoticeShown={scopeBlocked(scope) && ["home", "pages", "spaces", "space"].includes(view.kind)}
             hidden={sidebarCollapsed}
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}

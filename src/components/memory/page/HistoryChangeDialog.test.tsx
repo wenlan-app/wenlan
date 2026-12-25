@@ -198,6 +198,26 @@ describe("page history", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("a change that could not load can be asked for again", async () => {
+    const current: PageHistoryItem = { kind: "ai_edit", at: NOW - 5, version: 2, edited_by: "agent_refresh", text: "kept new" };
+    const earlier: PageHistoryItem = { kind: "person_edit", at: NOW - 9, version: 1, edited_by: "manual_edit", text: "kept old" };
+    const asked = getPageRevisions.mock.calls.length;
+    getPageRevisions.mockRejectedValueOnce(new Error("read failed"));
+    getPageRevisions.mockResolvedValueOnce({ page_id: "page-1", current_version: 2, user_edited: true, entries: [], history: [current, earlier] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HistoryChangeDialog pageId="page-1" item={current} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t load this change.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    const text = await within(dialog).findByTestId("history-change-text");
+    expect(text.querySelector("ins")).toHaveTextContent("new");
+    expect(getPageRevisions.mock.calls.length - asked).toBe(2);
+  });
+
   it("UX-HIST-2: the first edit compares with the page as it was created, which is listed as its birth", async () => {
     const birth: PageHistoryItem = { kind: "person_edit", at: NOW - 60, version: 1, edited_by: "person_create", text: "Tram 28." };
     const firstEdit: PageHistoryItem = { kind: "ai_edit", at: NOW - 50, version: 2, edited_by: "distill", text: "Tram 28 runs late." };

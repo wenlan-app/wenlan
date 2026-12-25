@@ -50,6 +50,12 @@
   overflow-wrap: anywhere;
 }
 
+/* A change's name stays at the box's top edge, past its padding, so no text shows above it. */
+.basis-diff__text .page-change__label {
+  top: -12px;
+  padding-top: 4px;
+}
+
 .basis-diff__heading {
   margin: 0 0 6px;
   color: var(--mem-text-secondary);
