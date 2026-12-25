@@ -21,6 +21,63 @@ documents: the spec doc (claude.ai artifact G5qFLYM31zsH8iKHXBQPHW) and the
 design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 2026-10-31.
 
+## Wenlan on one page
+
+Read this first. Everything below is detail; when a plan or a change does not
+serve something on this page, stop and ask why.
+
+**Who it is for.** People who do their thinking with AI tools, and their teams.
+You only chat, in the tools you already use. Wenlan keeps what you settled,
+turns it into pages with sources, and gives it to every agent you use. One
+person with several AI tools comes first, then their team.
+
+**What we promise**, and when it counts as kept:
+
+1. [`tell-one`](#tell-one) **Tell one agent, and the others know it.** Kept
+   when a decision saved from one tool is found, used and cited by another.
+2. [`remembers`](#remembers) **It remembers your decisions.** Kept when, asked
+   weeks later in other words, the tool gives the latest one and its source.
+3. [`pages-current`](#pages-current) **Pages stay current with their sources.**
+   Kept when, after a change, every page that cites it is updated, flagged or
+   waiting for your OK, and nothing else in it moved.
+4. [`weak-marked`](#weak-marked) **Weak sources are marked.** Kept when you can
+   open the source of a cited sentence, and one it does not support is marked.
+5. [`set-once`](#set-once) **Set a rule or skill once, and your other connected
+   tools have it.** Kept when a change in one tool is in the others, and the
+   newest wins when two differ.
+6. [`go-back`](#go-back) **You decide what AI may change, and you can go back.**
+   Kept when a locked page changes only after your yes, and any AI change to a
+   page, rule or skill can be seen and undone.
+7. [`your-library`](#your-library) **Your library lives on your computer, and
+   goes only where you choose to share it.** Kept when nothing leaves except in
+   the ways `docs/PRIVACY.md` lists.
+8. [`team-brain`](#team-brain) **Your team shares one brain, and what's private
+   stays private.** Kept when a teammate's agent finds what you shared and
+   nothing else.
+9. [`by-itself`](#by-itself) **It works by itself, and rarely asks you.** Kept
+   when you are asked only for what Wenlan cannot decide or only you may.
+
+**Six stories.** Each names the promises it proves, and the nightly check tries
+it.
+
+- `first-day` Maya sets Wenlan up with one command and goes back to chatting.
+  What Claude Code and Codex already remembered, and the rules she gave them,
+  are now in both. She switched nothing on. (`tell-one`, `by-itself`)
+- `two-tools` In Claude Code, Maya settles that the free trial is 30 days, and
+  why. A week later she asks Codex for a launch plan. It uses the decision and
+  shows where it came from. (`tell-one`, `remembers`)
+- `changed-decision` Maya tells Codex the launch moved to April. When she comes
+  back, every page that said March is updated or flagged, and a sentence its
+  source does not support is marked. (`pages-current`, `weak-marked`)
+- `rule-once` Maya tells Claude Code to keep answers short. Codex and Cursor do
+  too from then on. She is told once, with Undo. (`set-once`, `by-itself`)
+- `undo` Overnight an AI tool made a page worse. Maya sees which tool changed
+  what, puts the earlier version back, and locks the page, so the next change
+  asks her first. (`go-back`)
+- `team` Maya shares the launch plan with her team. Leo asks his own AI tool
+  and gets it. He finds none of Maya's private notes. (`team-brain`,
+  `your-library`)
+
 ## Product goal
 
 Qi-Xuan's words, 2026-12-09:
@@ -88,92 +145,128 @@ intent and spec"); every change is checked against these:
 - Done means visible on the real setup and checked by an independent agent;
   a merged PR alone is not done.
 
-### Our promises to users
+### Our promises in detail
 
-Qi-Xuan, 2026-12-25: "Check against the core promises we vow for our users" and
-"We should keep the promises somewhere in our product spec, so agents know the
-high-level goal to check against". They speak to one person about their own
-library; "In a team" says what differs there.
+Qi-Xuan, 2026-12-25: "We should keep the promises somewhere in our product spec,
+so agents know the high-level goal to check against".
 
-These are what the README and website tell people. Before proposing, building or
-reviewing something a person would notice, say which promise it serves and check
-it breaks none. The daily product review marks each one kept, partly kept or not
-kept, with proof from real use; one it could not try is "unchecked", never kept.
-A promise that is not kept is fixed, or Qi-Xuan changes the public words. The
-README, the website and this list change together. "Planned" rules below say what
-is not built yet. A memory on hold that says so (UX-MEM-7) breaks no promise.
-Each promise has an id, for checks and reviews to name.
+The list is on the first page; this is what each one means. They speak to one
+person about their own library; "In a team" says what differs there. The README
+and website tell people the same things, except `by-itself`, which comes from
+the product goal above.
 
-1. `tell-one` **Tell one agent, and the others know it.** What a person told
-   any of their AI tools is there in the next one. It comes from three places
-   together: what Wenlan saved, Claude Code's and Codex's own memories, and the
-   pages made from both. Reading those tools' own memories needs automatic
-   Steep today.
-   In a team: teammates' agents know the pages, rules and skills shared with
-   them. Personal memories stay with the person unless they send one along with
-   a page.
-   - Kept when: a decision saved from one tool is found, used and cited by
-     another, without the person repeating it.
-   - Broken when: the other tool can't find it or gives the old answer; with
-     automatic Steep on, also when it sits only in one tool's notes.
-2. `remembers` **It remembers your decisions.** A saved decision keeps its
-   reason and where it came from, and comes back when it matters.
-   - Kept when: asked weeks later in other words, the tool gives the latest
-     decision and its source.
-   - Broken when: it is saved but not found, or a replaced decision is given as
-     the current one.
-3. `pages-current` **Pages stay current with their sources.** When a decision
-   or a source changes, every page of theirs that cites it catches up. With
-   automatic Steep Wenlan updates them; without it, Wenlan flags them and the
-   person's AI tool can.
-   - Kept when: after a change, every page that cites it is updated, flagged, or
-     has an update waiting for the person's OK, and sentences the change did not
-     touch are as they were.
-   - Broken when: a page that cites it shows the old answer with none of these.
-4. `weak-marked` **Weak sources are marked.** Each cited sentence is checked
-   against its source, and a weak match says so. Today the check compares
-   words, so a match is a hint, not proof.
-   - Kept when: the person can open the source of a cited sentence, and a
-     sentence its source does not support is marked.
-   - Broken when: a sentence its source does not support, or one never checked,
-     looks checked.
-5. `set-once` **Set a rule or skill once, and your other connected tools have
-   it.** Nobody presses anything to make that happen. A project's own items
-   stay in that project, and a tool the person set to keep its own version
-   keeps it.
-   In a team: what the owner shares reaches every member's tools the same way.
-   A member's own line wins, except one an admin locked for safety or
-   permissions.
-   - Kept when: a rule or skill added or changed in one tool is in the others,
-     and the newest wins when two differ.
-   - Broken when: a tool is missing one, or has an old copy, and the person was
-     not told.
-6. `go-back` **You decide what AI may change, and you can go back.** The person
-   sees what changed and who changed it, and can undo it. AI changes to a
-   locked page wait for their OK, and notes in a followed vault stay unedited
-   unless they allow it.
-   In a team: only people allowed to can change a shared page, rule or skill;
-   others read it or offer a change, and the owner can stop sharing it.
-   - Kept when: a locked page changes only after a yes; an earlier version of a
-     page comes back with its sources (except any deleted or forgotten since);
-     a rule or skill change Wenlan made can be undone from where it is shown.
-   - Broken when: an AI tool or Wenlan changes a page's text, a rule or a skill
-     with no trace or no way back, or a locked page or followed vault by itself.
-7. `your-library` **Your library lives on your computer, and goes only where
-   you choose to share it.** Pages are Markdown files and memories a database.
-   The ways out are the person's choice: a team or shared folder (only what
-   they share there), GitHub (pages published to a repository), an AI tool or
-   web app they connect, a cloud model they pick, automatic Steep, and usage
-   counts, never content, if they turn those on. A cloud AI tool sends what it
-   reads to its provider, and we say so.
-   In a team: what is shared lives on the team's server and with its members,
-   not only on this computer.
-   - Kept when: nothing leaves another way, teammates see the shared items and
-     nothing else, and `docs/PRIVACY.md` lists every way out, small exceptions
-     included (a web image in a page loads from its host).
-   - Broken when: something is sent or shown to others without the person's
-     choice, beyond the exceptions `docs/PRIVACY.md` lists, or a way out is
-     missing there.
+Before proposing, building or reviewing something a person would notice, say
+which promise it serves and check it breaks none. The daily product review marks
+each one kept, partly kept or not kept, with proof from real use; one it could
+not try is "unchecked", never kept. A promise that is not kept is fixed, or
+Qi-Xuan changes the public words. The README, the website and the list change
+together. "Planned" rules below say what is not built yet. A memory on hold that
+says so (UX-MEM-7) breaks no promise.
+
+#### tell-one
+
+What a person told any of their AI tools is there in the next one. It comes from
+three places together: what Wenlan saved, Claude Code's and Codex's own
+memories, and the pages made from both. Reading those tools' own memories needs
+automatic Steep today.
+
+- Broken when: the person has to repeat it, the other tool can't find it or
+  gives the old answer; with automatic Steep on, also when it sits only in one
+  tool's notes.
+- Rules: [Memories shared across your AI tools](#memories-shared-across-your-ai-tools).
+
+#### remembers
+
+A saved decision keeps its reason and where it came from, and comes back when it
+matters.
+
+- Broken when: it is saved but not found, or a replaced decision is given as the
+  current one.
+- Rules: [While you chat](#while-you-chat-in-your-own-ai-tool),
+  [Finding things](#finding-things).
+
+#### pages-current
+
+When a decision or a source changes, every page of theirs that cites it catches
+up. With automatic Steep Wenlan updates them; without it, Wenlan flags them and
+the person's AI tool can.
+
+- Broken when: a page that cites it shows the old answer and is neither flagged
+  nor waiting for an OK, or a sentence the change did not touch is different.
+- Rules: [A thing's page](#a-things-page-short-text-mind-map-any-shape-you-want),
+  [Working in the background](#working-in-the-background).
+
+#### weak-marked
+
+Each cited sentence is checked against its source, and a weak match says so.
+Today the check compares words, so a match is a hint, not proof.
+
+- Broken when: a sentence its source does not support, or one never checked,
+  looks checked.
+- Rules: [Who said each sentence](#who-said-each-sentence).
+
+#### set-once
+
+Nobody presses anything to make that happen. A project's own items stay in that
+project, and a tool the person set to keep its own version keeps it.
+
+- In a team: what the owner shares reaches every member's tools the same way. A
+  member's own line wins, except one an admin locked for safety or permissions.
+- Broken when: a tool is missing one, or has an old copy, and the person was not
+  told.
+- Rules: [AI tools follow how you work](#ai-tools-follow-how-you-work).
+
+#### go-back
+
+The person sees what changed and who changed it, and can undo it. AI changes to
+a locked page wait for their OK, and notes in a followed vault stay unedited
+unless they allow it. An earlier version of a page comes back with its sources,
+except any deleted or forgotten since.
+
+- In a team: only people allowed to can change a shared page, rule or skill;
+  others read it or offer a change, and the owner can stop sharing it.
+- Broken when: an AI tool or Wenlan changes a page's text, a rule or a skill
+  with no trace or no way back, or a locked page or followed vault by itself.
+- Rules: [History](#history), [Review](#review).
+
+#### your-library
+
+Pages are Markdown files and memories a database. The ways out are the person's
+choice: a team or shared folder (only what they share there), GitHub (pages
+published to a repository), an AI tool or web app they connect, a cloud model
+they pick, automatic Steep, and usage counts, never content, if they turn those
+on. A cloud AI tool sends what it reads to its provider, and we say so.
+
+- In a team: what is shared lives on the team's server and with its members, not
+  only on this computer.
+- Broken when: something is sent without the person's choice, beyond the
+  exceptions `docs/PRIVACY.md` lists (a web image in a page loads from its
+  host), or a way out is missing there.
+- Rules: [Adding to Wenlan](#adding-to-wenlan), and `docs/threat-model.md`.
+
+#### team-brain
+
+Teammates' agents know the pages, rules and skills shared with them. Personal
+memories stay with the person unless they send one along with a page.
+
+- Broken when: a teammate cannot find what was shared with them, or something
+  private reaches a team.
+- Rules: [Sharing pages with a team](#sharing-pages-with-a-team),
+  [Team member view](#team-member-view).
+
+#### by-itself
+
+Saving, finding, syncing and flagging need no button. Wenlan goes ahead, tells
+the person once and offers Undo. It asks only when it truly cannot decide, or
+for a step that is the person's alone, such as sharing with a team, deleting for
+good or changing a locked page. The question appears in the AI tool they are
+using.
+
+- Broken when: the person must press something before the work starts, is asked
+  the same thing twice, or is asked what Wenlan could have settled and undone.
+- Not broken by: automatic Steep being off on a new install, because it sends
+  text to a model. That is the person's to turn on.
+- Rules: [Review](#review), [While you chat](#while-you-chat-in-your-own-ai-tool).
 
 ## The whole experience
 

@@ -10,7 +10,7 @@ parts fit together. Before reopening a big choice, read `docs/decisions.md`.
 |Business logic, storage, retrieval, enrichment|`crates/wenlan-core/AGENTS.md`|
 |HTTP daemon and runtime workers|`crates/wenlan-server/AGENTS.md`|
 |Desktop app and frontend|`app/AGENTS.md` or the closest nested `AGENTS.md`|
-|Anything that changes what a person sees or how an AI tool behaves for them|`docs/ux/spec.md` (goal, promises first, then agreed UX rules with ids and tests)|
+|Anything that changes what a person sees or how an AI tool behaves for them|`docs/ux/spec.md` (read its first page; then agreed UX rules with ids and tests)|
 |Security review|`docs/threat-model.md`|
 |React frontend (Tauri UI)|`src/AGENTS.md`|
 |Browser e2e tests|`e2e/AGENTS.md`|
