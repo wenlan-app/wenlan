@@ -3739,6 +3739,10 @@ pub fn is_person_like(entity_type: &str) -> bool {
     )
 }
 
+/// What [`MemoryDB::online_backup`] says when a reader held it off before it
+/// copied the database.
+pub const BACKUP_BUSY: &str = "online_backup checkpoint busy: WAL not fully folded";
+
 /// True iff `WENLAN_MAGNITUDE_FUSION` is set to a truthy value
 /// (`1`, `true`, or `yes`, case-insensitive). OPT-IN: when unset or falsey,
 /// `search_memory`'s FTS channel keeps the legacy rank-only RRF term
@@ -24696,9 +24700,7 @@ impl MemoryDB {
                     None => 1,
                 };
                 if busy != 0 {
-                    return Err(WenlanError::VectorDb(
-                        "online_backup checkpoint busy: WAL not fully folded".to_string(),
-                    ));
+                    return Err(WenlanError::VectorDb(BACKUP_BUSY.to_string()));
                 }
             }
             // ponytail: synchronous copy while holding the conn mutex -- fine for

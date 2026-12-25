@@ -52457,6 +52457,37 @@ async fn online_backup_refuses_to_overwrite_the_live_db() {
     assert_eq!(n, 1, "the live db row must survive a rejected self-backup");
 }
 
+/// A database copy held off by a reader copies nothing, says so with the words the
+/// daily backup looks for, and works once the reader is done.
+#[tokio::test]
+async fn online_backup_held_off_by_a_reader_says_so() {
+    let (db, dir) = test_db().await;
+    let source = {
+        let conn = db.conn.lock().await;
+        MemoryDB::main_db_path(&conn).await.unwrap()
+    };
+    let reader = libsql::Builder::new_local(&source)
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    let mut open = reader
+        .query("SELECT name FROM sqlite_master", ())
+        .await
+        .unwrap();
+    open.next().await.unwrap().unwrap();
+    seed_memory_with_source_id_and_space(&db, "mem_later", "later", "space_a").await;
+
+    let dest = dir.path().join("copy.db");
+    let error = db.online_backup(&dest).await.unwrap_err();
+    assert!(error.to_string().contains(BACKUP_BUSY), "{error}");
+    assert!(!dest.exists());
+
+    drop(open);
+    assert!(db.online_backup(&dest).await.unwrap().integrity_ok);
+}
+
 /// M4 Gate 1.4 mutex-hold receipt at the authored §6.5 corpus scale.
 /// Seeds 100k memories, 5k pages, and the three-space grounded projection,
 /// then times 20 indexed subgraph reads while keeping projection and
