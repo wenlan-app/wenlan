@@ -344,8 +344,8 @@ pub fn assert_wave_3_pages_catalog_contract() {
         .collect::<BTreeSet<_>>();
     assert_eq!(
         keys.len(),
-        14,
-        "Wave 3 Pages must contain fourteen unique keys"
+        15,
+        "Wave 3 Pages must contain fifteen unique keys"
     );
 
     for expected in WAVE_3_PAGES {
