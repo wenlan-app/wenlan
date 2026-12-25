@@ -1577,7 +1577,7 @@ export default function Main({
         // from outside opens over it, and Back goes there.
         const landing: View = key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
           : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" };
-        if (arrive && !inSettings) updateHistory([...viewHistoryRef.current, landing], []);
+        if (arrive && !inSettings && !sameDestination(landing, arrive)) updateHistory([...viewHistoryRef.current, landing], []);
         showView(arrive ?? landing);
       }
       keepParkedSides();
@@ -1586,12 +1586,16 @@ export default function Main({
   };
   // The review list holds Private's items, so opened from outside this window
   // (the menu bar panel, a link) it opens on Private, the way the side switch
-  // goes there; a save that refuses keeps the person where they are.
+  // goes there; a save that refuses keeps the person where they are. Asked
+  // before the sides are known (teams loading, a window just opened), it
+  // waits for them, so it never lands on a team.
+  const reviewWaiting = useRef(false);
   const openReviewList = () => {
     const review: View = { kind: "distill-review" };
-    if (!scope.team) navigateTo(review);
+    if (newSidebarOn && (scopeBlocked(scope) || workspaceSide.current === null || movingNoteRef.current)) reviewWaiting.current = true;
+    else if (!scope.team) navigateTo(review);
     else if (newSidebarOn) switchSide(SCOPE_PRIVATE, undefined, review);
-    else { scope.setScope(SCOPE_PRIVATE); navigateTo(review); }
+    else navigateTo(review, undefined, undefined, () => scope.setScope(SCOPE_PRIVATE));
   };
   const openReviewListRef = useRef(openReviewList);
   openReviewListRef.current = openReviewList;
@@ -1614,7 +1618,7 @@ export default function Main({
       workspaceSide.current = shown ?? side;
       keepParkedSides();
       // An app start on a team opens its Activity; a link or a refresh keeps what it named.
-      if (side === workspaceSide.current && side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
+      if (side === workspaceSide.current && side !== SCOPE_PRIVATE && startsFresh && view.kind === "home" && !reviewWaiting.current) showView({ kind: "activity" }, false);
     }
     if (workspaceSide.current !== side) {
       const from = workspaceSide.current;
@@ -1622,6 +1626,9 @@ export default function Main({
         if (from === SCOPE_PRIVATE || scope.teams.some(team => team.key === from)) scope.setScope(from);
         else workspaceSide.current = side;
       });
+    } else if (reviewWaiting.current && !movingNoteRef.current) {
+      reviewWaiting.current = false;
+      openReviewList();
     }
   }, [newSidebarOn, scope.blocked, side, movingNote]);
   useEffect(() => {

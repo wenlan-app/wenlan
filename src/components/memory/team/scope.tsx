@@ -6,7 +6,6 @@
 //
 // The switch is the window's only. What an AI tool may read stays that tool's
 // own setting; it never follows the last side someone clicked.
-import { parseOpenTarget } from "../../../web/openTarget";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShares } from "../sharing/sharing";
 import { useTeamMemberships, useTeamStatus } from "../sharing/team";
@@ -79,9 +78,7 @@ export function useScopeState(): ScopeState {
   const { shares: sharesData, status: statusData, memberships: membershipsData } = newSidebar
     ? latest.current : { shares: shares.data, status: status.data, memberships: memberships.data };
   const teams = useMemo(() => teamGroups(sharesData, statusData, membershipsData), [sharesData, statusData, membershipsData]);
-  // A window opened at the review list starts on Private, whose items it
-  // lists, with no team screen first; other windows keep their side.
-  const [chosen, setChosen] = useState(() => parseOpenTarget(window.location.hash)?.kind === "review" ? PRIVATE : readStored());
+  const [chosen, setChosen] = useState(readStored);
   const team = teams.find((group) => group.key === chosen) ?? null;
   const setScope = useCallback((key: string) => {
     setChosen(key);
