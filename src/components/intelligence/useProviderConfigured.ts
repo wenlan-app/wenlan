@@ -29,7 +29,7 @@ export interface ProviderConfiguredStatus {
  * Mount it in the component whose copy actually branches on the answer, not in
  * an ancestor that merely passes it down: the three commands are settings IPC,
  * so a caller that renders in the fixture-only Review flavor sends them outside
- * that build's command contract (`review/commandCapabilities.ts`) and they fail
+ * that build's command contract (`tooling/review/commandCapabilities.ts`) and they fail
  * closed.
  */
 export function useProviderConfigured(): ProviderConfiguredStatus {

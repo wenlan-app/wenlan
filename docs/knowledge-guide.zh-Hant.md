@@ -3,7 +3,7 @@
 本指南說明 Wenlan 如何串連來源材料、記憶、頁面、圖譜關係、搜尋、更新、審核與本地檔案。
 
 語言：[English](knowledge-guide.md) · [繁體中文](knowledge-guide.zh-Hant.md) · [简体中文](knowledge-guide.zh-Hans.md) · [Español](knowledge-guide.es-ES.md)<br>
-[回到繁體中文 README](../README.zh-Hant.md)
+[回到繁體中文 README](readme/README.zh-Hant.md)
 
 內容：[來源與頁面](#sources-and-pages) · [圖譜與搜尋](#graph-and-search) · [更新與歷史](#updates-and-history)
 
@@ -11,7 +11,7 @@
 
 ## 來源與頁面
 
-README 中的示例取材自[Agent 設計指南](https://www.anthropic.com/engineering/building-effective-agents)與[這份 README 的圖稿審查修正](https://github.com/wenlan-app/wenlan/commit/061fbc6ab12a76ec805869e46d464a58a06db296)，示範如何留下可重用的工作準則，不是使用者成效數據或自動產頁的實測紀錄。示例插圖請見 README 的[示意圖](../README.zh-Hant.md#what-does-wenlan-build)。
+README 中的示例取材自[Agent 設計指南](https://www.anthropic.com/engineering/building-effective-agents)與[這份 README 的圖稿審查修正](https://github.com/wenlan-app/wenlan/commit/061fbc6ab12a76ec805869e46d464a58a06db296)，示範如何留下可重用的工作準則，不是使用者成效數據或自動產頁的實測紀錄。示例插圖請見 README 的[示意圖](readme/README.zh-Hant.md#what-does-wenlan-build)。
 
 Wenlan 讓持續進行的工作不只留在聊天視窗裡。你可以保存選定的文件與對話，記下過程中的決定，再把它們整理成可閱讀、編輯和重用的頁面。你可以直接請已連接的 AI 撰寫頁面；選用的模型支援合成與背景維護則需要[設定模型](setup-and-data.zh-Hant.md#models)。
 

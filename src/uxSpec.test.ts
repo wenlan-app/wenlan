@@ -19,7 +19,7 @@ const RUST_ID_RE = /\bux_([a-z]+)_(\d+)(?![0-9])/g;
 const ROOTS: ReadonlyArray<{ dir: string; isTest: (name: string) => boolean }> = [
   { dir: "src", isTest: (name) => /\.test\.tsx?$/.test(name) },
   { dir: "e2e", isTest: (name) => /\.spec\.ts$/.test(name) },
-  { dir: "preview", isTest: (name) => /\.test\.ts$/.test(name) },
+  { dir: "tooling/preview", isTest: (name) => /\.test\.ts$/.test(name) },
   { dir: "scripts", isTest: (name) => /\.test\.m?[jt]s$/.test(name) },
   { dir: "crates", isTest: (name) => name.endsWith(".rs") },
   { dir: "app/src", isTest: (name) => name.endsWith(".rs") },

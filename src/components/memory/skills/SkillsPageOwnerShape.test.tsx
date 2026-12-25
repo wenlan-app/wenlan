@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The Skills page on a setup shaped like a real one (preview/rulesOwnerFixture.ts):
+// The Skills page on a setup shaped like a real one (tooling/preview/rulesOwnerFixture.ts):
 // 37 skills, three new versions (orca-cli and orchestration can update, acpx
 // from npm can only be skipped), a new skill (ship), a tool's edit of
 // harness-retro, and two skills on the computer Wenlan doesn't hold yet.
@@ -12,7 +12,7 @@ import { i18n } from "../../../i18n";
 import { SectionListPage } from "../pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./TileTabView";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
-import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture } from "../../../../tooling/preview/rulesOwnerFixture";
 import { shortVersion, TileUpdate } from "./SkillsNeedYou";
 import { reviewItemTitles } from "./RulesSetupReviews";
 import { targetDisplayName } from "./RulesToolsHeader";

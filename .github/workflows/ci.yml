@@ -278,8 +278,6 @@ jobs:
               - 'app/**'
               - 'src/**'
               - 'e2e/**'
-              - 'preview/**'
-              - 'review/**'
               # Vite serves public/ verbatim, and the app's fonts live there.
               # Without this a font change matches no filter at all, which is
               # the silent-green case described above.
@@ -289,7 +287,6 @@ jobs:
               - 'pnpm-workspace.yaml'
               - 'index.html'
               - 'tsconfig.json'
-              - 'tsconfig.tools.json'
               - 'vite.config.ts'
               - 'tooling/**'
               - 'vitest.config.ts'
@@ -3894,7 +3891,7 @@ jobs:
       - name: TypeScript check
         run: pnpm exec tsc -b
       - name: TypeScript check (tools)
-        run: pnpm exec tsc -p tsconfig.tools.json
+        run: pnpm exec tsc -p tooling/tsconfig.tools.json
       - name: i18n gates
         run: pnpm test:i18n
       - name: Frontend unit tests

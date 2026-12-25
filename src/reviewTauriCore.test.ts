@@ -4,7 +4,7 @@ import {
   createReviewRuntime,
   invoke,
   resetReviewRuntime,
-} from "../review/tauri-core";
+} from "../tooling/review/tauri-core";
 import { isKnowledgePage } from "./components/memory/pages/listAllPages";
 import { createReviewDecisionFixture } from "../e2e/fixtures/reviewDecisions";
 import { TauriMockRuntime } from "../e2e/tauriMock/runtime";

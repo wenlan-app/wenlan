@@ -3920,7 +3920,7 @@ fn documentation_only_changes_take_the_docs_lane_without_runtime_backstops() {
         "AGENTS.md",
         "CLAUDE.md",
         "CHANGELOG.md",
-        "README.es-ES.md",
+        "docs/readme/README.es-ES.md",
         "app/eval/AGENTS.md",
         "crates/wenlan-core/AGENTS.md",
         "docs/technical-foundations.md",

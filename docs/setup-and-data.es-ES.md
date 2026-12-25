@@ -3,7 +3,7 @@
 Esta guía cubre la instalación y las actualizaciones, el trabajo opcional en segundo plano basado en modelos, las ubicaciones de datos y su conservación segura, y la cola offline de la CLI.
 
 Idiomas: [English](setup-and-data.md) · [繁體中文](setup-and-data.zh-Hant.md) · [简体中文](setup-and-data.zh-Hans.md) · [Español](setup-and-data.es-ES.md)<br>
-[Volver al README en español](../README.es-ES.md)
+[Volver al README en español](readme/README.es-ES.md)
 
 Contenido: [Instalación](#installation) · [Modelos y privacidad](#models) · [Copia de seguridad y eliminación](#backup-and-removal) · [Cola offline](#offline-queue)
 

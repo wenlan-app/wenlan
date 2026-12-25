@@ -18,7 +18,7 @@ import { SkillsList } from "./SkillsList";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
 import { REMOVED_NOTE_KEY } from "./SkillsNeedYou";
 import { refreshRulesSetup } from "./useRulesSetup";
-import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture } from "../../../../tooling/preview/rulesOwnerFixture";
 
 vi.mock("../IdentityCard", () => ({ default: () => null }));
 vi.mock("../../../lib/confirmAction", () => ({ confirmAction: vi.fn(() => Promise.resolve(true)) }));

@@ -81,7 +81,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@tauri-apps/api/core": mock("../preview/mocks/core.ts"),
+      "@tauri-apps/api/core": mock("./preview/mocks/core.ts"),
       "@tauri-apps/plugin-shell": mock("../src/web/shell.ts"),
       "@tauri-apps/api/event": stubs,
       "@tauri-apps/api/app": stubs,

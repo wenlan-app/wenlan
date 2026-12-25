@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from "@playwright/test";
-import { createRulesSetupFixture } from "../preview/rulesSetupFixture";
+import { createRulesSetupFixture } from "../tooling/preview/rulesSetupFixture";
 import { APP_LOCALE_STORAGE_KEY } from "../src/i18n/locales";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { TauriMockRuntime } from "./tauriMock/runtime";

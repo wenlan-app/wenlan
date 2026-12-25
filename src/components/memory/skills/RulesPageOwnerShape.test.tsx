@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The Rules page on a setup shaped like a real one (preview/rulesOwnerFixture.ts):
+// The Rules page on a setup shaped like a real one (tooling/preview/rulesOwnerFixture.ts):
 // what waits is one list whose pill counts its rows, the plan is one row whose
 // Apply takes its "Also does" steps, the twenty Spaces are one closed row, and
 // the skills and everything waiting on them stay off the page (they are on Skills).
@@ -22,7 +22,7 @@ import { RuleTabView } from "./TileTabView";
 import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
-import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, OWNER_PLAN, OWNER_SKILLS, ownerOffers, ownerOwnChange, teammateReceivedRules } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, OWNER_PLAN, OWNER_SKILLS, ownerOffers, ownerOwnChange, teammateReceivedRules } from "../../../../tooling/preview/rulesOwnerFixture";
 import type { TeamRuleReplace, TeamRulesHostProposal } from "../../../lib/tauri";
 import type { TFunction } from "i18next";
 

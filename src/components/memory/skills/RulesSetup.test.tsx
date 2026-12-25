@@ -12,7 +12,7 @@ import { planParts, reviewItemWhy, RulesSetupReviews } from "./RulesSetupReviews
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
-import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
+import { createRulesSetupFixture } from "../../../../tooling/preview/rulesSetupFixture";
 
 const web = vi.hoisted(() => ({ on: false }));
 vi.mock("../../../web/runtime", () => ({ isWebBuild: () => web.on }));

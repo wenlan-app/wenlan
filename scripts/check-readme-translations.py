@@ -28,7 +28,8 @@ MARKER_RE = re.compile(
 
 
 def translated_readmes(root: Path) -> tuple[str, ...]:
-    return tuple(path.name for path in sorted(root.glob("README.*.md")) if path.is_file())
+    folder = root / "docs" / "readme"
+    return tuple(f"docs/readme/{path.name}" for path in sorted(folder.glob("README.*.md")) if path.is_file())
 
 
 def normalize_generated_snapshot(text: str) -> str:
@@ -47,6 +48,8 @@ def readme_hash(root: Path) -> str:
 
 
 def check(root: Path) -> list[str]:
+    if not translated_readmes(root):
+        return ["docs/readme: no translated READMEs found"]
     expected = readme_hash(root)
     errors: list[str] = []
     for rel in translated_readmes(root):
@@ -82,11 +85,13 @@ def write_markers(root: Path) -> None:
 def run_selftest() -> None:
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
+        (root / "docs" / "readme").mkdir(parents=True)
+        assert check(root) == ["docs/readme: no translated READMEs found"]
         targets = (
-            "README.es-ES.md",
-            "README.fr-FR.md",
-            "README.zh-Hans.md",
-            "README.zh-Hant.md",
+            "docs/readme/README.es-ES.md",
+            "docs/readme/README.fr-FR.md",
+            "docs/readme/README.zh-Hans.md",
+            "docs/readme/README.zh-Hant.md",
         )
         table = START + "\n| Benchmark |\n|---|\n| Old |\n" + END
         (root / "README.md").write_text("English README\n\n" + table + "\n", encoding="utf-8")
