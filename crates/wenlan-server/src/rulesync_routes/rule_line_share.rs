@@ -1026,18 +1026,80 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_55_a_different_rewording_in_each_tool_stays_two_questions() {
+    fn ux_skill_55_a_different_rewording_in_each_tool_asks_which_one() {
         let f = Fixture::new();
         f.adopt_from_plan();
         for (path, with) in [(CLAUDE, "One better rule."), (CODEX, "One other rule.")] {
             f.write(path, &f.text(path).replace("One rule.", with));
         }
         let cards = f.sync_with("").proposals;
-        assert!(
-            cards.iter().all(|card| card.files.len() == 1)
-                || cards[0].reason_code == Some(Code::CompetingRules),
-            "{cards:?}"
-        );
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(cards[0].reason_code, Some(Code::CompetingRules));
+        assert_eq!(cards[0].diff.matches("-One rule.").count(), 2);
+    }
+
+    /// The same words under another heading are another rule.
+    #[test]
+    fn ux_skill_55_the_same_line_under_another_heading_is_not_the_same_change() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        add_everywhere(&f, "\n# Deploys\n\nFirst.\n\n# Git\n\nFirst.\n");
+        let id = f.sync_with("").proposals[0].id.clone();
+        f.setup
+            .review_using(
+                &PullbackDecision {
+                    id,
+                    action: PullbackAction::AllTools,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        for (path, heading) in [(CLAUDE, "# Deploys\n\n"), (CODEX, "# Git\n\n")] {
+            f.write(
+                path,
+                &f.text(path)
+                    .replace(heading, &format!("{heading}- Ask first.\n")),
+            );
+        }
+        let cards = f.sync_with("").proposals;
+        assert!(cards.iter().all(|card| card.files.len() == 1), "{cards:?}");
+        share(&f);
+        for path in [CLAUDE, CODEX] {
+            assert!(f.text(path).contains("- Ask first."), "{path}");
+        }
+        assert!(f.text(CLAUDE).contains("# Deploys\n\n- Ask first."));
+        assert!(f.text(CODEX).contains("# Git\n\n- Ask first."));
+    }
+
+    /// An answer reaches only the tools its card named.
+    #[test]
+    fn ux_skill_55_an_answer_leaves_a_tool_its_card_did_not_show() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let edit =
+            |path: &str| f.write(path, &f.text(path).replace("One rule.", "One better rule."));
+        edit(CLAUDE);
+        let shown = f.sync_with("").proposals.remove(0);
+        assert_eq!(shown.files, [CLAUDE]);
+        edit(CODEX);
+        let both = f.sync_with("").proposals.remove(0);
+        assert_eq!(both.files, [CLAUDE, CODEX]);
+        assert_ne!(both.id, shown.id);
+        let left = f
+            .setup
+            .review_using(
+                &PullbackDecision {
+                    id: shown.id,
+                    action: PullbackAction::Revert,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        assert!(f.text(CLAUDE).contains("One rule."));
+        assert!(f.text(CODEX).contains("One better rule."));
+        assert_eq!(left.proposals[0].files, [CODEX]);
     }
 
     #[test]

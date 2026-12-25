@@ -4864,7 +4864,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   it, and "other text changed" when it also edits text the count leaves out. The
   same proposal made twice is one row, and an answer covers both. A change
   that waits for a tool's rule file shows Undo like one that went through. The very
-  same edit made in several tools' rules files (the same lines added and removed)
+  same edit made in several tools' rules files (the same lines added and removed under the same heading)
   is one question that names those tools, needs no choice of file, and one answer
   covers them all; a plain added line in several files is shared by itself, told
   once. On a
@@ -4883,7 +4883,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Tests `ux_skill_55_the_same_change_in_two_tools_is_one_question`,
   `ux_skill_55_the_same_plain_line_in_two_tools_is_shared_once`,
   `ux_skill_55_the_same_reworded_rule_in_two_tools_is_one_question`,
-  `ux_skill_55_a_different_rewording_in_each_tool_stays_two_questions`,
+  `ux_skill_55_a_different_rewording_in_each_tool_asks_which_one`,
+  `ux_skill_55_the_same_line_under_another_heading_is_not_the_same_change`,
+  `ux_skill_55_an_answer_leaves_a_tool_its_card_did_not_show`,
   `UX-SKILL-55: the same change in two tools is one question that names both, with no file to choose`,
   `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,

@@ -1677,9 +1677,20 @@ impl Setup {
     /// leaves out of that tool: told once, each can be put back (UX-SKILL-46).
     pub(crate) fn removed_by_hand_lines(&self) -> Result<Vec<SkillRemovedLine>> {
         let oldest = now().saturating_sub(KEPT_FOR_SECS);
-        Ok(rulesync_registry::removed_by_hand_times(&self.data)?
+        let times = rulesync_registry::removed_by_hand_times(&self.data)?;
+        let Some(manifest) = self.load_if_present()?.filter(|_| !times.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        // One no longer held in Wenlan has nothing to be put back from.
+        let held: BTreeSet<&PathBuf> = manifest
+            .master
+            .skills
+            .iter()
+            .flat_map(|skill| skill.locations.values().flatten())
+            .collect();
+        Ok(times
             .into_iter()
-            .filter(|(_, at)| *at >= oldest)
+            .filter(|(folder, at)| *at >= oldest && held.contains(folder))
             .filter_map(|(folder, at)| {
                 let name = folder.file_name()?.to_string_lossy().into_owned();
                 let parent = folder.parent()?;

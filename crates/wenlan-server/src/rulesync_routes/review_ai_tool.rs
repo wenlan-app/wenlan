@@ -244,7 +244,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         return Ok(None);
     };
     let mut only_changed_lines = false;
-    let (before, after) = if let Some(scope) = manifest.scope_reviews.get(&item.id) {
+    let (before, after) = if let Some(scope) = scope_reviews_on_card(&manifest, &item.id)?.first() {
         if item.answers.contains(&PullbackAction::Revert)
             && rulesync_layers::only_personal(base)? != scope.before
         {
