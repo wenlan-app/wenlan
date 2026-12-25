@@ -194,7 +194,7 @@ fn wrapped(answer: &str, mark: &str) -> String {
     match answer {
         "UNCLEAR" => format!("{mark} UNCLEAR"),
         _ => match answer.strip_prefix("RAW:") {
-            Some(raw) => raw.to_string(),
+            Some(raw) => raw.replace("{mark}", mark),
             None => format!("<<<{mark} NEW TEXT\n{answer}\n{mark}>>>"),
         },
     }
@@ -505,11 +505,10 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
         // Not in the asked form, or text outside the markers.
         (Ok("RAW:The launch is on Tuesday."), "fix_no_answer"),
         (
-            Ok("RAW:Sure!\n<<<x NEW TEXT\nThe launch is on Tuesday.\nx>>>"),
+            Ok("RAW:Sure!\n<<<{mark} NEW TEXT\nThe launch is on Tuesday.\n{mark}>>>"),
             "fix_no_answer",
         ),
         // The note itself, as the answer.
-        (Ok("It moved to Tuesday."), "fix_answer_too_long"),
     ];
     for (answer, code) in cases {
         let model = Fake {
@@ -608,7 +607,7 @@ fn the_answer_is_cut_to_fit_the_stretch_in_one_order() {
     ];
     for (selected, answer, after, expected) in cases {
         assert_eq!(
-            super::usable_answer(selected, answer, "", after, "note"),
+            super::usable_answer(selected, answer, "", after),
             expected.map(str::to_string),
             "{selected:?} -> {answer:?}"
         );
@@ -673,9 +672,16 @@ fn only_an_answer_inside_the_markers_is_read() {
         read("\r\n<<<abc123 NEW TEXT\r\nTwo\r\nlines\r\nabc123>>>\r\n", m),
         Ok("Two\nlines".into())
     );
+    assert_eq!(
+        read("<<<abc123 NEW TEXT \nTuesday\nabc123>>>", m),
+        Ok("Tuesday".into())
+    );
     for unclear in [
         "abc123 UNCLEAR",
         "UNCLEAR\n",
+        "UNCLEAR.",
+        "**UNCLEAR**",
+        "abc123 UNCLEAR\nThe note does not say which day.",
         "<<<abc123 NEW TEXT\nUNCLEAR\nabc123>>>",
     ] {
         assert_eq!(read(unclear, m), Err(Code::FixNoteUnclear), "{unclear:?}");
@@ -694,27 +700,36 @@ fn only_an_answer_inside_the_markers_is_read() {
 
 #[test]
 fn an_answer_that_reads_its_neighbours_twice_does_not_fit() {
-    use super::repeats_neighbours as twice;
-    // (selected, answer, line before, line after)
-    assert!(twice("new logo", "the new logo", "Keep the ", " for now."));
-    assert!(twice(
-        "two weeks",
-        "two weeks for now",
-        "Stay ",
-        " for now."
-    ));
-    assert!(twice("大廳", "我們在主大廳", "我們在", "集合。"));
-    assert!(twice("大廳", "主大廳集合", "在", "集合。"));
-    // The selection already had them, or nothing repeats.
-    assert!(!twice("the old logo", "the new logo", "Keep ", " for now."));
-    assert!(!twice("Monday", "Tuesday", "on ", "."));
-    assert!(!twice(
-        "on Monday",
-        "on Tuesday",
-        "The launch is ",
-        " at noon."
-    ));
-    // One Chinese character is not enough to tell.
-    assert!(!twice("下午", "在下午", "在", "開會。"));
-    assert!(!twice("週一", "週二", "在", "開會。"));
+    // (selected, answer, line before, line after, refused)
+    let cases = [
+        ("new logo", "the new logo", "Keep the ", " for now.", true),
+        ("two weeks", "two weeks for", "Stay ", " for now.", true),
+        ("下午", "在下午", "我們在", "開會。", true),
+        ("大廳", "主大廳集", "在", "集合。", true),
+        // The selection already had it, or nothing repeats.
+        ("the old logo", "the new logo", "Keep ", " for now.", false),
+        ("Monday", "Tuesday", "The launch is on ", ".", false),
+        ("週一", "週二", "在", "開會。", false),
+        // A mark between the word and the stretch: nothing is compared.
+        (
+            "It is slow.",
+            "Notion is slow.",
+            "We use Notion. ",
+            "",
+            false,
+        ),
+        ("Open", "Done", "| Done | ", " |", false),
+        ("12", "11", "2026-11-", "", false),
+    ];
+    for (selected, answer, before, after, refused) in cases {
+        let got = super::usable_answer(selected, answer, before, after);
+        assert_eq!(
+            got == Err(Code::FixAnswerTooLong),
+            refused,
+            "{selected:?} -> {answer:?}: {got:?}"
+        );
+        if !refused {
+            assert!(got.is_ok(), "{selected:?} -> {answer:?}: {got:?}");
+        }
+    }
 }

@@ -229,7 +229,7 @@ pub(super) async fn fix_with(
     } else {
         answer
     };
-    let replacement = usable_answer(&req.text, &answer, line_before, line_after, req.note.trim())
+    let replacement = usable_answer(&req.text, &answer, line_before, line_after)
         .map_err(|code| fix_error(code, current))?;
 
     // Claude Code can take minutes: everything is checked again now, so a
@@ -461,19 +461,29 @@ fn prompt(mark: &str, before: &str, selected: &str, after: &str, note: &str) -> 
 fn marked_answer(answer: &str, mark: &str) -> Result<String, Code> {
     let answer = answer.replace("\r\n", "\n");
     let answer = answer.trim();
-    // Claude Code often leaves the mark off this one line: either way it
-    // is not page text, so nothing of it can be saved.
-    let unclear = |text: &str| text == "UNCLEAR" || text == format!("{mark} UNCLEAR");
-    if unclear(answer) {
-        return Err(Code::FixNoteUnclear);
-    }
-    let inner = answer
-        .strip_prefix(&format!("<<<{mark} NEW TEXT\n"))
+    let new_text = format!("<<<{mark} NEW TEXT");
+    let Some(rest) = answer.strip_prefix(&new_text) else {
+        // Lenient only toward not saving: "UNCLEAR.", "**UNCLEAR**", the
+        // line with or without the mark, and with a comment after it.
+        let line = answer.strip_prefix(mark).unwrap_or(answer).trim_start();
+        let word = line.trim_start_matches(['*', '_']);
+        let unclear = word
+            .strip_prefix("UNCLEAR")
+            .is_some_and(|after| !after.starts_with(char::is_alphanumeric));
+        return Err(if unclear {
+            Code::FixNoteUnclear
+        } else {
+            Code::FixNoAnswer
+        });
+    };
+    let inner = rest
+        .trim_start_matches([' ', '\t'])
+        .strip_prefix('\n')
         .and_then(|rest| rest.strip_suffix(&format!("{mark}>>>")))
         .map(|inner| inner.strip_suffix('\n').unwrap_or(inner))
         .filter(|inner| !inner.contains(mark))
         .ok_or(Code::FixNoAnswer)?;
-    if unclear(inner.trim()) {
+    if inner.trim().trim_matches(['*', '_', '.']) == "UNCLEAR" {
         return Err(Code::FixNoteUnclear);
     }
     Ok(inner.to_string())
@@ -486,7 +496,6 @@ fn usable_answer(
     answer: &str,
     line_before: &str,
     line_after: &str,
-    note: &str,
 ) -> Result<String, Code> {
     // 1. Trim.
     let core = selected.trim();
@@ -537,11 +546,8 @@ fn usable_answer(
     {
         return Err(Code::FixAnswerTooLong);
     }
-    // 6. Put in place, it reads the neighbouring words twice, or it is the
-    // note itself: it does not fit.
-    if repeats_neighbours(core, &answer, line_before, line_after)
-        || answer.to_lowercase() == note.to_lowercase()
-    {
+    // 6. Put in place, it reads a neighbouring word twice: it does not fit.
+    if repeats_neighbours(core, &answer, line_before, line_after) {
         return Err(Code::FixAnswerTooLong);
     }
     let lead = &selected[..selected.len() - selected.trim_start().len()];
@@ -549,54 +555,44 @@ fn usable_answer(
     Ok(format!("{lead}{answer}{trail}"))
 }
 
-/// Words to compare, lower-cased and without edge punctuation; a Chinese,
-/// Japanese or Korean character is a word of its own.
-fn words(text: &str) -> Vec<(String, bool)> {
-    let wide = |c: char| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff);
-    let mut out = Vec::new();
-    let mut word = String::new();
-    for c in text.chars() {
-        if wide(c) || !c.is_alphanumeric() {
-            if !word.is_empty() {
-                out.push((std::mem::take(&mut word).to_lowercase(), false));
-            }
-            if wide(c) {
-                out.push((c.to_string(), true));
-            }
-        } else {
-            word.push(c);
-        }
-    }
-    if !word.is_empty() {
-        out.push((word.to_lowercase(), false));
-    }
-    out
+/// A Chinese, Japanese or Korean character: a word of its own.
+fn wide(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff)
 }
 
-/// Whether the answer starts with the words right before the stretch, or
-/// ends with the words right after it, when the stretch itself does not:
-/// put in place, those words would be read twice ("keep the the new logo").
-/// Two or more characters count for Chinese, one word otherwise.
+/// The one word (or wide character) `text` starts with, lower-cased; none
+/// when it starts with anything else.
+fn first_unit(text: &str) -> Option<String> {
+    let first = text.chars().next()?;
+    if wide(first) {
+        return Some(first.to_string());
+    }
+    let word: String = text
+        .chars()
+        .take_while(|c| c.is_alphanumeric() && !wide(*c))
+        .collect();
+    (!word.is_empty()).then(|| word.to_lowercase())
+}
+
+/// The one word (or wide character) `text` ends with; see [`first_unit`].
+fn last_unit(text: &str) -> Option<String> {
+    let reversed: String = text.chars().rev().collect();
+    first_unit(&reversed).map(|unit| unit.chars().rev().collect())
+}
+
+/// Whether the answer, put in place, reads the word that touches the
+/// stretch twice ("keep the [old logo]" -> "the new logo"): the answer
+/// starts with the word right before the stretch, or ends with the word
+/// right after it, and the stretch itself did not. Only spaces may stand
+/// between that word and the stretch; any other mark between, or a line
+/// end, and nothing is compared.
 fn repeats_neighbours(selected: &str, answer: &str, line_before: &str, line_after: &str) -> bool {
-    let (sel, ans) = (words(selected), words(answer));
-    // Source numbers next to the stretch stay where they are: not words.
-    let (before, after) = (
-        words(trailing_numbers(line_before).0),
-        words(leading_numbers(line_after).0),
-    );
-    let enough = |run: &[(String, bool)]| run.len() >= if run.iter().all(|w| w.1) { 2 } else { 1 };
-    let same = |a: &[(String, bool)], b: &[(String, bool)]| {
-        a.iter().map(|w| &w.0).eq(b.iter().map(|w| &w.0))
+    let before = last_unit(line_before.trim_end_matches(' '));
+    let after = first_unit(line_after.trim_start_matches(' '));
+    let twice = |touching: Option<String>, of: fn(&str) -> Option<String>| {
+        touching.is_some() && of(answer) == touching && of(selected) != touching
     };
-    let leads = |text: &[(String, bool)], n: usize| {
-        text.len() >= n && same(&text[..n], &before[before.len() - n..])
-    };
-    let trails = |text: &[(String, bool)], n: usize| {
-        text.len() >= n && same(&text[text.len() - n..], &after[..n])
-    };
-    (1..=before.len())
-        .any(|n| enough(&before[before.len() - n..]) && leads(&ans, n) && !leads(&sel, n))
-        || (1..=after.len()).any(|n| enough(&after[..n]) && trails(&ans, n) && !trails(&sel, n))
+    twice(before, first_unit) || twice(after, last_unit)
 }
 
 /// Whether `text` ends a sentence: its last mark, past closing brackets,
@@ -720,8 +716,8 @@ fn fix_error(code: Code, current_version: Option<i64>) -> ServerError {
         ),
         Code::FixNoteUnclear => (
             S::UNPROCESSABLE_ENTITY,
-            "Claude Code needs to know what should change. Say it in a few words, like \
-             \"it moved to Tuesday\".",
+            "Claude Code needs to know what should change, so nothing was changed. Say it in a \
+             few words, like \"it moved to Tuesday\".",
         ),
         Code::FixAnswerUnchanged => (
             S::UNPROCESSABLE_ENTITY,
