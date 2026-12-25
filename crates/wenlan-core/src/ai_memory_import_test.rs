@@ -184,7 +184,7 @@ fn a_newer_codex_folder_is_read_beside_the_older_one() {
     write(
         &chat,
         &format!(
-            "thread_id: 1\nupdated_at: 2026-12-20T10:05:00+00:00\ncwd: {}\ngit_branch: main\n\n\
+            "thread_id: 1\nupdated_at: 2026-12-20T10:05:00+00:00\ncwd: {}\ngit_branch: me@example.com\n\n\
              {about} {decision} That was saved in Wenlan as mem_0a1b2c3d4e5f.\n",
             studio.display()
         ),
@@ -238,8 +238,17 @@ fn a_secret_leaves_the_whole_chat_out() {
             .join(".codex/memories_v2/rollout_summaries/chat.md"),
         &format!("thread_id: 1\ncwd: /work/me@example.com\n\nThey showed a key. Mail a@example.com about {begin} MIIE.\n\nThen came the rest -----END PRIVATE KEY----- at last.\n"),
     );
+    // Without its header lines, the first paragraph is checked too.
+    write(
+        &tmp.path()
+            .join(".codex/memories_v2/rollout_summaries/bare.md"),
+        &format!("They showed a key about {begin} MIIE. Then came the rest -----END PRIVATE KEY----- at last.\n\nThey chose Fridays for the letter.\n"),
+    );
     let found = scan(&roots(tmp.path()));
-    assert!(found.len() == 1 && found[0].sensitive, "{found:?}");
+    assert!(
+        found.len() == 2 && found.iter().all(|m| m.sensitive),
+        "{found:?}"
+    );
 }
 
 #[test]

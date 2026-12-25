@@ -287,7 +287,10 @@ fn file_items(
         } else if path.parent().is_some_and(|d| d.ends_with(CODEX_CHATS)) {
             // Whole, so it is left out whole: a split could cut a secret in
             // two. The lines before the first blank one only name the chat.
-            let body = raw.split_once("\n\n").map_or(raw, |(_, body)| body);
+            let body = match raw.split_once("\n\n") {
+                Some((header, body)) if only_metadata(header) => body,
+                _ => raw,
+            };
             if looks_sensitive(body) {
                 return vec![(body.to_string(), None)];
             }
