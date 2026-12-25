@@ -3721,14 +3721,15 @@ pub fn is_person_like(entity_type: &str) -> bool {
 /// True iff `WENLAN_MAGNITUDE_FUSION` is set to a truthy value
 /// (`1`, `true`, or `yes`, case-insensitive). OPT-IN: when unset or falsey,
 /// `search_memory`'s FTS channel keeps the legacy rank-only RRF term
-/// `fts_weight/(rrf_k+rank)` (byte-identical default behavior).
+/// `share/(rrf_k+rank)`, where `share` is the row's word weight
+/// (`retrieval::ranking`).
 ///
 /// When enabled, the FTS channel preserves BM25 magnitude: the raw-negative
 /// FTS5 bm25 captured into `SearchResult::score` is negated, min-max normalized
-/// across the FTS result set, and contributed as `fts_weight * norm / rrf_k`. The
+/// across the FTS result set, and contributed as `share * norm / rrf_k`. The
 /// constant-`rrf_k` divisor scale-matches the vector channel (max `1.0/rrf_k`) so
 /// the FTS channel keeps the same relative weight the rank-only term gave it (max
-/// `fts_weight/rrf_k`) instead of overwhelming vector, while the normalized
+/// `share/rrf_k`) instead of overwhelming vector, while the normalized
 /// magnitude differentiates strong vs weak matches. This fixes the discard
 /// asymmetry where the vector channel already weights by cosine magnitude but the
 /// FTS channel threw its bm25 magnitude away.
@@ -30327,11 +30328,11 @@ impl MemoryDB {
 
         // --- FTS search ---
         let mut fts_results: Vec<SearchResult> = Vec::new();
-        // True when the first (all-words) query matched, false when only the
-        // relaxed-OR fallback did. Feeds `selective_fts_weight` below.
-        let mut fts_all_words_matched = false;
+        // For each row of `fts_results`, its share of the query's word rarity:
+        // the row's weight in the fusion below.
+        let mut fts_shares: Vec<f32> = Vec::new();
         {
-            // Renumber placeholders: ?1 = query, ?2 = limit, ?3.. = filters
+            // Renumber placeholders: ?1 = rowids, ?2 = limit, ?3.. = filters
             let mut fts_where_parts: Vec<String> = Vec::new();
             let mut param_idx = 3usize;
             for cond in &filter_conditions {
@@ -30352,6 +30353,8 @@ impl MemoryDB {
                 format!(" AND {}", fts_where_parts.join(" AND "))
             };
 
+            // ?1 holds the matching rowids, best first; `place` is the position
+            // in that list.
             let fts_sql = format!(
                 "SELECT c.id, c.content, c.source, c.source_id, c.title, c.summary, c.url,
                         c.chunk_index, c.last_modified, c.chunk_type, c.language, c.byte_start,
@@ -30360,45 +30363,34 @@ impl MemoryDB {
                         c.entity_id, c.quality, c.is_recap, c.supersede_mode,
                         c.structured_fields, c.retrieval_cue, c.source_text,
                         c.version, c.pending_revision,
-                        fts.rank,
+                        hit.place,
                         c.importance, c.event_date, c.content_hash
-                 FROM memories_fts fts
-                 JOIN memories c ON fts.rowid = c.rowid
-                 WHERE memories_fts MATCH ?1 {} {}
-                 ORDER BY fts.rank
-                 LIMIT ?2",
-                supersedes_exclusion, fts_extra
+                 FROM (SELECT c.rowid AS id, w.key AS place
+                         FROM json_each(?1) w
+                        CROSS JOIN memories c ON c.rowid = w.value
+                        WHERE 1=1 {supersedes_exclusion} {fts_extra}
+                        ORDER BY w.key
+                        LIMIT ?2) hit
+                 CROSS JOIN memories c ON c.rowid = hit.id
+                 ORDER BY hit.place"
             );
 
-            // Try AND matching first (implicit FTS5 default), fall back to OR
-            // if no results. OR matching broadens recall for multi-word queries
-            // where no single document contains all terms.
-            //
-            // When hardening is enabled: sanitize to neutralize FTS5 operators;
-            // skip the FTS block entirely for overlong queries (>128 tokens) so
-            // RRF degrades to vector-only by construction.
-            use crate::retrieval::fts_query::{
-                build_relaxed_or, fts_length_exceeded, fts_recall_hardening_enabled,
-                sanitize_fts_query, stopwords,
-            };
-            let fts_queries: Vec<String> = if fts_recall_hardening_enabled() {
-                if fts_length_exceeded(query, 128) {
-                    vec![] // skip FTS; vector-only path
-                } else {
-                    let mut v = vec![sanitize_fts_query(query)];
-                    if let Some(or) = build_relaxed_or(query, stopwords()) {
-                        v.push(or);
-                    }
-                    v
-                }
+            // Any word may match; a row's rare words then decide its place and
+            // weight. Overlong queries (>128 tokens) stay vector-only.
+            let word_hits = if crate::retrieval::fts_query::fts_length_exceeded(query, 128) {
+                Vec::new()
             } else {
-                // Flag OFF: exact legacy path (byte-identical)
-                vec![query.to_string(), Self::fts_or_query(query)]
+                crate::retrieval::ranking::rows_by_word_rarity(&conn, query)
+                    .await
+                    .unwrap_or_else(|e| {
+                        log::warn!("[memory_db] memory FTS search failed: {}", e);
+                        Vec::new()
+                    })
             };
-
-            for (attempt, fts_query) in fts_queries.iter().enumerate() {
+            if !word_hits.is_empty() {
+                let rowids: Vec<i64> = word_hits.iter().map(|hit| hit.rowid).collect();
                 let mut params: Vec<libsql::Value> = vec![
-                    libsql::Value::Text(fts_query.clone()),
+                    libsql::Value::Text(serde_json::json!(rowids).to_string()),
                     libsql::Value::Integer(fetch_limit),
                 ];
                 params.extend(filter_values.clone());
@@ -30413,18 +30405,19 @@ impl MemoryDB {
                                 break;
                             }
                         };
-                        let rank: f64 = row.get(30).unwrap_or(0.0);
-                        if let Ok(result) = Self::row_to_search_result(&row, rank as f32) {
+                        let place: i64 = row.get(30).unwrap_or(-1);
+                        let Some(hit) = usize::try_from(place).ok().and_then(|p| word_hits.get(p))
+                        else {
+                            continue;
+                        };
+                        if let Ok(result) = Self::row_to_search_result(&row, hit.bm25) {
+                            fts_shares.push(hit.share);
                             fts_results.push(result);
                         }
                     },
                     Err(e) => {
                         log::warn!("[memory_db] memory FTS search failed: {}", e);
                     }
-                }
-                if !fts_results.is_empty() {
-                    fts_all_words_matched = attempt == 0;
-                    break; // AND matched, no need for OR fallback
                 }
             }
         }
@@ -30449,21 +30442,6 @@ impl MemoryDB {
             result_map.entry(result.id.clone()).or_insert(result);
         }
 
-        // FTS weight: downweight keyword signal to reduce noise from keyword-heavy
-        // negatives that share surface terms but are semantically wrong.
-        let fts_weight = scoring.map(|s| s.fts_weight).unwrap_or(0.2);
-        // A query whose words appear together in only a few rows (a rare name,
-        // code or term) is an exact lookup: those rows get the full keyword
-        // weight. Otherwise a row only the keyword channel found can never
-        // outrank the vector pool once the library outgrows that pool.
-        let fts_channel_weight = crate::retrieval::fts_query::selective_fts_weight(
-            fts_weight,
-            fts_all_words_matched,
-            fts_results.len(),
-            limit,
-            crate::retrieval::fts_query::selective_fts_weight_enabled(),
-        );
-
         if magnitude_fusion_enabled() {
             // Magnitude-preserving FTS fusion (WENLAN_MAGNITUDE_FUSION).
             // FOOTGUN: `result.score` here holds the RAW NEGATIVE FTS5 bm25
@@ -30473,21 +30451,21 @@ impl MemoryDB {
             // channel and sink strong matches.
             let mags: Vec<f32> = fts_results.iter().map(|r| fts_magnitude(r.score)).collect();
             let norms = normalize_fts_magnitudes(&mags);
-            for (result, norm) in fts_results.into_iter().zip(norms) {
+            for ((result, norm), share) in fts_results.into_iter().zip(norms).zip(fts_shares) {
                 // Scale the normalized bm25 magnitude to the vector channel's
                 // range by dividing by the CONSTANT rrf_k (not rrf_k+rank — rank
                 // already correlates with magnitude, so dividing by it too would
                 // double-count and neuter the magnitude signal). Max contribution
-                // `fts_weight/rrf_k` equals the rank-only term's max, preserving
+                // `share/rrf_k` equals the rank-only term's max, preserving
                 // the FTS/vector scale balance (vector max `1.0/rrf_k`) while the
                 // normalized magnitude differentiates strong vs weak matches.
-                let rrf_score = cw.fts * fts_channel_weight * norm / rrf_k;
+                let rrf_score = cw.fts * share * norm / rrf_k;
                 *score_map.entry(result.id.clone()).or_default() += rrf_score;
                 result_map.entry(result.id.clone()).or_insert(result);
             }
         } else {
-            for (rank, result) in fts_results.into_iter().enumerate() {
-                let rrf_score = cw.fts * fts_channel_weight / (rrf_k + rank as f32);
+            for (rank, (result, share)) in fts_results.into_iter().zip(fts_shares).enumerate() {
+                let rrf_score = cw.fts * share / (rrf_k + rank as f32);
                 *score_map.entry(result.id.clone()).or_default() += rrf_score;
                 result_map.entry(result.id.clone()).or_insert(result);
             }
@@ -30886,11 +30864,11 @@ impl MemoryDB {
         // even when it's irrelevant garbage. Instead, divide by the theoretical best-case RRF
         // score so genuinely good matches score high and poor matches score low.
         {
-            // Theoretical best-case base score: vector best `1.0/rrf_k` (similarity
-            // 1.0 at rank 0) + FTS best `fts_weight/rrf_k` (norm 1.0 at rank 0).
-            // Magnitude fusion keeps the FTS rank divisor, so this ceiling holds
-            // for both flag states — no saturation, byte-identical when OFF.
-            let theoretical_max_rrf = (1.0 + fts_weight) / rrf_k;
+            // Best meaning match (`1.0/rrf_k`) plus a middling word match
+            // (0.2). A strong word match weighs up to 1.0 and can reach the cap
+            // of 1.0 below; the order is already set, and other results keep
+            // the score they had when every word match weighed 0.2.
+            let theoretical_max_rrf = (1.0 + 0.2) / rrf_k;
             let eff_confirm = scoring.map(|s| s.confirmation_boost).unwrap_or(2.5);
             let eff_space = scoring.map(|s| s.domain_boost).unwrap_or(1.5);
             let peak_multiplier = eff_confirm * eff_space;

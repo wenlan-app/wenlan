@@ -40500,6 +40500,27 @@ async fn search_memory_finds_rare_word_in_old_note_beyond_vector_pool() {
         "the only note containing the rare word must rank first; got {:?}",
         results.iter().map(|r| &r.source_id).collect::<Vec<_>>()
     );
+
+    // The same rare word inside a question whose other words fill the library.
+    let results = db
+        .search_memory(
+            "which list from the planning notes had the Quillnorbet stove",
+            10,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        results.first().map(|r| r.source_id.as_str()),
+        Some("vault::notes/old-trip.md::0"),
+        "common words in the question must not bury the rare one; got {:?}",
+        results.iter().map(|r| &r.source_id).collect::<Vec<_>>()
+    );
 }
 
 /// With hardening ON, an overlong query (>128 tokens) must succeed (Ok)
