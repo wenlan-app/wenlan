@@ -222,7 +222,7 @@ fn a_newer_codex_folder_is_read_beside_the_older_one() {
 
 #[test]
 fn a_chinese_chat_summary_is_split_too() {
-    let facts = chat_facts("用户在做通讯。他们决定每周五发。已在 Wenlan 保存为 mem_0a1b2c3d4e5f。");
+    let facts = chat_facts("用户在做通讯。他们决定每周五发。已在 Wenlan 保存为mem_0a1b2c3d4e5f。");
     assert_eq!(
         facts,
         ["用户在做通讯。", "他们决定每周五发。\n(用户在做通讯。)"]
@@ -236,7 +236,7 @@ fn a_secret_leaves_the_whole_chat_out() {
     write(
         &tmp.path()
             .join(".codex/memories_v2/rollout_summaries/chat.md"),
-        &format!("They showed a key. Mail a@example.com about {begin} MIIE. Then came the rest -----END PRIVATE KEY----- at last.\n"),
+        &format!("thread_id: 1\ncwd: /work/me@example.com\n\nThey showed a key. Mail a@example.com about {begin} MIIE.\n\nThen came the rest -----END PRIVATE KEY----- at last.\n"),
     );
     let found = scan(&roots(tmp.path()));
     assert!(found.len() == 1 && found[0].sensitive, "{found:?}");

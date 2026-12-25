@@ -285,6 +285,12 @@ fn file_items(
             items.retain(|(text, _)| !read_in_wenlan(text));
             items
         } else if path.parent().is_some_and(|d| d.ends_with(CODEX_CHATS)) {
+            // Whole, so it is left out whole: a split could cut a secret in
+            // two. The lines before the first blank one only name the chat.
+            let body = raw.split_once("\n\n").map_or(raw, |(_, body)| body);
+            if looks_sensitive(body) {
+                return vec![(body.to_string(), None)];
+            }
             codex_items(raw, names)
                 .into_iter()
                 .flat_map(|(chat, cwd)| {
@@ -326,10 +332,6 @@ fn before_index(raw: &str) -> &str {
 /// the conversation was about, so it travels with every other one, after it,
 /// as in [`topic_memories`].
 fn chat_facts(chat: &str) -> Vec<String> {
-    // Whole, so it is left out whole: a split could cut a secret in two.
-    if looks_sensitive(chat) {
-        return vec![chat.to_string()];
-    }
     let mut sentences: Vec<&str> = Vec::new();
     for span in crate::rulesync_adopt::sentences(chat, 0) {
         let mut rest = &chat[span];
@@ -361,7 +363,7 @@ fn chat_facts(chat: &str) -> Vec<String> {
 /// saved there: not a new fact (UX-MEM-5).
 fn read_in_wenlan(text: &str) -> bool {
     static FROM_WENLAN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"wenlan://|\bmem_[0-9a-f]{8,}").expect("the pattern is valid")
+        regex::Regex::new(r"wenlan://|mem_[0-9a-f]{8,}").expect("the pattern is valid")
     });
     FROM_WENLAN.is_match(text)
 }
