@@ -756,7 +756,7 @@ async fn unchanged_save_recreates_missing_projection_without_new_history_or_vers
     assert_projection_matches_page(&root, &db, &after);
 }
 
-/// This runs one page save inside another, the deepest path a save has, and a
+/// This runs one page save inside another, one of a save's deepest paths, and a
 /// Windows debug build once ran out of its 2 MiB thread stack here. Windows
 /// is not tested on every PR and Linux came within 22 KiB unnoticed, so this
 /// runs with less room than a real thread has.
