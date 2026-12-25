@@ -192,13 +192,27 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     await waitFor(() => expect(screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile")).toHaveLength(1));
   });
 
-  it("UX-FIND-4: the hosted team's side lists the skills shared with it and the offers, none of the owner's own", async () => {
+  it("UX-FIND-4: on the hosted team's side a failed read of the skills says so, with Retry, not that there are none", async () => {
+    let fail = true;
+    mount("ownerteamskills", (command, _args, next) => command === "rules_setup_held_skills" ? (fail ? Promise.reject(new Error("read failed")) : next()) : undefined,
+      teamSide({ key: "hosted", hosted: true, host: null, name: "Harbor" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t read the skills you share with the team.");
+    expect(screen.queryByText("No skills yet")).toBeNull();
+    fail = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await skillTiles().findByRole("button", { name: "Open changelog" })).toBeInTheDocument();
+  });
+
+  it("UX-FIND-4: the hosted team's side lists the owner's skills shared with it, the offers and the ones no longer held, and no other", async () => {
     mount("ownerteamskills", undefined, teamSide({ key: "hosted", hosted: true, host: null, name: "Harbor" }));
-    expect(await skillTiles().findByRole("button", { name: "Open old-standup, Team: Harbor · Everywhere" })).toBeInTheDocument();
-    expect(skillTiles().queryByRole("button", { name: "Open changelog" })).toBeNull();
-    const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile")];
-    expect(tiles.length).toBeGreaterThan(0);
-    expect(tiles.every((tile) => tile.hasAttribute("data-team"))).toBe(true);
+    const changelog = await skillTiles().findByRole("button", { name: "Open changelog" });
+    await waitFor(() => expect(tagsOf(changelog)).toEqual(["Team: Harbor · Everywhere", "Changed since shared"]));
+    expect(skillTiles().getByRole("button", { name: "Open old-standup, Team: Harbor · Everywhere" })).toBeInTheDocument();
+    // Every tile is one the team has.
+    const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll<HTMLElement>(".skills-list-tile")];
+    expect(tiles.every((tile) => [...tile.querySelectorAll(".skills-tile-tag")].some((tag) => tag.textContent?.startsWith("Team: Harbor")))).toBe(true);
+    expect(skillTiles().getByRole("button", { name: /^All · \d+$/ })).not.toHaveAccessibleName("All · 39");
   });
 
   it("UX-FIND-4: a team with no skills says how one gets there; while the team loads, none of the person's own show", async () => {

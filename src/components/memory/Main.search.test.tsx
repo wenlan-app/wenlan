@@ -1673,7 +1673,7 @@ describe("Main search", () => {
       { action: { label: "Go to Private", onClick: expect.any(Function) } },
     );
     expect(error.mock.calls[0]![0]).not.toMatch(/no Space/);
-    (error.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
+    (error.mock.calls[0]![1] as unknown as { action: { onClick: () => void } }).action.onClick();
     expect(setScope).toHaveBeenCalledWith("private");
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
     error.mockRestore();
