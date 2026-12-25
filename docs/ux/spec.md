@@ -88,6 +88,66 @@ intent and spec"); every change is checked against these:
 - Done means visible on the real setup and checked by an independent agent;
   a merged PR alone is not done.
 
+### Our promises to users
+
+Qi-Xuan, 2026-12-25: "Check against the core promises we vow for our users" and
+"We should keep the promises somewhere in our product spec, so agents know the
+high-level goal to check against".
+
+These are what the README and website tell people. Before proposing, building or
+reviewing something a person would notice, say which promise it serves and check
+it breaks none. The daily product review marks each one kept, partly kept or not
+kept, with proof from real use; one it could not try is "unchecked", never kept.
+A promise that is not kept is fixed, or Qi-Xuan changes the public words. The
+README, the website and this list change together. "Planned" rules below say what
+is not built yet.
+
+1. **Tell one agent, and the others know it.** What a person told any of their AI
+   tools is there in the next one. It comes from three places together: the
+   tools' own memories, what Wenlan saved, and the pages made from both.
+   - Kept when: a decision told to one tool is found, used and cited by another,
+     without the person repeating it.
+   - Broken when: it sits in one tool's notes, or the other tool gives the old
+     answer.
+2. **It remembers your decisions.** A decision is saved with its reason and where
+   it came from, and comes back when it matters.
+   - Kept when: asked weeks later in other words, the tool gives the latest
+     decision and its source.
+   - Broken when: it is saved but not found, or a replaced decision is given as
+     the current one.
+3. **Pages stay current with their sources.** When a decision or a source
+   changes, every page that relied on it catches up. With automatic Steep Wenlan
+   updates them; without it, Wenlan flags them and the person's AI tool can.
+   - Kept when: after a change, no page still states the old answer unflagged,
+     and sentences the change did not touch are as they were.
+   - Broken when: one page is fixed and another still says the old thing.
+4. **Weak sources are marked.** Each cited sentence is checked against its
+   source, and a weak match says so. This is a check, not a guarantee that the
+   sentence is right.
+   - Kept when: the person can open the source of any cited sentence, and one
+     its source does not support is marked.
+   - Broken when: an unsupported sentence looks as trustworthy as a checked one.
+5. **Set a rule or skill once, and every connected tool has it.** Nobody presses
+   anything to make that happen.
+   - Kept when: a rule or skill added or changed in one tool is in the others,
+     and the newest wins when two differ.
+   - Broken when: a tool is missing one, or has an old copy, and the person was
+     not told.
+6. **You can go back.** The person sees what changed and who changed it, and can
+   undo it.
+   - Kept when: an earlier version of a page comes back with its sources, and a
+     rule or skill change Wenlan made can be undone from where it is shown.
+   - Broken when: a change by an AI tool or Wenlan leaves no trace or no way back.
+7. **It stays on your computer.** Pages are Markdown files and memories a
+   database, both on the person's computer. Personal memories never reach a team
+   unless the person shares them.
+   - Kept when: the library leaves only through something the person turned on
+     or a tool they connected, and `docs/PRIVACY.md` lists every way, small
+     exceptions included (a web image in a page loads from its host). A cloud AI
+     tool sends what it reads to its provider, and we say so.
+   - Broken when: anything of theirs is sent that they did not choose or that we
+     did not say.
+
 ## The whole experience
 
 You only think, in your own AI tool. Wenlan steeps the conversations into
