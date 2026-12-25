@@ -30747,6 +30747,18 @@ impl MemoryDB {
             final_results.retain(|r| seen_sources.insert(r.source_id.clone()));
         }
 
+        // Both checks below compare every pair of results, so each text is read
+        // once here. A source id occurs only once from here on.
+        let bigrams: HashMap<String, HashSet<(char, char)>> = final_results
+            .iter()
+            .map(|r| {
+                (
+                    r.source_id.clone(),
+                    crate::contradiction::bigrams(&r.content),
+                )
+            })
+            .collect();
+
         // Content-based dedup: if a recap overlaps heavily with an original, drop the recap.
         // Uses bigram Jaccard similarity (0.5 threshold — lower than capture dedup because
         // recaps reformulate content rather than copy it verbatim).
@@ -30764,9 +30776,9 @@ impl MemoryDB {
                     if !final_results[i].is_recap && !final_results[j].is_recap {
                         continue;
                     }
-                    let sim = crate::contradiction::bigram_jaccard(
-                        &final_results[i].content,
-                        &final_results[j].content,
+                    let sim = crate::contradiction::bigram_overlap(
+                        &bigrams[&final_results[i].source_id],
+                        &bigrams[&final_results[j].source_id],
                     );
                     if sim > 0.5 {
                         // Drop the lower-scoring one (j, since results are sorted by score desc)
@@ -30797,9 +30809,9 @@ impl MemoryDB {
                     if drop_indices.contains(&j) {
                         continue;
                     }
-                    let sim = crate::contradiction::bigram_jaccard(
-                        &final_results[i].content,
-                        &final_results[j].content,
+                    let sim = crate::contradiction::bigram_overlap(
+                        &bigrams[&final_results[i].source_id],
+                        &bigrams[&final_results[j].source_id],
                     );
                     if sim > 0.92 {
                         // Drop the lower-scoring one (j, since results are sorted by score desc)
