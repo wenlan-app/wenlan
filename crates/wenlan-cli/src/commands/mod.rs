@@ -9,6 +9,7 @@ mod codex_hooks;
 pub mod curate;
 pub mod entities;
 pub mod export;
+pub mod fix;
 pub mod follow;
 pub mod handoff;
 pub mod held;

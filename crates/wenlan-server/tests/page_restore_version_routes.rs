@@ -1018,3 +1018,62 @@ async fn accepting_a_card_whose_source_was_deleted_clears_it() {
     let (status, body) = call(&page.router, Method::POST, &accept, None, Caller::Person).await;
     assert_ne!(status, StatusCode::CONFLICT, "{body}");
 }
+
+/// The text was on the page before, so a source that does not back it marks
+/// its citation and does not keep the page from going back.
+#[tokio::test]
+async fn restore_version_puts_back_text_its_sources_no_longer_back() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    page_with_my_line(&router, &db).await;
+    // The page as a whole is about its sources; the cited line is not in them.
+    let old = "Tokio runs async tasks on a runtime with a work-stealing scheduler.\n\n\
+               The Tokio runtime schedules async tasks with a work-stealing scheduler.\n\n\
+               Quarterly revenue tripled after the marketing launch [1].";
+    let id =
+        common::create_page_fixture(&db, "Tokio scheduler", old, None, &SOURCES, "distilled").await;
+    let before = db.get_page(&id).await.unwrap().unwrap();
+    let write = |content: &str| {
+        json!({
+            "content": content,
+            "source_memory_ids": SOURCES,
+            "expected_version": before.version,
+        })
+    };
+    let uri = format!("/api/pages/{id}");
+    let put = |body| call(&router, Method::PUT, &uri, Some(body), Caller::Agent);
+    let (status, body) = put(write(&format!("{old} Again."))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = put(write(&old.replace(
+        "Quarterly revenue tripled after the marketing launch",
+        "Tokio runs async tasks on a runtime",
+    )))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // One of them has been replaced since, so it is no longer read at all.
+    common::insert_memory(
+        &db,
+        "mem-restore-newer",
+        "Tokio runs async tasks on several threads.",
+        "memory",
+        Some("test"),
+        Some(SOURCES[0]),
+        false,
+        chrono::Utc::now().timestamp(),
+    )
+    .await;
+    let changed = db.get_page(&id).await.unwrap().unwrap();
+    let (status, body) = restore(
+        &router,
+        &id,
+        json!({"version": before.version, "expected_version": changed.version}),
+        Caller::Agent,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(after.content, old);
+    assert!(after.citations.iter().all(|c| c.status != "verified"));
+}
