@@ -480,7 +480,10 @@ impl MemoryDB {
             };
             let changed = citations
                 .iter_mut()
-                .fold(false, |any, citation| wait_for_a_reader(citation) || any);
+                .map(wait_for_a_reader)
+                .filter(|changed| *changed)
+                .count()
+                > 0;
             if changed {
                 old.push((id, json, serde_json::to_string(&citations)?));
             }
@@ -532,7 +535,10 @@ pub(super) async fn stamp_cited_versions(
     };
     let uncheck = citations
         .iter_mut()
-        .fold(false, |any, citation| wait_for_a_reader(citation) || any);
+        .map(wait_for_a_reader)
+        .filter(|changed| *changed)
+        .count()
+        > 0;
     if !uncheck && citations.iter().all(|c| c.cited_version.is_some()) {
         return Ok(Some(json.to_string()));
     }
