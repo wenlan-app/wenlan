@@ -99,7 +99,7 @@ mkdir -p "$HOME/wenlan-real-copy/product-check"
 RUNNING="$HOME/wenlan-real-copy/product-check/running"
 if ! (set -C; echo $$ >"$RUNNING") 2>/dev/null; then
   if kill -0 "$(cat "$RUNNING")" 2>/dev/null; then
-    echo "refusing: another product check is running (process $(cat "$RUNNING"))" >&2; exit 1
+    echo "refusing: another product check is running (process $(cat "$RUNNING")); if it is not, remove $RUNNING" >&2; exit 1
   fi
   echo $$ >"$RUNNING"
 fi

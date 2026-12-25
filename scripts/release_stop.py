@@ -40,7 +40,7 @@ def candidates(base):
     """Main's commits from base back, up to and including the last one that changed the product."""
     for sha in git("rev-list", "--first-parent", "--max-count=100", base).splitlines():
         yield sha
-        if not all(same_product(p) for p in git("diff", "--name-only", sha + "^1", sha).splitlines()):
+        if not all(same_product(p) for p in git("diff", "--name-only", "--no-renames", sha + "^1", sha).splitlines()):
             return
 
 

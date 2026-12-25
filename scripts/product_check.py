@@ -2108,7 +2108,11 @@ def since_release(runs, expected, before, nights):
             j = now.get(setup, {}).get(c)
             b = old.get(c)
             if not j or j["status"] == UNCHECKED:
-                not_run.add(c)
+                # A setup may lack what a check needs (two AI tools, say): then the last
+                # release has no result there either, and the other setup's one counts.
+                tried = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
+                if (b and b["status"] != UNCHECKED) or not tried:
+                    not_run.add(c)
             elif b and b["status"] != UNCHECKED:
                 if fell(b, j):
                     worse.add(c)

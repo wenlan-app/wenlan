@@ -242,7 +242,10 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(), runs()), ([], []))
         self.assertEqual(stops(runs(fresh={"asks": partly}), runs(fresh={"asks": partly})), ([], []))
         self.assertEqual(stops(runs(fresh={"keys": partly}), runs()), (["keys"], []))
-        self.assertEqual(stops(runs(fresh={"keys": unchecked}), runs(fresh={"keys": unchecked})), ([], ["keys"]))
+        self.assertEqual(stops(runs(fresh={"keys": unchecked}), runs()), ([], ["keys"]))
+        nowhere = {"fresh": {"keys": unchecked}, "your_setup": {"keys": unchecked}}
+        self.assertEqual(stops(runs(**nowhere), runs(**nowhere)), ([], ["keys"]))
+        self.assertEqual(stops(runs(fresh={"keys": unchecked}), runs(fresh={"keys": unchecked})), ([], []))
         # A check that is gone, or a flaw with nothing to compare it with, is not a pass.
         self.assertEqual(stops([dict(r, journeys={c: j for c, j in r["journeys"].items() if c != "keys"})
                                 for r in runs()], runs()), ([], ["keys"]))

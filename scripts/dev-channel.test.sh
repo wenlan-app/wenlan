@@ -727,7 +727,7 @@ log="$root/state/release-check.log"
 check "the release check tries the last release, then main's build against it" \
   '[ "$(wc -l <"$log")" -eq 2 ] && head -1 "$log" | grep -q -- "--fresh --your-setup --bin .*/last " \
    && ! head -1 "$log" | grep -q -- --publish \
-   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/current .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
    && grep -q "nothing worse since v0.0.9" <<<"$got"'
 touch "$root/state/no-post"
 check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'

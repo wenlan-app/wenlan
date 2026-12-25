@@ -22,7 +22,8 @@
 #   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
 #                                       check on main's build, in the background
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
-#                                       with the last release (about an hour)
+#                                       with the last release (about an hour;
+#                                       not between 1 and 5 AM)
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -1294,7 +1295,8 @@ check_scripts() {
 # release's published build and then on main's build, which gets the result.
 cmd_release_check() {
   local bin sha last out before embed made missing
-  bin="$BUILDS/current"
+  # The build itself, not the link: main may be updated during the hour.
+  bin="$BUILDS/$(link_name current)"
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$(link_name current)^{commit}" 2>/dev/null) \
     || die "cannot tell which commit main's build is; run update first"
   git -C "$SRC" fetch --quiet --tags origin main
@@ -1407,5 +1409,5 @@ case "${1:-}" in
   cleanup) cmd_cleanup ;;
   nightly) cmd_nightly ;;
   release-check) cmd_release_check ;;
-  *) sed -n '4,26p' "$0"; exit 2 ;;
+  *) sed -n '4,27p' "$0"; exit 2 ;;
 esac

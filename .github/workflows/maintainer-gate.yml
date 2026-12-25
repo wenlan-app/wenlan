@@ -70,6 +70,7 @@ jobs:
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
+          set -o pipefail  # or `tee` would turn every stop into a pass
           version="$(git show "$HEAD:version.txt")"
           [ "$version" != "$(git show "$BASE:version.txt")" ] || { echo "Not a release."; exit 0; }
           git show "$BASE:scripts/release_stop.py" >"$RUNNER_TEMP/release_stop.py"

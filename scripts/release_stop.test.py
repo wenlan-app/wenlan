@@ -63,6 +63,26 @@ class ReleaseStop(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn(rs.NOT_RUN, why)
 
+    def test_a_product_file_moved_into_the_docs_is_a_change(self):
+        self.marks[self.code] = [mark("success", GOOD)]
+        os.makedirs("docs")
+        self.sh("git", "mv", "crates/core/src/lib.rs", "docs/lib.rs")
+        self.commit("docs/a.md")
+        self.assertFalse(self.decide()[0])
+
+    def test_the_merge_queue_step_fails_when_this_says_no(self):
+        with open(os.path.join(HERE, "..", ".github", "workflows", "maintainer-gate.yml")) as f:
+            step = f.read().split("Stop a release that breaks a promise")[1].split("run: |\n")[1]
+        # GitHub's default shell, which has no pipefail. The script that runs is main's.
+        for body, code in (("import sys; sys.exit(1)", 1), ("print()", 0)):
+            os.makedirs("scripts", exist_ok=True)
+            with open("scripts/release_stop.py", "w") as f:
+                f.write(body + "  # ")
+            base = self.commit("scripts/release_stop.py")
+            head = self.commit("version.txt")
+            env = dict(os.environ, BASE=base, HEAD=head, RUNNER_TEMP=os.getcwd(), GITHUB_STEP_SUMMARY="summary")
+            self.assertEqual(subprocess.run(["bash", "-e", "-c", step], env=env, capture_output=True).returncode, code)
+
     def test_the_newest_mark_decides_and_an_older_versions_does_not_count(self):
         self.marks[self.code] = [mark("success", GOOD), mark("failure", BAD, "2026-01-02T00:00:00Z")]
         ok, why = self.decide()
