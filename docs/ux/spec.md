@@ -236,8 +236,8 @@ except any deleted or forgotten since.
 
 Pages are Markdown files and memories a database. The ways out are the person's
 choice: a team or shared folder (only what they share there), a folder that
-syncs their whole library to their own other computers, GitHub (pages
-published to a repository), an AI tool or web app they connect, a cloud model
+syncs their whole library to their own other computers, a code host such as
+GitHub (pages published to a repository), an AI tool or web app they connect, a cloud model
 they pick, automatic Steep, and usage counts, never content, if they turn those
 on. A cloud AI tool sends what it reads to its provider, and we say so.
 
