@@ -2179,6 +2179,7 @@ pub fn run() {
             search::get_page_version,
             search::list_orphan_links,
             search::update_page,
+            search::fix_page_range,
             search::record_page_editor_diagnostic,
             search::archive_page,
             search::delete_page,

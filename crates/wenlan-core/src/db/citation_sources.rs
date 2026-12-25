@@ -263,6 +263,39 @@ impl MemoryDB {
         }
         Ok(sources)
     }
+
+    /// Which of `ids` are memories of `scope` that a newer one took the place
+    /// of. Their text is no longer read as evidence.
+    pub(crate) async fn replaced_sources(
+        &self,
+        ids: &[String],
+        scope: &ReadScope,
+    ) -> Result<std::collections::HashSet<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut replaced = std::collections::HashSet::new();
+        for id in ids {
+            let mut rows = conn
+                .query(
+                    "SELECT old.space FROM memories old
+                      WHERE old.source='memory' AND old.source_id=?1
+                        AND COALESCE(old.pending_revision,0)=0
+                        AND EXISTS (SELECT 1 FROM memories newer
+                              WHERE newer.supersedes=old.source_id AND newer.source='memory'
+                                AND COALESCE(newer.pending_revision,0)=0)
+                      LIMIT 1",
+                    libsql::params![id.as_str()],
+                )
+                .await
+                .map_err(error)?;
+            if let Some(row) = rows.next().await.map_err(error)? {
+                let space: Option<String> = row.get(0).map_err(error)?;
+                if scope.matches(space.as_deref()) {
+                    replaced.insert(id.clone());
+                }
+            }
+        }
+        Ok(replaced)
+    }
 }
 
 impl MemoryDB {

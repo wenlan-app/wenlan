@@ -17,11 +17,13 @@ use crate::prompts::PromptRegistry;
 use crate::read_scope::ReadScope;
 use wenlan_types::SteepSetAsideReason;
 
-/// Answers the grouping call with `group` and the writing call with `body`,
-/// and counts the calls.
+/// Answers the grouping call with `group`, the subject call with `subject`
+/// (empty: no usable answer) and each writing call with the next of `bodies`,
+/// the last one again when they run out. Counts the calls.
 struct Scripted {
     group: String,
-    body: String,
+    subject: String,
+    bodies: Vec<String>,
     calls: AtomicUsize,
     labels: Mutex<Vec<String>>,
     prompts: Mutex<Vec<String>>,
@@ -29,9 +31,14 @@ struct Scripted {
 
 impl Scripted {
     fn new(group: &str, body: &str) -> Arc<Self> {
+        Self::with_subject(group, "", &[body])
+    }
+
+    fn with_subject(group: &str, subject: &str, bodies: &[&str]) -> Arc<Self> {
         Arc::new(Self {
             group: group.to_string(),
-            body: body.to_string(),
+            subject: subject.to_string(),
+            bodies: bodies.iter().map(|body| body.to_string()).collect(),
             calls: AtomicUsize::new(0),
             labels: Mutex::new(Vec::new()),
             prompts: Mutex::new(Vec::new()),
@@ -52,11 +59,13 @@ impl LlmProvider for Scripted {
             .unwrap()
             .push(request.user_prompt.clone());
         let label = request.label.unwrap_or_default();
-        self.labels.lock().unwrap().push(label.clone());
-        Ok(if label == "steep_new_group" {
-            self.group.clone()
-        } else {
-            self.body.clone()
+        let mut labels = self.labels.lock().unwrap();
+        let written = labels.iter().filter(|l| *l == "steep_new_write").count();
+        labels.push(label.clone());
+        Ok(match label.as_str() {
+            "steep_new_group" => self.group.clone(),
+            "steep_new_subject" => self.subject.clone(),
+            _ => self.bodies[written.min(self.bodies.len() - 1)].clone(),
         })
     }
     fn is_available(&self) -> bool {
@@ -128,7 +137,7 @@ async fn turn(db: &MemoryDB, model: &Arc<Scripted>) -> Option<super::NewPageTurn
 }
 
 #[tokio::test]
-async fn a_folder_import_becomes_a_cited_note_in_one_turn_of_two_calls() {
+async fn a_folder_import_becomes_a_cited_note_in_one_turn_of_three_calls() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     // Folder documents only: the clustering seed floor never lets these seed
@@ -150,7 +159,7 @@ async fn a_folder_import_becomes_a_cited_note_in_one_turn_of_two_calls() {
         panic!("expected a written note: {done:?}");
     };
     assert!(done.more, "the bicycle note still waits");
-    assert_eq!(model.calls(), 2, "one call to group, one to write");
+    assert_eq!(model.calls(), 3, "group, settle the subject, write");
     let page = db.get_page(&page_id).await.unwrap().unwrap();
     assert_eq!(page.title, "Sourdough timing");
     assert_eq!(page.citations.len(), 2);
@@ -229,7 +238,7 @@ async fn a_refused_note_is_set_aside_and_the_next_turn_moves_on() {
 
     let done = turn(&db, &model).await.expect("material waits");
     assert_eq!(done.outcome, NewPageOutcome::Failed);
-    assert_eq!(model.calls(), 2);
+    assert_eq!(model.calls(), 4, "group, subject, write, one more try");
     // The items are given back (not held) but not tried again as they are.
     let listed = crate::steep_new::new_material(&db, &ReadScope::Global)
         .await
@@ -239,7 +248,7 @@ async fn a_refused_note_is_set_aside_and_the_next_turn_moves_on() {
         .filter(|m| m.item.item_id.starts_with("rf_"))
         .all(|m| !m.item.held));
     assert!(turn(&db, &model).await.is_none());
-    assert_eq!(model.calls(), 2, "a set-aside group costs no further call");
+    assert_eq!(model.calls(), 4, "a set-aside group costs no further call");
 }
 
 #[tokio::test]
@@ -313,7 +322,7 @@ async fn a_refused_note_is_listed_by_its_topic_and_a_release_lets_automatic_try_
     // Given back, Automatic tries the group again (and sets it aside again).
     let again = turn(&db, &model).await.expect("the group waits again");
     assert_eq!(again.outcome, NewPageOutcome::Failed);
-    assert_eq!(model.calls(), 4);
+    assert_eq!(model.calls(), 8);
     assert_eq!(
         set_aside_groups(&db, &ReadScope::Global)
             .await
@@ -630,4 +639,172 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
         "{result:?}"
     );
     assert!(db.get_page_evidence("moved_page").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_item_about_something_else_is_left_out_and_keeps_waiting() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "mx_1", BREAD_1, "claude-code", now).await;
+    row(&db, "mx_2", BREAD_2, "claude-code", now).await;
+    row(
+        &db,
+        "mx_3",
+        "The bicycle has a flat tyre.",
+        "claude-code",
+        now,
+    )
+    .await;
+    let model = Scripted::with_subject(
+        "TOPIC: Sourdough timing\nITEMS: mx_1, mx_2, mx_3",
+        "", // set below, once the claim's numbering is known
+        &[BODY],
+    );
+    // Numbers follow the order the items are offered, so name them by text.
+    let model = Arc::new(Scripted {
+        subject: {
+            let listed = waiting(&db, "mx_").await;
+            let numbers: Vec<String> = listed
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| *id != "mx_3")
+                .map(|(at, _)| (at + 1).to_string())
+                .collect();
+            format!("SOURCES: {}", numbers.join(", "))
+        },
+        ..Arc::into_inner(model).unwrap()
+    });
+
+    let done = turn(&db, &model).await.expect("material waits");
+    let NewPageOutcome::Written { page_id } = done.outcome else {
+        panic!("expected a written note: {done:?}");
+    };
+    assert!(done.more, "the bicycle still waits");
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.title, "Sourdough timing");
+    assert_eq!(page.source_memory_ids.len(), 2);
+    assert_eq!(waiting(&db, "mx_").await, vec!["mx_3".to_string()]);
+}
+
+#[tokio::test]
+async fn ux_mem_13_a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "pd_1", BREAD_1, "claude-code", now).await;
+    row(&db, "pd_2", BREAD_2, "claude-code", now).await;
+    let padded = format!("{BODY} Good timing brings lasting confidence. ").repeat(10);
+    let group = "TOPIC: Sourdough timing\nITEMS: pd_1, pd_2";
+    let model = Scripted::with_subject(group, "", &[&padded, BODY]);
+
+    let done = turn(&db, &model).await.expect("material waits");
+    assert!(
+        matches!(done.outcome, NewPageOutcome::Written { .. }),
+        "{done:?}"
+    );
+    assert_eq!(model.calls(), 4);
+    let prompts = model.prompts.lock().unwrap();
+    assert!(prompts[3].contains("much longer than its sources"));
+    assert!(
+        !prompts[3].contains("lasting confidence"),
+        "a model copies it"
+    );
+}
+
+#[tokio::test]
+async fn two_copies_of_one_line_wait_instead_of_becoming_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "cp_1", BREAD_1, "claude-code", now).await;
+    row(&db, "cp_2", BREAD_1, "codex", now).await;
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: cp_1, cp_2", BODY);
+
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert_eq!(model.calls(), 1, "nothing is written");
+    assert_eq!(page_count(&db).await, 0);
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups[0].reason, SteepSetAsideReason::TooShort);
+}
+
+#[tokio::test]
+async fn a_group_with_nothing_on_its_title_is_set_aside_unwritten() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "no_1", BREAD_1, "claude-code", now).await;
+    row(&db, "no_2", BREAD_2, "claude-code", now).await;
+    let model = Scripted::with_subject(
+        "TOPIC: Choosing a database\nITEMS: no_1, no_2",
+        "SOURCES: none",
+        &[BODY],
+    );
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert_eq!(model.calls(), 2, "nothing is written");
+    assert!(turn(&db, &model).await.is_none(), "it does not start over");
+}
+
+#[tokio::test]
+async fn a_short_item_set_aside_is_written_with_the_one_that_arrives_later() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "lt_1", BREAD_1, "claude-code", now).await;
+    let alone = Scripted::new("TOPIC: Sourdough timing\nITEMS: lt_1", BODY);
+    let done = turn(&db, &alone).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert!(turn(&db, &alone).await.is_none(), "alone it stays aside");
+
+    row(&db, "lt_2", BREAD_2, "claude-code", now + 1).await;
+    let both = Scripted::new("TOPIC: Sourdough timing\nITEMS: lt_1, lt_2", BODY);
+    let done = turn(&db, &both).await.expect("material waits");
+    let NewPageOutcome::Written { page_id } = done.outcome else {
+        panic!("expected a written note: {done:?}");
+    };
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.source_memory_ids.len(), 2);
+    assert!(set_aside_groups(&db, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_text_about_older_items_only_still_moves_the_new_one_on() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    for (id, text) in [("lp_1", BREAD_1), ("lp_2", BREAD_2)] {
+        row(&db, id, text, "claude-code", now).await;
+        let alone = Scripted::new(&format!("TOPIC: Sourdough timing\nITEMS: {id}"), BODY);
+        let done = turn(&db, &alone).await.expect("material waits");
+        assert_eq!(done.outcome, NewPageOutcome::Failed);
+    }
+    row(
+        &db,
+        "lp_3",
+        "The bicycle has a flat tyre.",
+        "codex",
+        now + 1,
+    )
+    .await;
+    // The new item is offered first, so the older two are not source 1.
+    let model = Scripted::with_subject(
+        "TOPIC: Sourdough timing\nITEMS: lp_1, lp_2, lp_3",
+        "SOURCES: 2, 3",
+        &["Bakers value consistency. It supports planning in many ways."],
+    );
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert!(!done.more);
+    assert!(turn(&db, &model).await.is_none(), "it does not start over");
+}
+
+#[test]
+fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
+    let parse = |reply: &str| super::parse_sources(reply, 5);
+    assert_eq!(parse("SOURCES: 1-3, 5"), Some(vec![1, 2, 3, 5]));
+    assert_eq!(parse("**SOURCES:** [2], [4]"), Some(vec![2, 4]));
+    assert_eq!(parse("SOURCES: none"), Some(vec![]));
+    assert_eq!(parse("SOURCES: 1, 2 (3 is unrelated)"), Some(vec![1, 2]));
+    assert_eq!(parse("1, 2, 4"), Some(vec![1, 2, 4]));
+    assert_eq!(parse("SOURCES: 9"), None);
+    assert_eq!(parse("I would keep them all."), None);
 }

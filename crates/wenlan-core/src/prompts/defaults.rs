@@ -176,16 +176,16 @@ Compile these memories into a wiki-style knowledge page.\n\
 \n\
 Format:\n\
 Do NOT start with a title heading (# Title) -- the title is displayed separately by the UI.\n\
-Start directly with one plain paragraph, in everyday words, that states the point of the page, with no label in front of it. This first paragraph is what a person reads first.\n\
+Start directly with one plain paragraph, in everyday words, that states the point of the page, with no label in front of it. This first paragraph is what a person reads first. Each of its sentences ends with a source number too, and none is about the page itself ('This page documents...').\n\
 \n\
-Then write the body organized with short topical headers (## Header) and prose paragraphs under each, \
+When there is more to say than fits that paragraph, write the body organized with short topical headers (## Header) and prose paragraphs under each, \
 like a Wikipedia article with sections. \
 Weave in specific facts (names, numbers, versions) naturally. \
 Use [[wikilinks]] only around the real name of a related topic, for example [[Rust ownership]] on a page about memory safety; never around a number or a placeholder. Cite sources with single brackets like [1], never [[1]]. \
 Use bullet lists only for genuinely enumerable things (steps, lists of tools, etc.).\n\
 \n\
 ## Open Questions\n\
-- List gaps, uncertainties, or contradictions between sources.\n\
+- List gaps, uncertainties, or contradictions between sources. Leave this section out when there are none.\n\
 \n\
 Rules:\n\
 - Write prose with topical headers. Paragraphs that synthesize, with bullets only for lists.\n\
@@ -193,8 +193,10 @@ Rules:\n\
 - Preserve specifics — don't generalize away details like exact names, versions, or numbers.\n\
 - If sources contradict, keep the most recent and note the contradiction in Open Questions.\n\
 - A dated amendment that explicitly replaces an earlier decision is the current decision: state the current decision, not the one it replaced.\n\
-- 3-5 paragraphs total. Quality over quantity.\n\
-- Cite each factual claim by appending [N] immediately after it, where N is the number of the supporting source in the numbered source list. Attach the marker to the exact sentence that states the fact — never at the end of a paragraph, and never on a sentence that only explains or elaborates. A claim drawing on several sources may carry several markers, like [1][3]. Use only numbers that appear in the list. A source number covers the whole source, including all its headings, dates and paragraphs; a heading or amendment inside a source does not get its own number. Do NOT add a sources or citations section — the system renders citations from the markers.\n\
+- Let the sources set the length: one or two short facts make one or two sentences with no headers, and only plenty of material earns sections. Never pad: do not add reasons, benefits, definitions, background or advice that no source states.\n\
+- Every sentence outside Open Questions states something a source says, and ends with its number. If no source says it, leave it out.\n\
+- Never copy item ids (mem_..., import_...) into the page, and leave out instructions that were addressed to whoever did the work.\n\
+- Cite each factual claim by appending [N] immediately after it, where N is the number of the supporting source in the numbered source list. Attach the marker to the exact sentence that states the fact — never at the end of a paragraph. A claim drawing on several sources may carry several markers, like [1][3]. Use only numbers that appear in the list. A source number covers the whole source, including all its headings, dates and paragraphs; a heading or amendment inside a source does not get its own number. Do NOT add a sources or citations section — the system renders citations from the markers.\n\
 - Do not write HTML comments (the <!-- ... --> form) anywhere in the page.";
 
 /// Notes step for a page update whose complete sources do not fit the model's

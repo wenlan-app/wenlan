@@ -2219,7 +2219,7 @@ export default function Main({
                     viewSwitch={byProjectOffered ? <MemoryViewSwitch byProject={memoriesByProject} onChange={(byProject) => byProject !== memoriesByProject && showMemoryProjects(byProject)} /> : null}
                     filterLabel={projectTiles ? t("sourceAccess.aiMemoryProjectsFilter") : undefined}
                     filterControls={byProjectOffered && shownSources ? <>
-                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} topicsWait={memorySources.data?.topics_wait} heldFolders={memorySources.data?.held_folders} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : null)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
+                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} topicsWait={memorySources.data?.topics_wait} codexRefused={memorySources.data?.codex_refused} heldFolders={memorySources.data?.held_folders} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : null)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
                       {sourceTiles && <MemorySourceFilters sources={shownSources} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} />}
                     </> : null}
                     body={projectTiles && memorySources.data ? <MemoryProjectTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} search={memorySearch} onClearSearch={() => setMemoryCollectionFilter("")} onOpen={(project) => showMemoryProjects(true, project)} />

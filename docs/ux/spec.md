@@ -233,13 +233,31 @@ and wait for evidence that people need them.
   `import_pending_requires_the_resolved_matching_space`,
   `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
   `import_pending_refuses_symlink_files_and_archive_directories`.
-- **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write
-  a memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
-  current another way: a memory change makes the pages that cite it follow,
-  and at night Wenlan checks the pages a session read through recall and
-  changes only a sentence that a new decision contradicts.
-  Test `ux_hand_7_handoff_writes_no_memory_rows`; the project-file test bounds
-  the offline write to the one handoff file.
+- **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write a
+  memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
+  current another way, and nobody has to start it. A settled decision is one
+  that replaced an earlier memory, or one the person said yes to (confirmed, or
+  saved with their own words); words that only look alike never count, and
+  something only considered changes nothing. Wenlan checks it against the pages
+  that cited what it replaced and the few closest pages in the same Space, and
+  changes only a sentence it contradicts; every other sentence stays letter for
+  letter. A change someone undid is not made again for the same decision. Wenlan
+  does this check before it rewrites other outdated pages. A page whose
+  whole update was refused catches up the same way. At night Wenlan also checks
+  the pages a session read through recall. Which sentences change and which
+  only get a proposal: UX-WHO-2. A replacement that waits for the person's OK
+  (a confirmed preference, tool problem or lesson, or any memory when the tool
+  is not fully trusted) changes no page until they give it. A page shared on
+  its own, and the closest pages of a Space shared with other people, are not
+  touched unless they cite it. With automatic organizing off, this waits for
+  the next time the person asks an AI tool to update pages. Tests
+  `ux_hand_7_handoff_writes_no_memory_rows`,
+  `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
+  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited` and
+  `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
+  project-file test bounds the offline write to the one handoff file.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第二項「Any saved decision fixes just the sentences it contradicts」）
 - **UX-HAND-8** `planned` In a team Space, only a writer may hand off. Private
   conversation text never enters a shared Space. Idle fill already skips team
   and folder-shared Spaces, rechecking after model generation, and hosted MCP
@@ -435,13 +453,17 @@ and wait for evidence that people need them.
   and yours stay, with a proposal only when their facts changed. A page that
   relies on other pages follows the same rule; the update reads only those in
   its own Space, never one from another Space, and while the page relies on
-  one from another Space the update waits as a review card. Each page has one Lock switch, off by
+  one from another Space the update waits as a review card. When the
+  source was replaced by a newer decision, only the sentences that decision
+  contradicts are touched (UX-HAND-7). Each page has one Lock switch, off by
   default; there is no "may edit directly" mode. The AI proposes a change to
   your sentence only when the facts changed: a source no longer supports it or
   it has gone out of date. It never proposes a rewording. When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
-  version undoes it. The Lock still holds: a locked page still waits as a card.
+  version undoes it. A restore is never refused because sources no longer back
+  the old text; those citations are marked as weak. The Lock still holds: a
+  locked page still waits as a card.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1442,6 +1464,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the AI. Only the person sees topics, also in
   `wenlan memories --project <name> --topics`.
   原文：選擇卡「Yes, measure first, then build」（2026-12-16 08:24Z）。選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。「Why I need to press sort?」（2026-12-16 23:51Z）。選擇卡「Yes, sort by itself」（2026-12-16 23:52Z，問「Sort projects into topics automatically, with no button to press?」）。
+
+- **UX-MEM-13** `shipped` A page Wenlan writes says what its sources say and no
+  more. Before writing a new page, the writer reads the sources in full and keeps to one
+  subject; an item about something else is left out and keeps waiting. Copies
+  of one line count once. Items with too little to say are set aside instead of
+  becoming a page, and are tried again next to the next new item. A text that is much
+  longer than its few sources without citing them throughout, names no source for most
+  sentences, shows internal ids, stops mid-sentence, or has a title that says
+  nothing ("Overview", an id, a path) is not saved: the refusal says what to
+  fix. This does not promise a page is right; it only refuses what can be
+  counted.
+  原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 
 ## Sharing pages with a team
 

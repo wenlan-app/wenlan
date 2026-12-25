@@ -6,7 +6,11 @@ no runner picks up is cancelled after about 15 minutes with "The job was not
 acquired by Runner of type hosted", and the run fails although no code ran.
 `.github/workflows/ci-runner-retry.yml` calls this after every finished CI run:
 
-- PR and main-push runs: re-run the failed jobs, at most twice per run.
+- PR, main-push and manual runs: re-run the failed jobs, at most twice per run.
+- Release PR runs and manual runs on main (the full run before a release): the
+  same, at most five times. A release waits for these, and from
+  2026-12-23 to 2026-12-25 about half of the macOS jobs (150 of 288) got no
+  runner, so two retries still left about one job in seven without a machine.
 - Merge-queue runs are not retried. The queue has already dropped the entry,
   and a PR this workflow puts back in the queue gets no CI run: GitHub starts
   no workflow for an event made with the workflow's own token, so the entry
@@ -19,7 +23,7 @@ A job whose runner died mid-step counts the same: GitHub says "The hosted
 runner lost communication with the server" and no step of the job reported a
 failure of its own, or a step was killed (exit 143) and the job log ends with
 the runner's "received a shutdown signal" line.
-Any job that ran and failed blocks the retry. A cancelled job that never got
+Any job that ran and failed, or hit its own time limit, blocks the retry. A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (`merge-group-fail-fast`, matrix fail-fast), not a failure of its own.
 A retry re-runs the jobs for real, so it can never turn a failure green.
@@ -35,14 +39,27 @@ import sys
 from datetime import datetime, timedelta
 
 MAX_RETRIES = 2
+MAX_RELEASE_RETRIES = 5
+RELEASE_BRANCH = "release-please--branches--main"
+RETRIED_EVENTS = frozenset({"pull_request", "push", "workflow_dispatch"})
 STARVED_MIN_WAIT = timedelta(minutes=10)
 NOT_ACQUIRED = re.compile(r"not acquired by runner", re.IGNORECASE)
 RUNNER_LOST = re.compile(r"runner lost communication with the server", re.IGNORECASE)
 RUNNER_SHUT_DOWN = re.compile(r"##\[error\]The runner has received a shutdown signal", re.IGNORECASE)
+TIMED_OUT = re.compile(r"exceeded the maximum execution time", re.IGNORECASE)
+UNREADABLE = "annotations could not be read"
 KILLED = re.compile(r"exit code 143\b")
 # Aggregates and watchers fail or cancel because another job did.
 AGGREGATE_JOBS = frozenset({"conclusion", "merge-group-fail-fast"})
 OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
+
+
+def max_retries(run: dict) -> int:
+    """How often one run may be retried: more when a release waits for it."""
+
+    release_runs = {("workflow_dispatch", "main"), ("pull_request", RELEASE_BRANCH)}
+    waits = (run["event"], run.get("head_branch")) in release_runs
+    return MAX_RELEASE_RETRIES if waits else MAX_RETRIES
 
 
 def _time(value: str | None) -> datetime | None:
@@ -98,7 +115,10 @@ def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool,
         conclusion = job.get("conclusion")
         if conclusion in OK_CONCLUSIONS:
             continue
-        if conclusion == "cancelled":
+        # Unread annotations could hide a timeout, so they block as one does.
+        messages = annotations.get(job.get("id"), [])
+        timed_out = any(m == UNREADABLE or TIMED_OUT.search(m) for m in messages)
+        if conclusion == "cancelled" and not timed_out:
             completed = _time(job.get("completed_at"))
             never_ran = not job.get("runner_name") and not job.get("steps")
             if never_ran or (completed is not None and completed >= first_starved):
@@ -134,8 +154,9 @@ def _run_jobs(repo: str, run_id: int, attempt: int) -> list[dict]:
 
 def _annotations(repo: str, job: dict) -> list[str]:
     ran = job.get("runner_name") or job.get("steps")
-    if ran and job.get("conclusion") != "failure":
+    if ran and job.get("conclusion") not in ("failure", "cancelled"):
         return []
+    messages: list[str] = []
     try:
         messages = [
             item.get("message", "")
@@ -150,10 +171,10 @@ def _annotations(repo: str, job: dict) -> list[str]:
             messages += [line for line in tail if RUNNER_SHUT_DOWN.search(line)]
         return messages
     except subprocess.CalledProcessError as error:
-        # Could not read is not "no annotation": say so. The run is then not
-        # retried, which is the safe side.
+        # Could not read is not "no annotation": say so. A job that ran then
+        # blocks the retry, which is the safe side.
         print(f"could not read annotations of job {job.get('name', job['id'])}: {error.stderr.strip()}")
-        return []
+        return [*messages, UNREADABLE]
 
 
 def _main(argv: list[str]) -> int:
@@ -178,7 +199,7 @@ def _main(argv: list[str]) -> int:
     if run["conclusion"] == "cancelled":
         print(f"{event} run {args.run_id} was cancelled; not retried")
         return 0
-    if event not in ("pull_request", "push"):
+    if event not in RETRIED_EVENTS:
         print(f"{event} runs are not retried")
         return 0
 
@@ -189,7 +210,7 @@ def _main(argv: list[str]) -> int:
     if not retry:
         return 0
 
-    if attempt > MAX_RETRIES:
+    if attempt > max_retries(run):
         print(f"already retried {attempt - 1} times; leaving it red")
         return 0
     if args.dry_run:

@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The one check of an AI-written page: does it say only what is behind it,
+//! and can a person read it? A new page passes it before it is saved.
+//!
+//! It only counts; it does not judge meaning. Whether a page is about one
+//! thing is asked of the writer before it writes
+//! (`steep_new_automatic::keep_on_subject`).
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::refinery::helpers::{
+    is_all_generic_tokens, looks_like_path, looks_like_short_hash, looks_like_uuid,
+};
+
+// The cutoffs below come from 57 pages of a real library labelled by hand
+// (2026-12-24). None of them caught a page labelled good; on new pages expect
+// a few misses.
+
+/// A page longer than this needs more than [`SHORT_SOURCE_CHARS`] behind it.
+const LONG_BODY_CHARS: usize = 800;
+const SHORT_SOURCE_CHARS: usize = 600;
+/// Share of sentences without a source number at which a page is mostly unsourced.
+const MOSTLY_UNCITED: f64 = 0.7;
+/// One id in a page may be its subject; two are leftovers.
+const MANY_IDS: usize = 2;
+/// A long page that names a source for nearly every sentence is not padding.
+const NEARLY_ALL_CITED: f64 = 0.1;
+
+/// One thing wrong with a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PageProblem {
+    /// Far more text than its sources hold.
+    Padded,
+    /// Most sentences name no source.
+    MostlyUncited,
+    /// Wenlan's own item ids in the text.
+    InternalIds,
+    /// The text stops in the middle of a sentence.
+    CutOff,
+    /// The title is an id, a path or a word that says nothing.
+    RawTitle,
+}
+
+impl PageProblem {
+    /// What the writer should change.
+    pub(crate) fn fix(self) -> &'static str {
+        match self {
+            Self::Padded => {
+                "it is much longer than its sources; say only what they say, in fewer sentences, each with \
+                 its source number"
+            }
+            Self::MostlyUncited => {
+                "most sentences have no source number; put [N] on each sentence that states a \
+                 fact, and drop the ones no source says"
+            }
+            Self::InternalIds => "it shows internal ids (mem_…, import_…); take them out",
+            Self::CutOff => "it stops in the middle of a sentence; finish it",
+            Self::RawTitle => {
+                "the title is an id, a path or a word that says nothing; name what the page is about"
+            }
+        }
+    }
+}
+
+/// Everything wrong with a page. `sources` are the texts it was written from;
+/// an empty list means they cannot be read, and then length is not judged.
+pub(crate) fn page_problems(title: &str, body: &str, sources: &[&str]) -> Vec<PageProblem> {
+    let mut found = Vec::new();
+    let source_chars = distinct_sources(sources)
+        .iter()
+        .map(|text| text.chars().count())
+        .sum::<usize>();
+    let (uncited, sentences) = uncited_sentences(body);
+    let uncited_share = uncited as f64 / sentences.max(1) as f64;
+    if source_chars > 0
+        && source_chars < SHORT_SOURCE_CHARS
+        && prose_chars(body) > LONG_BODY_CHARS
+        && uncited_share > NEARLY_ALL_CITED
+    {
+        found.push(PageProblem::Padded);
+    }
+    if sentences > 0 && uncited_share >= MOSTLY_UNCITED {
+        found.push(PageProblem::MostlyUncited);
+    }
+    let ids: HashSet<&str> = text_lines(body)
+        .into_iter()
+        .flat_map(|line| INTERNAL_ID.find_iter(line))
+        .map(|m| m.as_str())
+        .collect();
+    if ids.len() >= MANY_IDS {
+        found.push(PageProblem::InternalIds);
+    }
+    if is_cut_off(body) {
+        found.push(PageProblem::CutOff);
+    }
+    if is_raw_title(title) {
+        found.push(PageProblem::RawTitle);
+    }
+    found
+}
+
+/// The sources without the ones another says word for word: two copies of one
+/// sentence are one source. Reworded copies count apart, because one changed
+/// word ("staging", "production") can make another fact.
+pub(crate) fn distinct_sources<'a>(sources: &[&'a str]) -> Vec<&'a str> {
+    let mut by_length: Vec<(&str, String)> = sources
+        .iter()
+        .map(|text| (*text, plain(text)))
+        .filter(|(_, plain)| !plain.is_empty())
+        .collect();
+    by_length.sort_by_key(|(_, plain)| std::cmp::Reverse(plain.len()));
+    let mut kept: Vec<(&str, String)> = Vec::new();
+    for source in by_length {
+        if !kept.iter().any(|(_, text)| says(text, &source.1)) {
+            kept.push(source);
+        }
+    }
+    kept.into_iter().map(|(text, _)| text).collect()
+}
+
+/// Lowercase letters and digits, one space between words.
+fn plain(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether `text` holds `part` without cutting a word or a number: "port 78"
+/// is not in "port 7878", nor "4小時" in "14小時".
+fn says(text: &str, part: &str) -> bool {
+    let joined = |a: Option<char>, b: Option<char>| {
+        let spaced = |c: Option<char>| {
+            c.is_some_and(|c| {
+                c.is_alphanumeric()
+                    && !crate::faithfulness::is_cjk_piece(c.encode_utf8(&mut [0; 4]))
+            })
+        };
+        spaced(a) && spaced(b)
+    };
+    text.match_indices(part).any(|(at, _)| {
+        let end = at + part.len();
+        !joined(text[..at].chars().next_back(), part.chars().next())
+            && !joined(part.chars().next_back(), text[end..].chars().next())
+    })
+}
+
+static INTERNAL_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:mem_[0-9a-f]{8,}|(?:mem|import|page)_[0-9a-f]{8}-[0-9a-f-]{8,}[0-9a-z_]*)")
+        .expect("static regex")
+});
+static SECTION_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bsection_h\d").expect("static regex"));
+static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").expect("static regex"));
+/// A marker after the full stop, or its closing quote, belongs to the sentence
+/// before it.
+static MARKER_AFTER_STOP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:\[\d+\]\s*)+)"#).expect("static regex")
+});
+/// What names where a sentence comes from: a source number, or a web address.
+static NAMES_SOURCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[\d+\]|https?://").expect("static regex"));
+static LIST_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[-*+]|\d+[.)])\s").expect("static regex"));
+
+/// Words that name a page no better than no title.
+const EMPTY_TITLES: &[&str] = &[
+    "overview", "summary", "page", "section", "概覽", "總覽", "概览",
+];
+
+pub(crate) fn is_raw_title(title: &str) -> bool {
+    let title = title.trim();
+    EMPTY_TITLES.contains(&title.to_lowercase().as_str())
+        || is_all_generic_tokens(title)
+        || (looks_like_path(title) && !title.contains(char::is_whitespace))
+        || looks_like_uuid(title)
+        || (looks_like_short_hash(title) && !title.contains(char::is_whitespace))
+        || INTERNAL_ID.is_match(title)
+        || SECTION_NAME.is_match(title)
+}
+
+/// Sections whose lines are not held to a source: what is still open, and
+/// [`AI_SECTIONS`].
+const OPEN_SECTIONS: &[&str] = &[
+    "open questions",
+    "未解問題",
+    "未解问题",
+    "開放問題",
+    "开放问题",
+    "待解問題",
+    "待解问题",
+];
+/// The commands and paths kept for an AI: these need no full stop either.
+const AI_SECTIONS: &[&str] = &["details for ai", "給 ai 的細節", "给 ai 的细节"];
+
+/// Every line outside code blocks, trimmed, blank ones left out.
+fn text_lines(body: &str) -> Vec<&str> {
+    let mut in_code = false;
+    body.lines()
+        .map(str::trim)
+        .filter(|line| {
+            let fence = is_fence(line);
+            in_code ^= fence;
+            !in_code && !fence && !line.is_empty()
+        })
+        .collect()
+}
+
+/// The paragraphs and list items that state something, each on one line
+/// however the writer wrapped it: no headings, tables or [`OPEN_SECTIONS`].
+fn passages(body: &str) -> Vec<String> {
+    let mut passages: Vec<String> = Vec::new();
+    let (mut in_code, mut unsourced, mut fresh) = (false, false, true);
+    for line in body.lines().map(str::trim) {
+        let fence = is_fence(line);
+        in_code ^= fence;
+        if let Some(heading) = heading(line).filter(|_| !in_code) {
+            unsourced = OPEN_SECTIONS.contains(&heading.as_str())
+                || AI_SECTIONS.contains(&heading.as_str());
+            // An empty passage: a source named above does not reach below.
+            passages.push(String::new());
+        }
+        if in_code || fence || line.is_empty() || line.starts_with(['#', '|', '<']) {
+            fresh = true;
+            continue;
+        }
+        if unsourced {
+            continue;
+        }
+        match passages.last_mut() {
+            Some(last) if !fresh && !LIST_ITEM.is_match(line) => {
+                last.push(' ');
+                last.push_str(line);
+            }
+            _ => passages.push(line.to_string()),
+        }
+        fresh = false;
+    }
+    passages
+}
+
+fn is_fence(line: &str) -> bool {
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
+fn heading(line: &str) -> Option<String> {
+    line.starts_with('#')
+        .then(|| line.trim_start_matches('#').trim().to_lowercase())
+}
+
+fn prose_chars(body: &str) -> usize {
+    passages(body)
+        .iter()
+        .map(|text| MARKER.replace_all(text, "").chars().count())
+        .sum()
+}
+
+/// `(sentences without a source number, all sentences)`. A list under a line
+/// that names its source ("It needs [1]:") has that source.
+fn uncited_sentences(body: &str) -> (usize, usize) {
+    let (mut uncited, mut all) = (0, 0);
+    let mut list_is_cited = false;
+    for passage in passages(body) {
+        let listed = LIST_ITEM.is_match(&passage);
+        if !listed {
+            let bare = MARKER.replace_all(&passage, "");
+            list_is_cited =
+                bare.trim_end().ends_with([':', '：']) && NAMES_SOURCE.is_match(&passage);
+        }
+        let line = MARKER_AFTER_STOP.replace_all(&passage, "$2$1 ");
+        let cjk = crate::faithfulness::cjk_sentence_starts(&line);
+        for (mut start, end) in crate::faithfulness::sentence_spans(&line) {
+            let mut cuts: Vec<usize> = cjk
+                .iter()
+                .copied()
+                .filter(|cut| (start + 1..end).contains(cut))
+                .collect();
+            cuts.push(end);
+            for cut in cuts {
+                let sentence = &line[start..cut];
+                start = cut;
+                let text = MARKER.replace_all(sentence, "");
+                let text = text.trim();
+                let asks = line[cut..].starts_with('?') || text.ends_with(['?', '？']);
+                if text.chars().filter(|c| c.is_alphanumeric()).count() < 8
+                    || text.ends_with([':', '：'])
+                    || asks
+                {
+                    continue;
+                }
+                all += 1;
+                let cited = NAMES_SOURCE.is_match(sentence) || (listed && list_is_cited);
+                uncited += usize::from(!cited);
+            }
+        }
+    }
+    (uncited, all)
+}
+
+/// Whether the text stops inside a sentence, a link or a code block. A list
+/// item that runs over several lines, a line ending in an address and a
+/// command kept for an AI may end without a full stop.
+fn is_cut_off(body: &str) -> bool {
+    let bare = crate::citations::strip_markers(body);
+    if bare.lines().filter(|line| is_fence(line.trim())).count() % 2 == 1 {
+        return true;
+    }
+    let text = text_lines(&bare);
+    if text
+        .iter()
+        .any(|line| crate::retrieval::integrity::half_wiki_link(line).is_some())
+    {
+        return true;
+    }
+    let ends_for_ai = text
+        .iter()
+        .rev()
+        .find_map(|line| heading(line))
+        .is_some_and(|heading| AI_SECTIONS.contains(&heading.as_str()));
+    let last_block = bare.trim_end().rsplit("\n\n").next().unwrap_or(&bare);
+    let listed = LIST_ITEM.is_match(last_block.trim_start());
+    let ends_in_address = bare
+        .split_whitespace()
+        .next_back()
+        .is_some_and(|word| word.contains('/'));
+    !ends_for_ai && !listed && !ends_in_address && crate::retrieval::integrity::looks_cut_off(&bare)
+}
+
+#[cfg(test)]
+#[path = "page_check_test.rs"]
+mod page_check_test;
