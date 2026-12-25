@@ -451,7 +451,14 @@ impl RepairArtifactStore {
 
     fn read_stored_manifest(&self, manifest_id: &str) -> Result<StoredRepairManifest, WenlanError> {
         let path = self.manifest_dir(manifest_id)?.join(MANIFEST_FILE);
-        let manifest = StoredRepairManifest::from_slice(&fs::read(path)?)?;
+        let manifest = StoredRepairManifest::from_slice(&fs::read(path).map_err(
+            |error| match error.kind() {
+                std::io::ErrorKind::NotFound => WenlanError::NotFound(format!(
+                    "no prepared repair has the id {manifest_id}; run lint and prepare the repair again"
+                )),
+                _ => WenlanError::from(error),
+            },
+        )?)?;
         if manifest.manifest_id() != manifest_id {
             return Err(WenlanError::Validation(
                 "repair_manifest_id_mismatch".to_string(),

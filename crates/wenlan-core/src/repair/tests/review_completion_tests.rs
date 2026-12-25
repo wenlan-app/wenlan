@@ -308,3 +308,15 @@ async fn unbound_manifest_completion_is_a_noop() {
         .await
         .unwrap();
 }
+
+#[test]
+fn an_unknown_repair_id_is_not_found_and_says_what_to_do() {
+    let root = tempfile::tempdir().unwrap();
+    let store = RepairArtifactStore::new(root.path().to_path_buf());
+    let error = store
+        .load_manifest("repair_550e8400-e29b-41d4-a716-446655440000")
+        .unwrap_err();
+    assert!(
+        matches!(&error, WenlanError::NotFound(message) if message.contains("prepare the repair again"))
+    );
+}

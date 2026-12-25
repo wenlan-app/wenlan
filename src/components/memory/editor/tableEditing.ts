@@ -313,9 +313,10 @@ class TableEditor {
     const spot = editable(view.state) && view.state.facet(tableOptions) ? cellAtSelection(view.state) : null;
     const inCell = !!this.open && isActive(this.open.editor);
     this.showFound(spot);
-    // The open cell stays open while Tab walks its table's buttons.
+    // The open cell stays open while Tab walks its table's buttons, or a link is typed for its text.
     const box = this.open?.element.closest(".cm-md-table-box");
-    if (spot && !inCell && box?.contains(view.root.activeElement) && spot.row === this.open?.row && spot.column === this.open.column) return;
+    const focused = view.root.activeElement;
+    if (spot && !inCell && (box?.contains(focused) || focused?.closest(".cm-selection-menu")) && spot.row === this.open?.row && spot.column === this.open.column) return;
     if (!spot || !(inCell || isActive(view))) {
       if (inCell) view.focus();
       this.close();
