@@ -342,3 +342,24 @@ test("after a short fix, Fix now waits for a new selection, which sends exactly 
   await expect(page.getByTestId("fix-now-before")).toBeVisible();
   expect(fixRequests(mock)).toEqual([LINE, "Bring a laptop and the notes from last time."]);
 });
+
+for (const [tool, name] of [["codex", "Codex"], ["claude-code", "Claude Code"], [null, "your AI tool"]] as const) {
+  test(`the box names the tool that will be asked, and so does a refusal (${tool ?? "unknown"})`, async ({ page }) => {
+    const mock = await openFixturePage(page, [fixture()], { fixTool: tool });
+    mock.failNext("fix_page_range", JSON.stringify({ code: "fix_note_unclear", error: "unclear", ...(tool ? { tool } : {}) }));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      await openBox(page);
+      await expect(page.getByTestId("fix-now-box")).toContainText(`To ${name}`);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-${tool ?? "unknown"}-${width}.png` });
+      await page.keyboard.press("Escape");
+    }
+    await openBox(page);
+    await page.getByTestId("fix-now-note").fill("x");
+    await page.getByTestId("fix-now-button").click();
+    await expect(page.getByRole("alert")).toContainText(`${name === "your AI tool" ? "Your AI tool" : name} needs to know what should change`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-${tool ?? "unknown"}-error.png` });
+    const sent = mock.calls().find((call) => call.command === "fix_page_range");
+    expect(sent?.args).toMatchObject({ tool });
+  });
+}

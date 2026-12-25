@@ -453,6 +453,7 @@ export class TauriMockRuntime {
       case "rename_page": return this.renamePage(args);
       case "update_page": return this.updatePage(args);
       case "fix_page_range": return this.fixPageRange(args);
+      case "get_fix_tool": return this.pageScenario.fixTool === undefined ? "claude-code" : this.pageScenario.fixTool;
       case "delete_page": return this.deletePage(args);
       case "redistill_page": return this.redistillPage(args);
       case "page_review_supported": return this.pageScenario.pageReview?.availability ?? "ready";

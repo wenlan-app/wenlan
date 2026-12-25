@@ -3,7 +3,7 @@
 //! one of their own pages in the app, writes what is wrong, and the person's
 //! own Claude Code rewrites that stretch. Where Claude Code is not used,
 //! Codex is asked, as for background work, but only for a client that
-//! names the tool (`FIX_NAMES_TOOL_HEADER`). The answer is saved as one new
+//! names the tool (`FIX_TOOL_QUERY`). The answer is saved as one new
 //! version credited to the tool that wrote it, through the agent write path
 //! and its version check; the existing put-back undoes it.
 //!
@@ -70,6 +70,7 @@ fn max_answer_chars(chars: usize) -> usize {
 }
 
 /// POST /api/pages/{id}/fix
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_fix_page_range(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(id): Path<String>,
@@ -77,6 +78,7 @@ pub async fn handle_fix_page_range(
     crate::team_actor::TeamActor(actor): crate::team_actor::TeamActor,
     view: crate::truth_guard::TruthView,
     headers: HeaderMap,
+    axum::extract::Query(shown): axum::extract::Query<ShownTool>,
     Json(req): Json<FixPageRangeRequest>,
 ) -> Result<Json<FixPageRangeResponse>, ServerError> {
     // An unknown Space is answered as on every page route (422); a known
@@ -96,14 +98,20 @@ pub async fn handle_fix_page_range(
         return Err(fix_error(Code::FixNotThePerson, None, Tool::Neither));
     }
     use wenlan_core::agent_cli_llm::{AgentCliProvider, VERSION_WAIT};
-    // A client that cannot say which tool answered (the app's box says
-    // "Claude Code") is answered by Claude Code alone, as before.
-    let names_tool = headers.contains_key(wenlan_types::requests::FIX_NAMES_TOOL_HEADER);
+    // A client that says nothing about the tool (an older app, whose box
+    // says "Claude Code") is answered by Claude Code alone, as before.
+    let names_tool = shown.tool.is_some();
     let tool = if names_tool {
         Tool::from_id(AgentCliProvider::tool_to_ask())
     } else {
         Tool::ClaudeCode
     };
+    // The person was shown one tool: another is never asked instead.
+    if let Some(shown) = shown.tool.as_deref() {
+        if shown != wenlan_types::requests::FIX_TOOL_NAMED_AFTER && tool.id() != Some(shown) {
+            return Err(fix_error(Code::FixToolChanged, None, tool));
+        }
+    }
     let settings = wenlan_core::shared_space::settings_path();
     // Before Codex's self-test: a tool turned off is not started at all.
     let checked = check(&state, &id, &view, &settings, &req, tool).await?;
@@ -115,17 +123,21 @@ pub async fn handle_fix_page_range(
         AgentCliProvider::find_claude_code(VERSION_WAIT).await
     }
     .map(|p| Arc::new(p) as Arc<dyn LlmProvider>);
-    let missing = if names_tool {
-        Tool::Neither
-    } else {
-        Tool::ClaudeCode
-    };
+    // The tool looked for, when none answered: Codex held back by its
+    // self-test is said as such.
+    let missing = tool;
     let place = Place {
         id: &id,
         view: &view,
         settings: &settings,
     };
     fix_with(&state, &place, &req, checked, model.as_deref(), missing).await
+}
+
+/// The tool the person was shown (`FIX_TOOL_QUERY`), when the client says.
+#[derive(serde::Deserialize, Default)]
+pub struct ShownTool {
+    tool: Option<String>,
 }
 
 /// Which page, as whom, and where the sharing settings live: what [`check`]
@@ -810,6 +822,11 @@ fn fix_error(code: Code, current_version: Option<i64>, tool: Tool) -> ServerErro
             format!("{name} is turned off in Wenlan, so nothing was changed."),
         ),
         Code::FixToolMissing => (S::SERVICE_UNAVAILABLE, missing_text(tool)),
+        Code::FixToolChanged if tool.id().is_none() => (S::CONFLICT, missing_text(tool)),
+        Code::FixToolChanged => (
+            S::CONFLICT,
+            format!("Wenlan would now ask {name}, so nothing was sent. Try again to ask {name}."),
+        ),
         Code::FixToolSignedOut => (
             S::SERVICE_UNAVAILABLE,
             format!("{name} isn't signed in. Sign in to {name}, then try again."),

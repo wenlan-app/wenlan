@@ -470,6 +470,35 @@ async fn only_the_person_may_ask_and_a_refused_caller_starts_nothing() {
 }
 
 #[tokio::test]
+async fn a_tool_other_than_the_one_shown_is_never_asked() {
+    let (scratch, id) = scratch().await;
+    let req = fix_of_first(&scratch, &id).await;
+    let person = vec![
+        (CALLER_HEADER, PERSON_CALLER_VALUE.to_string()),
+        (PERSON_KEY_HEADER, crate::person_key::test_key().to_string()),
+    ];
+    // The box named the tool this computer would not ask.
+    let picked = wenlan_core::agent_cli_llm::AgentCliProvider::tool_to_ask();
+    let shown = if picked == Some("codex") {
+        "claude-code"
+    } else {
+        "codex"
+    };
+    let (status, json) = call(
+        &scratch.state,
+        &format!("/api/pages/{id}/fix?tool={shown}"),
+        serde_json::to_value(&req).unwrap(),
+        &person,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], "fix_tool_changed");
+    assert_eq!(json["tool"], serde_json::json!(picked));
+    let after = scratch.db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(after.version, req.expected_version);
+}
+
+#[tokio::test]
 async fn a_full_stop_added_inside_a_sentence_is_left_out() {
     let (scratch, id) = scratch().await;
     cite(&scratch, &id).await;

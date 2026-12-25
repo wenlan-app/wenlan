@@ -7,10 +7,10 @@ import { findTables, tablesField, typedInCell } from "./tableModel";
 
 /**
  * Fix now: select a stretch of the page, say what is wrong, and the person's
- * own Claude Code rewrites only that stretch. The bar over selected text
+ * own AI tool (Claude Code, or Codex where Claude Code is not used) rewrites only that stretch. The bar over selected text
  * (selectionMenu.ts) offers it first; its button opens the box under the
  * selected line, or under the table the text is in.
- * While Claude Code answers the page takes no typing, so the fix cannot be
+ * While the AI tool answers the page takes no typing, so the fix cannot be
  * lost to a change of its own. After a fix the old text shows struck
  * through above the new one, with Undo.
  */
@@ -21,7 +21,7 @@ export interface FixNowLabels {
   readonly working: string;
   readonly undo: string;
   readonly fixed: string;
-  /** Said under the box while Claude Code answers and the page takes no typing. */
+  /** Said under the box while the AI tool answers and the page takes no typing. */
   readonly waiting: string;
   /** The small close on the "Fixed" strip. */
   readonly close: string;
@@ -505,7 +505,7 @@ export function fixNow(initial: FixNowSettings | null): Extension {
     viewField,
     focusKeeper,
     tablesField,
-    // While Claude Code answers, the person's typing waits: a change of their
+    // While the AI tool answers, the person's typing waits: a change of their
     // own would make the fix come back as "page changed". Undo and redo skip
     // the filter, so their keys are taken here too.
     Prec.highest(keymap.of([

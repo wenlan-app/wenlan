@@ -342,6 +342,11 @@ impl TruthStatus {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct StatusResponse {
     pub is_running: bool,
+    /// The tool Fix now would ask (`claude-code` or `codex`, or `none` when
+    /// neither can be used), so the box can name it before the person
+    /// presses Fix. `None` from a Wenlan before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_tool: Option<String>,
     pub files_indexed: u64,
     pub files_total: u64,
     pub sources_connected: Vec<String>,
@@ -1309,7 +1314,7 @@ impl RestorePageVersionErrorCode {
 }
 
 /// Result of `POST /api/pages/{id}/fix`: the selection rewritten by Claude
-/// Code (or Codex, see `FIX_NAMES_TOOL_HEADER`), saved as one new version
+/// Code (or Codex, see `FIX_TOOL_QUERY`), saved as one new version
 /// credited to it. The existing put-back
 /// undoes it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -1355,6 +1360,9 @@ pub enum FixPageRangeErrorCode {
     FixToolTurnedOff,
     /// Claude Code is not installed here, or too old (503).
     FixToolMissing,
+    /// Wenlan would ask another tool than the one the person was shown, so
+    /// nothing was sent.
+    FixToolChanged,
     /// Claude Code is not signed in (503).
     FixToolSignedOut,
     /// Claude Code took too long (504).
@@ -1396,6 +1404,7 @@ impl FixPageRangeErrorCode {
             Self::FixAnswerUnchanged => "fix_answer_unchanged",
             Self::FixAnswerTooLong => "fix_answer_too_long",
             Self::FixNotSaved => "fix_not_saved",
+            Self::FixToolChanged => "fix_tool_changed",
         }
     }
 }
@@ -3157,6 +3166,7 @@ mod reranker_status_tests {
     fn status_response_roundtrips_per_path_reranker() {
         let s = StatusResponse {
             is_running: true,
+            fix_tool: None,
             files_indexed: 0,
             files_total: 0,
             sources_connected: vec![],

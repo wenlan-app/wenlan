@@ -1273,12 +1273,16 @@ impl WenlanClient {
         req: &wenlan_types::requests::FixPageRangeRequest,
     ) -> Result<std::result::Result<wenlan_types::responses::FixPageRangeResponse, FixRefusal>>
     {
-        let path = format!("/api/pages/{}/fix", page_id_in_path(id)?);
+        // The terminal says which tool answered, so Codex may be asked.
+        let path = format!(
+            "/api/pages/{}/fix?{}={}",
+            page_id_in_path(id)?,
+            wenlan_types::requests::FIX_TOOL_QUERY,
+            wenlan_types::requests::FIX_TOOL_NAMED_AFTER
+        );
         let request = self
             .person_request_here(reqwest::Method::POST, &path)
             .await?
-            // The terminal says which tool answered, so Codex may be asked.
-            .header(wenlan_types::requests::FIX_NAMES_TOOL_HEADER, "1")
             .json(req);
         let url = format!("{}{path}", self.base_url);
         let resp = self.send(request, &format!("POST {url} failed")).await?;

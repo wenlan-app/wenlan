@@ -6829,17 +6829,35 @@ pub async fn fix_page_range(
     state: tauri::State<'_, State>,
     id: String,
     request: requests::FixPageRangeRequest,
+    tool: Option<String>,
 ) -> Result<responses::FixPageRangeResponse, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json_as_person(
-            &format!(
-                "/api/pages/{}/fix",
-                crate::api::percent_encode_path_segment(&id)
-            ),
-            &request,
-        )
+        .post_json_as_person(&fix_page_range_path(&id, tool.as_deref()), &request)
         .await
+}
+
+/// The fix route for page `id`, saying which tool the box named, so the
+/// daemon never asks another one. Without a tool, Claude Code alone.
+fn fix_page_range_path(id: &str, tool: Option<&str>) -> String {
+    let path = format!(
+        "/api/pages/{}/fix",
+        crate::api::percent_encode_path_segment(id)
+    );
+    match tool {
+        Some(tool @ ("claude-code" | "codex")) => {
+            format!("{path}?{}={tool}", requests::FIX_TOOL_QUERY)
+        }
+        _ => path,
+    }
+}
+
+/// The tool Fix now would ask (`claude-code`, `codex` or `none`), for the
+/// box to name before the person presses Fix; `None` from an older Wenlan.
+#[tauri::command]
+pub async fn get_fix_tool(state: tauri::State<'_, State>) -> Result<Option<String>, String> {
+    let client = state.read().await.client.clone();
+    Ok(client.status().await?.fix_tool)
 }
 
 #[tauri::command]
@@ -9364,6 +9382,7 @@ mod status_response_tests {
         };
         let daemon = responses::StatusResponse {
             is_running: true,
+            fix_tool: None,
             files_indexed: 42,
             files_total: 0,
             sources_connected: vec!["daemon".to_string()],

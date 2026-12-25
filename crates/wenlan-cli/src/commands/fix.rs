@@ -255,13 +255,12 @@ mod tests {
             seen[0]
         );
         let sent = &seen[2];
+        // It says it names the tool from the answer, so the daemon may ask Codex.
         assert!(
-            sent.starts_with("post /api/pages/page_atlas/fix "),
+            sent.starts_with("post /api/pages/page_atlas/fix?tool=named-after "),
             "{sent}"
         );
         assert!(sent.contains("x-wenlan-caller: person\r\n"), "{sent}");
-        // It says which tool answered, so the daemon may ask Codex.
-        assert!(sent.contains("x-wenlan-fix-names-tool: 1\r\n"), "{sent}");
         assert!(sent.contains(&format!("x-wenlan-person-key: {}\r\n", "5e".repeat(32))));
         let start = CONTENT.find("Marhc").unwrap();
         assert_eq!(
