@@ -80,7 +80,7 @@ async fn handle_resume(
     {
         return Err(conflict("repair_runtime_receipt_mismatch"));
     }
-    if !store.pending_verification_manifest_ids()?.is_empty() {
+    if !store.interrupted_apply_manifest_ids()?.is_empty() {
         return Err(conflict("repair_runtime_pending_repairs"));
     }
     if shutdown.is_requested() {

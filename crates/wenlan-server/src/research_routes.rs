@@ -106,7 +106,7 @@ async fn guarded_scoped(
         )
     };
     let guard = coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".into()))?;
     let (db, id) = scoped_database(db, space, "research").await?;
     Ok((db, id, guard))

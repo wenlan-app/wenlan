@@ -65,31 +65,49 @@ struct RepairContext {
     store: RepairArtifactStore,
 }
 
-async fn repair_context(state: &SharedState) -> Result<Option<RepairContext>, ServerError> {
-    let (db, root) = {
+/// The one repair a reader is about: the one bound to `review_id`, or else the
+/// one this repair-only process was started for. An applied repair that nobody
+/// checked is neither.
+async fn repair_context(
+    state: &SharedState,
+    review_id: Option<&str>,
+) -> Result<Option<RepairContext>, ServerError> {
+    let (db, startup_repair, root) = {
         let state = state.read().await;
         (
             state.db.clone().ok_or(ServerError::DbNotInitialized)?,
+            state.maintenance_coordinator.startup_repair(),
             state.repair_root.clone().ok_or_else(|| {
                 ServerError::Internal("repair artifact root not configured".into())
             })?,
         )
     };
     let store = RepairArtifactStore::new(root);
-    let mut pending = store
-        .pending_verification_manifest_ids()
-        .map_err(ServerError::from)?;
-    if pending.is_empty() {
-        return Ok(None);
+    let mut pending = Vec::new();
+    for id in store.pending_verification_manifest_ids()? {
+        pending.push(store.load_manifest(&id)?);
     }
-    if pending.len() != 1 {
+    if let Some(review_id) = review_id {
+        pending.retain(|manifest| {
+            manifest
+                .source()
+                .review_binding()
+                .is_some_and(|binding| binding.review_id() == review_id)
+        });
+    } else if let Some(started_for) = startup_repair {
+        pending.retain(|manifest| manifest.manifest_id() == started_for);
+    } else if pending.len() > 1 {
+        let interrupted = store.interrupted_apply_manifest_ids()?;
+        pending.retain(|manifest| interrupted.iter().any(|id| id == manifest.manifest_id()));
+    }
+    let Some(manifest) = pending.pop() else {
+        return Ok(None);
+    };
+    if !pending.is_empty() {
         return Err(ServerError::Conflict(
             "repair_recovery_multiple_pending_manifests".to_string(),
         ));
     }
-    let manifest = store
-        .load_manifest(&pending.remove(0))
-        .map_err(ServerError::from)?;
     Ok(Some(RepairContext {
         db,
         manifest,
@@ -206,7 +224,7 @@ pub async fn handle_list_repair_queue(
     SpaceHeader(header_space): SpaceHeader,
     Query(query): Query<RepairQueueQuery>,
 ) -> Result<Json<ListRefinementsResponse>, ServerError> {
-    let Some(context) = repair_context(&state).await? else {
+    let Some(context) = repair_context(&state, None).await? else {
         return Ok(Json(ListRefinementsResponse { proposals: vec![] }));
     };
     validate_recovery_scope(
@@ -256,7 +274,7 @@ pub async fn handle_get_repair_recovery(
     SpaceHeader(header_space): SpaceHeader,
     Path(review_id): Path<String>,
 ) -> Result<Json<Option<RepairRecovery>>, ServerError> {
-    let Some(context) = repair_context(&state).await? else {
+    let Some(context) = repair_context(&state, Some(&review_id)).await? else {
         return Ok(Json(None));
     };
     validate_recovery_scope(
@@ -264,17 +282,6 @@ pub async fn handle_get_repair_recovery(
         context.manifest.source().lint_scope(),
         context.manifest.source().report_scope(),
     )?;
-    let binding = context
-        .manifest
-        .source()
-        .review_binding()
-        .ok_or_else(review_conflict)?;
-    if binding.review_id() != review_id {
-        return Err(ServerError::NotFound(
-            "repair_recovery_review_not_found".to_string(),
-        ));
-    }
-
     let recovery = context
         .store
         .load_pending_recovery(context.manifest.manifest_id())
@@ -350,7 +357,7 @@ async fn require_target(
     id: &str,
     allowed: fn(&RepairManifest, &str) -> bool,
 ) -> Result<(), ServerError> {
-    let Some(context) = repair_context(state).await? else {
+    let Some(context) = repair_context(state, None).await? else {
         return Err(ServerError::NotFound(TARGET_NOT_FOUND.to_string()));
     };
     if allowed(&context.manifest, id) {
