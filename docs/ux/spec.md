@@ -92,7 +92,8 @@ intent and spec"); every change is checked against these:
 
 Qi-Xuan, 2026-12-25: "Check against the core promises we vow for our users" and
 "We should keep the promises somewhere in our product spec, so agents know the
-high-level goal to check against".
+high-level goal to check against". They speak to one person about their own
+library; "In a team" says what differs there.
 
 These are what the README and website tell people. Before proposing, building or
 reviewing something a person would notice, say which promise it serves and check
@@ -108,6 +109,8 @@ Each promise has an id, for checks and reviews to name.
    together: what Wenlan saved, Claude Code's and Codex's own memories, and the
    pages made from both. Reading those tools' own memories needs automatic
    Steep today.
+   In a team: teammates' agents know the pages, rules and skills shared with
+   them. Personal memories stay with the person.
    - Kept when: a decision saved from one tool is found, used and cited by
      another, without the person repeating it.
    - Broken when: the other tool can't find it or gives the old answer; with
@@ -119,7 +122,7 @@ Each promise has an id, for checks and reviews to name.
    - Broken when: it is saved but not found, or a replaced decision is given as
      the current one.
 3. `pages-current` **Pages stay current with their sources.** When a decision
-   or a source changes, every page that cites it catches up. With automatic
+   or a source changes, every page of theirs that cites it catches up. With automatic
    Steep Wenlan updates them; without it, Wenlan flags them and the person's AI
    tool can.
    - Kept when: after a change, every page that cites it is updated, flagged, or
@@ -137,34 +140,37 @@ Each promise has an id, for checks and reviews to name.
    it.** Nobody presses anything to make that happen. A project's own items
    stay in that project, and a tool the person set to keep its own version
    keeps it.
+   In a team: what the owner shares reaches every member's tools the same way.
+   A member's own line wins, except one an admin locked for safety or
+   permissions.
    - Kept when: a rule or skill added or changed in one tool is in the others,
      and the newest wins when two differ.
    - Broken when: a tool is missing one, or has an old copy, and the person was
      not told.
-6. `go-back` **You can go back.** The person sees what changed and who changed
-   it, and can undo it.
-   - Kept when: an earlier version of a page comes back with its sources (except
-     any deleted or forgotten since), and a rule or skill change Wenlan made can
-     be undone from where it is shown.
+6. `go-back` **You decide what AI may change, and you can go back.** The person
+   sees what changed and who changed it, and can undo it. AI changes to a
+   locked page wait for their OK, and notes in a followed vault stay unedited
+   unless they allow it.
+   In a team: only people allowed to can change a shared page, rule or skill;
+   others read it or offer a change, and the owner can stop sharing it.
+   - Kept when: a locked page changes only after a yes; an earlier version of a
+     page comes back with its sources (except any deleted or forgotten since);
+     a rule or skill change Wenlan made can be undone from where it is shown.
    - Broken when: an AI tool or Wenlan changes a page's text, a rule or a skill
-     with no trace or no way back.
-7. `you-choose` **You choose what is shared and what AI may change.** A team
-   gets only what the person publishes, shares or keeps in a shared Space;
-   other memories stay with them. AI changes to a locked page wait for the
-   person's OK, and notes in a followed vault stay unedited unless they allow
-   it.
-   - Kept when: teammates see the shared items and nothing else, and a locked
-     page changes only after a yes.
-   - Broken when: something private reaches a team, or AI changes a locked page
-     or a followed vault by itself.
-8. `stays-local` **It stays on your computer.** Pages are Markdown files and
-   memories a database, both on the person's computer.
-   - Kept when: the library leaves only through something the person turned on
-     or a tool they connected, and `docs/PRIVACY.md` lists every way, small
-     exceptions included (a web image in a page loads from its host). A cloud AI
-     tool sends what it reads to its provider, and we say so.
-   - Broken when: anything of theirs is sent without their choice, beyond the
-     exceptions `docs/PRIVACY.md` lists, or a way out is missing there.
+     with no trace or no way back, or a locked page or followed vault by itself.
+7. `your-library` **Your library lives on your computer, and goes only where
+   you choose to share it.** Pages are Markdown files and memories a database.
+   The ways out are the person's choice: a team (only what they share there),
+   GitHub (pages published to a repository), an AI tool or web app they
+   connect, and a cloud model they pick or automatic Steep they turn on. A
+   cloud AI tool sends what it reads to its provider, and we say so. What is in
+   a team lives on the team's server and with its members, not only here.
+   - Kept when: nothing leaves another way, teammates see the shared items and
+     nothing else, and `docs/PRIVACY.md` lists every way out, small exceptions
+     included (a web image in a page loads from its host).
+   - Broken when: something is sent or shown to others without the person's
+     choice, beyond the exceptions `docs/PRIVACY.md` lists, or a way out is
+     missing there.
 
 ## The whole experience
 
