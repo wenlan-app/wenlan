@@ -4975,7 +4975,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
-  back or proposes that preference again; it changes no memory. Wenlan never
+  back or proposes that preference again; it changes no memory. Lines Wenlan moved
+  from pages before this bar are judged by it once. Wenlan never
   takes out or rewords a line the person wrote, confirmed or edited, and a line
   already said by one of theirs adds nothing. While a tool's rule file waits
   for the person's review, Wenlan writes nothing past it: the change waits and
@@ -5002,6 +5003,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
+  `ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more`,
   `repeat_covered_by_persons_line_adds_nothing`,
   `apply_waits_while_every_tool_needs_review_then_retries`,
   `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,

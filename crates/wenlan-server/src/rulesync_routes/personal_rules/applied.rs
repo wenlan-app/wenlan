@@ -1672,6 +1672,9 @@ pub(crate) async fn rules_tick(state: &SharedState) {
     if let Err(error) = cleanup(state).await {
         tracing::debug!(%error, "[rules] the one-time cleanup waits for the next tick");
     }
+    if let Err(error) = recheck(state).await {
+        tracing::debug!(%error, "[rules] lines from pages are judged at a later tick");
+    }
 }
 
 async fn retry_waiting(state: &SharedState) -> Result<(), ServerError> {
@@ -1856,6 +1859,128 @@ async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
         return Ok(());
     }
     record_the_library_yes_after_cleanup(super::pages::page_rules_state()?)
+}
+
+impl Setup {
+    /// The shared lines Wenlan took from one page or preference by itself,
+    /// for [`recheck`]. `None` when they were judged already, or there is no
+    /// setup they could be in yet.
+    pub(crate) fn lines_to_recheck(&self) -> Result<Option<Vec<AutoLine>>> {
+        let Some(manifest) = self.load_if_present()?.filter(|manifest| {
+            manifest.adopted
+                && !manifest.settings_only
+                && manifest.page_rules == PageRulesState::Merged
+                && !manifest.page_rules_rechecked
+        }) else {
+            return Ok(None);
+        };
+        let lines = shared_lines(&manifest)?
+            .into_iter()
+            .filter_map(|(text, origin)| {
+                let origin = origin.filter(|origin| !origin.kept_shared)?;
+                let [page] = origin.pages.as_slice() else {
+                    return None;
+                };
+                (page.proposer == PAGES_PROPOSER && page.confirmer == rule_auto::WENLAN).then(
+                    || {
+                        let text = text.trim();
+                        let text = text.strip_prefix("- ").unwrap_or(text).to_owned();
+                        let preference = page.rule_id.starts_with("preference:");
+                        AutoLine {
+                            source_text: text.clone(),
+                            text,
+                            wenlan_worded: false,
+                            person_made: false,
+                            page_id: page.location.page_id.clone(),
+                            line: page.location.line,
+                            memory_ids: preference
+                                .then(|| page.rule_id.clone())
+                                .into_iter()
+                                .collect(),
+                            rule_id: Some(page.rule_id.clone()),
+                            session_ids: Vec::new(),
+                        }
+                    },
+                )
+            });
+        Ok(Some(lines.collect()))
+    }
+
+    pub(crate) fn mark_rechecked(&self) -> Result<()> {
+        let _lock = self.lock()?;
+        if let Some(mut manifest) = self.load_if_present()? {
+            manifest.page_rules_rechecked = true;
+            self.save(&manifest)?;
+        }
+        Ok(())
+    }
+}
+
+/// Lines Wenlan put into shared rules from pages before a rule had to be the
+/// person's own words are judged once by today's bar (UX-SKILL-51): one that
+/// fails is taken out, told once, with Undo.
+async fn recheck(state: &SharedState) -> Result<(), ServerError> {
+    if cleanup_backing_off() {
+        return Ok(());
+    }
+    let Some(lines) = data_only_setup().lines_to_recheck().map_err(server_error)? else {
+        return Ok(());
+    };
+    let failing = if lines.is_empty() {
+        lines
+    } else {
+        let db = state.read().await.db.clone();
+        let db = db.ok_or(ServerError::DbNotInitialized)?;
+        cleanup_read(not_their_words(&db, lines)).await?
+    };
+    if !failing.is_empty() {
+        let request = AutoRequest {
+            caller: AutoCaller::Cleanup,
+            target: AutoTarget::Shared,
+            op: AutoOp::Remove,
+            lines: failing,
+            waiting_id: None,
+            snapshot: PageRuleSnapshot::default(),
+        };
+        let applied = apply_by_wenlan(state, request).await;
+        cleanup_waited(applied.is_err());
+        applied?;
+    }
+    data_only_setup().mark_rechecked().map_err(server_error)
+}
+
+/// The ones of `lines` that were read where they came from, a page or a
+/// preference, and are not the person's own words there. One whose origin is
+/// not on record any more is left alone.
+pub(crate) async fn not_their_words(
+    db: &wenlan_core::db::MemoryDB,
+    lines: Vec<AutoLine>,
+) -> Result<Vec<AutoLine>, ServerError> {
+    let states = db.space_rules_states().await?;
+    let mut reads = SentenceReads::default();
+    let mut failing = Vec::new();
+    for line in lines {
+        let id = line.rule_id.as_deref().unwrap_or_default();
+        let theirs = if let Some(memory) = id.strip_prefix("preference:") {
+            // Its own words, not the line: that is written for a tool's file.
+            match db.get_memory_detail(memory).await? {
+                Some(saved) => db.memory_in_own_words(memory, &saved.content).await?,
+                None => true,
+            }
+        } else {
+            match states.iter().flat_map(|s| &s.lines).find(|l| l.id == id) {
+                Some(rule) if db.get_page(&rule.source_page_id).await?.is_some() => {
+                    let wrote = wenlan_core::rule_evidence::skill_line_ai_wrote;
+                    !wrote(db, &mut reads, rule).await?
+                }
+                _ => true,
+            }
+        };
+        if !theirs {
+            failing.push(line);
+        }
+    }
+    Ok(failing)
 }
 
 /// Once the page rules are no longer unanswered, the library's one yes was
