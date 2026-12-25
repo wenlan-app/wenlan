@@ -9,7 +9,7 @@ Everything below exists to find a broken promise before a person does.
 | Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)) | The change does what it says | The PR |
 | Every night | `scripts/product-check.sh` uses Wenlan as a person would, on a new setup and on a private copy of the maintainer's | Each promise and story: kept, partly, not yet, or not checked | The Wenlan page "Nightly product check" |
 | Every morning | A review of what merged against the promises, and of decisions nobody saved | Nothing drifted, nothing settled was lost | The project's notes |
-| Before a release | The same work on the last release and the new one ([below](#before-a-release)) | The new one is not worse at saving, finding and answering | The release thread |
+| Before a release | The same work on the last release and the new one ([below](#before-a-release)) | No large drop in saving, finding or answering | The release thread |
 | Every week | A review of the checks themselves | They still catch things | The project's notes |
 
 ## A miss becomes a check the same day
@@ -61,8 +61,11 @@ the release could have changed:
   total alone says little: the same release scores differently twice, and one
   full run notices only a drop of about 7 in 26.
 - A paid run waits for the maintainer's yes, each time.
-- The replay is not built yet. It cannot see an AI that stops saving, which is
-  what the 20 chats are for.
+- The replay cannot see an AI that stops saving, which is what the 20 chats are
+  for.
+- Not ready yet: the replay is not built, the 20-chat runs have no command, and
+  the full run's command has not been proven in a paid run. Until a run exists,
+  the release thread says it was not checked.
 
 ## Every week
 
