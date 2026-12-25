@@ -1525,13 +1525,32 @@ fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
             }
             // A change for every tool leaves it out there and still goes on.
             let body = format!("Hand small jobs over. Not in {tool}.\n");
-            save(&f, "codex", &body);
+            let before = f.text(&format!("{other}/skills/{NAME}/SKILL.md"));
+            let added = request(&body, &[("notes.md", "Notes.\n")]);
+            skills::propose_for_test(&f.setup, "codex", &added).unwrap();
             let card = pending(&f).remove(0);
             review(&f, &card.id, accept);
             assert!(!folder.exists(), "{tool}");
             assert!(f
                 .text(&format!("{other}/skills/{NAME}/SKILL.md"))
                 .contains(&body));
+            // Undo there and back works while the copy is left out.
+            let receipt = lines(&f).remove(0);
+            skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+            assert_eq!(f.text(&format!("{other}/skills/{NAME}/SKILL.md")), before);
+            assert!(!folder.exists(), "{tool}");
+            let card = pending(&f).remove(0);
+            review(&f, &card.id, accept);
+            assert!(f.sync_with("").blocked.is_empty());
+            // Restore still knows what each file was before Wenlan, new ones too.
+            let known = f.setup.load().unwrap().unwrap();
+            assert!(known
+                .delivered
+                .keys()
+                .any(|path| path.ends_with("notes.md")));
+            for path in known.delivered.keys() {
+                assert!(known.backup.contains_key(path), "{}", path.display());
+            }
             // An old reason saved by a share never stands in for this one.
             let mut manifest = f.setup.load().unwrap().unwrap();
             manifest
@@ -1557,7 +1576,21 @@ fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
             fs::remove_dir_all(f.setup.home.join(root).join("skills").join(NAME)).unwrap();
             f.sync_with("");
         }
-        assert_eq!(f.setup.removed_by_hand_lines().unwrap().len(), 2);
+        let told = f.setup.removed_by_hand_lines().unwrap();
+        assert_eq!(told.len(), 2, "{told:?}");
+        // A change now writes nothing, and each goes back with the new text.
+        save(&f, "codex", "The newest text.\n");
+        let card = pending(&f).remove(0);
+        review(&f, &card.id, accept);
+        for line in told {
+            f.setup
+                .undo_removed_by_hand(&line.id, fixture_skill_renderer)
+                .unwrap();
+        }
+        for root in [".agents", ".claude"] {
+            let text = f.text(&format!("{root}/skills/{NAME}/SKILL.md"));
+            assert!(text.contains("The newest text."), "{root} {text}");
+        }
     }
 }
 

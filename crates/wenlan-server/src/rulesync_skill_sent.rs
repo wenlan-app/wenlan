@@ -1638,6 +1638,8 @@ fn check_new_skill_copies(
     tools: &[SavedSkillTool],
     missing_ok: &BTreeSet<SavedSkillTool>,
 ) -> Result<()> {
+    // One the person deleted by hand has no copy to look at.
+    let left_out = super::removed_by_hand_folders(&setup.data)?;
     for tool in tools {
         let mut found = false;
         for target in rulesync_personal::PERSONAL_TARGETS
@@ -1649,6 +1651,7 @@ fn check_new_skill_copies(
                 let path = setup.home.join(&folder);
                 if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
                 {
+                    found |= left_out.contains(&folder);
                     continue;
                 }
                 let same = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir())

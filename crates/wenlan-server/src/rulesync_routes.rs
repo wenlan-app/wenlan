@@ -7615,12 +7615,16 @@ impl Setup {
                 .filter(|op| op.seen != op.desired)
                 .map(|op| op.path.clone())
                 .collect();
-            let operations = plan
+            let operations: Vec<_> = plan
                 .move_out
                 .into_iter()
                 .chain(plan.writes)
                 .chain(plan.removals)
                 .collect();
+            // Every copy left out by the person: only the receipts change.
+            if operations.is_empty() {
+                self.save(&manifest)?;
+            }
             for (path, status) in
                 self.apply_batch(&root, &mut manifest, operations, BatchMode::Review)?
             {
@@ -7814,6 +7818,7 @@ impl Setup {
                     manifest
                         .delivered
                         .retain(|path, _| !path.starts_with(folder) || wanted.contains(path));
+                    record_originals(root, manifest, &entries, false)?;
                     for entry in entries {
                         let Some(kind) = entry.kind else { continue };
                         manifest.delivered.insert(
