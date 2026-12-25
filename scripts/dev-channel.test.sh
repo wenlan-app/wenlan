@@ -709,6 +709,30 @@ night="$(dev "$root")/product-check/$(date +%Y-%m-%d)/nightly.log"
 for _ in $(seq 60); do grep -q " page: " "$night" 2>/dev/null && break; /bin/sleep 0.5; done
 check "the real check scripts run as the nightly starts them" \
   'grep -q " page: " "$night" && ls "$root"/home/wenlan-real-copy/product-check/*/setups/fresh.*/.sealed >/dev/null'
+# 19c. The release check: the last release's published build first, then main's, which
+# is told where the first one's results are and gets the marks.
+src="$(dev "$root")/src"
+echo "0.0.9" >"$src/version.txt"
+echo 'import os, sys; sys.exit(os.path.exists("behind"))' >"$src/scripts/release_stop.py"
+cat >"$src/scripts/product-check.sh" <<EOF
+echo "\$*" >>"$root/state/release-check.log"
+out="\$(mktemp -d "$root/state/results.XXXXXX")"
+echo "results: \$out"
+case "\$*" in *"--publish"*) [ -e "$root/state/no-post" ] || echo "success nothing worse since v0.0.9" >"\$out/release" ;; esac
+EOF
+mkdir "$root/state/published" && touch "$root/state/published/wenlan"
+printf '#!/usr/bin/env bash\ntar -czf - -C "%s/state/published" .\n' "$root" >"$root/fake-bin/gh"
+got="$(run "$root" release-check 2>&1)" || true
+log="$root/state/release-check.log"
+check "the release check tries the last release, then main's build against it" \
+  '[ "$(wc -l <"$log")" -eq 2 ] && head -1 "$log" | grep -q -- "--fresh --your-setup --bin .*/last " \
+   && ! head -1 "$log" | grep -q -- --publish \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/current .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
+   && grep -q "nothing worse since v0.0.9" <<<"$got"'
+touch "$root/state/no-post"
+check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
+rm "$log"; touch "$src/behind"
+check "a build behind main is not checked for a release" '! run "$root" release-check >/dev/null 2>&1 && [ ! -e "$log" ]'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

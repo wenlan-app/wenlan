@@ -18,7 +18,8 @@ func fail(_ text: String) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, SecureEnclave.isAvailable else { fail("usage: key KEYFILE | sign KEYFILE REASON (on a Mac with a Secure Enclave)") }
+guard args.count >= 3 else { fail("usage: key KEYFILE | sign KEYFILE REASON") }
+guard SecureEnclave.isAvailable else { fail("no Secure Enclave here: run it on the maintainer's Mac, outside an agent's sandbox") }
 let file = URL(fileURLWithPath: args[2])
 do {
     switch args[1] {

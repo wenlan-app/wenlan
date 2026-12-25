@@ -222,6 +222,48 @@ class PageTest(unittest.TestCase):
                 _, data = self.page(out, expect="fresh", posted=True)
                 self.assertEqual(data["worse"], worse)
 
+    def test_a_release_waits_for_what_got_worse_or_was_not_checked(self):
+        checks = {c for x in pc.LINES for c in x["checks"]}
+
+        def runs(**changed):
+            out = []
+            for setup in ("fresh", "your-setup"):
+                mine = {c: {"status": pc.TRUE} for c in checks if pc.ONE_SETUP.get(c, setup) == setup
+                        and not (c in pc.TEAM_ONLY and setup != "fresh")}
+                mine.update({c: x for c, x in changed.get(setup.replace("-", "_"), {}).items()})
+                out.append({"setup": setup, "journeys": mine})
+            return out
+
+        def stops(now, then, nights=None):
+            return pc.since_release(now, ["fresh", "your-setup"], then, nights or {})
+
+        partly, unchecked = {"status": pc.PARTLY}, {"status": pc.UNCHECKED}
+        # Lines without a check stop nothing, and a flaw the last release had is not new.
+        self.assertEqual(stops(runs(), runs()), ([], []))
+        self.assertEqual(stops(runs(fresh={"asks": partly}), runs(fresh={"asks": partly})), ([], []))
+        self.assertEqual(stops(runs(fresh={"keys": partly}), runs()), (["keys"], []))
+        self.assertEqual(stops(runs(fresh={"keys": unchecked}), runs(fresh={"keys": unchecked})), ([], ["keys"]))
+        # A check that is gone, or a flaw with nothing to compare it with, is not a pass.
+        self.assertEqual(stops([dict(r, journeys={c: j for c, j in r["journeys"].items() if c != "keys"})
+                                for r in runs()], runs()), ([], ["keys"]))
+        self.assertEqual(stops(runs(fresh={"keys": partly}), runs(fresh={"keys": unchecked})), ([], ["keys"]))
+        self.assertIn("real-answers", stops(runs()[:1], runs())[1])
+        # The last release could not open the newer library: the nights before it say how it did.
+        self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1], {"your-setup": {"keys": partly}}), ([], []))
+        self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1],
+                               {"your-setup": {"keys": {"status": pc.TRUE}}}), (["keys"], []))
+        # A web-only past problem belongs to no promise.
+        self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
+
+    def test_the_release_mark_fits_and_tells_long_lists_apart(self):
+        self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))
+        self.assertEqual(pc.release_mark(["keys"], ["asks"], "v1.0.0"),
+                         (False, "1 worse: keys; 1 not checked: asks since v1.0.0"))
+        many = ["a-long-line-id-%d" % i for i in range(12)]
+        texts = {pc.release_mark(many[:11] + [x], [], "v1.0.0")[1] for x in many[10:]}
+        self.assertEqual(len(texts), 2)
+        self.assertTrue(all(len(x) <= 140 and x.endswith(" since v1.0.0") for x in texts))
+
     def test_fewer_right_answers_is_worse(self):
         with tempfile.TemporaryDirectory() as nights:
             os.mkdir(os.path.join(nights, "0"))

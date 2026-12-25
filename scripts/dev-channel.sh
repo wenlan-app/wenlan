@@ -21,6 +21,8 @@
 #                                       build folders now
 #   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
 #                                       check on main's build, in the background
+#   scripts/dev-channel.sh release-check  before a release: compare main's build
+#                                       with the last release (about an hour)
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -1272,11 +1274,58 @@ cmd_previews() {
   previews_list
 }
 
+# The product check's scripts as commit $1 has them, into folder $2, so the watcher's
+# next checkout can't change them halfway. Not from the working tree. Names the file
+# the commit lacks in `missing`.
+check_scripts() {
+  local f
+  mkdir -p "$2"
+  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
+    missing="scripts/$f"
+    git -C "$SRC" show "$1:scripts/$f" >"$2/$f" 2>/dev/null || return 1
+  done
+  # The web walk is optional: a build from before it existed is still checked, and an
+  # older check script would refuse --web-from.
+  git -C "$SRC" show "$1:scripts/product_check_web.cjs" >"$2/product_check_web.cjs" 2>/dev/null \
+    || rm -f "$2/product_check_web.cjs"
+}
+
+# The release stop's check (docs/RELEASING.md): the same check, today, on the last
+# release's published build and then on main's build, which gets the result.
+cmd_release_check() {
+  local bin sha last out before embed made missing
+  bin="$BUILDS/current"
+  sha=$(git -C "$SRC" rev-parse --verify --quiet "$(link_name current)^{commit}" 2>/dev/null) \
+    || die "cannot tell which commit main's build is; run update first"
+  git -C "$SRC" fetch --quiet --tags origin main
+  (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$sha") \
+    || die "this Mac's build (${sha:0:8}) is behind main; wait for the next update"
+  last="v$(git -C "$SRC" show origin/main:version.txt)"
+  out=$(mktemp -d "$DEV_ROOT/product-check/release-$last.XXXXXX")
+  check_scripts "$sha" "$out/check/scripts" || die "main's build has no $missing"
+  mkdir "$out/last"
+  gh release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
+    | tar -xzf - -C "$out/last" || die "could not get the published build of $last"
+  embed="$DATA_ROOT/memorydb/fastembed_cache"
+  # In local time, as the results folders are named.
+  made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
+  say "release check: first $last, then main's build ${sha:0:8} ($out)"
+  /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" 2>&1 \
+    | tee "$out/last.log"
+  before=$(sed -n 's/^results: //p' "$out/last.log")
+  [[ -d $before ]] || die "the check of $last did not run; see $out/last.log"
+  /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$bin" --embed-cache "$embed" \
+    --web-from "$SRC" --publish --sha "$sha" --since "$last" "$before" "$made" 2>&1 | tee "$out/main.log"
+  before=$(sed -n 's/^results: //p' "$out/main.log")
+  [[ -f $before/release ]] || die "the result was not posted; see $out/main.log"
+  say "release check: $(cat "$before/release")"
+}
+
 # Starts tonight's product check once, between 2 and 5 AM, in a session of its
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out bin embed build sha f tries _ web
+  local hour day out bin embed build sha tries _ web missing
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1299,23 +1348,12 @@ cmd_nightly() {
   embed="$DATA_ROOT/memorydb/fastembed_cache"
   mkdir -p "$out/check/scripts"
   echo $((tries + 1)) >"$out/tries"
-  # The check runs from its own copy of main's scripts, so the watcher's next
-  # checkout can't change them halfway through the night.
-  # They come from the built commit itself, not from the working tree.
-  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
-    if ! git -C "$SRC" show "$sha:scripts/$f" >"$out/check/scripts/$f" 2>/dev/null; then
-      say "nightly: $build has no scripts/$f; skipped tonight"
-      return 0
-    fi
-  done
-  # The web walk is optional: a build from before it existed is still checked.
-  # An older check script would refuse --web-from, so it is passed only with the walk.
-  web=()
-  if git -C "$SRC" show "$sha:scripts/product_check_web.cjs" >"$out/check/scripts/product_check_web.cjs" 2>/dev/null; then
-    web=(--web-from "$SRC")
-  else
-    rm -f "$out/check/scripts/product_check_web.cjs"
+  if ! check_scripts "$sha" "$out/check/scripts"; then
+    say "nightly: $build has no $missing; skipped tonight"
+    return 0
   fi
+  web=()
+  [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
   # Look-and-wording notes by Astra through Codex, when this build's check has them.
   grep -q -- '--judge)' "$out/check/scripts/product-check.sh" && web+=(--judge)
   say "nightly: product check started ($out)"
@@ -1368,5 +1406,6 @@ case "${1:-}" in
   previews) cmd_previews ;;
   cleanup) cmd_cleanup ;;
   nightly) cmd_nightly ;;
-  *) sed -n '4,24p' "$0"; exit 2 ;;
+  release-check) cmd_release_check ;;
+  *) sed -n '4,26p' "$0"; exit 2 ;;
 esac
