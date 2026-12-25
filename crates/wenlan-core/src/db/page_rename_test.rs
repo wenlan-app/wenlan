@@ -792,20 +792,32 @@ async fn unsupported_page_is_renamed_and_its_file_follows_later() {
     assert_eq!(after_page.title, "Clearer title");
     assert_eq!(after_page.content, before.content);
     let after = effective_truth(&fixture.db, "page-rename").await;
-    // The new version waits to be looked at again; nothing calls it backed.
+    // As after any edit, the old verdict no longer counts and the new version
+    // is in line to be checked against its sources again.
     assert_eq!(after.0, crate::truth_contract::Support::Unevaluated);
     assert!(!after.1);
+    let mut jobs = fixture
+        .db
+        .conn
+        .lock()
+        .await
+        .query(
+            "SELECT status FROM claim_derivation_jobs
+              WHERE page_id='page-rename' AND page_version=8",
+            (),
+        )
+        .await
+        .unwrap();
     assert_eq!(
-        fixture
-            .db
-            .page_visibility(
-                &crate::truth_contract::TruthGrant::Automatic,
-                &["page-rename".to_string()],
-            )
+        jobs.next()
             .await
-            .unwrap()["page-rename"],
-        crate::truth_contract::Visibility::Hidden
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "pending"
     );
+    drop(jobs);
     assert_eq!(std::fs::read(&target).unwrap(), before_file);
 
     // Backed again, the next rename writes the file it left behind.
