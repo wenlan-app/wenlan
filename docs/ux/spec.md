@@ -24,8 +24,8 @@ design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 ## Wenlan on one page
 
 Read this first. Everything below is detail. Before you start any work, name the
-story here that it makes true, and what done looks like. If it serves none, stop
-and ask why.
+story here that it makes true, and what done looks like. Upkeep, such as
+tests and builds, names what it protects. If it does neither, stop and ask why.
 
 **Who it is for.** People who do their thinking with AI tools, and their teams.
 You only chat, in the tools you already use. Wenlan keeps what you settled,
@@ -40,8 +40,7 @@ person with several AI tools comes first, then their team.
 3. One person and their agents, before the team.
 
 **Not now:** new page and editing features before those hold (work already
-started still lands), and a personal cloud (a library reaching AI in the
-cloud, or while your computers are off, comes with it).
+started still lands), and a personal cloud.
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
 promises in detail" says where today's product falls short.
@@ -72,8 +71,8 @@ promises in detail" says where today's product falls short.
    when saving, finding and syncing need no button, and you are asked only what
    Wenlan cannot decide or only you may.
 
-**Seven stories.** Each names the promises it proves. The nightly check tries
-them, and says which parts it has no check for yet.
+**Seven stories.** Each names the promises it proves. The nightly check is
+to try every one, and a part with no check never counts as kept.
 
 - `first-day` Maya sets Wenlan up with one command and goes back to chatting.
   What Claude Code and Codex already remembered, and the rules she gave them,
@@ -245,7 +244,8 @@ The person sees what changed and who changed it, and can undo it. AI changes to
 a locked page wait for their OK, and notes in a followed vault stay unedited
 unless they allow it. An earlier version of a page comes back with its sources,
 except any deleted or forgotten since. A memory saved wrong can be taken back,
-and then no tool is given it.
+and then no tool is given it. A rule already made from it stays until the person
+removes that too.
 
 - In a team: only people allowed to can change a shared page, rule or skill;
   others read it or offer a change, and the owner can stop sharing it.
