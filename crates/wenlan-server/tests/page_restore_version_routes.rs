@@ -1078,38 +1078,47 @@ async fn restore_version_puts_back_text_its_sources_no_longer_back() {
     assert!(after.citations.iter().all(|c| c.status != "verified"));
 
     // On a locked page it waits, also for a caller held to one Space, and
-    // goes back when the person accepts it.
-    let (status, body) = call(
-        &router,
-        Method::PUT,
-        &uri,
-        Some(json!({
-            "content": changed.content,
-            "source_memory_ids": [SOURCES[1]],
-            "expected_version": after.version,
-            "person_asked": QUOTE,
-        })),
-        Caller::Agent,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(db.set_page_review_required(&id, true).await.unwrap());
-    let now = db.get_page(&id).await.unwrap().unwrap();
-    let (status, body) = restore(
-        &router,
-        &id,
-        json!({
-            "version": before.version,
-            "expected_version": now.version,
-            "person_asked": QUOTE,
-        }),
-        Caller::AgentInSpace("uncategorized"),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let card = body["write"]["revision_card_id"].as_str().expect("a card");
-    let accept = format!("/api/memory/revision/{card}/accept");
-    let (status, body) = call(&router, Method::POST, &accept, None, Caller::Person).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(db.get_page(&id).await.unwrap().unwrap().content, old);
+    // goes back when the person accepts it, as it is or adjusted.
+    for adjusted in [None, Some(format!("{old}\n\nOne line of mine."))] {
+        assert!(db.set_page_review_required(&id, false).await.unwrap());
+        let after = db.get_page(&id).await.unwrap().unwrap();
+        let (status, body) = call(
+            &router,
+            Method::PUT,
+            &uri,
+            Some(json!({
+                "content": changed.content,
+                "source_memory_ids": [SOURCES[1]],
+                "expected_version": after.version,
+                "person_asked": QUOTE,
+            })),
+            Caller::Agent,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(db.set_page_review_required(&id, true).await.unwrap());
+        let now = db.get_page(&id).await.unwrap().unwrap();
+        let (status, body) = restore(
+            &router,
+            &id,
+            json!({
+                "version": before.version,
+                "expected_version": now.version,
+                "person_asked": QUOTE,
+            }),
+            Caller::AgentInSpace("uncategorized"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let card = body["write"]["revision_card_id"].as_str().expect("a card");
+        let accept = format!("/api/memory/revision/{card}/accept");
+        let edit = adjusted
+            .as_ref()
+            .map(|text| json!({"content": text, "expected_content": old}));
+        let (status, body) = call(&router, Method::POST, &accept, edit, Caller::Person).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let landed = db.get_page(&id).await.unwrap().unwrap();
+        assert_eq!(landed.content, adjusted.as_deref().unwrap_or(old));
+        assert!(landed.citations.iter().all(|c| c.status != "verified"));
+    }
 }
