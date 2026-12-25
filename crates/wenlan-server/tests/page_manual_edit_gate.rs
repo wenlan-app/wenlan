@@ -756,8 +756,27 @@ async fn unchanged_save_recreates_missing_projection_without_new_history_or_vers
     assert_projection_matches_page(&root, &db, &after);
 }
 
-#[tokio::test]
-async fn a_save_takes_in_the_edit_waiting_in_the_page_file_first() {
+/// This runs one page save inside another, the deepest path a save has, and a
+/// Windows debug build once ran out of its 2 MiB thread stack here. Windows
+/// is not tested on every PR and Linux came within 22 KiB unnoticed, so this
+/// runs with less room than a real thread has.
+#[test]
+fn a_save_takes_in_the_edit_waiting_in_the_page_file_first() {
+    std::thread::Builder::new()
+        .stack_size(1800 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(save_takes_in_the_edit_waiting_in_the_page_file())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn save_takes_in_the_edit_waiting_in_the_page_file() {
     let (app, tmp, db) = common::test_app().await;
     let page_id = common::create_page_fixture(
         &db,
