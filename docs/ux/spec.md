@@ -23,13 +23,24 @@ design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 
 ## Wenlan on one page
 
-Read this first. Everything below is detail; when a plan or a change does not
-serve something on this page, stop and ask why.
+Read this first. Everything below is detail. Before you start any work, name the
+story here that it makes true, and what done looks like. If it serves none, stop
+and ask why.
 
 **Who it is for.** People who do their thinking with AI tools, and their teams.
 You only chat, in the tools you already use. Wenlan keeps what you settled,
 turns it into pages with sources, and gives it to every agent you use. One
 person with several AI tools comes first, then their team.
+
+**What matters now** (Qi-Xuan, 2026-12-25), in this order:
+
+1. The foundation is right: pages, rules, skills and memories can be trusted.
+2. The brain stays right by itself: change a decision, and every page and tool
+   gives the new answer.
+3. One person and their agents, before the team.
+
+**Not now:** new page and editing features before those hold (work already
+started still lands), and a personal cloud.
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
 promises in detail" says where today's product falls short.
