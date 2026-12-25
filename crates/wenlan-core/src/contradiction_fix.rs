@@ -28,6 +28,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use sha2::{Digest, Sha256};
+
 use crate::db::derived_space::SpaceFacts;
 use crate::db::settled_decisions::DecisionCursor;
 use crate::db::MemoryDB;
@@ -87,6 +89,25 @@ struct Unfinished {
     /// a source changes.
     tries: u32,
     after: Option<i64>,
+    /// How far a check got that ran out of model calls part way.
+    so_far: Option<SoFar>,
+}
+
+/// How far a long page's check got. The background gives each turn one model
+/// call, so a page shown in parts takes several turns.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct SoFar {
+    /// The page as the check left it; another edit since starts over.
+    version: i64,
+    /// The points checked against the whole page.
+    done: Vec<String>,
+    /// The points being checked now, and how many sentences, counted from the
+    /// end of the page, they were not checked against yet. Counted from the
+    /// end because only sentences before those change meanwhile.
+    points: Vec<String>,
+    to_check: usize,
+    /// Contradicted sentences the page refused to change so far.
+    left: usize,
 }
 
 /// Tries before a page is left outdated: with the wait doubling from ten
@@ -125,6 +146,8 @@ pub struct FixReport {
     /// What no other try would settle either: a sentence or point too long
     /// for the model.
     pub too_long: usize,
+    /// Where to go on, when the model went away part way.
+    so_far: Option<SoFar>,
 }
 
 impl FixReport {
@@ -212,7 +235,9 @@ pub async fn settle_page(
     // Kept with the page as read here, so a source that changes during the
     // check starts another.
     let mut revision = fence.source_revision;
-    let report = match fix_page(db, &page, &points, model, knowledge_path).await {
+    let so_far = unfinished.so_far.clone();
+    let checked = check_page(db, &page, &points, so_far, model, knowledge_path).await;
+    let report = match checked {
         Ok(report) => report,
         Err(error) if !model.is_available() => return Err(error),
         Err(error) => {
@@ -220,7 +245,12 @@ pub async fn settle_page(
             if settles {
                 db.set_page_refresh_blocked_reason(page_id, HELD).await?;
             }
-            try_again(db, page_id, revision, ids, unfinished.tries).await?;
+            let again = Unfinished {
+                revision,
+                points: ids,
+                ..unfinished
+            };
+            try_again(db, page_id, again).await?;
             // The ordinary rewrite it also waits for does not wait for this.
             return Ok((!rewrites).then(FixReport::default));
         }
@@ -229,12 +259,31 @@ pub async fn settle_page(
     // revision; any other change since the fence keeps it waiting.
     let landed = i64::try_from(report.changed).unwrap_or(0);
     revision += landed;
-    if report.left > 0 {
+    if report.so_far.is_some() {
+        // Part of it is checked; the next turn goes on from there.
+        if page.stale_reason.is_some() || report.left > 0 {
+            still_outdated(db, &page, settles || page.stale_reason.is_none()).await?;
+        }
+        let rest = Unfinished {
+            revision,
+            points: ids,
+            tries: unfinished.tries,
+            after: Some(0),
+            so_far: report.so_far.clone(),
+        };
+        set_unfinished(db, page_id, Some(rest)).await?;
+    } else if report.left > 0 {
         // It still says what a decision contradicts, whatever landed. One that
         // waits for its ordinary rewrite still gets that.
         let held = settles || page.stale_reason.is_none();
         still_outdated(db, &page, held).await?;
-        try_again(db, page_id, revision, ids, unfinished.tries).await?;
+        let again = Unfinished {
+            revision,
+            points: ids,
+            tries: unfinished.tries,
+            ..Unfinished::default()
+        };
+        try_again(db, page_id, again).await?;
         if rewrites && !report.did_something() {
             return Ok(None);
         }
@@ -250,7 +299,12 @@ pub async fn settle_page(
         if !settled && now.is_some_and(|now| now.stale_reason.is_some()) {
             // A source changed meanwhile.
             still_outdated(db, &page, true).await?;
-            try_again(db, page_id, revision, ids, 0).await?;
+            let again = Unfinished {
+                revision,
+                points: ids,
+                ..Unfinished::default()
+            };
+            try_again(db, page_id, again).await?;
         } else {
             finished(db, page_id).await?;
         }
@@ -402,21 +456,19 @@ async fn set_unfinished(
 async fn try_again(
     db: &MemoryDB,
     page_id: &str,
-    revision: i64,
-    points: Vec<String>,
-    tries: u32,
+    unfinished: Unfinished,
 ) -> Result<(), WenlanError> {
+    let tries = unfinished.tries;
     if tries >= TRIES {
-        return leave(db, page_id, revision, points).await;
+        return leave(db, page_id, unfinished.revision, unfinished.points).await;
     }
     if db.try_get_page_fence(page_id).await?.is_none() {
         return finished(db, page_id).await;
     }
     let unfinished = Unfinished {
-        revision,
-        points,
         tries: tries + 1,
         after: Some(chrono::Utc::now().timestamp() + (600 << tries)),
+        ..unfinished
     };
     set_unfinished(db, page_id, Some(unfinished)).await
 }
@@ -601,7 +653,8 @@ async fn fix_closest_pages(
                 .remove(&page.id)
                 .unwrap_or_default();
             waiting.points.push(decision.to_string());
-            try_again(db, &page.id, waiting.revision, waiting.points, 0).await?;
+            waiting.tries = 0;
+            try_again(db, &page.id, waiting).await?;
             continue;
         };
         if let Some(done) =
@@ -713,11 +766,24 @@ async fn decisions_close_to(
 /// Check one page's sentences against `points` and change only the ones a
 /// point clearly contradicts: the AI's own in place, the person's as a
 /// suggestion. One model call for a page of ordinary length. An answer that cannot
-/// be read is asked for once more, then the page is an error, not clean.
+/// be read is asked for once more, then the page is an error, not clean. What
+/// was checked before an error in a later part still counts.
 pub async fn fix_page(
     db: &MemoryDB,
     page: &Page,
     points: &[SettledPoint],
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<FixReport, WenlanError> {
+    check_page(db, page, points, None, model, knowledge_path).await
+}
+
+/// [`fix_page`], going on from where an earlier check of this page stopped.
+async fn check_page(
+    db: &MemoryDB,
+    page: &Page,
+    points: &[SettledPoint],
+    so_far: Option<SoFar>,
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<FixReport, WenlanError> {
@@ -727,6 +793,9 @@ pub async fn fix_page(
         .iter()
         .filter(|s| !s.text.starts_with('#'))
         .collect();
+    let mut so_far = so_far
+        .filter(|so_far| so_far.version == sentences.version)
+        .unwrap_or_default();
     // A sentence this point changed is back: someone undid that.
     let changed = all_changed(db).await?.remove(&page.id).unwrap_or_default();
     let undone = |point: &SettledPoint| {
@@ -742,23 +811,58 @@ pub async fn fix_page(
         LlmBackend::OnDevice => (ON_DEVICE_CHARS, ON_DEVICE_POINT_CHARS),
         LlmBackend::Api => (usize::MAX, usize::MAX),
     };
-    let (sentence_parts, long_sentences) = in_parts(&shown, rooms, |s| s.text.chars().count());
-    let (point_parts, long_points) = in_parts(&points, point_room, |p| {
+    let sentence_size = |s: &PageSentence| s.text.chars().count();
+    let point_size = |p: &SettledPoint| {
         p.text.chars().count() + p.replaced.as_ref().map_or(0, |old| old.chars().count())
-    });
+    };
+    let (_, long_sentences) = in_parts(&shown, rooms, sentence_size);
+    let (_, long_points) = in_parts(&points, point_room, point_size);
+    // The points it stopped at go first and by themselves, so another decision
+    // that arrived since does not start them over.
+    let (at, rest): (Vec<&SettledPoint>, Vec<&SettledPoint>) = points
+        .into_iter()
+        .filter(|p| !so_far.done.contains(&point_key(p)))
+        .partition(|p| so_far.points.contains(&point_key(p)));
+    let (mut point_parts, _) = in_parts(&rest, point_room, point_size);
+    if at.is_empty() {
+        so_far.to_check = shown.len();
+    } else {
+        point_parts.insert(0, at);
+    }
     let mut report = FixReport {
         too_long: long_sentences + long_points,
         ..FixReport::default()
     };
     let mut found: Vec<Contradiction> = Vec::new();
-    for sentences in &sentence_parts {
-        for points in &point_parts {
-            for item in ask(sentences, points, model).await? {
+    let mut asked = false;
+    let mut stopped = false;
+    'points: for points in &point_parts {
+        so_far.points = points.iter().map(|p| point_key(p)).collect();
+        let from = shown.len().saturating_sub(so_far.to_check);
+        for part in in_parts(&shown[from..], rooms, sentence_size).0 {
+            let answer = match ask(&part, points, model).await {
+                Ok(answer) => answer,
+                Err(error) if !asked => return Err(error),
+                Err(error) => {
+                    log::info!(
+                        "[contradiction-fix] page {} is checked part way: {error}",
+                        page.id
+                    );
+                    stopped = true;
+                    break 'points;
+                }
+            };
+            asked = true;
+            for item in answer {
                 if !found.iter().any(|f| f.sentence.idx == item.sentence.idx) {
                     found.push(item);
                 }
             }
+            let last = part.last().map_or(0, |s| s.idx);
+            so_far.to_check = shown.iter().filter(|s| s.idx > last).count();
         }
+        so_far.done.append(&mut so_far.points);
+        so_far.to_check = shown.len();
     }
     // Before either path: a point that no longer stands (replaced or hidden
     // since it was kept) contradicts nothing.
@@ -823,6 +927,9 @@ pub async fn fix_page(
     // The AI's own sentences, one write each, each fenced on the version the
     // note had just before it. A note that moved under us is left alone.
     let mut version = sentences.version;
+    let unchecked = shown.len().saturating_sub(so_far.to_check);
+    let unchecked = shown.get(unchecked).map_or(u32::MAX, |s| s.idx);
+    let mut written: Vec<&String> = Vec::new();
     let mut waiting = in_place.len();
     for (sentence, point, text) in in_place {
         match change_in_place(
@@ -840,7 +947,19 @@ pub async fn fix_page(
                 version = next;
                 report.changed += 1;
                 waiting -= 1;
-                note_changed(db, &page.id, &point.memory_id, &sentence.hash).await?;
+                // The count from the end no longer holds.
+                if sentence.idx >= unchecked {
+                    so_far.to_check = usize::MAX;
+                }
+                // Only once no other sentence says the same: that one would
+                // look like this change undone.
+                written.push(&sentence.hash);
+                let same = |hash: &&String| **hash == sentence.hash;
+                if written.iter().copied().filter(same).count()
+                    == shown.iter().map(|s| &s.hash).filter(same).count()
+                {
+                    note_changed(db, &page.id, &point.memory_id, &sentence.hash).await?;
+                }
             }
             Ok(InPlace::Moved) => {
                 log::warn!(
@@ -874,6 +993,13 @@ pub async fn fix_page(
         }
     }
     report.left += waiting;
+    if stopped {
+        so_far.version = version;
+        so_far.left += report.left;
+        report.so_far = Some(so_far);
+    } else {
+        report.left += so_far.left;
+    }
     if report.changed > 0 {
         // A sentence changed is not the page brought up to date: one that
         // waited for a source, or waits now, still does.
@@ -887,6 +1013,23 @@ pub async fn fix_page(
         }
     }
     Ok(report)
+}
+
+/// What a point says, so one whose memory was edited is checked again.
+fn point_key(point: &SettledPoint) -> String {
+    let mut hash = Sha256::new();
+    for text in [
+        &point.memory_id,
+        &point.text,
+        point.replaced.as_ref().unwrap_or(&String::new()),
+    ] {
+        hash.update(text.as_bytes());
+        hash.update([0]);
+    }
+    hash.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Split into parts of at most `room` characters and [`SENTENCES_SHOWN`]

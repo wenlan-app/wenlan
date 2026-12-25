@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use wenlan_types::lint::{LintAgentSubmission, LintProfile, LintReport};
+use wenlan_types::odd_pages::OddPagesResponse;
 
 use crate::client::WenlanClient;
 use crate::output::{print_json, ResolvedFormat};
@@ -72,16 +73,27 @@ pub async fn run(
     let rendered = if quiet {
         Ok(())
     } else {
+        if matches!(format, ResolvedFormat::Table) {
+            print!("{}", report.render_text());
+        }
+        let odd = match client.odd_pages(space.as_deref()).await {
+            Ok(odd) => Some(odd),
+            Err(error) => {
+                eprintln!(
+                    "wenlan lint: could not check the pages' text: {}. Update or restart Wenlan, then run it again.",
+                    crate::client::recovery::display_error(&error)
+                );
+                None
+            }
+        };
         match format {
-            ResolvedFormat::Json => print_json(&report),
+            ResolvedFormat::Json => print_json(&ReportWithOddPages {
+                report: &report,
+                odd_pages: odd.as_ref(),
+            }),
             ResolvedFormat::Table => {
-                print!("{}", report.render_text());
-                match client.odd_pages(space.as_deref()).await {
-                    Ok(odd) => print!("{}", odd.render_text()),
-                    Err(error) => eprintln!(
-                        "wenlan lint: could not check the pages' text: {}. Update or restart Wenlan, then run it again.",
-                        crate::client::recovery::display_error(&error)
-                    ),
+                if let Some(odd) = odd {
+                    print!("{}", odd.render_text());
                 }
                 Ok(())
             }
@@ -92,6 +104,16 @@ pub async fn run(
         return ExitCode::from(2);
     }
     ExitCode::from(code)
+}
+
+/// The report's own fields, and the pages that need a look beside them. They
+/// are left out when they could not be checked.
+#[derive(serde::Serialize)]
+struct ReportWithOddPages<'a> {
+    #[serde(flatten)]
+    report: &'a LintReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    odd_pages: Option<&'a OddPagesResponse>,
 }
 
 fn read_agent_submission(path: &Path) -> anyhow::Result<LintAgentSubmission> {

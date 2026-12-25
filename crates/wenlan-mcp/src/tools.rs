@@ -3510,6 +3510,25 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
             "This page is written from saved memories, so each write needs their ids in \
              source_memory_ids. get_page_sources lists the ones it has now; pass them again.",
         ),
+        Some("repair_verification_reports_stale") => Some(
+            "Something was saved after these lint reports. Run `lint` again for the same scope, \
+             then make this call again.",
+        ),
+        Some("repair_verification_report_mismatch" | "repair_verification_catalog_mismatch") => {
+            Some(
+                "These lint reports do not fit this repair. Run `lint` again for the scope of \
+                 its plan and pass that report alone; add a deep one only when the repair came \
+                 from a finding a deep lint asked an AI tool to judge.",
+            )
+        }
+        Some("repair_target_stale" | "repair_verification_state_changed") => Some(
+            "What this repair is about has changed since. Run `lint` again and open a new plan \
+             for what is left.",
+        ),
+        Some("repair_background_writer_busy" | "repair_write_fence_conflict") => Some(
+            "Wenlan is checking or repairing the library. Wait a few minutes, then make this \
+             call again.",
+        ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
         // Any other code the daemon already explained in its own way; a step
         // by status could contradict it (a person-only refusal is not a
@@ -5019,6 +5038,11 @@ impl WenlanMcpServer {
         };
         if let Some(getting_started) = response.getting_started.as_ref() {
             output.push_str(&format!("\n\n{}\n", getting_started_lines(getting_started)));
+        }
+        if let Ok(Some(line)) =
+            tokio::time::timeout(OPTIONAL_LINE_DEADLINE, self.notes_waiting_line(&client)).await
+        {
+            output.push_str(&format!("\n\n{line}\n"));
         }
 
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
@@ -10019,7 +10043,7 @@ impl WenlanMcpServer {
         self.answer_rule_plan_impl(&meta, params).await
     }
     #[tool(
-        description = "Check what your AI tools remember, or ask the person to turn it off or take it back.",
+        description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -14823,6 +14847,14 @@ mod tests {
             (403, "page_is_the_persons: x"),
         ] {
             assert_eq!(refusal_next_step(status, Some(code)), None, "{code}");
+        }
+        // A refused repair check says what to run next.
+        for code in [
+            "repair_verification_reports_stale",
+            "repair_verification_report_mismatch",
+            "repair_target_stale",
+        ] {
+            assert!(refusal_next_step(409, Some(code)).is_some_and(|step| step.contains("`lint`")));
         }
         // A known code still wins over the status.
         assert_ne!(

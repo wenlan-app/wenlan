@@ -14,10 +14,11 @@ cleanup() {
 trap cleanup EXIT
 
 cat >"$tmpbase/server.py" <<'PY'
-import http.server, json, os, sys
+import http.server, json, os, sys, time
 base = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
+        if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
         n = int(self.headers.get("content-length") or 0)
         open(os.path.join(base, "request"), "wb").write(self.rfile.read(n))
         open(os.path.join(base, "headers"), "w").write(str(self.headers))
@@ -26,10 +27,17 @@ class H(http.server.BaseHTTPRequestHandler):
         body = open(os.path.join(base, "response"), "rb").read()
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        if self.path == "/api/import/ai-memory/session":
+            if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
+            if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
+        body = open(os.path.join(base, "notes"), "rb").read() if self.path == "/api/import/ai-memory/session" else b"{}"
+        self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *args): pass
 s=http.server.ThreadingHTTPServer(("127.0.0.1",0),H)
 open(os.path.join(base,"port"),"w").write(str(s.server_address[1])); s.serve_forever()
 PY
+printf '{"state":"done","unread":0}' >"$tmpbase/notes"
 cat >"$tmpbase/response" <<'JSON'
 {"state":"ready","space":"work","brief":{"space_id":"s","space":"work","last_session_summary":"","version":3,"active":[{"id":"item-1","text":"Ship S2","details":"SECRET DETAIL","state":"active","added_at":1,"version":2}],"backlog":[{"id":"item-2","text":"Later work","state":"backlog","added_at":1,"version":1}]}}
 JSON
@@ -87,7 +95,8 @@ no_space=$(printf '{"cwd":"%s"}' "$PWD" | env -u WENLAN_SPACE \
     WENLAN_STUB_ARGS="$tmpbase/wenlan-args" \
     WENLAN_HOST="$host" \
     bash "$HOOK")
-[ -z "$no_space" ]
+printf '%s' "$no_space" | grep -Fq 'call recall for it'
+if printf '%s' "$no_space" | grep -Fq 'Wenlan Brief'; then echo "a Brief was shown with no Space" >&2; exit 1; fi
 ! grep -q 'import-pending' "$tmpbase/wenlan-args"
 
 out=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
@@ -99,8 +108,13 @@ codex=$(printf '{"cwd":"%s","model":"gpt-6.2","source":"startup","hook_event_nam
 printf '%s' "$codex" | python3 -c 'import json,sys
 body=json.load(sys.stdin)
 assert body["hookSpecificOutput"]["hookEventName"] == "SessionStart"
-assert "item-1: Ship S2" in body["hookSpecificOutput"]["additionalContext"]'
+context = body["hookSpecificOutput"]["additionalContext"]
+assert "item-1: Ship S2" in context
+assert "call recall for it" in context and "settles or changes a decision" in context and "forget that" in context'
+if printf '%s' "$out" | grep -Fq 'settles or changes'; then echo "Claude Code was told twice what to save" >&2; exit 1; fi
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
+[ -z "$down" ]
+down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOOK_HOST=codex WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]
 python3 - "$tmpbase/response" <<'PY'
 import json, sys
@@ -116,6 +130,9 @@ big=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash 
 printf '%s' "$big" | grep -Fq 'recently-changed: changed last'
 if printf '%s' "$big" | grep -Fq 'old-000'; then echo "oldest line was not the one cut" >&2; exit 1; fi
 [ "$(printf '%s' "$big" | wc -c | tr -d ' ')" -le 8000 ]
+printf '%s' "{\"cwd\":\"$PWD\"}" | WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK" | python3 -c 'import json,sys
+context = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+assert len(context) <= 8000 and "forget that" in context and "recently-changed" in context'
 # The hook says which tool and conversation is asking, on its own requests
 # and on the `wenlan` command it runs.
 ask_as() { # host tool as WENLAN_HOOK_HOST, session id
@@ -140,4 +157,30 @@ named=$(printf '{"cwd":"%s"}' "$PWD" |
 printf '%s' "$named" | grep -Fq 'recently-changed: changed last' ||
     { echo "a Chinese tool name lost the Brief" >&2; exit 1; }
 [ "$(cat "$tmpbase/agent")" = '文瀾助手' ]
-printf '11 passed, 0 failed\n'
+# New notes are asked for in a folder with no Space too, never from a
+# conversation locked to one Space, and not once the person turned it off.
+nowhere=$(mktemp -d "$tmpbase/nowhere.XXXX")
+printf '{"state":"waiting","unread":7}' >"$tmpbase/notes"
+notes=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$notes" | grep -Fq 'keep 7 note(s)'
+printf '%s' "$notes" | grep -Fq 'ai_memory(action="read_notes")'
+locked=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+if printf '%s' "$locked" | grep -Fq 'note(s)'; then echo "a locked conversation was asked to read notes" >&2; exit 1; fi
+printf '{"state":"off","unread":7}' >"$tmpbase/notes"
+off=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+if printf '%s' "$off" | grep -Fq 'note(s)'; then echo "asked to read notes after they were turned off" >&2; exit 1; fi
+# Every conversation is told to look in Wenlan first, in a folder with no Space too.
+for said in "$off" "$notes" "$locked" "$named"; do
+    printf '%s' "$said" | grep -Fq 'call recall for it' ||
+        { echo "a conversation was not told to look in Wenlan first" >&2; exit 1; }
+done
+# A slow answer still means Wenlan is there; a tool turned off hears nothing.
+: >"$tmpbase/slow"
+slow=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$slow" | grep -Fq 'call recall for it'
+slow=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$slow" | grep -Fq 'call recall for it'
+: >"$tmpbase/refuse"
+refused=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" bash "$HOOK")
+[ -z "$refused" ] || { echo "a tool the person turned off was told something" >&2; exit 1; }
+printf '14 passed, 0 failed\n'

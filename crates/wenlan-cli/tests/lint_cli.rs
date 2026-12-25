@@ -35,10 +35,15 @@ fn lint_json_accepts_global_flags_before_command_and_uses_remote_scope() {
         .stdout
         .clone();
 
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output).unwrap(),
-        serde_json::to_value(expected).unwrap()
-    );
+    let mut printed = serde_json::from_slice::<Value>(&output).unwrap();
+    // The odd pages stand beside the report's own fields.
+    let odd = printed
+        .as_object_mut()
+        .unwrap()
+        .remove("odd_pages")
+        .unwrap();
+    assert_eq!(odd["pages"][0]["title"], "Overview");
+    assert_eq!(printed, serde_json::to_value(expected).unwrap());
     assert_eq!(
         request.recv().unwrap(),
         "GET /api/lint?space=work HTTP/1.1\r\n"

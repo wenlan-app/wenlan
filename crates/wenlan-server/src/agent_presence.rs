@@ -258,7 +258,7 @@ pub(crate) fn calling_tool(
 /// name is, or starts with before a `-` or `:`, so `codex-mcp-client` is
 /// `codex`; else the name itself. A teammate's `<tool>@team.<member>` keeps
 /// its member, apart from this computer's own tool.
-fn tool_family(name: &str) -> String {
+pub(crate) fn tool_family(name: &str) -> String {
     let id = canonicalize_agent_id(name);
     let (tool, member) = id.split_at(id.find('@').unwrap_or(id.len()));
     let known = KNOWN_CLIENTS

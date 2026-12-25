@@ -46,7 +46,7 @@ mod eval_pipeline_reads;
 mod eval_substrate_guard;
 mod eval_temporal_seed;
 pub(crate) mod export_reads;
-pub use export_reads::{copy_database_file, database_file_is_sound};
+pub use export_reads::{copy_database_file, database_file_is_sound, keep_settings};
 mod kg_quality_diagnostics;
 mod kg_quality_duplicate_candidates;
 mod kg_quality_embedding_refresh;
@@ -3738,6 +3738,10 @@ pub fn is_person_like(entity_type: &str) -> bool {
         "person" | "speaker" | "people" | "user"
     )
 }
+
+/// What [`MemoryDB::online_backup`] says when a reader held it off before it
+/// copied the database.
+pub const BACKUP_BUSY: &str = "online_backup checkpoint busy: WAL not fully folded";
 
 /// True iff `WENLAN_MAGNITUDE_FUSION` is set to a truthy value
 /// (`1`, `true`, or `yes`, case-insensitive). OPT-IN: when unset or falsey,
@@ -24696,9 +24700,7 @@ impl MemoryDB {
                     None => 1,
                 };
                 if busy != 0 {
-                    return Err(WenlanError::VectorDb(
-                        "online_backup checkpoint busy: WAL not fully folded".to_string(),
-                    ));
+                    return Err(WenlanError::VectorDb(BACKUP_BUSY.to_string()));
                 }
             }
             // ponytail: synchronous copy while holding the conn mutex -- fine for
