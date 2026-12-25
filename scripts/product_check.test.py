@@ -41,7 +41,7 @@ class ProductInventoryTest(unittest.TestCase):
     def cli_json(self, *args):
         if args[0] == "tool":
             return self.rules, ""
-        return ({"skills": []} if args[1] == "scan" else self.data), ""
+        return ({"skills": getattr(self, "scan", [])} if args[1] == "scan" else self.data), ""
 
     def status(self, sync=False):
         if sync:
@@ -78,9 +78,14 @@ class ProductInventoryTest(unittest.TestCase):
         linked = {"kept_shared": True, "pages": [dict(pages, confirmer="person")]}
         self.rules = {"text": "# Rules\nPage line\nMine\nOld line\n", "origins": [None, pages, wrote, linked]}
         status, summary, proof = pc.rules_from_you(self)
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of 3 shared rule lines were made from Wenlan's own pages", summary)
+        self.assertEqual(proof, ["  Page line"])
+        self.rules["origins"][1] = {"proposer": "codex", "confirmer": "wenlan"}
+        status, summary, proof = pc.rules_from_you(self)
         self.assertEqual(status, pc.PARTLY)
         self.assertIn("2 of 3 shared rule lines", summary)
-        self.assertEqual(proof, ["  Page line (proposed by Wenlan pages)", "  Old line (proposed by unknown)"])
+        self.assertEqual(proof, ["  Page line (proposed by codex)", "  Old line (proposed by unknown)"])
         self.rules = {"text": "A\nB\nC\n", "origins": [wrote, confirmed, on_a_page]}
         self.assertIn("every shared rule line", pc.rules_from_you(self)[1])
         self.rules["origins"].pop()
@@ -96,6 +101,9 @@ class ProductInventoryTest(unittest.TestCase):
         self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
         self.shared.update(delivered=["codexcli"], leftOut=["claudecode"])
         self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        for size, status in (({"tooLarge": True}, pc.TRUE), ({}, pc.NOT_YET)):  # too large to share, by design
+            self.scan = [dict(size, name="big")]
+            self.assertEqual(pc.every_tool(self)[0], status)
         self.data["tools"].remove("claudecode")
         self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
 

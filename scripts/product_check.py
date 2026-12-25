@@ -280,7 +280,8 @@ def skill_delivery(s, tools):
         # Only unexcused gaps fail. The add-skill probe also checks that
         # it reached every original target, even if its scope was narrowed.
         checked[name] = (chosen.difference(actual, left_out), expected.difference(actual))
-    return {row["name"] for row in scan["skills"]}, checked
+    # One over the size limit stays in its tool by design, and its tile says so.
+    return {row["name"] for row in scan["skills"] if not row.get("tooLarge")}, checked
 
 
 def every_tool(s):
@@ -567,9 +568,9 @@ def from_person(origin):
 
 
 def rules_from_you(s):
-    """Rules come only from the person's words. A line without their mark may
-    still be theirs, and only the shared rules are read here, so this never
-    says more than partly."""
+    """Rules come only from the person's words, never from Wenlan's own pages. A line an
+    AI tool proposed goes on with Undo and names the tool, but whether it is their
+    words can't be seen here, so this never says more than partly."""
     data = read_shared_rules(s)
     if not isinstance((data or {}).get("text"), str):
         return UNCHECKED, "Rule information is unavailable.", []
@@ -580,11 +581,15 @@ def rules_from_you(s):
     if not rules:
         return UNCHECKED, "There are no shared rule lines here to check.", []
     unmarked = [i for i in rules if not from_person(origins[i] or {})]
-    s.score = -sum(PROBE not in lines[i] for i in unmarked)
+    from_pages = [i for i in unmarked if (origins[i] or {}).get("proposer") == "Wenlan pages"]
+    s.score = -len(from_pages)
+    if from_pages:
+        return NOT_YET, "%d of %d shared rule lines were made from Wenlan's own pages, not from your words." % (
+            len(from_pages), len(rules)), ["  " + lines[i].strip()[:80] for i in from_pages[:5]]
     if unmarked:
         proof = ["  %s (proposed by %s)" % (lines[i].strip()[:80], (origins[i] or {}).get("proposer") or "unknown")
                  for i in unmarked[:5]]
-        return PARTLY, "%d of %d shared rule lines do not show that you wrote or confirmed them." % (
+        return PARTLY, "None came from Wenlan's own pages; for %d of %d shared rule lines, who said them can't be seen." % (
             len(unmarked), len(rules)), proof
     return PARTLY, "You wrote or confirmed every shared rule line; rules read only when needed were not checked.", []
 
@@ -619,6 +624,7 @@ def who_set_it(s):
     skills = [row for row in held["skills"] if row["held"]]
     unknown = sum(not rule_known(i) for i in rules)
     no_who = sum(not skill_known(row) for row in skills)
+    s.score = -(unknown + no_who)
     proof = ["%d shared rule lines, %d with unknown origin." % (len(rules), unknown),
              "%d held skills, %d with unknown origin." % (len(skills), no_who)]
     gaps = []
