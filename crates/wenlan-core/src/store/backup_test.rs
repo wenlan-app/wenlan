@@ -266,6 +266,8 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
     let db = library.db.as_ref().unwrap();
     assert_eq!(db.get_app_metadata(team).await.unwrap().unwrap(), "");
     let tools = db.list_agents().await.unwrap();
+    // The mark that a person chose this, or a first write would raise its trust.
+    assert!(tools.iter().all(|tool| tool.updated_at > tool.created_at));
     for name in ["codex", "cursor"] {
         assert!(tools.iter().any(|tool| tool.name == name && !tool.enabled));
     }

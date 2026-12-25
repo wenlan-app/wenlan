@@ -910,7 +910,8 @@ pub async fn keep_settings(
                      created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(name) DO UPDATE
-                SET enabled = excluded.enabled, trust_level = excluded.trust_level",
+                SET enabled = excluded.enabled, trust_level = excluded.trust_level,
+                    updated_at = MAX(updated_at, excluded.updated_at)",
             "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         ];
