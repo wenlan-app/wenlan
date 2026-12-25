@@ -1434,8 +1434,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and nothing is shared with a team, and how to take them back or turn this
   off. When nothing came in, nothing is said. Turning it off is the person's
   and is remembered: it never restarts by itself, an AI tool cannot turn it
-  on again, and the person can. With no background AI nothing starts and
-  nothing is said; status says it is waiting. Notes are judged by the same AI
+  on again, and the person can. With no background AI a conversation reads
+  them instead (UX-MEM-14). Notes are judged by the same AI
   that already does background reading.
   原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
 
@@ -1487,7 +1487,6 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the AI. Only the person sees topics, also in
   `wenlan memories --project <name> --topics`.
   原文：選擇卡「Yes, measure first, then build」（2026-12-16 08:24Z）。選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。「Why I need to press sort?」（2026-12-16 23:51Z）。選擇卡「Yes, sort by itself」（2026-12-16 23:52Z，問「Sort projects into topics automatically, with no button to press?」）。
-
 - **UX-MEM-13** `shipped` A page Wenlan writes says what its sources say and no
   more. Before writing a new page, the writer reads the sources in full and keeps to one
   subject; an item about something else is left out and keeps waiting. Copies
@@ -1499,6 +1498,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   fix. This does not promise a page is right; it only refuses what can be
   counted.
   原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
+- **UX-MEM-14** `shipped` What Claude Code and Codex remember reaches the other
+  tools with no background AI too: the next Claude Code or Codex conversation
+  reads the new notes, after the person's own request, and says in one line how
+  many. The conversation is asked when it starts by the Wenlan plugin or hooks,
+  or with the Brief when the tool is connected without them. It answers the
+  same questions a background AI would, under the same rules: it is on by
+  itself, off stays off, a tool the person stopped is not read, a note that
+  looks like a secret is never shown, nothing goes into a shared Space, and the
+  tools' files are never written. A conversation held to one Space reads none.
+  One that stops halfway leaves the rest for the next. Test
+  `ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai`.
+  原文："Even when the automatic sleep off, we still should be able to access both the access to other memory system in another AI agent, right? Why do we need to make it automatic to access the feature?"（2026-12-24 18:02Z）
 
 ## Sharing pages with a team
 
@@ -5209,7 +5220,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reason in plain words, the most common reason first, using the same check a new page must pass
   (UX-MEM-13), and says how to fix one. It changes no page, leaves out pages
   the person wrote or edited and the rules pages Wenlan keeps itself, tells two pages of one title apart by their Space, and says nothing when every page is fine. It
-  does not count as a finding: the exit code stays as it was. What only a
+  does not count as a finding: the exit code stays as it was. `--format json`
+  holds the same list as `odd_pages`. What only a
   reader can tell, such as two subjects on one page, is not in this list.
   原文："It's a great way to fix the pages (lint) and meta improve the lint process itself from first principles"（2026-12-24 19:02Z）。
 - **UX-CLI-14** `planned` `wenlan open` is the one everyday command. It
@@ -5335,13 +5347,16 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   back is the person's own: it says what will happen and asks in their terminal,
   and an AI tool is told the command to pass on. What was there is kept, and the
   receipt names the command that undoes it. Saved keys, sign-ins and settings are
-  in no backup and stay as they are. A backup that can't be used changes nothing
+  in no backup and stay as they are: rules sync that was turned off stays off,
+  and so does a tool that was turned off. That goes back only in an undo, or
+  when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
   than twice as much as the newest, so a library that came back empty never
   pushes out the whole ones. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
+  `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,

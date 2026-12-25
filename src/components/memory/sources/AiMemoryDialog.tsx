@@ -68,7 +68,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const waitingTotal = (status.data?.import?.waiting_by_tool ?? []).reduce((sum, w) => sum + w.memories, 0);
   const waitingForModel = !reading && !status.data?.ready && waitingTotal > 0;
   // Every followed tool keeps its row: what it brought in, or that it is
-  // being read, waiting for background AI, not read yet, or read with
+  // being read, not read yet, or read with
   // nothing kept (UX-MEM-9).
   const nothingIn = (tool: string) => reading ? t("sourceAccess.aiMemoryToolReading", { tool: toolName(tool) })
     : waitingFor(tool) > 0 ? t("sourceAccess.aiMemoryToolWaiting", { tool: toolName(tool), count: waitingFor(tool) })
@@ -79,7 +79,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
       <h3>{t("sourceAccess.aiMemoryHere")}</h3>
       {status.isPending ? null : <>
         {found.length === 0 ? <p>{t("sourceAccess.aiMemoryNone")}</p> : <>
-          {!status.data?.ready && status.data?.codex_refused && <p>{t("sourceAccess.codexRefused")}</p>}
+          {!turnedOff && !status.data?.ready && status.data?.codex_refused && <p>{t("sourceAccess.codexRefused")}</p>}
           {!following && <p>{found.map((f) => t("sourceAccess.aiMemoryToolCount", { tool: toolName(f.tool), count: f.memories })).join(t("sourceAccess.aiMemoryListJoin"))}</p>}
           <p>{t("sourceAccess.aiMemoryFollows")}</p>
         </>}
@@ -88,7 +88,6 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
             turned it off and there is something to read with. */}
         {turnedOff
           ? found.length === 0 ? null
-            : !status.data?.ready ? <p>{t("sourceAccess.aiMemoryNoModel")}</p>
             : <div className="source-ai-memory-row"><span role="status">{t(start.isPending ? "sourceAccess.aiMemoryReading" : "sourceAccess.aiMemoryOff")}</span>
               <button type="button" className="page-editor-action" data-testid="ai-memory-start" disabled={busy} onClick={() => start.mutate()}>{t("sourceAccess.aiMemoryStart")}</button></div>
           : <div className="source-ai-memory-row" data-testid="ai-memory-state"><span role="status">{t(following ? "sourceAccess.aiMemoryFollowing"
