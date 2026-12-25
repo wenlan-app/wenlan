@@ -1068,8 +1068,9 @@ mod tests {
         for path in [CLAUDE, CODEX] {
             assert!(f.text(path).contains("- Ask first."), "{path}");
         }
-        assert!(f.text(CLAUDE).contains("# Deploys\n\n- Ask first."));
-        assert!(f.text(CODEX).contains("# Git\n\n- Ask first."));
+        let texts = [f.text(CLAUDE), f.text(CODEX)];
+        assert!(texts[0].contains("# Deploys\n\n- Ask first."), "{texts:?}");
+        assert!(texts[1].contains("# Git\n\n- Ask first."), "{texts:?}");
     }
 
     /// An answer reaches only the tools its card named.

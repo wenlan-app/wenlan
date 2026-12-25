@@ -324,8 +324,9 @@ fn ux_skill_46_a_shared_skill_removed_by_hand_from_one_tool_is_left_out_there() 
         .setup
         .undo_removed_by_hand(&told[0].id, fixture_skill_renderer)
         .is_err());
-    // Deleted again, it is left out again.
-    fs::remove_dir_all(f.setup.home.join(".claude/skills/cite")).unwrap();
+    // Moved out of the tool, it is left out again.
+    let cite = f.setup.home.join(".claude/skills/cite");
+    fs::rename(cite, f.setup.home.join("cite")).unwrap();
     assert!(f.sync_with("").blocked.is_empty());
     assert_eq!(f.setup.removed_by_hand_lines().unwrap().len(), 1);
     // Use in all tools puts it back, and no tool is left out any more.
