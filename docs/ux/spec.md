@@ -5260,7 +5260,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   than twice as much as the newest, so a library that came back empty never
   pushes out the whole ones. `wenlan status` names the last one, and why the last
   try failed when it did. Tests
-  `a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
+  `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,

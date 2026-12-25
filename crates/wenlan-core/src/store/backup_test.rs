@@ -152,7 +152,7 @@ fn no_secret_in(dir: &Path) {
 }
 
 #[tokio::test]
-async fn a_damaged_library_comes_back_whole_and_the_restore_can_be_undone() {
+async fn ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone() {
     let mut library = Library::new().await;
     let whole = library.counts().await;
     assert!(whole.0 > 0 && whole.1 > 0);
