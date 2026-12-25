@@ -399,7 +399,8 @@ def write_settings(real_data):
 def forget_settings_left_out(manifest, fake_home):
     """Drops the rules sync's records of settings in files that stay behind (the
     tools' settings can hold keys). Kept, each would read in the copy as a setting
-    the person took out, and wait as a card that their real setup does not have."""
+    the person took out, and wait as a card that their real setup does not have. A
+    file that is gone from the real home too keeps its records: that card is real."""
     with open(manifest, encoding="utf-8") as f:
         try:
             record = json.load(f)
@@ -409,7 +410,8 @@ def forget_settings_left_out(manifest, fake_home):
     held = state.get("personal_settings") if isinstance(state, dict) else None
     if not held:
         return
-    gone = [rel for rel in held if os.path.isabs(rel) or not os.path.lexists(os.path.join(fake_home, rel))]
+    gone = [rel for rel in held if os.path.isabs(rel) or (
+        os.path.lexists(os.path.join(HOME, rel)) and not os.path.lexists(os.path.join(fake_home, rel)))]
     if not gone:
         return
     note(f"records of settings in files left out, dropped: {sum(len(held.pop(rel)) for rel in gone)}")

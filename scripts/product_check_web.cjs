@@ -65,13 +65,15 @@ async function nav(page, label) {
   await row.click({ timeout: 20000 });
   if (label === "Pages" || label === "Graph") {
     // Pages opens the page read last, whose own Recent row is then the current one: look for the folder tree.
-    await page.locator(".wiki-workspace-directory").waitFor({ timeout: 20000 });
+    // Its list is there only once the pages are read, not while loading or after an error.
+    await page.locator(".wiki-workspace-directory ul").first().waitFor({ state: "attached", timeout: 20000 });
   } else {
     await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
   }
   if (label === "Graph") {
     await page.locator("main").getByRole("button", { name: "Graph", exact: true }).first().click({ timeout: 20000 });
-    await page.getByTestId("atlas-view").waitFor({ timeout: 20000 });
+    // The drawn map: loading, empty and error screens carry the same test id without this class.
+    await page.locator(".atlas-canvas[data-testid=atlas-view]").waitFor({ timeout: 20000 });
   }
   if (tab) await page.getByRole("tab", { name: label, exact: true }).click({ timeout: 20000 });
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
