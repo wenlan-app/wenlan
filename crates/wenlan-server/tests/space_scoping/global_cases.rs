@@ -823,5 +823,42 @@ pub async fn global_routes_enforce_scope_contracts() {
         };
         executed.push((catalog_method, catalog_path));
     }
+
+    // Reading the AI tools' notes: turned off first, so this never looks at
+    // the notes of whoever runs the test. A conversation held to one Space
+    // gets none of them.
+    let undo = "/api/import/ai-memory/undo";
+    let off = send_remote_link_person(&fixture, HttpMethod::POST, undo, None, None).await;
+    assert_eq!(off.status(), StatusCode::OK);
+    for (space, status) in [
+        (None, StatusCode::OK),
+        (Some("work"), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let mut request = Request::builder()
+            .method(HttpMethod::POST)
+            .uri("/api/import/ai-memory/session/next")
+            .header("x-agent-name", "claude-code")
+            .header("content-type", "application/json");
+        if let Some(space) = space {
+            request = request.header("x-wenlan-space", space);
+        }
+        let next = response_parts(
+            fixture
+                .router
+                .clone()
+                .oneshot(request.body(Body::from("{}")).unwrap())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(next.0, status);
+        if space.is_none() {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&next.1).unwrap(),
+                serde_json::json!({"state": "off", "unread": 0})
+            );
+        }
+    }
+    executed.push((Method::Post, "/api/import/ai-memory/session/next"));
     assert_global_executed_keys(executed);
 }

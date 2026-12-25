@@ -25,6 +25,7 @@ main|post|/api/check/context|wenlan_server::check_routes::handle_check_context
 main|get|/api/health|wenlan_server::routes::handle_health
 main|get|/api/home-stats|wenlan_server::memory_routes::handle_get_home_stats
 main|get|/api/import/ai-memory|wenlan_server::ai_memory_import::handle_status
+main|get|/api/import/ai-memory/session|wenlan_server::ai_memory_session::handle_waiting
 main|get|/api/import/batches/active|wenlan_server::import_routes::handle_active_import_batches
 main|get|/api/import/batches/{batch_id}/status|wenlan_server::import_routes::handle_import_batch_status
 main|get|/api/import/state|wenlan_server::import_routes::handle_list_pending_imports
@@ -147,6 +148,7 @@ main|post|/api/import/ai-memory/undo|wenlan_server::ai_memory_import::handle_und
 main|post|/api/import/ai-memory/undo-tool|wenlan_server::ai_memory_import::handle_undo_tool
 main|post|/api/import/ai-memory/follow-tool|wenlan_server::ai_memory_import::handle_follow_tool
 main|post|/api/import/ai-memory/told|wenlan_server::ai_memory_import::handle_told
+main|post|/api/import/ai-memory/session/next|wenlan_server::ai_memory_session::handle_next
 main|post|/api/memory/sort-topics|wenlan_server::memory_topics::handle_sort_topics
 main|post|/api/import/chat-export/upload|wenlan_server::file_bytes::handle_upload_chat_export
 main|post|/api/import/chat-export|wenlan_server::import_routes::handle_chat_export_import
