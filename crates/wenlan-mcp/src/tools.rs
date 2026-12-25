@@ -4991,6 +4991,11 @@ impl WenlanMcpServer {
         if let Some(getting_started) = response.getting_started.as_ref() {
             output.push_str(&format!("\n\n{}\n", getting_started_lines(getting_started)));
         }
+        if let Ok(Some(line)) =
+            tokio::time::timeout(OPTIONAL_LINE_DEADLINE, self.notes_waiting_line(&client)).await
+        {
+            output.push_str(&format!("\n\n{line}\n"));
+        }
 
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
@@ -9916,7 +9921,7 @@ impl WenlanMcpServer {
         self.answer_rule_plan_impl(&meta, params).await
     }
     #[tool(
-        description = "Check what your AI tools remember, or ask the person to turn it off or take it back.",
+        description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

@@ -19,6 +19,7 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Get,"/api/research/source-lifecycle","source_lifecycle",QueryThenHeader,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/research/source-lifecycle","source_lifecycle",BodyThenHeader,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/research/source-lifecycle/reference","source_reference_identity",QueryThenHeader,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
+    row!(Post,"/api/import/ai-memory/session/next","ai_memory_session",NoSelector,CallerAssertedAgentTrust,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/import/state","import_state",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/import/batches/active","import_batches_active",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/import/batches/{batch_id}/status","import_batch_status",NoSelector,UnauthenticatedLocal,Global,SingleId404,NotApplicable,GlobalRead),
