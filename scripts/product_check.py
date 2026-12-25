@@ -2070,7 +2070,7 @@ def got_worse(runs, out):
                 fell = c in ran.get(r["setup"], ())
             else:
                 fell = before and (rank.index(j["status"]) < rank.index(before["status"])
-                                   or j.get("score", 1) < before.get("score", 0))
+                                   or j.get("score", 1) < before.get("score", j.get("score", 1)))
                 # New questions may miss more: that is not worse unless fewer were right.
                 if fell and j.get("asked") and before.get("asked"):
                     fell = right(j) < right(before)
