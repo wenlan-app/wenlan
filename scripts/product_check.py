@@ -668,6 +668,7 @@ def keys(s):
             for (server, field), value in mcp_values(p).items():
                 seen.setdefault(value, set()).add((rel, server, field))
     copied = [v for v in seen.values() if len({r for r, _, _ in v}) >= 2]
+    s.score = -len(copied)
     proof.append("MCP configs checked for the same literal key in two tools: %d found" % len(copied))
     for c in copied[:5]:
         proof.append("  same key in: " + ", ".join("%s (%s)" % (r, srv) for r, srv, _ in sorted(c)))
@@ -1135,9 +1136,8 @@ def project(s):
     if not gaps:
         return PARTLY, ("For your own projects, a project's AGENTS.md is read as its rules and its rule reached "
                         "only its own folder. Team projects are not tried yet."), proof
-    if len(gaps) >= 3:
-        return NOT_YET, "In a project: " + "; ".join(gaps) + ".", proof
-    return PARTLY, "In a project: " + "; ".join(gaps) + ".", proof
+    # Partly is the best this can say, so a gap has to show as broken.
+    return NOT_YET, "In a project: " + "; ".join(gaps) + ".", proof
 
 
 def team_member(s, member):
@@ -1532,6 +1532,7 @@ def memory_private(s):
     if member is not None:
         got = [c for _, c in recalled(member, "claude-code", place)]
         proof.append("a teammate's Wenlan (on the scratch team) finds: %s" % ("; ".join(got) or "nothing"))
+        s.score = -len(got)
         if got:
             gaps.append("a teammate's Wenlan finds the private fact")
     if member is None and getattr(s, "member_expected", False):
@@ -1539,10 +1540,8 @@ def memory_private(s):
                     % ("could not be put on a scratch team" if getattr(s, "member_setup", None) is not None
                        else "did not start"))
     if gaps:
-        bad = [g for g in gaps if "not tried" not in g]
-        # A leak or a fact that does not reach the other tool breaks the line itself.
-        severe = [g for g in bad if "finds the private fact" in g or "could not recall" in g]
-        status = NOT_YET if severe or len(bad) >= 2 else PARTLY
+        # Partly is the best this can say with a teammate, so a gap has to show as broken.
+        status = UNCHECKED if all("not tried" in g for g in gaps) else NOT_YET
         return status, "Memory across tools: " + "; ".join(gaps) + ".", proof
     if member is not None:
         # A folder tied to a team Space is the case most likely to leak; not tried yet.
@@ -1595,7 +1594,7 @@ def real_answers(s):
     finally:
         m.close()
     right = len(here) - len(missed)
-    s.score = right / len(here)
+    s.score = -len(missed)
     proof = ["missed: " + ", ".join("question %d" % n for n in missed)] if missed else []
     status = TRUE if not missed else NOT_YET if not right else PARTLY
     summary = "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(here))
@@ -2020,16 +2019,22 @@ def strict(rows):
 
 
 def got_worse(runs, out):
-    """Checks that did better the last time a published night tried them, that the
-    night before still ran, or that got fewer answers right: the ids of their lines."""
+    """Checks that did better the last time a posted night tried them, that the night
+    before still ran, or that count more misses or leaks: the ids of their lines."""
     last, ran = {}, {}
     for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(out)), "*", "scorecard.json"))):
         if os.path.dirname(p) >= os.path.abspath(out):
             continue
-        with open(p) as f:
-            night = json.load(f)
-        # A run by hand, of another build, says nothing about main.
-        for setup, seen in (night.get("journeys") or {}).items() if night.get("published") else ():
+        # A run by hand says nothing about main, and a night whose marks never went out
+        # told nobody: what it found is still news.
+        if not os.path.exists(os.path.join(os.path.dirname(p), "posted")):
+            continue
+        try:
+            with open(p) as f:
+                night = json.load(f)
+        except (OSError, ValueError):
+            continue  # one damaged file never stops the nights after it
+        for setup, seen in (night.get("journeys") or {}).items():
             last.setdefault(setup, {}).update((c, x) for c, x in seen.items() if x["status"] != UNCHECKED)
             ran[setup] = {c for c, x in seen.items() if x["status"] in (TRUE, PARTLY)}
     rank = [NOT_YET, PARTLY, TRUE]
@@ -2151,7 +2156,7 @@ def page(args):
         f.write("\n".join(md) + "\n")
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
-                   "broken": broken, "worse": worse, "published": args.published,
+                   "broken": broken, "worse": worse,
                    "journeys": {r["setup"]: {c: {k: j[k] for k in ("status", "score") if k in j}
                                              for c, j in r["journeys"].items()} for r in runs},
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
@@ -2258,7 +2263,6 @@ def main(argv=None):
     p = sub.add_parser("page")
     p.add_argument("--out", required=True)
     p.add_argument("--catches")
-    p.add_argument("--published", action="store_true", help="main's nightly run: later nights are compared with it")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
     j = sub.add_parser("judge")
