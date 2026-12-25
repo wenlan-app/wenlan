@@ -10,8 +10,8 @@ use crate::error::WenlanError;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WordHit {
     pub rowid: i64,
-    /// Share of the query's word rarity the row holds: 1 with every word, near
-    /// 0 with only words that many rows have.
+    /// Share of the query's word rarity the row holds: 1 with every word of a
+    /// query that has a rare one, near 0 with only words that many rows have.
     pub share: f32,
     /// Raw FTS5 bm25 (negative, lower is better).
     pub bm25: f32,
@@ -58,6 +58,10 @@ fn rank_hits(total: i64, matches_by_word: &[Vec<(i64, f64)>]) -> Vec<WordHit> {
             hit.bm25 += bm25 as f32;
         }
     }
+    // A query with only common words has little rarity in all. Measured against
+    // itself, any match would look perfect, so it is measured against at least
+    // the rarity of a word that a single row holds.
+    whole = whole.max(((total as f32 + 1.0) / 2.0).ln());
     let mut hits: Vec<WordHit> = hits.into_values().collect();
     for hit in &mut hits {
         hit.share /= whole;
@@ -131,6 +135,13 @@ mod tests {
         assert_eq!(hits.len(), 61);
         assert_eq!(hits[0].rowid, 99);
         assert!(hits[0].share > 0.7 && hits[1].share < 0.3);
+    }
+
+    #[test]
+    fn a_query_of_only_common_words_weighs_little() {
+        let garden: Vec<(i64, f64)> = (1..=3_000).map(|rowid| (rowid, -1.0)).collect();
+        assert!(rank_hits(9_000, &[garden])[0].share < 0.2);
+        assert!(rank_hits(9_000, &[vec![(1, -9.0)]])[0].share > 0.99);
     }
 
     #[test]
