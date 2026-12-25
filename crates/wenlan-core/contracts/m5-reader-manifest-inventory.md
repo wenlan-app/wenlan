@@ -1670,6 +1670,7 @@ carrying the authority of agreement.
 | `core/citations.rs::record_annotate_failure` | `private` | no | no | — | `core/db.rs::set_page_citations_with_changelog_at_version` |
 | `core/citations.rs::run_citation_backfill_with_page_limit` | `private` | no | no | — | `core/db.rs::set_page_citations_with_changelog_at_version` |
 | `core/contradiction_fix.rs::decisions_close_to` | `private` | no | no | — | `core/db.rs::search_memory` |
+| `core/contradiction_fix.rs::settle_next_replaced_page` | `pub` | no | no | — | `core/db.rs::list_stale_pages` |
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/db.rs::list_stale_pages` |
 | `core/db.rs::add_observation` | `pub` | yes | no | — | `core/db.rs::add_observation_dedup` |
 | `core/db.rs::append_page_history` | `private` | no | no | — | `core/db.rs::append_page_history_with_minor` |

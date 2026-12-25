@@ -8,6 +8,7 @@
 //! `confirmed` stability. Words that only look alike are never enough.
 
 use super::{MemoryDB, WenlanError};
+use crate::contradiction_fix::HELD;
 use crate::read_scope::ReadScope;
 
 /// The last decision looked at: when it was settled, then its id.
@@ -57,8 +58,9 @@ fn settled() -> String {
 }
 
 /// A page update for a write that read no sources: a page waiting for one that
-/// changed keeps the day it was last checked against them, and its hold.
-/// Without that the change would look checked and never reach the page.
+/// changed keeps the day it was last checked against them, and one held for the
+/// sentence check stays held. Without that the change would look checked and
+/// never reach the page.
 pub(super) fn keep_waiting(update: &str) -> String {
     update
         .replace(
@@ -68,8 +70,10 @@ pub(super) fn keep_waiting(update: &str) -> String {
         )
         .replace(
             "refresh_blocked_reason = NULL,",
-            "refresh_blocked_reason = CASE WHEN stale_reason = 'source_updated' \
-             THEN refresh_blocked_reason END,",
+            &format!(
+                "refresh_blocked_reason = CASE WHEN refresh_blocked_reason = '{HELD}' \
+                 THEN refresh_blocked_reason END,"
+            ),
         )
 }
 

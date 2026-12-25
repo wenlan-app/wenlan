@@ -346,6 +346,47 @@ async fn ux_hand_7_a_page_that_could_not_be_checked_is_tried_again_and_never_rew
     assert_eq!(after.stale_reason, None);
 }
 
+/// A page a decision changed does not wait behind pages to rewrite whole.
+#[tokio::test]
+async fn ux_hand_7_a_changed_decision_goes_ahead_of_whole_rewrites() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    save(&db, "other", "The site has a footer.", "fact", None).await;
+    let then = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "page_b",
+        "Footer",
+        None,
+        "The site has a footer [1].",
+        None,
+        Some("wenlan"),
+        &["other"],
+        &then,
+    )
+    .await
+    .unwrap();
+    // Changed last, so it is first in line for a rewrite.
+    db.update_memory("other", "The site has a footer with links.")
+        .await
+        .unwrap();
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    };
+    super::settle_next_replaced_page(&db, &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+    let rewrite = db.get_page("page_b").await.unwrap().unwrap();
+    assert_eq!(rewrite.stale_reason.as_deref(), Some("source_updated"));
+    let next = super::settle_next_replaced_page(&db, &model, None).await;
+    assert!(next.unwrap().is_none());
+}
+
 /// A Fix now on a page that waits for a decision reads no sources, so the
 /// decision still reaches the page, and only its own sentence.
 #[tokio::test]
@@ -413,9 +454,16 @@ async fn a_check_that_gets_nowhere_leaves_the_page_to_its_rewrite() {
         reply: r#"{"contradicted": [{"sentence": 0, "po"#,
         checks: Mutex::default(),
     };
+    super::settle_next_unfinished_page(&db, &model, None)
+        .await
+        .unwrap();
+    assert!(!model.checks.lock().unwrap().is_empty());
+    // The decision is tried again later, not dropped.
+    let waiting = super::all_unfinished(&db).await.unwrap();
+    assert!(waiting["page_a"].after.is_some());
+
     let settled = super::settle_page(&db, "page_a", &[], &model, None).await;
     assert!(settled.unwrap().is_none());
-    assert!(!model.checks.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

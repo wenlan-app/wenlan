@@ -1520,19 +1520,28 @@ pub(crate) async fn re_distill_stale_pages(
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<usize, WenlanError> {
-    let stale = db.list_stale_pages("source_updated").await?;
-    let llm_ref = match llm {
-        Some(l) if l.is_available() => l,
-        _ => {
-            log::debug!(
-                "[re-distill-stale] no LLM available, skipping {} stale concepts",
-                stale.len()
-            );
-            return Ok(0);
-        }
+    let Some(llm_ref) = llm.filter(|l| l.is_available()) else {
+        log::debug!("[re-distill-stale] no LLM available, skipping stale concepts");
+        return Ok(0);
     };
 
     let mut recompiled = 0usize;
+    // A changed decision does not wait behind whole rewrites, which can take
+    // a long time (UX-HAND-7).
+    while let Some(report) =
+        crate::contradiction_fix::fix_pages_for_next_decision(db, llm_ref.as_ref(), knowledge_path)
+            .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+    while let Some(report) =
+        crate::contradiction_fix::settle_next_replaced_page(db, llm_ref.as_ref(), knowledge_path)
+            .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+
+    let stale = db.list_stale_pages("source_updated").await?;
     for page in &stale {
         // A page whose last automatic refresh the citation gate discarded
         // keeps `refresh_blocked_reason` until a real source change (any
@@ -1606,12 +1615,6 @@ pub(crate) async fn re_distill_stale_pages(
         }
     }
 
-    while let Some(report) =
-        crate::contradiction_fix::fix_pages_for_next_decision(db, llm_ref.as_ref(), knowledge_path)
-            .await?
-    {
-        recompiled += usize::from(report.did_something());
-    }
     while let Some(report) =
         crate::contradiction_fix::settle_next_unfinished_page(db, llm_ref.as_ref(), knowledge_path)
             .await?
@@ -1730,9 +1733,9 @@ fn over_cap_redistill_report() -> RedistillSliceReport {
 /// Refresh at most one stale/changed Page, then return to the scheduler.
 ///
 /// A decision that was just settled comes first, checked against the pages
-/// closest to it, then explicit stale work: a page whose sources were
-/// replaced changes only the sentences that contradicts, any other is
-/// rewritten ([`crate::contradiction_fix`]). A persisted cursor rotates failures so a
+/// closest to it, then a page whose sources were replaced, which changes only
+/// the sentences that contradicts ([`crate::contradiction_fix`]). Then the
+/// other explicit stale work, which is rewritten whole. A persisted cursor rotates failures so a
 /// citation-gated or otherwise retryable Page cannot pin every later Page.
 /// Next comes one note whose code changed and was judged `stale`
 /// ([`crate::steep::rewrite_one_code_page`]). When neither is waiting, exactly
@@ -1753,6 +1756,12 @@ pub async fn run_redistill_page_slice(
 
     if let Some(report) =
         crate::contradiction_fix::fix_pages_for_next_decision(db, provider.as_ref(), knowledge_path)
+            .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
+    }
+    if let Some(report) =
+        crate::contradiction_fix::settle_next_replaced_page(db, provider.as_ref(), knowledge_path)
             .await?
     {
         return Ok(contradiction_fix_slice(&report));

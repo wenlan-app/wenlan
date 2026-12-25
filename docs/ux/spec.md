@@ -233,24 +233,24 @@ and wait for evidence that people need them.
   `import_pending_requires_the_resolved_matching_space`,
   `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
   `import_pending_refuses_symlink_files_and_archive_directories`.
-- **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write
-  a memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
-  current another way, and nobody has to start it. A settled decision is
-  one that replaced an earlier memory, or one the person said yes to
-  (confirmed, or saved with their own words); words that only look alike never
-  count, and something only considered changes nothing. Wenlan checks it
-  against the pages that cited what it replaced and the few closest pages in
-  the same Space, and changes only a sentence it contradicts; every other
-  sentence stays letter for letter. A page whose whole update was refused
-  catches up the same way. At night Wenlan also checks the pages a session
-  read through recall. Which sentences change and which only get a proposal:
-  UX-WHO-2. A replacement that waits for the person's OK (a confirmed
-  preference, tool problem or lesson, or any memory when the tool is not fully
-  trusted) changes no page until they give it. A page shared on its own, and
-  the closest pages of a Space shared with other people, are not touched
-  unless they cite it. With automatic organizing off,
-  this waits for the next time the person asks an AI tool to update pages.
-  Tests `ux_hand_7_handoff_writes_no_memory_rows`,
+- **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write a
+  memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
+  current another way, and nobody has to start it. A settled decision is one
+  that replaced an earlier memory, or one the person said yes to (confirmed, or
+  saved with their own words); words that only look alike never count, and
+  something only considered changes nothing. Wenlan checks it against the pages
+  that cited what it replaced and the few closest pages in the same Space, and
+  changes only a sentence it contradicts; every other sentence stays letter for
+  letter. It does this before it rewrites other outdated pages. A page whose
+  whole update was refused catches up the same way. At night Wenlan also checks
+  the pages a session read through recall. Which sentences change and which
+  only get a proposal: UX-WHO-2. A replacement that waits for the person's OK
+  (a confirmed preference, tool problem or lesson, or any memory when the tool
+  is not fully trusted) changes no page until they give it. A page shared on
+  its own, and the closest pages of a Space shared with other people, are not
+  touched unless they cite it. With automatic organizing off, this waits for
+  the next time the person asks an AI tool to update pages. Tests
+  `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the

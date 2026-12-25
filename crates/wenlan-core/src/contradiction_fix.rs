@@ -8,6 +8,8 @@
 //!
 //! - [`settle_page`]: a page whose sources were replaced, instead of
 //!   rewriting it whole.
+//! - [`settle_next_replaced_page`]: the next such page, ahead of the ones to
+//!   rewrite.
 //! - [`settle_next_unfinished_page`]: a page whose whole rewrite the citation
 //!   check refused, or that an earlier check could not finish.
 //! - [`fix_pages_for_next_decision`]: the pages closest to a decision that
@@ -64,7 +66,7 @@ const DECISION_CURSOR_KEY: &str = "contradiction_fix_decision_cursor_v1";
 const UNFINISHED_KEY: &str = "contradiction_fix_unfinished_v1";
 
 /// Why a page an ordinary refresh must leave alone is still outdated.
-const HELD: &str = "some sentences are not checked yet";
+pub(crate) const HELD: &str = "some sentences are not checked yet";
 
 /// What is still to be done on a page.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -199,7 +201,7 @@ pub async fn settle_page(
         return Ok(None);
     }
     let ids: Vec<String> = points.iter().map(|p| p.memory_id.clone()).collect();
-    let rewrites = !settles && page.stale_reason.is_some();
+    let rewrites = !settles && page.stale_reason.as_deref() == Some("source_updated");
     // Kept with the page as read here, so a source that changes during the
     // check starts another.
     let mut revision = fence.source_revision;
@@ -404,8 +406,40 @@ async fn leave(
     set_unfinished(db, page_id, Some(unfinished)).await
 }
 
+async fn due_later(db: &MemoryDB, page_id: &str, now: i64) -> Result<bool, WenlanError> {
+    let all = all_unfinished(db).await?;
+    Ok(all
+        .get(page_id)
+        .and_then(|unfinished| unfinished.after)
+        .is_some_and(|after| after > now))
+}
+
 async fn finished(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
     set_unfinished(db, page_id, None).await
+}
+
+/// Bring the next page up to date whose sources were only replaced. `None`
+/// when there is none: each one checked is up to date after it, or held.
+pub async fn settle_next_replaced_page(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<Option<FixReport>, WenlanError> {
+    for page in db.list_stale_pages("source_updated").await? {
+        if page.refresh_blocked_reason.is_some()
+            || !changed_sources(db, &page).await?.only_replaced
+            || db.page_has_basis(&page.id).await?
+        {
+            continue;
+        }
+        let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
+            continue;
+        };
+        if let Some(report) = settle_page(db, &page.id, &[], model, knowledge_path).await? {
+            return Ok(Some(report));
+        }
+    }
+    Ok(None)
 }
 
 /// Bring the next page up to date whose whole-page rewrite was refused, or
@@ -441,6 +475,8 @@ pub async fn settle_next_unfinished_page(
         };
         match settle_page(db, id, &[], model, knowledge_path).await? {
             Some(report) => return Ok(Some(report)),
+            // Tried and to be tried again: it also waits for a rewrite.
+            None if due_later(db, id, now).await? => {}
             None => {
                 let points = all.get(id).map(|u| u.points.clone());
                 let revision = db.try_get_page_fence(id).await?;
