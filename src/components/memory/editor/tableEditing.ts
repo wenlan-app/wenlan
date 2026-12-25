@@ -65,6 +65,7 @@ const cellLanguage = new Language(defineLanguageFacet(), (markdownLanguage.parse
 }), [], "markdown-cell");
 
 const editable = (state: EditorState) => !state.readOnly && state.facet(EditorView.editable);
+const isHeld = (view: EditorView) => !!view.state.facet(tableOptions)?.held?.(view);
 const isActive = (view: EditorView) => view.root.activeElement === view.contentDOM;
 const withoutEndSpaces = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
 
@@ -476,7 +477,7 @@ class TableEditor {
   goTo(table: TableModel, row: number, column: number, place: "start" | "end" | { x: number; y?: number }): void {
     const { view } = this;
     if (column >= table.rows[row].cells.length) {
-      if (this.isHeld()) return;
+      if (isHeld(this.view)) return;
       this.dispatch(fillRow(view.state, table, row, column));
     } else {
       const cell = table.rows[row].cells[column];
@@ -533,13 +534,9 @@ class TableEditor {
     this.change(table, action, spot);
   }
 
-  private isHeld(): boolean {
-    return !!this.view.state.facet(tableOptions)?.held?.(this.view);
-  }
-
   private change(table: TableModel, action: TableAction, spot: TableSpot): boolean {
     const spec = changeFor(this.view.state, table, action, spot);
-    if (!spec || !editable(this.view.state) || this.isHeld()) return true;
+    if (!spec || !editable(this.view.state) || isHeld(this.view)) return true;
     this.onPage(() => this.dispatch(spec));
     this.reveal();
     return true;
@@ -842,6 +839,7 @@ const enterNewTable: Command = (view) => {
   const { empty, head } = view.state.selection.main;
   const table = findTables(view.state).find((candidate) => candidate.delimiter.to === head);
   if (!empty || !table || !editable(view.state)) return false;
+  if (isHeld(view)) return true;
   view.dispatch({ ...insertRow(view.state, table, 1), filter: false, annotations: isolateHistory.of("full") });
   return true;
 };
