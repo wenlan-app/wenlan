@@ -48,6 +48,7 @@ jobs:
     outputs:
       rust:    ${{ steps.filter.outputs.rust }}
       docs:    ${{ steps.filter.outputs.docs }}
+      ux-spec: ${{ steps.filter.outputs.ux-spec }}
       plugin:  ${{ steps.filter.outputs.plugin }}
       plugin-rust-contract: ${{ steps.filter.outputs.plugin-rust-contract }}
       plugin-version-contract: ${{ steps.filter.outputs.plugin-version-contract }}
@@ -456,6 +457,9 @@ jobs:
               - 'plugin-contract.json'
             plugin-version-contract:
               - 'plugin/.claude-plugin/plugin.json'
+            # The spec test otherwise runs only for frontend changes (#2008).
+            ux-spec:
+              - 'docs/ux/spec.md'
             docs:
               # Documentation is a repository-wide surface, not a fixed README
               # inventory. Root and nested Markdown (including AGENTS.md and
@@ -3373,6 +3377,20 @@ jobs:
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
         run: python3 scripts/root_files_check.test.py
+      # Check shipped UX rules when the spec changes.
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        if: needs.detect-changes.outputs.ux-spec == 'true'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: needs.detect-changes.outputs.ux-spec == 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+      - name: Install frontend dependencies
+        if: needs.detect-changes.outputs.ux-spec == 'true'
+        run: pnpm install
+      - name: 'UX spec: every shipped rule has a test'
+        if: needs.detect-changes.outputs.ux-spec == 'true'
+        run: pnpm vitest run src/uxSpec.test.ts
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
