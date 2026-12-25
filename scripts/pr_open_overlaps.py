@@ -56,8 +56,10 @@ def main():
         listed = json.loads(run('gh', 'pr', 'list', '--repo', repo, '--state', 'open', '--limit', '1000', '--json', 'number,title,headRefName,files'))
         # Release and dependency PRs are opened by bots and share lock and version
         # files with most changes; naming them would say nothing.
+        mine = None if args.pr else run('git', 'rev-parse', '--abbrev-ref', 'HEAD').strip()
         prs = [pr for pr in listed
                if not pr['headRefName'].startswith(('release-please--', 'dependabot/'))
+               and pr['headRefName'] != mine
                and pr['number'] != args.pr and (args.pr is None or pr['number'] < args.pr)]
         for pr in prs:
             # The list gives 100 files at most and only a renamed file's new path;
