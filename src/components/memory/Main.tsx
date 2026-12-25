@@ -73,7 +73,7 @@ import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { pruneStalePages, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
+import { pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
@@ -259,6 +259,27 @@ interface ParkedSide {
 }
 type PageDraft = Extract<View, { kind: "page-draft" }>;
 
+/** Kept tabs opened again, in order, with their names. */
+function noteTabsFrom(kept: readonly KeptTab[]): NoteTab[] {
+  let tabs: NoteTab[] = [];
+  for (const tab of kept) {
+    tabs = upsertNoteTab(tabs, tab.view).map(open => matchesNote(open, tab.view) ? { ...open, title: tab.title, preview: tab.preview } : open);
+  }
+  return tabs;
+}
+
+/** A side set aside, as a refresh keeps it: a new page saved meanwhile is
+ *  kept by the draft its save made. */
+function keptSide(parked: ParkedSide): KeptSide {
+  const withDraft = <T extends View>(view: T, key: string | undefined): T => {
+    const draftId = view.kind === "page-draft" && !view.draftId && key ? parked.drafts.get(key) : undefined;
+    return draftId ? { ...view, draftId } : view;
+  };
+  const screen = parked.view;
+  const screenTab = isTabView(screen) ? parked.tabs.find(tab => matchesNote(tab, screen)) : undefined;
+  return { view: withDraft(parked.view, screenTab?.key), tabs: parked.tabs.map(tab => ({ ...tab, view: withDraft(tab.view, tab.key) })), tab: parked.tab };
+}
+
 export default function Main({
   initialView,
   initialMemoryId,
@@ -386,14 +407,20 @@ export default function Main({
     ?? (exampleWikiActive() ? { kind: "pages" } : restoredView ?? { kind: "home" }),
   );
   const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => {
-    let kept: NoteTab[] = [];
-    if (!exampleWikiActive()) {
-      for (const tab of readOpenTabs()) {
-        kept = upsertNoteTab(kept, tab.view).map(open => matchesNote(open, tab.view) ? { ...open, title: tab.title, preview: tab.preview } : open);
-      }
-    }
+    const kept = exampleWikiActive() ? [] : noteTabsFrom(readOpenTabs());
     return isTabView(view) ? upsertNoteTab(kept, view) : kept;
   });
+  // With the new sidebar, the side the open tabs belong to and the sides set
+  // aside (switchSide): kept for a refresh too, so it gives each side its own tabs.
+  const [startSides] = useState<KeptSides>(() => exampleWikiActive() ? { shown: null, sides: new Map() } : readParkedSides());
+  const [startParked] = useState(() => new Map([...startSides.sides].map(([key, kept]): [string, ParkedSide] =>
+    [key, { view: kept.view, tabs: noteTabsFrom(kept.tabs), drafts: new Map(), past: [], forward: [], tab: kept.tab }])));
+  const workspaceSide = useRef<string | null>(null);
+  const parkedSides = useRef(startParked);
+  const keepParkedSides = () => {
+    if (exampleWikiActive()) return;
+    rememberParkedSides(workspaceSide.current ?? startSides.shown, new Map([...parkedSides.current].map(([key, parked]) => [key, keptSide(parked)])));
+  };
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
   // Written on every change of screen or tabs, and when a new page gets its
@@ -409,6 +436,7 @@ export default function Main({
     const currentTab = isTabView(current) ? noteTabsRef.current.find(tab => matchesNote(tab, current)) : undefined;
     rememberCurrentView(current, undefined, savedDraftId(currentTab));
     rememberOpenTabs(noteTabsRef.current.map(withDraftId));
+    keepParkedSides();
   };
   const keepTabStateRef = useRef(keepTabState);
   keepTabStateRef.current = keepTabState;
@@ -1300,14 +1328,23 @@ export default function Main({
   const { data: shellPages, isSuccess: shellPagesLoaded, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
-  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
+  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
+    .flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
   const prunedRestored = useRef(false);
   useEffect(() => {
     if (prunedRestored.current || !shellPagesLoaded || !shellPages) return;
     prunedRestored.current = true;
-    const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, new Set(shellPages.map(page => page.id)));
+    const live = new Set(shellPages.map(page => page.id));
+    const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, live);
     if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
     if (pruned.view !== viewRef.current) setView(pruned.view);
+    // The sides set aside before the refresh lose them too.
+    for (const [key, parked] of parkedSides.current) {
+      const left = pruneStalePages(parked.tabs, parked.view, restoredPageIds.current!, live);
+      if (left.tabs.length === parked.tabs.length && left.view === parked.view) continue;
+      parkedSides.current.set(key, { ...parked, tabs: left.tabs, view: left.view === parked.view ? parked.view : left.tabs[0]?.view ?? { kind: "home" } });
+    }
+    keepParkedSides();
   }, [shellPages, shellPagesLoaded]);
   const openPage = view.kind === "page" ? shellPages?.find((page) => page.id === view.pageId) : undefined;
   const savedRulesPages = useSavedRulesPageIds();
@@ -1479,8 +1516,8 @@ export default function Main({
   // Switching saves both editor groups first, under the same lock as above; a
   // refused save keeps the person on the side they are on, with their text.
   const side = teamSide?.key ?? SCOPE_PRIVATE;
-  const workspaceSide = useRef<string | null>(null);
-  const parkedSides = useRef(new Map<string, ParkedSide>());
+  /** Sides that still exist; one gone is never set aside. */
+  const sideLives = (key: string) => key === SCOPE_PRIVATE || scope.teams.some(team => team.key === key);
   /** What was set aside, without pages and drafts deleted since. */
   const withoutDeleted = <T extends NoteTab>(tabs: readonly T[], drafts: ReadonlyMap<string, string>) => {
     const deleted = deletedPageIdsRef.current;
@@ -1503,7 +1540,7 @@ export default function Main({
       const inSettings = sourceView.kind === "settings";
       const trail = [...viewHistoryRef.current, sourceView].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
-      if (workspaceSide.current !== null) {
+      if (workspaceSide.current !== null && sideLives(workspaceSide.current)) {
         parkedSides.current.set(workspaceSide.current, {
           view: trail[trail.length - 1] ?? noteTabsRef.current[0]?.view ?? { kind: "home" }, tabs: noteTabsRef.current, drafts: new Map(primaryDraftIdentityByTab.current),
           past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(), tab: activeTabRef.current,
@@ -1534,6 +1571,7 @@ export default function Main({
         showView(key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
           : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
       }
+      keepParkedSides();
       settled();
     }, () => { settled(); onRefused?.(); }, true);
   };
@@ -1543,10 +1581,13 @@ export default function Main({
   useEffect(() => {
     if (!newSidebarOn || scopeBlocked(scope)) return;
     if (workspaceSide.current === null) {
-      workspaceSide.current = side;
+      // After a refresh the open tabs go back to the side they belong to, also
+      // when another window chose another side since.
+      workspaceSide.current = startSides.shown ?? side;
       // An app start on a team opens its Activity; a link or a refresh keeps what it named.
-      if (side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
-    } else if (workspaceSide.current !== side) {
+      if (side === workspaceSide.current && side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
+    }
+    if (workspaceSide.current !== side) {
       const from = workspaceSide.current;
       switchSide(side, () => {
         if (from === SCOPE_PRIVATE || scope.teams.some(team => team.key === from)) scope.setScope(from);
@@ -1554,6 +1595,14 @@ export default function Main({
       });
     }
   }, [newSidebarOn, scope.blocked, side, movingNote]);
+  // A side kept from before a refresh whose team is gone is dropped.
+  useEffect(() => {
+    if (!newSidebarOn || scopeBlocked(scope)) return;
+    const gone = [...parkedSides.current.keys()].filter(key => !sideLives(key));
+    if (gone.length === 0) return;
+    for (const key of gone) parkedSides.current.delete(key);
+    keepParkedSides();
+  }, [newSidebarOn, scope.blocked, scope.teams]);
   useEffect(() => {
     if (!mobileSearchOpen) return;
     const pages = readRecentPageHistory().entries.map((entry) => ({

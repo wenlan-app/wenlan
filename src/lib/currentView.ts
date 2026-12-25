@@ -19,6 +19,9 @@ const SETTINGS_SECTIONS = Object.keys(SETTINGS_SECTION_SET) as SettingsSection[]
  *  (sessionStorage): a new window still opens where UX-HOME-8 says. */
 export const CURRENT_VIEW_STORAGE_KEY = "wenlan:current-view:v1";
 export const OPEN_TABS_STORAGE_KEY = "wenlan:open-tabs:v1";
+/** With the new sidebar each side keeps its own tabs: the sides set aside, and
+ *  which side the open tabs belong to, so a refresh gives every side its own. */
+export const PARKED_SIDES_STORAGE_KEY = "wenlan:parked-sides:v1";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -250,13 +253,28 @@ export function readCurrentView(store: Store | null = sessionStore()): View | nu
 /** Keeps the tabs open in this browser tab, in order. A new page not saved yet
  *  has nothing to reopen it by, so only the one on screen comes back (as the
  *  screen itself). */
-export function rememberOpenTabs(tabs: readonly KeptTab[], store: Store | null = sessionStore()): void {
-  if (!store) return;
-  const kept = tabs.flatMap((tab) => {
+function keptTabs(tabs: readonly KeptTab[]): KeptTab[] {
+  return tabs.flatMap((tab) => {
     const view = storableView(tab.view);
     if (!isTab(view) || (view.kind === "page-draft" && !view.draftId)) return [];
     return [{ view, title: tab.title, ...(tab.preview ? { preview: true } : {}) }];
   });
+}
+
+function parseTabs(list: unknown): KeptTab[] {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const value = entry as Record<string, unknown>;
+    const view = parse(value.view);
+    if (!isTab(view) || typeof value.title !== "string") return [];
+    return [{ view, title: value.title, ...(value.preview === true ? { preview: true } : {}) }];
+  });
+}
+
+export function rememberOpenTabs(tabs: readonly KeptTab[], store: Store | null = sessionStore()): void {
+  if (!store) return;
+  const kept = keptTabs(tabs);
   try {
     store.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(kept));
   } catch {
@@ -269,17 +287,52 @@ export function readOpenTabs(store: Store | null = sessionStore()): KeptTab[] {
   if (!store) return [];
   try {
     const raw = store.getItem(OPEN_TABS_STORAGE_KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(list)) return [];
-    return list.flatMap((entry: unknown) => {
-      if (typeof entry !== "object" || entry === null) return [];
-      const value = entry as Record<string, unknown>;
-      const view = parse(value.view);
-      if (!isTab(view) || typeof value.title !== "string") return [];
-      return [{ view, title: value.title, ...(value.preview === true ? { preview: true } : {}) }];
-    });
+    return parseTabs(raw ? JSON.parse(raw) : []);
   } catch {
     return [];
+  }
+}
+
+/** A side set aside in this browser tab: the screen it showed, its tabs, and
+ *  where Back ends on it. History and the right-hand group are not kept. */
+export type KeptSide = { readonly view: View; readonly tabs: KeptTab[]; readonly tab: "home" | "pages" | "activity" };
+export type KeptSides = { readonly shown: string | null; readonly sides: ReadonlyMap<string, KeptSide> };
+
+/** Keeps which side the open tabs belong to and every side set aside. */
+export function rememberParkedSides(shown: string | null, sides: ReadonlyMap<string, KeptSide>, store: Store | null = sessionStore()): void {
+  if (!store) return;
+  const kept = Object.fromEntries([...sides].map(([key, side]) => [key, { view: storableView(side.view), tabs: keptTabs(side.tabs), tab: side.tab }]));
+  try {
+    store.setItem(PARKED_SIDES_STORAGE_KEY, JSON.stringify({ shown, sides: kept }));
+  } catch {
+    // Without storage a refresh gives back the side on screen only.
+  }
+}
+
+const isBackEnd = (value: unknown): value is KeptSide["tab"] => value === "home" || value === "pages" || value === "activity";
+
+/** What `rememberParkedSides` kept, or nothing for a new window. A side whose
+ *  screen was a new page not saved yet opens on its first tab instead. */
+export function readParkedSides(store: Store | null = sessionStore()): KeptSides {
+  const none: KeptSides = { shown: null, sides: new Map() };
+  if (!store) return none;
+  try {
+    const raw = store.getItem(PARKED_SIDES_STORAGE_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    if (typeof value !== "object" || value === null) return none;
+    const { shown, sides } = value as Record<string, unknown>;
+    const kept = new Map<string, KeptSide>();
+    for (const [key, entry] of Object.entries(typeof sides === "object" && sides !== null ? sides : {})) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const side = entry as Record<string, unknown>;
+      const tabs = parseTabs(side.tabs);
+      const view = parse(side.view);
+      const screen: View = !view || (view.kind === "page-draft" && !view.draftId) ? tabs[0]?.view ?? { kind: "home" } : view;
+      kept.set(key, { view: screen, tabs, tab: isBackEnd(side.tab) ? side.tab : "home" });
+    }
+    return { shown: isText(shown) ? shown : null, sides: kept };
+  } catch {
+    return none;
   }
 }
 
@@ -298,6 +351,7 @@ export function forgetCurrentView(store: Store | null = sessionStore()): void {
   try {
     store?.removeItem(CURRENT_VIEW_STORAGE_KEY);
     store?.removeItem(OPEN_TABS_STORAGE_KEY);
+    store?.removeItem(PARKED_SIDES_STORAGE_KEY);
   } catch {
     // Nothing kept.
   }

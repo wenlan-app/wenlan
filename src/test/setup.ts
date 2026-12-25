@@ -57,5 +57,6 @@ beforeEach(() => {
   try {
     globalThis.sessionStorage?.removeItem('wenlan:current-view:v1');
     globalThis.sessionStorage?.removeItem('wenlan:open-tabs:v1');
+    globalThis.sessionStorage?.removeItem('wenlan:parked-sides:v1');
   } catch { /* no storage */ }
 });

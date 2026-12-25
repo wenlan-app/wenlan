@@ -865,6 +865,29 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
+  it("a refresh on a team's side gives Private back its own tabs and the one it showed, and shows none of them on the team", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    try {
+      const first = renderMain({ initialPageId: "page-one" });
+      await first.user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+      await pickSide(first.user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("page-detail")).toBeNull());
+      first.unmount();
+      const user = userEvent.setup();
+      renderMain({});
+      await screen.findByRole("button", { name: /^Showing Acme/ });
+      expect(screen.queryByTestId("page-detail")).toBeNull();
+      expect(screen.queryByRole("tab", { name: /page/i })).toBeNull();
+      await pickSide(user, "Private");
+      expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
+      const tabs = within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getAllByRole("tab");
+      expect(tabs).toHaveLength(2);
+      expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
   it("Back on Private after a visit to a team ends where it did, not on the team's Activity", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
