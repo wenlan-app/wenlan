@@ -6,18 +6,19 @@
 //! the whole memory store, CSRF writes, or DNS-rebinding. Native clients (the
 //! desktop app, the `wenlan` CLI, `wenlan-mcp`) all talk to the daemon over
 //! reqwest and send no `Origin` header, so they pass through untouched.
-//! Browsers always attach `Origin` on cross-origin requests; a non-local one
-//! is rejected. A non-local `Host` (DNS rebinding) is rejected too — unless the
-//! operator deliberately exposed the daemon via `WENLAN_BIND_ADDR` (e.g. the
-//! Docker image), which opts out of the Host check and owns its own access
-//! control. A browser omits `Origin` on a no-cors GET — a plain `<img>`,
-//! `<script>`, or a top-level navigation from a link — so a blind cross-site
-//! GET would otherwise reach every route; browsers always attach
-//! `Sec-Fetch-Site` to those same requests, so checking it closes that gap.
-//! A local `Origin` still passes even when `Sec-Fetch-Site` says cross-site,
-//! because the Tauri webview (`tauri://localhost`) and the Vite dev server
-//! are cross-site to `127.0.0.1` by that header's definition yet are
-//! legitimate local callers.
+//! Browsers always attach `Origin` on cross-origin requests; one that is
+//! neither Wenlan's own page nor its desktop app is rejected, another local
+//! address included ([`origin_is_wenlan`]). A non-local `Host` (DNS rebinding)
+//! is rejected too — unless the operator deliberately exposed the daemon via
+//! `WENLAN_BIND_ADDR` (e.g. the Docker image), which opts out of the Host
+//! check and owns its own access control. A browser omits `Origin` on a
+//! no-cors GET — a plain `<img>`, `<script>`, or a top-level navigation from a
+//! link — so a blind cross-site GET would otherwise reach every route;
+//! browsers always attach `Sec-Fetch-Site` to those same requests, so checking
+//! it closes that gap. Wenlan's own `Origin` still passes when
+//! `Sec-Fetch-Site` says cross-site, because the Tauri webview
+//! (`tauri://localhost`) is cross-site to `127.0.0.1` by that header's
+//! definition.
 
 use axum::{
     extract::Request,
@@ -27,11 +28,11 @@ use axum::{
 };
 
 /// True when a browser's `Sec-Fetch-Site` proves the request is cross-site
-/// and no local `Origin` vouches for it. `sec_fetch_site` is compared
+/// and no Wenlan `Origin` vouches for it (`own_origin`). `sec_fetch_site` is compared
 /// trimmed and ASCII-lowercased; `"cross-site"` and `"same-site"` are the
 /// only values treated as cross-origin evidence — `"same-origin"`, `"none"`,
 /// an absent header, or any other value all return `false`.
-pub(crate) fn fetch_site_blocks(sec_fetch_site: Option<&str>, origin: Option<&str>) -> bool {
+pub(crate) fn fetch_site_blocks(sec_fetch_site: Option<&str>, own_origin: bool) -> bool {
     let Some(site) = sec_fetch_site else {
         return false;
     };
@@ -39,7 +40,7 @@ pub(crate) fn fetch_site_blocks(sec_fetch_site: Option<&str>, origin: Option<&st
     if site != "cross-site" && site != "same-site" {
         return false;
     }
-    !origin.is_some_and(origin_is_local)
+    !own_origin
 }
 
 /// A browser opening the page itself in a tab: `GET /` as a top-level
@@ -66,18 +67,22 @@ fn opens_the_page(req: &Request) -> bool {
 pub async fn guard_local_only(req: Request, next: Next) -> Result<Response, StatusCode> {
     let headers = req.headers();
 
-    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        if !origin_is_local(origin) {
-            return Err(StatusCode::FORBIDDEN);
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    let own_origin = match headers.get(header::ORIGIN) {
+        Some(origin) => {
+            if !origin.to_str().is_ok_and(|o| origin_is_wenlan(o, host)) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            true
         }
-    }
+        None => false,
+    };
 
     // A browser attaches `Sec-Fetch-Site` even when it omits `Origin` on a
     // no-cors GET, closing the blind cross-site GET gap the Origin-only check
     // above leaves open.
     let sec_fetch_site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    if fetch_site_blocks(sec_fetch_site, origin) && !opens_the_page(&req) {
+    if fetch_site_blocks(sec_fetch_site, own_origin) && !opens_the_page(&req) {
         return Err(StatusCode::FORBIDDEN);
     }
 
@@ -86,7 +91,7 @@ pub async fn guard_local_only(req: Request, next: Next) -> Result<Response, Stat
     // non-loopback and access control is their responsibility. A loopback bind
     // — and a bind value we cannot parse — keeps the check on.
     if bind_scope_from_env() != BindScope::External {
-        if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        if let Some(host) = host {
             if !host_is_local(host) {
                 return Err(StatusCode::FORBIDDEN);
             }
@@ -167,16 +172,19 @@ fn host_is_local(host: &str) -> bool {
     matches!(hostname, "localhost" | "127.0.0.1" | "::1")
 }
 
-/// True for a local `Origin` header value (or the Tauri webview origins).
-pub(crate) fn origin_is_local(origin: &str) -> bool {
-    if origin == "tauri://localhost" || origin == "http://tauri.localhost" {
+/// True for the `Origin` of Wenlan's own page or desktop app: the Tauri webview,
+/// or a page served from the same local address and port the request was sent
+/// to (`host`, the request's `Host`). A page some other program on this
+/// computer serves on another port is not Wenlan.
+pub(crate) fn origin_is_wenlan(origin: &str, host: Option<&str>) -> bool {
+    // The webview's origin; Windows cannot use the `tauri` scheme.
+    if origin == "tauri://localhost" || (cfg!(windows) && origin == "http://tauri.localhost") {
         return true;
     }
-    let after_scheme = origin
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(origin);
-    host_is_local(after_scheme)
+    let Some((_, address)) = origin.split_once("://") else {
+        return false;
+    };
+    host_is_local(address) && host.is_some_and(|host| host.eq_ignore_ascii_case(address))
 }
 
 #[cfg(test)]
@@ -211,43 +219,51 @@ mod tests {
     }
 
     #[test]
-    fn origin_local_and_tauri_allowed() {
-        for o in [
-            "http://localhost:1420",
-            "http://127.0.0.1:7878",
-            "https://localhost",
-            "tauri://localhost",
-            "http://tauri.localhost",
+    fn origin_allows_only_the_app_and_the_page_at_the_same_address() {
+        for (origin, host, expected) in [
+            ("tauri://localhost", Some("127.0.0.1:7878"), true),
+            (
+                "http://tauri.localhost",
+                Some("127.0.0.1:7878"),
+                cfg!(windows),
+            ),
+            ("http://127.0.0.1:7878", Some("127.0.0.1:7878"), true),
+            ("http://localhost:7878", Some("localhost:7878"), true),
+            ("http://[::1]:7878", Some("[::1]:7878"), true),
+            // Another program's page on this computer.
+            ("http://localhost:3000", Some("localhost:7878"), false),
+            ("http://127.0.0.1:3000", Some("127.0.0.1:7878"), false),
+            ("http://localhost", Some("localhost:7878"), false),
+            ("http://localhost:7878", None, false),
+            // Not local, even when `Host` says the same (DNS rebinding).
+            ("https://evil.com", Some("127.0.0.1:7878"), false),
+            ("http://evil.com:7878", Some("evil.com:7878"), false),
+            ("null", Some("null"), false),
         ] {
-            assert!(origin_is_local(o), "expected local origin: {o}");
-        }
-    }
-
-    #[test]
-    fn origin_cross_site_and_null_rejected() {
-        for o in ["https://evil.com", "http://attacker.test:1420", "null"] {
-            assert!(!origin_is_local(o), "expected rejected origin: {o}");
+            assert_eq!(
+                origin_is_wenlan(origin, host),
+                expected,
+                "origin={origin} host={host:?}"
+            );
         }
     }
 
     #[test]
     fn fetch_site_blocks_cases() {
-        for (sec_fetch_site, origin, expected) in [
-            (Some("cross-site"), None, true),
-            (Some("same-site"), None, true),
-            (Some("Cross-Site"), None, true),
-            (Some("cross-site"), Some("tauri://localhost"), false),
-            (Some("cross-site"), Some("http://localhost:1420"), false),
-            (Some("cross-site"), Some("https://evil.com"), true),
-            (Some("same-origin"), None, false),
-            (Some("none"), None, false),
-            (None, None, false),
-            (Some("garbage"), None, false),
+        for (sec_fetch_site, own_origin, expected) in [
+            (Some("cross-site"), false, true),
+            (Some("same-site"), false, true),
+            (Some("Cross-Site"), false, true),
+            (Some("cross-site"), true, false),
+            (Some("same-origin"), false, false),
+            (Some("none"), false, false),
+            (None, false, false),
+            (Some("garbage"), false, false),
         ] {
             assert_eq!(
-                fetch_site_blocks(sec_fetch_site, origin),
+                fetch_site_blocks(sec_fetch_site, own_origin),
                 expected,
-                "sec_fetch_site={sec_fetch_site:?} origin={origin:?}"
+                "sec_fetch_site={sec_fetch_site:?} own_origin={own_origin}"
             );
         }
     }

@@ -58,6 +58,8 @@ It may tell the host more than that. The reading view uses an ordinary image tag
 
 Reading and editing differ. The reading view builds every image as soon as it renders the page. The editor builds images only for the part of the page on screen, and marks them to load lazily, so an image far below your cursor is not fetched until you scroll to it.
 
+Pasting a copied image can also reach its host. When the clipboard holds only the image's web address, the desktop app downloads the image from there once and keeps a copy in your pages folder.
+
 This matters most for content you did not write: a page imported from elsewhere, or a document someone sent you. There is no switch to turn it off.
 
 Nor is there a way to point a page at a picture in your own pages folder. A relative address such as `![x](pictures/photo.png)` is passed through unchanged by the reading view, which resolves it against the app rather than your folder, so your file does not appear; the editor accepts only `http:` and `https:` addresses and skips it. The app can display local files through the mechanism it uses for avatars, which is limited to the folders it is configured for and reaches no network -- on Windows that mechanism produces an address beginning `http://asset.localhost/`, which looks remote but is not. Outside those folders, an image you can see in a page came over the network.
