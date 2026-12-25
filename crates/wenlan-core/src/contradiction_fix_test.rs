@@ -329,6 +329,136 @@ async fn a_model_on_this_computer_is_shown_a_long_page_in_parts() {
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
+/// One call to the inner model for each turn, as the background gives.
+struct OneCall {
+    inner: Arc<Model>,
+    spent: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl LlmProvider for OneCall {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if self.spent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(LlmError::NotAvailable);
+        }
+        let line = request
+            .user_prompt
+            .lines()
+            .find(|line| line.ends_with("The banner line says the living library."))
+            .and_then(|line| line.strip_prefix('S')?.split(':').next())
+            .map(str::to_string);
+        self.inner.generate(request).await?;
+        Ok(line.map_or(NOTHING.into(), |n| {
+            format!(
+                r#"{{"contradicted": [{{"sentence": {n}, "point": 0, "text": "The banner line says one brain."}}]}}"#
+            )
+        }))
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "one call"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::OnDevice
+    }
+}
+
+const BANNER: &str = "The banner line says the living library.";
+
+/// A page shown in three parts, with the same sentence first and last, and the
+/// decision that replaces it.
+async fn long_page(db: &MemoryDB) -> String {
+    page(db).await;
+    let long: String = (0..60)
+        .map(|n| format!("Line {n} says {}.\n\n", "more ".repeat(20)))
+        .collect();
+    let body = format!("{BANNER}\n\n{long}{BANNER}\n");
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    db.insert_page(
+        "page_long",
+        "Long",
+        None,
+        &body,
+        None,
+        Some("wenlan"),
+        &["old"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("page_long", "confirmed")
+        .await
+        .unwrap();
+    let text = "The banner says one brain for you.";
+    save(db, "new", text, "decision", Some("old")).await;
+    body
+}
+
+/// Turns of the automatic refresh with one model call each.
+async fn turns(db: &MemoryDB, count: usize) -> Vec<String> {
+    let inner = Arc::new(Model {
+        reply: NOTHING,
+        checks: Mutex::default(),
+    });
+    for _ in 0..count {
+        let llm: Arc<dyn LlmProvider> = Arc::new(OneCall {
+            inner: inner.clone(),
+            spent: Default::default(),
+        });
+        run_redistill_page_slice(db, Some(&llm), &PromptRegistry::default(), None)
+            .await
+            .unwrap();
+    }
+    let checks = inner.checks.lock().unwrap().clone();
+    checks
+}
+
+/// With one model call a turn, a page shown in parts was started over each
+/// time and never finished.
+#[tokio::test]
+async fn ux_hand_7_a_long_page_is_checked_over_several_turns() {
+    let (db, _dir) = test_db().await;
+    let body = long_page(&db).await;
+
+    let checks = turns(&db, 12).await;
+
+    let after = db.get_page("page_long").await.unwrap().unwrap();
+    assert_eq!(
+        after.content,
+        body.replace(BANNER, "The banner line says one brain.")
+    );
+    assert_eq!(after.stale_reason, None);
+    for n in 0..60 {
+        let line = format!("Line {n} says");
+        let shown = checks.iter().filter(|c| c.contains(&line)).count();
+        assert_eq!(shown, 1, "{line}");
+    }
+}
+
+#[tokio::test]
+async fn an_edit_during_a_long_check_starts_it_over() {
+    let (db, _dir) = test_db().await;
+    long_page(&db).await;
+    let mut begun = None;
+    while begun.is_none() {
+        turns(&db, 1).await;
+        let all = super::all_unfinished(&db).await.unwrap();
+        begun = all.get("page_long").and_then(|u| u.so_far.clone());
+    }
+    let half = db.get_page("page_long").await.unwrap().unwrap().content;
+    assert!(half.starts_with("The banner line says one brain."));
+    let edited = half.replace("Line 3 says", "Line three says");
+    hand_edit_page(&db, "page_long", &edited).await;
+
+    turns(&db, 12).await;
+
+    let after = db.get_page("page_long").await.unwrap().unwrap();
+    assert!(!after.content.contains(BANNER));
+    assert!(after.content.contains("Line three says"));
+}
+
 #[tokio::test]
 async fn ux_hand_7_a_page_that_could_not_be_checked_is_tried_again_and_never_rewritten() {
     let (db, _dir) = test_db().await;
@@ -536,9 +666,11 @@ async fn a_deleted_page_that_waited_holds_up_no_other() {
     page(&db).await;
     let text = "The banner says one brain for you.";
     save(&db, "new", text, "decision", Some("old")).await;
-    super::try_again(&db, "page_gone", 0, vec!["new".into()], 0)
-        .await
-        .unwrap();
+    let waits = super::Unfinished {
+        points: vec!["new".into()],
+        ..Default::default()
+    };
+    super::try_again(&db, "page_gone", waits).await.unwrap();
     let gone = super::Unfinished {
         after: Some(0),
         ..Default::default()
@@ -743,7 +875,11 @@ async fn ux_find_10_a_page_waits_until_its_suggestion_is_answered() {
 
 /// The person's own save of the whole page.
 async fn hand_edit(db: &MemoryDB, content: &str) {
-    let version = db.get_page("page_a").await.unwrap().unwrap().version;
+    hand_edit_page(db, "page_a", content).await;
+}
+
+async fn hand_edit_page(db: &MemoryDB, id: &str, content: &str) {
+    let version = db.get_page(id).await.unwrap().unwrap().version;
     let req = super::UpdatePageRequest {
         content: content.into(),
         source_memory_ids: vec![],
@@ -751,7 +887,7 @@ async fn hand_edit(db: &MemoryDB, content: &str) {
         caller_id: None,
         operation_id: None,
     };
-    crate::post_write::update_page_preserving_sources(db, "page_a", req, "manual_edit", None)
+    crate::post_write::update_page_preserving_sources(db, id, req, "manual_edit", None)
         .await
         .unwrap();
 }
