@@ -17,8 +17,12 @@ use crate::output::ResolvedFormat;
 pub const NOT_THE_PERSON: &str = "Only you can ask for a fix, from your own terminal on this \
      computer. An AI tool can't run `wenlan fix`.";
 
-const ARCHIVED: &str =
-    "This page is archived. Put it back from Archived pages in the Wenlan app, then run this again.";
+/// What `wenlan fix` says when the person piped or redirected it.
+pub const NOT_A_TERMINAL: &str = "`wenlan fix` works only when you run it in a terminal. Run it \
+     again without a pipe or redirect.";
+
+const ARCHIVED: &str = "This page is archived. Put it back with `wenlan undo`, which lists the \
+     archived page, or from Archived pages in the Wenlan app, then run this again.";
 
 /// Fix the words, and say what changed in `format`.
 pub async fn run(
@@ -154,6 +158,8 @@ fn terminal_message(refusal: &FixRefusal, id: &str) -> String {
         Some("fix_tool_signed_out") => "Claude Code is signed out. Sign in to it and run this again.",
         Some("fix_tool_timed_out") => "Claude Code took too long, so nothing was changed. Run this again.",
         Some("fix_no_answer" | "fix_answer_empty") => "Claude Code didn't answer, so nothing was changed. Run this again.",
+        // Said by a Wenlan that lets Claude Code answer that the note is not enough.
+        Some("fix_note_unclear") => "Claude Code needs to know what should change. Say it in --note in a few words, like \"it moved to Tuesday\".",
         Some("fix_answer_unchanged") => "Claude Code left this as it was, so nothing was changed. Say in --note what should change.",
         Some("fix_answer_too_long") => "Claude Code's answer didn't fit the words you gave, so nothing was changed. Give the whole sentence in --text and run it again.",
         Some("fix_not_saved") => "The fix couldn't be saved, so nothing was changed. Run this again.",
@@ -303,6 +309,18 @@ mod tests {
             refused.unwrap_err().to_string(),
             "This page is locked. Unlock it with `wenlan pages unlock page_atlas`, then run this again."
         );
+        // A Wenlan from before `wenlan fix` has no route for it.
+        let (older, _) = fix(
+            vec![read("active"), r#"404:{"error":"not found"}"#.to_string()],
+            "page_atlas",
+            "Marhc",
+            ResolvedFormat::Table,
+        )
+        .await;
+        assert!(older
+            .unwrap_err()
+            .to_string()
+            .contains("Run `wenlan restart`"),);
     }
 
     #[tokio::test]

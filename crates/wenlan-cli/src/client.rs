@@ -1283,7 +1283,12 @@ impl WenlanClient {
         if resp.status().is_success() {
             return Ok(Ok(resp.json().await.context("parsing fix response")?));
         }
+        let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
+        // A Wenlan from before `wenlan fix` has no such route.
+        if route_is_missing(status, &body) {
+            anyhow::bail!(OLDER_DAEMON);
+        }
         let refusal = serde_json::from_str::<FixRefusal>(&body).unwrap_or(FixRefusal {
             code: None,
             error: daemon_error_message(&body),
@@ -3185,8 +3190,6 @@ const ONLY_YOU_JOIN_A_TEAM: &str = "Only you can join a team. Open the invite li
 pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change your team, who is on \
      it and what they can use. Run this from your own terminal outside an AI session.";
 
-/// A response the daemon answered with a non-success status.
-///
 /// Why the daemon wrote no fix: its code, and its own sentence.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FixRefusal {
@@ -3215,6 +3218,8 @@ pub(crate) const NO_PERSON_KEY: &str = "Wenlan cannot tell this is you: this com
      read Wenlan's key on this computer. Run it from your own account against the Wenlan on this \
      computer (start it once with `wenlan start`), or do it in the Wenlan app.";
 
+/// A response the daemon answered with a non-success status.
+///
 /// A 4xx is the daemon telling the person what to change ("too short to
 /// save", "page not found"), so when it carries a message that message is
 /// the whole error: the status line and the daemon's own address say

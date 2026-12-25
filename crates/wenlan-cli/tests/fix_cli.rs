@@ -154,10 +154,12 @@ fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
 #[test]
 fn an_ai_tool_session_or_pipe_is_refused_and_nothing_is_sent() {
     // An AI tool's shell that names no tool still has no terminal.
-    for (name, value) in [
-        ("WENLAN_AGENT_NAME", "claude-code"),
-        ("WENLAN_SESSION", "claude-code:abc"),
-        ("WENLAN_NO_AUTOSTART", "1"),
+    let ai = "An AI tool can't run `wenlan fix`.";
+    let pipe = "Run it again without a pipe or redirect.";
+    for (name, value, said) in [
+        ("WENLAN_AGENT_NAME", "claude-code", ai),
+        ("WENLAN_SESSION", "claude-code:abc", ai),
+        ("WENLAN_NO_AUTOSTART", "1", pipe),
     ] {
         let data = tempfile::tempdir().unwrap();
         let (host, requests) = common::spawn_stub(vec![]);
@@ -166,9 +168,7 @@ fn an_ai_tool_session_or_pipe_is_refused_and_nothing_is_sent() {
             .args(["fix", "page_atlas", "--text", "Marhc", "--note", "Fix it."])
             .assert()
             .failure()
-            .stderr(predicate::str::contains(
-                "An AI tool can't run `wenlan fix`.",
-            ));
+            .stderr(predicate::str::contains(said));
         assert_eq!(requests.try_iter().count(), 0, "{name} sent a request");
     }
 }

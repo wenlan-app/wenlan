@@ -699,12 +699,17 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         let session =
             wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session;
+        let ai = agent_name.is_some() || session.is_some();
         if !commands::page_tools::confirm_is_the_persons(
-            agent_name.is_some() || session.is_some(),
+            ai,
             std::io::stdin().is_terminal(),
             std::io::stdout().is_terminal(),
         ) {
-            anyhow::bail!(commands::fix::NOT_THE_PERSON);
+            anyhow::bail!(if ai {
+                commands::fix::NOT_THE_PERSON
+            } else {
+                commands::fix::NOT_A_TERMINAL
+            });
         }
         let client = client::WenlanClient::for_local_rules_with_identity(None, None)?;
         let said = commands::fix::run(&client, page, text, note, cli.format.resolve()).await?;
