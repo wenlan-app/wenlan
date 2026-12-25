@@ -165,6 +165,74 @@ fn original_note_selects_only_requested_list_item() {
     }
 }
 
+/// The layout Codex 0.177.3 gives a fresh setup.
+#[test]
+fn a_newer_codex_folder_is_read_beside_the_older_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let codex = tmp.path().join(".codex");
+    let studio = abs("studio");
+    let about = "The user asked for a calendar of the studio's news.md mails.";
+    let decision = "They settled on Fridays from Jan. 15, not Mondays.";
+    write(
+        &codex.join("memories_v2/memory_summary.md"),
+        "v1\n\n## User Profile\n\nThe user runs a small pottery studio.\n\n## General Tips\n\n\
+         - Glazes come from Brenner. Source: wenlan://page/page_1\n\n\
+         ## What's in Memory\n\n### studio\n\n#### 2026-12-20\n\n\
+         - rollout_summaries/2026-12-20T10-00-00-abcd-newsletter.md - newsletter day; thread_id=1\n",
+    );
+    let chat = codex.join("memories_v2/rollout_summaries/2026-12-20T10-00-00-abcd-newsletter.md");
+    write(
+        &chat,
+        &format!(
+            "thread_id: 1\nupdated_at: 2026-12-20T10:05:00+00:00\ncwd: {}\ngit_branch: main\n\n\
+             {about} {decision} That was saved in Wenlan as mem_0a1b2c3d4e5f.\n",
+            studio.display()
+        ),
+    );
+    write(
+        &codex.join("memories_v2/extensions/ad_hoc/instructions.md"),
+        "These are instructions for Codex and not a memory.",
+    );
+    assert_eq!(tools_present(&roots(tmp.path())), vec![MemoryTool::Codex]);
+
+    write(
+        &codex.join("memories/MEMORY.md"),
+        "- The kiln is serviced every spring.\n",
+    );
+    let found = scan(&roots(tmp.path()));
+    let fact = format!("{decision}\n({about})");
+    let read: Vec<_> = found
+        .iter()
+        .map(|m| (m.text.as_str(), m.cwd.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            ("The kiln is serviced every spring.", None),
+            (about, Some(studio.as_path())),
+            (fact.as_str(), Some(studio.as_path())),
+            ("The user runs a small pottery studio.", None),
+        ]
+    );
+    assert_eq!(
+        original_note(&roots(tmp.path()), &memory_key(&found[2]), &chat),
+        OriginalNote::Whole(fact.clone())
+    );
+}
+
+#[test]
+fn a_secret_two_sentences_long_leaves_the_whole_chat_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let begin = format!("-----{} PRIVATE KEY-----", "BEGIN");
+    write(
+        &tmp.path()
+            .join(".codex/memories_v2/rollout_summaries/chat.md"),
+        &format!("They showed a key. It read {begin} MIIE. Then came the rest -----END PRIVATE KEY----- at last.\n"),
+    );
+    let found = scan(&roots(tmp.path()));
+    assert!(found.len() == 1 && found[0].sensitive, "{found:?}");
+}
+
 #[test]
 fn scan_reads_claude_code_topic_files_and_index_facts_and_codex_items() {
     let tmp = tempfile::tempdir().unwrap();
