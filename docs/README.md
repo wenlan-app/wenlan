@@ -11,13 +11,12 @@ This directory contains user guides and project documentation for contributors a
 
 - `assets/`: images used by the READMEs.
 - `eval/`: evaluation method, receipts, and the README snapshot workflow.
-- `product/`: for one page per big feature, saying what must be true. The rules for each screen stay in `ux/spec.md`.
 
 `plans/` and `superpowers/` are gitignored local scratch space for working design docs. They are not part of the repository. Nothing under `docs/` is read by code or CI: the two specs that are live test fixtures live in `crates/wenlan-core/contracts/`, next to the tests that parse them.
 
 ## Where a new file goes
 
-A new document goes here, not in the repository root. The root holds only what GitHub, a build tool, a release or an AI tool looks for there, and top-level source folders. `scripts/root_files_check.py` lists what is allowed, and CI refuses anything else. If a tool really needs a new root file, add it to that list with the reason.
+A new document goes here, not in the repository root. A page on what must be true for one big feature goes in `product/` (the first one creates the folder); the rules for each screen stay in `ux/spec.md`. The root holds only what GitHub, a build tool, a release or an AI tool looks for there, and top-level source folders. `scripts/root_files_check.py` lists what is allowed, and CI refuses anything else. If a tool really needs a new root file, add it to that list with the reason.
 
 ## Reading a local plan file safely
 
