@@ -18,7 +18,7 @@
  {"date": "2026-12-12", "catch": "Sidebar icons of different sizes, and Recent rows with a type word instead of their icon", "check": "web_sidebar_even", "seen_red": "0.23.0"},
  {"date": "2026-12-12", "catch": "Skills and Rules totals shown twice (in the title and on the All chip)", "check": "web_counts_once", "seen_red": "0.23.0"},
  {"date": "2026-12-12", "catch": "Skills said \"No skills yet\" while its skills were still loading", "check": "web_skills_loading", "seen_red": "put back by hand"},
- {"date": "2026-12-25", "catch": "Questions in plain words did not bring back the right saved answer", "check": "real_answers"},
+ {"date": "2026-12-25", "catch": "Questions in plain words did not bring back the right saved answer", "check": "real_answers", "seen_red": "main after 0.24.3"},
  {"date": "2026-12-25", "catch": "Sentences their source does not back were shown as checked", "check": "weak_source", "seen_red": "0.24.3"},
  {"date": "2026-12-25", "catch": "What the AI tools already remember was not read on a new install, and nothing said so", "check": "first_day", "seen_red": "0.24.3"},
  {"date": "2026-12-25", "catch": "Old decisions a newer one replaced were not marked as old", "check": null, "why": "The check covers a tool that says what it replaces; noticing it unprompted is not built yet."}
