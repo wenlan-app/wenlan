@@ -192,7 +192,8 @@ Claude Code or Codex conversation reads those tools' own memories (UX-MEM-14).
 
 - Broken when: the person has to repeat it, the other tool can't find it or
   gives the old answer, or it still sits only in one tool's notes after the
-  next conversation (a secret, or a tool the person stopped, stays out).
+  next conversations have had their turn (a secret, a tool the person stopped,
+  or reading turned off, stays out).
 - Rules: [Memories shared across your AI tools](#memories-shared-across-your-ai-tools).
 
 #### remembers
