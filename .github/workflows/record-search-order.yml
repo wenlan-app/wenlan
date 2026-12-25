@@ -1,0 +1,57 @@
+name: record search order (temporary, never merged)
+on:
+  push:
+    branches: [claude/search-order-record-1798232175]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SCCACHE_GHA_RW_MODE: READ_ONLY
+      FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
+        with:
+          toolchain: 1.95.0
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@1583d6b38d7be47f593cb472781bbb21cab4321e # v0.0.10
+      - name: Enable sccache
+        shell: bash
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          shared-key: test
+          cache-all-crates: "true"
+          cache-targets: "false"
+          save-if: "false"
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
+        with:
+          tool: cargo-nextest
+      # Cache service availability is only an optimization. The pinned
+      # preparer verifies a hit or fills a miss, so a cache-service outage
+      # cannot fail this job.
+      - name: Restore portable FastEmbed model
+        id: fastembed-restore
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .fastembed_cache
+          key: fastembed-bge-base-en-v1.5-q-v3-portable
+          enableCrossOsArchive: "true"
+      - name: Prepare portable FastEmbed model
+        run: python3 scripts/prepare-fastembed-cache.py --cache-dir .fastembed_cache
+      - name: Record
+        run: |
+          rm crates/wenlan-core/src/eval/goldens/retrieval_ranking.anchor.json
+          EVAL_GOLDEN_BLESS=1 cargo test -p wenlan-core --lib -- --ignored --nocapture --exact eval::retrieval_drift::tests::bless_goldens eval::retrieval::tests::test_run_quality_cost_eval_basic
+          cd crates/wenlan-core/src/eval/goldens
+          cmp retrieval_ranking.current.json retrieval_ranking.anchor.json
+          echo BEGINGOLD; gzip -9c retrieval_ranking.current.json | base64 -w 0; echo; echo ENDGOLD
