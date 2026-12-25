@@ -5,18 +5,9 @@
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 
-/// Run one batch of re-embedding. Pulls up to `batch_size` candidates from
-/// the DB, re-embeds them, and persists the new vectors. Returns the count
-/// of memories that were re-embedded successfully.
+/// Run one batch of re-embedding (see
+/// [`MemoryDB::refresh_outdated_embeddings_batch`], which the daemon also runs
+/// by itself). Returns the count of memories that were re-embedded.
 pub async fn run(db: &MemoryDB, batch_size: usize) -> Result<usize, WenlanError> {
-    let candidates = db.get_reembed_candidates(batch_size).await?;
-    let mut reembedded = 0usize;
-    for (chunk_id, content) in &candidates {
-        if let Err(e) = db.reembed_memory(chunk_id, content).await {
-            log::warn!("[reembed] failed for {}: {}", chunk_id, e);
-        } else {
-            reembedded += 1;
-        }
-    }
-    Ok(reembedded)
+    db.refresh_outdated_embeddings_batch(batch_size).await
 }

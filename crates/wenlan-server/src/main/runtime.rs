@@ -146,6 +146,47 @@ async fn refresh_page_chunks_in_background(
     }
 }
 
+/// How often the embedding refresh worker looks for memories whose vector is
+/// older than their text, and how long it rests between two batches so that
+/// searches and saves get their turn.
+const EMBEDDING_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+const EMBEDDING_REFRESH_REST: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Embed again the memories marked outdated, one small batch per background
+/// maintenance lease. Stopping at any point loses at most the batch in hand:
+/// its rows stay marked and are found again after the next start.
+async fn refresh_outdated_embeddings_in_background(
+    db: Arc<wenlan_core::db::MemoryDB>,
+    maintenance: wenlan_server::maintenance_coordinator::MaintenanceCoordinator,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    use wenlan_core::db::embedding_refresh::EMBEDDING_REFRESH_BATCH;
+    let mut wait = EMBEDDING_REFRESH_INTERVAL;
+    loop {
+        if lifecycle::sleep_or_shutdown(&mut shutdown, wait).await {
+            return;
+        }
+        wait = EMBEDDING_REFRESH_INTERVAL;
+        if !db.embedder_ready() {
+            continue;
+        }
+        let guard = tokio::select! {
+            biased;
+            _ = lifecycle::wait_for_shutdown(shutdown.clone()) => return,
+            guard = maintenance.begin_background() => guard,
+        };
+        let batch = db
+            .refresh_outdated_embeddings_batch(EMBEDDING_REFRESH_BATCH)
+            .await;
+        drop(guard);
+        match batch {
+            Ok(0) => {}
+            Ok(_) => wait = EMBEDDING_REFRESH_REST,
+            Err(error) => tracing::warn!("[memory_db] embedding refresh: {error}"),
+        }
+    }
+}
+
 /// One run: re-embed rows that have no embedding, one bounded batch per
 /// background maintenance lease. A pass walks the rows once in id order; the
 /// run makes another pass while the previous one lowered the count (rows a
@@ -495,6 +536,11 @@ pub(super) async fn register_optional_runtime_workers(
             shutdown_for_reconcile.subscribe(),
         ));
         tokio::spawn(refresh_page_chunks_in_background(
+            db_arc.clone(),
+            maintenance_for_ready.clone(),
+            shutdown_for_reconcile.subscribe(),
+        ));
+        tokio::spawn(refresh_outdated_embeddings_in_background(
             db_arc.clone(),
             maintenance_for_ready.clone(),
             shutdown_for_reconcile.subscribe(),

@@ -87,6 +87,79 @@ async fn a_row_embedded_later_gets_the_vector_the_write_path_gives() {
     }
 }
 
+/// How many rows are marked outdated.
+async fn outdated(db: &MemoryDB) -> i64 {
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query("SELECT count(*) FROM memories WHERE needs_reembed = 1", ())
+        .await
+        .unwrap();
+    rows.next().await.unwrap().unwrap().get(0).unwrap()
+}
+
+#[tokio::test]
+async fn a_cue_added_after_storing_reaches_the_vector_in_small_batches() {
+    let (db, _dir) = test_db().await;
+    let cue = "survey markers by the river";
+    for i in 0..3 {
+        db.upsert_documents(vec![doc(&format!("late-{i}"), Some("Cartography"), None)])
+            .await
+            .unwrap();
+        db.apply_enrichment(
+            &format!("late-{i}"),
+            "fact",
+            None,
+            None,
+            "hide",
+            None,
+            Some(cue),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    db.upsert_documents(vec![doc("cued", Some("Cartography"), Some(cue))])
+        .await
+        .unwrap();
+    let wanted = vector(&db, "cued").await.unwrap();
+    assert!(cosine(&vector(&db, "late-0").await.unwrap(), &wanted) < 0.999);
+    assert_eq!(outdated(&db).await, 3);
+
+    // A stop after the first batch leaves the rest marked, not lost.
+    assert_eq!(db.refresh_outdated_embeddings_batch(2).await.unwrap(), 2);
+    assert_eq!(outdated(&db).await, 1);
+    assert_eq!(db.refresh_outdated_embeddings_batch(2).await.unwrap(), 1);
+    assert_eq!(db.refresh_outdated_embeddings_batch(2).await.unwrap(), 0);
+    for i in 0..3 {
+        let refreshed = vector(&db, &format!("late-{i}")).await.unwrap();
+        assert!(cosine(&refreshed, &wanted) > 0.9999);
+    }
+}
+
+#[tokio::test]
+async fn whole_library_search_finds_rows_the_vector_index_lost() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![doc("lost", None, None)])
+        .await
+        .unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute("DROP INDEX memories_vec_idx", ())
+        .await
+        .unwrap();
+    // No word in common, so only the meaning search can find it.
+    let query = "who inspects geographic reference points";
+    let scope = crate::read_scope::ReadScope::Global;
+    let hits = db
+        .search_memory(query, 5, None, &scope, None, None, None, None)
+        .await
+        .unwrap();
+    assert!(hits.iter().any(|hit| hit.source_id == "lost"));
+}
+
 #[tokio::test]
 async fn shared_question_marker_survives_same_id_replacement_on_every_chunk() {
     let (db, _dir) = test_db().await;
