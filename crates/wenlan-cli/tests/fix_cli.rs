@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan fix`: Fix now from the terminal, one test per outcome, against a
-//! scripted daemon.
+//! `wenlan fix`: Fix now from the terminal, against a scripted daemon. What
+//! each outcome says is tested in `commands/fix.rs`; here, who may run it.
 use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::{json, Value};
@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 mod common;
 
 const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const CONTENT: &str = "# Atlas\n\nAtlas ships in Marhc, after the beta.\nThe team is small.";
 
 /// The CLI as the person: no AI tool name, no AI session, no Space, and a
@@ -26,10 +27,12 @@ fn person(host: &str, data: &std::path::Path) -> Command {
     command
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn health(data: &std::path::Path) -> String {
     json!({"status":"ok","db_initialized":true,"version":"test","data_root":data}).to_string()
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn page(content: &str) -> Value {
     json!({
         "id": "page_atlas",
@@ -49,11 +52,13 @@ fn page(content: &str) -> Value {
     })
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 /// The answer only when the person key came with the request.
 fn with_key(payload: String) -> String {
     format!("AUTH403 x-wenlan-person-key {KEY} {payload}")
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 /// The scripted daemon for one run: the routes are served in any order.
 fn daemon(
     data: &std::path::Path,
@@ -77,92 +82,82 @@ fn daemon(
     routes.insert(
         1,
         (
-            "GET /api/pages?limit=200&offset=0",
+            "GET /api/pages?status=active&knowledge_only=true&limit=200&offset=0",
             with_key(json!({ "pages": [page(content)] }).to_string()),
         ),
     );
     common::spawn_stub(routes)
 }
 
-fn run(
-    content: &str,
-    fix: Option<String>,
-    text: &str,
-) -> (assert_cmd::assert::Assert, Vec<(String, String)>) {
-    let data = tempfile::tempdir().unwrap();
-    let (host, requests) = daemon(data.path(), content, fix);
-    let assert = person(&host, data.path())
-        .args([
-            "fix",
-            "Atlas",
-            "--text",
-            text,
-            "--note",
-            "Fix the spelling.",
-            "--format",
-            "table",
-        ])
-        .assert();
-    (assert, requests.try_iter().collect())
-}
-
+/// The person types the command in their own terminal: the fix is asked for
+/// and both lines and the undo are printed. Only Linux has `script -qec`.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_fix_sends_the_exact_place_and_prints_both_lines_and_the_undo() {
-    let (assert, requests) = run(
+fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
+    use std::process::Stdio;
+    let data = tempfile::tempdir().unwrap();
+    let (host, requests) = daemon(
+        data.path(),
         CONTENT,
         Some(with_key(
             json!({"version": 5, "replacement": "March"}).to_string(),
         )),
-        "Marhc",
     );
+    let cmd = person(&host, data.path());
+    let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
+    let mut line = String::from(
+        "env -u WENLAN_SESSION -u CODEX_THREAD_ID -u WENLAN_SPACE -u WENLAN_AGENT_NAME ",
+    );
+    for (key, value) in cmd.get_envs() {
+        if let Some(value) = value {
+            line.push_str(&format!("{}={} ", key.to_string_lossy(), quote(value)));
+        }
+    }
+    line.push_str(&quote(cmd.get_program()));
+    for arg in [
+        "fix",
+        "Atlas",
+        "--text",
+        "Marhc",
+        "--note",
+        "-ish, fix the spelling",
+    ] {
+        line.push_str(&format!(" '{arg}'"));
+    }
+    let output = std::process::Command::new("script")
+        .args(["-qec", &line, "/dev/null"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
     let code = wenlan_types::undo::undo_code("page", "page_atlas", 5);
-    assert.success().stdout(predicate::eq(format!(
-        "Fixed \"Project Atlas\".\nBefore: Atlas ships in Marhc, after the beta.\nAfter:  Atlas ships in March, after the beta.\nUndo:   wenlan undo {code}\n"
-    )));
+    assert!(
+        text.contains("After:  Atlas ships in March, after the beta.")
+            && text.contains(&format!(
+                "Undo:   wenlan undo {code} (with WENLAN_HOST set to {host})"
+            )),
+        "{text}"
+    );
+    let requests: Vec<_> = requests.try_iter().collect();
     let (_, body) = requests
         .iter()
         .find(|(line, _)| line.starts_with("POST /api/pages/page_atlas/fix"))
         .expect("the fix was asked for");
-    let start = CONTENT.find("Marhc").unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(body).unwrap(),
-        json!({"expected_version": 4, "start": start, "end": start + 5, "text": "Marhc", "note": "Fix the spelling."})
+        serde_json::from_str::<Value>(body).unwrap()["note"],
+        "-ish, fix the spelling"
     );
 }
 
 #[test]
-fn words_not_on_the_page_are_refused_before_claude_code_is_asked() {
-    let (assert, requests) = run(CONTENT, None, "March");
-    assert
-        .failure()
-        .stderr(predicate::str::contains("These words aren't on the page."));
-    assert!(requests.iter().all(|(line, _)| !line.contains("/fix")));
-}
-
-#[test]
-fn words_on_the_page_twice_are_refused_before_claude_code_is_asked() {
-    let (assert, requests) = run(CONTENT, None, "Atlas");
-    assert.failure().stderr(predicate::str::contains(
-        "These words are on the page 2 times, so nothing was changed.",
-    ));
-    assert!(requests.iter().all(|(line, _)| !line.contains("/fix")));
-}
-
-#[test]
-fn a_refusal_says_what_the_screen_says() {
-    let refusal =
-        json!({"error": "daemon sentence", "code": "fix_page_locked", "current_version": 4});
-    let (assert, _) = run(CONTENT, Some(format!("422:{refusal}")), "Marhc");
-    assert.failure().stderr(predicate::str::contains(
-        "This page is locked. Unlock it to fix it.",
-    ));
-}
-
-#[test]
-fn an_ai_tool_or_session_is_refused_and_nothing_is_sent() {
+fn an_ai_tool_session_or_pipe_is_refused_and_nothing_is_sent() {
+    // An AI tool's shell that names no tool still has no terminal.
     for (name, value) in [
         ("WENLAN_AGENT_NAME", "claude-code"),
         ("WENLAN_SESSION", "claude-code:abc"),
+        ("WENLAN_NO_AUTOSTART", "1"),
     ] {
         let data = tempfile::tempdir().unwrap();
         let (host, requests) = common::spawn_stub(vec![]);
@@ -176,4 +171,16 @@ fn an_ai_tool_or_session_is_refused_and_nothing_is_sent() {
             ));
         assert_eq!(requests.try_iter().count(), 0, "{name} sent a request");
     }
+}
+
+#[test]
+fn a_wenlan_on_another_computer_is_refused() {
+    let data = tempfile::tempdir().unwrap();
+    person("http://192.0.2.1:7878", data.path())
+        .args(["fix", "page_atlas", "--text", "Marhc", "--note", "Fix it."])
+        .assert()
+        .failure()
+        .stderr(predicate::eq(
+            "Error: `wenlan fix` works only with the Wenlan on this computer. Run it there, or clear WENLAN_HOST.\n",
+        ));
 }

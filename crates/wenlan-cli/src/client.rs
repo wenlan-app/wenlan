@@ -1215,11 +1215,18 @@ impl WenlanClient {
             .header(wenlan_types::requests::PERSON_KEY_HEADER, key))
     }
 
-    /// Every page, as the person sees them, for `wenlan fix`.
-    pub(crate) async fn pages_as_person(&self) -> Result<Vec<wenlan_types::pages::Page>> {
+    /// The person's pages with this status (`active` or `archived`), topic
+    /// pages left out, for `wenlan fix`.
+    pub(crate) async fn pages_as_person(
+        &self,
+        status: &str,
+    ) -> Result<Vec<wenlan_types::pages::Page>> {
         let mut pages = Vec::new();
         loop {
-            let path = format!("/api/pages?limit=200&offset={}", pages.len());
+            let path = format!(
+                "/api/pages?status={status}&knowledge_only=true&limit=200&offset={}",
+                pages.len()
+            );
             let request = self
                 .person_request_here(reqwest::Method::GET, &path)
                 .await?;
@@ -3180,9 +3187,6 @@ pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change your team
 
 /// A response the daemon answered with a non-success status.
 ///
-/// The sentence a person-only command shows when Wenlan refused it and this
-/// account could not read the person key, so Wenlan cannot tell the command
-/// is the person's.
 /// Why the daemon wrote no fix: its code, and its own sentence.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FixRefusal {
@@ -3204,6 +3208,9 @@ fn page_id_in_path(id: &str) -> Result<&str> {
     Ok(id)
 }
 
+/// The sentence a person-only command shows when Wenlan refused it and this
+/// account could not read the person key, so Wenlan cannot tell the command
+/// is the person's.
 pub(crate) const NO_PERSON_KEY: &str = "Wenlan cannot tell this is you: this command could not \
      read Wenlan's key on this computer. Run it from your own account against the Wenlan on this \
      computer (start it once with `wenlan start`), or do it in the Wenlan app.";

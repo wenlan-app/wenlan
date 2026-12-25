@@ -66,10 +66,10 @@ enum Commands {
         /// The page's title, part of it, or its id.
         page: String,
         /// The exact words to fix, as they stand on the page.
-        #[arg(long, value_name = "WORDS")]
+        #[arg(long, value_name = "WORDS", allow_hyphen_values = true)]
         text: String,
         /// What is wrong with them, in your own words.
-        #[arg(long, value_name = "NOTE")]
+        #[arg(long, value_name = "NOTE", allow_hyphen_values = true)]
         note: String,
     },
     /// See what changed and what your AI tools read, today or over some days.
@@ -686,19 +686,31 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    // Fix now from the terminal is the person's own act: no Space, no AI
-    // tool, no AI session.
+    // Fix now from the terminal is the person's own act: the Wenlan on this
+    // computer, no Space, no AI tool, no AI session, and a terminal they type
+    // in, so an AI tool's shell that names no tool is refused too.
     if let Commands::Fix { page, text, note } = &cli.command {
+        use std::io::IsTerminal;
+        if !client::WenlanClient::from_env().is_local() {
+            anyhow::bail!("`wenlan fix` works only with the Wenlan on this computer. Run it there, or clear WENLAN_HOST.");
+        }
         if cli.space.is_some() || cli.all_spaces || strict_space().is_some() {
             anyhow::bail!("`wenlan fix` works on your own pages, not one Space's. Run it without --space or WENLAN_SPACE.");
         }
         let session =
             wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session;
-        let client = client::WenlanClient::for_local_rules_with_identity(
-            agent_name.as_deref(),
-            session.as_ref(),
-        )?;
-        commands::fix::run(&client, page, text, note, cli.format.resolve(), cli.quiet).await?;
+        if !commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ) {
+            anyhow::bail!(commands::fix::NOT_THE_PERSON);
+        }
+        let client = client::WenlanClient::for_local_rules_with_identity(None, None)?;
+        let said = commands::fix::run(&client, page, text, note, cli.format.resolve()).await?;
+        if !cli.quiet {
+            println!("{said}");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     // Forgetting a memory the daemon does not know is said before any question.
