@@ -1637,6 +1637,7 @@ fn check_new_skill_copies(
     name: &str,
     tools: &[SavedSkillTool],
     missing_ok: &BTreeSet<SavedSkillTool>,
+    left_out: &BTreeSet<PathBuf>,
 ) -> Result<()> {
     for tool in tools {
         let mut found = false;
@@ -1649,6 +1650,7 @@ fn check_new_skill_copies(
                 let path = setup.home.join(&folder);
                 if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
                 {
+                    found |= left_out.contains(&folder);
                     continue;
                 }
                 let same = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir())
@@ -1731,7 +1733,14 @@ fn undo_flowed(
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     if flowed.before.is_empty() {
-        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &BTreeSet::new())?;
+        let left_out = super::removed_by_hand_folders(&setup.data)?;
+        check_new_skill_copies(
+            setup,
+            &flowed.name,
+            &flowed.tools,
+            &BTreeSet::new(),
+            &left_out,
+        )?;
         store.state.remove_kept(&flowed.name)?;
         let at = now();
         store
@@ -1854,7 +1863,21 @@ fn undo_answer(
                     .is_some_and(|previous| !previous.applies_to(*tool))
             })
             .collect();
-        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &missing_ok)?;
+        // A tool the person deleted its copy from has none to look at, and
+        // stays without it, when the version put back is for every tool too.
+        // A copy that was the person's own before Wenlan is not that.
+        let every = match &answer.previous {
+            None => answer.adopted.is_empty(),
+            Some(previous) => {
+                flowed.tools.len() > 1 && flowed.tools.iter().all(|tool| previous.applies_to(*tool))
+            }
+        };
+        let left_out = if every {
+            super::removed_by_hand_folders(&setup.data)?
+        } else {
+            BTreeSet::new()
+        };
+        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &missing_ok, &left_out)?;
         if let Some(previous) = &answer.previous {
             store
                 .state

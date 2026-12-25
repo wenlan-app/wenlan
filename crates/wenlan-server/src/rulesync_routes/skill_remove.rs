@@ -1683,20 +1683,16 @@ impl Setup {
         };
         // One no longer held in Wenlan has nothing to be put back from.
         // A tool may hold it under another folder name, so the name is Wenlan's.
-        let held: BTreeMap<&PathBuf, &String> = manifest
-            .master
-            .skills
-            .iter()
-            .flat_map(|skill| {
-                let folders = skill.locations.values().flatten();
-                folders.map(move |folder| (folder, &skill.name))
-            })
-            .collect();
+        let mut held = super::saved_skill_folders(&manifest);
+        held.extend(manifest.master.skills.iter().flat_map(|skill| {
+            let folders = skill.locations.values().flatten();
+            folders.map(move |folder| (folder.clone(), skill.name.clone()))
+        }));
         Ok(times
             .into_iter()
             .filter(|(_, at)| *at >= oldest)
             .filter_map(|(folder, at)| {
-                let name = (*held.get(&folder)?).clone();
+                let name = held.get(&folder)?.clone();
                 let parent = folder.parent()?;
                 let tools = tool_names(
                     PERSONAL_TARGETS

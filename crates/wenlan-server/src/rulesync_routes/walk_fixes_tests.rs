@@ -394,7 +394,8 @@ fn ux_skill_46_a_gone_copy_is_put_back_only_when_wenlan_was_writing_it() {
     let decide_with = |manifest: &super::Manifest, known: &GoneKnown, putting_back: bool| {
         f.setup.gone_copy(
             manifest,
-            &skill,
+            f.setup
+                .held_elsewhere(folder, skill.locations.values().flatten()),
             (claude, folder),
             Some(known),
             putting_back,
