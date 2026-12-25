@@ -49,10 +49,10 @@ def decide(statuses, now, hours=30):
 
 
 def newly_broken(statuses, now, hours=30):
-    """What the nights of the last `hours` say got worse, newest first."""
+    """What the last night, if it is recent, says got worse; else None."""
     found = [s for s in statuses if s.get("context") == FOUND and now - parse(s["created_at"]) <= hours * 3600]
-    found.sort(key=lambda s: s["created_at"], reverse=True)
-    return [s["description"] for s in found if (s.get("description") or "").startswith("worse:")]
+    desc = (max(found, key=lambda s: s["created_at"]).get("description") or "") if found else ""
+    return desc if desc.startswith("worse:") else None
 
 
 def gh(path):
@@ -73,7 +73,7 @@ def main(argv=None):
     print(msg)
     worse = newly_broken(statuses, time.time(), args.hours)
     if worse:
-        print("Something got worse since the night before (%s)." % "; ".join(worse))
+        print("Something got worse since the night before (%s)." % worse)
     return 1 if not ok else 3 if worse else 0
 
 
