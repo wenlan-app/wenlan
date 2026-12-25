@@ -792,7 +792,8 @@ async fn unsupported_page_is_renamed_and_its_file_follows_later() {
     assert_eq!(after_page.title, "Clearer title");
     assert_eq!(after_page.content, before.content);
     let after = effective_truth(&fixture.db, "page-rename").await;
-    assert_eq!(after.0, crate::truth_contract::Support::Unsupported);
+    // The new version waits to be looked at again; nothing calls it backed.
+    assert_eq!(after.0, crate::truth_contract::Support::Unevaluated);
     assert!(!after.1);
     assert_eq!(
         fixture
