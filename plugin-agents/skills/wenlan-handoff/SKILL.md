@@ -39,7 +39,8 @@ If the user passed a Space name (`/wenlan-handoff <space>`), pass it as
 Print `space` and `source_layer`. Explicit pins, defaults, and mappings still
 win. `cwd-repo-new` is the approved first-handoff fallback: use the canonical
 repository basename, which the user can override through normal Space config.
-Do not invent any other Space name.
+Do not invent any other Space name. A folder named after a pasted link
+(`https-www-...`) gives no Space.
 
 Outside a Git repository, do not derive a new Space from the directory
 basename. If resolution still leaves `space` empty, skip the Brief read and the

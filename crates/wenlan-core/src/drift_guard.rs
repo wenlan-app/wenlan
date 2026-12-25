@@ -12571,8 +12571,7 @@ fn no_production_read_routes_on_a_non_entity_page_kind() {
          'entity': {sites:?}. The column is written truthfully as of migration 107, but it is \
          not yet trustworthy to read: rename, archive, and replace paths never re-derive it, \
          and migration 89 folded only creation_kind='imported' onto 'source', so a page \
-         imported before 89 still carries 'concept'. Resolve by title or creation_kind the way \
-         synthesis::overview does, and retire this tooth in the PR that re-derives kind on \
+         imported before 89 still carries 'concept'. Resolve by title or creation_kind, and retire this tooth in the PR that re-derives kind on \
          every mutation path"
     );
 }

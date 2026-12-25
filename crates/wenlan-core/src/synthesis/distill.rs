@@ -1468,8 +1468,8 @@ pub async fn refresh_page(
 }
 
 /// A verified replacement body awaiting its canonical atomic write.
-/// Keeping generation separate lets Overview propose new evidence without
-/// disturbing the saved page when the candidate fails verification.
+/// Keeping generation separate leaves the saved page undisturbed when the
+/// candidate fails verification.
 pub(crate) struct CandidateSynthesis {
     pub content: String,
     pub citations_json: String,
@@ -1942,35 +1942,6 @@ pub(crate) async fn synthesize_candidate_body(
     }))
 }
 
-/// Same op as [`refresh_page`], parameterized on the system prompt. Lets a
-/// caller synthesize with a different prompt than the generic `distill_page`
-/// template while still going through the ONE re-distill path (citation
-/// verification, fail-closed citation gate, atomic `update_page`,
-/// staleness CAS) rather than a bespoke write.
-///
-/// Used by the reserved Overview page (spec §5.3), which needs its own
-/// summary-style prompt (`overview_summary`) instead of the deep-dive
-/// `distill_page` prompt every other page refresh uses.
-pub(crate) async fn refresh_page_with_prompt(
-    db: &MemoryDB,
-    llm: &Arc<dyn LlmProvider>,
-    system_prompt: &str,
-    page_id: &str,
-    reason: RefreshReason,
-    knowledge_path: Option<&std::path::Path>,
-) -> Result<RefreshOutcome, WenlanError> {
-    refresh_page_with_candidate_sources(
-        db,
-        llm,
-        system_prompt,
-        page_id,
-        reason,
-        knowledge_path,
-        None,
-    )
-    .await
-}
-
 /// A changed source or a successful write clears the marker and re-arms
 /// automatic refresh. Ignore failures for an obsolete page or source set.
 async fn record_refresh_discard(
@@ -1994,17 +1965,16 @@ async fn record_refresh_discard(
     })
 }
 
-/// Propose evidence without invalidating the saved page before verification.
-/// The successful write commits it with the body under the original fences.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn refresh_page_with_candidate_sources(
+/// The body of [`refresh_page`], given its system prompt. Goes through the ONE
+/// re-distill path: citation verification, fail-closed citation gate, atomic
+/// `update_page`, staleness CAS.
+async fn refresh_page_with_prompt(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
     system_prompt: &str,
     page_id: &str,
     reason: RefreshReason,
     knowledge_path: Option<&std::path::Path>,
-    candidate_sources: Option<&[String]>,
 ) -> Result<RefreshOutcome, WenlanError> {
     // The ambient sweep (`SourceChanged`) is not an HTTP route, so there is no
     // caller grant to pass -- it asks the automatic-reader permit directly,
@@ -2091,9 +2061,6 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     if source_ids.is_empty() {
         source_ids = page.source_memory_ids.clone();
     }
-    if let Some(candidate_sources) = candidate_sources {
-        source_ids = candidate_sources.to_vec();
-    }
     if source_ids.is_empty() && bases.is_empty() {
         if !left_out_bases.is_empty() {
             return Ok(RefreshOutcome {
@@ -2143,7 +2110,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     // under the same id still wins, and the edit protection it overrides is
     // released by the write that lands the body, never before.
     let summary = candidate.summary.clone();
-    let user_forced_write = reason == RefreshReason::UserForced && candidate_sources.is_none();
+    let user_forced_write = reason == RefreshReason::UserForced;
 
     // "Update from sources" on a note that relies on other notes, and the
     // automatic refresh of one after a source changed, are a preview: the run
@@ -2152,8 +2119,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     // ones that still match. A note without a basis never takes this branch.
     // An automatic refresh that left out a basis of another Space waits as a
     // card too: the new text may have lost what came from that note.
-    let automatic_basis_refresh =
-        has_basis && reason == RefreshReason::SourceChanged && candidate_sources.is_none();
+    let automatic_basis_refresh = has_basis && reason == RefreshReason::SourceChanged;
     let basis_preview = has_basis
         && (user_forced_write
             || (reason == RefreshReason::SourceChanged && !left_out_bases.is_empty())
@@ -2217,7 +2183,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     let req = UpdatePageRequest {
         content: candidate.content,
         source_memory_ids: source_ids,
-        expected_version: candidate_sources.map(|_| page.version),
+        expected_version: None,
         caller_id: None,
         operation_id: None,
     };
@@ -2241,7 +2207,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
             page_id,
             req,
             reason.edited_by(),
-            candidate_sources.is_none(),
+            true,
             source_revision,
             knowledge_path,
             citations,

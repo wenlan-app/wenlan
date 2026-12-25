@@ -433,7 +433,7 @@ async fn maintenance_stage_cursor_persists_after_attempt() {
 
     assert_eq!(
         load_automatic_maintenance_cursor(&db).await,
-        Some(wenlan_core::maintenance::MaintenanceStage::Overview)
+        Some(wenlan_core::maintenance::MaintenanceStage::RetroReview)
     );
 }
 
@@ -4634,9 +4634,6 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         first_stale.stale_human_cards + second_stale.stale_human_cards,
         0
     );
-
-    let overview = run_stage(wenlan_core::maintenance::MaintenanceStage::Overview).await;
-    assert_eq!(overview.overview_refreshed, 0);
 
     let proposals = db.get_pending_refinements().await.unwrap();
     let merge_card = proposals
