@@ -58,6 +58,8 @@ describe("turn into", () => {
     expect(next("```\n7. x\n  ```\nb", "b")).toBe("```\n7. x\n  ```\n1. b");
     expect(next("1. a\n   1. x\n   - y\n- b", "y", "b")).toBe("1. a\n   1. x\n   2. y\n2. b");
     expect(next("1. a\n   - y\n- b\n\n   c", "y", "b")).toBe("1. a\n   1. y\n2. b\n\n    c");
+    expect(next("9. a\n## b\n   - c\n     - d\ne", "b")).toBe("9. a\n10. b\n    - c\n      - d\ne");
+    expect(next("9. a\n## b\n    - c", "b")).toBe("9. a\n10. b\n    - c");
     expect(next("- a\nb", "b")).toBe("- a\n1. b");
     expect(turned("[^1]: a", "heading1")).toBeNull();
     expect(turned("Title\n===", "heading2")).toBeNull();

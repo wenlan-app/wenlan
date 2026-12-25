@@ -95,6 +95,14 @@ function numbered(state: EditorState, lines: readonly BlockLine[]): ChangeSpec[]
       limit = width(space) - 1;
     }
   }
+  // What stands under a line that was no item is indented for "1." at least.
+  const held = (number: number, most: number) => {
+    while (++number <= state.doc.lines) {
+      const below = state.doc.line(number).text.replace(/^(?:>[ \t]?)*/, "");
+      if (below.trim()) return Math.max(3, Math.min(most, below.search(/\S/)));
+    }
+    return most;
+  };
   for (let number = first; number <= state.doc.lines; number++) {
     const { from, text } = state.doc.line(number);
     if (!text.trim()) continue;
@@ -117,7 +125,7 @@ function numbered(state: EditorState, lines: readonly BlockLine[]): ChangeSpec[]
     }
     const count = (same?.count ?? 0) + 1;
     const mark = `${count}. `;
-    const old = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(line.mark)?.[0].length ?? mark.length;
+    const old = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(line.mark)?.[0].length ?? held(number, mark.length);
     levels.push({ indent: isItem ? indent : 0, count, shift: Math.max(0, shift + mark.length - old) });
     changes.push({ from, to: line.textFrom, insert: `${quote}${isItem ? space : ""}${" ".repeat(shift)}${mark}` });
   }
