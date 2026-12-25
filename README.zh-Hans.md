@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=caa563096f21e77e41cb021589232d5541ce87e86a749d066a7902820810bed9 -->
+<!-- README_SYNC: source=README.md sha256=e3b41e6353e926d2b6a230d0a268ec3541faca9bc6aaf55130f794dafdeac61b -->
 
 <p align="center">
   <picture>
@@ -224,7 +224,7 @@ wenlan init
 - **自动沉淀**在新安装时是关闭的。开启后，文澜也会读取 Claude Code 和 Codex 自己的笔记，以及你与它们的对话，并把重点存成记忆。你选的云端模型会收到它要处理的文字。Anthropic 会通过你的 Anthropic 模型，或你电脑上已安装的 Claude Code，收到这些笔记和对话的文字。运行 `wenlan steep disable` 就会关闭。
 - 你交接工作后，即使自动沉淀已关闭，文澜仍可能把同一段对话后来的消息加进那项工作。
 - 使用统计默认关闭。
-- **网页访问（实验中）** 让 Claude 或 ChatGPT 等网页 AI 应用通过中继服务使用你的图书馆。你开启之前，它都是关闭的。
+- **网页访问（实验中）** 让 Claude 或 ChatGPT 等网页 AI 应用通过中继服务使用你的图书馆。你开启之前，它都是关闭的。你允许写入的应用，也会把你在对话里定下的决定连同你的原话存下来，用一句话告诉你；你说不要，它就收回。
 
 [隐私详情](docs/PRIVACY.md) · [备份与移除](docs/setup-and-data.zh-Hans.md#backup-and-removal)
 

@@ -174,6 +174,7 @@ async fn mcp_capture_and_recall_respects_space() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl alpha failed");
@@ -193,6 +194,7 @@ async fn mcp_capture_and_recall_respects_space() {
             retrieval_cue: None,
             session: None,
             said: None,
+            unasked: None,
         })
         .await
         .expect("capture_impl beta failed");

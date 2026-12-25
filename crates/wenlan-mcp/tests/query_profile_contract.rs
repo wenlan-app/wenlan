@@ -21,7 +21,7 @@ fn hit() -> SearchResult {
     serde_json::from_value(json!({
         "id":"SECRET_SENTINEL_chunk", "source_id":"page_fixture", "source":"page",
         "title":"Fixture", "content":"A grounded decision", "chunk_index":123,
-        "last_modified":100, "score":0.9, "is_archived":true, "pending_revision":true,
+        "last_modified":43200, "score":0.9, "is_archived":true, "pending_revision":true,
         "source_text":"SECRET_SENTINEL_raw", "structured_fields":"SECRET_SENTINEL_structured",
         "content_hash":"SECRET_SENTINEL_hash", "source_agent":"SECRET_SENTINEL_agent",
         "retrieval_cue":"SECRET_SENTINEL_cue", "merged_from":["SECRET_SENTINEL_merge"],
