@@ -63,10 +63,15 @@ async function nav(page, label) {
   const row = label === "Spaces" ? page.locator("nav .notes-new-sidebar-space-list button").last()
     : page.locator("nav").getByRole("button", { name: tab ? "Skills" : label === "Graph" ? "Pages" : label, exact: true }).first();
   await row.click({ timeout: 20000 });
+  if (label === "Pages" || label === "Graph") {
+    // Pages opens the page read last, whose own Recent row is then the current one: look for the folder tree.
+    await page.locator(".wiki-workspace-directory").waitFor({ timeout: 20000 });
+  } else {
+    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
+  }
   if (label === "Graph") {
     await page.locator("main").getByRole("button", { name: "Graph", exact: true }).first().click({ timeout: 20000 });
-  } else if (label !== "Pages") { // Pages opens the page read last, whose own Recent row is then the current one.
-    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
+    await page.getByTestId("atlas-view").waitFor({ timeout: 20000 });
   }
   if (tab) await page.getByRole("tab", { name: label, exact: true }).click({ timeout: 20000 });
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
@@ -110,8 +115,11 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     try {
       await nav(page, "Skills");
       const held = await page.evaluate(() => {
-        const all = [...document.querySelectorAll("main button")].map((b) => b.innerText.trim().match(/^All\s*·\s*(\d+)$/)).find(Boolean);
-        return all ? Number(all[1]) : null;
+        // With plugin skills on the page too, "Personal · N" stands in its place.
+        const own = document.querySelector('main [data-skill-source="personal"]');
+        const chips = own ? [own] : [...document.querySelectorAll("main button")];
+        const m = chips.map((b) => b.innerText.trim().match(own ? /(\d+)$/ : /^All\s*·\s*(\d+)$/)).find(Boolean);
+        return m ? Number(m[1]) : null;
       });
       const tiles = "main button[aria-label^='Open ']";
       // Wait for the tiles even when the count is missing: a slow list must not look empty.
@@ -147,10 +155,10 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         await shot("recent");
         const listed = await page.evaluate(() => {
           const g = document.querySelector("[role=group].notes-recent-pages");
-          return g ? g.innerText : null;
+          return g ? [...g.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || "") : null;
         });
         out.recent = listed === null ? { found: false } :
-          { found: true, opened: pages.length, shown: pages.slice(-3).filter((t) => listed.includes(t)).length };
+          { found: true, opened: pages.length, rows: listed.length, shown: pages.slice(-3).filter((t) => listed.includes(t)).length };
       } catch (e) {
         out.recent = { error: clean(e) };
       }

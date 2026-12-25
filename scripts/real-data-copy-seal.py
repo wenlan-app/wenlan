@@ -396,6 +396,29 @@ def write_settings(real_data):
     os.chmod(path, 0o600)
     note(f"config.json, written anew with: {', '.join(sorted(kept))}")
 
+def forget_settings_left_out(manifest, fake_home):
+    """Drops the rules sync's records of settings in files that stay behind (the
+    tools' settings can hold keys). Kept, each would read in the copy as a setting
+    the person took out, and wait as a card that their real setup does not have."""
+    with open(manifest, encoding="utf-8") as f:
+        try:
+            record = json.load(f)
+        except ValueError:
+            return  # the daemon says itself that it can't read this
+    state = record.get("state") if isinstance(record, dict) else None
+    held = state.get("personal_settings") if isinstance(state, dict) else None
+    if not held:
+        return
+    gone = [rel for rel in held if os.path.isabs(rel) or not os.path.lexists(os.path.join(fake_home, rel))]
+    if not gone:
+        return
+    note(f"records of settings in files left out, dropped: {sum(len(held.pop(rel)) for rel in gone)}")
+    mode = stat.S_IMODE(os.stat(manifest).st_mode)
+    os.remove(manifest)
+    with new_file(manifest) as f:
+        f.write(json.dumps(record).encode())
+    os.chmod(manifest, mode)
+
 def make(real_data):
     data = os.path.join(COPY, "data")
     fake_home = os.path.join(COPY, "ai-tools/home")
@@ -476,6 +499,7 @@ def make(real_data):
                 dst = os.path.join(fake_home, rel)
                 if rel.startswith(roots) and ".." not in rel.split("/") and not os.path.lexists(dst):
                     copy_part(*os.path.split(os.path.join(HOME, rel)), dst, also=parts)
+        forget_settings_left_out(manifest, fake_home)
 
     note("copied: the database, the pages, the embedding model, those settings, "
          "the AI tools' rules and skills and the rules sync; nothing else")

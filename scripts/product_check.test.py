@@ -323,6 +323,8 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status, pc.NOT_YET)
         self.assertIn('"My additions"', summary)
         self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.NOT_YET)
+        long = {"recent": {"found": True, "opened": 6, "shown": 3, "rows": 6}}
+        self.assertEqual(pc.web_recent_all(Seen(long))[0], pc.NOT_YET)
 
     def test_a_walk_that_could_not_run_is_unchecked(self):
         for seen in ({"error": "Playwright is not installed here"}, {"screens": [{"name": "Rules", "error": "x"}]}):

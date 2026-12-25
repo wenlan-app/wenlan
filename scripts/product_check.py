@@ -780,6 +780,8 @@ def web_recent_all(s):
     due = min(recent["opened"], RECENT_LISTED)
     if recent["shown"] < due:
         return NOT_YET, "Recent shows %d of the last %d pages opened." % (recent["shown"], due), proof
+    if recent.get("rows", 0) > RECENT_LISTED:
+        return NOT_YET, "Recent lists %d pages, not the last %d." % (recent["rows"], RECENT_LISTED), proof
     return TRUE, "Recent shows the last %d pages opened." % due, proof
 
 
