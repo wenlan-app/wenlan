@@ -103,58 +103,62 @@ README, the website and this list change together. "Planned" rules below say wha
 is not built yet. A memory on hold that says so (UX-MEM-7) breaks no promise.
 Each promise has an id, for checks and reviews to name.
 
-1. `tell-one` **Tell one agent, and the others know it.** What a person told any of their AI
-   tools is there in the next one. It comes from three places together: what
-   Wenlan saved, Claude Code's and Codex's own memories, and the pages made from
-   both. Reading those tools' own memories needs automatic Steep today.
+1. `tell-one` **Tell one agent, and the others know it.** What a person told
+   any of their AI tools is there in the next one. It comes from three places
+   together: what Wenlan saved, Claude Code's and Codex's own memories, and the
+   pages made from both. Reading those tools' own memories needs automatic
+   Steep today.
    - Kept when: a decision saved from one tool is found, used and cited by
      another, without the person repeating it.
    - Broken when: the other tool can't find it or gives the old answer; with
      automatic Steep on, also when it sits only in one tool's notes.
-2. `remembers` **It remembers your decisions.** A saved decision keeps its reason and where it
-   came from, and comes back when it matters.
+2. `remembers` **It remembers your decisions.** A saved decision keeps its
+   reason and where it came from, and comes back when it matters.
    - Kept when: asked weeks later in other words, the tool gives the latest
      decision and its source.
    - Broken when: it is saved but not found, or a replaced decision is given as
      the current one.
-3. `pages-current` **Pages stay current with their sources.** When a decision or a source
-   changes, every page that cites it catches up. With automatic Steep Wenlan
-   updates them; without it, Wenlan flags them and the person's AI tool can.
+3. `pages-current` **Pages stay current with their sources.** When a decision
+   or a source changes, every page that cites it catches up. With automatic
+   Steep Wenlan updates them; without it, Wenlan flags them and the person's AI
+   tool can.
    - Kept when: after a change, every page that cites it is updated, flagged, or
      has an update waiting for the person's OK, and sentences the change did not
      touch are as they were.
    - Broken when: a page that cites it shows the old answer with none of these.
-4. `weak-marked` **Weak sources are marked.** Each cited sentence is checked against its
-   source, and a weak match says so. The check compares words; it never proves a
-   sentence is right.
+4. `weak-marked` **Weak sources are marked.** Each cited sentence is checked
+   against its source, and a weak match says so. Today the check compares
+   words, so a match is a hint, not proof.
    - Kept when: the person can open the source of a cited sentence, and a
-     sentence whose words do not match its source is marked.
-   - Broken when: a sentence that failed the check, or was never checked, looks
-     checked.
-5. `set-once` **Set a rule or skill once, and your other connected tools have it.** Nobody
-   presses anything to make that happen. A project's own items stay in that
-   project, and a tool the person set to keep its own version keeps it.
+     sentence its source does not support is marked.
+   - Broken when: a sentence its source does not support, or one never checked,
+     looks checked.
+5. `set-once` **Set a rule or skill once, and your other connected tools have
+   it.** Nobody presses anything to make that happen. A project's own items
+   stay in that project, and a tool the person set to keep its own version
+   keeps it.
    - Kept when: a rule or skill added or changed in one tool is in the others,
      and the newest wins when two differ.
    - Broken when: a tool is missing one, or has an old copy, and the person was
      not told.
-6. `go-back` **You can go back.** The person sees what changed and who changed it, and can
-   undo it.
+6. `go-back` **You can go back.** The person sees what changed and who changed
+   it, and can undo it.
    - Kept when: an earlier version of a page comes back with its sources (except
      any deleted or forgotten since), and a rule or skill change Wenlan made can
      be undone from where it is shown.
    - Broken when: an AI tool or Wenlan changes a page's text, a rule or a skill
      with no trace or no way back.
-7. `you-choose` **You choose what is shared and what AI may change.** A team gets only what the
-   person publishes, shares or keeps in a shared Space; other memories stay with
-   them. AI changes to a locked page wait for the person's OK, and notes in a
-   followed vault stay unedited unless they allow it.
+7. `you-choose` **You choose what is shared and what AI may change.** A team
+   gets only what the person publishes, shares or keeps in a shared Space;
+   other memories stay with them. AI changes to a locked page wait for the
+   person's OK, and notes in a followed vault stay unedited unless they allow
+   it.
    - Kept when: teammates see the shared items and nothing else, and a locked
      page changes only after a yes.
    - Broken when: something private reaches a team, or AI changes a locked page
      or a followed vault by itself.
-8. `stays-local` **It stays on your computer.** Pages are Markdown files and memories a
-   database, both on the person's computer.
+8. `stays-local` **It stays on your computer.** Pages are Markdown files and
+   memories a database, both on the person's computer.
    - Kept when: the library leaves only through something the person turned on
      or a tool they connected, and `docs/PRIVACY.md` lists every way, small
      exceptions included (a web image in a page loads from its host). A cloud AI
