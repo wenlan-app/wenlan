@@ -47,6 +47,10 @@ banner says one brain for you."
   read it that day.
 - A team member's connection does not show that a page waits for an update.
 - Example 11 has not been tried on the live claude.ai connection.
+- Once a suggestion waits on your own sentence or a locked page, the page is no
+  longer marked as out of date, though its old sentence still stands.
+- A page that also builds on other pages, or whose other sources were edited, is
+  refreshed whole instead of sentence by sentence.
 - With background AI off, a page that cites the old decision is marked but waits
   until you ask an AI tool to update it.
 
