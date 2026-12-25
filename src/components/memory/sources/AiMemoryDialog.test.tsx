@@ -172,17 +172,17 @@ describe("AiMemoryDialog", () => {
     expect(screen.getAllByTestId("ai-memory-brought-in")).toHaveLength(2);
   });
 
-  it("UX-MEM-9 a tool whose memories wait for background AI is not called read, and says how to set one up", async () => {
+  it("UX-MEM-9 a tool whose memories wait is not called read, and says who reads them", async () => {
     const waiting = following([{ tool: "claude-code", memories: 12 }]);
     waiting.ready = false;
     waiting.import!.counts = { ...counts, read: 12, waiting: 12 };
     waiting.import!.waiting_by_tool = [{ tool: "codex", memories: 12 }];
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(waiting);
     renderDialog();
-    expect(await screen.findByText("Codex: 12 waiting for background AI")).toBeInTheDocument();
+    expect(await screen.findByText("Codex: 12 not read yet")).toBeInTheDocument();
     expect(screen.queryByText("Codex: read, nothing kept")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
-    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("To read the 12 waiting memories, turn on background AI and add or update Claude Code, or choose Anthropic as the synthesis model in Settings.");
+    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Your next Claude Code or Codex conversation starts on the 12 new memories. You can also ask one to read them now.");
     expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
   });
 
@@ -192,7 +192,7 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(both);
     vi.mocked(tauri.getAiMemorySources).mockResolvedValue({ tools: [], memories: { one: ["codex"], two: ["codex"] }, both: 0, held: 0, left_out: [] });
     renderDialog();
-    expect(await screen.findByText("Codex: 5 waiting for background AI")).toBeInTheDocument();
+    expect(await screen.findByText("Codex: 5 not read yet")).toBeInTheDocument();
     expect(await screen.findByText("Codex · 2 memories")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Take back from Codex" })).toBeInTheDocument();
@@ -215,7 +215,7 @@ describe("AiMemoryDialog", () => {
     waiting.import!.waiting_by_tool = [{ tool: "codex", memories: 1 }];
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(waiting);
     renderDialog();
-    expect(await screen.findByText("Codex: 1 waiting for background AI")).toBeInTheDocument();
+    expect(await screen.findByText("Codex: 1 not read yet")).toBeInTheDocument();
     expect(screen.getByText("Claude Code: read, nothing kept")).toBeInTheDocument();
     expect(screen.queryByTestId("ai-memory-no-model")).not.toBeInTheDocument();
   });
@@ -275,10 +275,10 @@ describe("AiMemoryDialog", () => {
     expect(screen.queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
     first.unmount();
 
-    // Nobody decided, no background AI: it waits.
+    // Nobody decided, no background AI: a conversation reads them.
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ found, ready: false, import: null });
     const second = renderDialog();
-    expect(await screen.findByText("Waiting for background AI. Turn it on and add or update Claude Code, or choose Anthropic as the synthesis model in Settings.")).toBeInTheDocument();
+    expect(await screen.findByText("On · Claude Code or Codex reads them next time.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
     second.unmount();
 

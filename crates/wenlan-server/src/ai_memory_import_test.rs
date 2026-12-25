@@ -4670,3 +4670,134 @@ async fn old_holds_refused_while_background_ai_was_briefly_off_keep_their_retry(
     assert!(model.0.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
 }
+
+/// With no background AI the conversation the person is in answers the same
+/// questions: a secret never reaches it, no page text does either, and one
+/// that goes away leaves what it did not decide for the next.
+#[tokio::test]
+async fn ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai() {
+    use crate::ai_memory_session::{end, give, next, unread, SessionModel, RUNNING};
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use wenlan_types::ai_memory_import::{AiMemoryAnswer, AiMemorySessionState};
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    let keep = keep(&db);
+    on(&db).await;
+    assert_eq!(unread(&db, &seen(found()), &[]).await.unwrap(), 3);
+    assert_eq!(
+        unread(&db, &seen(found()), &["claude-code".into()])
+            .await
+            .unwrap(),
+        0,
+        "a tool the person stopped is not read"
+    );
+
+    // Nobody answers: nothing is decided on a guess.
+    let gone = SessionModel::new(Duration::from_millis(20));
+    let pass = follow(&db, Some(&gone), &keep, seen(found()))
+        .await
+        .unwrap();
+    assert_eq!((pass.counts.added, pass.counts.undecided), (0, 3));
+    assert_eq!(unread(&db, &seen(found()), &[]).await.unwrap(), 3);
+    assert_eq!(
+        pass.waiting_by_tool,
+        [("claude-code".to_string(), 3)],
+        "what it left is not called read"
+    );
+
+    // Taken back while a question is open: it is withdrawn, and no other asked.
+    let stopped = SessionModel::new(Duration::from_secs(30));
+    let (pass, ()) = tokio::join!(follow(&db, Some(&stopped), &keep, seen(found())), async {
+        while next(Duration::from_millis(1)).await.question.is_none() {
+            tokio::task::yield_now().await;
+        }
+        end();
+        assert!(next(Duration::ZERO).await.question.is_none());
+    });
+    assert_eq!(pass.unwrap().counts.added, 0);
+
+    let judge = Judge::new(false);
+    let conversation = SessionModel::new(Duration::from_secs(30));
+    RUNNING.store(true, Ordering::SeqCst);
+    let pass = async {
+        let pass = follow(&db, Some(&conversation), &keep, seen(found())).await;
+        RUNNING.store(false, Ordering::SeqCst);
+        pass.unwrap()
+    };
+    let answers = async {
+        for label in ["ai_memory_keep", "ai_memory_match"] {
+            let open = next(Duration::from_secs(30)).await;
+            assert_eq!(open.state, AiMemorySessionState::Question);
+            let question = open.question.unwrap();
+            assert!(!question.text.contains("ghp_"), "a secret was shown");
+            let stale = AiMemoryAnswer {
+                id: "another".into(),
+                text: "{}".into(),
+            };
+            assert!(give(stale).is_err(), "only the open question is answered");
+            let text = judge
+                .generate(LlmRequest {
+                    system_prompt: None,
+                    user_prompt: question.text,
+                    max_tokens: 1,
+                    temperature: 0.0,
+                    label: Some(label.into()),
+                    timeout_secs: None,
+                })
+                .await
+                .unwrap();
+            give(AiMemoryAnswer {
+                id: question.id,
+                text,
+            })
+            .unwrap();
+        }
+    };
+    let (pass, ()) = tokio::join!(pass, answers);
+    assert_eq!((pass.counts.added, pass.counts.undecided), (1, 0));
+    assert_eq!(unread(&db, &seen(found()), &[]).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn ux_mem_14_only_claude_code_and_codex_read_the_notes() {
+    use crate::ai_memory_session::handle_next;
+    use wenlan_types::ai_memory_import::{AiMemorySessionRequest, AiMemorySessionState};
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    on(&db).await;
+    db.undo_ai_memory_import().await.unwrap();
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(Arc::new(db)),
+        ..Default::default()
+    }));
+    let call = |tool: &'static str, space: Option<&'static str>| {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-agent-name", tool.parse().unwrap());
+        if let Some(space) = space {
+            headers.insert(crate::space_header::HEADER_NAME, space.parse().unwrap());
+        }
+        handle_next(
+            axum::extract::State(state.clone()),
+            headers,
+            axum::Json(AiMemorySessionRequest::default()),
+        )
+    };
+    for (tool, space) in [
+        ("cursor", None),
+        ("codex@team.ana", None),
+        ("codex", Some("wenlan")),
+    ] {
+        assert!(call(tool, space).await.is_err(), "{tool} {space:?}");
+    }
+    for tool in ["claude-code", "codex-mcp-client"] {
+        let answer = call(tool, None).await.unwrap().0;
+        assert_eq!(answer.state, AiMemorySessionState::Off, "{tool}");
+    }
+}

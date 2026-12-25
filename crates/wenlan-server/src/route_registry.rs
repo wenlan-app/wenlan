@@ -537,6 +537,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // A surface asks whether it is the one to tell the person, once, that
     // following brought something in; counts and tool names only.
     "/api/import/ai-memory/told",
+    // How many of the AI tools' notes wait for a conversation to read them: a
+    // count. The questions that carry their text are in the sensitive catalog.
+    "/api/import/ai-memory/session",
     "/api/refinery/queue/{id}/reject", "/api/refinery/queue/{id}/accept", "/api/sources/{id}", "/api/sources/{id}/sync", "/api/sources/{id}/unreadable-files",
     "/api/config", "/api/config/routing", "/api/setup/status", "/api/setup/anthropic-key", "/api/on-device-model",
     "/api/on-device-model/download", "/api/outbox/drain", "/api/outbox/status", "/api/chunks/{id}/update", "/api/chunks/time-range", "/api/chunks/delete-bulk",

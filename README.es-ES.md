@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=e3b41e6353e926d2b6a230d0a268ec3541faca9bc6aaf55130f794dafdeac61b -->
+<!-- README_SYNC: source=README.md sha256=47b11ef407ad9e0defa5af44c9431b665d928930adc550e2f85a8862226d601f -->
 
 <p align="center">
   <picture>
@@ -172,7 +172,7 @@ Tu herramienta de IA convierte lo que aportas en páginas enlazadas y con fuente
 Para que ocurra solo, activa Steep automático y elige un modelo local o en la nube. Trabaja mientras tu ordenador está inactivo y también puede fusionar memorias repetidas escritas por la IA.
 
 - **Una coincidencia no es una prueba:** La comprobación compara palabras. Wenlan rechaza una página escrita por IA cuando la mayoría de sus citas no coincide.
-- **Una respuesta, no dos:** Con Steep automático activado, cuando las notas propias de Claude Code o Codex contradicen una memoria guardada, Wenlan puede dejar de usar esa memoria hasta que elijas la correcta.
+- **Una respuesta, no dos:** Cuando las notas propias de Claude Code o Codex contradicen una memoria guardada, Wenlan puede dejar de usar esa memoria hasta que elijas la correcta.
 - **Tú decides:** Bloquea una página y todos los cambios de la IA en ella esperarán tu aprobación. Algunas actualizaciones de las páginas que escribiste también esperan. Puedes restaurar cualquier versión anterior de una página y ejecutar `wenlan activity` para ver qué herramienta cambió qué.
 - **Las decisiones vuelven solas:** Vincula una carpeta a un Space, tu área para un proyecto. Codex, y Claude Code con el [plugin de Wenlan](docs/setup-with-ai.md#claude-code), recibirán las memorias guardadas que coincidan claramente con tu mensaje.
 
@@ -220,7 +220,8 @@ Tu herramienta de IA escribe un resumen general y una página por cada parte, y 
 - Tu biblioteca está en tu ordenador. Las páginas son archivos Markdown.
 - Una herramienta de IA en la nube puede enviar a su proveedor lo que lee de Wenlan, como cualquier archivo que lee.
 - Un servidor de equipo solo recibe lo que compartes con él. Lee una página antes de compartirla.
-- **Steep automático** está desactivado en las instalaciones nuevas. Si lo activas, Wenlan también lee las notas propias de Claude Code y Codex y tus conversaciones con ellos, y guarda los puntos clave como memorias. Cualquier modelo en la nube que elijas recibe el texto con el que trabaja. Anthropic recibe texto de esas notas y conversaciones, a través de tu modelo de Anthropic o del Claude Code que tengas instalado. `wenlan steep disable` lo desactiva.
+- **Steep automático** está desactivado en las instalaciones nuevas. Si lo activas, Wenlan también lee tus conversaciones con Claude Code y Codex, y guarda los puntos clave como memorias. Cualquier modelo en la nube que elijas recibe el texto con el que trabaja. Anthropic recibe texto de esas conversaciones y de las notas propias de tus herramientas de IA, a través de tu modelo de Anthropic o del Claude Code que tengas instalado. En un Mac o Linux que nunca tuvo Claude Code, puede hacerlo tu Codex con la sesión iniciada, y entonces OpenAI recibe ese texto. `wenlan steep disable` lo desactiva.
+- **Las notas propias de tus herramientas de IA.** Wenlan lee las notas que Claude Code y Codex guardan en este ordenador, nunca las cambia, y guarda lo que vale la pena como memorias privadas. Con Steep automático activado y una de esas opciones configurada, su proveedor las recibe como se explica arriba. Si no, las lee tu próxima conversación con Claude Code o Codex, así que las recibe el proveedor de esa herramienta, incluidas las notas que escribió la otra. `wenlan sources ai-memory stop` lo desactiva.
 - Cuando traspasas un trabajo, Wenlan puede añadirle mensajes posteriores de esa conversación, incluso con Steep automático desactivado.
 - Las estadísticas de uso están desactivadas por defecto.
 - **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives. Una app a la que permites escribir también guarda una decisión que tomas en su chat, con tus palabras, te lo dice en una línea y la retira si se lo pides.
