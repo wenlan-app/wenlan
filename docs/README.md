@@ -14,6 +14,10 @@ This directory contains user guides and project documentation for contributors a
 
 `plans/` and `superpowers/` are gitignored local scratch space for working design docs. They are not part of the repository. Nothing under `docs/` is read by code or CI: the two specs that are live test fixtures live in `crates/wenlan-core/contracts/`, next to the tests that parse them.
 
+## Where a new file goes
+
+A new document goes here, not in the repository root. A page on what must be true for one big feature goes in `product/` (the first one creates the folder); the rules for each screen stay in `ux/spec.md`. The root holds only what GitHub, a build tool, a release or an AI tool looks for there, and top-level source folders. `scripts/root_files_check.py` lists what is allowed, and CI refuses anything else. If a tool really needs a new root file, add it to that list with the reason.
+
 ## Reading a local plan file safely
 
 If you have a local `plans/` or `superpowers/` directory, treat everything in it as a snapshot of the architecture at the time it was written, never as current guidance. Many are superseded by the daemon-centric layout (`crates/wenlan-types`, `crates/wenlan-core`, `crates/wenlan-server`, `crates/wenlan-cli`), and the Tauri desktop app that older plans describe as a separate repository is now the in-tree `app/` crate. Two of them moved to `crates/wenlan-core/contracts/` precisely because they stopped being plans and became things the build reads.
@@ -23,7 +27,7 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 - Design principles for visual and interaction changes: [design-principles.md](design-principles.md)
 - Repository overview and quickstart: `README.md`
 - How the parts fit together, where data lives, what must not break: [`ARCHITECTURE.md`](../ARCHITECTURE.md)
-- How the app looks: [`DESIGN.md`](../DESIGN.md)
+- How the app looks: [`DESIGN.md`](DESIGN.md)
 - Big choices, why they were made, what was turned down: [`decisions.md`](decisions.md)
 - Retrieval, graph, and model details: `technical-foundations.md`
 - Contributor workflow and CI commands: `.github/CONTRIBUTING.md`
