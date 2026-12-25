@@ -343,8 +343,23 @@ pub(super) async fn accept_page_revision_card_with_edit(
             citation_snapshots = original_snapshots;
             original_json
         }
-    } else if citation_snapshots.is_empty() && card.citations.is_empty() {
-        None
+    } else if citation_snapshots.is_empty() {
+        // None of the page's sources could be read when the card was made: it
+        // can only hold records its page already has, and keeps those.
+        let only_the_pages_own = edit.is_none()
+            && !card.citations.is_empty()
+            && card.source_memory_ids == current.source_memory_ids
+            && card.citation_body_digest.as_deref()
+                == Some(crate::pdf_citations::body_digest(&card.content).as_str())
+            && card.citations.iter().all(|cited| {
+                current
+                    .citations
+                    .iter()
+                    .any(|own| own.marker == cited.marker && own.locator == cited.locator)
+            });
+        only_the_pages_own
+            .then(|| serde_json::to_string(&card.citations))
+            .transpose()?
     } else {
         // Read the same way as when the card was made: against the page the
         // write read, whose untouched sentences keep their records.
