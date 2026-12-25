@@ -212,12 +212,14 @@ const REPAIR_PLAN_NO_ANSWER: &str = "The repair plan request was sent but Wenlan
 const REPAIR_PLAN_LOOKED_AGAIN: &str = "The library changed after the deep lint, so this plan \
      uses a fresh plain lint only. For the deep findings, run `lint` deep again and open a new plan.";
 
-/// Whether a plan was refused because something was saved after its reports.
+/// Whether a plan was refused because something was saved after its reports:
+/// in the library, or in the page files.
 fn plan_reports_are_stale<T>(answer: &Result<T, WenlanError>) -> bool {
     matches!(
         answer,
         Err(WenlanError::Api { status: 409, reason: Some(reason) })
             if reason == "repair_source_reports_stale"
+                || reason == "repair_verification_reports_stale"
     )
 }
 
