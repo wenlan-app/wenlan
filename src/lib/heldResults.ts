@@ -11,6 +11,23 @@ export function firstWithHeld<T extends { on_hold?: string | null }>(results: T[
 }
 
 /**
+ * A search hit not linked to the topic is listed on its page above this score.
+ * Scores follow the search's rank constant (`rrf_k` in
+ * crates/wenlan-core/src/tuning.rs): measure this again when that changes.
+ */
+const TOPIC_MEMORY_MIN_SCORE = 0.5;
+
+/** The memories a topic's page lists, from a search for the topic's name. */
+export function topicMemories<
+  T extends { entity_id?: string | null; score: number; on_hold?: string | null },
+>(results: T[], entityId: string): T[] {
+  return firstWithHeld(
+    results.filter((r) => r.entity_id === entityId || r.score > TOPIC_MEMORY_MIN_SCORE),
+    8,
+  );
+}
+
+/**
  * The hold the daemon puts on a memory when an AI tool's own memory disagrees
  * with it, in the English the CLI and AI tools read: "Codex remembers it
  * differently: <the tool's own words>", or with no words when they are not

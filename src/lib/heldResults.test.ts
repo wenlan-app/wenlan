@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { i18n } from "../i18n";
-import { firstWithHeld, holdReasonText, toolDisagreement } from "./heldResults";
+import { firstWithHeld, holdReasonText, toolDisagreement, topicMemories } from "./heldResults";
 
 describe("firstWithHeld", () => {
   it("UX-MEM-7 keeps held memories after a full page of normal results", () => {
@@ -8,6 +8,15 @@ describe("firstWithHeld", () => {
     const held = { id: "h", on_hold: "Codex remembers it differently." };
     expect(firstWithHeld([...normal, held], 3).map((r) => r.id)).toEqual(["n1", "n2", "n3", "h"]);
     expect(firstWithHeld(normal, 3).map((r) => r.id)).toEqual(["n1", "n2", "n3"]);
+  });
+});
+
+describe("topicMemories", () => {
+  it("lists the topic's own memories at any score, and others only when they score well", () => {
+    const own = { id: "own", entity_id: "topic", score: 0.1 };
+    const near = { id: "near", entity_id: null, score: 0.6 };
+    const far = { id: "far", entity_id: null, score: 0.4 };
+    expect(topicMemories([own, near, far], "topic").map((r) => r.id)).toEqual(["own", "near"]);
   });
 });
 
