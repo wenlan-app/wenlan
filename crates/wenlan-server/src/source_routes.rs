@@ -578,7 +578,7 @@ async fn begin_zotero_source_write(
 ) -> Result<crate::maintenance_coordinator::BackgroundMaintenanceGuard, ServerError> {
     let coordinator = { state.read().await.maintenance_coordinator.clone() };
     coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".into()))
 }
 

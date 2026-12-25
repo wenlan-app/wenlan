@@ -1449,7 +1449,7 @@ export default function Main({
   const trayPanelNavigateRef = useRef<(target: TrayPanelTarget) => void>(() => {});
   trayPanelNavigateRef.current = (target) => {
     if (target.kind === "page") navigateTo({ kind: "page", pageId: target.pageId });
-    else if (target.kind === "review") navigateTo({ kind: "distill-review" });
+    else if (target.kind === "review") openReviewList();
   };
   useEffect(() => {
     const unlisten = listen<TrayPanelTarget>("tray-panel-navigate", ({ payload }) => {
@@ -1534,7 +1534,7 @@ export default function Main({
     };
     return { isGone, tabs: tabs.filter(tab => !isGone(tab.view)) };
   };
-  const switchSide = (key: string, onRefused?: () => void) => {
+  const switchSide = (key: string, onRefused?: () => void, arrive?: View) => {
     if (key === workspaceSide.current) { scope.setScope(key); return; }
     if (movingNoteRef.current) return;
     movingNoteRef.current = true;
@@ -1544,7 +1544,8 @@ export default function Main({
       // Settings belongs to no side: starting or joining a team there stays there,
       // and each side keeps the screen behind Settings, which Back then opens.
       const inSettings = sourceView.kind === "settings";
-      const trail = [...viewHistoryRef.current, sourceView].filter(entry => entry.kind !== "settings")
+      // A screen already open that is to arrive on the other side leaves this side's trail.
+      const trail = [...viewHistoryRef.current, ...(arrive && sameDestination(sourceView, arrive) ? [] : [sourceView])].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
@@ -1560,7 +1561,8 @@ export default function Main({
       primaryDraftIdentityByTab.current = new Map(kept?.drafts);
       updateNoteTabs(left.tabs);
       // Behind Settings: the screen that side showed, or a new team's Activity.
-      const behindSettings: View[] = !inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" }] : [];
+      const behindSettings = (!inSettings ? [] : kept ? [kept.view] : key !== SCOPE_PRIVATE ? [{ kind: "activity" } as View] : [])
+        .filter(entry => !arrive || !sameDestination(entry, arrive));
       updateHistory([...(kept?.past ?? []), ...behindSettings].filter(entry => !left.isGone(entry)), (kept?.forward ?? []).filter(entry => !left.isGone(entry)));
       secondaryGroupRef.current?.restore(kept?.right && {
         ...kept.right, tabs: right.tabs,
@@ -1570,17 +1572,32 @@ export default function Main({
       scope.setScope(key);
       // Back with no history left ends where it did on that side, not on the other side's Activity.
       setActiveTab(kept?.tab ?? "home");
-      if (!inSettings) {
+      if (!inSettings || arrive) {
         focusPrimaryGroup();
         // A team shown for the first time in this window opens on its Activity;
-        // a side shown before goes back to what it showed.
-        showView(key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
-          : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" });
+        // a side shown before goes back to what it showed. A screen asked for
+        // from outside opens over it, and Back goes there.
+        const landing: View = key !== SCOPE_PRIVATE && !kept ? { kind: "activity" }
+          : kept && !left.isGone(kept.view) ? kept.view : left.tabs[0]?.view ?? { kind: "home" };
+        if (arrive && !inSettings && !sameDestination(landing, arrive)) updateHistory([...viewHistoryRef.current, landing], []);
+        showView(arrive ?? landing);
       }
       keepParkedSides();
       settled();
     }, () => { settled(); onRefused?.(); }, true);
   };
+  // The review list holds Private's items, so opened from outside this window
+  // (the menu bar panel, a link) it opens on Private, the way the side switch
+  // goes there; a save that refuses keeps the person where they are. Before
+  // the sides are known it opens at once, and the start below moves it.
+  const openReviewList = () => {
+    const review: View = { kind: "distill-review" };
+    if (!scope.team || (newSidebarOn && (workspaceSide.current === null || movingNoteRef.current))) navigateTo(review);
+    else if (newSidebarOn) switchSide(SCOPE_PRIVATE, undefined, review);
+    else navigateTo(review, undefined, undefined, () => scope.setScope(SCOPE_PRIVATE));
+  };
+  const openReviewListRef = useRef(openReviewList);
+  openReviewListRef.current = openReviewList;
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window
   // goes back to the side they belong to; if that side is gone, they stay open.
@@ -1590,6 +1607,13 @@ export default function Main({
       // After a refresh this window shows its own side again, with its tabs,
       // also when another window chose another side since (UX-HOME-8).
       const shown = startSides.shown;
+      // The review list showing when the sides become known opens on Private.
+      if (view.kind === "distill-review" && (shown ?? side) !== SCOPE_PRIVATE) {
+        workspaceSide.current = shown ?? side;
+        keepParkedSides();
+        switchSide(SCOPE_PRIVATE, undefined, view);
+        return;
+      }
       if (shown !== null && shown !== side && sideLives(shown)) {
         workspaceSide.current = shown;
         keepParkedSides();
@@ -1869,7 +1893,7 @@ export default function Main({
         });
       };
       if (target.kind === "page") open({ kind: "page", pageId: target.pageId });
-      else if (target.kind === "review") open({ kind: "distill-review" });
+      else if (target.kind === "review") openReviewListRef.current();
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
       else if (target.kind === "activity") open({ kind: "activity" });
