@@ -96,12 +96,16 @@ describe("Sidebar workspace", () => {
     const retry = vi.fn();
     const scope = { teams: [], team: null, setScope: () => {}, teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry, shares: undefined } } as import("./team/scope").ScopeState;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+    const { rerender } = render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
 
     expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
+
+    // Said once: not again here when the screen beside it already says it.
+    rerender(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar scopeNoticeShown mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([[true, "team"], [false, undefined]])("with the new sidebar %s, a team's side wears the team tint: %s", (newSidebar, side) => {

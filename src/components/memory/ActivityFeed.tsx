@@ -610,7 +610,7 @@ function savedEvents(events: AgentActivityItem[], saves: PageVersionChange[]): M
 }
 
 // The change "See what changed" opens: one version of one page.
-type SeenChange = { pageId: string; item: PageHistoryItem };
+type SeenChange = { pageId: string; item: PageHistoryItem; pageTitle?: string };
 
 const changedPage = (item: AgentActivityItem) => item.action === "page_update" || item.action === "page_grow"
   ? item.opens?.find((target) => target.kind === "page")?.id
@@ -1567,7 +1567,7 @@ function ActivityEntry({
               <button
                 type="button"
                 className="mem-activity-open-text"
-                onClick={() => onSeeChange({ pageId: changedPageId!, item: changed })}
+                onClick={() => onSeeChange({ pageId: changedPageId!, item: changed, pageTitle: pageTitle ? displayTitle(pageTitle) : undefined })}
                 style={{ fontFamily: "var(--mem-font-body)", fontSize: "12px", color: "var(--mem-accent-indigo)" }}
               >
                 {t("sidebar.seeChange")}

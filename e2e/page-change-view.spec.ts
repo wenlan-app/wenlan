@@ -29,7 +29,7 @@ const AFTER = [
   ...paragraphs("Closing", 3),
 ].join("\n\n");
 
-async function openChange(page: Page, theme: "light" | "dark", width: number) {
+async function openChange(page: Page, theme: "light" | "dark", width: number, texts = { before: BEFORE, after: AFTER }) {
   await page.setViewportSize({ width, height: width < 600 ? 812 : 900 });
   const errors = collectBrowserErrors(page);
   const fixture = createSpacesNavigationFixture();
@@ -39,7 +39,7 @@ async function openChange(page: Page, theme: "light" | "dark", width: number) {
     rawActions: [],
     // The page line belongs to the new sidebar, an experiment the app reads once, as it loads.
     localStorage: { "wenlan-theme": theme, "wenlan-experiment-new-sidebar": "on" },
-    fixture: { ...fixture, pages: fixture.pages.map((p) => p.id === "page-history" ? { ...p, content: AFTER, version: 2 } : p) },
+    fixture: { ...fixture, pages: fixture.pages.map((p) => p.id === "page-history" ? { ...p, content: texts.after, version: 2 } : p) },
   });
   await page.addInitScript(({ before, after, at }) => {
     const invoke = window.__TAURI_INTERNALS__!.invoke;
@@ -59,7 +59,7 @@ async function openChange(page: Page, theme: "light" | "dark", width: number) {
       }
       return invoke(command, args);
     };
-  }, { before: BEFORE, after: AFTER, at });
+  }, { ...texts, at });
   await page.goto("/");
   // The new sidebar has no page list of its own: Home leads to every page, at any width.
   await page.getByRole("button", { name: "All pages", exact: true }).click();
@@ -128,6 +128,42 @@ for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as 
     await expect(table.locator("ins", { hasText: "11" })).toHaveText(/11/);
     await expect(table.locator(".page-change__blank").last()).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`cv2f-${width}-${theme}.png`), animations: "disabled" });
+    expect(errors.pageErrors).toEqual([]);
+  });
+}
+
+test("at 390, a change far down one long paragraph opens with its name in view", async ({ page }, testInfo) => {
+  const long = (end: string) => `${Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} of the long paragraph says what to check.`).join(" ")} ${end}`;
+  const { dialog, errors } = await openChange(page, "light", 390, { before: `# Lisbon trip\n\n${long("The end.")}`, after: `# Lisbon trip\n\n${long("The very end, with one more check.")}` });
+  const text = dialog.getByTestId("history-change-text");
+  const block = text.locator('[data-page-change="changed"]');
+  await expect(block.locator("ins")).toBeVisible();
+  const [box, label] = [await text.boundingBox(), await block.locator(".page-change__label").boundingBox()];
+  expect(label!.y).toBeGreaterThanOrEqual(box!.y);
+  expect(label!.y + label!.height).toBeLessThanOrEqual(box!.y + box!.height);
+  await page.screenshot({ path: testInfo.outputPath("cv2f-390-long-paragraph.png"), animations: "disabled" });
+  expect(errors.pageErrors).toEqual([]);
+});
+
+for (const width of [390, 1280]) {
+  test(`at ${width}, a paragraph with a long run of new words opens with its first changed line below its name`, async ({ page }, testInfo) => {
+    const start = Array.from({ length: 10 }, (_, i) => `Sentence ${i + 1} of the long paragraph says what to check.`).join(" ");
+    const { dialog, errors } = await openChange(page, "light", width, {
+      // One run of new words, longer than the box is tall.
+      before: `# Lisbon trip\n\n${start} The end.`,
+      after: `# Lisbon trip\n\n${start} ${"Quokka ".repeat(200).trim()} The end.`,
+    });
+    const text = dialog.getByTestId("history-change-text");
+    const block = text.locator('[data-page-change="changed"]');
+    const first = block.locator("ins").first();
+    await expect(first).toBeVisible();
+    const [box, label, line] = [await text.boundingBox(), await block.locator(".page-change__label").boundingBox(), await first.boundingBox()];
+    // The run is taller than the box, so it opens at its start.
+    expect(line!.height).toBeGreaterThan(box!.height);
+    expect(label!.y).toBeGreaterThanOrEqual(box!.y);
+    expect(line!.y).toBeGreaterThanOrEqual(label!.y + label!.height);
+    expect(line!.y).toBeLessThan(box!.y + box!.height);
+    await page.screenshot({ path: testInfo.outputPath(`cv2f-${width}-long-rewrite.png`), animations: "disabled" });
     expect(errors.pageErrors).toEqual([]);
   });
 }

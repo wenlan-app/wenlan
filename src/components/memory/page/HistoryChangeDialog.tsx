@@ -22,6 +22,8 @@ interface HistoryChangeDialogProps {
   exact?: boolean;
   /** The title, when the opener already names who made the change: the page line's writer. */
   title?: string;
+  /** The page's name, when the dialog opens away from the page, as from Activity. */
+  pageTitle?: string;
 }
 
 function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
@@ -61,7 +63,7 @@ export function historyTexts(
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title, exact = false }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, title, pageTitle, exact = false }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -116,7 +118,12 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
   if (textsQuery.isPending) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.loading")}</p>;
   } else if (textsQuery.isError) {
-    body = <p className="basis-diff__status" role="alert">{t("pageHistory.error")}</p>;
+    // Asks again: the query runs its reads anew. The dialog keeps the focus,
+    // since the button leaves once the change shows, so Escape still closes it.
+    body = <p className="basis-diff__status" role="alert">
+      {t("pageHistory.error")}{" "}
+      <Button variant="secondary" onClick={() => { panelRef.current?.focus(); void textsQuery.refetch(); }}>{t("pageHistory.retry")}</Button>
+    </p>;
   } else if (texts?.after == null) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.notKept")}</p>;
   } else if (texts.before == null) {
@@ -172,7 +179,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
         }}
       >
         <h2 id={titleId} className="basis-diff__title">{title ?? historyItemLabel(t, item, shares)}</h2>
-        <p className="basis-diff__versions">{when}</p>
+        <p className="basis-diff__versions">{pageTitle ? `${pageTitle} · ${when}` : when}</p>
         {historyItemQuote(item) && (
           <p className="basis-diff__versions">{t("pageHistory.yourWords", { quote: historyItemQuote(item) })}</p>
         )}

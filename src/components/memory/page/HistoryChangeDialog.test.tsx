@@ -198,6 +198,33 @@ describe("page history", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it.each([["fails again", false], ["works", true]])("a change that could not load can be asked for again, and Escape still closes it when the retry %s", async (_name, works) => {
+    const current: PageHistoryItem = { kind: "ai_edit", at: NOW - 5, version: 2, edited_by: "agent_refresh", text: "kept new" };
+    const earlier: PageHistoryItem = { kind: "person_edit", at: NOW - 9, version: 1, edited_by: "manual_edit", text: "kept old" };
+    const asked = getPageRevisions.mock.calls.length;
+    getPageRevisions.mockRejectedValueOnce(new Error("read failed"));
+    // A slow second read, so the answer comes after the click.
+    getPageRevisions.mockImplementationOnce(() => new Promise((resolve, reject) => setTimeout(() => works
+      ? resolve({ page_id: "page-1", current_version: 2, user_edited: true, entries: [], history: [current, earlier] })
+      : reject(new Error("read failed")), 30)) as never);
+    const onClose = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HistoryChangeDialog pageId="page-1" item={current} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t load this change.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(getPageRevisions.mock.calls.length - asked).toBe(2));
+    if (works) expect((await within(dialog).findByTestId("history-change-text")).querySelector("ins")).toHaveTextContent("new");
+    else await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("UX-HIST-2: the first edit compares with the page as it was created, which is listed as its birth", async () => {
     const birth: PageHistoryItem = { kind: "person_edit", at: NOW - 60, version: 1, edited_by: "person_create", text: "Tram 28." };
     const firstEdit: PageHistoryItem = { kind: "ai_edit", at: NOW - 50, version: 2, edited_by: "distill", text: "Tram 28 runs late." };

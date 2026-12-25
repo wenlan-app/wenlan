@@ -2151,6 +2151,7 @@ export default function Main({
         ) : view.kind === "connect-agent" ? null : (
           <Sidebar
             activeNavigation={view.kind === "activity" ? "activity" : activeNavigation}
+            scopeNoticeShown={scopeBlocked(scope) && ["home", "pages", "spaces", "space"].includes(view.kind)}
             hidden={sidebarCollapsed}
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}

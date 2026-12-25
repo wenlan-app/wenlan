@@ -63,10 +63,22 @@
 }
 
 .page-change__label {
+  /* A change that opens at a word far down its block keeps its name in view. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* The block's tint over the text box, so the words scrolling under it don't show through. */
+  background:
+    linear-gradient(color-mix(in srgb, var(--change-mark) 12%, transparent), color-mix(in srgb, var(--change-mark) 12%, transparent)),
+    var(--mem-detail-surface-raised, var(--mem-bg));
   margin: 0 0 2px;
   color: var(--mem-text-secondary);
   font-size: 12px;
   font-weight: 600;
+}
+
+.page-change__block--changed .page-change__label {
+  background: var(--mem-detail-surface-raised, var(--mem-bg));
 }
 
 /* The page's own text color: on the clay tints, secondary text falls under 4.5:1. */

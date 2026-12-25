@@ -31,6 +31,8 @@ import { SCOPE_PRIVATE, useScope, scopeBlocked } from "./team/scope";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | "activity" | null;
+  /** The screen beside the sidebar already says the side's pages could not load. */
+  readonly scopeNoticeShown?: boolean;
   readonly hidden: boolean;
   readonly mode: SidebarMode;
   readonly onEntityClick: (entityId: string) => void;
@@ -137,6 +139,7 @@ function BrokenSourcesStatus(props: {
 
 export default function Sidebar({
   activeNavigation = null,
+  scopeNoticeShown = false,
   hidden,
   mode,
   onEntityClick,
@@ -305,7 +308,7 @@ export default function Sidebar({
           </div>
         )}
         <div className="notes-icon-rail">
-          {useNewSidebar && teamData?.error && <div className="scope-notice" role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && teamData?.error && !(blocked && scopeNoticeShown) && <div className="scope-notice" role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
           {useNewSidebar && blocked && !teamData?.error && <div className="scope-notice" role="status">{t("sidebar.loadingSpaces")}</div>}
           <PrimaryNavigation
             active={activeNavigation}
