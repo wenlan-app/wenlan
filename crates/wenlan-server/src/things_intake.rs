@@ -254,7 +254,7 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
         (label, cloud_group(&state, synthesis))
     };
     let label = label?;
-    let group = while_on(group_or_claude_code(cloud, VERSION_WAIT)).await?;
+    let group = while_on(group_or_own_tool(cloud, VERSION_WAIT)).await?;
     Some(IntakeModels {
         label: BackgroundModel::wrap(label),
         group: BackgroundModel::wrap(group),
@@ -266,7 +266,7 @@ fn background_ai_on() -> bool {
 }
 
 /// What `found` finds, if background AI is still on once it is in: finding
-/// Claude Code reads its version, which takes a while.
+/// the AI tool reads its version, which takes a while.
 async fn while_on<T>(found: impl std::future::Future<Output = Option<T>>) -> Option<T> {
     let found = found.await?;
     background_ai_on().then_some(found)
@@ -305,14 +305,20 @@ pub(crate) async fn asked_group_model(shared: &SharedState) -> Option<Arc<dyn Ll
     grouping(shared, VERSION_WAIT).await
 }
 
-/// The cloud model that groups, else Claude Code, its version read within
+/// The cloud model that groups, else Claude Code or Codex, its version read within
 /// `version_wait`.
 async fn grouping(shared: &SharedState, version_wait: Duration) -> Option<Arc<dyn LlmProvider>> {
     let config = wenlan_core::config::load_config();
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
     let cloud = cloud_group(&*shared.read().await, synthesis);
-    group_or_claude_code(cloud, version_wait).await
+    group_or_own_tool(cloud, version_wait).await
+}
+
+/// Whether the person's Codex is held back by its self-test. Not said with
+/// background AI off: that is why nothing runs then, and nothing retries it.
+pub(crate) fn codex_refused() -> bool {
+    background_ai_on() && wenlan_core::agent_cli_llm::AgentCliProvider::codex_refused()
 }
 
 /// The cloud model that groups, when Anthropic writes pages. Only a cloud
@@ -335,8 +341,9 @@ fn cloud_group(
         .flatten()
 }
 
-/// `cloud`, else the person's Claude Code when one new enough is installed.
-async fn group_or_claude_code(
+/// `cloud`, else the person's own Claude Code or Codex (see
+/// [`wenlan_core::agent_cli_llm::AgentCliProvider::find`]).
+async fn group_or_own_tool(
     cloud: Option<Arc<dyn LlmProvider>>,
     version_wait: Duration,
 ) -> Option<Arc<dyn LlmProvider>> {

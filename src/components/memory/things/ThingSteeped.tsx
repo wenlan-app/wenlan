@@ -85,7 +85,7 @@ export function ThingUnread({ thing }: { readonly thing: ThingDetail }) {
           {tool ? t("thing.unreadConversationsFrom", { count, tool }) : t("thing.unreadConversations", { count })}
         </p>
       ) : null}
-      {waiting > 0 ? <p className="thing-unread">{t("thing.waitingConversations", { count: waiting })}</p> : null}
+      {waiting > 0 ? <p className="thing-unread">{t("thing.waitingConversations", { count: waiting })}{thing.codex_refused && <> {t("sourceAccess.codexRefused")}</>}</p> : null}
     </>
   );
 }
