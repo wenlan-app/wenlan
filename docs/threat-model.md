@@ -55,6 +55,7 @@ no AI session around it.
 
 - **A web page reaches the daemon.** Cross-site reads and writes, and a site that
   pretends to be a local address, are refused (`crates/wenlan-server/src/security.rs`).
+  From a browser, only Wenlan's own page and the desktop app are let in.
 - **Another device reaches a default install.** The daemon listens on this
   computer only (`127.0.0.1:7878`).
 - **A caller that only claims to be the person gets a person-only action.** The
@@ -131,6 +132,10 @@ finding; changing them is a product decision for the maintainer.
 - The install script checks the download against a checksum from the same
   release. The macOS app is signed and notarized; Windows and command-line
   downloads are not signed (`docs/code-signing.md`).
+- Pasting a copied image can make the desktop app download it from the web
+  address the clipboard names. Wenlan does not check where that address points;
+  it keeps the reply only if it is an image
+  (`app/src/page_attachments.rs`). Accepted by the maintainer on 2026-12-25.
 
 ## Which changes wait for the maintainer
 

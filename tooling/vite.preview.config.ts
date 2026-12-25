@@ -104,6 +104,9 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/daemon/, ""),
         configure: (proxy) => {
           proxy.on("proxyReq", (outgoing, incoming) => {
+            // The daemon answers a page only at its own address, so this server's
+            // page is forwarded without its Origin. Any other stays, to be refused.
+            if (incoming.headers.origin === `http://${incoming.headers.host}`) outgoing.removeHeader("origin");
             const key = incoming.headers["x-wenlan-caller"] === "person" ? previewPersonKey() : null;
             if (key) outgoing.setHeader("x-wenlan-person-key", key);
           });
