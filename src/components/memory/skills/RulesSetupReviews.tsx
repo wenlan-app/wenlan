@@ -591,7 +591,8 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
     const tool = rulesSetupName(review.review_tools[item.id]?.name);
     return [tool ? t("rulesSetup.need.whySkillFrom", { tool }) : t("rulesSetup.need.whySkillProposalAny")];
   }
-  const tool = rulesSetupName(review.review_tools[item.card.files[0]]?.name);
+  const names = [...new Set(item.card.files.map((file) => rulesSetupName(review.review_tools[file]?.name)).filter(Boolean))];
+  const tool = sameInSeveral(item.card) ? toolList(i18next.resolvedLanguage, names) : names[0];
   if (item.card.reason_code === "rule_file_removed") return [t("rulesSetup.need.whyLeave", { tool: tool || t("rulesSetup.thisTool") })];
   if (item.card.reason_code === "read_when_needed_edit") return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
   // Both outcomes in plain words: share it, or put the tool back (or keep it there).
