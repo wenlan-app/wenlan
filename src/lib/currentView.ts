@@ -235,7 +235,8 @@ export function rememberCurrentView(view: View, store: Store | null = sessionSto
   try {
     store.setItem(CURRENT_VIEW_STORAGE_KEY, JSON.stringify(storableView(view, draftId)));
   } catch {
-    // Without storage a refresh opens where a new start would.
+    // A full store keeps nothing rather than tabs under the wrong side.
+    forgetCurrentView(store);
   }
 }
 
@@ -278,7 +279,8 @@ export function rememberOpenTabs(tabs: readonly KeptTab[], store: Store | null =
   try {
     store.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(kept));
   } catch {
-    // Without storage a refresh opens the screen alone.
+    // A full store keeps nothing rather than tabs under the wrong side.
+    forgetCurrentView(store);
   }
 }
 
@@ -305,7 +307,8 @@ export function rememberParkedSides(shown: string | null, sides: ReadonlyMap<str
   try {
     store.setItem(PARKED_SIDES_STORAGE_KEY, JSON.stringify({ shown, sides: kept }));
   } catch {
-    // Without storage a refresh gives back the side on screen only.
+    // A full store keeps nothing rather than tabs under the wrong side.
+    forgetCurrentView(store);
   }
 }
 

@@ -1516,8 +1516,14 @@ export default function Main({
   // Switching saves both editor groups first, under the same lock as above; a
   // refused save keeps the person on the side they are on, with their text.
   const side = teamSide?.key ?? SCOPE_PRIVATE;
-  /** Sides that still exist; one gone is never set aside. */
-  const sideLives = (key: string) => key === SCOPE_PRIVATE || scope.teams.some(team => team.key === key);
+  // The example has no teams, and its empty list stays until the person's own
+  // is read again: till then every side lives. (Before the first list the side
+  // waits: see scopeBlocked.)
+  const exampleTeams = useRef<unknown>(null);
+  if (exampleWiki) exampleTeams.current = scope.teams;
+  const teamsUnknown = exampleWiki || scope.teams === exampleTeams.current;
+  /** Sides that still exist; one gone is dropped (below). */
+  const sideLives = (key: string) => key === SCOPE_PRIVATE || teamsUnknown || scope.teams.some(team => team.key === key);
   /** What was set aside, without pages and drafts deleted since. */
   const withoutDeleted = <T extends NoteTab>(tabs: readonly T[], drafts: ReadonlyMap<string, string>) => {
     const deleted = deletedPageIdsRef.current;
@@ -1540,7 +1546,7 @@ export default function Main({
       const inSettings = sourceView.kind === "settings";
       const trail = [...viewHistoryRef.current, sourceView].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
-      if (workspaceSide.current !== null && sideLives(workspaceSide.current)) {
+      if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
           view: trail[trail.length - 1] ?? noteTabsRef.current[0]?.view ?? { kind: "home" }, tabs: noteTabsRef.current, drafts: new Map(primaryDraftIdentityByTab.current),
           past: trail.slice(0, -1), forward: viewForwardRef.current, right: secondaryGroupRef.current?.park(), tab: activeTabRef.current,
@@ -1581,9 +1587,18 @@ export default function Main({
   useEffect(() => {
     if (!newSidebarOn || scopeBlocked(scope)) return;
     if (workspaceSide.current === null) {
-      // After a refresh the open tabs go back to the side they belong to, also
-      // when another window chose another side since.
-      workspaceSide.current = startSides.shown ?? side;
+      // After a refresh this window shows its own side again, with its tabs,
+      // also when another window chose another side since (UX-HOME-8).
+      const shown = startSides.shown;
+      if (shown !== null && shown !== side && sideLives(shown)) {
+        workspaceSide.current = shown;
+        keepParkedSides();
+        scope.setScope(shown);
+        return;
+      }
+      // A side gone since takes its tabs with it (switchSide below).
+      workspaceSide.current = shown ?? side;
+      keepParkedSides();
       // An app start on a team opens its Activity; a link or a refresh keeps what it named.
       if (side === workspaceSide.current && side !== SCOPE_PRIVATE && startsFresh && view.kind === "home") showView({ kind: "activity" }, false);
     }
@@ -1597,12 +1612,12 @@ export default function Main({
   }, [newSidebarOn, scope.blocked, side, movingNote]);
   // A side kept from before a refresh whose team is gone is dropped.
   useEffect(() => {
-    if (!newSidebarOn || scopeBlocked(scope)) return;
+    if (!newSidebarOn || scopeBlocked(scope) || teamsUnknown) return;
     const gone = [...parkedSides.current.keys()].filter(key => !sideLives(key));
     if (gone.length === 0) return;
     for (const key of gone) parkedSides.current.delete(key);
     keepParkedSides();
-  }, [newSidebarOn, scope.blocked, scope.teams]);
+  }, [newSidebarOn, scope.blocked, scope.teams, teamsUnknown]);
   useEffect(() => {
     if (!mobileSearchOpen) return;
     const pages = readRecentPageHistory().entries.map((entry) => ({
