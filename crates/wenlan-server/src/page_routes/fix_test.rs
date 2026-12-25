@@ -750,6 +750,10 @@ fn an_answer_that_reads_its_neighbours_twice_does_not_fit() {
         ("Title", "# New title", "# ", "", true),
         ("2 hours", "1.5 hours", "1. ", "", false),
         ("Monday", "Tuesday!", "on ", "!", false),
+        // An outer space in the selection splits no word.
+        ("That ", "This", "", "is good.", false),
+        ("dog ", "cat", "The ", "at home.", false),
+        (" mistake", "annoying bug", "This is a", " here.", false),
         // The selection already had it, or nothing repeats.
         ("the old logo", "the new logo", "Keep ", " for now.", false),
         ("Monday", "Tuesday", "The launch is on ", ".", false),

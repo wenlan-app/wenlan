@@ -552,7 +552,7 @@ fn usable_answer(
         return Err(Code::FixAnswerTooLong);
     }
     // 6. Put in place, it reads a neighbouring word twice: it does not fit.
-    if repeats_neighbours(core, &answer, line_before, line_after) {
+    if repeats_neighbours(selected, &answer, line_before, line_after) {
         return Err(Code::FixAnswerTooLong);
     }
     let lead = &selected[..selected.len() - selected.trim_start().len()];
@@ -610,8 +610,10 @@ fn repeats_neighbours(selected: &str, answer: &str, line_before: &str, line_afte
     let reversed = |text: &str| folded(&text.chars().rev().collect::<String>());
     // The stretch begins (ends) inside a word of the page.
     let split = |side: Option<char>, edge: Option<char>| matches!((side, edge), (Some(a), Some(b)) if in_word(a) && in_word(b));
+    // From the selection as given: an outer space means it splits no word.
     let split_before = split(line_before.chars().last(), selected.chars().next());
     let split_after = split(line_after.chars().next(), selected.chars().last());
+    let selected = selected.trim();
     let before = trailing_numbers(line_before).0;
     let after = leading_numbers(line_after).0;
     let whole_line = !line_before.is_empty()
