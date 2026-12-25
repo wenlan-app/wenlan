@@ -706,7 +706,8 @@ pub async fn propose_contradicted_sentence(
     // One suggestion per sentence at a time, whatever memory or wording it
     // comes from; and once the person has said no to a night's suggestion on
     // a sentence, none comes back for it. A changed sentence has a new hash,
-    // so it starts afresh.
+    // so it starts afresh; one that is back after a yes was undone, and the
+    // same memory does not suggest it again.
     let entries = db.list_sentence_history("page", page_id).await?;
     let existing = proposals_from(&entries, page_id);
     if existing.iter().any(|p| {
@@ -714,18 +715,21 @@ pub async fn propose_contradicted_sentence(
     }) {
         return Ok(None);
     }
-    let rejected: HashSet<&str> = existing
-        .iter()
-        .filter(|p| p.status == SentenceProposalStatus::Rejected)
-        .map(|p| p.id.as_str())
-        .collect();
-    let refused_before = entries.iter().any(|entry| {
+    let answered = |id: &str, by: &str| {
+        existing.iter().any(|p| {
+            p.id == id
+                && (p.status == SentenceProposalStatus::Rejected
+                    || (p.status == SentenceProposalStatus::Accepted && by == memory_id))
+        })
+    };
+    let answered_before = entries.iter().any(|entry| {
         entry.op == OP_SENTENCE_PROPOSE
             && str_field(entry, "sentence_hash") == Some(req.sentence_hash.as_str())
-            && str_field(entry, "contradicted_by").is_some()
-            && str_field(entry, "proposal_id").is_some_and(|id| rejected.contains(id))
+            && str_field(entry, "contradicted_by").is_some_and(|by| {
+                str_field(entry, "proposal_id").is_some_and(|id| answered(id, by))
+            })
     });
-    if refused_before {
+    if answered_before {
         return Ok(None);
     }
     // The person reads the new point beside the sentence it would replace.

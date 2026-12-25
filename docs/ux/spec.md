@@ -241,7 +241,8 @@ and wait for evidence that people need them.
   something only considered changes nothing. Wenlan checks it against the pages
   that cited what it replaced and the few closest pages in the same Space, and
   changes only a sentence it contradicts; every other sentence stays letter for
-  letter. It does this before it rewrites other outdated pages. A page whose
+  letter. A change someone undid is not made again for the same decision. Wenlan
+  does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which
   only get a proposal: UX-WHO-2. A replacement that waits for the person's OK
@@ -252,6 +253,7 @@ and wait for evidence that people need them.
   the next time the person asks an AI tool to update pages. Tests
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
   project-file test bounds the offline write to the one handoff file.

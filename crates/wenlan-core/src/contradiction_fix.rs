@@ -65,6 +65,13 @@ const DECISION_CURSOR_KEY: &str = "contradiction_fix_decision_cursor_v1";
 /// Pages that are not finished, by id, as [`Unfinished`].
 const UNFINISHED_KEY: &str = "contradiction_fix_unfinished_v1";
 
+/// The sentences each point changed, by page, as [`Changed`].
+const CHANGED_KEY: &str = "contradiction_fix_changed_v1";
+
+/// By page, a point's memory and the hash of a sentence it changed there. When
+/// that sentence is back, someone undid it, and the point leaves the page alone.
+type Changed = BTreeMap<String, Vec<(String, String)>>;
+
 /// Why a page an ordinary refresh must leave alone is still outdated.
 pub(crate) const HELD: &str = "some sentences are not checked yet";
 
@@ -348,12 +355,38 @@ async fn all_unfinished(db: &MemoryDB) -> Result<AllUnfinished, WenlanError> {
         .unwrap_or_default())
 }
 
+async fn all_changed(db: &MemoryDB) -> Result<Changed, WenlanError> {
+    Ok(db
+        .get_app_metadata(CHANGED_KEY)
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default())
+}
+
+/// Remember that this memory changed this sentence of the page.
+async fn note_changed(
+    db: &MemoryDB,
+    page_id: &str,
+    memory_id: &str,
+    hash: &str,
+) -> Result<(), WenlanError> {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut all = all_changed(db).await?;
+    all.entry(page_id.to_string())
+        .or_default()
+        .push((memory_id.to_string(), hash.to_string()));
+    db.set_app_metadata(CHANGED_KEY, &serde_json::to_string(&all)?)
+        .await
+}
+
+/// Both notes above are read, changed and written back whole.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn set_unfinished(
     db: &MemoryDB,
     page_id: &str,
     unfinished: Option<Unfinished>,
 ) -> Result<(), WenlanError> {
-    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE_AT_A_TIME.lock().await;
     let mut all = all_unfinished(db).await?;
     match unfinished {
@@ -435,7 +468,9 @@ pub async fn settle_next_replaced_page(
         let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
             continue;
         };
-        if let Some(report) = settle_page(db, &page.id, &[], model, knowledge_path).await? {
+        if let Some(report) =
+            Box::pin(settle_page(db, &page.id, &[], model, knowledge_path)).await?
+        {
             return Ok(Some(report));
         }
     }
@@ -473,7 +508,7 @@ pub async fn settle_next_unfinished_page(
         let Some(_hold) = crate::steep::hold_for_automatic(db, id) else {
             continue;
         };
-        match settle_page(db, id, &[], model, knowledge_path).await? {
+        match Box::pin(settle_page(db, id, &[], model, knowledge_path)).await? {
             Some(report) => return Ok(Some(report)),
             // Tried and to be tried again: it also waits for a rewrite.
             None if due_later(db, id, now).await? => {}
@@ -569,7 +604,9 @@ async fn fix_closest_pages(
             try_again(db, &page.id, waiting.revision, waiting.points, 0).await?;
             continue;
         };
-        if let Some(done) = settle_page(db, &page.id, &points, model, knowledge_path).await? {
+        if let Some(done) =
+            Box::pin(settle_page(db, &page.id, &points, model, knowledge_path)).await?
+        {
             report.changed += done.changed;
             report.proposed += done.proposed;
             report.staged += done.staged;
@@ -690,7 +727,14 @@ pub async fn fix_page(
         .iter()
         .filter(|s| !s.text.starts_with('#'))
         .collect();
-    let points: Vec<&SettledPoint> = points.iter().collect();
+    // A sentence this point changed is back: someone undid that.
+    let changed = all_changed(db).await?.remove(&page.id).unwrap_or_default();
+    let undone = |point: &SettledPoint| {
+        changed.iter().any(|(memory, hash)| {
+            *memory == point.memory_id && shown.iter().any(|s| s.hash == *hash)
+        })
+    };
+    let points: Vec<&SettledPoint> = points.iter().filter(|p| !undone(p)).collect();
     // What the model is shown, and the only thing its answer is checked
     // against. What is too long for it is left out whole rather than cut, so a
     // replacement never drops text the model did not see.
@@ -796,6 +840,7 @@ pub async fn fix_page(
                 version = next;
                 report.changed += 1;
                 waiting -= 1;
+                note_changed(db, &page.id, &point.memory_id, &sentence.hash).await?;
             }
             Ok(InPlace::Moved) => {
                 log::warn!(
@@ -945,7 +990,9 @@ async fn change_in_place(
     if !sources.iter().any(|id| id == memory_id) {
         sources.push(memory_id.to_string());
     }
-    let result = crate::post_write::update_page(
+    // Boxed: a page write is deep, and the refresh that gets here is too. On a
+    // worker thread's 2 MB stack a debug build ran out.
+    let result = Box::pin(crate::post_write::update_page(
         db,
         page_id,
         UpdatePageRequest {
@@ -959,7 +1006,7 @@ async fn change_in_place(
         false,
         knowledge_path,
         citations,
-    )
+    ))
     .await
     .map_err(|e| e.to_string())?;
     if result.wrote {

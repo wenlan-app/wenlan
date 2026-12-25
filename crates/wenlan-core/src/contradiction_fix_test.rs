@@ -99,15 +99,23 @@ async fn page(db: &MemoryDB) {
 
 /// Run the automatic refresh until it has nothing more to do.
 async fn refresh(db: &MemoryDB, reply: &'static str) -> Vec<String> {
+    // With a pages folder, as the daemon runs it: writing the page's file is
+    // the deepest call there is.
+    let pages = tempfile::tempdir().unwrap();
     let model = Arc::new(Model {
         reply,
         checks: Mutex::default(),
     });
     let llm: Arc<dyn LlmProvider> = model.clone();
     for _ in 0..8 {
-        run_redistill_page_slice(db, Some(&llm), &PromptRegistry::default(), None)
-            .await
-            .unwrap();
+        run_redistill_page_slice(
+            db,
+            Some(&llm),
+            &PromptRegistry::default(),
+            Some(pages.path()),
+        )
+        .await
+        .unwrap();
     }
     let checks = model.checks.lock().unwrap().clone();
     checks
@@ -698,4 +706,108 @@ async fn a_page_in_no_space_gets_its_suggestion() {
         .unwrap()
         .unwrap();
     assert_eq!((report.proposed, report.left), (1, 0));
+}
+
+/// The person's own save of the whole page.
+async fn hand_edit(db: &MemoryDB, content: &str) {
+    let version = db.get_page("page_a").await.unwrap().unwrap().version;
+    let req = super::UpdatePageRequest {
+        content: content.into(),
+        source_memory_ids: vec![],
+        expected_version: Some(version),
+        caller_id: None,
+        operation_id: None,
+    };
+    crate::post_write::update_page_preserving_sources(db, "page_a", req, "manual_edit", None)
+        .await
+        .unwrap();
+}
+
+/// Check the page against this decision again, as a page that still waited.
+async fn check_again(db: &MemoryDB) -> Vec<String> {
+    let waits = super::Unfinished {
+        points: vec!["new".into()],
+        after: Some(0),
+        ..Default::default()
+    };
+    super::set_unfinished(db, "page_a", Some(waits))
+        .await
+        .unwrap();
+    refresh(db, ANSWER).await
+}
+
+async fn proposals(db: &MemoryDB) -> Vec<wenlan_types::authorship::SentenceProposal> {
+    let sentences = crate::sentences::page_sentences(db, "page_a").await;
+    sentences.unwrap().proposals
+}
+
+/// Someone puts the old text back while the page still waits to be checked
+/// against the same decision again.
+#[tokio::test]
+async fn ux_hand_7_a_change_that_was_undone_is_not_made_again() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    refresh(&db, ANSWER).await;
+    let changed = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(changed.content, FIXED);
+    hand_edit(&db, BODY).await;
+
+    assert!(check_again(&db).await.is_empty());
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert!(proposals(&db).await.is_empty());
+    assert!(super::all_unfinished(&db).await.unwrap().is_empty());
+}
+
+/// The same for a sentence of the person's own, changed with their yes.
+#[tokio::test]
+async fn an_accepted_suggestion_that_was_undone_is_not_made_again() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let mine = BODY.replace("the living library", "a living library");
+    hand_edit(&db, &mine).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    check_again(&db).await;
+    let waiting = proposals(&db).await;
+    assert_eq!(waiting.len(), 1);
+    crate::sentences::accept_sentence_proposal(&db, "page_a", &waiting[0].id, None, None)
+        .await
+        .unwrap();
+    let accepted = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(accepted.content, FIXED);
+    hand_edit(&db, &mine).await;
+
+    check_again(&db).await;
+
+    assert!(proposals(&db).await.is_empty());
+}
+
+/// The daemon runs these refreshes on a worker thread with 2 MB of stack, below
+/// frames of its own. A debug build once ran out there while it changed a page.
+#[test]
+fn fixing_a_page_leaves_room_on_a_worker_threads_stack() {
+    std::thread::Builder::new()
+        .stack_size(1400 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let (db, _dir) = test_db().await;
+                    page(&db).await;
+                    let text = "The banner says one brain for you.";
+                    save(&db, "new", text, "decision", Some("old")).await;
+                    refresh(&db, ANSWER).await;
+                    let after = db.get_page("page_a").await.unwrap().unwrap();
+                    assert_eq!(after.content, FIXED);
+                })
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

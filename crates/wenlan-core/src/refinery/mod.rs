@@ -682,7 +682,14 @@ pub async fn run_periodic_steep_phase_with_api(
         let compile_llm =
             resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
         let started = std::time::Instant::now();
-        return match run_redistill_page_slice(db, compile_llm, prompts, knowledge_path).await {
+        return match Box::pin(run_redistill_page_slice(
+            db,
+            compile_llm,
+            prompts,
+            knowledge_path,
+        ))
+        .await
+        {
             Ok(slice) => {
                 let refreshed = slice.items_processed;
                 let (nudge, headline) = classify_redistill(refreshed);
@@ -1184,7 +1191,8 @@ async fn run_periodic_steep_with_api_scope(
                 log::info!("[re-distill] queued {enqueued} pages with changed explicit sources");
             }
             // Re-distill every explicitly stale page through the single CAS writer.
-            let stale = re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref).await?;
+            let stale =
+                Box::pin(re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref)).await?;
             let count = stale;
             let (nudge, headline) = classify_redistill(count);
             Ok(PhaseOutput {
@@ -1528,15 +1536,21 @@ pub(crate) async fn re_distill_stale_pages(
     let mut recompiled = 0usize;
     // A changed decision does not wait behind whole rewrites, which can take
     // a long time (UX-HAND-7).
-    while let Some(report) =
-        crate::contradiction_fix::fix_pages_for_next_decision(db, llm_ref.as_ref(), knowledge_path)
-            .await?
+    while let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
     {
         recompiled += usize::from(report.did_something());
     }
-    while let Some(report) =
-        crate::contradiction_fix::settle_next_replaced_page(db, llm_ref.as_ref(), knowledge_path)
-            .await?
+    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
     {
         recompiled += usize::from(report.did_something());
     }
@@ -1615,9 +1629,12 @@ pub(crate) async fn re_distill_stale_pages(
         }
     }
 
-    while let Some(report) =
-        crate::contradiction_fix::settle_next_unfinished_page(db, llm_ref.as_ref(), knowledge_path)
-            .await?
+    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
     {
         recompiled += usize::from(report.did_something());
     }
@@ -1636,7 +1653,15 @@ async fn settled_by_sentence(
     page: &crate::pages::Page,
     knowledge_path: Option<&std::path::Path>,
 ) -> Option<crate::contradiction_fix::FixReport> {
-    match crate::contradiction_fix::settle_page(db, &page.id, &[], llm, knowledge_path).await {
+    match Box::pin(crate::contradiction_fix::settle_page(
+        db,
+        &page.id,
+        &[],
+        llm,
+        knowledge_path,
+    ))
+    .await
+    {
         Ok(done) => done,
         Err(error) => {
             log::warn!(
@@ -1754,15 +1779,21 @@ pub async fn run_redistill_page_slice(
         });
     };
 
-    if let Some(report) =
-        crate::contradiction_fix::fix_pages_for_next_decision(db, provider.as_ref(), knowledge_path)
-            .await?
+    if let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
     {
         return Ok(contradiction_fix_slice(&report));
     }
-    if let Some(report) =
-        crate::contradiction_fix::settle_next_replaced_page(db, provider.as_ref(), knowledge_path)
-            .await?
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
     {
         return Ok(contradiction_fix_slice(&report));
     }
@@ -1850,9 +1881,12 @@ pub async fn run_redistill_page_slice(
         };
     }
 
-    if let Some(report) =
-        crate::contradiction_fix::settle_next_unfinished_page(db, provider.as_ref(), knowledge_path)
-            .await?
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
     {
         return Ok(contradiction_fix_slice(&report));
     }
