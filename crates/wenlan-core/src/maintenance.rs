@@ -339,12 +339,14 @@ pub async fn run_maintenance_stage_slice(
         }
         MaintenanceStage::StalePage => {
             let cursor = load_maintenance_stale_cursor(db).await?;
+            let mut before = cursor.clone();
             let page = match db
                 .get_stale_page_after("source_updated", cursor.as_ref())
                 .await?
             {
                 Some(page) => Some(page),
                 None if cursor.is_some() => {
+                    before = None;
                     persist_maintenance_stale_cursor(db, None).await?;
                     db.get_stale_page_after("source_updated", None).await?
                 }
@@ -409,6 +411,12 @@ pub async fn run_maintenance_stage_slice(
                             } else {
                                 result.stale_machine_refreshed = usize::from(outcome.wrote);
                             }
+                        }
+                        Ok(outcome) if outcome.reading => {
+                            // The same page next, until its long source is read.
+                            persist_maintenance_stale_cursor(db, before.as_ref()).await?;
+                            progressed = true;
+                            more = true;
                         }
                         Ok(_) => retryable = true,
                         Err(error) => {

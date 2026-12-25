@@ -1405,6 +1405,9 @@ pub struct RefreshOutcome {
     /// `pages.refresh_blocked_reason` so page reads can surface it; `None` on
     /// every other outcome, including the other no-op early returns.
     pub discard_reason: Option<String>,
+    /// Nothing was written yet: this turn read part of a long source and its
+    /// model calls ran out. The next one goes on from there.
+    pub reading: bool,
 }
 
 pub(crate) const AUTOMATIC_PAGE_REFRESH_SOURCE_CAP: usize = 64;
@@ -1483,6 +1486,8 @@ pub(crate) enum CandidateOutcome {
     Verified(CandidateSynthesis),
     /// Per-claim verification failed its gate; nothing was written.
     Discarded { discard_reason: String },
+    /// The model calls ran out while reading long sources; what was read is kept.
+    Reading,
     /// No synthesis attempted: empty source list, all sources orphaned, or
     /// empty LLM output.
     Unavailable,
@@ -1566,24 +1571,57 @@ const REFRESH_SOURCE_NOTES_MAX_TOKENS: u32 = 512;
 
 const REFRESH_SOURCE_NOTHING_RELEVANT: &str = "(nothing relevant)";
 
+/// The notes of one page's source parts, by the request that gave them.
+type PartNotes = BTreeMap<String, String>;
+
+/// Notes a turn that ran out of model calls leaves for the next one: a
+/// background turn may make one call, and a long source takes several. A
+/// page's notes are gone once it is written, or with the process.
+static NOTES_SO_FAR: std::sync::Mutex<PartNotes> = std::sync::Mutex::new(BTreeMap::new());
+
+fn notes_so_far() -> std::sync::MutexGuard<'static, PartNotes> {
+    NOTES_SO_FAR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn keep_for_next_turn(notes: PartNotes) {
+    let mut kept = notes_so_far();
+    // Room for a few pages; the notes of one that changed are never asked for.
+    if kept.len() + notes.len() > 4 * REFRESH_SOURCE_PART_CALL_CAP {
+        kept.clear();
+    }
+    kept.extend(notes);
+}
+
+/// What reading a page's long sources came to.
+enum SourcesRead {
+    /// They fit the prompt now. Holds the notes, and whether some are new.
+    Fit(PartNotes, bool),
+    /// No model call was left; the notes are kept for the next turn.
+    Reading,
+    /// They can't be made to fit, and why.
+    TooLong(String),
+}
+
 /// Replace the longest sources in `sources` with in-order notes of their facts
 /// until the writer's prompt fits `input_budget`. `fixed_bytes` is every prompt
-/// byte that is not source text. Returns `Ok(Err(reason))` when the sources
-/// cannot be made to fit; model errors other than an oversized input propagate.
+/// byte that is not source text. Model errors other than an oversized input
+/// propagate.
 async fn read_long_sources_in_parts(
     llm: &dyn LlmProvider,
     topic: &str,
     sources: &mut [crate::citations::NumberedSource],
     fixed_bytes: usize,
     input_budget: usize,
-) -> Result<Result<(), String>, WenlanError> {
+) -> Result<SourcesRead, WenlanError> {
     let notes_prompt = crate::prompts::defaults::REFRESH_SOURCE_NOTES;
     // A part, its framing and the notes prompt must fit the same budget; keep
     // a quarter spare because the byte estimate is not the model's tokenizer.
     let framing_bytes = notes_prompt.len() + topic.len() + 96;
     let part_bytes = input_budget.saturating_mul(3).saturating_sub(framing_bytes) / 4 * 3;
     if part_bytes < 1_024 {
-        return Ok(Err(format!(
+        return Ok(SourcesRead::TooLong(format!(
             "source context exceeds model input budget (limit {input_budget} tokens is too small to read long sources in parts)"
         )));
     }
@@ -1594,13 +1632,15 @@ async fn read_long_sources_in_parts(
     let mut longest_first: Vec<usize> = (0..sources.len()).collect();
     longest_first.sort_by_key(|&i| std::cmp::Reverse(sources[i].text.len()));
     let mut calls = 0usize;
+    let mut read = PartNotes::new();
+    let mut new = false;
     for i in longest_first {
         if fits(sources) {
             break;
         }
         let parts = split_source_parts(&sources[i].text, part_bytes);
         if calls + parts.len() > REFRESH_SOURCE_PART_CALL_CAP {
-            return Ok(Err(format!(
+            return Ok(SourcesRead::TooLong(format!(
                 "source context exceeds model input budget and is too long to read in parts (more than {REFRESH_SOURCE_PART_CALL_CAP} parts; limit {input_budget} tokens)"
             )));
         }
@@ -1613,34 +1653,46 @@ async fn read_long_sources_in_parts(
                 parts.len(),
                 sources[i].index
             );
-            let raw = match llm
-                .generate(LlmRequest {
-                    system_prompt: Some(notes_prompt.to_string()),
-                    user_prompt,
-                    max_tokens: llm
-                        .recommended_max_output()
-                        .min(REFRESH_SOURCE_NOTES_MAX_TOKENS),
-                    temperature: 0.1,
-                    label: Some("refresh_source_notes".into()),
-                    timeout_secs: Some(crate::llm_provider::PAGE_OUTPUT_TIMEOUT_SECS),
-                })
-                .await
-            {
-                Ok(raw) => raw,
-                Err(error @ LlmError::InputContextTooLarge { .. }) => {
-                    return Ok(Err(format!(
-                        "source context exceeds model input budget ({error})"
-                    )));
-                }
-                Err(error) => {
-                    return Err(WenlanError::Llm(format!(
-                        "refresh_source_notes LLM: {error}"
-                    )))
-                }
+            let part_key = format!("{}\n{user_prompt}", llm.model_id());
+            let known = notes_so_far().get(&part_key).cloned();
+            let part_notes = match known {
+                Some(notes) => notes,
+                None => match llm
+                    .generate(LlmRequest {
+                        system_prompt: Some(notes_prompt.to_string()),
+                        user_prompt,
+                        max_tokens: llm
+                            .recommended_max_output()
+                            .min(REFRESH_SOURCE_NOTES_MAX_TOKENS),
+                        temperature: 0.1,
+                        label: Some("refresh_source_notes".into()),
+                        timeout_secs: Some(crate::llm_provider::PAGE_OUTPUT_TIMEOUT_SECS),
+                    })
+                    .await
+                {
+                    Ok(raw) => {
+                        new = true;
+                        crate::llm_provider::strip_think_tags(&raw)
+                            .trim()
+                            .to_string()
+                    }
+                    Err(LlmError::NotAvailable) if new => {
+                        keep_for_next_turn(read);
+                        return Ok(SourcesRead::Reading);
+                    }
+                    Err(error @ LlmError::InputContextTooLarge { .. }) => {
+                        return Ok(SourcesRead::TooLong(format!(
+                            "source context exceeds model input budget ({error})"
+                        )));
+                    }
+                    Err(error) => {
+                        return Err(WenlanError::Llm(format!(
+                            "refresh_source_notes LLM: {error}"
+                        )))
+                    }
+                },
             };
-            let part_notes = crate::llm_provider::strip_think_tags(&raw)
-                .trim()
-                .to_string();
+            read.insert(part_key, part_notes.clone());
             if !part_notes.is_empty() && part_notes != REFRESH_SOURCE_NOTHING_RELEVANT {
                 notes.push(part_notes);
             }
@@ -1668,9 +1720,9 @@ async fn read_long_sources_in_parts(
         };
     }
     if fits(sources) {
-        Ok(Ok(()))
+        Ok(SourcesRead::Fit(read, new))
     } else {
-        Ok(Err(format!(
+        Ok(SourcesRead::TooLong(format!(
             "source context exceeds model input budget even after reading long sources in parts (limit {input_budget} tokens)"
         )))
     }
@@ -1853,11 +1905,12 @@ pub(crate) async fn synthesize_candidate_body(
     // guard. When the complete sources do not fit, the longest ones are read
     // in parts and the writer gets their facts in order; the citation check
     // still reads every source in full. Never silently drop a source's tail.
+    let mut read = None;
     if estimate_prompt_tokens(system_prompt, &user_prompt) > input_budget {
         let source_bytes: usize = numbered.iter().map(|source| source.text.len()).sum();
         let fixed_bytes = system_prompt.len() + user_prompt.len() - source_bytes;
         let mut prompt_sources = numbered.clone();
-        if let Err(discard_reason) = read_long_sources_in_parts(
+        match read_long_sources_in_parts(
             llm.as_ref(),
             &capped_topic,
             &mut prompt_sources,
@@ -1866,8 +1919,17 @@ pub(crate) async fn synthesize_candidate_body(
         )
         .await?
         {
-            log::warn!("[refresh] page '{title}': {discard_reason}");
-            return Ok(CandidateOutcome::Discarded { discard_reason });
+            SourcesRead::Fit(notes, new) => read = Some((notes, new)),
+            SourcesRead::Reading => {
+                log::info!(
+                    "[refresh] page '{title}': read part of a long source, goes on next turn"
+                );
+                return Ok(CandidateOutcome::Reading);
+            }
+            SourcesRead::TooLong(discard_reason) => {
+                log::warn!("[refresh] page '{title}': {discard_reason}");
+                return Ok(CandidateOutcome::Discarded { discard_reason });
+            }
         }
         let memories_block = refresh_memories_block(&prompt_sources, &basis_block);
         user_prompt = format!("{titles_hint}Topic: {capped_topic}\n\n{memories_block}");
@@ -1898,8 +1960,16 @@ pub(crate) async fn synthesize_candidate_body(
                 discard_reason: format!("source context exceeds model input budget ({error})"),
             });
         }
+        Err(LlmError::NotAvailable) if matches!(read, Some((_, true))) => {
+            // The last part took this turn's call; the next one writes.
+            keep_for_next_turn(read.map(|(notes, _)| notes).unwrap_or_default());
+            return Ok(CandidateOutcome::Reading);
+        }
         Err(error) => return Err(WenlanError::Llm(format!("refresh_page LLM: {error}"))),
     };
+    if let Some((notes, _)) = read {
+        notes_so_far().retain(|part, _| !notes.contains_key(part));
+    }
 
     let body = crate::llm_provider::strip_think_tags(&raw)
         .trim()
@@ -2091,6 +2161,19 @@ async fn refresh_page_with_prompt(
     .await?
     {
         CandidateOutcome::Unavailable => return Ok(RefreshOutcome::default()),
+        // A person who asked is told; only the background has a next turn.
+        CandidateOutcome::Reading if reason != RefreshReason::SourceChanged => {
+            return Err(WenlanError::Llm(format!(
+                "refresh_page LLM: {}",
+                LlmError::NotAvailable
+            )));
+        }
+        CandidateOutcome::Reading => {
+            return Ok(RefreshOutcome {
+                reading: true,
+                ..RefreshOutcome::default()
+            })
+        }
         CandidateOutcome::Discarded { discard_reason } => {
             return record_refresh_discard(db, page_id, &page_fence, discard_reason).await;
         }
@@ -2270,6 +2353,7 @@ async fn refresh_page_with_prompt(
         acknowledged: result.acknowledged || settled,
         revision_card_id: result.revision_card_id,
         discard_reason: None,
+        reading: false,
     })
 }
 
@@ -3791,6 +3875,8 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         page_body: String,
         input_limit: usize,
         calls: Mutex<Vec<(String, String)>>,
+        /// Calls left this turn.
+        left: std::sync::atomic::AtomicUsize,
     }
 
     impl PartsReadingProvider {
@@ -3800,6 +3886,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
                 page_body: page_body.into(),
                 input_limit,
                 calls: Mutex::new(Vec::new()),
+                left: usize::MAX.into(),
             }
         }
 
@@ -3817,6 +3904,11 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
     #[async_trait::async_trait]
     impl LlmProvider for PartsReadingProvider {
         async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.left.load(SeqCst) == 0 {
+                return Err(LlmError::NotAvailable);
+            }
+            self.left.fetch_sub(1, SeqCst);
             let label = request.label.clone().unwrap_or_default();
             let estimated = request
                 .system_prompt
@@ -3981,6 +4073,63 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             }),
             "the citation is still checked against the complete source"
         );
+    }
+
+    /// A background turn may make one model call: each reads the next part of
+    /// a long source, and the last one writes the page.
+    #[tokio::test]
+    async fn a_long_source_is_read_over_several_background_turns() {
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let fact = "The latest review on October 22 confirms Birch Atlas remains in Oslo.";
+        let background = "Birch background notes retain the setup record.\n".repeat(240);
+        insert_long_folder_source_page(
+            &db,
+            "page_turns",
+            "folder-docs::birch.md",
+            format!("{background}{fact}\n"),
+        )
+        .await;
+        db.set_page_stale("page_turns", "source_updated")
+            .await
+            .unwrap();
+        let provider = Arc::new(PartsReadingProvider::new(
+            fact,
+            format!("{fact} [1]"),
+            1_500,
+        ));
+        let llm: Arc<dyn LlmProvider> = provider.clone();
+        let mut turns = 0;
+        loop {
+            provider.left.store(1, std::sync::atomic::Ordering::SeqCst);
+            let report = crate::refinery::run_redistill_page_slice(
+                &db,
+                Some(&llm),
+                &PromptRegistry::default(),
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(report.progressed, "{report:?}");
+            turns += 1;
+            if report.items_processed == 1 {
+                break;
+            }
+            assert!(turns < REFRESH_SOURCE_PART_CALL_CAP, "{report:?}");
+        }
+        let parts = provider.calls_labelled("refresh_source_notes");
+        assert!(parts.len() > 1);
+        assert_eq!(
+            parts
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            parts.len(),
+            "no part is read twice"
+        );
+        assert_eq!(turns, parts.len() + 1);
+        let page = db.get_page("page_turns").await.unwrap().unwrap();
+        assert!(page.content.contains(fact));
+        assert!(!notes_so_far().keys().any(|part| part.contains("Birch")));
     }
 
     #[tokio::test]

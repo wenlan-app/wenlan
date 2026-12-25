@@ -1772,12 +1772,14 @@ pub async fn run_redistill_page_slice(
     }
 
     let cursor = load_background_stale_cursor(db).await;
+    let mut before = cursor.clone();
     let selected = match db
         .get_stale_page_after("source_updated", cursor.as_ref())
         .await?
     {
         Some(page) => Some(page),
         None if cursor.is_some() => {
+            before = None;
             persist_background_stale_cursor(db, None).await?;
             db.get_stale_page_after("source_updated", None).await?
         }
@@ -1832,6 +1834,16 @@ pub async fn run_redistill_page_slice(
                 more: true,
                 ..RedistillSliceReport::default()
             }),
+            Ok(outcome) if outcome.reading => {
+                // The same page next, until its long source is read.
+                persist_background_stale_cursor(db, before.as_ref()).await?;
+                Ok(RedistillSliceReport {
+                    selected: true,
+                    progressed: true,
+                    more: true,
+                    ..RedistillSliceReport::default()
+                })
+            }
             Ok(_) => Ok(RedistillSliceReport {
                 selected: true,
                 more: true,
@@ -1954,6 +1966,13 @@ pub async fn run_redistill_page_slice(
             selected: true,
             progressed: true,
             items_processed: 1,
+            more: true,
+            ..RedistillSliceReport::default()
+        }),
+        // It is marked stale by now, so the next turns go on with it above.
+        Ok(outcome) if outcome.reading => Ok(RedistillSliceReport {
+            selected: true,
+            progressed: true,
             more: true,
             ..RedistillSliceReport::default()
         }),
