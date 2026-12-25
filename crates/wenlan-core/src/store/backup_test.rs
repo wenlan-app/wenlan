@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use crate::store::export::tests::fixture;
+
+/// A tool's own settings, as the rules store keeps them.
+const SIGN_IN: &str = r#"{"sessionToken":"fixture-live-value"}"#;
+/// A stored skill's script with a commit id, which is no key.
+const SKILL: &str = "// From 3f2a9c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b.";
+/// Where these are stored.
+const SKILL_FILE: &str =
+    "personal-blobs/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const OLD_SKILL_FILE: &str =
+    "personal-blobs/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+const UNFINISHED_SKILL_FILE: &str =
+    "personal-blobs/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4";
+const SIGN_IN_FILE: &str =
+    "personal-blobs/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+const DAY: i64 = 24 * 60 * 60;
+const NOON: i64 = 1_700_000_000;
+
+/// The export fixture's library in its data folder, with rules, skills, a
+/// key and settings around it.
+struct Library {
+    db: Option<MemoryDB>,
+    places: Places,
+    _root: tempfile::TempDir,
+}
+
+fn put(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+impl Library {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let places = Places {
+            data: root.path().join("wenlan"),
+            home: root.path().join("home"),
+            pages: root.path().join("home/pages"),
+            backups: root.path().join("wenlan-backups"),
+        };
+        let (source, _dir) = fixture().await;
+        std::fs::create_dir_all(places.data.join("memorydb")).unwrap();
+        source
+            .online_backup(&places.data.join(DATABASE))
+            .await
+            .unwrap();
+        put(&places.pages.join("a-page.md"), "as it was");
+        put(&places.pages.join(".git/HEAD"), "their own history");
+        put(&places.home.join("rules/rules.md"), "Reply in English.");
+        put(&places.home.join("skills/review/SKILL.md"), "Review it.");
+        put(&places.data.join("originals/chat.json"), "{}");
+        put(
+            &places.data.join("rulesync/personal.json"),
+            &serde_json::json!({"format": 3, "state": {
+                "master": {"skills": {"review": {"run.js": SKILL_FILE.split_once('/').unwrap().1}}},
+                "backup": {
+                    "settings.json": SIGN_IN_FILE.split_once('/').unwrap().1,
+                    ".claude/skills\\review\\old.js": OLD_SKILL_FILE.split_once('/').unwrap().1,
+                },
+                "recovery_issues": {".codex/skills/review/run.js": "changed"},
+                "pending": [{
+                    "path": ".codex/skills/review/run.js",
+                    "seen": UNFINISHED_SKILL_FILE.split_once('/').unwrap().1,
+                }],
+            }})
+            .to_string(),
+        );
+        put(&places.data.join("rulesync").join(SKILL_FILE), SKILL);
+        put(&places.data.join("rulesync").join(OLD_SKILL_FILE), SKILL);
+        put(
+            &places.data.join("rulesync").join(UNFINISHED_SKILL_FILE),
+            SKILL,
+        );
+        put(&places.data.join("rulesync").join(SIGN_IN_FILE), SIGN_IN);
+        put(
+            &places.data.join("rulesync/personal-displaced/1/0.previous"),
+            SIGN_IN,
+        );
+        put(
+            &places.data.join("rulesync/skills-removed/1/files/.env"),
+            SIGN_IN,
+        );
+        put(&places.data.join("rulesync/settings-hmac.key"), "secret");
+        put(&places.data.join("config.json"), "secret");
+        put(&places.data.join("person.key"), "secret");
+        let mut library = Self {
+            db: None,
+            places,
+            _root: root,
+        };
+        library.open().await;
+        library
+    }
+
+    async fn open(&mut self) {
+        self.db = Some(
+            MemoryDB::new_with_embedding_recovery(
+                &self.places.data.join("memorydb"),
+                std::sync::Arc::new(crate::events::NoopEmitter),
+                crate::db::MemoryEmbeddingRecovery::Deferred,
+            )
+            .await
+            .unwrap(),
+        );
+    }
+
+    async fn take(&self, now: i64) -> Result<Backup, WenlanError> {
+        take(self.db.as_ref().unwrap(), &self.places, now).await
+    }
+
+    async fn counts(&self) -> (usize, usize) {
+        let (pages, heads) = self
+            .db
+            .as_ref()
+            .unwrap()
+            .export_content_heads()
+            .await
+            .unwrap();
+        (pages, heads.len())
+    }
+
+    /// What the damage in these tests looks like: the database is not a
+    /// database, and files around it changed, went or came.
+    fn damage(&mut self) {
+        self.db = None;
+        put(&self.places.data.join(DATABASE), "not a database");
+        put(&self.places.pages.join("a-page.md"), "scrambled");
+        put(&self.places.data.join("files-mirror/log/1"), "later writes");
+        put(&self.places.home.join("skills/later/SKILL.md"), "Later.");
+        std::fs::remove_dir_all(self.places.home.join("rules")).unwrap();
+        put(&self.places.data.join("config.json"), "newer secret");
+    }
+}
+
+fn no_secret_in(dir: &Path) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            no_secret_in(&entry.path());
+        } else if entry.metadata().unwrap().len() < 100 {
+            let text = std::fs::read(entry.path()).unwrap();
+            for secret in ["secret", SIGN_IN] {
+                assert_ne!(text, secret.as_bytes(), "{}", entry.path().display());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone() {
+    let mut library = Library::new().await;
+    let whole = library.counts().await;
+    assert!(whole.0 > 0 && whole.1 > 0);
+    let backup = library.take(NOON).await.unwrap();
+    assert_eq!((backup.pages, backup.memories), whole);
+    no_secret_in(&backup.dir);
+
+    library.damage();
+    let places = library.places.clone();
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+
+    library.open().await;
+    assert_eq!(library.counts().await, whole);
+    assert_eq!(read(&places.pages.join("a-page.md")), "as it was");
+    assert_eq!(
+        read(&places.home.join("rules/rules.md")),
+        "Reply in English."
+    );
+    assert!(!places.home.join("skills/later").exists());
+    // Its log would put the later writes back.
+    assert!(!places.data.join("files-mirror").exists());
+    assert_eq!(read(&places.pages.join(".git/HEAD")), "their own history");
+    assert!(!backup.dir.join("pages/.git").exists());
+    // This computer's own key and settings are not part of a backup.
+    assert_eq!(
+        read(&places.data.join("rulesync/settings-hmac.key")),
+        "secret"
+    );
+    assert_eq!(read(&places.data.join("config.json")), "newer secret");
+    assert!(!done.rules_need_a_new_start);
+    for kept in [
+        SIGN_IN_FILE,
+        "personal-displaced/1/0.previous",
+        "skills-removed/1/files/.env",
+    ] {
+        assert_eq!(read(&places.data.join("rulesync").join(kept)), SIGN_IN);
+    }
+    assert!(unfinished(&places.data).is_none());
+
+    // What was there is kept, in a folder that is itself offered.
+    let kept = list(&places.backups)
+        .into_iter()
+        .find(|backup| backup.before_restore)
+        .unwrap();
+    assert_eq!(kept.dir, done.before_restore);
+    assert_eq!(read(&kept.dir.join("pages/a-page.md")), "scrambled");
+    assert_eq!(read(&kept.dir.join("home/skills/later/SKILL.md")), "Later.");
+
+    // Undone as it was, the damage included.
+    library.db = None;
+    restore(&places, &kept, NOON + 2 * DAY).await.unwrap();
+    assert_eq!(read(&places.data.join(DATABASE)), "not a database");
+    assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_pages_folder_is_copied_and_put_back_behind_its_link() {
+    let mut library = Library::new().await;
+    let places = library.places.clone();
+    let vault = places.home.join("vault");
+    std::fs::rename(&places.pages, &vault).unwrap();
+    std::os::unix::fs::symlink("vault", &places.pages).unwrap();
+    let backup = library.take(NOON).await.unwrap();
+    assert_eq!(read(&backup.dir.join("pages/a-page.md")), "as it was");
+    library.damage();
+    restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert!(places.pages.is_symlink());
+    assert_eq!(read(&vault.join("a-page.md")), "as it was");
+}
+
+#[tokio::test]
+async fn going_back_can_be_undone() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.db = None;
+    let places = library.places.clone();
+    put(&places.pages.join("a-page.md"), "a later edit");
+    restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert_eq!(read(&places.pages.join("a-page.md")), "as it was");
+
+    let kept = list(&places.backups)
+        .into_iter()
+        .find(|backup| backup.before_restore)
+        .unwrap();
+    restore(&places, &kept, NOON + DAY + 1).await.unwrap();
+    assert_eq!(read(&places.pages.join("a-page.md")), "a later edit");
+}
+
+#[tokio::test]
+async fn lost_rules_come_back_and_a_file_that_is_in_no_backup_is_said() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.db = None;
+    let places = library.places.clone();
+    let rules = places.data.join("rulesync");
+    let elsewhere = places.data.join("moved-away");
+    std::fs::rename(&rules, &elsewhere).unwrap();
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert_eq!(read(&rules.join(SKILL_FILE)), SKILL);
+    assert_eq!(read(&rules.join(OLD_SKILL_FILE)), SKILL);
+    assert_eq!(read(&rules.join(UNFINISHED_SKILL_FILE)), SKILL);
+    assert!(!rules.join(SIGN_IN_FILE).exists());
+    assert!(done.rules_need_a_new_start);
+
+    // A backup from before there were rules moves them aside with their key;
+    // the undo brings both back.
+    std::fs::remove_dir_all(&rules).unwrap();
+    std::fs::rename(&elsewhere, &rules).unwrap();
+    std::fs::remove_dir_all(backup.dir.join("data/rulesync")).unwrap();
+    restore(&places, &backup, NOON + 2 * DAY).await.unwrap();
+    assert!(!rules.exists());
+    // Rules set up anew get a key of their own.
+    put(&rules.join("settings-hmac.key"), "newer secret");
+    let kept = list(&places.backups)
+        .into_iter()
+        .find(|backup| backup.before_restore)
+        .unwrap();
+    restore(&places, &kept, NOON + 3 * DAY).await.unwrap();
+    assert_eq!(read(&rules.join("settings-hmac.key")), "secret");
+    assert_eq!(read(&rules.join(SIGN_IN_FILE)), SIGN_IN);
+}
+
+#[tokio::test]
+async fn a_restore_that_stopped_part_way_is_finished_by_running_it_again() {
+    let mut library = Library::new().await;
+    let whole = library.counts().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.damage();
+    let places = library.places.clone();
+    // As if the computer went off after the pages moved: today's are kept
+    // already, the backup's are in place, and the rest is untouched.
+    let before = "before-restore-then";
+    let kept = places.backups.join(before);
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::rename(&places.pages, kept.join("pages")).unwrap();
+    put(&places.pages.join("a-page.md"), "half of the backup");
+    put(&places.home.join("rules/rules.md"), "from the backup");
+    put(
+        &places.data.join(UNFINISHED_FILE),
+        &serde_json::to_string(&Unfinished {
+            backup: backup.name.clone(),
+            before_restore: before.into(),
+            absent: vec!["home/rules".into()],
+        })
+        .unwrap(),
+    );
+    assert_eq!(unfinished(&places.data).unwrap().backup, backup.name);
+
+    let done = restore(&places, &backup, NOON + DAY).await.unwrap();
+    assert_eq!(done.before_restore, kept);
+    assert_eq!(read(&kept.join("pages/a-page.md")), "scrambled");
+    assert!(!kept.join("home/rules").exists());
+    assert_eq!(read(&places.pages.join("a-page.md")), "as it was");
+    assert_eq!(read(&places.pages.join(".git/HEAD")), "their own history");
+    assert!(unfinished(&places.data).is_none());
+    library.open().await;
+    assert_eq!(library.counts().await, whole);
+}
+
+#[tokio::test]
+async fn a_backup_that_cannot_be_restored_changes_nothing() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.damage();
+    let places = library.places.clone();
+
+    put(&backup.dir.join("data").join(DATABASE), "damaged too");
+    let error = restore(&places, &backup, NOON + DAY).await.unwrap_err();
+    assert!(error.to_string().contains("nothing was changed"), "{error}");
+
+    let mut newer = read_record(&backup.dir).unwrap();
+    newer.schema += 1;
+    write_record(&backup.dir, &newer).unwrap();
+    let error = restore(&places, &backup, NOON + DAY).await.unwrap_err();
+    assert!(error.to_string().contains("newer Wenlan"), "{error}");
+
+    assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
+    assert_eq!(read(&places.data.join(DATABASE)), "not a database");
+    assert!(unfinished(&places.data).is_none());
+    let names: Vec<_> = std::fs::read_dir(&places.home)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(STAGED))
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_swap_puts_every_part_back() {
+    let mut library = Library::new().await;
+    let backup = library.take(NOON).await.unwrap();
+    library.damage();
+    let places = library.places.clone();
+    // A file where the kept database's folder goes stops the swap late.
+    let kept = places
+        .backups
+        .join(format!("{BEFORE_RESTORE}{}", stamp(NOON + DAY)));
+    put(&kept.join("data/memorydb"), "in the way");
+    let error = restore(&places, &backup, NOON + DAY).await.unwrap_err();
+    assert!(error.to_string().contains("as it was"), "{error}");
+    assert_eq!(read(&places.pages.join("a-page.md")), "scrambled");
+    assert_eq!(read(&places.data.join(DATABASE)), "not a database");
+    assert_eq!(read(&places.home.join("skills/later/SKILL.md")), "Later.");
+    assert!(!places.home.join("rules").exists());
+    assert!(unfinished(&places.data).is_none());
+}
+
+#[tokio::test]
+async fn an_unfinished_rules_change_is_not_backed_up() {
+    let library = Library::new().await;
+    put(
+        &library.places.data.join("rulesync/personal.json"),
+        r#"{"format":3,"state":{"pending":[{"path":"x"}],"recovery_issues":{}}}"#,
+    );
+    let error = library.take(NOON).await.unwrap_err();
+    assert!(error.to_string().contains("still running"), "{error}");
+    assert!(list(&library.places.backups).is_empty());
+    assert_eq!(
+        std::fs::read_dir(&library.places.backups).unwrap().count(),
+        0
+    );
+    // One that already failed waits for the person, not for a backup.
+    put(
+        &library.places.data.join("rulesync/personal.json"),
+        r#"{"format":3,"state":{"pending":[{"path":"x"}],"recovery_issues":{"x":"no"}}}"#,
+    );
+    library.take(NOON).await.unwrap();
+}
+
+#[test]
+fn a_week_is_kept_and_a_shrunken_library_pushes_nothing_out() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, day: i64, pages: usize| {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let record = Record {
+            format: FORMAT,
+            taken_at: NOON + day * DAY,
+            schema: 1,
+            pages,
+            memories: 0,
+            bytes: 0,
+            parts: Vec::new(),
+            left_out: Vec::new(),
+        };
+        write_record(&dir, &record).unwrap();
+    };
+    write("before-restore-old", -30, 0);
+    for day in 0..9 {
+        write(&format!("day-{day}"), day, 100);
+    }
+    std::fs::create_dir(root.path().join("unfinished")).unwrap();
+    assert_eq!(prune(root.path()).unwrap(), 2);
+    let names = |backups: Vec<Backup>| -> Vec<String> {
+        backups.into_iter().map(|backup| backup.name).collect()
+    };
+    let left = names(list(root.path()));
+    assert_eq!(left.first().unwrap(), "day-8");
+    assert_eq!(left[KEEP - 1], "day-2");
+    assert_eq!(left.last().unwrap(), "before-restore-old");
+
+    // The library comes back nearly empty: the whole ones stay.
+    for day in 9..20 {
+        write(&format!("day-{day}"), day, 3);
+    }
+    prune(root.path()).unwrap();
+    let left = names(list(root.path()));
+    assert_eq!(left.len(), 1 + KEEP + KEEP);
+    assert!(left.contains(&"day-2".to_string()));
+    assert!(!left.contains(&"day-9".to_string()));
+}

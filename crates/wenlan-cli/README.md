@@ -2363,6 +2363,26 @@ Options:
 - `--find <TEXT>`: List only changes whose name or kind has this text.
 - `--limit <N>`: How many changes to list. Default: `20`.
 
+### `wenlan backup`
+
+See the daily backups of your library, rules and skills, or go back to one.
+
+```text
+wenlan backup [OPTIONS] [COMMAND]
+```
+
+#### `wenlan backup restore`
+
+Put your library, rules and skills back to a backup. What is there now is kept, so you can undo it.
+
+```text
+wenlan backup restore [OPTIONS] [NAME]
+```
+
+Arguments:
+
+- `[NAME]`: A backup's name, as `wenlan backup` lists it. Leave it out for the newest daily one.
+
 ### `wenlan fix`
 
 Ask your Claude Code to fix a few words on one of your pages, as Fix now does in the app.

@@ -5310,6 +5310,26 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
   Qi-Xuan, 2026-12-24 ("OK" to "Show changes first in Activity, with what your tools read behind a filter").
+- **UX-CLI-22** `shipped` Once a day, when something changed, Wenlan keeps a
+  dated backup of the pages, memories, rules and skills, apart from the library.
+  `wenlan backup` lists them; `wenlan backup restore` goes back to the newest or
+  to a named one, also when a damaged library keeps Wenlan from starting. Going
+  back is the person's own: it says what will happen and asks in their terminal,
+  and an AI tool is told the command to pass on. What was there is kept, and the
+  receipt names the command that undoes it. Saved keys, sign-ins and settings are
+  in no backup and stay as they are. A backup that can't be used changes nothing
+  and says why, and a restore that stopped part way keeps the library closed
+  until the same command finishes it. Seven are kept, plus any that hold more
+  than twice as much as the newest, so a library that came back empty never
+  pushes out the whole ones. `wenlan status` names the last one, and why the last
+  try failed when it did. Tests
+  `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
+  `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
+  `a_backup_that_cannot_be_restored_changes_nothing`,
+  `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,
+  `the_list_says_what_there_is_and_how_to_go_back`.
+  原文：card "Yes, in this order"（2026-12-24），item 3 "A daily backup you can
+  restore: one copy a day, and one step to go back".
 
 ## Adding to Wenlan
 

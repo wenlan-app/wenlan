@@ -830,6 +830,31 @@ pub async fn copy_database_file(
     Ok(())
 }
 
+/// Whether `file`, a database nothing has open, passes SQLite's own check.
+/// Leaves no files next to it.
+pub async fn database_file_is_sound(file: &std::path::Path) -> bool {
+    let checked = async {
+        let database = libsql::Builder::new_local(file.to_str()?)
+            .build()
+            .await
+            .ok()?;
+        let mut rows = database
+            .connect()
+            .ok()?
+            .query("PRAGMA integrity_check", ())
+            .await
+            .ok()?;
+        rows.next().await.ok()??.get::<String>(0).ok()
+    }
+    .await;
+    for suffix in ["-wal", "-shm"] {
+        let mut beside = file.as_os_str().to_os_string();
+        beside.push(suffix);
+        let _ = std::fs::remove_file(beside);
+    }
+    checked.as_deref() == Some("ok")
+}
+
 impl MemoryDB {
     /// A read-only view of the database file `db_file` as it was when this
     /// returns: its own connection, `query_only`, inside one read

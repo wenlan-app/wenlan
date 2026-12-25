@@ -34,6 +34,7 @@ pub mod config;
 pub mod contradiction;
 pub mod contradiction_fix;
 pub mod conversation_intake;
+pub mod data_lock;
 pub mod db;
 pub mod decay;
 mod derived_artifact_state;

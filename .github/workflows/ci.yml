@@ -518,6 +518,9 @@ jobs:
             macos:
               # The offline preview uses Unix mode 0700 for its private notes and rollback.
               - 'crates/wenlan-core/examples/preview-page-files.rs'
+              # The daily backup keeps its folder private and swaps files per platform.
+              - 'crates/wenlan-core/src/store/backup.rs'
+              - 'crates/wenlan-core/src/store/backup_test.rs'
               # The rulesync writer has per-platform sandbox, settings path, link and file-swap checks.
               - 'crates/wenlan-cli/tests/rules_cli.rs'
               - 'crates/wenlan-core/src/repo_wiki_project_rules_test.rs'
@@ -735,6 +738,11 @@ jobs:
             windows:
               # Exercise the non-Unix path of the private page-file preview.
               - 'crates/wenlan-core/examples/preview-page-files.rs'
+              # The daily backup keeps its folder private and swaps files per platform.
+              - 'crates/wenlan-core/src/store/backup.rs'
+              - 'crates/wenlan-core/src/store/backup_test.rs'
+              # The data folder lock's sharing rules differ on Windows.
+              - 'crates/wenlan-core/src/data_lock.rs'
               # The rulesync writer has per-platform sandbox, settings path, link and file-swap checks.
               - 'crates/wenlan-cli/tests/rules_cli.rs'
               - 'crates/wenlan-core/src/repo_wiki_project_rules_test.rs'
