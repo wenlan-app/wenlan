@@ -30909,8 +30909,7 @@ impl MemoryDB {
         {
             // Best meaning match (`1.0/rrf_k`) plus a middling word match
             // (0.2). A strong word match weighs up to 1.0 and can reach the cap
-            // of 1.0 below; the order is already set, and other results keep
-            // the score they had when every word match weighed 0.2.
+            // of 1.0 below; the order is already set.
             let theoretical_max_rrf = (1.0 + 0.2) / rrf_k;
             let eff_confirm = scoring.map(|s| s.confirmation_boost).unwrap_or(2.5);
             let eff_space = scoring.map(|s| s.domain_boost).unwrap_or(1.5);

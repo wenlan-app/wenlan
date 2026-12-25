@@ -40651,8 +40651,8 @@ async fn magnitude_fusion_default_off_is_byte_identical() {
 /// max is `fts_weight/rrf_k`, the SAME as the rank-only term — so this is NOT
 /// "FTS dominates"; it's "the FTS channel's internal magnitude signal
 /// differentiates strong vs weak". With the flag OFF, the rank-only term
-/// `fts_weight/(rrf_k+rank)` barely separates them (rrf_k=60 >> rank, so
-/// rank 0 vs 1 differ by only `fts_weight/rrf_k² ≈ 5e-5`). With the flag ON,
+/// `fts_weight/(rrf_k+rank)` separates them little (ranks 0 and 1
+/// differ by only about `fts_weight/rrf_k²`). With the flag ON,
 /// min-max normalization spreads them across `[0, fts_weight/rrf_k]`: the
 /// bm25-max memory keeps `fts_weight/rrf_k` (norm 1.0) while the bm25-min
 /// memory drops toward 0 (norm 0.0). So the strong-vs-weak margin WIDENS.
