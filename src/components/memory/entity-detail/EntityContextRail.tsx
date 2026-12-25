@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { search, type Entity } from "../../../lib/tauri";
 import { resolveAgentDisplayName } from "../../../lib/agents";
-import { firstWithHeld, holdReasonText } from "../../../lib/heldResults";
+import { topicMemories, holdReasonText } from "../../../lib/heldResults";
 import { MetadataRow, RailPanelTitle } from "../MemoryDetailPrimitives";
 import { EntityTypeControl } from "./EntityTypeControl";
 import {
@@ -35,10 +35,7 @@ export function EntityContextRail({ entity, locale, onMemoryClick, archived, typ
     queryKey: ["entity-linked-memories", entity.id, entity.name],
     queryFn: async () => {
       const results = await search(entity.name, 10, "memory");
-      return firstWithHeld(
-        results.filter((result) => result.entity_id === entity.id || result.score > 0.7),
-        8,
-      );
+      return topicMemories(results, entity.id);
     },
     enabled: Boolean(entity.name),
     staleTime: 30_000,

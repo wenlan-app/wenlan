@@ -13,7 +13,7 @@ query
   `-- BGE dense embedding
         `-- libSQL cosine DiskANN ---- semantic ranking
                     |
-          weighted RRF (k = 60)
+          weighted RRF (k = 10)
                     |
           base Memory candidate pool
              |-- graph-linked Memory boost (quick path, when links exist)
@@ -37,7 +37,7 @@ The base path is hybrid retrieval, not a single vector lookup:
   nearest neighbors without scanning the full global collection.
 - **Rank fusion (core):**
   [Reciprocal Rank Fusion](https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf)
-  with `k = 60` combines lexical and vector rankings without requiring their raw
+  with `k = 10` combines lexical and vector rankings without requiring their raw
   scores to share a scale.
 - **Graph context (default on, data-dependent):** Entity embeddings and the
   `memory_entities` junction boost linked candidate Memories while preserving
@@ -51,10 +51,11 @@ The base path is hybrid retrieval, not a single vector lookup:
 
 Wenlan's fusion is RRF-derived rather than textbook equal-weight RRF. With the
 default magnitude-fusion flag off, the vector contribution is
-`cosine_similarity / (60 + rank)` and the lexical contribution is
-`0.2 / (60 + rank)`, before any query-intent channel multipliers. The optional
-magnitude-fusion path replaces lexical rank with normalized BM25 magnitude but
-keeps the same `0.2 / 60` maximum contribution.
+`cosine_similarity / (10 + rank)` and the lexical contribution is
+`share / (10 + rank)`, where `share` is how much of the query's word rarity the
+Memory holds (1 when it holds every word), before any query-intent channel
+multipliers. The optional magnitude-fusion path replaces lexical rank with
+normalized BM25 magnitude but keeps the same `share / 10` maximum contribution.
 
 For global vector search, libSQL's `vector_top_k` uses the DiskANN index. A
 selected Space applies its scope filter before cosine ordering instead of

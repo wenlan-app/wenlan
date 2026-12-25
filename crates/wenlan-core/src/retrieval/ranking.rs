@@ -6,6 +6,12 @@ use std::collections::{HashMap, HashSet};
 use super::fts_query::stopwords;
 use crate::error::WenlanError;
 
+/// How gently memory search lets a match fade with its place in the word and
+/// meaning lists (`1/(constant + place)`). At 60 the 1st place was worth only
+/// 14% more than the 11th, so a slightly newer note that matched far worse
+/// came first. Receipt: `REFERENCE.md`, "Place weight in memory search".
+pub(crate) const MEMORY_RANK_CONSTANT: f32 = 10.0;
+
 /// A row of `memories` that holds at least one of the query's words.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WordHit {
