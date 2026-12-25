@@ -222,37 +222,43 @@ pub fn spawn_report_capture(report: &LintReport) -> (String, Receiver<CapturedRe
     let response_body = serde_json::to_string(report).expect("serialize typed lint report");
     let (sent, received) = mpsc::channel();
     thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("accept request");
-        let mut reader = BufReader::new(stream);
-        let mut request_line = String::new();
-        reader.read_line(&mut request_line).expect("request line");
-        let mut content_length = 0_usize;
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).expect("request header");
-            if line == "\r\n" || line.is_empty() {
-                break;
+        // The report, then the odd pages printed with it.
+        for (stream, _) in std::iter::from_fn(|| listener.accept().ok()) {
+            let mut reader = BufReader::new(stream);
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).expect("request line");
+            let mut content_length = 0_usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("request header");
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line
+                    .to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .and_then(|value| value.trim().parse().ok())
+                {
+                    content_length = value;
+                }
             }
-            if let Some(value) = line
-                .to_ascii_lowercase()
-                .strip_prefix("content-length:")
-                .and_then(|value| value.trim().parse().ok())
-            {
-                content_length = value;
-            }
-        }
-        let mut body = vec![0; content_length];
-        reader.read_exact(&mut body).expect("request body");
-        sent.send(CapturedRequest { request_line, body })
-            .expect("capture request");
-        let response = format!(
+            let mut body = vec![0; content_length];
+            reader.read_exact(&mut body).expect("request body");
+            let answer = if request_line.starts_with("GET /api/pages/odd") {
+                ODD_PAGES
+            } else {
+                response_body.as_str()
+            };
+            let _ = sent.send(CapturedRequest { request_line, body });
+            let response = format!(
             "HTTP/1.1 200 Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            response_body.len(), response_body,
+            answer.len(), answer,
         );
-        reader
-            .get_mut()
-            .write_all(response.as_bytes())
-            .expect("write response");
+            reader
+                .get_mut()
+                .write_all(response.as_bytes())
+                .expect("write response");
+        }
     });
     (base, received)
 }

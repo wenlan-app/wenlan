@@ -62,6 +62,7 @@ fn route_contract_records_observed_scope_and_trust_semantics() {
 fn route_catalog_freezes_exact_global_and_scoped_keys() {
     const GLOBAL: &[(Method, &str)] = &[
         (Method::Get, "/api/remote-link/status"),
+        (Method::Post, "/api/import/ai-memory/session/next"),
         (Method::Post, "/api/remote-link/notice/take"),
         (Method::Post, "/api/knowledge/folders"),
         (Method::Post, "/api/knowledge/folders/rename"),

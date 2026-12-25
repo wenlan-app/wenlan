@@ -364,15 +364,17 @@ class PageTest(unittest.TestCase):
     def test_a_new_install_is_judged_once_nothing_is_being_read(self):
         one = [{"tool": "claude-code", "memories": 1}]
 
-        def first_day(*looks):
+        def first_day(*looks, offered=""):
             looks = [{"found": one, "ready": x.pop("ready"), "reading": x.pop("reading", False), "import": x} for x in looks]
             with tempfile.TemporaryDirectory() as home:
                 s = mock.Mock(home=home, guard=lambda p: p)
                 s.cli_json.side_effect = lambda *a: ((looks.pop(0) if len(looks) > 1 else looks[0]), "")
                 with mock.patch.object(pc, "wait_until", lambda look, _: look() or look()), \
+                        mock.patch.object(pc, "Mcp", lambda *a: mock.Mock(call=lambda *a: (offered, False))), \
                         mock.patch.object(pc, "recalled", lambda *a: [("mem", "The Probe Orchard sign is blue.")]):
                     return pc.first_day(s)[0]
         self.assertEqual(first_day({"ready": False}), pc.NOT_YET)
+        self.assertEqual(first_day({"ready": False}, offered="Note: The Probe Orchard sign is blue."), pc.PARTLY)
         self.assertEqual(first_day({"ready": True, "reading": True}, {"ready": True, "brought_in": one}), pc.TRUE)
         self.assertEqual(first_day({"ready": True, "reading": True}), pc.UNCHECKED)
 
