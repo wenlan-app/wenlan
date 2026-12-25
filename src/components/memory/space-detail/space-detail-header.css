@@ -12,8 +12,7 @@
 .space-dossier-parent,
 .space-dossier-overflow-trigger,
 .space-dossier-menu button,
-.space-dossier-text-action,
-.space-dossier-archive-trigger {
+.space-dossier-text-action {
   border: 0;
   background: none;
   color: var(--mem-text-secondary);
