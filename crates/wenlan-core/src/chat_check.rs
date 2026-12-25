@@ -24,6 +24,7 @@ use crate::contradiction::{decision_terms, statement_contradicts_decision, Decis
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::read_scope::ReadScope;
+use crate::tuning::SearchScoringConfig;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use std::collections::HashSet;
 use wenlan_types::chat_check::{
@@ -496,6 +497,8 @@ pub struct FactFloor {
 /// Checked again when recall began weighing words by rarity (2026-12-24, 400
 /// real prompts, the same hits before and after): 30 prompts got 41 facts
 /// before and 27 got 38 after, 36 of them the same, so the bar stayed.
+/// The bar is an absolute score, so the reminder keeps the scoring it was
+/// measured with ([`reminder_scoring`]) when search changes its own.
 pub const FACT_FLOOR: FactFloor = FactFloor {
     score: 0.15,
     shared_words: 3,
@@ -506,6 +509,17 @@ pub const FACTS_PER_PROMPT: usize = 2;
 /// own default limit (`SearchMemoryRequest::limit` default, and MCP `recall`'s
 /// `limit.unwrap_or(10)`), or the most facts asked for when that is more.
 const RECALL_DEFAULT_LIMIT: usize = 10;
+
+/// Recall's ranking as [`FACT_FLOOR`] was measured on: place constant 60. With
+/// memory search's own 10 the same hits score lower, and no bar kept as many
+/// useful facts (2026-12-24, the same 400 prompts).
+fn reminder_scoring() -> SearchScoringConfig {
+    SearchScoringConfig {
+        confirmation_boost: 2.5,
+        rrf_k: 60.0,
+        ..Default::default()
+    }
+}
 
 /// The hits of recall's ranking that pass `floor`, best first, at most `max`,
 /// one per memory. Only memory rows that are current count: a page row or an
@@ -565,7 +579,7 @@ pub async fn fact_context(
             None,
             None,
             None,
-            None,
+            Some(&reminder_scoring()),
         )
         .await?;
     let hits: Vec<SearchResult> = hits

@@ -30430,7 +30430,9 @@ impl MemoryDB {
         let mut score_map: HashMap<String, f32> = HashMap::new();
         let mut result_map: HashMap<String, SearchResult> = HashMap::new();
 
-        let rrf_k = scoring.map(|s| s.rrf_k).unwrap_or(60.0);
+        let rrf_k = scoring
+            .map(|s| s.rrf_k)
+            .unwrap_or(crate::retrieval::ranking::MEMORY_RANK_CONSTANT);
 
         // T19: per-channel weight multipliers (identity {1,1,1} when flag off).
         let cw = crate::retrieval::query_intent::effective_weights(query);

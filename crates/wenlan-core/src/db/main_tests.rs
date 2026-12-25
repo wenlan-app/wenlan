@@ -40441,6 +40441,59 @@ async fn search_memory_finds_rare_word_in_old_note_beyond_vector_pool() {
     );
 }
 
+/// The note that fits the question best stays first when a newer one only
+/// mentions the same words in passing: ten other notes fit better than that.
+#[tokio::test]
+async fn search_memory_keeps_the_best_match_above_a_newer_weak_one() {
+    let (db, _tmp) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let note = |id: &str, content: &str, days: i64| RawDocument {
+        last_modified: now - days * 86_400,
+        ..make_memory_doc(id, content, "fact", "home", "claude-code")
+    };
+    let mut docs = vec![
+        note(
+            "best",
+            "Greenhouse heater thermostat night temperature: 14 degrees.",
+            50,
+        ),
+        note(
+            "newer",
+            "Party plan: tables go in the greenhouse, someone brings a second heater and \
+             the big speakers, nobody touches the thermostat, guests stay until late at night, \
+             and the drinks are served at room temperature with bread, cheese and olives.",
+            0,
+        ),
+    ];
+    for i in 0..10 {
+        let text = format!(
+            "Greenhouse heater thermostat, night temperature, reading {i} on the shed calendar."
+        );
+        docs.push(note(&format!("reading-{i}"), &text, 200));
+    }
+    for i in 0..30 {
+        let text = format!("Bicycle number {i} got new brakes and a bell.");
+        docs.push(note(&format!("bicycle-{i}"), &text, 200));
+    }
+    db.upsert_documents(docs).await.unwrap();
+
+    let results = db
+        .search_memory(
+            "greenhouse heater thermostat night temperature",
+            10,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let ranked: Vec<_> = results.iter().map(|r| (&r.source_id, r.score)).collect();
+    assert_eq!(ranked[0].0, "best", "{ranked:?}");
+}
+
 /// An overlong query (>128 tokens) must succeed and still find the memory.
 #[tokio::test]
 async fn search_memory_answers_an_overlong_query() {
