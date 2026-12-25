@@ -11224,10 +11224,10 @@ fn same_scope_edit(manifest: &Manifest, first: &ScopeReview, second: &ScopeRevie
 }
 
 /// The waiting scope reviews, the same edit made in several tools together.
-fn scope_groups<'a>(
-    manifest: &'a Manifest,
+fn scope_groups(
+    manifest: &Manifest,
     shown: impl Fn(&ScopeReview) -> bool,
-) -> Vec<Vec<&'a ScopeReview>> {
+) -> Vec<Vec<&ScopeReview>> {
     let mut groups: Vec<Vec<&ScopeReview>> = Vec::new();
     for review in manifest.current_scope_reviews().filter(|one| shown(one)) {
         match groups
