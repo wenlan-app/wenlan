@@ -764,6 +764,10 @@ def web_shown_once(s):
     return web_result(s, "No screen walked shows the same heading or label twice.", proof)
 
 
+# Recent lists the last three pages opened (UX-FIND-4, the sidebar settled 2026-12-22).
+RECENT_LISTED = 3
+
+
 def web_recent_all(s):
     seen = web_walk(s)
     recent = seen.get("recent")
@@ -773,9 +777,12 @@ def web_recent_all(s):
     if not recent.get("found"):
         return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
     proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
-    if recent["shown"] < recent["opened"]:
-        return NOT_YET, "Recent shows %d of the %d pages just opened." % (recent["shown"], recent["opened"]), proof
-    return TRUE, "Recent shows every page just opened.", proof
+    due = min(recent["opened"], RECENT_LISTED)
+    if recent["shown"] < due:
+        return NOT_YET, "Recent shows %d of the last %d pages opened." % (recent["shown"], due), proof
+    if recent.get("rows", 0) > RECENT_LISTED:
+        return NOT_YET, "Recent lists %d pages, not the last %d." % (recent["rows"], RECENT_LISTED), proof
+    return TRUE, "Recent shows the last %d pages opened." % due, proof
 
 
 def web_tiles_once(s):
@@ -823,27 +830,24 @@ TYPE_WORDS = {"rules", "rule", "docs", "doc", "skills", "skill", "spaces", "spac
 
 
 def web_sidebar_even(s):
-    """Sidebar icons drawn at one size (within 1 px); Recent rows show their
-    section icon and title, with no type word (his 12-12 catch)."""
+    """Sidebar icons drawn at one size (within 1 px on their longer side); Recent rows show the title,
+    with no type word (his 12-12 catch). They are all pages now, so they carry no icon."""
     seen = web_walk(s)
     side = seen.get("sidebar") or {}
     all_icons = side.get("icons") or []
-    icons = [i for i in all_icons if i.get("height")]
+    icons = [i for i in all_icons if i.get("size")]
     if seen.get("error") or side.get("error") or len(icons) < 2:
         return UNCHECKED, "Sidebar not looked at: %s." % (seen.get("error") or side.get("error")
                                                          or "fewer than two icons could be measured"), []
-    unmeasured = [i.get("name") for i in all_icons if not i.get("height")]
-    hs = [i["height"] for i in icons]
-    proof = ["icon heights: " + ", ".join("%s %.1f px" % (i["name"], i["height"]) for i in icons)]
+    unmeasured = [i.get("name") for i in all_icons if not i.get("size")]
+    sizes = [i["size"] for i in icons]
+    proof = ["icon sizes: " + ", ".join("%s %.1f px" % (i["name"], i["size"]) for i in icons)]
     gaps = []
-    if max(hs) - min(hs) > 1:
-        gaps.append("sidebar icons are drawn %.1f to %.1f px high" % (min(hs), max(hs)))
+    if max(sizes) - min(sizes) > 1:
+        gaps.append("sidebar icons are drawn %.1f to %.1f px on their longer side" % (min(sizes), max(sizes)))
     rows = side.get("rows") or []
-    bare = [r["title"] for r in rows if not r.get("icon")]
     typed = [r["title"] for r in rows if set(re.findall(r"[a-z]+", (r.get("extra") or "").lower())) & TYPE_WORDS]
-    proof.append("Recent rows: %d, without an icon: %d, with a type word: %d" % (len(rows), len(bare), len(typed)))
-    if bare:
-        gaps.append("%d Recent row(s) have no section icon" % len(bare))
+    proof.append("Recent rows: %d, with a type word: %d" % (len(rows), len(typed)))
     if typed:
         gaps.append("%d Recent row(s) carry a type word" % len(typed))
     if gaps:
@@ -853,7 +857,7 @@ def web_sidebar_even(s):
         return PARTLY, "The sidebar icons measured are one size, but %d could not be measured." % len(unmeasured), proof
     if not rows:
         return PARTLY, "Sidebar icons are one size; no Recent row was there to look at.", proof
-    return TRUE, "Sidebar icons are one size, and Recent rows show an icon and the title only.", proof
+    return TRUE, "Sidebar icons are one size, and Recent rows show the title only.", proof
 
 
 def web_counts_once(s):

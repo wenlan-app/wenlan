@@ -610,12 +610,18 @@ pub(crate) struct RepeatOwner {
 }
 
 impl RepeatOwner {
-    /// The tool `target` (Wenlan's tool id): its id and display name are its
-    /// own headings.
+    /// The tool `target` (Wenlan's tool id): its id, its display name and the
+    /// name people shorten it to ("# Gemini" for Gemini CLI) are its own
+    /// headings.
     pub(crate) fn tool(target: &str) -> Self {
         let mut headings = BTreeSet::from([target.to_lowercase()]);
         if let Some(personal) = wenlan_core::rulesync_personal::personal_target(target) {
-            headings.insert(personal.tool.display_name().to_lowercase());
+            let name = personal.tool.display_name().to_lowercase();
+            if let Some((short, "cli" | "code" | "ide")) = name.rsplit_once(' ') {
+                headings.insert(short.to_owned());
+                headings.insert(short.trim_start_matches("github ").to_owned());
+            }
+            headings.insert(name);
         }
         Self {
             headings,

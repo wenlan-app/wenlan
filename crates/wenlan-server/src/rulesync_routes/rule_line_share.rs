@@ -1667,6 +1667,42 @@ mod tests {
         );
     }
 
+    /// Two tools with rules of their own, under the name people call them,
+    /// get the same line at the same moment: it stands once in each.
+    #[test]
+    fn ux_skill_55_the_same_line_in_two_tools_with_own_rules_stands_once() {
+        const GEMINI: &str = ".gemini/GEMINI.md";
+        let line = "- Use pnpm, not npm.";
+        for gemini in ["# Gemini\n\n- Gemini only.\n", "- Gemini only.\n"] {
+            let f = Fixture::new();
+            f.write(GEMINI, "x\n");
+            f.adopt_from_plan();
+            f.setup
+                .change_shared(|manifest| {
+                    manifest.master.shared = "# My rules\n- One rule.\n".into();
+                    manifest.master.overlays = [
+                        ("claudecode", "# Claude\n\n- Claude only.\n"),
+                        ("geminicli", gemini),
+                    ]
+                    .map(|(tool, text)| (tool.to_owned(), text.to_owned()))
+                    .into();
+                })
+                .unwrap();
+            f.sync_with("");
+            for path in [CLAUDE, GEMINI] {
+                f.write(path, &format!("{}{line}\n", f.text(path)));
+            }
+            for _ in 0..3 {
+                share(&f);
+                f.sync_with("");
+            }
+            for path in [CLAUDE, GEMINI] {
+                let text = f.text(path);
+                assert_eq!(text.matches(line).count(), 1, "{path}\n{text}");
+            }
+        }
+    }
+
     /// What is not a plain list line added to a tool with others to share
     /// with stays a card, and shares nothing.
     #[test]

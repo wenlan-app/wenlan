@@ -31,7 +31,9 @@ the 80% context reminder.
 `wenlan setup` also offers three optional Codex user hooks. It prints the exact
 merged `hooks.json` first and changes nothing until you approve (or explicitly
 run it with `--yes`). The SessionStart hook brings the current Brief's one-line
-items and ids into a new thread. The UserPromptSubmit hook hands Codex the
+items and ids into a new thread, and asks it to read your AI tools' new notes
+when no background AI can. OpenAI then receives those notes, including ones
+Claude Code wrote; `wenlan sources ai-memory stop` turns this off. The UserPromptSubmit hook hands Codex the
 remembered facts of the folder's Space that bear on each prompt (and earlier
 decisions when the in-chat check is on). The Stop hook reads Codex's local rollout
 token-count events and, once per session at 80%, asks Codex to run a handoff.

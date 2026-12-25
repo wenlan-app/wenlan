@@ -20,6 +20,7 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 
 ## Current sources of truth
 
+- Design principles for visual and interaction changes: [design-principles.md](design-principles.md)
 - Repository overview and quickstart: `README.md`
 - How the parts fit together, where data lives, what must not break: [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 - How the app looks: [`DESIGN.md`](../DESIGN.md)

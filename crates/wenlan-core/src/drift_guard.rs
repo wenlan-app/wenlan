@@ -7822,25 +7822,44 @@ fn main_measurement_route_contract_violations(
     workflow: &serde_yaml::Value,
     heavy_job: &str,
     required_output: &str,
+    daily: bool,
 ) -> Vec<String> {
     let mut violations = Vec::new();
-    let push_branches = workflow["on"]["push"]["branches"]
-        .as_sequence()
-        .into_iter()
-        .flatten()
-        .filter_map(serde_yaml::Value::as_str)
-        .collect::<Vec<_>>();
-    if push_branches != ["main"] {
-        violations.push(format!(
-            "{heavy_job} measurement push trigger is not limited to main: {push_branches:?}"
-        ));
-    }
-    if workflow["on"]["push"].get("paths").is_some()
-        || workflow["on"]["push"].get("paths-ignore").is_some()
-    {
-        violations.push(format!(
-            "{heavy_job} uses trigger-level path filters instead of the fail-closed internal route"
-        ));
+    if daily {
+        if workflow["on"]["schedule"].as_sequence().map(Vec::len) != Some(1)
+            || workflow["on"].get("push").is_some()
+        {
+            violations.push(format!("{heavy_job} does not run once a day, off pushes"));
+        }
+        // Runs started by a push went green without measuring, so none of them
+        // may stand as the last measured commit.
+        let base = job_step(workflow, "measure-plan", "Find the last measured commit")
+            .and_then(|step| step["run"].as_str())
+            .unwrap_or_default();
+        if !base.contains("status=success") || !base.contains(r#"select(.event != "push")"#) {
+            violations.push(format!(
+                "{heavy_job} may take an unmeasured commit as the last measured one"
+            ));
+        }
+    } else {
+        let push_branches = workflow["on"]["push"]["branches"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_yaml::Value::as_str)
+            .collect::<Vec<_>>();
+        if push_branches != ["main"] {
+            violations.push(format!(
+                "{heavy_job} measurement push trigger is not limited to main: {push_branches:?}"
+            ));
+        }
+        if workflow["on"]["push"].get("paths").is_some()
+            || workflow["on"]["push"].get("paths-ignore").is_some()
+        {
+            violations.push(format!(
+                "{heavy_job} uses trigger-level path filters instead of the fail-closed internal route"
+            ));
+        }
     }
     if workflow["on"].get("workflow_dispatch").is_none() {
         violations.push(format!(
@@ -7877,6 +7896,11 @@ fn main_measurement_route_contract_violations(
             "{heavy_job} measure-plan does not fetch the complete two-dot push diff"
         ));
     }
+    let before = if daily {
+        "${{ steps.base.outputs.sha }}"
+    } else {
+        "${{ github.event.before }}"
+    };
     let plan = job_step(workflow, "measure-plan", "Plan main measurements");
     let plan_run = plan
         .and_then(|step| step["run"].as_str())
@@ -7897,8 +7921,7 @@ fn main_measurement_route_contract_violations(
     if plan.and_then(|step| step["id"].as_str()) != Some("plan")
         || plan.and_then(|step| step["env"]["MEASURE_EVENT_NAME"].as_str())
             != Some("${{ github.event_name }}")
-        || plan.and_then(|step| step["env"]["MEASURE_BEFORE"].as_str())
-            != Some("${{ github.event.before }}")
+        || plan.and_then(|step| step["env"]["MEASURE_BEFORE"].as_str()) != Some(before)
         || plan.and_then(|step| step["env"]["MEASURE_HEAD"].as_str()) != Some("${{ github.sha }}")
         || plan.is_some_and(|step| step.get("continue-on-error").is_some())
     {
@@ -7949,10 +7972,10 @@ fn coverage_measurement_route_is_fail_closed_and_job_scoped() {
         .expect("read coverage.yml");
     let parsed: serde_yaml::Value = serde_yaml::from_str(&workflow).expect("parse coverage.yml");
     let violations =
-        main_measurement_route_contract_violations(&parsed, "coverage", "coverage-required");
+        main_measurement_route_contract_violations(&parsed, "coverage", "coverage-required", true);
     assert!(
         violations.is_empty(),
-        "coverage route drift — every main push reaches a fail-closed semantic planner, manual \
+        "coverage route drift — one daily run reaches a fail-closed semantic planner, manual \
          dispatch is a full backstop, and only superseded expensive jobs cancel:\n{}",
         violations.join("\n")
     );
@@ -7968,7 +7991,7 @@ fn coverage_measurement_route_rejects_fail_open_fallback() {
         );
     let parsed: serde_yaml::Value = serde_yaml::from_str(&workflow).expect("parse coverage.yml");
     let violations =
-        main_measurement_route_contract_violations(&parsed, "coverage", "coverage-required");
+        main_measurement_route_contract_violations(&parsed, "coverage", "coverage-required", true);
     assert!(
         violations
             .iter()
@@ -7981,8 +8004,12 @@ fn main_canary_contract_violations(ci_workflow: &str, canary_workflow: &str) -> 
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let canary: serde_yaml::Value =
         serde_yaml::from_str(canary_workflow).unwrap_or(serde_yaml::Value::Null);
-    let mut violations =
-        main_measurement_route_contract_violations(&canary, "main-canary", "main-canary-required");
+    let mut violations = main_measurement_route_contract_violations(
+        &canary,
+        "main-canary",
+        "main-canary-required",
+        false,
+    );
 
     let mut required_jobs = BTreeSet::new();
     let mut pending_jobs = vec!["conclusion".to_string()];

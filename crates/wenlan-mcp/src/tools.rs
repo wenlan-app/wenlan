@@ -3378,18 +3378,15 @@ fn source_read_refused_result(reason: &str, source_ids: &[String]) -> CallToolRe
         text.push_str(
             "This page is in no Space, so it can cite only pages that are in no Space. If \
              those sources all share one Space, move the page there with set_page_space and \
-             retry; otherwise leave out the ones it cannot read and retry, or tell the person \
-             which ones were left out. ",
+             retry. ",
         );
     } else {
-        text.push_str(
-            "Reread those sources with read_source in the page's Space, or leave them out, \
-             and retry. ",
-        );
+        text.push_str("Reread those sources with read_source in the page's Space and retry. ");
     }
     text.push_str(
-        "On a refresh with expected_version, a paragraph you leave exactly as it is may keep \
-         citing a source that is gone or in another Space. ",
+        "If the page already has or once had such a source, keep it in the list, send \
+         expected_version, and leave every paragraph that cites it exactly as it is. Leave \
+         out only a source the page never had, and tell the person which. ",
     );
     text.push_str(
         "Do not edit the page's file directly instead: that shows up as the person's own \
@@ -3512,6 +3509,25 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
         Some("page_sources_required") => Some(
             "This page is written from saved memories, so each write needs their ids in \
              source_memory_ids. get_page_sources lists the ones it has now; pass them again.",
+        ),
+        Some("repair_verification_reports_stale") => Some(
+            "Something was saved after these lint reports. Run `lint` again for the same scope, \
+             then make this call again.",
+        ),
+        Some("repair_verification_report_mismatch" | "repair_verification_catalog_mismatch") => {
+            Some(
+                "These lint reports do not fit this repair. Run `lint` again for the scope of \
+                 its plan and pass that report alone; add a deep one only when the repair came \
+                 from a finding a deep lint asked an AI tool to judge.",
+            )
+        }
+        Some("repair_target_stale" | "repair_verification_state_changed") => Some(
+            "What this repair is about has changed since. Run `lint` again and open a new plan \
+             for what is left.",
+        ),
+        Some("repair_background_writer_busy" | "repair_write_fence_conflict") => Some(
+            "Wenlan is checking or repairing the library. Wait a few minutes, then make this \
+             call again.",
         ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
         // Any other code the daemon already explained in its own way; a step
@@ -5022,6 +5038,11 @@ impl WenlanMcpServer {
         };
         if let Some(getting_started) = response.getting_started.as_ref() {
             output.push_str(&format!("\n\n{}\n", getting_started_lines(getting_started)));
+        }
+        if let Ok(Some(line)) =
+            tokio::time::timeout(OPTIONAL_LINE_DEADLINE, self.notes_waiting_line(&client)).await
+        {
+            output.push_str(&format!("\n\n{line}\n"));
         }
 
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
@@ -8177,7 +8198,7 @@ fn restore_version_refusal(reason: &str, page_id: &str, version: i64) -> Option<
     } else if code == Code::PersonAskedInvalid.as_str() {
         "Not restored: person_asked must quote the person's own words, not blank and at most 500 characters.".to_string()
     } else if is_source_read_refusal(reason) {
-        format!("Not restored: version {version} of page {page_id} cites a source that cannot be read where the page lives: it is gone, in another Space, changing, or too large. Write the part you need again with write_page, and cite only sources you can still read.")
+        format!("Not restored: version {version} of page {page_id} cites a source that cannot be read where the page lives: it is gone, in another Space, changing, or too large. The person can put it back from the page's history in the Wenlan app, or write the part you need again with write_page, and cite only sources you can still read.")
     } else if code == "page_sources_required" {
         format!("Not restored: version {version} of page {page_id} had no sources, and the page has some now. Write that text with write_page and the ids get_page_sources lists.")
     } else {
@@ -10022,7 +10043,7 @@ impl WenlanMcpServer {
         self.answer_rule_plan_impl(&meta, params).await
     }
     #[tool(
-        description = "Check what your AI tools remember, or ask the person to turn it off or take it back.",
+        description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -14827,6 +14848,14 @@ mod tests {
         ] {
             assert_eq!(refusal_next_step(status, Some(code)), None, "{code}");
         }
+        // A refused repair check says what to run next.
+        for code in [
+            "repair_verification_reports_stale",
+            "repair_verification_report_mismatch",
+            "repair_target_stale",
+        ] {
+            assert!(refusal_next_step(409, Some(code)).is_some_and(|step| step.contains("`lint`")));
+        }
         // A known code still wins over the status.
         assert_ne!(
             refusal_next_step(409, Some("duplicate")),
@@ -17051,7 +17080,8 @@ mod tests {
             text.contains("in no Space")
                 && text.contains("share one Space")
                 && text.contains("set_page_space")
-                && text.contains("leave out the ones it cannot read"),
+                && text.contains("keep it in the list")
+                && text.contains("Leave out only a source the page never had"),
             "{text}"
         );
         assert!(text.contains("nothing was written"), "{text}");

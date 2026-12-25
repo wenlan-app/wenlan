@@ -46,7 +46,7 @@ mod eval_pipeline_reads;
 mod eval_substrate_guard;
 mod eval_temporal_seed;
 pub(crate) mod export_reads;
-pub use export_reads::{copy_database_file, database_file_is_sound};
+pub use export_reads::{copy_database_file, database_file_is_sound, keep_settings};
 mod kg_quality_diagnostics;
 mod kg_quality_duplicate_candidates;
 mod kg_quality_embedding_refresh;
@@ -79,6 +79,7 @@ pub mod page_map_independent;
 mod page_rename;
 mod page_restore;
 mod page_reuse;
+mod page_source_links;
 mod page_space_move;
 mod permanent_deletes;
 mod removal;
@@ -3737,6 +3738,10 @@ pub fn is_person_like(entity_type: &str) -> bool {
         "person" | "speaker" | "people" | "user"
     )
 }
+
+/// What [`MemoryDB::online_backup`] says when a reader held it off before it
+/// copied the database.
+pub const BACKUP_BUSY: &str = "online_backup checkpoint busy: WAL not fully folded";
 
 /// True iff `WENLAN_MAGNITUDE_FUSION` is set to a truthy value
 /// (`1`, `true`, or `yes`, case-insensitive). OPT-IN: when unset or falsey,
@@ -24695,9 +24700,7 @@ impl MemoryDB {
                     None => 1,
                 };
                 if busy != 0 {
-                    return Err(WenlanError::VectorDb(
-                        "online_backup checkpoint busy: WAL not fully folded".to_string(),
-                    ));
+                    return Err(WenlanError::VectorDb(BACKUP_BUSY.to_string()));
                 }
             }
             // ponytail: synchronous copy while holding the conn mutex -- fine for
@@ -58089,6 +58092,18 @@ impl MemoryDB {
             }
         }
         if let Err(error) = citation_sources::guard_on(&conn, &basis.citation_snapshots).await {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            return Err(error);
+        }
+        if let Err(error) = page_source_links::refuse_gone_sources(
+            &conn,
+            id,
+            source_memory_ids,
+            expected_version,
+            expected_source_revision,
+        )
+        .await
+        {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
         }

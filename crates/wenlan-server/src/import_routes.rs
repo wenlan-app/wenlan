@@ -67,6 +67,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/import/ai-memory/told",
             post(crate::ai_memory_import::handle_told),
         )
+        .route(
+            "/api/import/ai-memory/session",
+            get(crate::ai_memory_session::handle_waiting),
+        )
+        .route(
+            "/api/import/ai-memory/session/next",
+            post(crate::ai_memory_session::handle_next),
+        )
 }
 
 /// POST /api/import/memories

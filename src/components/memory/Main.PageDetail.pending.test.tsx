@@ -834,7 +834,7 @@ describe("Main published PageDetail navigation guards", () => {
     await user.click(screen.getByRole("menuitemradio", { name: new RegExp(`${name}$`) }));
   };
 
-  it("each side keeps its own tabs, in both groups, and gives them back on return", async () => {
+  it("UX-ACT-6 each side keeps its own tabs, in both groups, opens a new team on Activity, and gives them back on return", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
     try {

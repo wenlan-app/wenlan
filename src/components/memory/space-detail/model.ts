@@ -4,7 +4,6 @@ import type { Entity, Page } from "../../../lib/tauri";
 export const PAGE_DISPLAY_STEP = 20;
 export const KEY_ENTITY_LIMIT = 6;
 export const PAGE_FETCH_LIMIT = 1_000;
-export const MEMORY_FETCH_LIMIT = 200;
 
 function pageTimestamp(page: Page): number | null {
   const timestamp = Date.parse(page.last_modified);

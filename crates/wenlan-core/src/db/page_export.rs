@@ -161,6 +161,14 @@ async fn bundles_on(
     conn: &libsql::Connection,
     page: &State,
 ) -> Result<Vec<PageExportBundle>, WenlanError> {
+    let mut all = bundles_in_any_space_on(conn, page).await?;
+    all.retain(|bundle| bundle.space_id == page.space_id);
+    Ok(all)
+}
+async fn bundles_in_any_space_on(
+    conn: &libsql::Connection,
+    page: &State,
+) -> Result<Vec<PageExportBundle>, WenlanError> {
     let mut rows = conn
         .query(
             "SELECT value FROM app_metadata WHERE key LIKE ?1 ORDER BY key",
@@ -171,7 +179,7 @@ async fn bundles_on(
     let mut out = Vec::new();
     while let Some(row) = rows.next().await.map_err(sql)? {
         let value: PageExportBundle = serde_json::from_str(&row.get::<String>(0).map_err(sql)?)?;
-        if value.page_incarnation == page.incarnation && value.space_id == page.space_id {
+        if value.page_incarnation == page.incarnation {
             out.push(value)
         }
     }
@@ -509,6 +517,27 @@ pub(super) async fn capture_history_on(
         .await
         .map(|_| ())
         .map_err(|e| libsql::Error::Misuse(e.to_string()))
+}
+
+/// What the `[n]` numbers of a saved version pointed to, as last recorded for
+/// that version, wherever the page was then. Empty when the version was kept
+/// with no citations; `None` when nothing was kept for exactly this text.
+pub(super) async fn saved_citations_on(
+    conn: &libsql::Connection,
+    page_id: &str,
+    version: i64,
+    body: &str,
+) -> Result<Option<Vec<wenlan_types::pages::PageCitation>>, WenlanError> {
+    let Some(page) = state_on(conn, page_id).await? else {
+        return Ok(None);
+    };
+    Ok(bundles_in_any_space_on(conn, &page)
+        .await?
+        .into_iter()
+        .filter(|b| b.kind == PageExportKind::Saved && b.version == version && b.content == body)
+        .map(|b| (b.export_revision, b.citations.unwrap_or_default()))
+        .max_by_key(|(revision, citations)| (!citations.is_empty(), *revision))
+        .map(|(_, citations)| citations))
 }
 
 struct Pending {

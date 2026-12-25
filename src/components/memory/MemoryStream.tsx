@@ -34,7 +34,6 @@ interface MemoryStreamProps {
   onStabilityFilterChange?: (filter: string | null) => void;
   agentFilter?: string | null;
   onSelectMemory?: (sourceId: string) => void;
-  cardVariant?: "full" | "insight";
   presentation?: MemoryStreamPresentation;
   toolbarActions?: ReactNode;
   filter?: string;
@@ -86,7 +85,6 @@ export default function MemoryStream({
   onStabilityFilterChange: _onStabilityFilterChange,
   agentFilter = null,
   onSelectMemory,
-  cardVariant,
   presentation = "embedded",
   toolbarActions,
   filter,
@@ -222,7 +220,7 @@ export default function MemoryStream({
       key={mem.source_id}
       memory={mem}
       tools={toolsByMemory?.[mem.source_id]}
-      variant={cardVariant ?? "full"}
+      variant="full"
       onConfirm={(id, confirmed) => confirmMutation.mutate({ sourceId: id, confirmed, prevStability: mem.stability })}
       onDelete={handleDelete}
       onPin={(id) => pinMutation.mutate(id)}
@@ -405,7 +403,7 @@ export default function MemoryStream({
           >
             {regularMemories.map((mem, i) => {
               const stability = mem.stability ?? (mem.confirmed ? "confirmed" : "new");
-              const tileVariant = cardVariant ?? (stability === "new" ? "insight" : "full");
+              const tileVariant = stability === "new" ? "insight" : "full";
               const clamp = stability === "confirmed" ? 3 : stability === "learned" ? 2 : undefined;
               return (
                 <div

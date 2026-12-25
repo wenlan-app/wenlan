@@ -90,6 +90,7 @@ jobs:
       - name: Verify exact canary inventory
         env:
           CANARY_FILTER: test(=eval::retrieval::tests::test_run_quality_cost_eval_basic) | test(=eval::retrieval_drift::tests::ranking_drift_vs_golden)
+        timeout-minutes: 10
         run: |
           cargo nextest list -p wenlan-core --lib \
             --run-ignored=only \
@@ -124,9 +125,66 @@ jobs:
       - name: Run embedding-only eval
         env:
           CANARY_FILTER: test(=eval::retrieval::tests::test_run_quality_cost_eval_basic) | test(=eval::retrieval_drift::tests::ranking_drift_vs_golden)
+        # Shorter than the job's limit: a step out of time fails the job and is
+        # reported; a job out of time counts as cancelled.
+        timeout-minutes: 10
         run: |
           cargo nextest run -p wenlan-core --lib \
             --run-ignored=only \
             --ignore-default-filter \
             --no-tests=fail \
             -E "$CANARY_FILTER"
+
+  # Opened and closed like "Main is red" (main-red-alert.yml), which follows CI
+  # only: this check failed 34 times over two days in December 2026 with no alert. A
+  # cancelled or skipped check says nothing about search order. An open issue
+  # gets no comment for each later merge.
+  report:
+    name: keep the search-order issue current
+    needs: main-canary
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      (needs.main-canary.result == 'success' || needs.main-canary.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.main-canary.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # A run started again does not speak for main once a newer run has
+          # finished this check. Newer runs that skipped it say nothing.
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+            newer="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/main-canary.yml/runs" \
+              -f branch=main -f per_page=100 --jq ".workflow_runs[] | select(.id > $GITHUB_RUN_ID) | .id")"
+            for run in $newer; do
+              ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+                --jq '[.jobs[] | select(.name == "embedding eval" and (.conclusion | IN("success", "failure")))] | length')"
+              if [ "$ran" -gt 0 ]; then
+                echo "The newer run $run speaks for main; nothing to do."
+                exit 0
+              fi
+            done
+          fi
+          title="Search order check fails on main"
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f creator="github-actions[bot]" -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          if [ "$RESULT" = "success" ]; then
+            if [ -z "$number" ]; then exit 0; fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+              -f body="It passes again on main at ${GITHUB_SHA:0:8} ($RUN_URL), so this closes." --jq .html_url
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed -f state_reason=completed --jq .html_url
+            exit 0
+          fi
+          if [ -n "$number" ]; then
+            echo "Still failing; issue #$number already says so."
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" --jq .html_url \
+            -f body="Main Canary failed on main at ${GITHUB_SHA:0:8}: $RUN_URL. Either search results changed order or the check itself broke. If the change was meant, see \"retrieval drift oracle\" in crates/wenlan-core/src/eval/REFERENCE.md; otherwise fix it before the next release."

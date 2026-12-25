@@ -26,10 +26,14 @@ class H(http.server.BaseHTTPRequestHandler):
         body = open(os.path.join(base, "response"), "rb").read()
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        body = open(os.path.join(base, "notes"), "rb").read() if self.path == "/api/import/ai-memory/session" else b"{}"
+        self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *args): pass
 s=http.server.ThreadingHTTPServer(("127.0.0.1",0),H)
 open(os.path.join(base,"port"),"w").write(str(s.server_address[1])); s.serve_forever()
 PY
+printf '{"state":"done","unread":0}' >"$tmpbase/notes"
 cat >"$tmpbase/response" <<'JSON'
 {"state":"ready","space":"work","brief":{"space_id":"s","space":"work","last_session_summary":"","version":3,"active":[{"id":"item-1","text":"Ship S2","details":"SECRET DETAIL","state":"active","added_at":1,"version":2}],"backlog":[{"id":"item-2","text":"Later work","state":"backlog","added_at":1,"version":1}]}}
 JSON
@@ -140,4 +144,16 @@ named=$(printf '{"cwd":"%s"}' "$PWD" |
 printf '%s' "$named" | grep -Fq 'recently-changed: changed last' ||
     { echo "a Chinese tool name lost the Brief" >&2; exit 1; }
 [ "$(cat "$tmpbase/agent")" = '文瀾助手' ]
-printf '11 passed, 0 failed\n'
+# New notes are asked for in a folder with no Space too, never from a
+# conversation locked to one Space, and not once the person turned it off.
+nowhere=$(mktemp -d "$tmpbase/nowhere.XXXX")
+printf '{"state":"waiting","unread":7}' >"$tmpbase/notes"
+notes=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$notes" | grep -Fq 'keep 7 note(s)'
+printf '%s' "$notes" | grep -Fq 'ai_memory(action="read_notes")'
+locked=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+if printf '%s' "$locked" | grep -Fq 'note(s)'; then echo "a locked conversation was asked to read notes" >&2; exit 1; fi
+printf '{"state":"off","unread":7}' >"$tmpbase/notes"
+off=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+[ -z "$off" ]
+printf '12 passed, 0 failed\n'
