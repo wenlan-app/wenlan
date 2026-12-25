@@ -135,18 +135,21 @@ class TypedYesTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
-    def page(self, out, expect="", catches=None, published=()):
+    def page(self, out, expect="", catches=None, posted=False):
         cpath = None
         if catches is not None:
             cpath = os.path.join(out, "catches.txt")
             with open(cpath, "w") as f:
                 json.dump(catches, f)
-        pc.main(["page", "--out", out, "--expect", expect, "--date", "2026-12-11"] + list(published)
+        pc.main(["page", "--out", out, "--expect", expect, "--date", "2026-12-11"]
                 + (["--catches", cpath] if cpath else []))
         with open(os.path.join(out, "scorecard.md")) as f:
             md = f.read()
         with open(os.path.join(out, "scorecard.json")) as f:
-            return md, json.load(f)
+            data = json.load(f)
+        if posted:
+            open(os.path.join(out, "posted"), "w").close()
+        return md, data
 
     def test_missing_setup_is_named(self):
         with tempfile.TemporaryDirectory() as out:
@@ -186,7 +189,7 @@ class PageTest(unittest.TestCase):
                 os.mkdir(out)
                 write_run(out, "fresh", **seen)
                 by_hand = night.endswith("hand")
-                md, data = self.page(out, expect="fresh", published=() if by_hand else ("--published",))
+                md, data = self.page(out, expect="fresh", posted=not by_hand)
                 if not by_hand:
                     self.assertEqual(data["worse"], ["keys"] if night in "23" else [])
             self.assertIn("**Worse than last time:**", md)
@@ -197,7 +200,7 @@ class PageTest(unittest.TestCase):
                 out = os.path.join(nights, night)
                 os.mkdir(out)
                 write_run(out, "fresh", add_rule=pc.TRUE, edit_rule=edit)
-                _, data = self.page(out, expect="fresh", published=("--published",))
+                _, data = self.page(out, expect="fresh", posted=True)
             self.assertEqual((data["broken"], data["worse"]), (["spreads"], ["spreads"]))
 
     def test_a_check_that_stops_running_is_worse_once_and_goes_by_its_name(self):
@@ -206,12 +209,15 @@ class PageTest(unittest.TestCase):
                 out = os.path.join(nights, night)
                 os.mkdir(out)
                 write_run(out, "fresh", keys=pc.TRUE, web_back_once=status)
-                _, data = self.page(out, expect="fresh", published=("--published",))
+                _, data = self.page(out, expect="fresh", posted=True)
                 self.assertEqual(data["worse"], worse)
 
     def test_fewer_right_answers_is_worse(self):
         with tempfile.TemporaryDirectory() as nights:
-            for night, score in (("1", 0.95), ("2", 0.05)):
+            os.mkdir(os.path.join(nights, "0"))
+            for name in ("posted", "scorecard.json"):  # a night cut off while it wrote stops no later one
+                open(os.path.join(nights, "0", name), "w").close()
+            for night, score in (("1", -1), ("2", -9)):
                 out = os.path.join(nights, night)
                 os.mkdir(out)
                 write_run(out, "your-setup", real_answers=pc.PARTLY)
@@ -221,7 +227,7 @@ class PageTest(unittest.TestCase):
                 run["journeys"]["real_answers"]["score"] = score
                 with open(path, "w") as f:
                     json.dump(run, f)
-                _, data = self.page(out, expect="your-setup", published=("--published",))
+                _, data = self.page(out, expect="your-setup", posted=True)
             self.assertEqual(data["worse"], ["real-answers"])
 
     def test_team_line_counts_only_the_setup_that_ran_it(self):
@@ -713,14 +719,16 @@ class AlarmTest(unittest.TestCase):
         self.assertIn("your-setup", msg)
 
     def test_something_newly_broken_alarms_and_a_known_gap_does_not(self):
+        since = alarm.iso(self.NOW - 30 * 3600)
+
         def found(desc):
-            return alarm.newly_broken([dict(self.status(5, desc), context=alarm.FOUND)], self.NOW)
+            return alarm.newly_broken([dict(self.status(5, desc), context=alarm.FOUND)], since)
         self.assertEqual(found("worse: keys; broken: keys, spreads"), "worse: keys; broken: keys, spreads")
         self.assertIsNone(found("broken: spreads"))
-        self.assertIsNone(alarm.newly_broken([self.status(5)], self.NOW))
+        self.assertIsNone(alarm.newly_broken([self.status(5)], since))
         nights = [dict(self.status(h, d), context=alarm.FOUND) for h, d in ((29, "worse: keys"), (5, "nothing broken"))]
-        self.assertIsNone(alarm.newly_broken(nights, self.NOW))
-        self.assertIsNone(alarm.newly_broken(nights[:1], self.NOW + 2 * 3600))
+        self.assertEqual(alarm.newly_broken(nights, since), "worse: keys")  # an alarm that started late skips no night
+        self.assertIsNone(alarm.newly_broken(nights, alarm.iso(self.NOW - 28 * 3600)))  # nor says one twice
 
     def test_run_that_checked_nothing_alarms(self):
         ok, msg = alarm.decide([self.status(5, "0 true, 0 partly, 0 not yet, 11 unchecked; nothing was checked")],
