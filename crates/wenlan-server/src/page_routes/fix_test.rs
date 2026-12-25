@@ -504,6 +504,23 @@ async fn a_tool_other_than_the_one_shown_is_never_asked() {
     assert_eq!(after.version, req.expected_version);
 }
 
+/// A Codex held back by its self-test is missing, whatever was shown, so the
+/// terminal and the box never loop on "Wenlan would now ask Codex".
+#[test]
+fn a_held_back_codex_is_missing_not_changed() {
+    for shown in ["none", "codex", "claude-code"] {
+        let refused = error_body(as_shown(Tool::Codex, shown, true).unwrap_err());
+        assert_eq!(refused["code"], "fix_tool_missing", "{shown}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap()
+            .ends_with("Install or sign in to Claude Code to use Fix now."));
+    }
+    assert!(as_shown(Tool::Codex, "codex", false).is_ok());
+    let changed = error_body(as_shown(Tool::Codex, "claude-code", false).unwrap_err());
+    assert_eq!(changed["code"], "fix_tool_changed");
+}
+
 /// The tool is found again after the checks: one other than the one checked
 /// and shown is refused before anything is sent.
 #[test]
@@ -622,7 +639,7 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
         assert!(error.starts_with(said), "{refused}");
         if missing == Tool::Neither {
             assert!(
-                error.ends_with("Install or sign in to Claude Code or Codex, then try again."),
+                error.ends_with("Install or sign in to Claude Code, then try again."),
                 "{refused}"
             );
         }

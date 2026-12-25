@@ -360,7 +360,7 @@ test("a tool named late updates the open box, keeps the note and its keys, and i
 
 for (const [tool, said] of [
   ["held-back", "Codex is installed, but Wenlan couldn't make sure it stays out of your files, so it isn't used. Install or sign in to Claude Code to use Fix now."],
-  ["none", "Neither Claude Code nor Codex can be used on this computer. Install or sign in to Claude Code or Codex, then try again."],
+  ["none", "Neither Claude Code nor Codex can be used on this computer. Install or sign in to Claude Code, then try again."],
 ] as const) {
   test(`with no tool to ask the box says why and what to do (${tool})`, async ({ page }) => {
     const mock = await openFixturePage(page, [fixture()], { fixTool: tool });
@@ -375,6 +375,19 @@ for (const [tool, said] of [
     expect(mock.calls().filter((call) => call.command === "fix_page_range")).toEqual([]);
   });
 }
+
+test("a box with no tool to ask looks again when it is opened, and names the tool found", async ({ page }) => {
+  await openFixturePage(page, [fixture()], { fixToolAnswers: ["none", "none", "claude-code"] });
+  await selectLine(page);
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("Neither Claude Code nor Codex");
+  await page.keyboard.press("Escape");
+  // Claude Code is signed in meanwhile.
+  await selectLine(page);
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("To Claude Code");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-none-then-claude-code.png` });
+});
 
 test("a Codex that is signed out or doesn't answer is said so, not called unsafe", async ({ page }) => {
   const mock = await openFixturePage(page, [fixture()], { fixTool: "codex" });

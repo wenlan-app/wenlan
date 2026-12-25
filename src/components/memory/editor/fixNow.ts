@@ -58,6 +58,8 @@ export interface FixNowSettings {
   readonly onUndo: () => void;
   /** The box was closed with Escape, or the "Fixed" strip was put away. */
   readonly onClose: () => void;
+  /** The box was opened: the page may look again for a tool to ask. */
+  readonly onOpen?: () => void;
 }
 
 export const setFixNow = StateEffect.define<FixNowSettings | null>();
@@ -165,6 +167,7 @@ function swallowHeldKey(doc: Document, key: string) {
 function openBox(view: EditorView, range: { from: number; to: number }) {
   const settings = view.state.field(fixNowField);
   view.dispatch({ effects: setOpen.of(range) });
+  settings?.onOpen?.();
   // The box is drawn by now: give it the keys at once, so nothing typed
   // right after opening lands on the selected text.
   view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable")?.focus();

@@ -108,12 +108,7 @@ pub async fn handle_fix_page_range(
     };
     // The person was shown one tool: another is never asked instead.
     if let Some(shown) = shown.tool.as_deref() {
-        if tool == Tool::Neither {
-            return Err(fix_error(Code::FixToolMissing, None, tool));
-        }
-        if tool.id() != Some(shown) {
-            return Err(fix_error(Code::FixToolChanged, None, tool));
-        }
+        as_shown(tool, shown, AgentCliProvider::codex_refused())?;
     }
     let settings = wenlan_core::shared_space::settings_path();
     // Before Codex's self-test: a tool turned off is not started at all.
@@ -140,6 +135,19 @@ pub async fn handle_fix_page_range(
         settings: &settings,
     };
     fix_with(&state, &place, &req, checked, model.as_deref(), missing).await
+}
+
+/// The tool to ask against the one the person was shown: none, or a Codex
+/// held back by its self-test, is missing (never "changed", which would ask
+/// to try again for ever); another tool is a change. Nothing is sent either way.
+fn as_shown(tool: Tool, shown: &str, codex_held_back: bool) -> Result<(), ServerError> {
+    if tool == Tool::Neither || (tool == Tool::Codex && codex_held_back) {
+        return Err(fix_error(Code::FixToolMissing, None, tool));
+    }
+    if tool.id() != Some(shown) {
+        return Err(fix_error(Code::FixToolChanged, None, tool));
+    }
+    Ok(())
 }
 
 /// Refused, with nothing sent, when the tool found is not the one checked
@@ -920,20 +928,16 @@ fn missing_text(tool: Tool) -> String {
             "Claude Code isn't installed on this computer, or it is too old to ask.".into()
         }
         // Held back by the self-test; a silent one is `FixToolSignedOut`.
-        Tool::Codex => "Codex can't be used here: Wenlan couldn't make sure it stays out of \
-                        your files."
+        Tool::Codex => "Codex is installed, but Wenlan couldn't make sure it stays out of your \
+                        files, so it isn't used. Install or sign in to Claude Code to use Fix now."
             .into(),
         Tool::Neither => {
             let mut text = String::from("Neither Claude Code nor Codex can be used here.");
-            if AgentCliProvider::codex_refused() {
-                text.push_str(
-                    " Codex is installed, but Wenlan couldn't make sure it stays out of your \
-                     files, so it isn't used.",
-                );
-            } else if AgentCliProvider::codex_not_tried_here() {
+            if AgentCliProvider::codex_not_tried_here() {
                 text.push_str(" Codex is installed, but Wenlan doesn't use it on Windows yet.");
             }
-            text.push_str(" Install or sign in to Claude Code or Codex, then try again.");
+            // Codex can't always be picked (Windows, or Claude Code used here before).
+            text.push_str(" Install or sign in to Claude Code, then try again.");
             text
         }
     }

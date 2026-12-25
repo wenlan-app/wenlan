@@ -1379,6 +1379,7 @@ export default function PageDetail({
   // The tool the box names before the person presses Fix, and the only one
   // the daemon may ask. Not known: neutral words, and Claude Code alone.
   const fixTool = useQuery({ queryKey: ["fix-tool"], queryFn: getFixTool, enabled: Boolean(pageId), staleTime: 60_000 });
+  const refetchFixTool = fixTool.refetch;
   const fixToolHeldBack = fixTool.data === "held-back";
   const fixToolNone = fixTool.data === "none" || fixToolHeldBack;
   const fixToolShown = fixTool.data === "codex" || fixTool.data === "claude-code" ? fixTool.data : null;
@@ -1550,10 +1551,12 @@ export default function PageDetail({
     done: fixNowDone,
     onFix: (from, to, note) => void runFixNow(from, to, note),
     onUndo: () => void undoFixNow(),
+    // No tool last time: one may have been installed or signed in since.
+    onOpen: fixToolNone ? () => void refetchFixTool() : undefined,
     // Escape, or the strip's close: a refused fix's message or the "Fixed"
     // strip goes with it.
     onClose: () => { if (pageId) setFixNowFor(pageId, (entry) => (entry && entry.phase !== "idle" ? entry : null)); },
-  }), [fixNowDone, fixNowLive, fixNowShared, fixToolHeldBack, fixToolNone, fixWords, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
+  }), [fixNowDone, fixNowLive, fixNowShared, fixToolHeldBack, fixToolNone, fixWords, refetchFixTool, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
   useEffect(() => {
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);

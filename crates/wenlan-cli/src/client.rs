@@ -1266,10 +1266,17 @@ impl WenlanClient {
     }
 
     /// The tool Fix now would ask (`fix_tool` of `/api/status`:
-    /// `claude-code`, `codex` or `none`), or `None` from a Wenlan before it.
-    pub(crate) async fn fix_tool(&self) -> Option<String> {
-        let status: serde_json::Value = self.get_json("/api/status", false).await.ok()?;
-        status["fix_tool"].as_str().map(str::to_string)
+    /// `claude-code`, `codex` or `none`, or `None` from a Wenlan before it),
+    /// and whether a `none` is an installed Codex held back by its self-test.
+    pub(crate) async fn fix_tool(&self) -> (Option<String>, bool) {
+        let Ok(status) = self
+            .get_json::<serde_json::Value>("/api/status", false)
+            .await
+        else {
+            return (None, false);
+        };
+        let held_back = status["fix_codex_held_back"].as_bool().unwrap_or(false);
+        (status["fix_tool"].as_str().map(str::to_string), held_back)
     }
 
     /// POST /api/pages/{id}/fix as the person, saying which tool the

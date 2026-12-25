@@ -52,16 +52,17 @@ pub async fn run(
     };
     // Named before anything is sent, as the app's box does. A Wenlan that
     // doesn't say asks Claude Code alone.
-    let shown = client.fix_tool().await;
+    let (shown, held_back) = client.fix_tool().await;
     let (tool, sent) = match shown.as_deref() {
-        Some("codex") => (Some("codex"), Some("codex")),
-        Some("none") => (None, Some("none")),
-        Some("claude-code") => (Some("claude-code"), Some("claude-code")),
-        _ => (Some("claude-code"), None),
+        Some("codex") => ("codex", Some("codex")),
+        // No tool to ask: nothing is sent, and the reason is said here.
+        Some("none") if held_back => bail!("Codex is installed, but Wenlan couldn't make sure it stays out of your files, so it isn't used. Install or sign in to Claude Code, then run this again."),
+        Some("none") => bail!("Neither Claude Code nor Codex can be used here. Install or sign in to Claude Code, then run this again."),
+        Some("claude-code") => ("claude-code", Some("claude-code")),
+        _ => ("claude-code", None),
     };
-    if let Some(tool) = tool {
-        eprintln!("Asking {}…", tool_name(tool));
-    }
+    eprintln!("Asking {}…", tool_name(tool));
+    let tool = Some(tool);
     let fixed = match client.fix_page_range_as_person(&id, &req, sent).await? {
         Ok(fixed) => fixed,
         Err(refusal) => bail!("{}", terminal_message(&refusal, &id, tool)),
@@ -186,7 +187,8 @@ fn terminal_message(refusal: &FixRefusal, id: &str, shown: Option<&str>) -> Stri
         // The daemon says which tool was looked for, and why an installed
         // Codex is not used.
         Some("fix_tool_missing") if !refusal.error.is_empty() => refusal.error.clone(),
-        Some("fix_tool_missing") => "Neither Claude Code nor Codex can be used here. Install or sign in to Claude Code or Codex, then run this again.".to_string(),
+        Some("fix_tool_missing") if refusal.tool.as_deref() == Some("codex") => "Codex is installed, but Wenlan couldn't make sure it stays out of your files, so it isn't used. Install or sign in to Claude Code, then run this again.".to_string(),
+        Some("fix_tool_missing") => "Neither Claude Code nor Codex can be used here. Install or sign in to Claude Code, then run this again.".to_string(),
         Some("fix_tool_changed") => format!("Wenlan would now ask {name}, so nothing was sent. Run this again to ask {name}."),
         Some("fix_tool_signed_out") if tool == "codex" => "Codex isn't signed in or didn't answer. Open Codex and check, then run this again.".to_string(),
         Some("fix_tool_signed_out") => format!("{name} is signed out. Sign in to it and run this again."),
@@ -387,6 +389,32 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("Run `wenlan restart`"),);
+    }
+
+    /// No tool to ask, held back or none: the terminal says why and what to
+    /// do, and sends nothing.
+    #[tokio::test]
+    async fn with_no_tool_to_ask_nothing_is_sent_and_the_reason_is_said() {
+        for (status, said) in [
+            (
+                json!({"is_running": true, "fix_tool": "none", "fix_codex_held_back": true}),
+                "Codex is installed, but Wenlan couldn't make sure it stays out of your files, so it isn't used. Install or sign in to Claude Code, then run this again.",
+            ),
+            (
+                json!({"is_running": true, "fix_tool": "none"}),
+                "Neither Claude Code nor Codex can be used here. Install or sign in to Claude Code, then run this again.",
+            ),
+        ] {
+            let (refused, seen) = fix(
+                vec![read("active"), status.to_string()],
+                "page_atlas",
+                "Marhc",
+                ResolvedFormat::Table,
+            )
+            .await;
+            assert_eq!(refused.unwrap_err().to_string(), said);
+            assert!(!seen.iter().any(|line| line.starts_with("post ")), "{seen:?}");
+        }
     }
 
     /// A Wenlan without `fix_tool` asks Claude Code alone: the terminal says
