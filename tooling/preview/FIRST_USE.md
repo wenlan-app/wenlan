@@ -1,7 +1,7 @@
 # First-use app verification
 
 Run `pnpm exec vite --config tooling/vite.first-use-app.config.ts` and open
-`http://127.0.0.1:1432/preview/first-use-app.html`.
+`http://127.0.0.1:1432/tooling/preview/first-use-app.html`.
 
 This harness renders the production `Main`, Home, onboarding, import, settings,
 and page components. It replaces Tauri IPC with the existing isolated test
