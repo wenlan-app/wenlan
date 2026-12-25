@@ -1002,7 +1002,7 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
 }
 
 /// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
-fn normalize_markers(body: &str) -> String {
+pub(crate) fn normalize_markers(body: &str) -> String {
     let normalized = RE_SPACED_MARKER.replace_all(body, "[$1]");
 
     RE_COMMA_MARKER

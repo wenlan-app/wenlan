@@ -3,6 +3,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, StateEffect, StateField, type EditorState, type Extension, type Transaction } from "@codemirror/state";
 import { EditorView, keymap, showTooltip, tooltips, type Tooltip } from "@codemirror/view";
+import { typedInCell } from "./tableModel";
 import { linkCompletionText, pageTitleKey, trimLikeDaemon } from "./pageTitleKey";
 
 export { linkCompletionText };
@@ -107,7 +108,7 @@ function permittedContext(state: EditorState, position: number): boolean {
  * bracket may come with its closer (`[[|]]`) when brackets close themselves.
  */
 export function typedLinkRange(transaction: Transaction): Omit<LinkMenu, "active"> | null {
-  if (!transaction.isUserEvent("input.type")) return null;
+  if (!transaction.isUserEvent("input.type") || transaction.annotation(typedInCell)) return null;
   const previous = transaction.startState;
   const range = previous.selection.main;
   if (previous.readOnly || previous.selection.ranges.length !== 1 || !range.empty || range.head < 1) return null;

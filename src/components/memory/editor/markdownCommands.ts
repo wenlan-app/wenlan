@@ -9,6 +9,7 @@ import {
   type SelectionRange,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { findTables } from "./tableModel";
 import type { MarkdownEditorCommand } from "./MarkdownEditor";
 
 type InlineCommand = "bold" | "italic" | "inlineCode" | "link";
@@ -46,7 +47,8 @@ export function runMarkdownCommand(
   if (view.state.readOnly || view.compositionStarted) return false;
   if (command === "undo") return undo(view);
   if (command === "redo") return redo(view);
-  if (isLineCommand(command)) return runLineCommand(view, command);
+  // A cell or a table's row is no place for a heading or a list.
+  if (isLineCommand(command)) return inTable(view) ? false : runLineCommand(view, command);
   if (!isInlineCommand(command)) return false;
 
   const ranges = view.state.selection.ranges;
@@ -60,6 +62,11 @@ export function runMarkdownCommand(
   view.dispatch({ ...transaction, annotations: isolateHistory.of("full") });
   view.focus();
   return true;
+}
+
+function inTable(view: EditorView): boolean {
+  const { from, to } = view.state.selection.main;
+  return !!view.dom.closest(".cm-md-table") || findTables(view.state).some((table) => table.from <= to && from <= table.to);
 }
 
 function isInlineCommand(command: MarkdownEditorCommand): command is InlineCommand {

@@ -14,8 +14,9 @@ use crate::sources::{MemoryType, RawDocument};
 // Pre-compiled regexes (compiled once, reused across all calls)
 // ---------------------------------------------------------------------------
 
-static WIKILINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(!?)\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]").unwrap());
+static WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(!?)\[\[([^\]|#]+?)(?:#([^\]|]+?))?(?:\\?\|([^\]]+))?\]\]").unwrap()
+});
 
 static INLINE_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|[ \t])#([a-zA-Z][a-zA-Z0-9_/\-]*)").unwrap());
@@ -695,6 +696,16 @@ mod tests {
         assert_eq!(links[1].target, "Beta");
         assert_eq!(links[1].heading, Some("heading".to_string()));
         assert_eq!(links[1].display, Some("display text".to_string()));
+    }
+
+    /// In a table cell the pipe before a link's words is written `\|`.
+    #[test]
+    fn test_extract_wikilinks_in_a_table_cell() {
+        let links = extract_wikilinks(r"| [[Beta\|words]] | [[Beta#part\|words]] |");
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().all(|link| link.target == "Beta"));
+        assert_eq!(links[1].heading.as_deref(), Some("part"));
+        assert_eq!(links[0].display.as_deref(), Some("words"));
     }
 
     #[test]

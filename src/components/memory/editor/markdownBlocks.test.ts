@@ -4,7 +4,8 @@ import { forceParsing } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { findMarkdownBlocks, markdownBlocks, renderCellHtml } from "./markdownBlocks";
+import { findCodeBlocks, markdownBlocks } from "./markdownBlocks";
+import { decodeCell, findTables } from "./tableModel";
 import { installCodeMirrorDomPolyfills, selectRange } from "./editorTestUtils";
 
 beforeAll(installCodeMirrorDomPolyfills);
@@ -29,50 +30,39 @@ const CODE = ["Intro", "", "```", "INTENT → WIREFRAME", "  brief    sketch", "
 describe("markdown blocks", () => {
   it("reads a table's header, alignment and rows, keeping a pipe inside code", () => {
     const view = make(TABLE);
-    const [table] = findMarkdownBlocks(view.state);
-    expect(table).toMatchObject({ kind: "table", header: ["Rank", "Note"], align: [null, "center"], rows: [["1", "**full** weight"], ["3", "`a | b`"]] });
+    const [table] = findTables(view.state);
+    expect(table.align).toEqual([null, "center"]);
+    expect(table.rows.map((row) => row.cells.map((cell) => decodeCell(cell.raw).text)))
+      .toEqual([["Rank", "Note"], ["1", "**full** weight"], ["3", "`a | b`"]]);
   });
 
   it("shows a table as a table and a code block as its lines in one box", () => {
     const view = make(`${TABLE}\n\n${CODE}`);
     const table = view.dom.querySelector("table.cm-md-table");
     expect(table?.querySelectorAll("th")).toHaveLength(2);
-    expect(table?.querySelector("td strong")?.textContent).toBe("full");
+    expect(table?.querySelectorAll("td")).toHaveLength(4);
     expect(view.contentDOM.textContent).not.toContain("|---|");
     const lines = view.dom.querySelectorAll(".cm-md-code > .cm-line");
     expect([...lines].map((line) => line.textContent)).toEqual(["```", "INTENT → WIREFRAME", "  brief    sketch", "```"]);
   });
 
-  it("shows the Markdown again while the caret is inside the block", async () => {
-    const view = make(TABLE);
-    view.focus();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    selectRange(view, TABLE.indexOf("| 1"));
-    expect(view.dom.querySelector("table.cm-md-table")).toBeNull();
-    expect(view.contentDOM.textContent).toContain("|---|:---:|");
-  });
-
-  it("shows the Markdown while typing into a table even when an edit lands as focus arrives", async () => {
+  it("shows the Markdown while the caret is on the line that makes the table", async () => {
     // A click focuses the editor and moves the caret in one go. CodeMirror
     // drops its focus-change transaction when another edit lands first, so
     // the table must not depend on that transaction to know the caret is in it.
     const view = make(TABLE);
     view.contentDOM.focus();
     view.dispatch({});
-    selectRange(view, TABLE.indexOf("| 1"));
+    selectRange(view, TABLE.indexOf("|---") + 3);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(view.dom.querySelector("table.cm-md-table")).toBeNull();
     expect(view.contentDOM.textContent).toContain("|---|:---:|");
+    selectRange(view, TABLE.indexOf("| 1"));
+    expect(view.dom.querySelector("table.cm-md-table")).not.toBeNull();
   });
 
   it("leaves an unclosed code fence as text while it is typed", () => {
     const view = make("```\nstill typing");
-    expect(findMarkdownBlocks(view.state)).toEqual([]);
-  });
-
-  it("renders a cell's inline Markdown as text, escaping HTML", () => {
-    expect(renderCellHtml("**a** <b> [[Page|label]] [site](https://x.y) `<i>`")).toBe(
-      '<strong>a</strong> &lt;b&gt; <span class="cm-md-table-link">label</span> <span class="cm-md-table-link">site</span> <code>&lt;i&gt;</code>',
-    );
+    expect(findCodeBlocks(view.state)).toEqual([]);
   });
 });

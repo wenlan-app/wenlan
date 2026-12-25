@@ -527,6 +527,8 @@ pub async fn handle_get_ai_memory_sources(
         total,
         projects,
         topics_wait,
+        codex_refused: topics_wait == Some(MemoryTopicProblem::NoModel)
+            && crate::things_intake::codex_refused(),
         folders_unread: !of.looked,
         held_folders: of.held_folders().to_vec(),
     }))

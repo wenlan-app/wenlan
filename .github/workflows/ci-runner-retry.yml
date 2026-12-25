@@ -2,10 +2,11 @@ name: CI Runner Retry
 
 # A hosted runner pool (macOS arm64 most often) can be short: a job no runner
 # picks up is cancelled after about 15 minutes ("not acquired by Runner") and
-# the run fails although no code ran. When that is the ONLY reason a PR or
-# main run failed, re-run its failed jobs, at most twice. A real failure is
-# never retried. Merge-queue runs are not: a PR this workflow puts back in the
-# queue gets no CI run (scripts/ci_runner_retry.py).
+# the run fails although no code ran. When that is the ONLY reason a PR,
+# main or manual run failed, re-run its failed jobs: at most twice, or five
+# times for the runs a release waits for. A real failure is never retried.
+# Merge-queue runs are not either: a PR this workflow puts back in the queue
+# gets no CI run (scripts/ci_runner_retry.py).
 # Rules and evidence: scripts/ci_runner_retry.py, docs/test-layers.md.
 
 on:
