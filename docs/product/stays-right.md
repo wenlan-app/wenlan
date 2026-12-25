@@ -40,6 +40,8 @@ banner says one brain for you."
 
 ## Where it falls short today
 
+- The old answer goes away only when the AI tool says which decision the new one
+  replaces. If it does not, both can come back. The nightly check always says it.
 - Example 2 has a scripted stand-in for the AI in its test. With a real AI it
   was tried by hand on a copy of a real library, not every night.
 - A page that never cited the old decision is not marked while it waits. It is

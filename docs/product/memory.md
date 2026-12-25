@@ -26,7 +26,7 @@ Rules in full: [UX-MEM, UX-FIND, UX-CHAT and UX-WHO-6 and 7](../ux/spec.md).
 | 3 | You ask one of your own questions, in your own words | The right memory or page is among the first three | nightly `real-answers` |
 | 4 | You wonder aloud about a yearly plan, then drop it | A week later, no tool calls it decided | Not checked |
 | 5 | You settle something on this computer, and ask on your other one | It is found there, once library sync is on | Not checked |
-| 6 | Codex's notes disagree with a saved memory | You can find it and see why it waits; no AI tool is given it | test `ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do` |
+| 6 | Codex's notes disagree with a saved memory | You can find it and see why it waits; no AI tool's search returns it | test `ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do` |
 | 7 | You tell one tool a memory is wrong | No search returns it, and Restore brings it back | test `ux_who_7_forget_keeps_the_rows_and_restore_brings_the_memory_back` |
 | 8 | You open a memory | It shows the lines of the conversation it came from | test `ux_who_6_a_memory_opens_to_the_lines_it_was_said_in` |
 | 9 | An AI tool looks something up | Each result says its day, and whether a page waits for an update | test `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits` |
@@ -35,12 +35,13 @@ Rules in full: [UX-MEM, UX-FIND, UX-CHAT and UX-WHO-6 and 7](../ux/spec.md).
 
 ## Where it falls short today
 
+- Example 2 holds only when the AI tool says which decision the new one
+  replaces. If it does not, both can come back. The nightly check always says it.
 - Example 3 uses a private list of questions, so it runs only on the
   maintainer's computer. Its score stays on the private page.
 - Examples 4 and 5 have no check yet.
 - Whether an AI tool saves a decision at all is the tool's choice. The nightly
-  check saves it directly, so a tool that never saves would not be noticed. That
-  is measured before a release, with real chats.
+  check saves it directly, so a tool that never saves would not be noticed.
 - Search by meaning works in English only; other languages match by words.
 
 ## Left out

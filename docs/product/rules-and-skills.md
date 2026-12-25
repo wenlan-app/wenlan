@@ -5,8 +5,9 @@ others have it. **Promises:** `set-once`, `by-itself`, `go-back`.
 
 ## What must be true
 
-1. A rule or skill you add, change or remove in one tool reaches your other
-   connected tools, with nothing pressed.
+1. A rule or skill you add or change in one tool reaches your other connected
+   tools, with nothing pressed. Taking a skill out of one tool by hand leaves
+   the others alone.
 2. When two tools hold different versions, the newest wins. You are told once,
    with Undo.
 3. Rules come only from your own words. Each one says who set it.
@@ -14,7 +15,8 @@ others have it. **Promises:** `set-once`, `by-itself`, `go-back`.
    version keeps it.
 5. The same rule or skill is held once, however many tools have it.
 6. A key is never copied between tools.
-7. A change that could run a command, or hides text, waits for your yes.
+7. A change to a rule or skill you already have that could run a command, or
+   hides text, waits for your yes.
 
 Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
 
@@ -33,12 +35,17 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
 | 9 | An AI tool sends the same skill twice, or under two names | It is held once | nightly `asks-rarely` |
 | 10 | A project has its own rule | It applies in that project's folder only | nightly `project` |
 | 11 | You look at your rules and skills | Each says who set it, and no rule comes from an AI's own page | nightly `layer-who`, nightly `your-words` |
-| 12 | A server's settings hold a key | The key stays in that tool | nightly `keys` |
+| 12 | A server's settings hold a key | The key stays in that tool, and only references are shared | test `ux_skill_27_rulesync_share_leaves_literal_keys_on_yes_and_shares_references`, nightly `keys` |
 
 ## Where it falls short today
 
-- Example 2: on 0.24.3 the changed line did not reach the other tools. Wenlan
-  asked whether to share it instead.
+- Example 2 does not hold. When you change or remove a shared rule line, Wenlan
+  asks whether to do it in every tool. The older detailed rule (UX-SKILL-10)
+  still says to ask; the product goal says the newest wins, with Undo.
+- When two tools already had different skills under the same name, Wenlan leaves
+  both and you choose. The newest does not win there.
+- A new skill you put in one tool yourself goes to the others even if it holds a
+  script.
 - Example 7: on 0.24.3 the others caught up only after a sync was asked for.
 - Example 11: the nightly check can show that a line has no mark of being yours,
   not that it is not yours. Older lines have no mark.

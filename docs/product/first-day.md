@@ -6,8 +6,8 @@
 ## What must be true
 
 1. One command sets Wenlan up and connects the AI tools it finds.
-2. What each tool already remembered, and the rules you gave it, are in the
-   others, with nothing switched on.
+2. What Claude Code and Codex already remembered, and the rules you gave each
+   tool, are in the others, with nothing switched on.
 3. One line says what came in, with Undo. Taking one tool back leaves the
    others alone, and does not lose what you changed since.
 4. No question waits for you.
@@ -35,8 +35,8 @@ Rules in full: [UX-MEM-9 and 14, UX-SKILL-56, UX-CLI-22](../ux/spec.md).
 - Example 2: on a new install the notes wait for the next Claude Code or Codex
   conversation, which reads at most ten questions' worth. The nightly check sees
   that the note is offered. No real conversation is tried.
-- The nightly check starts from binaries already there. The download itself is
-  tried only at a release.
+- The nightly check starts with Wenlan already downloaded. The download is tried
+  only when someone starts that check after a release.
 - No check watches a person do it. What they find confusing is not known.
 
 ## Left out

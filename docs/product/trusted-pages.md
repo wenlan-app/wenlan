@@ -12,7 +12,8 @@ change is on its own page: [Stays right by itself](stays-right.md).
 3. You can see which tool wrote each sentence, and which are yours.
 4. AI does not change your own sentences or a locked page without your yes, and
    cannot delete a page you wrote or edited.
-5. Every earlier version comes back exactly, with its sources.
+5. Every earlier version comes back exactly, with its sources, except one you
+   have deleted or forgotten since.
 6. A page that looks odd is named, with the reason.
 
 Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
@@ -31,7 +32,7 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 | 8 | You restore a version that cites a memory you have since forgotten | The other sources come back; the forgotten one does not | test `restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source` |
 | 9 | You ask an AI tool to change a page you locked | The change waits for your yes | test `ux_who_2_a_person_asked_write_to_a_locked_page_still_waits_as_a_card` |
 | 10 | An AI tool tries to delete a page you wrote or edited | It is refused, and the page stays | test `ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited` |
-| 11 | A page is cut off, or its title says nothing | It is listed as one to look at, with the reason | test `ids_a_cut_end_and_a_title_that_says_nothing_are_found` |
+| 11 | A page is cut off, or its title says nothing | It is listed as one to look at, with the reason | test `ids_a_cut_end_and_a_title_that_says_nothing_are_found`, test `odd_pages_are_named_with_their_reasons_and_a_clean_library_says_nothing` |
 
 ## Where it falls short today
 
