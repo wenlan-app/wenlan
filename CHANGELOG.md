@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.24.3](https://github.com/wenlan-app/wenlan/compare/v0.24.2...v0.24.3) (2026-12-25)
+
+
+### Features
+
+* **activity:** a team's side groups changes by person ([#1931](https://github.com/wenlan-app/wenlan/issues/1931)) ([3612a1a](https://github.com/wenlan-app/wenlan/commit/3612a1a27172fd06a2237be091f0fa9909633f33))
+* **activity:** See what changed on page change rows ([#1917](https://github.com/wenlan-app/wenlan/issues/1917)) ([28c5337](https://github.com/wenlan-app/wenlan/commit/28c5337b44aec143ee61af86b9326d16fc402070))
+* **activity:** the Private side shows what waits, what is new, and who did each thing ([#1913](https://github.com/wenlan-app/wenlan/issues/1913)) ([8a19308](https://github.com/wenlan-app/wenlan/commit/8a19308794d88bd68cf8be01148cc2dfc052a9f4))
+* **activity:** your own saves show as rows by you ([#1916](https://github.com/wenlan-app/wenlan/issues/1916)) ([ef95aac](https://github.com/wenlan-app/wenlan/commit/ef95aac1dd9a9ec11c7fbabe386f95d5a94d8011))
+* **activity:** your side lists changes first, with reads under Action ([#1919](https://github.com/wenlan-app/wenlan/issues/1919)) ([68d936a](https://github.com/wenlan-app/wenlan/commit/68d936ab090d5d6b002f32be057550ea27af358b))
+* **editor:** one page for viewing and editing, where nothing moves ([#1878](https://github.com/wenlan-app/wenlan/issues/1878)) ([ddf6425](https://github.com/wenlan-app/wenlan/commit/ddf64256250356df57e50bf019273a7c0d3e5e5c))
+* **pages:** a Fix now box under the selected text, with Undo ([#1938](https://github.com/wenlan-app/wenlan/issues/1938)) ([b9d51f2](https://github.com/wenlan-app/wenlan/commit/b9d51f22b1848e8583829c5e3ccf5b54fdde2316))
+* **pages:** fix one stretch of a page with the person's Claude Code ([#1936](https://github.com/wenlan-app/wenlan/issues/1936)) ([3c5aaab](https://github.com/wenlan-app/wenlan/commit/3c5aaab3a5d2e58678f4604f6d1361bc064c730f))
+* **pages:** rename and delete folders, drag pages in, resize the column ([#1921](https://github.com/wenlan-app/wenlan/issues/1921)) ([09f9dbe](https://github.com/wenlan-app/wenlan/commit/09f9dbe72f2d5a4acf5a0c27e65beb5a6dd2ec5d))
+* **pages:** see what changed on a page, who changed it, and put it back ([#1897](https://github.com/wenlan-app/wenlan/issues/1897)) ([b6e3f88](https://github.com/wenlan-app/wenlan/commit/b6e3f889b5f513b04154b4131e80b176873df25e))
+* **recall:** search says each result's day and marks pages waiting for an update ([#1940](https://github.com/wenlan-app/wenlan/issues/1940)) ([80471a5](https://github.com/wenlan-app/wenlan/commit/80471a58f807894a821d09fc0ad8e823b1fd2daf))
+* **sidebar:** Private and each team keep their own open tabs ([#1895](https://github.com/wenlan-app/wenlan/issues/1895)) ([383d016](https://github.com/wenlan-app/wenlan/commit/383d0166c529c42cd0afda0aba751a0441cecb46))
+* **team:** a team opens on its Activity and wears its own color ([#1933](https://github.com/wenlan-app/wenlan/issues/1933)) ([d89f19e](https://github.com/wenlan-app/wenlan/commit/d89f19ec5de60bce52a0679f2aa556f92889c043))
+* **web:** show what waits for you on Activity, Private side only ([#1914](https://github.com/wenlan-app/wenlan/issues/1914)) ([624ac49](https://github.com/wenlan-app/wenlan/commit/624ac4947ac641d7cdde22dc4a6cfee0fa1aeb9a))
+
+
+### Bug Fixes
+
+* **activity:** a page you publish from a draft shows as yours at once ([#1929](https://github.com/wenlan-app/wenlan/issues/1929)) ([e821a7e](https://github.com/wenlan-app/wenlan/commit/e821a7e1e661a2967dde04db7af386218d12f1f1))
+* **activity:** a team's side leaves out the review of your own pages ([#1944](https://github.com/wenlan-app/wenlan/issues/1944)) ([f01e012](https://github.com/wenlan-app/wenlan/commit/f01e01283d21784b9c52608a527b67f327d26d60))
+* **activity:** a team's side lists only the team's Spaces ([#1925](https://github.com/wenlan-app/wenlan/issues/1925)) ([6a9b95e](https://github.com/wenlan-app/wenlan/commit/6a9b95ebcc9e35bfdeabe1183564da01678cfa47))
+* **agents:** a tool you turned off can't read or change anything ([#1909](https://github.com/wenlan-app/wenlan/issues/1909)) ([7eeba3b](https://github.com/wenlan-app/wenlan/commit/7eeba3b8a099ccef648fc71e1680e6edd685fe34))
+* **app:** the desktop app's tool and profile edits keep every field ([#1912](https://github.com/wenlan-app/wenlan/issues/1912)) ([db3352b](https://github.com/wenlan-app/wenlan/commit/db3352b4148a79f741856f3fbb3fb573d76ec5d1))
+* **cli:** the printed undo command undoes a skill change an AI tool saved ([#1904](https://github.com/wenlan-app/wenlan/issues/1904)) ([2810d28](https://github.com/wenlan-app/wenlan/commit/2810d28a554f04f77ccdd974d2be88223f298782))
+* **import:** many small files are searchable in minutes, and older Chinese and Japanese text is read ([#1899](https://github.com/wenlan-app/wenlan/issues/1899)) ([e16b35c](https://github.com/wenlan-app/wenlan/commit/e16b35cbbd8a1647e7b6ccce40d33969f6f4f669))
+* **intake:** background AI turned off starts no new AI step ([#1908](https://github.com/wenlan-app/wenlan/issues/1908)) ([76ed636](https://github.com/wenlan-app/wenlan/commit/76ed63698cfbad3215d947dde473d5ef1d3da360))
+* **mcp:** ask AI tools to save a memory in the user's own language ([#1900](https://github.com/wenlan-app/wenlan/issues/1900)) ([7fb95ad](https://github.com/wenlan-app/wenlan/commit/7fb95ad42220358d558e9b795dd44324a2c622f0))
+* **pages:** a page an AI tool wrote no longer waits as if you had edited it ([#1923](https://github.com/wenlan-app/wenlan/issues/1923)) ([c313fa3](https://github.com/wenlan-app/wenlan/commit/c313fa3a4484a8e56f368d69bc44b27813d01f0e))
+* **pages:** a page that takes an earlier page's id starts with nothing of it ([#1907](https://github.com/wenlan-app/wenlan/issues/1907)) ([8138b80](https://github.com/wenlan-app/wenlan/commit/8138b8011b3abd3f525ce31dd72b285239daa1f0))
+* **pages:** put a change back, and restore any older version of a page ([#1920](https://github.com/wenlan-app/wenlan/issues/1920)) ([a9c4ceb](https://github.com/wenlan-app/wenlan/commit/a9c4cebdac00805887723a8838ad9c5bda165977))
+* **pages:** say Wenlan can't tell when it can't, not that you edited the page ([#1934](https://github.com/wenlan-app/wenlan/issues/1934)) ([ac78581](https://github.com/wenlan-app/wenlan/commit/ac78581e26e9a2ba350f51d653655381b74f7ca0))
+* **privacy:** deleting a memory for good removes saved exports that can't be read ([#1932](https://github.com/wenlan-app/wenlan/issues/1932)) ([b3a77a9](https://github.com/wenlan-app/wenlan/commit/b3a77a93aa2cc6ad08f5b719c894756e3009234b))
+* **privacy:** Space limits cover sources and imports, and permanent deletes clear old links and exports ([#1906](https://github.com/wenlan-app/wenlan/issues/1906)) ([fcaf0a1](https://github.com/wenlan-app/wenlan/commit/fcaf0a1b39bb5bef6c84721295a6b91687e61895))
+* **rules:** say added and removed when undoing a skill an AI tool added ([#1918](https://github.com/wenlan-app/wenlan/issues/1918)) ([06a9743](https://github.com/wenlan-app/wenlan/commit/06a9743815024ffea07b793b0a8dac424deef551))
+* **scripts:** a copy of your setup for testing stays sealed and cleans up after itself ([#1910](https://github.com/wenlan-app/wenlan/issues/1910)) ([a5fdc58](https://github.com/wenlan-app/wenlan/commit/a5fdc58f8b25e235ccf45aef22d6f328aba38d7a))
+* **scripts:** the nightly check opens a copy of the library with macOS's own Python ([#1927](https://github.com/wenlan-app/wenlan/issues/1927)) ([6ea6caf](https://github.com/wenlan-app/wenlan/commit/6ea6caf392bba89f699ff7672153ec9bf2dcc33c))
+* **sources:** web and desktop name the files a folder sync did not read ([#1937](https://github.com/wenlan-app/wenlan/issues/1937)) ([2646f9a](https://github.com/wenlan-app/wenlan/commit/2646f9afbea12a8fc704df903773e7f408049929))
+* **team:** the host sees the Spaces and pages published to their own team ([#1915](https://github.com/wenlan-app/wenlan/issues/1915)) ([219470c](https://github.com/wenlan-app/wenlan/commit/219470cad2bad2144ffd89cdbda44266639933bd))
+
 ## [0.24.2](https://github.com/wenlan-app/wenlan/compare/v0.24.1...v0.24.2) (2026-12-24)
 
 

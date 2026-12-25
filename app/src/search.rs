@@ -6823,6 +6823,25 @@ pub async fn update_page(
     map_page_update_result(client.post_page_update(&id, &req).await)
 }
 
+/// Fix now: the person's Claude Code rewrites one selected stretch of a page.
+#[tauri::command]
+pub async fn fix_page_range(
+    state: tauri::State<'_, State>,
+    id: String,
+    request: requests::FixPageRangeRequest,
+) -> Result<responses::FixPageRangeResponse, String> {
+    let client = daemon_client(&state).await;
+    client
+        .post_json_as_person(
+            &format!(
+                "/api/pages/{}/fix",
+                crate::api::percent_encode_path_segment(&id)
+            ),
+            &request,
+        )
+        .await
+}
+
 #[tauri::command]
 pub async fn archive_page(state: tauri::State<'_, State>, id: String) -> Result<(), String> {
     let client = daemon_client(&state).await;
@@ -7059,6 +7078,7 @@ mod search_response_type_tests {
 
     fn search_result(source: &str, source_id: &str) -> SearchResult {
         SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
@@ -8687,6 +8707,7 @@ async fn sync_registered_source_response(
         errors: stats.errors,
         error_detail: stats.error_detail,
         skipped_files: stats.skipped_files,
+        left_out: stats.left_out,
     })
 }
 
@@ -8742,13 +8763,14 @@ mod sync_registered_source_tests {
     async fn source_sync_retains_individual_failures_for_the_ui() {
         let (client, request) = serve_status_once(
             "200 OK",
-            r#"{"files_found":20,"ingested":19,"skipped":0,"errors":1,"error_detail":"partial import","skipped_files":[{"path":"Missing paper","reason":"PDF unavailable"}]}"#,
+            r#"{"files_found":20,"ingested":19,"skipped":0,"errors":1,"error_detail":"partial import","left_out":60,"skipped_files":[{"path":"Missing paper","reason":"PDF unavailable"}]}"#,
         ).await;
         let stats = sync_registered_source_response(&client, "zotero-test")
             .await
             .unwrap();
         request.await.unwrap();
         assert_eq!(stats.error_detail.as_deref(), Some("partial import"));
+        assert_eq!(stats.left_out, Some(60));
         assert_eq!(stats.skipped_files[0].path, "Missing paper");
         assert_eq!(stats.skipped_files[0].reason, "PDF unavailable");
     }

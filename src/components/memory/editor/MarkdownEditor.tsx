@@ -12,6 +12,7 @@ import type { ComponentType, RefAttributes } from "react";
 import { NativeMarkdownEditor } from "./NativeMarkdownEditor";
 import type { PageLayersSettings } from "./pageLayersEditing";
 import type { SentenceProposalSettings } from "./sentenceProposals";
+import type { FixNowSettings } from "./fixNow";
 import type { AiChangeMarkSettings } from "./aiChangeMarks";
 import type { SentenceAuthorshipSettings } from "./sentenceAuthorship";
 import { loadCodeMirrorEditor, loadedCodeMirrorEditor } from "./loadCodeMirrorEditor";
@@ -132,6 +133,9 @@ export interface MarkdownEditorProps {
   /** The AI's proposals for the person's sentences, each under its sentence
    *  (UX-WHO-2). The plain-text fallback editor does not draw them. */
   sentenceProposals?: SentenceProposalSettings;
+  /** Fix now: a box under the selected text that sends it to the person's
+   *  Claude Code. The plain-text fallback editor does not draw it. */
+  fixNow?: FixNowSettings | null;
   /** The page being edited, so `![[name]]` embeds can be found anywhere in
    *  the pages folder. */
   pageId?: string | null;

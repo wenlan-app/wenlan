@@ -51,6 +51,7 @@ import { markdownBlocks } from "./markdownBlocks";
 import { openCellEditor, refreshTableLinks, runOnPage, type TableLabels } from "./tableEditing";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
+import { fixNow, fixNowBusy, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { headingKey } from "../../../lib/pageSection";
@@ -218,7 +219,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   };
 
   const actionsBlocked = (view: EditorView): boolean =>
-    view.state.readOnly || compositionActiveRef.current || view.compositionStarted;
+    view.state.readOnly || fixNowBusy(view.state) || compositionActiveRef.current || view.compositionStarted;
 
   const requestSave = (): boolean => {
     const view = viewRef.current;
@@ -326,6 +327,10 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: setSentenceProposals.of(props.sentenceProposals ?? null) });
   }, [props.sentenceProposals]);
+
+  useLayoutEffect(() => {
+    viewRef.current?.dispatch({ effects: setFixNow.of(props.fixNow ?? null) });
+  }, [props.fixNow]);
 
   useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: setAiChangeMarks.of(props.aiChangeMarks ?? null) });
@@ -459,6 +464,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             search({ top: true }),
             pageLayersEditing(props.pageLayers ?? null),
             sentenceProposals(props.sentenceProposals ?? null),
+            fixNow(props.fixNow ?? null),
             writingPageId.of(props.pageId ?? null),
             aiChangeMarks(props.aiChangeMarks ?? null),
             sentenceAuthorship(props.sentenceAuthorship ?? null),

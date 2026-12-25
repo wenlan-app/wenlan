@@ -950,6 +950,13 @@ pub struct BasisWrite {
     /// included; the old version stays in history. A locked note still waits
     /// as a whole-page card.
     pub follows: bool,
+    /// The person asked, in the app, for one stretch of the page to be
+    /// rewritten (Fix now), and the daemon already refused any change outside
+    /// that stretch. On a note that is not locked the write lands even where
+    /// the stretch held the person's sentences, but the AI wrote the new
+    /// text, so those sentences are the AI's from then on; every other
+    /// sentence keeps its author. Rides only an agent's version-checked write.
+    pub person_fix: bool,
     /// A page summary to set with the body, in the write's own transaction
     /// and under its eligibility check (`Some(None)` clears it). Nothing is
     /// set when the body does not land.

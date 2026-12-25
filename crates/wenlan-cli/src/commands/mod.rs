@@ -44,6 +44,8 @@ pub mod wiki_refresh;
 pub use service::service_unit_path;
 pub use service::{is_installed, restart, SERVICE_LABEL};
 
+/// One line per hit: its title, the day it last changed, and whether it is a
+/// page waiting for an update (UX-FIND-10).
 pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult]) -> String {
     let mut output = String::new();
     for result in results {
@@ -53,6 +55,20 @@ pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult
             &result.title
         };
         output.push_str(title.lines().next().unwrap_or("(no title)"));
+        let day = (result.last_modified > 0)
+            .then(|| chrono::DateTime::from_timestamp(result.last_modified, 0))
+            .flatten()
+            .map(|at| {
+                at.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            });
+        match (day, result.waiting_for_update) {
+            (Some(day), true) => output.push_str(&format!(" ({day}, waiting for an update)")),
+            (Some(day), false) => output.push_str(&format!(" ({day})")),
+            (None, true) => output.push_str(" (waiting for an update)"),
+            (None, false) => {}
+        }
         output.push('\n');
     }
     output
@@ -65,6 +81,7 @@ mod tests {
 
     pub(super) fn page(title: &str, source_id: &str) -> SearchResult {
         SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -112,6 +129,18 @@ mod tests {
     fn renders_only_titles() {
         let pages = [page("Release", "mem_1"), page("Plan", "/private/plan.md")];
         assert_eq!(format_search_titles(&pages), "Release\nPlan\n");
+    }
+
+    #[test]
+    fn ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits() {
+        let mut old = page("Positioning", "page_1");
+        old.last_modified = 1_763_294_400;
+        let mut waiting = old.clone();
+        waiting.waiting_for_update = true;
+        assert_eq!(
+            format_search_titles(&[old, waiting]),
+            "Positioning (2025-11-16)\nPositioning (2025-11-16, waiting for an update)\n"
+        );
     }
 
     #[test]
