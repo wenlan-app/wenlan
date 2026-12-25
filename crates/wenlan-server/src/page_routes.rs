@@ -3512,7 +3512,9 @@ async fn handle_refresh_page_inner(
             &citation_snapshots,
             citations.as_ref().map(|(json, _)| json.as_str()),
             research_write.as_ref(),
-            restored_from.filter(|_| links_restored),
+            // A restore that gave no links back must not do so when accepted:
+            // only checked sources tell the two apart on the card.
+            restored_from.filter(|_| links_restored || !citation_snapshots.is_empty()),
         )
         .await;
         let result = match result {

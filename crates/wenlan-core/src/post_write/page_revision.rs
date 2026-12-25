@@ -405,7 +405,7 @@ pub(super) async fn accept_page_revision_card_with_edit(
                 source_ids: &current.source_memory_ids,
                 earlier: &earlier,
             }),
-            false,
+            edit.is_none() && card.restored_from.is_some(),
         )
         .await?
         {
