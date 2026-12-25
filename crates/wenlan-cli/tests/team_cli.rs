@@ -694,11 +694,16 @@ fn a_refused_setup_command_writes_no_config() {
         "GET /api/config",
         "AUTH403 x-fixture never {}".to_string(),
     )]);
-    let output = cli()
+    let mut finish = cli();
+    // No AI tool to find. Windows also finds the program's libraries on PATH.
+    if cfg!(unix) {
+        finish.env("PATH", data_root.path());
+    }
+    let output = finish
         .env("WENLAN_HOST", &host)
         .env("WENLAN_DATA_DIR", data_root.path())
         .env("HOME", data_root.path())
-        .env("PATH", data_root.path())
+        .env("USERPROFILE", data_root.path())
         .args(["setup", "--finish"])
         .output()
         .unwrap();

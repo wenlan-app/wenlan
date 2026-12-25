@@ -462,11 +462,15 @@ fn setup_finish_records_setup_and_keeps_saved_settings() {
     let home = tempfile::tempdir().expect("finish home");
     let config_path = data.path().join("config.json");
     std::fs::write(&config_path, r#"{"anthropic_api_key":"fixture-kept"}"#).expect("seed config");
-    cli("http://127.0.0.1:9")
+    let mut finish = cli("http://127.0.0.1:9");
+    // No AI tool to find. Windows also finds the program's libraries on PATH.
+    if cfg!(unix) {
+        finish.env("PATH", home.path());
+    }
+    finish
         .env("WENLAN_DATA_DIR", data.path())
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
-        .env("PATH", home.path())
         .args(["setup", "--finish"])
         .assert()
         .success();
