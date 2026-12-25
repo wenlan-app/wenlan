@@ -76,9 +76,10 @@ export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: s
     rows: hosting ? shared.data?.skills : undefined,
     offers: hosting ? shared.data ? shared.data.offers ?? [] : undefined : undefined,
     spaces: hosting ? [...host.data?.spaces ?? []].sort((a, b) => a.localeCompare(b)) : [],
-    failed: host.isError || (hosting && shared.isError && shared.data === undefined),
-    settled: !enabled || (host.isSuccess && (!hosting || shared.data !== undefined)),
-    retry: () => void (host.isError ? host.refetch() : shared.refetch()),
+    // Failed only when nothing was ever read: a failed refresh keeps what was shown.
+    failed: (host.isError && host.data === undefined) || (hosting && shared.isError && shared.data === undefined),
+    settled: !enabled || (host.data !== undefined && (!hosting || shared.data !== undefined)),
+    retry: () => void (host.isError && host.data === undefined ? host.refetch() : shared.refetch()),
   };
 }
 

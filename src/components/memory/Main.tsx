@@ -10,8 +10,6 @@ import { listen } from "@tauri-apps/api/event";
 import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { teamLabel } from "./sharing/sharing";
-import { useTeamStatus } from "./sharing/team";
 import {
   listMemoriesRich,
   getAiMemoryImport,
@@ -881,34 +879,9 @@ export default function Main({
   };
   // With the new sidebar, a new page on a team's side goes in a Space of the
   // team this person may write in: with none, it is refused, never Private.
-  // The team this computer hosts takes new pages by publishing them from
-  // Private: the refusal says so, stays until closed, and starts the page in
-  // Private in one press. A team turned off here can't be published to, so it
-  // says to turn it on first.
-  const hostedTeamStatus = useTeamStatus({ enabled: !!teamSide?.hosted });
-  const draftInPrivate = useRef(false);
-  const refuseTeamNewPage = (hosted: boolean) => {
-    if (!hosted || !teamSide) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
-    const team = teamLabel(t, teamSide.team);
-    const off = !!hostedTeamStatus.data && !hostedTeamStatus.data.listening;
-    toast.error(t(off ? "sidebar.teamOffNoNewPage" : "sidebar.teamHasNoSpace", { team }), {
-      duration: Infinity,
-      action: off
-        ? { label: t("sidebar.openTeamSettings"), onClick: () => navigateTo({ kind: "settings", section: "team" }) }
-        : { label: t("sidebar.newPageInPrivate"), onClick: () => { draftInPrivate.current = true; if (newSidebarOn) switchSide(SCOPE_PRIVATE); else scope.setScope(SCOPE_PRIVATE); } },
-      cancel: { label: t("common.close"), onClick: () => {} },
-      classNames: { toast: "mem-toast-stacked", cancelButton: "mem-toast-action" },
-    });
-  };
-  // Once Private is shown, the page asked for from the team's side starts there.
-  useEffect(() => {
-    if (!draftInPrivate.current || teamSide || scopeBlocked(scope)) return;
-    draftInPrivate.current = false;
-    navigateTo({ kind: "page-draft", space: null });
-  });
   const refusesTeamDraft = (next: View): boolean => {
     if (!newSidebarOn || !teamSide || next.kind !== "page-draft" || next.space || next.draftId || next.sessionKey != null) return false;
-    refuseTeamNewPage(teamSide.hosted);
+    toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam"));
     return true;
   };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
@@ -2170,7 +2143,7 @@ export default function Main({
                 : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
               // The owner writes in every Space of the team, so an empty list
               // means the team has none yet, not that this person may not write.
-              if (teamSide && createSpace === null) { refuseTeamNewPage(teamSide.hosted && scope.teamWritable.length === 0); return; }
+              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam")); return; }
               navigateTo({
                 kind: "page-draft",
                 space: createSpace,

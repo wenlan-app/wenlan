@@ -4,7 +4,7 @@
 // tiles on a teammate's computer, on the preview harness's fixture states.
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -41,6 +41,7 @@ function mount(state: "ownerteamskills" | "teammateskills" | "teammateskillssync
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const page = <QueryClientProvider client={client}><SkillsWithTabs /></QueryClientProvider>;
   render(scope ? <ScopeProvider value={scope}>{page}</ScopeProvider> : page);
+  return client;
 }
 
 /** A team's side, as the new sidebar shows it. */
@@ -212,7 +213,6 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     // Every tile is one the team has.
     const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll<HTMLElement>(".skills-list-tile")];
     expect(tiles.every((tile) => [...tile.querySelectorAll(".skills-tile-tag")].some((tag) => tag.textContent?.startsWith("Team: Harbor")))).toBe(true);
-    expect(skillTiles().getByRole("button", { name: /^All · \d+$/ })).not.toHaveAccessibleName("All · 39");
   });
 
   it("UX-FIND-4: a failed or unreached team read says so, with Retry, never that there are no skills", async () => {
@@ -234,8 +234,10 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     // The server is off and nothing from it is stored here yet.
     mount("teammateskills", (command) => command === "team_rules_received"
       ? { teams: [{ team: "Harbor", url: "https://harbor.example.test", fetched_at: null, reachable: false, scopes: [], skills: [] }] } : undefined, joined);
-    expect(await screen.findByText("Couldn’t reach Harbor’s server, and no skills from it are stored here yet.")).toBeInTheDocument();
+    const unreached = (await screen.findByText("Couldn’t reach Harbor’s server, and no skills from it are stored here yet.")).closest<HTMLElement>("[role=status]")!;
     expect(screen.queryByText("No skills yet")).toBeNull();
+    await userEvent.click(within(unreached).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(calls("team_rules_received").length).toBeGreaterThan(1));
   });
 
   it("UX-FIND-4: a search with no match on a joined team's side says so, with Clear search", async () => {
@@ -247,14 +249,22 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     expect(await skillTiles().findByRole("button", { name: "Open release-checklist, Team: Harbor · Everywhere" })).toBeInTheDocument();
   });
 
-  it("UX-FIND-4: the hosted team's Shared chip counts the skills shown, not every skill shared in the library", async () => {
-    mount("ownerteamskills", (command, _args, next) => command === "rules_setup_held_skills" ? Promise.resolve(next()).then((list) => ({ ...list as object, sharedCount: 40 })) : undefined,
+  it("UX-FIND-4: a team's side shows no count chips, which would count only some of its tiles", async () => {
+    mount("ownerteamskills", undefined, teamSide({ key: "hosted", hosted: true, host: null, name: "Harbor" }));
+    await skillTiles().findByRole("button", { name: "Open old-standup, Team: Harbor · Everywhere" });
+    expect(skillTiles().queryByRole("button", { name: /^(All|Shared) · \d+$/ })).toBeNull();
+  });
+
+  it("UX-FIND-4: a failed refresh on the hosted team's side keeps the skills it showed", async () => {
+    let fail = false;
+    const client = mount("ownerteamskills", (command, _args, next) => fail && ["rules_setup_held_skills", "team_status", "team_skills_shared"].includes(command) ? Promise.reject(new Error("read failed")) : next(),
       teamSide({ key: "hosted", hosted: true, host: null, name: "Harbor" }));
     await skillTiles().findByRole("button", { name: "Open changelog" });
-    const shown = screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile").length;
-    const chip = screen.getByRole("button", { name: /^Shared · \d+$/ });
-    expect(Number(chip.textContent?.split("·")[1])).toBeLessThanOrEqual(shown);
-    expect(screen.queryByRole("button", { name: "Shared · 40" })).toBeNull();
+    fail = true;
+    await act(() => client.refetchQueries());
+    await waitFor(() => expect(client.getQueryCache().getAll().filter((query) => query.state.status === "error").length).toBeGreaterThan(0));
+    expect(skillTiles().getByRole("button", { name: "Open changelog" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("UX-FIND-4: a team's Skills is laid out as Private's, with its title where the tabs are", async () => {
