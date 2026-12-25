@@ -450,6 +450,44 @@ async fn rename_accepts_a_file_an_earlier_build_wrote() {
     }
 }
 
+/// A new summary leaves the version and the file as they are, which is not an
+/// edit by the person; an edit made after it still is.
+#[tokio::test]
+async fn rename_accepts_a_file_from_before_a_new_summary_and_refuses_an_edit_after_it() {
+    let fixture = fixture().await;
+    let root = fixture.page_root.path();
+    let target = root.join(projected_filename(root, "page-rename"));
+    let new_summary = || {
+        fixture
+            .db
+            .update_page_summary("page-rename", Some("A summary written later."))
+    };
+    let rename = |title: &'static str, version: i64| {
+        rename_page(
+            &fixture.db,
+            "page-rename",
+            title,
+            version,
+            &ReadScope::Global,
+            Some(root),
+        )
+    };
+
+    new_summary().await.unwrap();
+    rename("Title after the summary", 7).await.unwrap();
+    let written = std::fs::read_to_string(&target).unwrap();
+    assert!(written.contains("title: \"Title after the summary\""));
+    assert!(written.contains("A summary written later."));
+
+    new_summary().await.unwrap();
+    let edited = written.replace("A summary written later.", "The person's own words.");
+    assert_ne!(edited, written);
+    std::fs::write(&target, &edited).unwrap();
+    let refused = rename("Another title", 8).await.unwrap_err();
+    assert!(refused.to_string().contains("unsynced edits"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), edited);
+}
+
 /// `edit` is applied to the aged file; the rename must leave it, the state and
 /// the page alone.
 async fn assert_earlier_build_edit_refused(recorded: Recorded, edit: impl Fn(&str) -> String) {

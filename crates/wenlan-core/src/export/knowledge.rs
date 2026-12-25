@@ -5629,15 +5629,18 @@ fn projection_from_earlier_build(
     target_bytes: &[u8],
     page: &Page,
 ) -> bool {
-    // A renamed Space reaches its pages' files after its pages, without a new
-    // page version; the recorded bytes below still prove the file untouched.
+    // A renamed Space and a new summary reach a page's file after the page,
+    // without a new page version; the recorded bytes below still prove the
+    // file untouched.
     let hashed = stored.get("content_sha256").is_some();
     let comparable = |state: &serde_json::Value| {
         let mut state = state.clone();
         if let Some(fields) = state.as_object_mut() {
             fields.remove("content_sha256");
             if hashed {
-                fields.remove("space");
+                for follows_later in ["space", "description", "last_written"] {
+                    fields.remove(follows_later);
+                }
             }
         }
         state
