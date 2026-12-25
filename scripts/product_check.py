@@ -454,8 +454,9 @@ def edit_rule(s):
         changed = [os.path.relpath(p, s.home) for p in others if line not in open(p).read()]
         return NOT_YET, ("Changing a shared rule line in Claude Code asked nothing; %s."
                          % ("it was sent to %s" % ", ".join(changed) if changed else "the other tools have the old one")), proof
-    if len(asks) > 1 or new not in (asks[0].get("card") or {}).get("diff", ""):
-        return NOT_YET, "Changing one shared rule line made %d question(s), not one that shows the new line." % len(asks), proof
+    card = asks[0].get("card") or {}
+    if len(asks) > 1 or new not in card.get("diff", "") or "all_tools" not in asks[0].get("answers", ()):
+        return NOT_YET, "Changing one shared rule line made %d question(s), not one that shows the new line and offers every tool." % len(asks), proof
     lost = [os.path.relpath(p, s.home) for p in others if line not in open(p).read()]
     if lost or new not in open(path).read():
         return NOT_YET, "While Wenlan asks about a changed rule line, %s changed." % (", ".join(lost) or CLAUDE_RULES), proof
@@ -1070,6 +1071,8 @@ def need_you(s):
                 # so this can let one card per author through.
                 cause = "a first skill from a new author"
             authors.add(who)
+        elif card.get("leaves_shared"):
+            cause = "a shared rule line changed by hand"  # the question of edit_rule
         else:
             for label, rx in ALLOWED_CAUSES:
                 if rx.search(code) or rx.search(kind):
@@ -1765,8 +1768,10 @@ def page_back(s):
             raise RuntimeError("the page write failed: %s" % (text or "no reply")[:200])
         return text
 
-    def text_and_citations(page):
-        return page["content"], [(c.get("occurrence"), c.get("locator"), c.get("status")) for c in page["citations"]]
+    def text_and_links(page):
+        # A restored link waits to be checked again ("unevaluated"); only a bad mark is a fault.
+        return page["content"], [(c.get("occurrence"), c.get("locator"), c.get("status") == "unverified")
+                                 for c in page["citations"]]
 
     first = read()
     if not first["citations"]:
@@ -1782,7 +1787,7 @@ def page_back(s):
             gaps.append("the history does not say which tool changed the page")
         s.cli_json("pages", "restore", page_id, str(first["version"]))
         back = read()
-        if text_and_citations(back) != text_and_citations(first):
+        if text_and_links(back) != text_and_links(first):
             gaps.append("the earlier version did not come back with its source")
         s.cli_json("pages", "lock", page_id)
         kept = back["content"]
@@ -2059,9 +2064,10 @@ def got_worse(runs, out):
                 fell = c in ran.get(r["setup"], ())
             else:
                 fell = before and (rank.index(j["status"]) < rank.index(before["status"])
-                                   # New questions may miss more: that is not worse unless fewer were right.
-                                   or j.get("score", 1) < before.get("score", 0)
-                                   and right(j) < right(before))
+                                   or j.get("score", 1) < before.get("score", 0))
+                # New questions may miss more: that is not worse unless fewer were right.
+                if fell and j.get("asked") and before.get("asked"):
+                    fell = right(j) < right(before)
             if fell:
                 worse.add(c)
     return lines_of(worse)
@@ -2155,7 +2161,7 @@ def page(args):
     md.append("")
     md.append("Your catches with a permanent check: %d of %d." % (len(catches) - len(unmapped), len(catches)))
     red = sum(1 for c in catches if c.get("seen_red"))
-    md.append("Seen to fail on a release that had the problem: %d of those %d." % (red, len(catches) - len(unmapped)))
+    md.append("Seen to fail on a release that had the problem, or with it put back by hand: %d of those %d." % (red, len(catches) - len(unmapped)))
     for c in catches:
         if c.get("check"):
             got = [r["journeys"].get(c["check"], {}).get("status") for r in runs]
