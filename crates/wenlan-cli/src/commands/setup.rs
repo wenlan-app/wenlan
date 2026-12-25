@@ -155,7 +155,13 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     // helper it started to quit.
     super::icon::clear_leftover_icon(&wenlan_core::config::data_root(), true);
     if args.finish {
-        mark_setup_completed()?;
+        // Connecting the tools matters more than this note, so a refusal or an
+        // unreadable config leaves the note out and goes on.
+        if ensure_daemon_does_not_refuse().await.is_ok() {
+            if let Err(error) = mark_setup_completed() {
+                eprintln!("wenlan: could not record that setup is done: {error}");
+            }
+        }
         return finish(client, &args).await;
     }
     if let Some(note) = super::home_bin::refresh_for_setup() {
@@ -781,9 +787,17 @@ async fn clear_model() -> anyhow::Result<()> {
     ensure_daemon_does_not_refuse().await?;
     config::update_config(|cfg| {
         cfg.on_device_model = None;
+        // Steep must not wait for a model that will not load.
+        let on_device = Some(EnrichmentSource::OnDevice.as_pin());
+        for source in [&mut cfg.everyday_source, &mut cfg.synthesis_source] {
+            if source.as_deref() == on_device {
+                *source = None;
+            }
+        }
         Ok(())
     })?;
-    println!("No local model is selected. Its downloaded files were kept.");
+    println!("No local model is selected, and Steep no longer uses one.");
+    println!("Its downloaded files were kept.");
     println!("If Wenlan is running, `wenlan restart` unloads it.");
     Ok(())
 }
@@ -823,22 +837,23 @@ async fn configure_basic_memory() -> anyhow::Result<()> {
     if saved(&cfg.on_device_model) {
         println!("Kept your local model. `wenlan models clear` stops using it.");
     }
-    if steep_is_on(&cfg) {
-        println!("Steep (background upkeep) is on. `wenlan steep disable` turns it off.");
+    if steep_is_set_up(&cfg) {
+        println!("Kept your Steep (background upkeep) choices. `wenlan steep status` shows them.");
     } else {
         println!("Steep (background upkeep) is off.");
     }
     Ok(())
 }
 
-/// As `wenlan status` counts it: allowed, with a source chosen to run on.
-fn steep_is_on(cfg: &config::Config) -> bool {
+/// Allowed, with a source chosen. Whether it can run now is the daemon's to
+/// say (`wenlan steep status`).
+fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
 fn print_enrichment_opt_in(source: &str) {
-    if steep_is_on(&config::load_config()) {
-        println!("{source} is available. Steep is on, with the sources you chose before.");
+    if steep_is_set_up(&config::load_config()) {
+        println!("{source} is available. Your Steep choices were kept.");
         return;
     }
     println!("{source} is available, but Steep is still off.");

@@ -435,7 +435,9 @@ fn ux_cli_6_running_setup_again_keeps_saved_settings() {
                 .success()
                 .stdout(predicate::str::contains("Kept your Anthropic key."))
                 .stdout(predicate::str::contains("Kept your local model."))
-                .stdout(predicate::str::contains("Steep (background upkeep) is on."));
+                .stdout(predicate::str::contains(
+                    "Kept your Steep (background upkeep) choices.",
+                ));
             let saved: serde_json::Value = serde_json::from_str(
                 &std::fs::read_to_string(config_path).expect("read saved config"),
             )
@@ -455,12 +457,33 @@ fn ux_cli_6_running_setup_again_keeps_saved_settings() {
 }
 
 #[test]
-fn models_clear_removes_only_the_model_choice() {
+fn setup_finish_records_setup_and_keeps_saved_settings() {
+    let data = tempfile::tempdir().expect("finish data dir");
+    let home = tempfile::tempdir().expect("finish home");
+    let config_path = data.path().join("config.json");
+    std::fs::write(&config_path, r#"{"anthropic_api_key":"fixture-kept"}"#).expect("seed config");
+    cli("http://127.0.0.1:9")
+        .env("WENLAN_DATA_DIR", data.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("PATH", home.path())
+        .args(["setup", "--finish"])
+        .assert()
+        .success();
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(config_path).expect("read saved config"))
+            .expect("saved config json");
+    assert_eq!(saved["setup_completed"], true);
+    assert_eq!(saved["anthropic_api_key"], "fixture-kept");
+}
+
+#[test]
+fn models_clear_removes_only_what_uses_the_model() {
     let data = tempfile::tempdir().expect("models clear data dir");
     let config_path = data.path().join("config.json");
     std::fs::write(
         &config_path,
-        r#"{"anthropic_api_key":"fixture-kept","on_device_model":"qwen3.5-4b"}"#,
+        r#"{"anthropic_api_key":"fixture-kept","on_device_model":"qwen3.5-4b","background_ai_enabled":true,"everyday_source":"anthropic","synthesis_source":"on_device"}"#,
     )
     .expect("seed config");
     cli("http://127.0.0.1:9")
@@ -468,11 +491,13 @@ fn models_clear_removes_only_the_model_choice() {
         .args(["models", "clear"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("No local model is selected."));
+        .stdout(predicate::str::contains("No local model is selected"));
     let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(config_path).expect("read saved config"))
             .expect("saved config json");
     assert!(saved["on_device_model"].is_null());
+    assert!(saved["synthesis_source"].is_null());
+    assert_eq!(saved["everyday_source"], "anthropic");
     assert_eq!(saved["anthropic_api_key"], "fixture-kept");
 }
 
