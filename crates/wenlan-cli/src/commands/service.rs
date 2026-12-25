@@ -1668,6 +1668,38 @@ async fn stop() -> Result<()> {
     Ok(())
 }
 
+/// Asks the daemon that serves this data folder to stop, if one answers. One
+/// that crashes at every start can't be asked, and its supervisor can't be
+/// measured between two starts, so nothing here is proof: the caller takes
+/// the data folder's lock, which no daemon can open the library without.
+pub(crate) async fn ask_to_stop() -> bool {
+    shut_down_daemon(false).await.unwrap_or(false)
+}
+
+/// Starts Wenlan again after [`ask_to_stop`], unless the person had it off.
+/// False when it runs without a service of its own, so nothing here can.
+pub(crate) async fn start_again() -> Result<bool> {
+    // A run on its own data folder has no service of its own.
+    if wenlan_core::config::isolated_data_root().is_some() || !registered() {
+        return Ok(false);
+    }
+    if autostart_off_marker_exists() {
+        return Ok(true);
+    }
+    // A supervisor that was retrying starts it by itself.
+    for _ in 0..30 {
+        if verify_registered_stopped().is_ok() {
+            break;
+        }
+        if answering_daemon().await?.is_some() {
+            return Ok(true);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    start_background().await?;
+    Ok(true)
+}
+
 /// Ask the daemon to shut down and prove it did. False when none was running.
 async fn shut_down_daemon(registration_present: bool) -> Result<bool> {
     let requested = match request_daemon_shutdown().await? {
@@ -1811,7 +1843,7 @@ pub async fn print_status() -> Result<()> {
             println!("Health: unhealthy (status {})", resp.status());
         }
         Err(e) => {
-            println!("Health: not reachable ({})", e);
+            println!("Health: not reachable ({e}). Next: `wenlan doctor`");
         }
     }
     println!("{}", icon::status_line(&wenlan_core::config::data_root()));

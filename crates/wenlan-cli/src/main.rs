@@ -50,6 +50,11 @@ struct Cli {
 enum Commands {
     /// Check whether Wenlan is running, and which Space this folder uses.
     Status,
+    /// See the daily backups of your library, rules and skills, or go back to one.
+    Backup {
+        #[command(subcommand)]
+        command: Option<commands::backup::BackupCommand>,
+    },
     /// Undo one change by the code on its receipt, or list what can be undone.
     Undo {
         /// The code a receipt shows. Leave it out to list the changes that can still be undone.
@@ -358,8 +363,8 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
         "More",
         &[
             "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
-            "undo", "fix", "activity", "curate", "lint", "models", "keys", "steep", "outbox",
-            "export", "entities", "tool",
+            "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys", "steep",
+            "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -843,6 +848,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             | Commands::Background { .. }
             | Commands::Icon { .. }
             | Commands::Restart
+            | Commands::Backup { .. }
             | Commands::Connect(_)
             | Commands::Login(_)
     );
@@ -1281,6 +1287,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             )
             .await?
         }
+        Commands::Backup { command } => commands::backup::run(command, format, cli.quiet).await?,
         Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,
         Commands::Stop => {
             commands::service::run_background(commands::service::BackgroundCommand::Off).await?

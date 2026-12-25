@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod agents;
 pub mod ai_memory;
+pub mod backup;
 pub mod brief;
 mod codex_hooks;
 pub mod curate;

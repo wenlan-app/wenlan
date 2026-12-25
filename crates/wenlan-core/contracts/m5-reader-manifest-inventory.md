@@ -1157,6 +1157,7 @@ the projection-directory reader.
 | `wenlan stop` | yes | automatic | `none` | subcommand renderer |
 | `wenlan tool` | yes | automatic | `none` | subcommand renderer |
 | `wenlan background` | yes | automatic | `none` | subcommand renderer |
+| `wenlan backup` | no | not_applicable | `none` | subcommand renderer |
 | `wenlan restart` | yes | automatic | `none` | subcommand renderer |
 | `wenlan doctor` | yes | automatic | `none` | subcommand renderer |
 | `wenlan lint` | yes | automatic | `none` | subcommand renderer |
