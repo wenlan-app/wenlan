@@ -1492,6 +1492,7 @@ fn ux_skill_50_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
 /// from, and goes back whole.
 #[test]
 fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
+    let accept = wenlan_types::rulesync_skill::SkillReviewAction::Accept;
     // Taken in from one tool, then sent to every tool by a save.
     let adopted = || {
         let f = Fixture::new();
@@ -1502,16 +1503,14 @@ fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
         f.sync_with("");
         save(&f, "codex", "Hand small jobs to one helper.\n");
         let card = pending(&f).remove(0);
-        review(
-            &f,
-            &card.id,
-            wenlan_types::rulesync_skill::SkillReviewAction::Accept,
-        );
+        review(&f, &card.id, accept);
         f
     };
     for f in [held(), adopted()] {
-        let text = copy(&f);
-        for (root, tool) in [(".agents", "Codex"), (".claude", "Claude Code")] {
+        for (root, other, tool) in [
+            (".agents", ".claude", "Codex"),
+            (".claude", ".agents", "Claude Code"),
+        ] {
             let folder = f.setup.home.join(root).join("skills").join(NAME);
             assert!(folder.join("SKILL.md").is_file(), "{tool}");
             fs::remove_dir_all(&folder).unwrap();
@@ -1524,6 +1523,15 @@ fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
                 assert_eq!(told[0].name, NAME);
                 assert_eq!(told[0].tools, [tool]);
             }
+            // A change for every tool leaves it out there and still goes on.
+            let body = format!("Hand small jobs over. Not in {tool}.\n");
+            save(&f, "codex", &body);
+            let card = pending(&f).remove(0);
+            review(&f, &card.id, accept);
+            assert!(!folder.exists(), "{tool}");
+            assert!(f
+                .text(&format!("{other}/skills/{NAME}/SKILL.md"))
+                .contains(&body));
             // An old reason saved by a share never stands in for this one.
             let mut manifest = f.setup.load().unwrap().unwrap();
             manifest
@@ -1541,12 +1549,15 @@ fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
             assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
             let report = f.sync_with("");
             assert!(report.blocked.is_empty(), "{tool} {report:?}");
-            assert_eq!(
-                fs::read_to_string(folder.join("SKILL.md")).unwrap(),
-                text,
-                "{tool}"
-            );
+            let back = fs::read_to_string(folder.join("SKILL.md")).unwrap();
+            assert!(back.contains(&body), "{tool} {back}");
         }
+        // The last copy is told too, not silently gone.
+        for root in [".agents", ".claude"] {
+            fs::remove_dir_all(f.setup.home.join(root).join("skills").join(NAME)).unwrap();
+            f.sync_with("");
+        }
+        assert_eq!(f.setup.removed_by_hand_lines().unwrap().len(), 2);
     }
 }
 

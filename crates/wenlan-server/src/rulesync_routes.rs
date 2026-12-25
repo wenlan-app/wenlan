@@ -7681,6 +7681,11 @@ impl Setup {
         } else {
             std::mem::take(&mut manifest.registry_skipped)
         };
+        let left_out = if reviewed.is_some_and(|reviewed| reviewed.len() > 1) {
+            rulesync_registry::removed_by_hand_folders(&self.data)?
+        } else {
+            BTreeSet::new()
+        };
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
         let mut writes = Vec::new();
         for id in targets {
@@ -7791,6 +7796,46 @@ impl Setup {
                         .entry(name.clone())
                         .or_default()
                         .insert(folder.to_owned());
+                    continue;
+                }
+                // A change for every tool: one the person deleted it from stays
+                // without it, and Put it back there gives the new text.
+                if left_out.contains(folder) && root.read(folder, false)? == Snapshot::Absent {
+                    let package = RegistryPackage {
+                        folder,
+                        name,
+                        files: &delivery.files,
+                        modes: local.and_then(|local| local.modes.get(name)),
+                        snapshot: None,
+                        explicit_file_modes,
+                    };
+                    let (entries, wanted) =
+                        plan_registry_entries(root, manifest, blocked, result, package, true)?;
+                    manifest
+                        .delivered
+                        .retain(|path, _| !path.starts_with(folder) || wanted.contains(path));
+                    for entry in entries {
+                        let Some(kind) = entry.kind else { continue };
+                        manifest.delivered.insert(
+                            entry.path,
+                            Delivery {
+                                kind,
+                                delivered: entry.desired,
+                                observed: None,
+                                reviewed: false,
+                                at: chrono::Utc::now().timestamp(),
+                                rule_revision: None,
+                            },
+                        );
+                    }
+                    expected.insert(
+                        folder.to_owned(),
+                        ExpectedRegistrySkill {
+                            name: name.clone(),
+                            wanted,
+                            snapshot: None,
+                        },
+                    );
                     continue;
                 }
                 let baseline = adopted.get(folder);
@@ -8242,12 +8287,9 @@ impl Setup {
             if !gone || !saved.names[&target.tool].contains(name) || path_blocked(blocked, folder) {
                 continue;
             }
-            let others = folders.iter().filter(|(_, other)| *other == name);
-            let elsewhere = self.held_elsewhere(folder, others.map(|(folder, _)| folder));
+            // The last copy too: what it says is saved in Wenlan.
             let known = known.get_or_insert_with(|| self.gone_known()).as_ref();
-            if self.gone_copy(manifest, elsewhere, (target, folder), known, false)
-                == GoneCopy::LeftOut
-            {
+            if self.gone_copy(manifest, true, (target, folder), known, false) == GoneCopy::LeftOut {
                 tracing::info!(folder = %folder.display(), "[skills] a saved skill's copy the person removed by hand is left out of its tool");
                 removed.insert(folder.clone());
             }
@@ -11516,7 +11558,15 @@ fn settle_shared_scope_reviews(root: &FileRoot, manifest: &mut Manifest) {
             let says = |line: &&String| !line.trim().is_empty();
             let mut added = changes.iter().flat_map(|one| &one.added).filter(says);
             let mut removed = changes.iter().flat_map(|one| &one.removed).filter(says);
-            added.clone().next().is_some() && added.all(held) && !removed.any(held)
+            // Also not when a tool's own lines still hold what it removed:
+            // settling would put that line back in its file.
+            let own = |line: &String| {
+                let mut overlays = manifest.master.overlays.values();
+                overlays.any(|text| text.lines().any(|own| own.trim_end() == line.trim_end()))
+            };
+            added.clone().next().is_some()
+                && added.all(held)
+                && !removed.any(|line| held(line) || own(line))
         })
         .cloned()
         .collect();
