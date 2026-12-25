@@ -687,7 +687,7 @@ async fn an_item_about_something_else_is_left_out_and_keeps_waiting() {
 }
 
 #[tokio::test]
-async fn a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved() {
+async fn ux_mem_13_a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     row(&db, "pd_1", BREAD_1, "claude-code", now).await;
