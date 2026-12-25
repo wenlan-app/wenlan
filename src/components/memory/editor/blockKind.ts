@@ -76,24 +76,23 @@ function numbered(state: EditorState, lines: readonly BlockLine[]): ChangeSpec[]
   const first = lines.length ? state.doc.lineAt(lines[0].from).number : state.doc.lines + 1;
   const last = lines.length ? lines[lines.length - 1].from : 0;
   let depth = 0;
-  // Right after a numbered list, the first line takes that list's next number.
+  // Right after a numbered list the first line takes that list's next number,
+  // and so does each list around it that the selection goes on to.
   const start = lines[0];
   if (start && (!start.indent || /^([-+*]|\d)/.test(start.mark))) {
     const width = (space: string) => space.replace(/\t/g, "    ").length;
-    for (let number = first - 1; number > 0; number--) {
+    depth = start.quote.split(">").length;
+    let limit = width(start.indent);
+    for (let number = first - 1; number > 0 && limit >= 0; number--) {
       const { from, text } = state.doc.line(number);
       const [before, quote, space] = /^((?:>[ \t]?)*)([ \t]*)/.exec(text)!;
-      const sameQuote = quote.split(">").length === start.quote.split(">").length;
-      if (!text.trim() || (sameQuote && before === text)) continue;
-      if (sameQuote && width(space) > width(start.indent)) continue;
-      const above = /^(\d+)[.)][ \t]/.exec(text.slice(before.length));
+      const sameQuote = quote.split(">").length === depth;
+      if (!text.trim() || (sameQuote && (before === text || width(space) > limit))) continue;
       // Prose and code can start with "2024." too; only a real item counts.
-      const isItem = syntaxTree(state).resolveInner(from + before.length, 1).name === "ListMark";
-      if (above && isItem && sameQuote && width(space) === width(start.indent)) {
-        levels.push({ indent: width(space), count: Number(above[1]), shift: 0 });
-        depth = quote.split(">").length;
-      }
-      break;
+      if (!sameQuote || syntaxTree(state).resolveInner(from + before.length, 1).name !== "ListMark") break;
+      const above = /^(\d+)[.)][ \t]/.exec(text.slice(before.length));
+      if (above) levels.unshift({ indent: width(space), count: Number(above[1]), shift: 0 });
+      limit = width(space) - 1;
     }
   }
   for (let number = first; number <= state.doc.lines; number++) {

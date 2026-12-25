@@ -43,8 +43,8 @@ describe("turn into", () => {
     expect(turned("- a\n\n  para\n\n  ```\n  code\n  ```\n- b", "numberedList")).toBe("1. a\n\n   para\n\n   ```\n   code\n   ```\n2. b");
     expect(turned("- a\n  - b\n\n    para\n  - c\n- d", "numberedList")).toBe("1. a\n   1. b\n\n      para\n   2. c\n2. d");
     expect(turned("- a\n  text\n  - b\n\n> - q", "numberedList")).toBe("1. a\n   text\n   1. b\n\n> 1. q");
-    const next = (doc: string, at: string) => {
-      const state = make(doc).update({ selection: { anchor: doc.indexOf(at) } }).state;
+    const next = (doc: string, at: string, to = at) => {
+      const state = make(doc).update({ selection: { anchor: doc.indexOf(at), head: doc.indexOf(to) } }).state;
       const spec = turnInto(state, "numberedList");
       return spec && state.update(spec).state.doc.toString();
     };
@@ -56,6 +56,8 @@ describe("turn into", () => {
     expect(next("> 1. a\n>\n> b", "b")).toBe("> 1. a\n>\n> 2. b");
     expect(next("It started in\n2024. Then more.\n\nb", "b")).toBe("It started in\n2024. Then more.\n\n1. b");
     expect(next("```\n7. x\n  ```\nb", "b")).toBe("```\n7. x\n  ```\n1. b");
+    expect(next("1. a\n   1. x\n   - y\n- b", "y", "b")).toBe("1. a\n   1. x\n   2. y\n2. b");
+    expect(next("1. a\n   - y\n- b\n\n   c", "y", "b")).toBe("1. a\n   1. y\n2. b\n\n    c");
     expect(next("- a\nb", "b")).toBe("- a\n1. b");
     expect(turned("[^1]: a", "heading1")).toBeNull();
     expect(turned("Title\n===", "heading2")).toBeNull();
