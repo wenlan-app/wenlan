@@ -1184,6 +1184,106 @@ impl WenlanClient {
         .await
     }
 
+    /// A request the person makes from their own terminal, such as
+    /// `wenlan fix`: only to the daemon on this computer, never for a named AI
+    /// tool or an AI session, and with the person key.
+    async fn person_request_here(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder> {
+        anyhow::ensure!(
+            self.is_local()
+                && !self.names_an_agent()
+                && self.session().is_none()
+                && !self.headers.contains_key(SESSION_HEADER),
+            "Only you can ask for a fix, from your own terminal on this computer. An AI tool can't run `wenlan fix`."
+        );
+        let key = self.person_key().await.context(NO_PERSON_KEY)?;
+        let http = self
+            .own_client()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("building Wenlan HTTP client")?;
+        Ok(http
+            .request(method, format!("{}{path}", self.base_url))
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key))
+    }
+
+    /// Every page, as the person sees them, for `wenlan fix`.
+    pub(crate) async fn pages_as_person(&self) -> Result<Vec<wenlan_types::pages::Page>> {
+        let mut pages = Vec::new();
+        loop {
+            let path = format!("/api/pages?limit=200&offset={}", pages.len());
+            let request = self
+                .person_request_here(reqwest::Method::GET, &path)
+                .await?;
+            let url = format!("{}{path}", self.base_url);
+            let inventory: wenlan_types::responses::PageInventoryResponse = ensure_ok(
+                self.send(request, &format!("GET {url} failed")).await?,
+                &url,
+            )
+            .await?
+            .json()
+            .await
+            .context("parsing /api/pages response")?;
+            let count = inventory.pages.len();
+            pages.extend(inventory.pages.into_iter().map(|entry| entry.page));
+            if count < 200 {
+                return Ok(pages);
+            }
+        }
+    }
+
+    /// One page with its text and version, as the person, for `wenlan fix`.
+    pub(crate) async fn page_as_person(&self, id: &str) -> Result<wenlan_types::pages::Page> {
+        let path = format!("/api/pages/{}", page_id_in_path(id)?);
+        let request = self
+            .person_request_here(reqwest::Method::GET, &path)
+            .await?;
+        let url = format!("{}{path}", self.base_url);
+        let read: PageReadResponse = ensure_ok(
+            self.send(request, &format!("GET {url} failed")).await?,
+            &url,
+        )
+        .await?
+        .json()
+        .await
+        .context("parsing page response")?;
+        Ok(read.page.page)
+    }
+
+    /// POST /api/pages/{id}/fix as the person. A refusal comes back as its
+    /// code and sentence, so the terminal says what the screen says.
+    pub(crate) async fn fix_page_range_as_person(
+        &self,
+        id: &str,
+        req: &wenlan_types::requests::FixPageRangeRequest,
+    ) -> Result<std::result::Result<wenlan_types::responses::FixPageRangeResponse, FixRefusal>>
+    {
+        let path = format!("/api/pages/{}/fix", page_id_in_path(id)?);
+        let request = self
+            .person_request_here(reqwest::Method::POST, &path)
+            .await?
+            .json(req);
+        let url = format!("{}{path}", self.base_url);
+        let resp = self.send(request, &format!("POST {url} failed")).await?;
+        if resp.status().is_success() {
+            return Ok(Ok(resp.json().await.context("parsing fix response")?));
+        }
+        let body = resp.text().await.unwrap_or_default();
+        let refusal = serde_json::from_str::<FixRefusal>(&body).unwrap_or(FixRefusal {
+            code: None,
+            error: daemon_error_message(&body),
+        });
+        Ok(Err(refusal))
+    }
+
     pub(crate) async fn decide_newer_memory(
         &self,
         id: &str,
@@ -3083,6 +3183,27 @@ pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change your team
 /// The sentence a person-only command shows when Wenlan refused it and this
 /// account could not read the person key, so Wenlan cannot tell the command
 /// is the person's.
+/// Why the daemon wrote no fix: its code, and its own sentence.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FixRefusal {
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub error: String,
+}
+
+/// A page id that is safe in a URL path.
+fn page_id_in_path(id: &str) -> Result<&str> {
+    anyhow::ensure!(
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "Invalid page id."
+    );
+    Ok(id)
+}
+
 pub(crate) const NO_PERSON_KEY: &str = "Wenlan cannot tell this is you: this command could not \
      read Wenlan's key on this computer. Run it from your own account against the Wenlan on this \
      computer (start it once with `wenlan start`), or do it in the Wenlan app.";
