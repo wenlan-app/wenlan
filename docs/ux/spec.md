@@ -40,7 +40,8 @@ person with several AI tools comes first, then their team.
 3. One person and their agents, before the team.
 
 **Not now:** new page and editing features before those hold (work already
-started still lands), and a personal cloud.
+started still lands), and a personal cloud (a library reaching AI in the
+cloud, or while your computers are off, comes with it).
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
 promises in detail" says where today's product falls short.
@@ -71,20 +72,26 @@ promises in detail" says where today's product falls short.
    when saving, finding and syncing need no button, and you are asked only what
    Wenlan cannot decide or only you may.
 
-**Six stories.** Each names the promises it proves, and the nightly check tries
-it.
+**Seven stories.** Each names the promises it proves. The nightly check tries
+them, and says which parts it has no check for yet.
 
 - `first-day` Maya sets Wenlan up with one command and goes back to chatting.
   What Claude Code and Codex already remembered, and the rules she gave them,
-  are now in both. She switched nothing on. (`tell-one`, `by-itself`)
+  are now in both. One line tells her what came in, with Undo. She switched
+  nothing on. (`tell-one`, `by-itself`)
 - `two-tools` In Claude Code, Maya settles that the free trial is 30 days, and
-  why. A week later she asks Codex for a launch plan. It uses the decision and
-  shows where it came from. (`tell-one`, `remembers`)
+  why. A week later, on her other computer, where she turned on library sync
+  once, she asks Codex for a launch plan. It uses the decision and shows where
+  it came from. (`tell-one`, `remembers`)
+- `only-decided` Maya thinks out loud about a yearly plan, then drops it. A week
+  later no tool treats it as decided. When a tool did save something wrong, she
+  says so once, and no tool uses it again. (`remembers`, `go-back`)
 - `changed-decision` Maya tells Codex the launch moved to April. When she comes
   back, every page that said March is updated or flagged, and a sentence its
   source does not support is marked. (`pages-current`, `weak-marked`)
-- `rule-once` Maya tells Claude Code to keep answers short. Codex and Cursor do
-  too from then on. She is told once, with Undo. (`set-once`, `by-itself`)
+- `rule-once` Maya tells Claude Code to keep answers short. Codex and Cursor are
+  given the same rule from then on. Wenlan delivers it; it cannot make an AI
+  obey. She is told once, with Undo. (`set-once`, `by-itself`)
 - `undo` Overnight an AI tool made a page worse. Maya sees which tool changed
   what, puts the earlier version back, and locks the page, so the next change
   asks her first. (`go-back`)
@@ -192,10 +199,12 @@ automatic Steep today; it should not (Qi-Xuan, 2026-12-24).
 #### remembers
 
 A saved decision keeps its reason and where it came from, and comes back when it
-matters.
+matters. Something the person only weighed is not given back as decided.
 
-- Broken when: it is saved but not found, or a replaced decision is given as the
-  current one.
+- Broken when: it is saved but not found, or a replaced decision or a dropped
+  idea is given as the current one.
+- Not tried yet: a dropped idea a week later, and a decision reaching the
+  person's other computer through library sync.
 - Rules: [While you chat](#while-you-chat-in-your-own-ai-tool),
   [Finding things](#finding-things).
 
@@ -235,7 +244,8 @@ project, and a tool the person set to keep its own version keeps it.
 The person sees what changed and who changed it, and can undo it. AI changes to
 a locked page wait for their OK, and notes in a followed vault stay unedited
 unless they allow it. An earlier version of a page comes back with its sources,
-except any deleted or forgotten since.
+except any deleted or forgotten since. A memory saved wrong can be taken back,
+and then no tool is given it.
 
 - In a team: only people allowed to can change a shared page, rule or skill;
   others read it or offer a change, and the owner can stop sharing it.
