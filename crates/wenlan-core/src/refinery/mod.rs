@@ -682,7 +682,14 @@ pub async fn run_periodic_steep_phase_with_api(
         let compile_llm =
             resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
         let started = std::time::Instant::now();
-        return match run_redistill_page_slice(db, compile_llm, prompts, knowledge_path).await {
+        return match Box::pin(run_redistill_page_slice(
+            db,
+            compile_llm,
+            prompts,
+            knowledge_path,
+        ))
+        .await
+        {
             Ok(slice) => {
                 let refreshed = slice.items_processed;
                 let (nudge, headline) = classify_redistill(refreshed);
@@ -1184,7 +1191,8 @@ async fn run_periodic_steep_with_api_scope(
                 log::info!("[re-distill] queued {enqueued} pages with changed explicit sources");
             }
             // Re-distill every explicitly stale page through the single CAS writer.
-            let stale = re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref).await?;
+            let stale =
+                Box::pin(re_distill_stale_pages(db_ref, compile_llm, prompts, kp_ref)).await?;
             let count = stale;
             let (nudge, headline) = classify_redistill(count);
             Ok(PhaseOutput {
@@ -1520,23 +1528,34 @@ pub(crate) async fn re_distill_stale_pages(
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<usize, WenlanError> {
-    let stale = db.list_stale_pages("source_updated").await?;
-    if stale.is_empty() {
+    let Some(llm_ref) = llm.filter(|l| l.is_available()) else {
+        log::debug!("[re-distill-stale] no LLM available, skipping stale concepts");
         return Ok(0);
-    }
-
-    let llm_ref = match llm {
-        Some(l) if l.is_available() => l,
-        _ => {
-            log::debug!(
-                "[re-distill-stale] no LLM available, skipping {} stale concepts",
-                stale.len()
-            );
-            return Ok(0);
-        }
     };
 
     let mut recompiled = 0usize;
+    // A changed decision does not wait behind whole rewrites, which can take
+    // a long time (UX-HAND-7).
+    while let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+
+    let stale = db.list_stale_pages("source_updated").await?;
     for page in &stale {
         // A page whose last automatic refresh the citation gate discarded
         // keeps `refresh_blocked_reason` until a real source change (any
@@ -1561,6 +1580,15 @@ pub(crate) async fn re_distill_stale_pages(
             );
             continue;
         };
+        if settled_by_sentence(db, llm_ref.as_ref(), page, knowledge_path)
+            .await
+            .is_some_and(|report| {
+                recompiled += usize::from(report.did_something());
+                true
+            })
+        {
+            continue;
+        }
         // Synthesis, citation verification, the fail-closed guard, and the
         // atomic content+citations+changelog write all live in the ONE
         // re-distill op (`refresh_page`); this loop just owns the staleness
@@ -1601,10 +1629,58 @@ pub(crate) async fn re_distill_stale_pages(
         }
     }
 
+    while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        llm_ref.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        recompiled += usize::from(report.did_something());
+    }
+
     if recompiled > 0 {
         log::info!("[re-distill-stale] refreshed {} stale concepts", recompiled);
     }
     Ok(recompiled)
+}
+
+/// Whether a stale page is one to bring up to date sentence by sentence, so
+/// the whole of it is not rewritten, also when that did not finish yet.
+async fn settled_by_sentence(
+    db: &MemoryDB,
+    llm: &dyn LlmProvider,
+    page: &crate::pages::Page,
+    knowledge_path: Option<&std::path::Path>,
+) -> Option<crate::contradiction_fix::FixReport> {
+    match Box::pin(crate::contradiction_fix::settle_page(
+        db,
+        &page.id,
+        &[],
+        llm,
+        knowledge_path,
+    ))
+    .await
+    {
+        Ok(done) => done,
+        Err(error) => {
+            log::warn!(
+                "[re-distill] '{}' not checked by sentence: {error}",
+                page.id
+            );
+            None
+        }
+    }
+}
+
+fn contradiction_fix_slice(report: &crate::contradiction_fix::FixReport) -> RedistillSliceReport {
+    RedistillSliceReport {
+        selected: true,
+        progressed: true,
+        items_processed: usize::from(report.did_something()),
+        more: true,
+        ..RedistillSliceReport::default()
+    }
 }
 
 // v1 stored a numeric OFFSET that cannot be translated after stale-set
@@ -1681,7 +1757,10 @@ fn over_cap_redistill_report() -> RedistillSliceReport {
 
 /// Refresh at most one stale/changed Page, then return to the scheduler.
 ///
-/// Explicit stale work has priority. A persisted cursor rotates failures so a
+/// A decision that was just settled comes first, checked against the pages
+/// closest to it, then a page whose sources were replaced, which changes only
+/// the sentences that contradicts ([`crate::contradiction_fix`]). Then the
+/// other explicit stale work, which is rewritten whole. A persisted cursor rotates failures so a
 /// citation-gated or otherwise retryable Page cannot pin every later Page.
 /// Next comes one note whose code changed and was judged `stale`
 /// ([`crate::steep::rewrite_one_code_page`]). When neither is waiting, exactly
@@ -1699,6 +1778,25 @@ pub async fn run_redistill_page_slice(
             ..RedistillSliceReport::default()
         });
     };
+
+    if let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
+    }
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
+    }
 
     let cursor = load_background_stale_cursor(db).await;
     let selected = match db
@@ -1736,6 +1834,11 @@ pub async fn run_redistill_page_slice(
                 ..RedistillSliceReport::default()
             });
         };
+        if let Some(report) =
+            settled_by_sentence(db, provider.as_ref(), &page, knowledge_path).await
+        {
+            return Ok(contradiction_fix_slice(&report));
+        }
         // The write clears the staleness it settled, fenced on the source
         // revision read before generation, so a mark that lands meanwhile is
         // kept for the next turn.
@@ -1776,6 +1879,16 @@ pub async fn run_redistill_page_slice(
                 })
             }
         };
+    }
+
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
     }
 
     // Then a note whose code changed, once a model judged it `stale`: the
@@ -1822,7 +1935,9 @@ pub async fn run_redistill_page_slice(
         );
         return Ok(over_cap_redistill_report());
     }
-    let changed = db.has_page_sources_changed(page).await?;
+    // One held back is brought up to date by sentence, above, never rewritten.
+    let changed =
+        page.refresh_blocked_reason.is_none() && db.has_page_sources_changed(page).await?;
     if !changed {
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(RedistillSliceReport {
@@ -1847,6 +1962,10 @@ pub async fn run_redistill_page_slice(
     // selected Page first both makes that CAS valid and prevents the historical
     // spend-inference-then-drop loop for timestamp-only changes.
     db.set_page_stale(&page.id, "source_updated").await?;
+    if let Some(report) = settled_by_sentence(db, provider.as_ref(), page, knowledge_path).await {
+        persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
+        return Ok(contradiction_fix_slice(&report));
+    }
     let outcome = refresh_page(
         db,
         provider,

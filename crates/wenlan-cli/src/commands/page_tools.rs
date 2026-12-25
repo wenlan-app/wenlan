@@ -174,7 +174,7 @@ pub struct ReadSourceArgs {
     pub limit: usize,
 }
 
-fn looks_like_page_id(text: &str) -> bool {
+pub(super) fn looks_like_page_id(text: &str) -> bool {
     (text.starts_with("page_") || text.starts_with("concept_"))
         && text
             .chars()

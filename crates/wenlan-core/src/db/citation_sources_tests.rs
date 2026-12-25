@@ -1080,7 +1080,7 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
     let asked = body.replace("Status: draft.", "Status: replaced by the new page.");
 
     // Without the page it replaces, the write is refused.
-    let refused = check_write_citations_keeping(&db, &asked, &source_ids, &scope, None)
+    let refused = check_write_citations_keeping(&db, &asked, &source_ids, &scope, None, false)
         .await
         .err()
         .expect("refused");
@@ -1093,7 +1093,7 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
         citations_json,
         summary,
         snapshots,
-    }) = check_write_citations_keeping(&db, &asked, &source_ids, &scope, Some(current()))
+    }) = check_write_citations_keeping(&db, &asked, &source_ids, &scope, Some(current()), false)
         .await
         .unwrap()
     else {
@@ -1118,7 +1118,7 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
     // Changing the sentence that cites the moved source is still refused.
     let reworded = asked.replace("forget their tags", "never use tags");
     let refused =
-        check_write_citations_keeping(&db, &reworded, &source_ids, &scope, Some(current()))
+        check_write_citations_keeping(&db, &reworded, &source_ids, &scope, Some(current()), false)
             .await
             .err()
             .expect("refused");
@@ -1127,19 +1127,25 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
     // So is a new unreadable source the page did not already have.
     let mut extra = source_ids.clone();
     extra.push("moved-elsewhere".into());
-    let refused = check_write_citations_keeping(&db, &asked, &extra, &scope, Some(current()))
-        .await
-        .err()
-        .expect("refused");
+    let refused =
+        check_write_citations_keeping(&db, &asked, &extra, &scope, Some(current()), false)
+            .await
+            .err()
+            .expect("refused");
     assert!(refused.to_string().contains("positions=3 "), "{refused}");
 
     // A changed sentence citing a readable source is still checked: one that
     // its source does not support is refused.
     let unsupported = asked.replace(CLAIM, "Bananas grow fastest on the moon");
-    assert!(
-        check_write_citations_keeping(&db, &unsupported, &source_ids, &scope, Some(current()))
-            .await
-            .unwrap()
-            .is_err()
-    );
+    assert!(check_write_citations_keeping(
+        &db,
+        &unsupported,
+        &source_ids,
+        &scope,
+        Some(current()),
+        false
+    )
+    .await
+    .unwrap()
+    .is_err());
 }
