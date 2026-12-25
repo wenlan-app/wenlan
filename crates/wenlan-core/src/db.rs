@@ -36,6 +36,7 @@ mod community_grouping_state;
 mod count;
 mod derived_artifact_sweep;
 mod edges_rebuild;
+pub mod embedding_refresh;
 pub mod entity_alias_sources;
 mod entity_page_adapter;
 mod entity_type_fold;
@@ -1940,6 +1941,24 @@ pub const EMBEDDING_DIM: usize = 768;
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
 pub const SCHEMA_VERSION: u32 = 177;
+
+/// Largest `memories` table a whole-library search compares row by row.
+const EXACT_VECTOR_SCAN_ROWS: i64 = 30_000;
+
+/// Whether a whole-library search should compare the query with every vector
+/// instead of asking the vector index. The index is approximate and gets worse
+/// as rows are updated and deleted; up to `max_rows` rows the
+/// full comparison is as fast, misses nothing and needs no rebuild.
+async fn scan_every_vector(conn: &libsql::Connection, max_rows: i64) -> bool {
+    let count = async {
+        let mut rows = conn.query("SELECT count(*) FROM memories", ()).await?;
+        match rows.next().await? {
+            Some(row) => row.get::<i64>(0),
+            None => Ok(0),
+        }
+    };
+    count.await.is_ok_and(|rows| rows <= max_rows)
+}
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -26421,6 +26440,7 @@ impl MemoryDB {
             tx.execute(
                 "UPDATE memories
                  SET space = ?1, version = version + 1,
+                     needs_reembed = needs_reembed OR source = 'memory',
                      last_modified = CASE
                          WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                  WHERE space = ?2",
@@ -26555,6 +26575,7 @@ impl MemoryDB {
                 tx.execute(
                     "UPDATE memories
                      SET space = ?2, version = version + 1,
+                         needs_reembed = needs_reembed OR source = 'memory',
                          last_modified = CASE
                              WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                      WHERE space = ?1",
@@ -26804,6 +26825,7 @@ impl MemoryDB {
                 tx.execute(
                     "UPDATE memories
                      SET space = ?1, version = version + 1,
+                         needs_reembed = needs_reembed OR source = 'memory',
                          last_modified = CASE
                              WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                      WHERE space = ?2",
@@ -26946,6 +26968,7 @@ impl MemoryDB {
             .execute(
                 "UPDATE memories
                  SET space = ?1, version = version + 1,
+                     needs_reembed = needs_reembed OR source = 'memory',
                      last_modified = CASE
                          WHEN last_modified >= ?3 THEN last_modified + 1 ELSE ?3 END
                  WHERE space = ?2",
@@ -29888,7 +29911,9 @@ impl MemoryDB {
                         c.version, c.pending_revision,
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash";
-            let sql = if matches!(scope, ReadScope::Global) {
+            let sql = if matches!(scope, ReadScope::Global)
+                && !scan_every_vector(&conn, EXACT_VECTOR_SCAN_ROWS).await
+            {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
@@ -30282,7 +30307,9 @@ impl MemoryDB {
                         c.version, c.pending_revision,
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash";
-            let sql = if matches!(scope, ReadScope::Global) {
+            let sql = if matches!(scope, ReadScope::Global)
+                && !scan_every_vector(&conn, EXACT_VECTOR_SCAN_ROWS).await
+            {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
@@ -37477,7 +37504,11 @@ impl MemoryDB {
                 // sentinel, matching `effective_space` above.
                 let space = space.unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
                 conn.execute(
-                    "UPDATE memories SET space = ?1 WHERE source_id = ?2",
+                    "UPDATE memories
+                     SET needs_reembed = needs_reembed
+                             OR (source = 'memory' AND space IS NOT ?1),
+                         space = ?1
+                     WHERE source_id = ?2",
                     libsql::params![space.as_str(), source_id],
                 )
                 .await
@@ -52460,6 +52491,8 @@ impl MemoryDB {
         conn.execute(
             "UPDATE memories SET
                 memory_type = ?1,
+                needs_reembed = needs_reembed
+                    OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                 space = COALESCE(?2, space),
                 quality = COALESCE(?3, quality),
                 supersede_mode = ?4,
@@ -52484,7 +52517,8 @@ impl MemoryDB {
                 "UPDATE memories SET
                     structured_fields = COALESCE(?1, structured_fields),
                     retrieval_cue = COALESCE(?2, retrieval_cue),
-                    needs_reembed = CASE WHEN ?1 IS NOT NULL THEN 1 ELSE needs_reembed END
+                    needs_reembed = CASE WHEN ?1 IS NOT NULL OR ?2 IS NOT NULL
+                                    THEN 1 ELSE needs_reembed END
                  WHERE source_id = ?3 AND chunk_index = 0",
                 libsql::params![structured_fields, retrieval_cue, source_id],
             )
@@ -53304,6 +53338,8 @@ impl MemoryDB {
             conn.execute(
                 "UPDATE memories SET
                      memory_type = COALESCE(?1, memory_type),
+                     needs_reembed = needs_reembed
+                         OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                      space = COALESCE(?2, space),
                      quality = COALESCE(?3, quality),
                      supersede_mode = COALESCE(?4, supersede_mode),
@@ -53446,7 +53482,8 @@ impl MemoryDB {
                      event_date = COALESCE(?3, event_date),
                      event_end = COALESCE(?4, event_end),
                      needs_reembed = CASE
-                         WHEN ?1 IS NOT NULL THEN 1 ELSE needs_reembed END
+                         WHEN ?1 IS NOT NULL OR ?2 IS NOT NULL
+                         THEN 1 ELSE needs_reembed END
                  WHERE source_id = ?5 AND chunk_index = 0 AND version = ?6",
                 libsql::params![
                     structured_fields,
