@@ -378,4 +378,62 @@ mod tests {
             failures.join("\n\n")
         );
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn small_library() {
+        let cases = crate::eval::fixtures::load_fixtures(&fixture_dir()).unwrap();
+        let mut cases: Vec<_> = cases
+            .into_iter()
+            .filter(|case| !case.empty_set && !case.seeds.is_empty())
+            .collect();
+        cases.sort_by_key(super::case_key);
+        let embedder = crate::eval::shared::eval_shared_embedder();
+        let cfg = crate::tuning::ConfidenceConfig::default();
+        for size in [12usize, 25, 50] {
+            for (at, case) in cases.iter().enumerate() {
+                let tmp = tempfile::tempdir().unwrap();
+                let db = crate::db::MemoryDB::new_with_shared_embedder(
+                    tmp.path(),
+                    std::sync::Arc::new(crate::events::NoopEmitter),
+                    embedder.clone(),
+                )
+                .await
+                .unwrap();
+                let mut rel = std::collections::HashMap::new();
+                let mut docs = Vec::new();
+                for seed in case.seeds.iter().chain(case.negative_seeds.iter()) {
+                    rel.insert(seed.id.clone(), seed.relevance);
+                    docs.push(crate::eval::runner::seed_to_doc(seed, &cfg));
+                }
+                // The rest of a small library: notes on other matters, one per case.
+                let mut step = 1;
+                while docs.len() < size && step < 2 * cases.len() {
+                    let other = &cases[(at + step * 37) % cases.len()];
+                    let seed = &other.seeds[step % other.seeds.len()];
+                    step += 1;
+                    if super::case_key(other) == super::case_key(case)
+                        || docs.iter().any(|doc| doc.content == seed.content)
+                    {
+                        continue;
+                    }
+                    let mut doc = crate::eval::runner::seed_to_doc(seed, &cfg);
+                    doc.source_id = format!("other_{step}_{}", doc.source_id);
+                    docs.push(doc);
+                }
+                db.upsert_documents(docs).await.unwrap();
+                let hits = db
+                    .search_memory(&case.query, 10, None, &crate::read_scope::ReadScope::Global, None, None, None, None)
+                    .await
+                    .unwrap();
+                let got: Vec<i64> = hits
+                    .iter()
+                    .map(|hit| rel.get(&hit.source_id).map_or(-1, |r| *r as i64))
+                    .collect();
+                let mut all: Vec<i64> = rel.values().map(|r| *r as i64).collect();
+                all.sort();
+                println!("SMALL|{size}|{at}|{got:?}|{all:?}|{}", case.query);
+            }
+        }
+    }
 }
