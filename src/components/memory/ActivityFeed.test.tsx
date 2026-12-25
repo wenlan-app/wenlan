@@ -121,7 +121,7 @@ describe("ActivityFeed i18n", () => {
     ).toBeInTheDocument();
   });
 
-  it("asks a team's side for its Spaces only", async () => {
+  it("UX-ACT-5 asks a team's side for its Spaces only", async () => {
     activityMock.mockResolvedValue([
       activity({ id: 2, agent_name: "codex", action: "page_read" }),
       activity({ id: 1, agent_name: "cursor", action: "page_read" }),
@@ -165,7 +165,7 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByRole("button", { name: i18n.t("home.reviewPageChanges") })).toBeNull();
   });
 
-  it("never puts a teammate's tool under You, even one this computer lists as connected", async () => {
+  it("UX-ACT-5 never puts a teammate's tool under You, even one this computer lists as connected", async () => {
     const now = Math.floor(Date.now() / 1000);
     agentsMock.mockResolvedValue([agent("claude-code", "Claude Code"), agent("codex@team-zed", "Codex")]);
     activityMock.mockResolvedValue([

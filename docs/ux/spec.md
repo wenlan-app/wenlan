@@ -1269,20 +1269,20 @@ and wait for evidence that people need them.
 
 ## Activity
 
-Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問：Add six lines to the design rules saying how Activity works today?）
+Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問：Add six lines to the design rules saying how Activity works today?）；「Yes, correct both」（17:18Z，問：Correct two of the six Activity lines?）
 
 - **UX-ACT-1** `shipped` On your own side, the list is newest first, in two
   parts: "New since you were last here" and "Earlier". What waits for you
   stands above both.
-- **UX-ACT-2** `shipped` A "Who" filter offers you, each AI tool and Wenlan.
-  Each row shows the same name the filter offers.
+- **UX-ACT-2** `shipped` On your own side, a "Who" filter offers you, each AI
+  tool and Wenlan. Each row shows the same name the filter offers.
 - **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
   with See what changed.
 - **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
   and open only when you open them or a link leads there.
-- **UX-ACT-5** `shipped` On a team's side, Activity shows only that team's
-  changes, grouped by person. A teammate's AI tool reads "a teammate's AI
-  tool", never its stored name.
+- **UX-ACT-5** `shipped` On a team's side, Activity shows only what
+  happened in that team's Spaces, changes and reads, grouped by person. A
+  teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
   on Activity.
 
