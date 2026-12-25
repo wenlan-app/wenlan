@@ -10,7 +10,7 @@
 // a tile too (UX-SKILL-SHARE-4): its tab shows each file now and after, with
 // Accept and Not now. Once accepted, the owner's skill says whose change the
 // team's copy holds, and Update asks before replacing it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import { Button } from "../settings/primitives";
 import type { TFunction } from "i18next";
@@ -25,6 +25,7 @@ import { confirmAction } from "../../../lib/confirmAction";
 import { CommandText } from "../../../web/CommandText";
 import { DetailReadingFrame } from "../DetailLayout";
 import { useTeamStatus } from "../sharing/team";
+import { DirectoryMark, directoryName } from "./PluginSkillList";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { skillBodyText } from "./RulesNeedYou";
 import { offeredBy, ReceivedStateLines, receivedUpdated, receivedWhen, useReceivedTeamRules, receivedTeamUnreachable } from "./RulesStoreList";
@@ -155,11 +156,17 @@ export function RefusedSkillLines({ received, teams }: { readonly received: Team
 /** One team tile in the Skills grid. */
 export function TeamSkillTile({ entry, onOpen }: { readonly entry: TeamSkillEntry; readonly onOpen: () => void }) {
   const { t } = useTranslation();
+  const id = useId();
+  // As the person's own skill tiles: a mark, the name, and the chips under it; the description is read out.
+  // A skill's name reads as a title; an offered change's line ("Change to …") stays as written.
   return <li className="skills-list-tile" data-skill={entry.name} data-team data-received={entry.received ? true : undefined}>
-    <button type="button" className="skills-tile-button" aria-label={t("rulesSetup.store.teamSkill.open", { name: entry.name, team: entry.chip })} onClick={onOpen}>
-      <span className="skills-tile-title" title={entry.name}>{entry.name}</span>
-      {entry.description && <span className="skills-tile-description" title={entry.description}>{entry.description}</span>}
-      <span className="skills-tile-tags"><span className="skills-tile-tag" data-team>{entry.chip}</span>{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</span>
+    <button type="button" className="skills-tile-button" aria-label={t("rulesSetup.store.teamSkill.open", { name: entry.name, team: entry.chip })} aria-describedby={entry.description ? id : undefined} onClick={onOpen}>
+      <DirectoryMark name={entry.name} skill />
+      <span className="skills-tile-copy">
+        <span className="skills-tile-title" title={entry.name}>{/\s/u.test(entry.name) ? entry.name : directoryName(entry.name)}</span>
+        {entry.description && <span id={id} className="sr-only">{entry.description}</span>}
+        <span className="skills-tile-tags"><span className="skills-tile-tag" data-team>{entry.chip}</span>{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</span>
+      </span>
     </button>
   </li>;
 }

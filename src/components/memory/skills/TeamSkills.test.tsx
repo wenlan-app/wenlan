@@ -264,6 +264,10 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     expect(title).not.toHaveClass("sr-only");
     expect(title.closest("header")).toHaveClass("directory-header");
     expect(screen.getByRole("region", { name: "Skills" }).closest(".directory-panel")).not.toBeNull();
+    // Each team tile is laid out as Private's: the name with its chips under it, not squeezed into one row.
+    const tile = skillTiles().getByRole("button", { name: "Open release-checklist, Team: Harbor · Everywhere" });
+    expect(tile.querySelector(".skills-tile-copy > .skills-tile-title")).toHaveTextContent("Release Checklist");
+    expect(tile.querySelector(".skills-tile-copy > .skills-tile-tags")).not.toBeNull();
   });
 
   it("UX-FIND-4: a joined team's side shows no notice of another team's skill", async () => {

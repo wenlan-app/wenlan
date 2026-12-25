@@ -897,7 +897,7 @@ export default function Main({
         ? { label: t("sidebar.openTeamSettings"), onClick: () => navigateTo({ kind: "settings", section: "team" }) }
         : { label: t("sidebar.newPageInPrivate"), onClick: () => { draftInPrivate.current = true; if (newSidebarOn) switchSide(SCOPE_PRIVATE); else scope.setScope(SCOPE_PRIVATE); } },
       cancel: { label: t("common.close"), onClick: () => {} },
-      classNames: { cancelButton: "mem-toast-action" },
+      classNames: { toast: "mem-toast-stacked", cancelButton: "mem-toast-action" },
     });
   };
   // Once Private is shown, the page asked for from the team's side starts there.
