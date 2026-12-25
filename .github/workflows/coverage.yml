@@ -1,12 +1,12 @@
 name: Coverage (informational)
 
-# Non-blocking coverage report for main and manual runs. Pre-push and the main
-# CI lane both skip instrumentation; this workflow keeps visibility without
-# slowing the merge gate. See AGENTS.md "Local vs CI test responsibilities".
+# Non-blocking coverage report for main, once a day, and for manual runs.
+# Pre-push and the main CI lane both skip instrumentation; this workflow keeps
+# visibility without slowing the merge gate. See docs/test-layers.md, L5.
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "23 13 * * *"
   workflow_dispatch:
 
 permissions:
@@ -20,17 +20,33 @@ jobs:
     name: route main measurements
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       coverage-required: ${{ steps.plan.outputs.coverage-required }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+      # Everything merged since the last run that finished green, so a failed or
+      # cancelled day is measured the next one. Nothing found leaves the base
+      # empty, and the planner then measures.
+      - name: Find the last measured commit
+        id: base
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/coverage.yml/runs" \
+            -f branch=main -f status=success -f per_page=50 \
+            --jq '[.workflow_runs[] | select(.event != "push")][0].head_sha // empty')" || sha=""
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Plan main measurements
         id: plan
         env:
           MEASURE_EVENT_NAME: ${{ github.event_name }}
-          MEASURE_BEFORE: ${{ github.event.before }}
+          MEASURE_BEFORE: ${{ steps.base.outputs.sha }}
           MEASURE_HEAD: ${{ github.sha }}
         run: |
           python3 scripts/ci_measure_plan.py \
@@ -48,8 +64,8 @@ jobs:
       (needs.measure-plan.result != 'success' ||
        needs.measure-plan.outputs.coverage-required == 'true')
     timeout-minutes: 60
-    # Keep concurrency on the expensive job: a non-owner push must not cancel
-    # a valid measurement that is already running.
+    # Keep concurrency on the expensive job: a run with nothing to measure must
+    # not cancel a valid measurement that is already running.
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true

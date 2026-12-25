@@ -275,7 +275,8 @@ def build_plan(
             "coverage_required": True,
             "reason": "manual dispatch keeps both measurement backstops",
         }
-    if event_name != "push":
+    # The daily coverage run compares with the last commit it measured.
+    if event_name not in {"push", "schedule"}:
         raise PlanError(f"unsupported event {event_name!r}")
 
     root = Path(repository)

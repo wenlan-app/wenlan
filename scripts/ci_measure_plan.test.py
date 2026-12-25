@@ -118,6 +118,16 @@ class MeasurementPlanTests(unittest.TestCase):
         plan = PLANNER.build_plan(event_name="workflow_dispatch")
         self.assert_routes(plan, True, True)
 
+    def test_daily_run_measures_everything_since_its_base(self) -> None:
+        repository = self.make_repository()
+        repository.change("crates/wenlan-server/src/lib.rs")
+        head = repository.change("docs/notes.md")
+        daily = {"event_name": "schedule", "repository": repository.root}
+        plan = PLANNER.build_plan(**daily, base_sha=repository.base, head_sha=head)
+        self.assert_routes(plan, False, True)
+        with self.assertRaises(PLANNER.PlanError):
+            PLANNER.build_plan(**daily, base_sha="", head_sha=head)
+
     def test_exact_release_managed_next_patch_transform_skips_both(self) -> None:
         repository = self.make_repository()
         updated = release_files("0.15.4")
