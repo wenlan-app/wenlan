@@ -5301,7 +5301,7 @@ pub(crate) mod create_page_endpoint_tests {
         assert!(
             body["citations"]
                 .as_str()
-                .is_some_and(|c| c.starts_with("1 verified")),
+                .is_some_and(|c| c.starts_with("1 share words")),
             "{body}"
         );
         let after = db.get_page(&page_id).await.unwrap().unwrap();
