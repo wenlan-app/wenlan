@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SessionStart: print the current Space Brief's one-line items and ids, and ask
 # this conversation to read the AI tools' new notes when no background AI does
-# (`wenlan sources ai-memory stop` turns that off). Codex is also told to save what the
-# person settles (UX-WHO-13). Silent when Wenlan is down, or when there is nothing to say. Output is capped near 2k
-# tokens (8k characters) so starting work never floods the context.
+# (`wenlan sources ai-memory stop` turns that off). It says to look in Wenlan before
+# answering about earlier decisions (UX-WHO-14), and tells Codex to save what the person
+# settles (UX-WHO-13). Silent when Wenlan is down. Output is capped near 2k tokens (8k
+# characters) so starting work never floods the context.
 set -u
 export WENLAN_NO_AUTOSTART=1
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -112,7 +113,7 @@ items = newest(brief.get("active")) + newest(brief.get("backlog"))
 note = os.environ.get("WENLAN_IMPORT_NOTE")
 # Codex often saves these unasked but does not always say so.
 settled = up and os.environ.get("WENLAN_BRIEF_CODEX") == "1"
-if not items and not note and unread <= 0 and not settled:
+if not up and not note:
     raise SystemExit(0)
 lines = []
 if note:
@@ -144,6 +145,12 @@ if settled:
         "consider, or anything private or sensitive. The user may see only your last message: give the "
         "full answer to their request there, and under it one short line on what you saved, or that it "
         'waits for their yes, and that "forget that" takes it back. If you saved nothing, say nothing about it.\n' + out
+    ).rstrip()
+if up:
+    out = (
+        "[wenlan] Before you answer about something the user decided, planned or told an AI tool "
+        "earlier, or do work that depends on it, call recall for it, even when nothing here mentions "
+        "it. If what you find has been replaced, use the newer one.\n" + out
     ).rstrip()
 # The notes come first, so a long Brief loses its oldest lines.
 out = out[:8000]

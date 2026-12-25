@@ -91,7 +91,8 @@ no_space=$(printf '{"cwd":"%s"}' "$PWD" | env -u WENLAN_SPACE \
     WENLAN_STUB_ARGS="$tmpbase/wenlan-args" \
     WENLAN_HOST="$host" \
     bash "$HOOK")
-[ -z "$no_space" ]
+printf '%s' "$no_space" | grep -Fq 'call recall for it'
+if printf '%s' "$no_space" | grep -Fq 'Wenlan Brief'; then echo "a Brief was shown with no Space" >&2; exit 1; fi
 ! grep -q 'import-pending' "$tmpbase/wenlan-args"
 
 out=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
@@ -105,7 +106,7 @@ body=json.load(sys.stdin)
 assert body["hookSpecificOutput"]["hookEventName"] == "SessionStart"
 context = body["hookSpecificOutput"]["additionalContext"]
 assert "item-1: Ship S2" in context
-assert "settles or changes a decision" in context and "forget that" in context'
+assert "call recall for it" in context and "settles or changes a decision" in context and "forget that" in context'
 if printf '%s' "$out" | grep -Fq 'settles or changes'; then echo "Claude Code was told twice what to save" >&2; exit 1; fi
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]
@@ -163,5 +164,10 @@ locked=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WE
 if printf '%s' "$locked" | grep -Fq 'note(s)'; then echo "a locked conversation was asked to read notes" >&2; exit 1; fi
 printf '{"state":"off","unread":7}' >"$tmpbase/notes"
 off=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
-[ -z "$off" ]
+if printf '%s' "$off" | grep -Fq 'note(s)'; then echo "asked to read notes after they were turned off" >&2; exit 1; fi
+# Every conversation is told to look in Wenlan first, in a folder with no Space too.
+for said in "$off" "$notes" "$locked" "$named"; do
+    printf '%s' "$said" | grep -Fq 'call recall for it' ||
+        { echo "a conversation was not told to look in Wenlan first" >&2; exit 1; }
+done
 printf '12 passed, 0 failed\n'
