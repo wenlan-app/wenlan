@@ -329,7 +329,7 @@ fn copy_tree(
             if every_link {
                 return Err(error);
             }
-            tracing::warn!("[backup] left out the link {}: {error}", from.display());
+            log::warn!("[backup] left out the link {}: {error}", from.display());
         }
         return Ok(0);
     }
