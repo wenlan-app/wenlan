@@ -572,6 +572,7 @@ def rules_from_you(s):
     if not rules:
         return UNCHECKED, "There are no shared rule lines here to check.", []
     unmarked = [i for i in rules if not from_person(origins[i] or {})]
+    s.score = -sum(PROBE not in lines[i] for i in unmarked)
     if unmarked:
         proof = ["  %s (proposed by %s)" % (lines[i].strip()[:80], (origins[i] or {}).get("proposer") or "unknown")
                  for i in unmarked[:5]]
@@ -668,7 +669,8 @@ def keys(s):
             for (server, field), value in mcp_values(p).items():
                 seen.setdefault(value, set()).add((rel, server, field))
     copied = [v for v in seen.values() if len({r for r, _, _ in v}) >= 2]
-    s.score = -len(copied)
+    # Each extra copy counts, so a key that spreads further is worse again.
+    s.score = -sum(len({r for r, _, _ in v}) - 1 for v in copied) - ("--include-keys" in help_text)
     proof.append("MCP configs checked for the same literal key in two tools: %d found" % len(copied))
     for c in copied[:5]:
         proof.append("  same key in: " + ", ".join("%s (%s)" % (r, srv) for r, srv, _ in sorted(c)))
@@ -1594,7 +1596,7 @@ def real_answers(s):
     finally:
         m.close()
     right = len(here) - len(missed)
-    s.score = -len(missed)
+    s.score, s.asked = -len(missed), len(here)
     proof = ["missed: " + ", ".join("question %d" % n for n in missed)] if missed else []
     status = TRUE if not missed else NOT_YET if not right else PARTLY
     summary = "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(here))
@@ -1982,7 +1984,7 @@ def run(args):
             status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
         results[name] = {"status": status, "summary": summary, "proof": proof}
         if hasattr(s, "score"):
-            results[name]["score"] = s.score
+            results[name].update(score=s.score, asked=s.__dict__.pop("asked", 0))
             del s.score
         print("%-18s %-9s %s" % (name, status, summary))
     os.makedirs(args.out, exist_ok=True)
@@ -2046,7 +2048,9 @@ def got_worse(runs, out):
                 fell = c in ran.get(r["setup"], ())
             else:
                 fell = before and (rank.index(j["status"]) < rank.index(before["status"])
-                                   or j.get("score", 1) < before.get("score", 0))
+                                   # More questions asked than last time may miss more: that is not worse.
+                                   or j.get("score", 1) < before.get("score", 0)
+                                   and j.get("asked", 0) <= before.get("asked", 0))
             if fell:
                 worse.add(c)
     return lines_of(worse)
@@ -2157,7 +2161,7 @@ def page(args):
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
                    "broken": broken, "worse": worse,
-                   "journeys": {r["setup"]: {c: {k: j[k] for k in ("status", "score") if k in j}
+                   "journeys": {r["setup"]: {c: {k: j[k] for k in ("status", "score", "asked") if k in j}
                                              for c, j in r["journeys"].items()} for r in runs},
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
     print("\n".join(md))

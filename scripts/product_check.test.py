@@ -217,18 +217,19 @@ class PageTest(unittest.TestCase):
             os.mkdir(os.path.join(nights, "0"))
             for name in ("posted", "scorecard.json"):  # a night cut off while it wrote stops no later one
                 open(os.path.join(nights, "0", name), "w").close()
-            for night, score in (("1", -1), ("2", -9)):
+            for night, score, asked in (("1", -1, 9), ("2", -9, 9), ("3", -11, 14)):
                 out = os.path.join(nights, night)
                 os.mkdir(out)
                 write_run(out, "your-setup", real_answers=pc.PARTLY)
                 path = os.path.join(out, "your-setup.json")
                 with open(path) as f:
                     run = json.load(f)
-                run["journeys"]["real_answers"]["score"] = score
+                run["journeys"]["real_answers"].update(score=score, asked=asked)
                 with open(path, "w") as f:
                     json.dump(run, f)
                 _, data = self.page(out, expect="your-setup", posted=True)
-            self.assertEqual(data["worse"], ["real-answers"])
+                # New questions on the third night may miss more: that is not worse.
+                self.assertEqual(data["worse"], ["real-answers"] if night == "2" else [])
 
     def test_team_line_counts_only_the_setup_that_ran_it(self):
         # The copy of a real setup never gets a team, so it does not run the team checks.
