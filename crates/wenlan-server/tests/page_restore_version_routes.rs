@@ -820,46 +820,54 @@ async fn restoring_from_an_ai_tool_brings_back_links_but_not_a_forgotten_source(
 async fn accepting_a_restore_card_brings_back_links_but_not_one_forgotten_since() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();
-    let page = SpreadPage::new().await;
-    page.lose_links().await;
-    page.db
-        .set_page_review_required(&page.id, true)
-        .await
-        .unwrap();
-    let request = json!({
-        "version": page.full_version,
-        "expected_version": page.now().await.version,
-        "person_asked": QUOTE,
-    });
-    let (status, body) = restore(&page.router, &page.id, request, Caller::Agent).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let card = body["write"]["revision_card_id"]
-        .as_str()
-        .expect("a card")
-        .to_string();
-    assert_eq!(page.now().await.source_memory_ids, ["mem_a", "mem_d"]);
+    for added in ["", "\n\nOne line of mine."] {
+        let page = SpreadPage::new().await;
+        page.lose_links().await;
+        page.db
+            .set_page_review_required(&page.id, true)
+            .await
+            .unwrap();
+        let request = json!({
+            "version": page.full_version,
+            "expected_version": page.now().await.version,
+            "person_asked": QUOTE,
+        });
+        let (status, body) = restore(&page.router, &page.id, request, Caller::Agent).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let card = body["write"]["revision_card_id"]
+            .as_str()
+            .expect("a card")
+            .to_string();
+        assert_eq!(page.now().await.source_memory_ids, ["mem_a", "mem_d"]);
 
-    page.db
-        .forget_memory("mem_b", "test", "test")
-        .await
-        .unwrap();
-    let (status, body) = call(
-        &page.router,
-        Method::POST,
-        &format!("/api/memory/revision/{card}/accept"),
-        Some(json!({})),
-        Caller::Person,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let now = page.now().await;
-    assert_eq!(now.content, page.full);
-    assert_eq!(now.source_memory_ids, ["mem_a", "mem_c", "mem_d"]);
-    assert_eq!(
-        numbers(&now),
-        [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")]
-    );
-    assert!(now.citations[0].historical);
+        page.db
+            .forget_memory("mem_b", "test", "test")
+            .await
+            .unwrap();
+        let text = format!("{}{added}", page.full);
+        let edit = if added.is_empty() {
+            json!({})
+        } else {
+            json!({"content": text, "expected_content": page.full})
+        };
+        let (status, body) = call(
+            &page.router,
+            Method::POST,
+            &format!("/api/memory/revision/{card}/accept"),
+            Some(edit),
+            Caller::Person,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let now = page.now().await;
+        assert_eq!(now.content, text);
+        assert_eq!(now.source_memory_ids, ["mem_a", "mem_c", "mem_d"]);
+        assert_eq!(
+            numbers(&now),
+            [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")]
+        );
+        assert!(now.citations[0].historical);
+    }
 }
 
 #[tokio::test]

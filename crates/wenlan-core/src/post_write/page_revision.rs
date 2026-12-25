@@ -358,15 +358,20 @@ pub(super) async fn accept_page_revision_card_with_edit(
             original_json
         }
     } else if let Some(links) = &restored {
+        // The person may have adjusted the text: its numbers keep pointing
+        // where they did, unless the numbers themselves were changed.
+        let staged = edit.map_or(card.content.as_str(), |edit| edit.expected_content.as_str());
         links
             .citations
             .as_ref()
             .filter(|_| {
-                edit.is_none()
-                    && card.citation_body_digest.as_deref()
-                        == Some(crate::pdf_citations::body_digest(&card.content).as_str())
+                card.citation_body_digest.as_deref()
+                    == Some(crate::pdf_citations::body_digest(staged).as_str())
             })
-            .map(serde_json::to_string)
+            .and_then(|records| {
+                crate::citations::carry_citations_over_one_change(staged, records, &card.content)
+            })
+            .map(|records| serde_json::to_string(&records))
             .transpose()?
     } else if citation_snapshots.is_empty() {
         // None of the page's sources could be read when the card was made: it
