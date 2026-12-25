@@ -406,7 +406,7 @@ fn manifest_counts_match_the_spec() {
     // rule review waiting and answer bring it to 493.
     assert_eq!(
         HTTP_READERS.len(),
-        503, // +2: renaming and deleting a folder; memory source readers; sorting a project into topics; +3 the web app's files as bytes
+        504, // +1 Fix now; +2: renaming and deleting a folder; memory source readers; sorting a project into topics; +3 the web app's files as bytes
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
@@ -424,7 +424,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        515, // +2: renaming and deleting a folder; memory source readers; sorting a project into topics
+        516, // +1 Fix now; +2: renaming and deleting a folder; memory source readers; sorting a project into topics
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -432,7 +432,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        498, // +2: renaming and deleting a folder; +3: files as bytes for the web app; +1: who may use the hosted team-library Spaces; +1: sort a project into topics; +1: whole-memory reader; +2: AI-tool rule review waiting and answer; +2: an AI tool and a web app taking back their own waiting skill suggestions;  +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in; +4: three personal skill share receipts and one Bring in rule Undo; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again; +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken; +5: Remote Link status, reload, stop, test and notice
+        499, // +1: the person asks their Claude Code to fix one stretch of a page; +2: renaming and deleting a folder; +3: files as bytes for the web app; +1: who may use the hosted team-library Spaces; +1: sort a project into topics; +1: whole-memory reader; +2: AI-tool rule review waiting and answer; +2: an AI tool and a web app taking back their own waiting skill suggestions;  +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in; +4: three personal skill share receipts and one Bring in rule Undo; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again; +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken; +5: Remote Link status, reload, stop, test and notice
         "main builder entries"
     );
     assert_eq!(
@@ -464,7 +464,8 @@ fn manifest_counts_match_the_spec() {
     // +1: GET `/api/team/rules/received` (the received Rules text).
     // +1: POST `/api/team/rules/offer` (an out-of-date offer carries the
     // received Rules text).
-    assert_eq!(bearing, 122, "page-bearing HTTP routes");
+    // +1: POST `/api/pages/{id}/fix` (the rewritten stretch of one page).
+    assert_eq!(bearing, 123, "page-bearing HTTP routes");
 }
 
 #[test]
@@ -609,6 +610,8 @@ fn marker_shape_allowlist_is_fail_closed() {
         // Restoring an earlier version reads that page's history, so it takes
         // the same named-page truth filter as its revisions.
         (ReaderMethod::Post, "/api/pages/{id}/restore-version"),
+        // Fix now reads and rewrites one stretch of one named page.
+        (ReaderMethod::Post, "/api/pages/{id}/fix"),
     ];
 
     for r in HTTP_READERS {
@@ -641,7 +644,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::NamedPage)
             .count(),
-        8 // main and repair each have a distinct page-detail adapter; +1 restore, +1 space move; +1 restore-version
+        9 // main and repair each have a distinct page-detail adapter; +1 restore, +1 space move; +1 restore-version; +1 fix
     );
     assert_eq!(
         HTTP_READERS

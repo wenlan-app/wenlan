@@ -141,6 +141,7 @@ pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
 pub mod sessions;
+pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
 mod source_sync;
@@ -28454,6 +28455,7 @@ impl MemoryDB {
             None
         };
         Ok(SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -33597,6 +33599,7 @@ impl MemoryDB {
             let source_id = format!("obs_{}", id);
 
             results.push(SearchResult {
+                waiting_for_update: false,
                 on_hold: None,
                 matched_section: None,
                 basis: Vec::new(),
@@ -33672,6 +33675,7 @@ impl MemoryDB {
             .map(|dt| dt.timestamp())
             .unwrap_or(0);
         SearchResult {
+            waiting_for_update: page.stale_reason.is_some(),
             on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
@@ -34154,6 +34158,7 @@ impl MemoryDB {
     /// score; they ride the prelude, never the rerank pool).
     fn search_result_from_summary(node: SummaryNode) -> SearchResult {
         SearchResult {
+            waiting_for_update: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -48468,6 +48473,7 @@ impl MemoryDB {
             // An imported chat turn is conversation text, not a memory the
             // person stated: there is nothing of theirs to confirm (UX-ADD-4).
             chat_turns::refuse_chat_turn_on_connection(&conn, source_id).await?;
+            settled_decisions::note_confirmation(&conn, source_id).await?;
         }
         let confirmed_int: i64 = if stability == "confirmed" { 1 } else { 0 };
         let rows_affected = if stability == "confirmed" {
@@ -57890,6 +57896,11 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_page_content begin: {e}")))?;
 
+        // A person's own edit, a renamed link and a Fix now read no sources, so
+        // a page that waits for one still does, as it did before.
+        let keeps_waiting = basis.person_fix
+            || matches!(link_reason, "manual_edit" | "fs_edit" | "link_rename")
+            || link_reason.starts_with("shared_person:");
         // Selection loss can arrive after the Page ownership gate without
         // changing its version. Recheck the durable review fact in this
         // transaction before any body, citation, or history mutation.
@@ -58244,6 +58255,9 @@ impl MemoryDB {
                  WHERE id = ?5"
             }
             .to_string();
+            if keeps_waiting {
+                sql = settled_decisions::keep_waiting(&sql);
+            }
             if expected_version.is_some() {
                 sql.push_str(" AND version = ?8 AND status = 'active'");
             }
@@ -58431,6 +58445,9 @@ impl MemoryDB {
                  WHERE id = ?5"
             }
             .to_string();
+            if keeps_waiting {
+                sql = settled_decisions::keep_waiting(&sql);
+            }
             if expected_version.is_some() {
                 sql.push_str(" AND version = ?7 AND status = 'active'");
             }

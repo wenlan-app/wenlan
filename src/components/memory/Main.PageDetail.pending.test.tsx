@@ -902,7 +902,8 @@ describe("Main published PageDetail navigation guards", () => {
       // Leaving the team in Settings puts the person back on Private.
       vi.mocked(listShares).mockResolvedValue([]);
       await act(async () => { await client.invalidateQueries(); });
-      await waitFor(() => expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull());
+      // Written once the tabs have followed to Private; Settings itself shows no side to wait for.
+      await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("private"));
       fireEvent.click(screen.getByRole("button", { name: "Settings back" }));
       await waitFor(() => expect(screen.queryByTestId("settings-page")).toBeNull());
       if (privateFirst) expect(screen.getByTestId("page-detail")).toBeInTheDocument();
