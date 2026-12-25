@@ -836,6 +836,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/import/ai-memory/undo-tool` | main | no | not_applicable | `none` | — | AiMemoryToolUndo: a tool name, counts and a time only, no memory or page text |
 | `POST` | `/api/import/ai-memory/follow-tool` | main | no | not_applicable | `none` | — | AiMemoryImportSummary: counts and a time only, no memory or page text |
 | `POST` | `/api/import/ai-memory/told` | main | no | not_applicable | `none` | — | AiMemoryTold: a count, tool names and Wenlan's own fixed notice words only, no memory or page text |
+| `GET` | `/api/import/ai-memory/session` | main | no | not_applicable | `none` | — | AiMemorySession: a state and a count only, no memory or page text |
+| `POST` | `/api/import/ai-memory/session/next` | main | no | not_applicable | `none` | — | AiMemoryQuestion.text: the AI tools' own notes and the memory and document rows near them; pages are left out of a pass a conversation answers; no page prose |
 | `POST` | `/api/memory/sort-topics` | main | no | not_applicable | `none` | — | MemoryTopicSort: counts and a reason code only, no memory or page text |
 | `GET` | `/api/pages/{id}/sessions` | main | yes | automatic | `none` | `handle_get_page_sessions` | names the page; AgentSession carries no page prose |
 | `POST` | `/api/pages/{id}/archive` | main | yes | automatic | `none` | `handle_archive_page` | opaque response type — fail-closed |
@@ -1913,8 +1915,8 @@ carrying the authority of agreement.
 | `core/code_basis_recheck.rs::note_unchanged` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/code_basis_recheck.rs::prepare_recheck_input` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::change_in_place` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/contradiction_fix.rs::check_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::fix_closest_pages` | `private` | no | no | — | `core/db/scoped_pages.rs::search_pages_scoped` |
-| `core/contradiction_fix.rs::fix_page` | `pub` | no | **yes** | `server/things_read_pages.rs::check_read_pages` | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::settle_page` | `pub` | no | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page` |
 | `core/db.rs::archive_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_legacy_overview_placeholder` | `pub(crate)` | no | no | — | `core/db.rs::append_page_history` |

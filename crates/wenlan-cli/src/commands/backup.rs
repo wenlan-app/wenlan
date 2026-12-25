@@ -232,6 +232,12 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
             places.data.join("rulesync").display()
         );
     }
+    if !done.settings_kept {
+        println!(
+            "Which AI tools are on, and the team rules your projects use, are as they were in \
+             that library. Check the tools with `wenlan agents list`."
+        );
+    }
     if let Some(line) = start_by_hand {
         println!("{line}");
     }
@@ -264,10 +270,15 @@ fn question(backup: &Backup) -> String {
             memories(backup.memories)
         )
     };
+    let settings = if backup.before_restore {
+        "Which AI tools are on goes back too. Your keys and sign-ins stay as they are."
+    } else {
+        "Your keys, sign-ins and settings stay as they are."
+    };
     format!(
         "Your library, rules and skills go back to {}{holds}.\n\
          What changed since then is taken out, but kept, so you can undo this.\n\
-         Your keys, sign-ins and settings stay as they are.",
+         {settings}",
         when(backup)
     )
 }

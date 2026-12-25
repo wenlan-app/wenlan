@@ -14,15 +14,17 @@ export function aiMemoryLine(status: AiMemoryStatus | undefined, t: TFunction, s
   const broughtIn = followed.reduce((sum, b) => sum + b.memories, 0);
   const on = status?.import != null;
   const found = (status?.found ?? []).length > 0;
+  // Nothing read yet, or the last read left some of a followed tool's notes.
+  const unread = !status?.import?.last_at || (status.import.waiting_by_tool ?? []).some((w) => w.memories > 0 && followed.some((b) => b.tool === w.tool));
   const off = !on && status?.off === true;
   const foundTools = (status?.found ?? []).map((f) => aiToolName(f.tool)).join(t("sourceAccess.aiMemoryListJoin"));
   return on
     ? followed.length === 0 ? t("sourceAccess.aiMemoryRowNoTool")
       : status?.reading ? t("sourceAccess.aiMemoryRowReading", { tools })
+      : broughtIn === 0 && found && !status?.ready && unread ? t("sourceAccess.aiMemoryRowWaitingModel")
       : t("sourceAccess.aiMemoryRowBroughtIn", { tools, count: broughtIn })
     : off
       ? !found ? t("sourceAccess.aiMemoryRowNone")
-        : !status?.ready ? t("sourceAccess.aiMemoryRowNoModel")
         : starting ? t("sourceAccess.aiMemoryReading")
         : t("sourceAccess.aiMemoryRowOff")
       : !found ? t("sourceAccess.aiMemoryRowNothingYet")
@@ -64,7 +66,7 @@ export default function AiMemoryRow({ onPaste }: { onPaste?: () => void }) {
         </div>
         <div className="flex items-center gap-2 ml-3">
           {!off ? <button type="button" onClick={() => setOpen(true)} aria-label={t("sourceAccess.aiMemoryOpenLabel")} className={buttonClass}>{t("sourceAccess.aiMemoryOpen")}</button>
-            : found && aiMemory.data?.ready ? <button type="button" onClick={() => start.mutate()} disabled={start.isPending} aria-label={t("sourceAccess.aiMemoryTurnOnLabel")} className={buttonClass}>{t("sourceAccess.aiMemoryStart")}</button>
+            : found ? <button type="button" onClick={() => start.mutate()} disabled={start.isPending} aria-label={t("sourceAccess.aiMemoryTurnOnLabel")} className={buttonClass}>{t("sourceAccess.aiMemoryStart")}</button>
             : null}
         </div>
       </div>
