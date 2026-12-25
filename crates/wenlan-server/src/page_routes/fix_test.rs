@@ -188,10 +188,22 @@ impl Fake {
     }
 }
 
+/// The answer as Claude Code is asked to give it: inside the request's
+/// markers, `UNCLEAR` as the unclear line, and `RAW:` text as it is.
+fn wrapped(answer: &str, mark: &str) -> String {
+    match answer {
+        "UNCLEAR" => format!("{mark} UNCLEAR"),
+        _ => match answer.strip_prefix("RAW:") {
+            Some(raw) => raw.to_string(),
+            None => format!("<<<{mark} NEW TEXT\n{answer}\n{mark}>>>"),
+        },
+    }
+}
+
 #[async_trait]
 impl LlmProvider for Fake {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        self.asked.lock().unwrap().push(request);
+        self.asked.lock().unwrap().push(request.clone());
         if let Some((scratch, id)) = &self.meanwhile {
             let version = scratch.db.get_page(id).await.unwrap().unwrap().version;
             let (status, json) = call(
@@ -206,7 +218,14 @@ impl LlmProvider for Fake {
             .await;
             assert_eq!(status, StatusCode::OK, "{json}");
         }
-        self.answer.map(str::to_string).map_err(|error| error())
+        let mark = request.user_prompt[3..]
+            .split(' ')
+            .next()
+            .unwrap()
+            .to_string();
+        self.answer
+            .map(|answer| wrapped(answer, &mark))
+            .map_err(|error| error())
     }
     fn is_available(&self) -> bool {
         true
@@ -481,6 +500,16 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
         ),
         // A source number the page never had.
         (Ok("The launch is on Tuesday [1]."), "fix_markers_changed"),
+        // The note is not enough: said, never written onto the page.
+        (Ok("UNCLEAR"), "fix_note_unclear"),
+        // Not in the asked form, or text outside the markers.
+        (Ok("RAW:The launch is on Tuesday."), "fix_no_answer"),
+        (
+            Ok("RAW:Sure!\n<<<x NEW TEXT\nThe launch is on Tuesday.\nx>>>"),
+            "fix_no_answer",
+        ),
+        // The note itself, as the answer.
+        (Ok("It moved to Tuesday."), "fix_answer_too_long"),
     ];
     for (answer, code) in cases {
         let model = Fake {
@@ -579,7 +608,7 @@ fn the_answer_is_cut_to_fit_the_stretch_in_one_order() {
     ];
     for (selected, answer, after, expected) in cases {
         assert_eq!(
-            super::usable_answer(selected, answer, "", after),
+            super::usable_answer(selected, answer, "", after, "note"),
             expected.map(str::to_string),
             "{selected:?} -> {answer:?}"
         );
@@ -630,4 +659,62 @@ async fn sources_that_do_not_match_the_numbers_are_refused_before_claude_code() 
 
     assert_eq!(refused["code"], "fix_sources_dont_match", "{refused}");
     assert!(model.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_an_answer_inside_the_markers_is_read() {
+    use super::marked_answer as read;
+    let m = "abc123";
+    assert_eq!(
+        read("<<<abc123 NEW TEXT\nTuesday\nabc123>>>", m),
+        Ok("Tuesday".into())
+    );
+    assert_eq!(
+        read("\r\n<<<abc123 NEW TEXT\r\nTwo\r\nlines\r\nabc123>>>\r\n", m),
+        Ok("Two\nlines".into())
+    );
+    for unclear in [
+        "abc123 UNCLEAR",
+        "UNCLEAR\n",
+        "<<<abc123 NEW TEXT\nUNCLEAR\nabc123>>>",
+    ] {
+        assert_eq!(read(unclear, m), Err(Code::FixNoteUnclear), "{unclear:?}");
+    }
+    for bad in [
+        "Tuesday",
+        "Unclear: say more.",
+        "The note is unclear. <<<abc123 NEW TEXT\nTuesday\nabc123>>>",
+        "<<<abc123 NEW TEXT\nTuesday\nabc123>>> I changed the day.",
+        "<<<abc123 NEW TEXT\nTuesday\nabc123>>>\n<<<abc123 NEW TEXT\nMonday\nabc123>>>",
+        "<<<other NEW TEXT\nTuesday\nother>>>",
+    ] {
+        assert_eq!(read(bad, m), Err(Code::FixNoAnswer), "{bad:?}");
+    }
+}
+
+#[test]
+fn an_answer_that_reads_its_neighbours_twice_does_not_fit() {
+    use super::repeats_neighbours as twice;
+    // (selected, answer, line before, line after)
+    assert!(twice("new logo", "the new logo", "Keep the ", " for now."));
+    assert!(twice(
+        "two weeks",
+        "two weeks for now",
+        "Stay ",
+        " for now."
+    ));
+    assert!(twice("大廳", "我們在主大廳", "我們在", "集合。"));
+    assert!(twice("大廳", "主大廳集合", "在", "集合。"));
+    // The selection already had them, or nothing repeats.
+    assert!(!twice("the old logo", "the new logo", "Keep ", " for now."));
+    assert!(!twice("Monday", "Tuesday", "on ", "."));
+    assert!(!twice(
+        "on Monday",
+        "on Tuesday",
+        "The launch is ",
+        " at noon."
+    ));
+    // One Chinese character is not enough to tell.
+    assert!(!twice("下午", "在下午", "在", "開會。"));
+    assert!(!twice("週一", "週二", "在", "開會。"));
 }

@@ -21,6 +21,7 @@ export const FIX_NOW_ERROR_KEYS = {
   // No answer and an empty one read the same to the person.
   fix_no_answer: "no_answer",
   fix_answer_empty: "no_answer",
+  fix_note_unclear: "fix_note_unclear",
   fix_answer_unchanged: "fix_answer_unchanged",
   fix_answer_too_long: "fix_answer_too_long",
   fix_not_saved: "fix_not_saved",
