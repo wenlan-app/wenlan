@@ -1637,9 +1637,8 @@ fn check_new_skill_copies(
     name: &str,
     tools: &[SavedSkillTool],
     missing_ok: &BTreeSet<SavedSkillTool>,
+    left_out: &BTreeSet<PathBuf>,
 ) -> Result<()> {
-    // One the person deleted by hand has no copy to look at.
-    let left_out = super::removed_by_hand_folders(&setup.data)?;
     for tool in tools {
         let mut found = false;
         for target in rulesync_personal::PERSONAL_TARGETS
@@ -1734,7 +1733,14 @@ fn undo_flowed(
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     if flowed.before.is_empty() {
-        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &BTreeSet::new())?;
+        let left_out = super::removed_by_hand_folders(&setup.data)?;
+        check_new_skill_copies(
+            setup,
+            &flowed.name,
+            &flowed.tools,
+            &BTreeSet::new(),
+            &left_out,
+        )?;
         store.state.remove_kept(&flowed.name)?;
         let at = now();
         store
@@ -1857,7 +1863,17 @@ fn undo_answer(
                     .is_some_and(|previous| !previous.applies_to(*tool))
             })
             .collect();
-        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &missing_ok)?;
+        // A tool the person deleted its copy from has none to look at, and
+        // stays without it, when the version put back is for every tool too.
+        let every = answer.previous.as_ref().is_none_or(|previous| {
+            flowed.tools.len() > 1 && flowed.tools.iter().all(|tool| previous.applies_to(*tool))
+        });
+        let left_out = if every {
+            super::removed_by_hand_folders(&setup.data)?
+        } else {
+            BTreeSet::new()
+        };
+        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &missing_ok, &left_out)?;
         if let Some(previous) = &answer.previous {
             store
                 .state

@@ -9184,7 +9184,9 @@ fn registry_removals(
                         continue;
                     }
                 };
-            if record.delivered != seen {
+            // A copy the person deleted themselves is already gone.
+            let already_gone = seen == Snapshot::Absent && desired == Snapshot::Absent;
+            if record.delivered != seen && !already_gone {
                 block_path(
                     result,
                     path,

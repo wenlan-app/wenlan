@@ -1594,6 +1594,27 @@ fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
     }
 }
 
+/// Undo of a brand-new skill whose copy the person deleted in one tool takes
+/// the others away and leaves nothing asking or listed.
+#[test]
+fn ux_skill_46_undo_of_a_new_skill_with_one_copy_deleted_leaves_nothing_behind() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    save(&f, "codex", FIRST);
+    assert!(flow(&f));
+    fs::remove_dir_all(f.setup.home.join(".agents/skills").join(NAME)).unwrap();
+    f.sync_with("");
+    assert_eq!(f.setup.removed_by_hand_lines().unwrap().len(), 1);
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    for _ in 0..2 {
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+    }
+    assert!(!f.setup.home.join(".claude/skills").join(NAME).exists());
+    assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
+}
+
 /// Why the saved skill's tile says it is not in every tool.
 fn tile_reason(f: &Fixture) -> Option<String> {
     use super::held_skills::{held_skills, place_on_disk, stated_reasons};
