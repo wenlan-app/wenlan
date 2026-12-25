@@ -243,6 +243,7 @@ pub async fn handle_get_thing(
     // AI for the night (kept in memory, per computer).
     if let Some(since) = crate::things_intake::dreams_waiting_since() {
         detail.waiting = db.thing_waiting_conversations(&id, since, &scope).await?;
+        detail.codex_refused = detail.waiting > 0 && crate::things_intake::codex_refused();
     }
     // Page titles are page-bearing: list only pages this caller may see.
     detail.pages = wenlan_core::truth_adapter::filter_page_refs(

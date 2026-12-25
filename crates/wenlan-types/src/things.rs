@@ -120,6 +120,10 @@ pub struct ThingDetailResponse {
     /// out.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub waiting: usize,
+    /// Codex is installed here and would read, but Wenlan could not make sure
+    /// it stays out of the person's files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_refused: bool,
     /// What its nights tidied that can still be taken back, one change at a
     /// time, from the memory that stands now (UX-GRAPH-7). Older daemons
     /// leave it out.

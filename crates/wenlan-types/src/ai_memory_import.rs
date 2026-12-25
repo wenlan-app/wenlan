@@ -71,6 +71,11 @@ pub struct AiMemoryImportSummary {
     pub stopped: Vec<String>,
 }
 
+/// Why an installed Codex is not used, for a terminal or an AI tool.
+pub const CODEX_REFUSED: &str =
+    "Codex is installed, but Wenlan could not make sure it stays out of \
+     your files, so it is not used.";
+
 /// `GET /api/import/ai-memory`: what is on this computer to follow, and
 /// following, if it is on. Counts only; no memory text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +86,10 @@ pub struct AiMemoryImportStatus {
     pub found: Vec<AiMemoryToolCount>,
     /// A model to read the memories with is set up.
     pub ready: bool,
+    /// Codex is installed here and would read, but Wenlan could not make sure
+    /// it stays out of the person's files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_refused: bool,
     pub import: Option<AiMemoryImportSummary>,
     /// Why following, though on, cannot read the tools now, and what to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +179,10 @@ pub struct AiMemorySources {
     /// Why no project is sorted into topics by itself now (UX-MEM-12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topics_wait: Option<MemoryTopicProblem>,
+    /// Codex is installed here and would read, but Wenlan could not make sure
+    /// it stays out of the person's files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_refused: bool,
     /// Work folders did not answer in time, so some project names
     /// may be wrong or out of date (UX-MEM-11).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
