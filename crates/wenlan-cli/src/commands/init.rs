@@ -88,6 +88,10 @@ fn installed_tools(on_path: impl Fn(&str) -> bool, home: Option<&Path>) -> Vec<T
 /// Claude Code names enabled plugins in `~/.claude/settings.json`, Codex in
 /// `config.toml` under its home; both key them `wenlan@<marketplace>`. A file
 /// that is missing or cannot be read counts as no plugin.
+///
+/// Claude Code's directory edition (`tooling/plugin-directory`) carries only
+/// the Web access address, so it still needs the local connection. Only our
+/// own marketplaces (`7xuanlu`, `7xuanlu-wenlan`, `wenlan-local`) count.
 fn has_plugin(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> bool {
     let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap_or_default();
     match tool.client {
@@ -108,7 +112,9 @@ fn claude_plugin_enabled(settings_json: &str) -> bool {
         .is_some_and(|plugins| {
             plugins
                 .iter()
-                .any(|(key, on)| key.starts_with("wenlan@") && on.as_bool() == Some(true))
+                .filter(|(_, on)| on.as_bool() == Some(true))
+                .filter_map(|(key, _)| key.strip_prefix("wenlan@"))
+                .any(|market| market.starts_with("7xuanlu") || market.starts_with("wenlan"))
         })
 }
 
@@ -705,6 +711,10 @@ mod tests {
         ));
         assert!(claude_plugin_enabled(
             r#"{"enabledPlugins":{"other@x":true,"wenlan@7xuanlu-wenlan":true}}"#
+        ));
+        // The directory edition has no local connection of its own.
+        assert!(!claude_plugin_enabled(
+            r#"{"enabledPlugins":{"wenlan@claude-plugins-official":true}}"#
         ));
         // Switched off, another plugin, no key, or a file that is not JSON.
         assert!(!claude_plugin_enabled(

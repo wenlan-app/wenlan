@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { GenError } from "./gen-codex-plugin.mjs";
-import { applyReplaceRuns, directoryViolations, resolverProse, swapResolverFences, transformFile } from "./gen-directory-plugin.mjs";
+import { REMOTE_MCP_URL, applyReplaceRuns, directoryViolations, resolverProse, swapResolverFences, transformFile } from "./gen-directory-plugin.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repo, "scripts/gen-directory-plugin.mjs");
@@ -24,6 +24,11 @@ function tempTree() {
 }
 
 const run = (root, ...args) => spawnSync(process.execPath, [script, "--root", root, ...args], { encoding: "utf8" });
+
+test("the remote address is the one the Wenlan app uses", () => {
+  const rust = readFileSync(join(repo, "crates/wenlan-remote-link/src/remote_relay.rs"), "utf8");
+  assert.equal(REMOTE_MCP_URL, `${rust.match(/RELAY_ORIGIN: &str = "([^"]+)"/)[1]}/mcp`);
+});
 
 test("the committed tree is current and follows the directory rules", () => {
   const r = spawnSync(process.execPath, [script, "--check"], { encoding: "utf8" });
@@ -87,9 +92,14 @@ test("setup distinguishes an absent MCP server from disabled or unreachable", ()
   const source = readFileSync(join(repo, "tooling/plugin-agents/skills/wenlan/references/setup.md"), "utf8");
   const out = transformFile("wenlan/references/setup.md", source);
   assert.match(out, /do not assume .*server is missing/i);
-  assert.match(out, /If `wenlan` is absent,\s*ask the person once, then run/);
+  assert.match(out, /If the local `wenlan` server is absent, ask the person once, then run/);
+  assert.match(out, /`plugin:wenlan:wenlan`[^-]*the local server is absent/);
   assert.match(out, /If it is listed but disabled, ask the person to enable it/);
   assert.match(out, /If it is listed and enabled, explain that Claude Code could not reach Wenlan/);
+  assert.match(out, /even when the call passes/);
+  assert.match(out, /setup --finish`[\s\S]*Run it only after they say yes/);
+  assert.doesNotMatch(out, /setup --basic|#install-the-runtime/); // would clear saved settings, or connect tools unasked
+  assert.match(out, /any shell you have is not\s+the person's computer/);
   assert.match(out, /do not run connect unless the server is absent/);
   assert.doesNotMatch(out, /Fail: the `wenlan` MCP server is not added/);
 });
@@ -118,6 +128,13 @@ test("--check fails on a forbidden file, a #! file, allowed-tools and a stale fi
     r = run(root, "--check");
     assert.match(r.stderr, /notes\.md: starts with #!/);
     rmSync(join(root, "tooling/plugin-directory/notes.md"));
+
+    const mcp = join(root, "tooling/plugin-directory/.mcp.json");
+    assert.deepEqual(JSON.parse(readFileSync(mcp, "utf8")), { mcpServers: { wenlan: { type: "http", url: REMOTE_MCP_URL } } });
+    for (const server of [{ command: "wenlan-mcp" }, { type: "http", url: "http://127.0.0.1:7878/mcp" }, { type: "http", url: REMOTE_MCP_URL, headers: {} }]) {
+      writeFileSync(mcp, JSON.stringify({ mcpServers: { wenlan: server } }));
+      assert.match(run(root, "--check").stderr, /\.mcp\.json: `wenlan` must be a remote server/);
+    }
 
     const skill = join(root, "tooling/plugin-directory/skills/brief/SKILL.md");
     const original = readFileSync(skill, "utf8");

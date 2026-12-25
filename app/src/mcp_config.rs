@@ -608,8 +608,12 @@ fn has_both_raw_entries_toml(toml_str: &str) -> Result<bool, String> {
 /// `enabledPlugins` keys are `<plugin>@<marketplace>`, and the marketplace
 /// name varies by install (`wenlan@7xuanlu` fresh, `wenlan@7xuanlu-wenlan` on
 /// a machine that added the old self-marketplace) — match the `wenlan@`
-/// prefix, never a literal marketplace name, or the check breaks for exactly
-/// one of the two populations.
+/// prefix and the start of our marketplace names, never one literal name, or
+/// the check breaks for exactly one of the two populations.
+///
+/// The edition in Claude's own plugin directory (`tooling/plugin-directory`)
+/// carries only the Web access address, so it still needs the local entry and
+/// does not count here. `wenlan-cli`'s `claude_plugin_enabled` agrees.
 ///
 /// A missing `enabledPlugins` key is a measured "no plugin" — the file was
 /// understood and it enables nothing. MALFORMED JSON IS NOT.
@@ -621,7 +625,9 @@ fn claude_code_plugin_enabled(settings_json: &str) -> Result<bool, String> {
         .is_some_and(|plugins| {
             plugins
                 .iter()
-                .any(|(key, val)| key.starts_with("wenlan@") && val.as_bool() == Some(true))
+                .filter(|(_, on)| on.as_bool() == Some(true))
+                .filter_map(|(key, _)| key.strip_prefix("wenlan@"))
+                .any(|market| market.starts_with("7xuanlu") || market.starts_with("wenlan"))
         }))
 }
 
@@ -3434,6 +3440,11 @@ mod tests {
                 true,
             ),
             (r#"{"enabledPlugins": {"wenlan@7xuanlu": false}}"#, false),
+            // The directory edition has no local connection of its own.
+            (
+                r#"{"enabledPlugins": {"wenlan@claude-plugins-official": true}}"#,
+                false,
+            ),
             (
                 r#"{"enabledPlugins": {"other-plugin@somewhere": true}}"#,
                 false,
