@@ -1513,9 +1513,9 @@ def memory_private(s):
                   "team privacy is tried on the fresh setup."), proof
 
 
-def answers(m, query, limit):
-    """The ids of the first `limit` memories and the first `limit` pages one AI tool
-    gets back for a question: recall answers with one list of each."""
+def recall_lists(m, query):
+    """What one AI tool gets back for a question: recall answers with one list of
+    memories and one of pages."""
     text, err = m.call("recall", {"query": query})
     found = []
     # Each list starts on a line of its own; a "[" inside a sentence does not.
@@ -1526,7 +1526,12 @@ def answers(m, query, limit):
             continue
     if err or not found:
         raise RuntimeError("recall gave no list")  # never the question: it is private
-    return [h.get("source_id") for hits in found for h in hits[:limit] if isinstance(h, dict)]
+    return [[h for h in hits if isinstance(h, dict)] for hits in found]
+
+
+def answers(m, query, limit):
+    """The ids of the first `limit` memories and the first `limit` pages."""
+    return [h.get("source_id") for hits in recall_lists(m, query) for h in hits[:limit]]
 
 
 def real_answers(s):
@@ -1670,6 +1675,17 @@ def page_catches_up(s):
         return UNCHECKED, "Not tried: the new decision waits for a review on this setup.", []
     got = wait_until(look, 20)
     proof = ["Claude Code's page cited a decision; Codex replaced the decision; the page is %s" % (got or "unchanged")]
+    if got == "flagged":
+        m = Mcp(s, "codex")
+        try:
+            hit = [h for hits in recall_lists(m, "%s opening" % name) for h in hits if h.get("source_id") == page_id]
+        finally:
+            m.close()
+        if not hit:
+            return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not bring it back.", proof
+        if not hit[0].get("waiting_for_update") and look() == "flagged":
+            return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not say so.", proof
+        proof.append("Codex's lookup says the page waits for an update")
     if got:
         return TRUE, "A page whose decision was replaced from another tool was %s." % got, proof
     return NOT_YET, "A page kept the old answer, unflagged, after its decision was replaced.", proof
