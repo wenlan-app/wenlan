@@ -402,7 +402,7 @@ async fn trust_scan_on_a_copy() {
 }
 
 #[tokio::test]
-async fn odd_pages_names_ai_pages_only_and_changes_none() {
+async fn ux_cli_21_odd_pages_names_ai_pages_only_and_changes_none() {
     let (db, _dir) = test_db().await;
     let fine = "The sourdough starter peaks four to six hours after feeding. [1]";
     let odd = "Bakers value consistency. It supports planning. Many people enjoy bread.";
