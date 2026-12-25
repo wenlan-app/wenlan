@@ -934,24 +934,19 @@ pub fn body_with_replaced_sentence(
 /// then the page still says them.
 pub async fn sentences_waiting(db: &MemoryDB, page_id: &str) -> Result<Vec<String>, WenlanError> {
     let entries = db.list_sentence_history("page", page_id).await?;
-    let mut waiting: HashSet<String> = HashSet::new();
-    for proposal in proposals_from(&entries, page_id) {
-        if proposal.status != SentenceProposalStatus::Pending {
-            continue;
-        }
-        let by = entries
-            .iter()
-            .filter(|entry| str_field(entry, "proposal_id") == Some(proposal.id.as_str()))
-            .find_map(|entry| str_field(entry, "contradicted_by"));
-        // A decision forgotten or replaced since contradicts nothing now.
-        let holds = match by {
-            Some(memory_id) => db.memory_stands(memory_id).await?,
-            None => proposal.reason.is_some(),
-        };
-        if holds {
-            waiting.insert(proposal.sentence_hash);
-        }
-    }
+    // Also once that decision was replaced: the one after it adds no second
+    // suggestion for a sentence that has one.
+    let contradicted: HashSet<&str> = entries
+        .iter()
+        .filter(|entry| str_field(entry, "contradicted_by").is_some())
+        .filter_map(|entry| str_field(entry, "proposal_id"))
+        .collect();
+    let waiting: HashSet<String> = proposals_from(&entries, page_id)
+        .into_iter()
+        .filter(|p| p.status == SentenceProposalStatus::Pending)
+        .filter(|p| p.reason.is_some() || contradicted.contains(p.id.as_str()))
+        .map(|p| p.sentence_hash)
+        .collect();
     if waiting.is_empty() {
         return Ok(Vec::new());
     }

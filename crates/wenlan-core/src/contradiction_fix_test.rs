@@ -861,10 +861,10 @@ async fn ux_find_10_a_page_waits_until_its_suggestion_is_answered() {
     assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), none);
     hand_edit(&db, BODY).await;
     assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), old);
-    // The decision it follows is replaced: nothing contradicts it now.
-    save(&db, "newer", "No banner.", "decision", Some("new")).await;
-    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), none);
-    db.delete_by_source_id("memory", "newer").await.unwrap();
+    // Still, once another decision replaced the one it names.
+    let text = "The banner says one brain for your team.";
+    save(&db, "newer", text, "decision", Some("new")).await;
+    refresh(&db, ANSWER).await;
     assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), old);
     let id = proposals(&db).await[0].id.clone();
     reject_sentence_proposal(&db, "page_a", &id, None)
