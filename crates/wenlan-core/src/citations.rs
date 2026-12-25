@@ -2337,7 +2337,8 @@ fn marker_numbers(body: &str) -> Vec<u32> {
 /// `old` in one stretch and has the same source numbers in the same order.
 /// Nothing is read again: each record keeps its source and its check, except
 /// those of a sentence the stretch touches (and, for a record checked by its
-/// paragraph, that paragraph), which are set to not checked. `None` when the
+/// paragraph, that paragraph), which are set to not checked and lose their PDF
+/// passage. `None` when the
 /// numbers moved or the records do not match them one for one.
 pub fn carry_citations_over_one_change(
     old: &str,
@@ -2396,6 +2397,8 @@ pub fn carry_citations_over_one_change(
             record.status = "unevaluated".into();
             record.score = 0.0;
             record.disproven = false;
+            // The passage was picked for the words that changed.
+            record.pdf_target = None;
         }
     }
     Some(records)
@@ -2562,6 +2565,7 @@ mod tests {
         let carried = carry_citations_over_one_change(old, &records, new).unwrap();
         let status: Vec<&str> = carried.iter().map(|c| c.status.as_str()).collect();
         assert_eq!(status, ["unevaluated", "verified"]);
+        assert!(carried[0].pdf_target.is_none() && carried[1].pdf_target.is_some());
     }
 
     #[test]
