@@ -146,10 +146,7 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
     let Some(chosen) = chosen else {
         match name {
             Some(name) => bail!("There is no backup named {name}. See them with `wenlan backup`."),
-            None => bail!(
-                "There is no backup to go back to yet. Wenlan makes the first one about ten \
-                 minutes after it starts."
-            ),
+            None => bail!("There is no backup to go back to yet. See why with `wenlan backup`."),
         }
     };
     ensure!(
