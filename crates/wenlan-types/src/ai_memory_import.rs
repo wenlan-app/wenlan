@@ -74,7 +74,7 @@ pub struct AiMemoryImportSummary {
 /// Why an installed Codex is not used, for a terminal or an AI tool.
 pub const CODEX_REFUSED: &str =
     "Codex is installed, but Wenlan could not make sure it stays out of \
-     your files, so it is not used.";
+     your files, so Wenlan does not run it.";
 
 /// `GET /api/import/ai-memory`: what is on this computer to follow, and
 /// following, if it is on. Counts only; no memory text.
@@ -283,4 +283,68 @@ pub struct AiMemorySourceTool {
 pub struct AiMemoryLeftOut {
     pub reason: String,
     pub notes: usize,
+}
+
+/// Why a conversation gets no question, in fixed words that hold nothing of
+/// the notes, so an AI tool may be told them.
+pub const OLD_LEDGER: &str = "What your AI tools remember was set up by an older Wenlan and has stopped reading them. Turn it off, then on again to read them afresh.";
+pub const NEWER_LEDGER: &str =
+    "What your AI tools remember was set up by a newer Wenlan; update Wenlan to keep reading them";
+pub const OTHER_READER: &str = "Only a Claude Code or Codex conversation on this computer reads these notes. Nothing was read.";
+pub const QUESTION_CLOSED: &str = "That question is closed: it was answered already, or waited too long. Call again without an answer for the open one.";
+
+/// Whether `reason` is one of the refusals above.
+pub fn is_fixed_refusal(reason: &str) -> bool {
+    [OLD_LEDGER, NEWER_LEDGER, OTHER_READER, QUESTION_CLOSED].contains(&reason)
+}
+
+/// What a conversation reading the tools' notes is told (UX-MEM-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiMemorySessionState {
+    /// Answer `question`, then call again with the answer.
+    Question,
+    /// Notes are waiting, or the next question is not ready: call (again).
+    Waiting,
+    /// Every note was read.
+    Done,
+    /// The pass ended with `unread` notes not read: an answer was missing or
+    /// could not be used.
+    Unfinished,
+    /// The person turned reading the tools' notes off.
+    Off,
+    /// Wenlan reads them in the background by itself.
+    Automatic,
+}
+
+/// One question about the notes, in full.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryQuestion {
+    pub id: String,
+    pub text: String,
+}
+
+/// The answer to the question with this id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryAnswer {
+    pub id: String,
+    pub text: String,
+}
+
+/// `GET /api/import/ai-memory/session` and the `next` under it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemorySession {
+    pub state: AiMemorySessionState,
+    /// Notes nobody has read yet, where `state` is about them.
+    #[serde(default)]
+    pub unread: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<AiMemoryQuestion>,
+}
+
+/// `POST /api/import/ai-memory/session/next`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemorySessionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<AiMemoryAnswer>,
 }

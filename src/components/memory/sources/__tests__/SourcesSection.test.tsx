@@ -259,13 +259,29 @@ describe("SourcesSection", () => {
       await waitFor(() => expect(tauri.stopAiMemoryImport).toHaveBeenCalledTimes(1));
       unmount();
 
-      // No background AI: it waits, and says what for.
+      // No background AI: a conversation reads them.
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true, ready: false }));
       const second = render(<SourcesSection />, { wrapper });
       row = await screen.findByTestId("sources-ai-memory-row");
-      expect(row).toHaveTextContent("Waiting for background AI · turn it on and add or update Claude Code, or choose Anthropic as the synthesis model in Settings");
+      expect(row).toHaveTextContent("On · your next Claude Code or Codex conversation reads them");
       expect(within(row).queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
       second.unmount();
+
+      // Turned on again by hand: the same line until something is brought in.
+      const again = status({ brought_in: [], ready: false });
+      again.import!.last_at = 0;
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(again);
+      const third = render(<SourcesSection />, { wrapper });
+      row = await screen.findByTestId("sources-ai-memory-row");
+      expect(row).toHaveTextContent("On · your next Claude Code or Codex conversation reads them");
+      third.unmount();
+
+      // A conversation read them and kept nothing: nobody is said to read them.
+      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ brought_in: [], ready: false }));
+      const fourth = render(<SourcesSection />, { wrapper });
+      row = await screen.findByTestId("sources-ai-memory-row");
+      expect(row).toHaveTextContent("On · Claude Code, Codex · 0 brought in");
+      fourth.unmount();
 
       // No AI tool keeps notes here yet.
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true, found: false }));
@@ -290,7 +306,7 @@ describe("SourcesSection", () => {
       expect(within(row).getByRole("button", { name: "Open What your AI tools remember" })).toBeInTheDocument();
     });
 
-    it("UX-MEM-9 turned off, with no AI tool notes here or no AI to read them, the row says so instead of offering Turn on", async () => {
+    it("UX-MEM-9 turned off, the row offers Turn on without background AI too, but not with nothing to read", async () => {
       vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ on: false, found: false }));
       const { unmount } = render(<SourcesSection />, { wrapper });
@@ -302,8 +318,8 @@ describe("SourcesSection", () => {
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ on: false, ready: false }));
       render(<SourcesSection />, { wrapper });
       row = await screen.findByTestId("sources-ai-memory-row");
-      expect(row).toHaveTextContent("Off · to read them, turn on background AI and add or update Claude Code, or choose Anthropic as the synthesis model in Settings");
-      expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+      expect(row).toHaveTextContent("Off · nothing is read");
+      expect(within(row).getByRole("button", { name: "Turn on What your AI tools remember" })).toBeInTheDocument();
     });
 
     it("UX-MEM-9 still shows the row, and Open, when every tool is stopped", async () => {

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# SessionStart: print the current Space Brief's one-line items and ids. Silent
-# when Wenlan is down or the folder has no Space. Output is capped near 2k
+# SessionStart: print the current Space Brief's one-line items and ids, and ask
+# this conversation to read the AI tools' new notes when no background AI does
+# (`wenlan sources ai-memory stop` turns that off). Silent when Wenlan is down, or when
+# the folder has no Space and no note waits. Output is capped near 2k
 # tokens (8k characters) so starting work never floods the context.
 set -u
 export WENLAN_NO_AUTOSTART=1
@@ -42,7 +44,6 @@ except Exception:
     pass
 ' 2>/dev/null)
 fi
-[ -n "$space" ] || exit 0
 # Say which AI tool and conversation is asking, so a tool the person turned
 # off gets no answer. `wenlan` below reads the name from the environment too.
 tool=claude-code
@@ -56,7 +57,7 @@ case "$sid" in
   *) session="$tool:$sid" ;;
 esac
 import_note=""
-if [ -n "$cwd" ] && command -v wenlan >/dev/null 2>&1; then
+if [ -n "$space" ] && [ -n "$cwd" ] && command -v wenlan >/dev/null 2>&1; then
   import_note=$(WENLAN_IMPORT_CWD="$cwd" WENLAN_IMPORT_SPACE="$space" python3 -I -c '
 import os, subprocess
 try:
@@ -79,21 +80,34 @@ try:
     headers = {"content-type": "application/json", "x-agent-name": name}
     if os.environ["WENLAN_BRIEF_SESSION"]:
         headers["x-wenlan-session"] = os.environ["WENLAN_BRIEF_SESSION"]
-    req = urllib.request.Request(
-        os.environ["WENLAN_BRIEF_HOST"].rstrip("/") + "/api/brief",
-        data=json.dumps({"topic": None, "space": os.environ["WENLAN_BRIEF_SPACE"]}).encode(),
-        headers=headers, method="POST")
-    with opener.open(req, timeout=1) as response:
-        body = json.load(response)
+    host = os.environ["WENLAN_BRIEF_HOST"].rstrip("/")
+    def ask(path, timeout, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        with opener.open(urllib.request.Request(host + path, data=data, headers=headers), timeout=timeout) as response:
+            return json.load(response)
 except Exception:
     raise SystemExit(0)
+body = {}
+if os.environ["WENLAN_BRIEF_SPACE"]:
+    try:
+        body = ask("/api/brief", 1, {"topic": None, "space": os.environ["WENLAN_BRIEF_SPACE"]})
+    except Exception:
+        pass
+unread = 0
+# The notes belong to no Space, so a conversation locked to one reads none.
+if not os.environ.get("WENLAN_SPACE"):
+    try:
+        waiting = ask("/api/import/ai-memory/session", 0.8)
+        unread = int(waiting.get("unread") or 0) if waiting.get("state") == "waiting" else 0
+    except Exception:
+        pass
 brief = body.get("brief") or {}
 def newest(group):
     # Last change first (added time for an older daemon), so the cut below drops old lines.
     return sorted(group or [], key=lambda i: max(i.get("updated_at") or 0, i.get("added_at") or 0), reverse=True)
 items = newest(brief.get("active")) + newest(brief.get("backlog"))
 note = os.environ.get("WENLAN_IMPORT_NOTE")
-if not items and not note:
+if not items and not note and unread <= 0:
     raise SystemExit(0)
 lines = []
 if note:
@@ -108,6 +122,16 @@ for item in items:
         lines.append(f"- {item_id}: {text}{label}")
 out = "\n".join(lines)
 out = out[:8000]
+if unread > 0:
+    out = (
+        f"[wenlan] The user's AI tools (Claude Code, Codex) keep {unread} note(s) on this computer "
+        "that Wenlan has not read, and no background AI can read them, so this conversation reads them. "
+        "In a background agent if you can, otherwise right after your first reply, call "
+        'ai_memory(action="read_notes"), answer the question it returns, and call it again with your '
+        "answer; stop after ten questions, the next conversation carries on. The user may see only your "
+        "last message: if you write one after this, give the full answer to their request again, with "
+        "how many notes you read in one short line under it. Skip it if the user asks you not to.\n" + out
+    ).rstrip()
 if os.environ.get("WENLAN_BRIEF_CODEX") == "1":
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "SessionStart", "additionalContext": out
