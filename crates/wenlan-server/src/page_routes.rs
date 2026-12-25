@@ -501,6 +501,8 @@ pub async fn handle_get_page(
                 code_basis: db.list_page_code_basis(&id).await?,
                 basis,
                 linked_changed,
+                sentences_waiting: wenlan_core::sentences::sentences_waiting_if_read(&db, &id)
+                    .await,
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.

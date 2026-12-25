@@ -1696,12 +1696,13 @@ async fn handle_search_memory_inner(
     // body. `source_id` is the page id (`search_result_from_page`, db.rs).
     let supplemental_pages = match supplemental_pages {
         Some(pages) => {
-            let kept =
+            let mut kept =
                 wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, pages, |row| {
                     row.source_id.as_str()
                 })
                 .await
                 .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+            wenlan_core::sentences::mark_hits_waiting(&db, &mut kept).await;
             // A hit on a note whose basis needs a look says so, in the same
             // shape `read_page` uses. Quiet notes carry nothing.
             let ids: Vec<String> = kept.iter().map(|row| row.source_id.clone()).collect();

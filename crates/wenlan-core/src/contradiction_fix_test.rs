@@ -708,6 +708,39 @@ async fn a_page_in_no_space_gets_its_suggestion() {
     assert_eq!((report.proposed, report.left), (1, 0));
 }
 
+/// The old sentence stands until the person answers, so a lookup keeps saying
+/// that the page waits.
+#[tokio::test]
+async fn ux_find_10_a_page_waits_until_its_suggestion_is_answered() {
+    use crate::sentences::{reject_sentence_proposal, sentences_waiting};
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.set_page_review_required("page_a", true).await.unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    refresh(&db, ANSWER).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!((after.content.as_str(), after.stale_reason), (BODY, None));
+    let old = ["Our banner says the living library."];
+    let none: [&str; 0] = [];
+    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), old);
+    // Gone with the sentence and back with it.
+    hand_edit(&db, FIXED).await;
+    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), none);
+    hand_edit(&db, BODY).await;
+    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), old);
+    // The decision it follows is replaced: nothing contradicts it now.
+    save(&db, "newer", "No banner.", "decision", Some("new")).await;
+    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), none);
+    db.delete_by_source_id("memory", "newer").await.unwrap();
+    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), old);
+    let id = proposals(&db).await[0].id.clone();
+    reject_sentence_proposal(&db, "page_a", &id, None)
+        .await
+        .unwrap();
+    assert_eq!(sentences_waiting(&db, "page_a").await.unwrap(), none);
+}
+
 /// The person's own save of the whole page.
 async fn hand_edit(db: &MemoryDB, content: &str) {
     let version = db.get_page("page_a").await.unwrap().unwrap().version;
