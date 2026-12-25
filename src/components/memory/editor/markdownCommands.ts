@@ -7,12 +7,14 @@ import {
   type ChangeSpec,
   type EditorState,
   type SelectionRange,
+  type TransactionSpec,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { toggleCode, toggleFormat } from "./inlineFormat";
 import { findTables } from "./tableModel";
 import type { MarkdownEditorCommand } from "./MarkdownEditor";
 
-type InlineCommand = "bold" | "italic" | "inlineCode" | "link";
+type InlineCommand = "bold" | "italic" | "strikethrough" | "inlineCode" | "link";
 type LineCommand =
   | "paragraph"
   | "heading1"
@@ -21,10 +23,6 @@ type LineCommand =
   | "blockquote"
   | "bulletList"
   | "numberedList";
-
-interface Wrapper {
-  markerLength: number;
-}
 
 interface SelectedLine {
   number: number;
@@ -51,15 +49,27 @@ export function runMarkdownCommand(
   if (isLineCommand(command)) return inTable(view) ? false : runLineCommand(view, command);
   if (!isInlineCommand(command)) return false;
 
-  const ranges = view.state.selection.ranges;
-  if (!ranges.every((range) => inlineSelectionIsSafe(view.state, visibleRange(view.state, range, command), command))) {
+  const { ranges } = view.state.selection;
+  if (command !== "link" && ranges.some((range) => !range.empty)) {
+    return apply(view, command === "inlineCode" ? toggleCode(view.state) : toggleFormat(view.state, command));
+  }
+  if (command === "strikethrough") return false;
+  if (!ranges.every((range) => linkIsSafe(view.state, range))) {
     return false;
   }
 
   const transaction = view.state.changeByRange((range) =>
-    inlineRangeChange(view.state, visibleRange(view.state, range, command), command),
+    inlineRangeChange(range, command),
   );
   view.dispatch({ ...transaction, annotations: isolateHistory.of("full") });
+  view.focus();
+  return true;
+}
+
+/** Makes a change the person asked for with one press, as one step to undo. */
+export function apply(view: EditorView, spec: TransactionSpec | null): boolean {
+  if (!spec) return false;
+  view.dispatch({ ...spec, annotations: isolateHistory.of("full") });
   view.focus();
   return true;
 }
@@ -73,6 +83,7 @@ function isInlineCommand(command: MarkdownEditorCommand): command is InlineComma
   return (
     command === "bold" ||
     command === "italic" ||
+    command === "strikethrough" ||
     command === "inlineCode" ||
     command === "link"
   );
@@ -101,38 +112,9 @@ function isHeadingCommand(
   );
 }
 
-/** The formatted text itself, when its hidden marks were picked along with it. */
-function visibleRange(state: EditorState, range: SelectionRange, command: InlineCommand): SelectionRange {
-  if (range.empty || command === "link") return range;
-  const { length } = inlineDelimiters(command)[0];
-  for (const [from, to] of [
-    [range.from + length, range.to - length],
-    [range.from + length, range.to],
-    [range.from, range.to - length],
-  ]) {
-    if (from >= to) continue;
-    const inner = range.anchor <= range.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from);
-    if (recognizedWrapper(state, inner, command)) return inner;
-  }
-  return range;
-}
-
-function inlineSelectionIsSafe(
-  state: EditorState,
-  range: SelectionRange,
-  command: InlineCommand,
-): boolean {
-  if (range.empty) return true;
+function linkIsSafe(state: EditorState, range: SelectionRange): boolean {
   const selected = state.sliceDoc(range.from, range.to);
-  if (command === "inlineCode") {
-    return !selected.includes("`") && !hasLineBreak(selected);
-  }
-  if (command === "link") {
-    return !selected.includes("]") && !selected.includes("\\") && !hasLineBreak(selected);
-  }
-  // Half of a hidden pair: bold there would only add stray marks.
-  if (command === "bold" && selected.split("**").length % 2 === 0) return false;
-  return !hasLineBreak(selected) && selected.trim().length > 0;
+  return !selected.includes("]") && !selected.includes("\\") && !hasLineBreak(selected);
 }
 
 function hasLineBreak(value: string): boolean {
@@ -140,30 +122,9 @@ function hasLineBreak(value: string): boolean {
 }
 
 function inlineRangeChange(
-  state: EditorState,
   range: SelectionRange,
-  command: InlineCommand,
+  command: Exclude<InlineCommand, "strikethrough">,
 ): { range: SelectionRange; changes: ChangeSpec | readonly ChangeSpec[] } {
-  if (!range.empty && (command === "bold" || command === "italic")) {
-    const selected = state.sliceDoc(range.from, range.to);
-    const from = range.from + selected.length - selected.trimStart().length;
-    const to = range.to - (selected.length - selected.trimEnd().length);
-    range = range.anchor <= range.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from);
-  }
-  const wrapper = recognizedWrapper(state, range, command);
-  if (wrapper) {
-    return {
-      changes: [
-        { from: range.from - wrapper.markerLength, to: range.from },
-        { from: range.to, to: range.to + wrapper.markerLength },
-      ],
-      range: EditorSelection.range(
-        range.anchor - wrapper.markerLength,
-        range.head - wrapper.markerLength,
-      ),
-    };
-  }
-
   if (range.empty) {
     const [insert, caretOffset] = emptySkeleton(command);
     return {
@@ -171,89 +132,17 @@ function inlineRangeChange(
       range: EditorSelection.cursor(range.from + caretOffset),
     };
   }
-
-  const [open, close] = inlineDelimiters(command);
-  if (command === "link") {
-    return {
-      changes: [
-        { from: range.from, insert: open },
-        { from: range.to, insert: close },
-      ],
-      range: EditorSelection.cursor(range.to + open.length + close.length - 1),
-    };
-  }
   return {
-    changes: [
-      { from: range.from, insert: open },
-      { from: range.to, insert: close },
-    ],
-    range: EditorSelection.range(range.anchor + open.length, range.head + open.length),
+    changes: [{ from: range.from, insert: "[" }, { from: range.to, insert: "]()" }],
+    range: EditorSelection.cursor(range.to + 3),
   };
 }
 
-function emptySkeleton(command: InlineCommand): readonly [insert: string, caretOffset: number] {
+function emptySkeleton(command: Exclude<InlineCommand, "strikethrough">): readonly [insert: string, caretOffset: number] {
   if (command === "bold") return ["****", 2];
   if (command === "italic") return ["**", 1];
   if (command === "inlineCode") return ["``", 1];
   return ["[]()", 1];
-}
-
-function inlineDelimiters(command: InlineCommand): readonly [open: string, close: string] {
-  if (command === "bold") return ["**", "**"];
-  if (command === "italic") return ["*", "*"];
-  if (command === "inlineCode") return ["`", "`"];
-  return ["[", "]()"];
-}
-
-function recognizedWrapper(
-  state: EditorState,
-  range: SelectionRange,
-  command: InlineCommand,
-): Wrapper | null {
-  if (command === "link") return null;
-  const candidates =
-    command === "bold"
-      ? (["**", "__"] as const)
-      : command === "italic"
-        ? (["*", "_"] as const)
-        : (["`"] as const);
-  const parentName =
-    command === "bold" ? "StrongEmphasis" : command === "italic" ? "Emphasis" : "InlineCode";
-
-  for (const marker of candidates) {
-    const from = range.from - marker.length;
-    const to = range.to + marker.length;
-    if (from < 0 || to > state.doc.length) continue;
-    if (state.sliceDoc(from, range.from) !== marker) continue;
-    if (state.sliceDoc(range.to, to) !== marker) continue;
-    if (hasExactSyntaxNode(state, parentName, from, to)) {
-      return { markerLength: marker.length };
-    }
-  }
-  return null;
-}
-
-function hasExactSyntaxNode(
-  state: EditorState,
-  name: string,
-  from: number,
-  to: number,
-): boolean {
-  const tree = ensureSyntaxTree(state, to, 100);
-  if (!tree) return false;
-  let found = false;
-  tree.iterate({
-    from,
-    to,
-    enter(node) {
-      if (node.name === name && node.from === from && node.to === to) {
-        found = true;
-        return false;
-      }
-      return undefined;
-    },
-  });
-  return found;
 }
 
 function runLineCommand(view: EditorView, command: LineCommand): boolean {

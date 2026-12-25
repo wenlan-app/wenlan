@@ -48,7 +48,7 @@ for (const width of [390, 1280]) {
     await openWikiNote(page, TITLE);
     await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
 
-    // Selecting moves nothing: only a small button floats at the selection.
+    // Selecting moves nothing: only the bar floats at the selection.
     const after = page.locator(".cm-line", { hasText: "Bring a laptop" });
     const restingY = (await after.boundingBox())?.y;
     await selectLine(page);
@@ -257,6 +257,18 @@ test("a table cell waits too while Claude Code answers", async ({ page }) => {
   await page.keyboard.type(" shelf");
   await expect.poll(() => mock.calls().filter((call) => call.command === "update_page")
     .some((call) => (call.args as { content: string }).content.includes("| Apples | Kitchen shelf |"))).toBe(true);
+  // Text in a cell can be fixed too: the box comes under its table.
+  await cell.dblclick({ position: { x: 30, y: 16 } });
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  const [table, box] = [await page.locator(".cm-md-table").boundingBox(), await page.getByTestId("fix-now-box").boundingBox()];
+  expect(box!.y).toBeGreaterThanOrEqual(table!.y + table!.height);
+  await page.keyboard.type("Tuesday");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => fixRequests(mock).at(-1)).toBe("Kitchen");
+  await expect(page.getByTestId("fix-now-undo")).toBeFocused();
+  const [strip, fixed] = [await page.getByTestId("fix-now-before").boundingBox(), await page.locator(".cm-md-table").boundingBox()];
+  expect(strip!.y + strip!.height).toBeLessThanOrEqual(fixed!.y + 1);
 });
 
 test("keyboard only: select, open the box, fix", async ({ page }) => {

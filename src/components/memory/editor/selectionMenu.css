@@ -1,0 +1,71 @@
+/* The bar over selected text. It floats, so the page under it stays as it is. */
+.cm-tooltip.cm-selection-menu {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  background: var(--mem-popover);
+  border: 1px solid var(--mem-popover-border);
+  z-index: 1000;
+  font: 13px/18px var(--mem-font-body);
+}
+.cm-selection-menu button {
+  border: 0;
+  border-radius: var(--mem-r-4);
+  background: transparent;
+  color: var(--mem-text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cm-selection-menu button[hidden] { display: none; }
+.cm-selection-menu button:is(:hover, :focus-visible) { background: var(--mem-hover); outline: none; }
+.cm-selection-menu button:focus-visible { box-shadow: inset 0 0 0 1px var(--mem-accent-page); }
+.cm-selection-menu button:disabled { background: transparent; opacity: 0.35; cursor: default; }
+.cm-selection-menu > button {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+}
+.cm-selection-menu > button[aria-pressed="true"] { background: var(--mem-indigo-bg); color: var(--mem-accent-page); }
+.cm-selection-menu > .cm-selection-kind { display: flex; align-items: center; gap: 6px; margin-right: 4px; padding: 0 8px; }
+.cm-selection-menu > .cm-selection-kind[hidden] { display: none; }
+.cm-selection-kind::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin-top: -3px;
+  border: solid var(--mem-text-tertiary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.cm-selection-menu > .cm-selection-action { margin-right: 2px; padding: 0 8px; color: var(--mem-accent-page); font-weight: 600; }
+.cm-selection-menu > .is-bold { font-weight: 700; }
+.cm-selection-menu > .is-italic { font-family: Georgia, serif; font-size: 15px; font-style: italic; }
+.cm-selection-menu > .is-strikethrough { text-decoration: line-through; }
+.cm-selection-menu > .is-code { font-family: var(--mem-font-mono); font-size: 11px; }
+
+.cm-selection-panel { position: absolute; top: calc(100% + 4px); min-width: 176px; padding: 4px; }
+.cm-selection-panel.is-above { top: auto; bottom: calc(100% + 4px); }
+.cm-selection-panel button { display: block; width: 100%; padding: 7px 9px; text-align: left; }
+.cm-selection-panel button:is([aria-checked="true"], [aria-selected="true"]) { background: var(--mem-indigo-bg); color: var(--mem-accent-page); }
+.cm-selection-panel[role="dialog"] { width: min(320px, calc(100vw - 16px)); }
+.cm-selection-panel input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-4);
+  background: var(--mem-surface);
+  color: var(--mem-text);
+  font: inherit;
+}
+.cm-selection-panel input:focus { border-color: var(--mem-accent-page); outline: none; }
+.cm-selection-panel [role="listbox"]:not(:empty) { max-height: 264px; margin-top: 4px; overflow-y: auto; }
+.cm-selection-panel [role="option"] { display: flex; justify-content: space-between; gap: 12px; }
+.cm-selection-panel [role="option"] > span { overflow: hidden; text-overflow: ellipsis; }
+.cm-selection-panel small { flex: none; color: var(--mem-text-tertiary); font-size: 12px; }
+.cm-selection-panel p { margin: 0; padding: 7px 9px; color: var(--mem-text-tertiary); }
+.cm-selection-panel .is-remove { margin-top: 4px; }

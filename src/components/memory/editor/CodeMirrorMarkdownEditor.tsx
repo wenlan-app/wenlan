@@ -30,6 +30,7 @@ import { tags } from "@lezer/highlight";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
+import { createSelectionMenu, type SelectionMenuLabels } from "./selectionMenu";
 import { createSlashEditing, refreshSlashLabels, slashItems, type SlashLabels } from "./slashEditing";
 import { mediaPaste } from "./mediaPaste";
 import { setSourceLinkUrls, sourceCardMount, sourceIconMount, sourceLinkPreference, sourceLinkUrls, sourcePaste, type SourcePasteLabels } from "./sourcePaste";
@@ -51,7 +52,7 @@ import { markdownBlocks } from "./markdownBlocks";
 import { openCellEditor, refreshTableLinks, runOnPage, type TableLabels } from "./tableEditing";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
-import { fixNow, fixNowBusy, setFixNow } from "./fixNow";
+import { fixNow, fixNowAction, fixNowBusy, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { headingKey } from "../../../lib/pageSection";
@@ -119,6 +120,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   const linkNotesRef = useRef<readonly LinkCompletionNote[] | null>(props.linkNotes ?? null);
   const sourcePasteLabelsRef = useRef<SourcePasteLabels>(sourcePasteLabels(t));
   const tableLabelsRef = useRef<TableLabels>(tableLabels(t));
+  const selectionLabelsRef = useRef<SelectionMenuLabels>(selectionMenuLabels(t));
   const latestLinksRef = useRef({ targets: props.wikiLinkTargets, context: props.referenceContext });
   latestLinksRef.current = { targets: props.wikiLinkTargets, context: props.referenceContext };
   const mountRef = useRef<HTMLDivElement>(null);
@@ -308,6 +310,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     linkLabelsRef.current = linkCompletionLabels(t);
     sourcePasteLabelsRef.current = sourcePasteLabels(t);
     tableLabelsRef.current = tableLabels(t);
+    selectionLabelsRef.current = selectionMenuLabels(t);
     dispatchToOpenCell(viewRef.current, refreshLinkCompletion.of(null));
     viewRef.current?.dispatch({ effects: [
       refreshSlashLabels.of(null),
@@ -404,6 +407,19 @@ export const CodeMirrorMarkdownEditor = forwardRef<
       onOpenChange: (open) => callbacksRef.current.onLinkMenuChange?.(open),
       onBracket: () => callbacksRef.current.onLinkBracket?.(),
     }).extension : [];
+    const selectionMenu = (page?: EditorView) => createSelectionMenu({
+      inCell: !!page,
+      action: (view) => {
+        const target = page ?? view;
+        const action = fixNowAction(target.state);
+        return action && { ...action, run: () => action.run(target) };
+      },
+      labels: () => selectionLabelsRef.current,
+      blocked: actionsBlocked,
+      notes: () => props.linkNotes === undefined ? undefined : linkNotesRef.current,
+      onLinkField: () => callbacksRef.current.onLinkMenuChange?.(true),
+      onPick: (note) => callbacksRef.current.onLinkPick?.(note, false),
+    });
     const wikiLinks = (context: typeof props.referenceContext) => createWikiLinkEditing(latestLinksRef.current.targets ?? new Map(), {
       onActivate: (pageId, anchor) => callbacksRef.current.onWikiPageActivate?.(pageId, anchor),
       onPreview: (pageId, anchor, keyboard) => callbacksRef.current.onWikiLinkPreview?.(pageId, anchor, keyboard),
@@ -689,6 +705,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
               labels: () => tableLabelsRef.current,
               held: (page) => fixNowBusy(page.state),
               cellExtensions: (page) => [
+                selectionMenu(page),
                 linkCompletion(),
                 wikiLinks(cellReferences(latestLinksRef.current.context)),
                 markdownHighlighting,
@@ -718,6 +735,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 return save ? save(url, label) : Promise.reject(new Error("unavailable"));
               },
             }),
+            selectionMenu(),
             linkCompletion(),
             wikiLinks(props.referenceContext),
             compositionHandlers(),
@@ -856,6 +874,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         }
         if (
           (event.metaKey || event.ctrlKey) &&
+          !event.shiftKey &&
           event.key.toLowerCase() === "s"
         ) {
           event.preventDefault();
@@ -903,6 +922,17 @@ function linkCompletionLabels(t: TFunction): LinkCompletionLabels {
     empty: t("linkCompletion.empty"),
     useAsSource: t("noteBasis.useAsSource"),
     useAsSourceHint: t("noteBasis.useAsSourceHint"),
+  };
+}
+
+function selectionMenuLabels(t: TFunction): SelectionMenuLabels {
+  const own = ["label", "turnInto", "text", "bold", "italic", "strikethrough", "code", "link", "linkField", "addressField", "removeLink"] as const;
+  const blocks = ["heading1", "heading2", "heading3", "bulletList", "numberedList", "taskList", "blockquote"] as const;
+  return {
+    ...Object.fromEntries(own.map((key) => [key, t(`selectionMenu.${key}`)])) as Record<typeof own[number], string>,
+    ...Object.fromEntries(blocks.map((key) => [key, t(`slashEditing.${key}`)])) as Record<typeof blocks[number], string>,
+    noPages: t("linkCompletion.empty"),
+    linkTo: (address) => t("selectionMenu.linkTo", { address, interpolation: { escapeValue: false } }),
   };
 }
 
