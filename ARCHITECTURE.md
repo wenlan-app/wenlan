@@ -87,8 +87,10 @@ are cache; the knowledge graph is not.
 
 The data folder is `~/Library/Application Support/wenlan` on macOS,
 `~/.local/share/wenlan` on Linux and `%LOCALAPPDATA%\wenlan` on Windows.
-`WENLAN_DATA_DIR` moves it, and puts pages in its `pages/` folder by default. Set
-it for any test daemon, so the test never touches your own library.
+`WENLAN_DATA_DIR` moves it, and puts pages in its `pages/` folder by default.
+A test daemon needs its own data folder and its own port (`WENLAN_PORT`), and its
+clients must point at that port; otherwise the test can reach your own library. See
+"Repository invariants" in [AGENTS.md](AGENTS.md).
 More: [setup and data](docs/setup-and-data.md),
 [how page files and edits are reconciled](docs/markdown-projection.md).
 

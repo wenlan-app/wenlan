@@ -32,8 +32,7 @@ tooling; you do not need them to make a change.
 macOS arm64, Linux (x86_64 + arm64; glibc), or Windows x86_64, with:
 
 - the platform's build tools ([Xcode Command Line Tools](https://developer.apple.com/xcode/resources/) on macOS, MSVC Build Tools on Windows, gcc + make on Linux);
-- [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) and [pnpm](https://pnpm.io/);
-- for the desktop app, [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) on `PATH` (or `CLOUDFLARED_BIN` pointing at it). Wenlan ships it for Remote Access, so `pnpm dev:all`, `pnpm build:all` and `pnpm tauri build` fail without it.
+- [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) and [pnpm](https://pnpm.io/).
 
 The first build takes several minutes while `llama.cpp` compiles.
 macOS Intel is not a supported stock build target: the pinned ONNX Runtime

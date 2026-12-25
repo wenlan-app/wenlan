@@ -83,4 +83,4 @@ already public.
   took longer.
 - **Turned down:** the adaptive pool, removed before it shipped.
 - **Source:** [#280](https://github.com/wenlan-app/wenlan/pull/280),
-  [sweep results](eval-sweep-results.md).
+  which has the larger test, and the earlier [sweep results](eval-sweep-results.md).

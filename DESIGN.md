@@ -90,8 +90,9 @@ Aim for an element not to share the corner size of the box it sits in.
 | `--mem-radius-sm` | 6px | Badges, small buttons, menus, controls on Wiki, Space and page screens |
 | `--mem-radius-full` | round | Pills, dots, switches |
 
-Themes change roundness through one number, so a fixed pixel radius fails
-`src/cssTokenGuard.test.ts`.
+Themes change roundness through one number, so a fixed pixel radius in CSS or an
+inline style fails `src/cssTokenGuard.test.ts`. The test misses fixed-pixel
+Tailwind classes such as `rounded-[10px]`; do not use them.
 
 ## Depth
 
