@@ -222,10 +222,12 @@ class PageTest(unittest.TestCase):
     def test_promises_are_the_spec_ones_and_every_line_names_one(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "docs", "ux", "spec.md"), encoding="utf-8") as f:
-            spec = f.read().split("### Our promises to users", 1)[1].split("\n## ", 1)[0]
-        said = [(i, " ".join(t.split())) for i, t in re.findall(r"^\d+\. `([a-z-]+)` \*\*(.+?)\*\*", spec, re.M | re.S)]
+            spec = f.read().split("## Wenlan on one page", 1)[1].split("\n## ", 1)[0]
+        said = [(i, " ".join(t.split())) for i, t in re.findall(r"^\d+\. \[`([a-z-]+)`\]\(#[a-z-]+\) \*\*(.+?)\*\*", spec, re.M | re.S)]
         self.assertEqual(said, [(p["promise"], p["text"]) for p in pc.PROMISES])
         self.assertEqual({line["promise"] for line in pc.LINES}, {i for i, _ in said})
+        self.assertEqual(re.findall(r"^- `([a-z-]+)` ", spec, re.M), [x["story"] for x in pc.STORIES])
+        self.assertLessEqual({i for x in pc.STORIES for i in x["lines"]}, {line["id"] for line in pc.LINES})
 
     def test_a_promise_is_kept_only_when_every_line_was_checked(self):
         with tempfile.TemporaryDirectory() as out:
@@ -254,8 +256,10 @@ class PageTest(unittest.TestCase):
                 pass
 
             def call(self, name, args):
-                hits = {"where is it": ["a", "b", "c", "right"], "who said so": ["x", "right"]}[args["query"]]
-                return json.dumps([{"source_id": h} for h in hits]) + "\nmore text", False
+                memories, pages = {"where is it": (["a", "b", "c", "right"], ["d"]),
+                                   "who said so": (["x"], ["right"])}[args["query"]]
+                lists = [json.dumps([{"source_id": h} for h in hits], indent=2) for hits in (memories, pages)]
+                return lists[0] + "\n\nCompiled pages:\na note with [1] in it.\n" + lists[1], False
 
             def close(self):
                 pass
