@@ -59,10 +59,12 @@ pub(super) async fn prepare_startup_state(
     }
 
     // Inspect durable repair state before opening the database. A prepared
-    // exact claim and any applied-unverified receipt must identify the same
-    // manifest; otherwise startup fails without touching canonical data.
+    // exact claim and any apply that stopped part way must identify the same
+    // manifest; otherwise startup fails without touching canonical data. A
+    // repair that is applied and was never checked needs no recovery: an AI
+    // tool that went away must not keep Wenlan from starting.
     let pending_repairs = repair_store
-        .pending_verification_manifest_ids()
+        .interrupted_apply_manifest_ids()
         .map_err(|error| anyhow::anyhow!("inspect durable repair state: {error}"))?;
     let startup_repair_fence =
         select_startup_repair_fence(&pending_repairs, startup_repair_claim.as_ref())?;
@@ -888,7 +890,7 @@ pub(super) async fn prepare_startup_state(
                 let gate = gate_for_batcher.clone();
                 let maintenance = maintenance_for_batcher.clone();
                 Box::pin(async move {
-                    let _maintenance_guard = maintenance.begin_background().await;
+                    let _maintenance_guard = maintenance.begin_save().await;
                     ingest_batch_process(db, gate, items).await
                 })
             },

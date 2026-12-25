@@ -667,7 +667,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     separate(places)?;
     // Both are finished by the daemon at start, on the library they belong to.
     let repairs = crate::repair::RepairArtifactStore::new(places.data.join("repairs"));
-    if !repairs.pending_verification_manifest_ids()?.is_empty() {
+    if !repairs.interrupted_apply_manifest_ids()?.is_empty() {
         return Err(invalid(
             "a repair of this library has not finished. Run `wenlan start`, then `wenlan lint`, \
              and go back after that.",

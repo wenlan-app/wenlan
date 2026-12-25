@@ -206,7 +206,7 @@ pub async fn handle_chat_export_import(
     // import instead of racing it. Never wait for the fence here: the request
     // may already be running inside a window that holds it.
     let maintenance_guard = maintenance
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".to_string()))?;
 
     // 5-7 run in a spawned task that the handler only awaits. The ingest opens

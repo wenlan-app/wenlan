@@ -273,7 +273,7 @@ pub async fn handle_reject_refinement(
     // before resolving the row so a repair, pending verification, or live
     // analysis cannot race a dismissal through a separate DB connection.
     let _maintenance_guard = maintenance_coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".to_string()))?;
 
     if let Some(scope) =
@@ -309,7 +309,7 @@ pub async fn handle_accept_refinement(
         )
     };
     let _maintenance_guard = maintenance_coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".into()))?;
 
     let classification_scope =
