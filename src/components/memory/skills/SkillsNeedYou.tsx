@@ -345,8 +345,8 @@ export function useRemovedNote(): readonly RemovedNote[] {
 }
 
 /** "Removed forget · Undo" (UX-SKILL-42): Undo is there while Wenlan still holds what it took away. */
-export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPending = false, undoUnavailable = false, onNote }: {
-  readonly name: string; readonly undoId?: string; readonly kept?: readonly string[]; readonly folders?: readonly string[]; readonly recoveryPending?: boolean; readonly undoUnavailable?: boolean; readonly onNote: (note: ReviewNote) => void;
+export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPending = false, undoUnavailable = false, byHand, onNote }: {
+  readonly name: string; readonly undoId?: string; readonly kept?: readonly string[]; readonly folders?: readonly string[]; readonly recoveryPending?: boolean; readonly undoUnavailable?: boolean; readonly byHand?: readonly string[]; readonly onNote: (note: ReviewNote) => void;
 }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
@@ -400,6 +400,8 @@ export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPen
   }
   const said = recoveryPending
     ? t("rulesSetup.skillList.recoveryPendingLine", { name })
+    : byHand
+      ? t("rulesSetup.skillList.removedByHandLine", { name, tools: toolList(i18n.resolvedLanguage, byHand) })
     : kept.length > 0
       ? t("rulesSetup.skillList.removedKeptLine", { name, tools: toolList(i18n.resolvedLanguage, kept) })
       : t("rulesSetup.skillList.removedLine", { name });
@@ -407,8 +409,8 @@ export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPen
     client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => (old ?? []).filter((item) => item.undoId !== undoId));
     client.setQueryData<RulesReviewList>(RULES_REVIEW_QUERY_KEY, (old) => old && { ...old, removed: old.removed?.filter((line) => line.id !== undoId) });
   }
-  return <p className="find-skills-muted skills-list-used" role={recoveryPending ? "alert" : "status"} data-removed={name} data-recovery-pending={recoveryPending || undefined}>{said}{folders.length > 0 && <> · {t("rulesSetup.skillList.removedFolders", { folders: folders.join(", ") })}</>}
-    {undoId && !undoUnavailable && <> · <button type="button" className="rules-need-link" disabled={busy} aria-label={t("rulesSetup.skillList.undoRemoveNamed", { name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button></>}
+  return <p className="find-skills-muted skills-list-used" role={recoveryPending ? "alert" : "status"} data-removed={name} data-recovery-pending={recoveryPending || undefined}>{said}{!byHand && folders.length > 0 && <> · {t("rulesSetup.skillList.removedFolders", { folders: folders.join(", ") })}</>}
+    {undoId && !undoUnavailable && <> · <button type="button" className="rules-need-link" disabled={busy} aria-label={t(byHand ? "rulesSetup.skillList.putBackNamed" : "rulesSetup.skillList.undoRemoveNamed", { name })} onClick={() => void undo()}>{t(byHand ? "rulesSetup.skillList.putBack" : "rulesSetup.need.undoUpdate")}</button></>}
     {undoUnavailable && <> · <button type="button" className="rules-need-link" aria-label={t("rulesSetup.skillList.clearRemovedNamed", { name })} onClick={clearLine}>{t("rulesSetup.skillList.clearRemoved")}</button></>}
   </p>;
 }

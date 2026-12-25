@@ -775,6 +775,10 @@ pub struct SkillRemovedLine {
     /// The removal stopped before Wenlan could prove every folder is safe to expire.
     #[serde(default)]
     pub recovery_pending: bool,
+    /// The person deleted the copy in the tool itself; Wenlan leaves it out
+    /// there and in no other tool. Undo puts it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
 /// What a change Wenlan made by itself did.
