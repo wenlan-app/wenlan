@@ -452,6 +452,7 @@ export class TauriMockRuntime {
       }
       case "rename_page": return this.renamePage(args);
       case "update_page": return this.updatePage(args);
+      case "fix_page_range": return this.fixPageRange(args);
       case "delete_page": return this.deletePage(args);
       case "redistill_page": return this.redistillPage(args);
       case "page_review_supported": return this.pageScenario.pageReview?.availability ?? "ready";
@@ -803,6 +804,28 @@ export class TauriMockRuntime {
       outcome: structuredClone(outcome),
     });
     return outcome;
+  }
+
+  private fixPageRange(args: unknown): { version: number; replacement: string } {
+    const id = requiredString("fix_page_range", args, "id");
+    const request = optionalValue(args, "request") as
+      { expected_version: number; start: number; end: number; text: string; note: string } | undefined;
+    if (!request) throw new TauriMockArgumentError("fix_page_range", "request");
+    const index = this.pages.findIndex((page) => page.id === id);
+    const current = this.pages[index];
+    if (!current) throw new Error("page not found (404)");
+    if (current.version !== request.expected_version) {
+      throw new Error(JSON.stringify({ code: "fix_page_changed", error: "The page changed." }));
+    }
+    const bytes = new TextEncoder().encode(current.content);
+    const decode = (part: Uint8Array) => new TextDecoder().decode(part);
+    if (decode(bytes.slice(request.start, request.end)) !== request.text) {
+      throw new Error(JSON.stringify({ code: "fix_selection_invalid", error: "The selection moved." }));
+    }
+    const replacement = this.pageScenario.fixNowReply ?? request.text.toUpperCase();
+    const content = decode(bytes.slice(0, request.start)) + replacement + decode(bytes.slice(request.end));
+    this.pages[index] = { ...current, content, version: current.version + 1, last_modified: "2026-07-10T12:33:00Z" };
+    return { version: current.version + 1, replacement };
   }
 
   private renamePage(args: unknown): { id: string; title: string; version: number } {

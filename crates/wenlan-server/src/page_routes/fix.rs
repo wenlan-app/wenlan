@@ -221,6 +221,12 @@ pub(super) async fn fix_with(
         .rsplit('\n')
         .next()
         .unwrap_or("");
+    // A page with Windows line ends gets the answer's line ends in that form.
+    let answer = if checked.content.contains("\r\n") {
+        answer.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        answer
+    };
     let replacement = usable_answer(&req.text, &answer, line_before, line_after)
         .map_err(|code| fix_error(code, current))?;
 

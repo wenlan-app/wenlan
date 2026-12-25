@@ -6823,6 +6823,25 @@ pub async fn update_page(
     map_page_update_result(client.post_page_update(&id, &req).await)
 }
 
+/// Fix now: the person's Claude Code rewrites one selected stretch of a page.
+#[tauri::command]
+pub async fn fix_page_range(
+    state: tauri::State<'_, State>,
+    id: String,
+    request: requests::FixPageRangeRequest,
+) -> Result<responses::FixPageRangeResponse, String> {
+    let client = daemon_client(&state).await;
+    client
+        .post_json_as_person(
+            &format!(
+                "/api/pages/{}/fix",
+                crate::api::percent_encode_path_segment(&id)
+            ),
+            &request,
+        )
+        .await
+}
+
 #[tauri::command]
 pub async fn archive_page(state: tauri::State<'_, State>, id: String) -> Result<(), String> {
     let client = daemon_client(&state).await;
