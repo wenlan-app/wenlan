@@ -17,6 +17,7 @@ on:
       - "scripts/product-check.sh"
       - ".github/workflows/product-check.yml"
       - "docs/ux/spec.md" # its first page lists the promises the check reports on
+      - "docs/product/**" # each example names the check that tries it
 
 permissions:
   contents: read

@@ -6,6 +6,7 @@ The journeys themselves run against a real scratch daemon (scripts/product-check
 --fresh); these tests cover what decides the page and the alarm.
 """
 
+import glob
 import json
 import os
 import re
@@ -14,7 +15,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import product_check as pc  # noqa: E402
 import product_check_alarm as alarm  # noqa: E402
 
@@ -229,6 +231,24 @@ class PageTest(unittest.TestCase):
         self.assertEqual({line["promise"] for line in pc.LINES}, {i for i, _ in said})
         self.assertEqual(re.findall(r"^- `([a-z-]+)` ", spec, re.M), [x["story"] for x in pc.STORIES])
         self.assertLessEqual({i for x in pc.STORIES for i in x["lines"]}, {line["id"] for line in pc.LINES})
+
+    def test_each_example_of_a_requirement_names_a_check_that_exists(self):
+        root = os.path.dirname(HERE)
+        pages = [p for p in glob.glob(os.path.join(root, "docs", "product", "*.md")) if not p.endswith("README.md")]
+        rust = "".join(open(p, encoding="utf-8").read() for p in
+                       glob.glob(os.path.join(root, "crates", "**", "*.rs"), recursive=True))
+        for page in pages:
+            with open(page, encoding="utf-8") as f:
+                rows = re.findall(r"^\| \d+ \|.*\| ([^|]+) \|$", f.read(), re.M)
+            self.assertTrue(rows, page)
+            for row in rows:
+                named = re.findall(r"(nightly|test) `([\w-]+)`", row)
+                self.assertTrue(named or row == "Not checked", row)
+                for kind, name in named:
+                    if kind == "nightly":
+                        self.assertIn(name, [line["id"] for line in pc.LINES if line["checks"]])
+                    else:
+                        self.assertIn("fn %s(" % name, rust)
 
     def test_a_promise_is_kept_only_when_every_line_was_checked(self):
         with tempfile.TemporaryDirectory() as out:
