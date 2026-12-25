@@ -359,6 +359,25 @@ fn without_lines(text: &str, shared: &Shared) -> Option<String> {
     Some(next)
 }
 
+/// A tool's edited text without the new lines Wenlan already shared by
+/// themselves from another tool, so sharing the edit does not add them again.
+pub(super) fn without_shared_already(manifest: &Manifest, before: &str, after: &str) -> String {
+    let count = |text: &str, line: &str| {
+        text.lines()
+            .filter(|have| have.trim_end() == line.trim_end())
+            .count()
+    };
+    let mut after = after.to_owned();
+    for line in manifest.shared_rule_lines.iter().flat_map(|one| &one.lines) {
+        if count(&manifest.master.shared, line) > 0 && count(&after, line) > count(before, line) {
+            if let Some(next) = remove_lines(&after, std::slice::from_ref(line)) {
+                after = next;
+            }
+        }
+    }
+    after
+}
+
 fn said(shared: &Shared) -> String {
     let lines = shared
         .lines
@@ -1068,6 +1087,55 @@ mod tests {
         share(&f);
         for path in [CLAUDE, CODEX] {
             assert!(f.text(path).contains("- Ask first."), "{path}");
+        }
+    }
+
+    /// Wenlan shared a new line from one tool while the other tool's waiting
+    /// card also held it. Answering that card adds nothing twice, and settles
+    /// the same rewording in the first tool.
+    #[test]
+    fn ux_skill_55_a_line_already_shared_by_itself_is_not_added_again() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let line = "- Ask before a deploy.";
+        for path in [CLAUDE, CODEX] {
+            let text = f.text(path).replace("One rule.", "One better rule.");
+            f.write(path, &format!("{text}{line}\n"));
+        }
+        assert_eq!(f.sync_with("").proposals.len(), 1);
+        let reword = |from: &str, to: &str| f.write(CODEX, &f.text(CODEX).replace(from, to));
+        reword("One better rule.", "One rule.");
+        assert!(share(&f).answered);
+        reword("One rule.", "One better rule.");
+        let cards = f.sync_with("").proposals;
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        let card = cards.iter().find(|card| card.files == [CLAUDE]).unwrap();
+        assert!(card.diff.contains(&format!("+{line}")), "{}", card.diff);
+        let left = f
+            .setup
+            .review_using(
+                &PullbackDecision {
+                    id: card.id.clone(),
+                    action: PullbackAction::AllTools,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        assert!(left.proposals.is_empty(), "{left:?}");
+        assert!(left.blocked.is_empty(), "{left:?}");
+        for path in [CLAUDE, CODEX] {
+            let text = f.text(path);
+            assert_eq!(text.matches(line).count(), 1, "{text}");
+            assert_eq!(text.matches("One better rule.").count(), 1, "{text}");
+        }
+        let id = shared_lines(&f.setup.load().unwrap().unwrap())[0]
+            .id
+            .clone();
+        undo(&f, &id).unwrap();
+        for path in [CLAUDE, CODEX] {
+            assert!(!f.text(path).contains(line), "{path}");
+            assert!(f.text(path).contains("One better rule."), "{path}");
         }
     }
 

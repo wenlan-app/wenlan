@@ -7418,6 +7418,7 @@ impl Setup {
         saved: &SavedSkillDeliveries,
         render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<()> {
+        self.leave_out_gone_saved_copies(manifest, blocked, saved)?;
         let plan = self.plan_registry(
             root,
             manifest,
@@ -7614,12 +7615,16 @@ impl Setup {
                 .filter(|op| op.seen != op.desired)
                 .map(|op| op.path.clone())
                 .collect();
-            let operations = plan
+            let operations: Vec<_> = plan
                 .move_out
                 .into_iter()
                 .chain(plan.writes)
                 .chain(plan.removals)
                 .collect();
+            // Every copy left out by the person: only the receipts change.
+            if operations.is_empty() {
+                self.save(&manifest)?;
+            }
             for (path, status) in
                 self.apply_batch(&root, &mut manifest, operations, BatchMode::Review)?
             {
@@ -7679,6 +7684,11 @@ impl Setup {
             manifest.registry_skipped.clone()
         } else {
             std::mem::take(&mut manifest.registry_skipped)
+        };
+        let left_out = if reviewed.is_some_and(|reviewed| reviewed.len() > 1) {
+            rulesync_registry::removed_by_hand_folders(&self.data)?
+        } else {
+            BTreeSet::new()
         };
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
         let mut writes = Vec::new();
@@ -7790,6 +7800,47 @@ impl Setup {
                         .entry(name.clone())
                         .or_default()
                         .insert(folder.to_owned());
+                    continue;
+                }
+                // A change for every tool: one the person deleted it from stays
+                // without it, and Put it back there gives the new text.
+                if left_out.contains(folder) && root.read(folder, false)? == Snapshot::Absent {
+                    let package = RegistryPackage {
+                        folder,
+                        name,
+                        files: &delivery.files,
+                        modes: local.and_then(|local| local.modes.get(name)),
+                        snapshot: None,
+                        explicit_file_modes,
+                    };
+                    let (entries, wanted) =
+                        plan_registry_entries(root, manifest, blocked, result, package, true)?;
+                    manifest
+                        .delivered
+                        .retain(|path, _| !path.starts_with(folder) || wanted.contains(path));
+                    record_originals(root, manifest, &entries, false)?;
+                    for entry in entries {
+                        let Some(kind) = entry.kind else { continue };
+                        manifest.delivered.insert(
+                            entry.path,
+                            Delivery {
+                                kind,
+                                delivered: entry.desired,
+                                observed: None,
+                                reviewed: false,
+                                at: chrono::Utc::now().timestamp(),
+                                rule_revision: None,
+                            },
+                        );
+                    }
+                    expected.insert(
+                        folder.to_owned(),
+                        ExpectedRegistrySkill {
+                            name: name.clone(),
+                            wanted,
+                            snapshot: None,
+                        },
+                    );
                     continue;
                 }
                 let baseline = adopted.get(folder);
@@ -8047,18 +8098,16 @@ impl Setup {
                                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
                             ) =>
                     {
-                        let known = known
-                            .get_or_insert_with(|| {
-                                Some(GoneKnown {
-                                    left_out: rulesync_registry::ignored_skill_folders(&self.data)
-                                        .ok()?,
-                                    unfinished: self.unfinished_removal_folders().ok()?,
-                                })
-                            })
-                            .as_ref();
+                        let known = known.get_or_insert_with(|| self.gone_known()).as_ref();
                         self.gone_copy(
                             manifest,
-                            &manifest.master.skills[spec.index],
+                            self.held_elsewhere(
+                                folder,
+                                manifest.master.skills[spec.index]
+                                    .locations
+                                    .values()
+                                    .flatten(),
+                            ),
                             (target, folder),
                             known,
                             put_back.contains(folder),
@@ -8162,7 +8211,7 @@ impl Setup {
     fn gone_copy(
         &self,
         manifest: &Manifest,
-        skill: &AdoptedSkill,
+        held_elsewhere: bool,
         (target, folder): (&PersonalTarget, &Path),
         known: Option<&GoneKnown>,
         putting_back: bool,
@@ -8196,16 +8245,64 @@ impl Setup {
             .delivered
             .get(&folder.join("SKILL.md"))
             .is_some_and(|delivery| matches!(delivery.delivered, Snapshot::File { .. }));
-        let held_elsewhere = skill
-            .locations
-            .values()
-            .flatten()
-            .any(|other| other != folder && self.home.join(other).join("SKILL.md").is_file());
         if !wenlan_working && delivered_here && held_elsewhere {
             GoneCopy::LeftOut
         } else {
             GoneCopy::PutBack
         }
+    }
+
+    /// What `gone_copy` weighs; `None` when it can't be read.
+    fn gone_known(&self) -> Option<GoneKnown> {
+        Some(GoneKnown {
+            left_out: rulesync_registry::ignored_skill_folders(&self.data).ok()?,
+            unfinished: self.unfinished_removal_folders().ok()?,
+        })
+    }
+
+    /// Whether one of a skill's folders other than this one still holds it.
+    fn held_elsewhere<'a>(
+        &self,
+        folder: &Path,
+        mut folders: impl Iterator<Item = &'a PathBuf>,
+    ) -> bool {
+        folders.any(|other| other != folder && self.home.join(other).join("SKILL.md").is_file())
+    }
+
+    /// Copies of a skill saved in Wenlan are written when it is reviewed, not
+    /// by a sync. One the person deleted by hand from a tool is left out
+    /// there and told like any other (see `gone_copy`).
+    fn leave_out_gone_saved_copies(
+        &self,
+        manifest: &Manifest,
+        blocked: &BTreeSet<PathBuf>,
+        saved: &SavedSkillDeliveries,
+    ) -> Result<()> {
+        let folders = saved_skill_folders(manifest);
+        let mut known = None;
+        let mut removed = BTreeSet::new();
+        for (folder, name) in &folders {
+            let Some(target) = personal_target_holding(folder) else {
+                continue;
+            };
+            let gone = matches!(
+                fs::symlink_metadata(self.home.join(folder)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
+            if !gone || !saved.names[&target.tool].contains(name) || path_blocked(blocked, folder) {
+                continue;
+            }
+            // The last copy too: what it says is saved in Wenlan.
+            let known = known.get_or_insert_with(|| self.gone_known()).as_ref();
+            if self.gone_copy(manifest, true, (target, folder), known, false) == GoneCopy::LeftOut {
+                tracing::info!(folder = %folder.display(), "[skills] a saved skill's copy the person removed by hand is left out of its tool");
+                removed.insert(folder.clone());
+            }
+        }
+        if !removed.is_empty() {
+            rulesync_registry::leave_out_removed_copies(&self.data, &removed)?;
+        }
+        Ok(())
     }
 
     /// Use in all tools on a skill the person removed by hand from some
@@ -8227,10 +8324,15 @@ impl Setup {
             .skills
             .iter()
             .filter(|skill| skill.name == name && !share::is_old_wenlan_copy(skill))
-            .flat_map(|skill| skill.locations.values().flatten())
-            .filter(|folder| removed.contains(*folder))
-            .filter(|folder| only.is_none_or(|only| only.contains(*folder)))
-            .cloned()
+            .flat_map(|skill| skill.locations.values().flatten().cloned())
+            .chain(
+                saved_skill_folders(&manifest)
+                    .into_iter()
+                    .filter(|(_, saved)| saved == name)
+                    .map(|(folder, _)| folder),
+            )
+            .filter(|folder| removed.contains(folder))
+            .filter(|folder| only.is_none_or(|only| only.contains(folder)))
             .collect();
         if folders.is_empty() {
             return Ok(false);
@@ -8248,8 +8350,48 @@ impl Setup {
             (&saved, &folders),
             render,
         )?;
+        self.put_back_saved_copies(&root, &mut manifest, &mut result, &saved, &folders)?;
         ensure!(result.blocked.is_empty(), "{}", result.blocked.join(" "));
         Ok(true)
+    }
+
+    /// A saved skill's copies go back as Wenlan last wrote them.
+    fn put_back_saved_copies(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+        result: &mut RulesSyncReport,
+        saved: &SavedSkillDeliveries,
+        folders: &BTreeSet<PathBuf>,
+    ) -> Result<()> {
+        let of_saved = saved_skill_folders(manifest);
+        let operations: Vec<_> = manifest
+            .active_deliveries()
+            .filter(|(path, _)| {
+                path.ancestors().any(|folder| {
+                    folders.contains(folder)
+                        && (saved.folders.contains_key(folder) || of_saved.contains_key(folder))
+                })
+            })
+            .map(|(path, record)| Pending {
+                path: path.clone(),
+                seen: Snapshot::Absent,
+                desired: record.delivered.clone(),
+                kind: Some(record.kind.clone()),
+                allow_link: false,
+            })
+            .collect();
+        for (path, status) in self.sync_batch(root, manifest, operations, result)? {
+            if status != ApplyOutcome::Applied {
+                block_path(
+                    result,
+                    &path,
+                    Code::ChangedDuringSync,
+                    format!("{} changed during sync", path.display()),
+                );
+            }
+        }
+        Ok(())
     }
 
     fn managed_skills(
@@ -8488,6 +8630,9 @@ impl Setup {
                     manifest.authored_rules.insert(scope.path.clone(), authored);
                 }
             }
+            if action == PullbackAction::AllTools {
+                settle_shared_scope_reviews(&root, &mut manifest);
+            }
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             release_kept_versions(&mut manifest);
             personal_rules::checkpoint_master_change_with_origin(
@@ -8577,7 +8722,9 @@ impl Setup {
                                 })
                                 .collect::<Result<Vec<_>>>()?;
                             let (before, after) = rule_edit_texts(&manifest, draft)?;
-                            promote_keeping_rules(&mut manifest.master, target, &before, &after)?;
+                            let new =
+                                rule_line_share::without_shared_already(&manifest, &before, &after);
+                            promote_keeping_rules(&mut manifest.master, target, &before, &new)?;
                             for (path, authored) in authored {
                                 if let Some(authored) = authored {
                                     manifest.authored_rules.insert(path, authored);
@@ -8597,6 +8744,9 @@ impl Setup {
                 .context("file is no longer managed")?;
             delivery.observe(draft.current.clone());
             delivery.reviewed |= all_tools;
+        }
+        if all_tools {
+            settle_shared_scope_reviews(&root, &mut manifest);
         }
         // A scope card never outlives what it shows. Keeping the newer edit
         // in the tool makes its version hold both edits, so the older card
@@ -8807,6 +8957,25 @@ fn take_case_sources(
     early
 }
 
+/// The folders Wenlan wrote a saved or installed skill in, with its name.
+fn saved_skill_folders(manifest: &Manifest) -> BTreeMap<PathBuf, String> {
+    manifest
+        .active_deliveries()
+        .filter_map(|(path, record)| match &record.kind {
+            Kind::RegistryDirectory { name } => Some((path.clone(), name.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The tool whose skills folder holds this skill folder.
+fn personal_target_holding(folder: &Path) -> Option<&'static PersonalTarget> {
+    let parent = folder.parent()?;
+    PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.skill_roots().any(|root| parent == Path::new(root)))
+}
+
 fn plan_registry_entries(
     root: &FileRoot,
     manifest: &Manifest,
@@ -9015,7 +9184,9 @@ fn registry_removals(
                         continue;
                     }
                 };
-            if record.delivered != seen {
+            // A copy the person deleted themselves is already gone.
+            let already_gone = seen == Snapshot::Absent && desired == Snapshot::Absent;
+            if record.delivered != seen && !already_gone {
                 block_path(
                     result,
                     path,
@@ -11380,6 +11551,41 @@ fn scope_authored(
     )
 }
 
+/// Ends the question about a tool's rewording that the shared rules now hold,
+/// because the same words came from another tool: there is nothing to share.
+fn settle_shared_scope_reviews(root: &FileRoot, manifest: &mut Manifest) {
+    let shared: BTreeSet<&str> = manifest.master.shared.lines().map(str::trim_end).collect();
+    let settled: Vec<ScopeReview> = manifest
+        .current_scope_reviews()
+        .filter(|review| {
+            let Ok(changes) = line_changes(&review.before, &review.after) else {
+                return false;
+            };
+            let held = |line: &String| shared.contains(line.trim_end());
+            let says = |line: &&String| !line.trim().is_empty();
+            let mut added = changes.iter().flat_map(|one| &one.added).filter(says);
+            let mut removed = changes.iter().flat_map(|one| &one.removed).filter(says);
+            // Also not when a tool's own lines still hold what it removed:
+            // settling would put that line back in its file.
+            let own = |line: &String| {
+                let mut overlays = manifest.master.overlays.values();
+                overlays.any(|text| text.lines().any(|own| own.trim_end() == line.trim_end()))
+            };
+            added.clone().next().is_some()
+                && added.all(held)
+                && !removed.any(|line| held(line) || own(line))
+        })
+        .cloned()
+        .collect();
+    for review in settled {
+        // One whose file changed again keeps its question.
+        let mut next = manifest.clone();
+        if answer_scope_review(root, &mut next, &review, PullbackAction::AllTools, false).is_ok() {
+            *manifest = next;
+        }
+    }
+}
+
 /// The answer to one tool's scope card. `share` is false for the other tools
 /// that made the same edit: the first one already put it in the shared rules.
 fn answer_scope_review(
@@ -11417,7 +11623,9 @@ fn answer_scope_review(
             bail!("the proposal no longer belongs to a managed rule");
         };
         if share {
-            promote_keeping_rules(&mut manifest.master, target, &scope.before, &scope.after)?;
+            let new =
+                rule_line_share::without_shared_already(manifest, &scope.before, &scope.after);
+            promote_keeping_rules(&mut manifest.master, target, &scope.before, &new)?;
         }
         // Pullback kept the reviewed edit locally. Once it is
         // shared, remove only that edit from the local override.

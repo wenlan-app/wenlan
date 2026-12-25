@@ -458,6 +458,43 @@ async fn store_fact(db: &MemoryDB, source_id: &str, content: &str, space: Option
     .unwrap();
 }
 
+/// The bar is an absolute score, so the reminder reads recall's ranking with
+/// the place constant the bar was measured on, not search's own.
+#[tokio::test]
+async fn ux_mem_8_the_bar_keeps_the_scoring_it_was_measured_on() {
+    let (db, _dir) = test_db().await;
+    let work = ReadScope::Space("work".into());
+    for (id, text) in [
+        (
+            "first",
+            "The sidecar build on Windows runners needs the SDK.",
+        ),
+        ("second", "Windows runners keep the sidecar build cache."),
+    ] {
+        store_fact(&db, id, text, Some("work")).await;
+    }
+    let prompt = "Why does the sidecar build on Windows runners need the SDK?";
+    let scoring = reminder_scoring();
+    let mut lowest = Vec::new();
+    for scoring in [Some(&scoring), None] {
+        let hits = db
+            .search_memory(prompt, 10, None, &work, None, None, None, scoring)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 2);
+        lowest.push(hits[1].score);
+    }
+    assert!(lowest[0] > lowest[1], "{lowest:?}");
+    let floor = FactFloor {
+        score: (lowest[0] + lowest[1]) / 2.0,
+        ..FACT_FLOOR
+    };
+    let facts = fact_context(&db, prompt, &work, &HashSet::new(), floor, FACTS_PER_PROMPT)
+        .await
+        .unwrap();
+    assert_eq!(facts.len(), 2, "{facts:?}");
+}
+
 /// The measured bar with no score floor: recall's score in a library of a
 /// few memories is far below one on a real library (one match scores about
 /// 0.004), so these tests check the plumbing, and the word bar, not the score.

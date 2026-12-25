@@ -40441,6 +40441,59 @@ async fn search_memory_finds_rare_word_in_old_note_beyond_vector_pool() {
     );
 }
 
+/// The note that fits the question best stays first when a newer one only
+/// mentions the same words in passing: ten other notes fit better than that.
+#[tokio::test]
+async fn search_memory_keeps_the_best_match_above_a_newer_weak_one() {
+    let (db, _tmp) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let note = |id: &str, content: &str, days: i64| RawDocument {
+        last_modified: now - days * 86_400,
+        ..make_memory_doc(id, content, "fact", "home", "claude-code")
+    };
+    let mut docs = vec![
+        note(
+            "best",
+            "Greenhouse heater thermostat night temperature: 14 degrees.",
+            50,
+        ),
+        note(
+            "newer",
+            "Party plan: tables go in the greenhouse, someone brings a second heater and \
+             the big speakers, nobody touches the thermostat, guests stay until late at night, \
+             and the drinks are served at room temperature with bread, cheese and olives.",
+            0,
+        ),
+    ];
+    for i in 0..10 {
+        let text = format!(
+            "Greenhouse heater thermostat, night temperature, reading {i} on the shed calendar."
+        );
+        docs.push(note(&format!("reading-{i}"), &text, 200));
+    }
+    for i in 0..30 {
+        let text = format!("Bicycle number {i} got new brakes and a bell.");
+        docs.push(note(&format!("bicycle-{i}"), &text, 200));
+    }
+    db.upsert_documents(docs).await.unwrap();
+
+    let results = db
+        .search_memory(
+            "greenhouse heater thermostat night temperature",
+            10,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let ranked: Vec<_> = results.iter().map(|r| (&r.source_id, r.score)).collect();
+    assert_eq!(ranked[0].0, "best", "{ranked:?}");
+}
+
 /// An overlong query (>128 tokens) must succeed and still find the memory.
 #[tokio::test]
 async fn search_memory_answers_an_overlong_query() {
@@ -40598,8 +40651,8 @@ async fn magnitude_fusion_default_off_is_byte_identical() {
 /// max is `fts_weight/rrf_k`, the SAME as the rank-only term — so this is NOT
 /// "FTS dominates"; it's "the FTS channel's internal magnitude signal
 /// differentiates strong vs weak". With the flag OFF, the rank-only term
-/// `fts_weight/(rrf_k+rank)` barely separates them (rrf_k=60 >> rank, so
-/// rank 0 vs 1 differ by only `fts_weight/rrf_k² ≈ 5e-5`). With the flag ON,
+/// `fts_weight/(rrf_k+rank)` separates them little (ranks 0 and 1
+/// differ by only about `fts_weight/rrf_k²`). With the flag ON,
 /// min-max normalization spreads them across `[0, fts_weight/rrf_k]`: the
 /// bm25-max memory keeps `fts_weight/rrf_k` (norm 1.0) while the bm25-min
 /// memory drops toward 0 (norm 0.0). So the strong-vs-weak margin WIDENS.

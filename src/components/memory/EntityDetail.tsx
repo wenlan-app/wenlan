@@ -19,7 +19,7 @@ import {
   type EntityDetail as EntityDetailRecord,
 } from "../../lib/tauri";
 import { slotForEntityType } from "../../lib/graph/palette";
-import { firstWithHeld } from "../../lib/heldResults";
+import { topicMemories } from "../../lib/heldResults";
 import { EntityConnections } from "./entity-detail/EntityConnections";
 import { EntityContextRail } from "./entity-detail/EntityContextRail";
 import "./entity-detail/EntityDetail.css";
@@ -101,10 +101,7 @@ function EntityDetailContent({
     queryFn: async () => {
       if (!detail?.entity.name) return [];
       const results = await search(detail.entity.name, 10, "memory");
-      return firstWithHeld(
-        results.filter((result) => result.entity_id === entityId || result.score > 0.7),
-        8,
-      );
+      return topicMemories(results, entityId);
     },
     enabled: Boolean(detail?.entity.name),
     staleTime: 30_000,

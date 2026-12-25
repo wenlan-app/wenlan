@@ -117,8 +117,8 @@ fn d_15_f32() -> f32 {
 fn d_03_f32() -> f32 {
     0.3
 }
-fn d_60_f32() -> f32 {
-    60.0
+fn d_rrf_k() -> f32 {
+    crate::retrieval::ranking::MEMORY_RANK_CONSTANT
 }
 fn d_085_f32() -> f32 {
     0.85
@@ -493,7 +493,7 @@ pub struct SearchScoringConfig {
     pub confirmation_boost: f32,
     #[serde(default = "d_03_f32")]
     pub recap_penalty: f32,
-    #[serde(default = "d_60_f32")]
+    #[serde(default = "d_rrf_k")]
     pub rrf_k: f32,
     #[serde(default = "d_15_f32")]
     pub domain_boost: f32,
@@ -609,7 +609,7 @@ impl Default for SearchScoringConfig {
         Self {
             confirmation_boost: 1.8,
             recap_penalty: 0.3,
-            rrf_k: 60.0,
+            rrf_k: d_rrf_k(),
             domain_boost: 1.5,
             salience_floor: 0.85,
             salience_ceil: 1.15,
@@ -814,7 +814,7 @@ score_threshold = 0.25
         let cfg = TuningConfig::default();
         assert_eq!(cfg.search_scoring.confirmation_boost, 1.8);
         assert_eq!(cfg.search_scoring.recap_penalty, 0.3);
-        assert_eq!(cfg.search_scoring.rrf_k, 60.0);
+        assert_eq!(cfg.search_scoring.rrf_k, 10.0);
         assert_eq!(cfg.search_scoring.domain_boost, 1.5);
     }
 

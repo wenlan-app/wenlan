@@ -626,6 +626,30 @@ fn ux_skill_55_undo_adopted_skill_restores_original_folder() {
     assert_eq!(pending(&f)[0].id, card.id);
 }
 
+/// Not when the person deleted that folder since: nothing is half undone.
+#[test]
+fn ux_skill_55_undo_adopted_skill_refuses_when_its_folder_was_deleted() {
+    let f = Fixture::new();
+    let folder = format!(".claude/skills/{NAME}");
+    fs::create_dir_all(f.setup.home.join(&folder)).unwrap();
+    f.write(&format!("{folder}/SKILL.md"), &skill_md(FIRST));
+    f.adopt_from_plan();
+    f.sync_with("");
+    save(&f, "codex", "Updated skill.\n");
+    let card = pending(&f).remove(0);
+    review(
+        &f,
+        &card.id,
+        wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+    );
+    fs::remove_dir_all(f.setup.home.join(&folder)).unwrap();
+    f.sync_with("");
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap_err();
+    assert!(f.sync_with("").blocked.is_empty());
+    assert!(copy(&f).contains("Updated skill."));
+}
+
 #[test]
 fn ux_skill_55_undo_refuses_a_changed_tool_copy() {
     use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
@@ -1485,4 +1509,153 @@ fn ux_skill_50_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
     .unwrap();
     assert!(!flow(&f), "a left-out text must ask again");
     assert!(!claude(&f).contains("Hand job one"));
+}
+
+/// A skill saved in Wenlan and sent to every tool is told like any other when
+/// the person deletes it by hand from one tool, also from the one it came
+/// from, and goes back whole.
+#[test]
+fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
+    let accept = wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    // Taken in from one tool, then sent to every tool by a save.
+    let adopted = || {
+        let f = Fixture::new();
+        let original = format!(".claude/skills/{NAME}");
+        fs::create_dir_all(f.setup.home.join(&original)).unwrap();
+        f.write(&format!("{original}/SKILL.md"), &skill_md(FIRST));
+        f.adopt_from_plan();
+        f.sync_with("");
+        save(&f, "codex", "Hand small jobs to one helper.\n");
+        let card = pending(&f).remove(0);
+        review(&f, &card.id, accept);
+        f
+    };
+    for f in [held(), adopted()] {
+        for (root, other, tool) in [
+            (".agents", ".claude", "Codex"),
+            (".claude", ".agents", "Claude Code"),
+        ] {
+            let folder = f.setup.home.join(root).join("skills").join(NAME);
+            assert!(folder.join("SKILL.md").is_file(), "{tool}");
+            fs::remove_dir_all(&folder).unwrap();
+            for _ in 0..2 {
+                let report = f.sync_with("");
+                assert!(report.blocked.is_empty(), "{tool} {report:?}");
+                assert!(!folder.exists(), "{tool}");
+                let told = f.setup.removed_by_hand_lines().unwrap();
+                assert_eq!(told.len(), 1, "{tool} {told:?}");
+                assert_eq!(told[0].name, NAME);
+                assert_eq!(told[0].tools, [tool]);
+            }
+            // A change for every tool leaves it out there and still goes on.
+            let body = format!("Hand small jobs over. Not in {tool}.\n");
+            let before = f.text(&format!("{other}/skills/{NAME}/SKILL.md"));
+            let added = request(&body, &[("notes.md", "Notes.\n")]);
+            skills::propose_for_test(&f.setup, "codex", &added).unwrap();
+            let card = pending(&f).remove(0);
+            review(&f, &card.id, accept);
+            assert!(!folder.exists(), "{tool}");
+            assert!(f
+                .text(&format!("{other}/skills/{NAME}/SKILL.md"))
+                .contains(&body));
+            // Undo there and back works while the copy is left out.
+            let receipt = lines(&f).remove(0);
+            skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+            assert_eq!(f.text(&format!("{other}/skills/{NAME}/SKILL.md")), before);
+            assert!(!folder.exists(), "{tool}");
+            let card = pending(&f).remove(0);
+            review(&f, &card.id, accept);
+            assert!(f.sync_with("").blocked.is_empty());
+            // Restore still knows what each file was before Wenlan, new ones too.
+            let known = f.setup.load().unwrap().unwrap();
+            assert!(known
+                .delivered
+                .keys()
+                .any(|path| path.ends_with("notes.md")));
+            for path in known.delivered.keys() {
+                assert!(known.backup.contains_key(path), "{}", path.display());
+            }
+            // An old reason saved by a share never stands in for this one.
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            manifest
+                .skill_share_reasons
+                .insert(NAME.into(), "Another tool has its own copy.".into());
+            f.setup.save(&manifest).unwrap();
+            assert_eq!(
+                tile_reason(&f),
+                Some(format!("Not in {tool} because you removed it there.")),
+            );
+            let id = f.setup.removed_by_hand_lines().unwrap()[0].id.clone();
+            f.setup
+                .undo_removed_by_hand(&id, fixture_skill_renderer)
+                .unwrap();
+            assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
+            let report = f.sync_with("");
+            assert!(report.blocked.is_empty(), "{tool} {report:?}");
+            let back = fs::read_to_string(folder.join("SKILL.md")).unwrap();
+            assert!(back.contains(&body), "{tool} {back}");
+        }
+        // The last copy is told too, not silently gone.
+        for root in [".agents", ".claude"] {
+            fs::remove_dir_all(f.setup.home.join(root).join("skills").join(NAME)).unwrap();
+            f.sync_with("");
+        }
+        let told = f.setup.removed_by_hand_lines().unwrap();
+        assert_eq!(told.len(), 2, "{told:?}");
+        // A change now writes nothing, and each goes back with the new text.
+        save(&f, "codex", "The newest text.\n");
+        let card = pending(&f).remove(0);
+        review(&f, &card.id, accept);
+        for line in told {
+            f.setup
+                .undo_removed_by_hand(&line.id, fixture_skill_renderer)
+                .unwrap();
+        }
+        for root in [".agents", ".claude"] {
+            let text = f.text(&format!("{root}/skills/{NAME}/SKILL.md"));
+            assert!(text.contains("The newest text."), "{root} {text}");
+        }
+    }
+}
+
+/// Undo of a brand-new skill whose copy the person deleted in one tool takes
+/// the others away and leaves nothing asking or listed.
+#[test]
+fn ux_skill_46_undo_of_a_new_skill_with_one_copy_deleted_leaves_nothing_behind() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    save(&f, "codex", FIRST);
+    assert!(flow(&f));
+    fs::remove_dir_all(f.setup.home.join(".agents/skills").join(NAME)).unwrap();
+    f.sync_with("");
+    assert_eq!(f.setup.removed_by_hand_lines().unwrap().len(), 1);
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    for _ in 0..2 {
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+    }
+    assert!(!f.setup.home.join(".claude/skills").join(NAME).exists());
+    assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
+}
+
+/// Why the saved skill's tile says it is not in every tool.
+fn tile_reason(f: &Fixture) -> Option<String> {
+    use super::held_skills::{held_skills, place_on_disk, stated_reasons};
+    let manifest = f.setup.load().unwrap().unwrap();
+    let adopted = &manifest.master.skills;
+    let saved = vec![(
+        NAME.to_owned(),
+        wenlan_types::held_skills::HeldSkillScope::Every,
+        std::collections::BTreeMap::from([("SKILL.md".into(), skill_md(FIRST).into_bytes())]),
+    )];
+    let mut tiles: Vec<_> = held_skills(adopted, saved, Default::default(), &Default::default())
+        .into_iter()
+        .map(|skill| skill.summary)
+        .collect();
+    let managed: Vec<&str> = f.setup.enrolled_target_ids().unwrap().into_iter().collect();
+    place_on_disk(&f.setup.home, &managed, adopted, &mut tiles);
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut tiles);
+    assert_eq!(tiles.len(), 1);
+    tiles[0].reason.clone()
 }

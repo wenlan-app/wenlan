@@ -1143,7 +1143,11 @@ fn not_in_tools(
     manifest: &super::Manifest,
     summary: &HeldSkillSummary,
 ) -> Option<(String, Vec<String>)> {
-    if summary.store != HeldSkillStore::Personal || summary.set_by == Some(SkillSetBy::Wenlan) {
+    let own = matches!(
+        summary.store,
+        HeldSkillStore::Personal | HeldSkillStore::Saved
+    );
+    if !own || summary.set_by == Some(SkillSetBy::Wenlan) {
         return None;
     }
     let name = summary.name.as_str();
@@ -1153,6 +1157,7 @@ fn not_in_tools(
         .filter(|target| manifest.master.enrolls_target(target.id))
         .collect();
     // Only enabled tools: a tool the person turned off lacks nothing.
+    let saved = super::saved_skill_folders(manifest);
     let removed_in: BTreeSet<&str> = manifest
         .master
         .skills
@@ -1165,6 +1170,15 @@ fn not_in_tools(
                 .any(|folder| removed.contains(folder) && gone(folder))
         })
         .map(|(target, _)| target.as_str())
+        .chain(
+            saved
+                .iter()
+                .filter(|(folder, saved)| {
+                    *saved == name && removed.contains(*folder) && gone(folder)
+                })
+                .filter_map(|(folder, _)| super::personal_target_holding(folder))
+                .map(|target| target.id),
+        )
         .filter(|id| enabled.iter().any(|target| target.id == *id))
         .collect();
     // A folder on the skip list that is not a hand removal, and no longer
@@ -1180,7 +1194,8 @@ fn not_in_tools(
         })
         .map(|target| target.id)
         .collect();
-    if removed_in.is_empty() && left_in.is_empty() {
+    let nothing_left_out = summary.store == HeldSkillStore::Saved || left_in.is_empty();
+    if removed_in.is_empty() && nothing_left_out {
         return None;
     }
     let delivered = summary.delivered.as_deref().unwrap_or_default();
