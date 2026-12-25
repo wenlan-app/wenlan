@@ -475,7 +475,7 @@ async fn reject_already_terminal_returns_422() {
 }
 
 #[tokio::test]
-async fn reject_refuses_during_analysis_apply_and_pending_verification() {
+async fn reject_refuses_during_analysis_and_apply_but_not_while_a_check_waits() {
     use std::time::Duration;
     use wenlan_types::repair::{ApplyRepairRequest, RepairDigest};
     let (app, _tmp, db, maintenance) = test_app_with_coordinator().await;
@@ -514,8 +514,6 @@ async fn reject_refuses_during_analysis_apply_and_pending_verification() {
         .await
         .unwrap();
     assert_eq!(reject().await.unwrap().status(), StatusCode::CONFLICT);
-    repair.retain_until_verification().unwrap();
-    assert_eq!(reject().await.unwrap().status(), StatusCode::CONFLICT);
     assert_eq!(
         db.get_refinement_proposal("ref_reject_fenced")
             .await
@@ -525,11 +523,8 @@ async fn reject_refuses_during_analysis_apply_and_pending_verification() {
         "pending"
     );
 
-    maintenance
-        .acquire_repair_verification("repair_550e8400-e29b-41d4-a716-446655440009")
-        .unwrap()
-        .release_after_verification()
-        .unwrap();
+    // Applied, and nobody has checked it yet: a save goes through.
+    repair.retain_until_verification().unwrap();
     assert_eq!(reject().await.unwrap().status(), StatusCode::OK);
     assert_eq!(
         db.get_refinement_proposal("ref_reject_fenced")
