@@ -134,7 +134,18 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
+    /// Changes process-wide variables, so the caller takes
+    /// `TEST_DATA_DIR_LOCK` first and holds it while the `Scratch` lives.
     pub(crate) async fn new(enabled: bool) -> Self {
+        // Under nextest each test is its own process, so a test that forgot
+        // the lock fails here every time instead of now and then elsewhere.
+        assert!(
+            crate::TEST_DATA_DIR_LOCK
+                .get_or_init(|| tokio::sync::Mutex::new(()))
+                .try_lock()
+                .is_err(),
+            "take TEST_DATA_DIR_LOCK before Scratch::new"
+        );
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");
         let home = temp.path().join("home");
@@ -3417,6 +3428,10 @@ fn state_of(tools: &[ToolRulesDelivery], id: &str) -> RulesDeliveryState {
 /// name and a helper of a listed tool fold away, a slug reads as a name.
 #[tokio::test]
 async fn delivery_lists_tool_names_not_sessions_or_slugs() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
     let session = "codex:01a10ab0-1111-4222-8333-444455556666";
     let (scratch, _) = scratch_with_own_rule(&[
         "codex",
