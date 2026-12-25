@@ -820,8 +820,8 @@ async fn unsupported_page_is_renamed_and_its_file_follows_later() {
     drop(jobs);
     assert_eq!(std::fs::read(&target).unwrap(), before_file);
 
-    // Backed again, the next rename writes the file it left behind.
-    publish_supported_page_for_rename_test(&fixture.db, "page-rename", 8).await;
+    // The old verdict no longer holds the file back, so the next rename writes
+    // the file this one left behind.
     rename_page(
         &fixture.db,
         "page-rename",
