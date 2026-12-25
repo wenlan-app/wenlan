@@ -73,7 +73,7 @@ import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
-import { pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
+import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
@@ -412,13 +412,16 @@ export default function Main({
   });
   // With the new sidebar, the side the open tabs belong to and the sides set
   // aside (switchSide): kept for a refresh too, so it gives each side its own tabs.
-  const [startSides] = useState<KeptSides>(() => exampleWikiActive() ? { shown: null, sides: new Map() } : readParkedSides());
+  // With it off nothing of this is kept (and what was kept is dropped), so a
+  // side chosen meanwhile in the old sidebar never gets another side's tabs.
+  const [startSides] = useState<KeptSides>(() => !newSidebarOn || exampleWikiActive() ? NO_KEPT_SIDES : readParkedSides());
   const [startParked] = useState(() => new Map([...startSides.sides].map(([key, kept]): [string, ParkedSide] =>
     [key, { view: kept.view, tabs: noteTabsFrom(kept.tabs), drafts: new Map(), past: [], forward: [], tab: kept.tab }])));
   const workspaceSide = useRef<string | null>(null);
   const parkedSides = useRef(startParked);
   const keepParkedSides = () => {
     if (exampleWikiActive()) return;
+    if (!newSidebarOn) { forgetParkedSides(); return; }
     rememberParkedSides(workspaceSide.current ?? startSides.shown, new Map([...parkedSides.current].map(([key, parked]) => [key, keptSide(parked)])));
   };
   const noteTabsRef = useRef(noteTabs);
@@ -1516,14 +1519,9 @@ export default function Main({
   // Switching saves both editor groups first, under the same lock as above; a
   // refused save keeps the person on the side they are on, with their text.
   const side = teamSide?.key ?? SCOPE_PRIVATE;
-  // The example has no teams, and its empty list stays until the person's own
-  // is read again: till then every side lives. (Before the first list the side
-  // waits: see scopeBlocked.)
-  const exampleTeams = useRef<unknown>(null);
-  if (exampleWiki) exampleTeams.current = scope.teams;
-  const teamsUnknown = exampleWiki || scope.teams === exampleTeams.current;
-  /** Sides that still exist; one gone is dropped (below). */
-  const sideLives = (key: string) => key === SCOPE_PRIVATE || teamsUnknown || scope.teams.some(team => team.key === key);
+  /** Sides that still exist. One gone keeps what it set aside, but it can no
+   *  longer be chosen, so nothing of it shows. */
+  const sideLives = (key: string) => key === SCOPE_PRIVATE || scope.teams.some(team => team.key === key);
   /** What was set aside, without pages and drafts deleted since. */
   const withoutDeleted = <T extends NoteTab>(tabs: readonly T[], drafts: ReadonlyMap<string, string>) => {
     const deleted = deletedPageIdsRef.current;
@@ -1610,14 +1608,6 @@ export default function Main({
       });
     }
   }, [newSidebarOn, scope.blocked, side, movingNote]);
-  // A side kept from before a refresh whose team is gone is dropped.
-  useEffect(() => {
-    if (!newSidebarOn || scopeBlocked(scope) || teamsUnknown) return;
-    const gone = [...parkedSides.current.keys()].filter(key => !sideLives(key));
-    if (gone.length === 0) return;
-    for (const key of gone) parkedSides.current.delete(key);
-    keepParkedSides();
-  }, [newSidebarOn, scope.blocked, scope.teams, teamsUnknown]);
   useEffect(() => {
     if (!mobileSearchOpen) return;
     const pages = readRecentPageHistory().entries.map((entry) => ({

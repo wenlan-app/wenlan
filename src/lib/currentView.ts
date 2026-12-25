@@ -299,6 +299,7 @@ export function readOpenTabs(store: Store | null = sessionStore()): KeptTab[] {
  *  where Back ends on it. History and the right-hand group are not kept. */
 export type KeptSide = { readonly view: View; readonly tabs: KeptTab[]; readonly tab: "home" | "pages" | "activity" };
 export type KeptSides = { readonly shown: string | null; readonly sides: ReadonlyMap<string, KeptSide> };
+export const NO_KEPT_SIDES: KeptSides = { shown: null, sides: new Map() };
 
 /** Keeps which side the open tabs belong to and every side set aside. */
 export function rememberParkedSides(shown: string | null, sides: ReadonlyMap<string, KeptSide>, store: Store | null = sessionStore()): void {
@@ -317,7 +318,7 @@ const isBackEnd = (value: unknown): value is KeptSide["tab"] => value === "home"
 /** What `rememberParkedSides` kept, or nothing for a new window. A side whose
  *  screen was a new page not saved yet opens on its first tab instead. */
 export function readParkedSides(store: Store | null = sessionStore()): KeptSides {
-  const none: KeptSides = { shown: null, sides: new Map() };
+  const none = NO_KEPT_SIDES;
   if (!store) return none;
   try {
     const raw = store.getItem(PARKED_SIDES_STORAGE_KEY);
@@ -347,6 +348,15 @@ export function pruneStalePages<T extends { readonly view: View }>(
 ): { tabs: T[]; view: View } {
   const stale = (v: View) => v.kind === "page" && restoredPageIds.has(v.pageId) && !livePageIds.has(v.pageId);
   return { tabs: tabs.filter((tab) => !stale(tab.view)), view: stale(view) ? { kind: "pages" } : view };
+}
+
+/** Forgets the sides set aside only: the old sidebar keeps none. */
+export function forgetParkedSides(store: Store | null = sessionStore()): void {
+  try {
+    store?.removeItem(PARKED_SIDES_STORAGE_KEY);
+  } catch {
+    // Nothing kept.
+  }
 }
 
 /** Forgets the kept screen and tabs, e.g. when the person in this tab signs out. */

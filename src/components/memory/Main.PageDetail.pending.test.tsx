@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readParkedSides, rememberCurrentView } from "../../lib/currentView";
+import { PARKED_SIDES_STORAGE_KEY, rememberCurrentView } from "../../lib/currentView";
+import { forgetLoadedExperiments } from "../../lib/experiments";
 import { setExampleWikiActive } from "../../lib/exampleWiki/mode";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -951,18 +952,41 @@ describe("Main published PageDetail navigation guards", () => {
     renderMain({});
     expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
     await waitFor(() => expect(primaryTabs()).toHaveLength(2));
-    await waitFor(() => expect(readParkedSides().sides.has("team:t1")).toBe(false));
+    expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull();
   }));
 
-  it("a team set aside is dropped once it is gone after a refresh", () => sideTest(async () => {
+  it("a team set aside that is gone after a refresh can't be opened, and Private keeps its own tabs", () => sideTest(async () => {
     (await tabsOnBothSides()).unmount();
     vi.mocked(listShares).mockResolvedValue([]);
     renderMain({});
     expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
-    await waitFor(() => expect(readParkedSides().sides.has("team:t1")).toBe(false));
+    await waitFor(() => expect(primaryTabs()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: /^Showing Acme/ })).toBeNull();
+    expect(screen.queryByRole("menuitemradio", { name: /Acme$/ })).toBeNull();
+  }));
+
+  it("with the new sidebar turned off, no side is kept, so a team chosen in the old sidebar stays after a refresh", () => sideTest(async () => {
+    (await tabsOnBothSides()).unmount();
+    // The switch shows after a reload.
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
+    forgetLoadedExperiments();
+    const old = renderMain({});
+    await screen.findByRole("heading", { name: "Second page" });
+    await waitFor(() => expect(sessionStorage.getItem(PARKED_SIDES_STORAGE_KEY)).toBeNull());
+    old.unmount();
+    // A team chosen in the old sidebar, then the new one turned on again.
+    localStorage.setItem("wenlan-scope", "team:t1");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    forgetLoadedExperiments();
+    renderMain({});
+    expect(await screen.findByRole("button", { name: /^Showing Acme/ })).toBeInTheDocument();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(screen.getByRole("button", { name: /^Showing Acme/ })).toBeInTheDocument();
   }));
 
   it("the example's empty team list drops no team's tabs", () => sideTest(async () => {
+    // Every answer is a new object, as from the daemon.
+    vi.mocked(teamStatus).mockImplementation(async () => ({ members: [], spaces: [] }) as never);
     const { user, client } = await tabsOnBothSides();
     // As the example's switch does: every read is reset on the way in and out.
     // The example has no teams; on the way out the person's own come a moment later.
