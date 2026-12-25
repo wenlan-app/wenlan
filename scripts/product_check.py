@@ -1596,6 +1596,15 @@ def first_day(s):
         if any("Probe Orchard sign" in c for _, c in recalled(s, "codex", "Probe Orchard sign")):
             return TRUE, "On a new install, Codex found what Claude Code already remembered.", []
         return PARTLY, "On a new install, Claude Code's own memories came in, but Codex did not find one.", []
+    # With no background AI, the next conversation reads them (UX-MEM-14): is it offered this one?
+    m = Mcp(s, "codex")
+    try:
+        text, _ = m.call("ai_memory", {"action": "read_notes"})
+    finally:
+        m.close()
+    if "Probe Orchard sign" in (text or ""):
+        return PARTLY, ("On a new install, the next Codex conversation is given what Claude Code remembers to read; "
+                        "no conversation was tried."), []
     why = "" if data.get("ready") else " until background AI is switched on"
     return NOT_YET, "On a new install, what Claude Code already remembers is not shared%s." % why, []
 
