@@ -184,7 +184,11 @@ describe("real-data-copy.sh", () => {
     symlinkSync(join(outside, "cursor"), join(home, ".cursor")); // a tool folder that is itself a link
     for (const dir of dataDirs) {
       write(dir, "rulesync.on", "rulesync/checkouts/aa.json");
-      writeFileSync(join(dir, "rulesync/personal.json"), JSON.stringify({ a: ".gemini/antigravity/global_workflows/managed.md", b: ".claude/settings.json" }));
+      writeFileSync(join(dir, "rulesync/personal.json"), JSON.stringify({ format: 3, state: {
+        a: ".gemini/antigravity/global_workflows/managed.md",
+        // One settings file that stays behind, one that comes along, one the person deleted.
+        personal_settings: { ".codex/config.toml": [{ key: "x" }], ".gemini/settings.json": [{ key: "z" }], ".codex/agents/review.toml": [{ key: "y" }] },
+      } }));
     }
     const run = make();
     expect(run.status, run.stderr).toBe(0);
@@ -193,6 +197,10 @@ describe("real-data-copy.sh", () => {
       ".codex/agents/review.toml", ".cursor/rules/a.md", ".gemini/antigravity/global_workflows/managed.md", ".wenlan/rules/writing.md",
     ]);
     expect(files(join(run.copy(), "data"))).toEqual(["config.json", "rulesync.on", "rulesync/personal.json"]);
+    // A record of a file left behind would read as "removed by the person" in the copy; one they did remove stays.
+    expect(JSON.parse(readFileSync(join(run.copy(), "data/rulesync/personal.json"), "utf8"))).toEqual({ format: 3, state: {
+      a: ".gemini/antigravity/global_workflows/managed.md", personal_settings: { ".gemini/settings.json": [{ key: "z" }], ".codex/agents/review.toml": [{ key: "y" }] },
+    } });
     expect(links(run.copy())).toEqual([]);
   }, 60_000);
 
