@@ -58,7 +58,6 @@ impl Library {
         put(
             &places.data.join("rulesync/personal.json"),
             &serde_json::json!({"format": 3, "state": {
-                "pending": [],
                 "master": {"skills": {"review": {"run.js": SKILL_FILE.split_once('/').unwrap().1}}},
                 "backup": {
                     "settings.json": SIGN_IN_FILE.split_once('/').unwrap().1,
