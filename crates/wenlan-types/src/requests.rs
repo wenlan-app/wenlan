@@ -1138,16 +1138,12 @@ pub struct RestorePageVersionRequest {
 }
 
 /// The query parameter of `POST /api/pages/{id}/fix` that says which tool
-/// the person was shown: `claude-code` or `codex` (the `fix_tool` of
-/// `/api/status`), or [`FIX_TOOL_NAMED_AFTER`] for a client that names the
-/// tool from the answer (`wenlan fix`). Only with it may the fix be asked
-/// of Codex, where Claude Code is not used; a tool other than the one shown
-/// is never asked. Without it the fix is asked of Claude Code alone. A
-/// query parameter, so a Wenlan from before it ignores it.
+/// the person was shown: `claude-code`, `codex` or `none` (the `fix_tool`
+/// of `/api/status`). Only with it may the fix be asked of Codex, where
+/// Claude Code is not used; a tool other than the one shown is never asked.
+/// Without it the fix is asked of Claude Code alone. A query parameter, so a
+/// Wenlan from before it ignores it.
 pub const FIX_TOOL_QUERY: &str = "tool";
-
-/// [`FIX_TOOL_QUERY`] from a client that names the tool once it answers.
-pub const FIX_TOOL_NAMED_AFTER: &str = "named-after";
 
 /// Body for `POST /api/pages/{id}/fix`: the person selected a stretch of
 /// the page in the app and asks the person's own Claude Code to rewrite it

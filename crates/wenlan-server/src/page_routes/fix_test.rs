@@ -491,11 +491,27 @@ async fn a_tool_other_than_the_one_shown_is_never_asked() {
         &person,
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{json}");
-    assert_eq!(json["code"], "fix_tool_changed");
-    assert_eq!(json["tool"], serde_json::json!(picked));
+    if picked.is_some() {
+        assert_eq!(status, StatusCode::CONFLICT, "{json}");
+        assert_eq!(json["code"], "fix_tool_changed");
+        assert_eq!(json["tool"], serde_json::json!(picked));
+    } else {
+        // Neither can be used: said as such, not as a change.
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{json}");
+        assert_eq!(json["code"], "fix_tool_missing");
+    }
     let after = scratch.db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.version, req.expected_version);
+}
+
+/// The tool is found again after the checks: one other than the one checked
+/// and shown is refused before anything is sent.
+#[test]
+fn a_tool_found_other_than_the_one_checked_is_refused() {
+    assert!(same_tool(Tool::Codex, "codex").is_ok());
+    let refused = error_body(same_tool(Tool::Codex, "claude-code").unwrap_err());
+    assert_eq!(refused["code"], "fix_tool_changed");
+    assert_eq!(refused["tool"], "claude-code");
 }
 
 #[tokio::test]
@@ -572,11 +588,24 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
         view: &view,
         settings: &settings,
     };
-    for (missing, said) in [
-        (Tool::ClaudeCode, "Claude Code isn't installed"),
-        // A client that names the tool: neither can be used.
+    // On this computer an installed Codex was not held back by a self-test.
+    assert!(!wenlan_core::agent_cli_llm::AgentCliProvider::codex_refused());
+    for (missing, code, said) in [
+        (
+            Tool::ClaudeCode,
+            "fix_tool_missing",
+            "Claude Code isn't installed",
+        ),
+        // Codex tried but silent is not said to be unsafe.
+        (
+            Tool::Codex,
+            "fix_tool_signed_out",
+            "Codex isn't signed in or didn't answer. Open Codex and check, then try again.",
+        ),
+        // A client that names the tool: neither can be used, and what to do.
         (
             Tool::Neither,
+            "fix_tool_missing",
             "Neither Claude Code nor Codex can be used here.",
         ),
     ] {
@@ -588,11 +617,15 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
             .map(|_| ())
             .map_err(error_body)
             .unwrap_err();
-        assert_eq!(refused["code"], "fix_tool_missing");
-        assert!(
-            refused["error"].as_str().unwrap().starts_with(said),
-            "{refused}"
-        );
+        assert_eq!(refused["code"], code);
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.starts_with(said), "{refused}");
+        if missing == Tool::Neither {
+            assert!(
+                error.ends_with("Install or sign in to Claude Code or Codex, then try again."),
+                "{refused}"
+            );
+        }
         assert_eq!(refused["tool"], serde_json::json!(missing.id()));
     }
     let after = scratch.db.get_page(&id).await.unwrap().unwrap();

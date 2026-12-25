@@ -1265,21 +1265,31 @@ impl WenlanClient {
         Ok(read.page.page)
     }
 
-    /// POST /api/pages/{id}/fix as the person. A refusal comes back as its
-    /// code and sentence, so the terminal says what the screen says.
+    /// The tool Fix now would ask (`fix_tool` of `/api/status`:
+    /// `claude-code`, `codex` or `none`), or `None` from a Wenlan before it.
+    pub(crate) async fn fix_tool(&self) -> Option<String> {
+        let status: serde_json::Value = self.get_json("/api/status", false).await.ok()?;
+        status["fix_tool"].as_str().map(str::to_string)
+    }
+
+    /// POST /api/pages/{id}/fix as the person, saying which tool the
+    /// terminal named (`tool`); without one only Claude Code is asked. A
+    /// refusal comes back as its code and sentence, so the terminal says
+    /// what the screen says.
     pub(crate) async fn fix_page_range_as_person(
         &self,
         id: &str,
         req: &wenlan_types::requests::FixPageRangeRequest,
+        tool: Option<&str>,
     ) -> Result<std::result::Result<wenlan_types::responses::FixPageRangeResponse, FixRefusal>>
     {
-        // The terminal says which tool answered, so Codex may be asked.
-        let path = format!(
-            "/api/pages/{}/fix?{}={}",
-            page_id_in_path(id)?,
-            wenlan_types::requests::FIX_TOOL_QUERY,
-            wenlan_types::requests::FIX_TOOL_NAMED_AFTER
-        );
+        let mut path = format!("/api/pages/{}/fix", page_id_in_path(id)?);
+        if let Some(tool) = tool {
+            path.push_str(&format!(
+                "?{}={tool}",
+                wenlan_types::requests::FIX_TOOL_QUERY
+            ));
+        }
         let request = self
             .person_request_here(reqwest::Method::POST, &path)
             .await?

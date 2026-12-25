@@ -108,7 +108,10 @@ pub async fn handle_fix_page_range(
     };
     // The person was shown one tool: another is never asked instead.
     if let Some(shown) = shown.tool.as_deref() {
-        if shown != wenlan_types::requests::FIX_TOOL_NAMED_AFTER && tool.id() != Some(shown) {
+        if tool == Tool::Neither {
+            return Err(fix_error(Code::FixToolMissing, None, tool));
+        }
+        if tool.id() != Some(shown) {
             return Err(fix_error(Code::FixToolChanged, None, tool));
         }
     }
@@ -123,6 +126,11 @@ pub async fn handle_fix_page_range(
         AgentCliProvider::find_claude_code(VERSION_WAIT).await
     }
     .map(|p| Arc::new(p) as Arc<dyn LlmProvider>);
+    // Found again since the check: the tool may have changed in between
+    // (Claude Code installed meanwhile, say). Nothing is sent then.
+    if let Some(found) = model.as_deref() {
+        same_tool(tool, found.name())?;
+    }
     // The tool looked for, when none answered: Codex held back by its
     // self-test is said as such.
     let missing = tool;
@@ -132,6 +140,19 @@ pub async fn handle_fix_page_range(
         settings: &settings,
     };
     fix_with(&state, &place, &req, checked, model.as_deref(), missing).await
+}
+
+/// Refused, with nothing sent, when the tool found is not the one checked
+/// and shown.
+fn same_tool(tool: Tool, found: &str) -> Result<(), ServerError> {
+    if tool.id() == Some(found) {
+        return Ok(());
+    }
+    Err(fix_error(
+        Code::FixToolChanged,
+        None,
+        Tool::from_id(Some(found)),
+    ))
 }
 
 /// The tool the person was shown (`FIX_TOOL_QUERY`), when the client says.
@@ -276,7 +297,16 @@ pub(super) async fn fix_with(
     let tool = model.map_or(missing, |model| Tool::from_id(Some(model.name())));
     let fix_error = |code, current| fix_error(code, current, tool);
     let (Some(model), Some(tool_id)) = (model, tool.id()) else {
-        return Err(fix_error(Code::FixToolMissing, current));
+        // A Codex not held back by the self-test, yet not found: it was
+        // tried and did not answer (signed out, say).
+        let silent =
+            tool == Tool::Codex && !wenlan_core::agent_cli_llm::AgentCliProvider::codex_refused();
+        let code = if silent {
+            Code::FixToolSignedOut
+        } else {
+            Code::FixToolMissing
+        };
+        return Err(fix_error(code, current));
     };
     let (before, after) = context(&checked.content, req.start, req.end);
     // Turned off while the tool was being looked for: it is not asked.
@@ -827,6 +857,10 @@ fn fix_error(code: Code, current_version: Option<i64>, tool: Tool) -> ServerErro
             S::CONFLICT,
             format!("Wenlan would now ask {name}, so nothing was sent. Try again to ask {name}."),
         ),
+        Code::FixToolSignedOut if tool == Tool::Codex => (
+            S::SERVICE_UNAVAILABLE,
+            "Codex isn't signed in or didn't answer. Open Codex and check, then try again.".into(),
+        ),
         Code::FixToolSignedOut => (
             S::SERVICE_UNAVAILABLE,
             format!("{name} isn't signed in. Sign in to {name}, then try again."),
@@ -885,6 +919,7 @@ fn missing_text(tool: Tool) -> String {
         Tool::ClaudeCode => {
             "Claude Code isn't installed on this computer, or it is too old to ask.".into()
         }
+        // Held back by the self-test; a silent one is `FixToolSignedOut`.
         Tool::Codex => "Codex can't be used here: Wenlan couldn't make sure it stays out of \
                         your files."
             .into(),
@@ -898,6 +933,7 @@ fn missing_text(tool: Tool) -> String {
             } else if AgentCliProvider::codex_not_tried_here() {
                 text.push_str(" Codex is installed, but Wenlan doesn't use it on Windows yet.");
             }
+            text.push_str(" Install or sign in to Claude Code or Codex, then try again.");
             text
         }
     }

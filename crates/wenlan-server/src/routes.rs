@@ -207,9 +207,10 @@ pub async fn handle_status(
     // The tool Fix now would ask; a Codex already seen failing the self-test
     // is not named.
     use wenlan_core::agent_cli_llm::AgentCliProvider;
+    let fix_codex_held_back = AgentCliProvider::codex_refused();
     let fix_tool = Some(
         match AgentCliProvider::tool_to_ask() {
-            Some("codex") if AgentCliProvider::codex_refused() => "none",
+            Some("codex") if fix_codex_held_back => "none",
             Some(tool) => tool,
             None => "none",
         }
@@ -219,6 +220,7 @@ pub async fn handle_status(
     Ok(Json(wenlan_types::responses::StatusResponse {
         is_running: true,
         fix_tool,
+        fix_codex_held_back,
         files_indexed,
         files_total: 0,
         sources_connected: vec![],

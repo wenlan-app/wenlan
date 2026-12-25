@@ -6853,11 +6853,16 @@ fn fix_page_range_path(id: &str, tool: Option<&str>) -> String {
 }
 
 /// The tool Fix now would ask (`claude-code`, `codex` or `none`), for the
-/// box to name before the person presses Fix; `None` from an older Wenlan.
+/// box to name before the person presses Fix; `held-back` for none because
+/// an installed Codex failed its self-test; `None` from an older Wenlan.
 #[tauri::command]
 pub async fn get_fix_tool(state: tauri::State<'_, State>) -> Result<Option<String>, String> {
     let client = state.read().await.client.clone();
-    Ok(client.status().await?.fix_tool)
+    let status = client.status().await?;
+    Ok(match status.fix_tool.as_deref() {
+        Some("none") if status.fix_codex_held_back => Some("held-back".to_string()),
+        _ => status.fix_tool,
+    })
 }
 
 #[tauri::command]
@@ -9383,6 +9388,7 @@ mod status_response_tests {
         let daemon = responses::StatusResponse {
             is_running: true,
             fix_tool: None,
+            fix_codex_held_back: false,
             files_indexed: 42,
             files_total: 0,
             sources_connected: vec!["daemon".to_string()],

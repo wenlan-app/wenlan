@@ -347,6 +347,10 @@ pub struct StatusResponse {
     /// presses Fix. `None` from a Wenlan before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix_tool: Option<String>,
+    /// With `fix_tool` `none`: an installed Codex is held back because
+    /// Wenlan couldn't make sure it stays out of the person's files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_codex_held_back: bool,
     pub files_indexed: u64,
     pub files_total: u64,
     pub sources_connected: Vec<String>,
@@ -3167,6 +3171,7 @@ mod reranker_status_tests {
         let s = StatusResponse {
             is_running: true,
             fix_tool: None,
+            fix_codex_held_back: false,
             files_indexed: 0,
             files_total: 0,
             sources_connected: vec![],

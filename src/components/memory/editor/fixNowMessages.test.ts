@@ -21,7 +21,7 @@ describe("Fix now messages", () => {
 
   it("name the tool that is asked, never Claude Code by default, in each language", () => {
     // Only the lines about Claude Code itself name it.
-    const aboutClaudeCode = new Set(["fix_tool_missing", "fix_tool_missing_none"]);
+    const aboutClaudeCode = new Set(["fix_tool_missing", "fix_tool_missing_codex", "fix_tool_missing_none"]);
     for (const language of Object.values(resources)) {
       const box: Record<string, unknown> = language.translation.pageDetail.fixNow;
       const lines = { ...box, ...(box.errors as Record<string, string>) };

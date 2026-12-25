@@ -842,7 +842,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       a.request,
       AS_PERSON,
     ),
-  get_fix_tool: () => get("/api/status").then((r) => r?.fix_tool ?? null),
+  // As the app's command: `held-back` for none because Codex failed its self-test.
+  get_fix_tool: () => get("/api/status")
+    .then((r) => r?.fix_tool === "none" && r?.fix_codex_held_back ? "held-back" : r?.fix_tool ?? null),
   rename_page: (a): Promise<RenamePageResponse> =>
     post(`/api/pages/${enc(String(a.id))}/rename`, {
       title: String(a.title),

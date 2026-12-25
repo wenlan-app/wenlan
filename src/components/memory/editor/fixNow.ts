@@ -178,6 +178,9 @@ function closeBox(view: EditorView, settings: FixNowSettings) {
   view.focus();
 }
 
+/** The box each drawn Fix now element shows now. */
+const askShown = new WeakMap<HTMLElement, AskWidget>();
+
 class AskWidget extends WidgetType {
   constructor(
     readonly from: number,
@@ -189,10 +192,39 @@ class AskWidget extends WidgetType {
     super();
   }
 
-  eq(other: AskWidget) {
+  /** Same box, drawn the same way: only its words or send action may differ. */
+  private sameShape(other: AskWidget) {
     return other.from === this.from && other.to === this.to
       && other.settings.phase === this.settings.phase && other.error === this.error
       && other.settings.unavailable === this.settings.unavailable;
+  }
+
+  eq(other: AskWidget) {
+    // A changed tool changes the words and what Fix sends.
+    return this.sameShape(other) && other.settings.labels === this.settings.labels
+      && other.settings.onFix === this.settings.onFix;
+  }
+
+  /** A new tool name or send action, in the box already open: the note the
+   * person is typing, and the keys, stay where they are. */
+  updateDOM(dom: HTMLElement) {
+    const shown = askShown.get(dom);
+    if (!shown || !this.sameShape(shown)) return false;
+    const { labels, phase } = this.settings;
+    askShown.set(dom, this);
+    dom.querySelector(".cm-fix-now")?.setAttribute("aria-label", labels.fix);
+    const note = dom.querySelector<HTMLInputElement>(".cm-fix-now-note");
+    if (note) {
+      note.placeholder = labels.note;
+      note.setAttribute("aria-label", labels.note);
+    }
+    const target = dom.querySelector(".cm-fix-now-to");
+    if (target) target.textContent = labels.to;
+    const button = dom.querySelector(".cm-fix-now-button");
+    if (button) button.textContent = phase === "working" ? labels.working : labels.fix;
+    const waiting = dom.querySelector(".cm-fix-now-reason");
+    if (waiting) waiting.textContent = labels.waiting;
+    return true;
   }
 
   toDOM(view: EditorView) {
@@ -230,6 +262,9 @@ class AskWidget extends WidgetType {
     root.setAttribute("aria-label", settings.labels.fix);
     root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
     wrap.append(root);
+    askShown.set(wrap, this);
+    // What the box shows now, after any update in place.
+    const shown = () => askShown.get(wrap)?.settings ?? settings;
 
     const note = document.createElement("input");
     note.type = "text";
@@ -254,14 +289,14 @@ class AskWidget extends WidgetType {
     const ready = () => !working && note.value.trim() !== "";
     button.disabled = !ready();
     note.addEventListener("input", () => { button.disabled = !ready(); });
-    const go = () => { if (ready()) settings.onFix(from, to, note.value.trim()); };
+    const go = () => { if (ready()) shown().onFix(from, to, note.value.trim()); };
     note.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         go();
       } else if (event.key === "Escape" && !working) {
         event.preventDefault();
-        closeBox(view, settings);
+        closeBox(view, shown());
       }
     });
     button.addEventListener("mousedown", (event) => event.preventDefault());

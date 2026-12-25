@@ -1379,8 +1379,9 @@ export default function PageDetail({
   // The tool the box names before the person presses Fix, and the only one
   // the daemon may ask. Not known: neutral words, and Claude Code alone.
   const fixTool = useQuery({ queryKey: ["fix-tool"], queryFn: getFixTool, enabled: Boolean(pageId), staleTime: 60_000 });
-  const fixToolNone = fixTool.data === "none";
-  const fixToolShown = fixTool.data === "none" ? null : fixTool.data ?? null;
+  const fixToolHeldBack = fixTool.data === "held-back";
+  const fixToolNone = fixTool.data === "none" || fixToolHeldBack;
+  const fixToolShown = fixTool.data === "codex" || fixTool.data === "claude-code" ? fixTool.data : null;
   const fixToolWords = useCallback((tool: FixTool | null | undefined) => {
     const name = tool === "codex" ? "Codex" : tool === "claude-code" ? "Claude Code" : null;
     return name
@@ -1394,6 +1395,8 @@ export default function PageDetail({
     const tool = error.tool === undefined ? fixToolShown : error.tool;
     const key = error.code === "fix_tool_missing" && error.tool !== undefined
       ? fixNowMissingKey(error.tool)
+      // A Codex tried but silent: signed out, or not answering.
+      : error.code === "fix_tool_signed_out" && tool === "codex" ? "fix_tool_signed_out_codex"
       : fixNowErrorKey(error.code);
     return t(`pageDetail.fixNow.errors.${key}`, fixToolWords(tool));
   }, [fixToolShown, fixToolWords, t]);
@@ -1541,6 +1544,7 @@ export default function PageDetail({
     unavailable: page?.review_required
       ? t("pageDetail.fixNow.errors.fix_page_locked")
       : fixNowShared ? t("pageDetail.fixNow.errors.fix_shared_page")
+      : fixToolHeldBack ? t("pageDetail.fixNow.errors.fix_tool_missing_codex")
       : fixToolNone ? t("pageDetail.fixNow.errors.fix_tool_missing_none") : null,
     draft: fixNowDone ? "" : fixNowLive?.draft ?? "",
     done: fixNowDone,
@@ -1549,7 +1553,7 @@ export default function PageDetail({
     // Escape, or the strip's close: a refused fix's message or the "Fixed"
     // strip goes with it.
     onClose: () => { if (pageId) setFixNowFor(pageId, (entry) => (entry && entry.phase !== "idle" ? entry : null)); },
-  }), [fixNowDone, fixNowLive, fixNowShared, fixToolNone, fixWords, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
+  }), [fixNowDone, fixNowLive, fixNowShared, fixToolHeldBack, fixToolNone, fixWords, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
   useEffect(() => {
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);
