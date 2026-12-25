@@ -291,13 +291,22 @@ export const TEAM_RULES_OFFERS_QUERY_KEY = ["team-rules-offers"] as const;
 /** The team Rules this computer received from the teams it is on, read only
  *  while the store shows. A computer on no team answers with none. */
 export function useReceivedTeamRules(showStore: boolean): { received: TeamRulesReceived | undefined; settled: boolean; failed: boolean; retry: () => void } {
-  const query = useQuery({ queryKey: TEAM_RULES_RECEIVED_QUERY_KEY, queryFn: teamRulesReceived, enabled: showStore, retry: false, staleTime: 30_000 });
+  const query = useQuery({ queryKey: TEAM_RULES_RECEIVED_QUERY_KEY, queryFn: teamRulesReceived, enabled: showStore, retry: false, staleTime: 30_000,
+    refetchInterval: (q) => receivedRecheckMs(q.state.data) });
   return {
     received: showStore ? query.data ?? undefined : undefined,
     settled: !showStore || query.data !== undefined || query.isError,
     failed: showStore && query.isError && query.data === undefined,
     retry: () => void query.refetch(),
   };
+}
+
+/** How soon to read the received teams again: while a team is not asked yet
+ *  or not reached, Wenlan keeps trying in the background, so the screen reads
+ *  again until it has an answer. A link that ended waits for a new one. */
+export const RECEIVED_RECHECK_MS = 5_000;
+export function receivedRecheckMs(received: TeamRulesReceived | undefined): number | false {
+  return received?.teams.some((team) => !team.link_ended && (team.not_asked || !team.reachable)) ? RECEIVED_RECHECK_MS : false;
 }
 
 /** The team server this tile's address names (`prefix` up to the address) has

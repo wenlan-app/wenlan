@@ -1170,7 +1170,7 @@ const en = {
         syncOff: "Tool sync is off, so team skills you received don’t reach your AI tools yet. To turn it on, run {{command}} in a terminal.",
         unreachable: "Couldn’t reach {{team}}’s server. Showing the skills received {{when}}.",
         unreachableNoTime: "Couldn’t reach {{team}}’s server. Showing the skills received before.",
-        unreachableNone: "Couldn’t reach {{team}}’s server, and no skills from it are stored here yet.",
+        unreachableNone: "Couldn’t reach {{team}}’s server, and no skills from it are stored here yet. Wenlan keeps trying.",
         held: {
           yoursUsedTag: "Yours is used here",
           sameNameTag: "Same name from two teams",
@@ -5963,7 +5963,7 @@ const zhHans = {
         syncOff: "工具同步已关闭，你收到的团队技能还不会进到你的 AI 工具。要开启，请在终端运行 {{command}}。",
         unreachable: "连不上 {{team}} 的服务器。这里显示的是 {{when}}收到的技能。",
         unreachableNoTime: "连不上 {{team}} 的服务器。这里显示的是之前收到的技能。",
-        unreachableNone: "连不上 {{team}} 的服务器，这里也还没有存下它的技能。",
+        unreachableNone: "连不上 {{team}} 的服务器，这里也还没有存下它的技能。Wenlan 会继续尝试。",
         held: {
           yoursUsedTag: "这里用你自己的",
           sameNameTag: "两个团队同名",
@@ -10708,7 +10708,7 @@ const zhHant = {
         syncOff: "工具同步已關閉，你收到的團隊技能還不會進到你的 AI 工具。要開啟，請在終端機執行 {{command}}。",
         unreachable: "連不上 {{team}} 的伺服器。這裡顯示的是 {{when}}收到的技能。",
         unreachableNoTime: "連不上 {{team}} 的伺服器。這裡顯示的是之前收到的技能。",
-        unreachableNone: "連不上 {{team}} 的伺服器，這裡也還沒有存下它的技能。",
+        unreachableNone: "連不上 {{team}} 的伺服器，這裡也還沒有存下它的技能。Wenlan 會繼續嘗試。",
         held: {
           yoursUsedTag: "這裡用你自己的",
           sameNameTag: "兩個團隊同名",

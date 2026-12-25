@@ -12,6 +12,7 @@ import { i18n } from "../../../i18n";
 import { SectionListPage } from "../pages/SectionListPage";
 import { SkillTabView } from "./TileTabView";
 import { teamSkillRefusal } from "./TeamSkills";
+import { RECEIVED_RECHECK_MS, receivedRecheckMs } from "./RulesStoreList";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
 import { TeamRulesShareError } from "../../../lib/tauri";
 import { ScopeProvider, type ScopeState } from "../team/scope";
@@ -230,14 +231,43 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     mount("teammateskills", (command) => command === "team_rules_received" ? Promise.reject(new Error("read failed")) : undefined, joined);
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t read the skills this team sent.");
     expect(screen.queryByText("No skills yet")).toBeNull();
-    cleanup();
-    // The server is off and nothing from it is stored here yet.
-    mount("teammateskills", (command) => command === "team_rules_received"
-      ? { teams: [{ team: "Harbor", url: "https://harbor.example.test", fetched_at: null, reachable: false, scopes: [], skills: [] }] } : undefined, joined);
-    const unreached = (await screen.findByText("Couldn’t reach Harbor’s server, and no skills from it are stored here yet.")).closest<HTMLElement>("[role=status]")!;
+  });
+
+  it("UX-FIND-4: a joined team's server not reached says Wenlan keeps trying, and its skills show once it answers", async () => {
+    const joined = teamSide({ key: "team:harbor", hosted: false, host: "https://harbor.example.test", name: "Harbor" });
+    let reached = false;
+    const client = mount("teammateskills", (command, _args, next) => command === "team_rules_received" && !reached
+      ? { teams: [{ team: "Harbor", url: "https://harbor.example.test", fetched_at: null, reachable: false, scopes: [], skills: [] }] } : command === "team_rules_received" ? next() : undefined, joined);
+    const unreached = (await screen.findByText("Couldn’t reach Harbor’s server, and no skills from it are stored here yet. Wenlan keeps trying.")).closest<HTMLElement>("[role=status]")!;
+    expect(within(unreached).queryByRole("button")).toBeNull();
     expect(screen.queryByText("No skills yet")).toBeNull();
-    await userEvent.click(within(unreached).getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(calls("team_rules_received").length).toBeGreaterThan(1));
+    // The screen reads again by itself while the server is not reached.
+    expect(receivedRecheckMs(client.getQueryData(["team-rules-received"]))).toBe(RECEIVED_RECHECK_MS);
+    reached = true;
+    // No press: the next background read shows the skills.
+    expect(await skillTiles().findByRole("button", { name: "Open release-checklist, Team: Harbor · Everywhere" }, { timeout: RECEIVED_RECHECK_MS + 3_000 })).toBeInTheDocument();
+    expect(receivedRecheckMs(client.getQueryData(["team-rules-received"]))).toBe(false);
+  }, RECEIVED_RECHECK_MS + 10_000);
+
+  it("UX-TEAM-MEMBER-8: a joined team whose link ended says so, with no button", async () => {
+    mount("teammateskills", (command) => command === "team_rules_received"
+      ? { teams: [{ team: "Harbor", url: "https://harbor.example.test", fetched_at: null, reachable: false, link_ended: true, scopes: [], skills: [] }] } : undefined,
+    teamSide({ key: "team:harbor", hosted: false, host: "https://harbor.example.test", name: "Harbor" }));
+    const ended = await screen.findByText("Your link to Harbor stopped working. Ask the team's owner for a new one.");
+    expect(ended.closest("[role=status]")!.querySelector("button")).toBeNull();
+    expect(screen.queryByText(/Couldn’t reach/)).toBeNull();
+    expect(screen.queryByText("No skills yet")).toBeNull();
+  });
+
+  it("a joined team not asked yet shows as loading and is read again until asked", async () => {
+    const client = mount("teammateskills", (command) => command === "team_rules_received"
+      ? { teams: [{ team: "Harbor", url: "https://harbor.example.test", fetched_at: null, reachable: false, not_asked: true, scopes: [], skills: [] }] } : undefined,
+    teamSide({ key: "team:harbor", hosted: false, host: "https://harbor.example.test", name: "Harbor" }));
+    await waitFor(() => expect(client.getQueryData(["team-rules-received"])).toBeDefined());
+    await waitFor(() => expect(screen.getByText("Loading skills…")).toBeInTheDocument());
+    expect(screen.queryByText(/Couldn’t reach/)).toBeNull();
+    expect(screen.queryByText("No skills yet")).toBeNull();
+    expect(receivedRecheckMs(client.getQueryData(["team-rules-received"]))).toBe(RECEIVED_RECHECK_MS);
   });
 
   it("UX-FIND-4: a search with no match on a joined team's side says so, with Clear search", async () => {

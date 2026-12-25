@@ -493,8 +493,13 @@ export function SectionListPage({
   const teamFailed = teamSkillsShown && teamSide && (hostedSide ? heldFailed || hostSkills.failed : receivedFailed);
   const retryTeamSkills = () => { if (!hostedSide) { retryReceived(); return; } if (heldFailed) void heldSkills.refetch(); if (hostSkills.failed) hostSkills.retry(); };
   // A joined team whose server can't be reached and that sent nothing yet.
-  const unreachableTeam = teamSide && !hostedSide && teamSkillTiles.length === 0 ? receivedSkills?.teams.find((team) => !team.reachable) : undefined;
-  const empty = !teamFailed && !unreachableTeam && !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  // A joined team with no tiles here: its link ended, it was not asked yet
+  // (still loading), or its server was not reached.
+  const quietTeams = teamSide && !hostedSide && teamSkillTiles.length === 0 ? receivedSkills?.teams ?? [] : [];
+  const linkEndedTeam = quietTeams.find((team) => team.link_ended);
+  const notAskedYet = !linkEndedTeam && quietTeams.some((team) => team.not_asked);
+  const unreachableTeam = linkEndedTeam || notAskedYet ? undefined : quietTeams.find((team) => !team.reachable);
+  const empty = !teamFailed && !unreachableTeam && !linkEndedTeam && !notAskedYet && !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   // Beside the folder tree the lists would only repeat it, so the tree is the
   // list and this side offers a start. The stylesheet picks one by whether the
   // tree is on screen; a team this computer joined has no tree of its pages.
@@ -639,11 +644,12 @@ export function SectionListPage({
           <p>{t(hostedSide ? "rulesSetup.teamSkillsFailed" : "rulesSetup.teamReceivedSkillsFailed")}</p>
           <button type="button" onClick={retryTeamSkills}>{t("pageDetail.retry")}</button>
         </div>
+      ) : linkEndedTeam ? (
+        <p role="status" className="section-list-state">{t("team.joinedLinkEnded", { team: linkEndedTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
+      ) : notAskedYet ? (
+        <p role="status" className="section-list-state">{t("rulesSetup.loadingSkills")}</p>
       ) : unreachableTeam ? (
-        <div role="status" className="section-list-state">
-          <p>{t("rulesSetup.store.teamSkill.unreachableNone", { team: unreachableTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
-          <button type="button" onClick={retryReceived}>{t("pageDetail.retry")}</button>
-        </div>
+        <p role="status" className="section-list-state">{t("rulesSetup.store.teamSkill.unreachableNone", { team: unreachableTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
       ) : showSkillList && <SkillsList pluginSkills={pluginSkills} onOpenPlugin={showPlugin} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup && !teamSide} teamOnly={teamSide}
         team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
       {sections.pending ? (
