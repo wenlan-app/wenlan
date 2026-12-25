@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from ci_runner_retry import classify, is_starved  # noqa: E402
+from ci_runner_retry import RETRIED_EVENTS, UNREADABLE, classify, is_starved, max_retries  # noqa: E402
 
 
 def job(job_id, name, conclusion, *, runner="GitHub Actions 1", steps=3, start="T19:07:00Z", end="T19:10:00Z"):
@@ -147,6 +147,15 @@ class ClassifyTests(unittest.TestCase):
         ]
         self.assertFalse(classify(jobs, {})[0])
 
+    def test_a_job_that_hit_its_own_time_limit_blocks(self):
+        # GitHub reports a timeout as cancelled, like the cascade.
+        jobs = [starved(1, "app-check"), job(2, "macos-nextest (slice:1/3)", "cancelled", end="T20:10:00Z")]
+        self.assertTrue(classify(jobs, {})[0])
+        limit = "The job has exceeded the maximum execution time of 1h0m0s"
+        self.assertFalse(classify(jobs, {2: [limit]})[0])
+        self.assertFalse(classify(jobs, {2: [UNREADABLE]})[0])
+        self.assertTrue(classify(jobs, {1: [UNREADABLE]})[0])
+
     def test_nothing_starved_means_no_retry(self):
         jobs = [job(1, "fmt", "failure"), job(2, "conclusion", "failure")]
         self.assertEqual(classify(jobs, {}), (False, "no job was starved of a runner"))
@@ -158,6 +167,18 @@ class ClassifyTests(unittest.TestCase):
         ]
         self.assertFalse(classify(jobs, {})[0])
         self.assertTrue(classify(jobs, {9: ["was not acquired by Runner of type hosted"]})[0])
+
+
+class RetryLimitTests(unittest.TestCase):
+    def test_runs_a_release_waits_for_are_retried_more(self):
+        release_pr = {"event": "pull_request", "head_branch": "release-please--branches--main"}
+        by_hand = {"event": "workflow_dispatch", "head_branch": "main"}
+        self.assertEqual((max_retries(release_pr), max_retries(by_hand)), (5, 5))
+        self.assertIn("workflow_dispatch", RETRIED_EVENTS)
+
+    def test_every_other_run_keeps_two(self):
+        for event, branch in (("pull_request", "claude/fix"), ("push", "main"), ("workflow_dispatch", "claude/fix")):
+            self.assertEqual(max_retries({"event": event, "head_branch": branch}), 2)
 
 
 if __name__ == "__main__":
