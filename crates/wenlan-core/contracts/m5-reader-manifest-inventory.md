@@ -1175,6 +1175,7 @@ the projection-directory reader.
 | `wenlan memories` | yes | automatic | `none` | subcommand renderer |
 | `wenlan curate` | yes | automatic | `none` | subcommand renderer |
 | `wenlan undo` | yes | automatic | `none` | subcommand renderer |
+| `wenlan fix` | yes | automatic | `none` | subcommand renderer |
 | `wenlan activity` | yes | automatic | `none` | subcommand renderer |
 | `wenlan agents` | yes | automatic | `none` | subcommand renderer |
 | `wenlan spaces` | yes | automatic | `none` | subcommand renderer |
