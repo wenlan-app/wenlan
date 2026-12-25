@@ -1200,7 +1200,7 @@ describe("Main published PageDetail navigation guards", () => {
       await user.click(within(central).getByRole("button", { name: "New page" }));
       expect(screen.queryByTestId("draft-editor")).toBeNull();
       expect(error).toHaveBeenCalledTimes(2);
-      expect(error).toHaveBeenCalledWith("You can’t create pages in this team.");
+      expect(error).toHaveBeenCalledWith("You can’t create pages in this team.", { id: "team-new-page" });
     } finally {
       error.mockRestore();
       localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar");
