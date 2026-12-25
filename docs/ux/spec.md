@@ -31,7 +31,8 @@ You only chat, in the tools you already use. Wenlan keeps what you settled,
 turns it into pages with sources, and gives it to every agent you use. One
 person with several AI tools comes first, then their team.
 
-**What we promise**, and when it counts as kept:
+**What we promise**, and when it counts as kept. These are the goals; "Our
+promises in detail" says where today's product falls short.
 
 1. [`tell-one`](#tell-one) **Tell one agent, and the others know it.** Kept
    when a decision saved from one tool is found, used and cited by another.
@@ -43,19 +44,21 @@ person with several AI tools comes first, then their team.
 4. [`weak-marked`](#weak-marked) **Weak sources are marked.** Kept when you can
    open the source of a cited sentence, and one it does not support is marked.
 5. [`set-once`](#set-once) **Set a rule or skill once, and your other connected
-   tools have it.** Kept when a change in one tool is in the others, and the
-   newest wins when two differ.
+   tools have it.** A rule is how AI should work for you; a skill is saved steps
+   for a task. Kept when a change in one tool is in the others, and the newest
+   wins when two differ.
 6. [`go-back`](#go-back) **You decide what AI may change, and you can go back.**
-   Kept when a locked page changes only after your yes, and any AI change to a
-   page, rule or skill can be seen and undone.
+   Kept when a page you locked changes only after your yes, and any AI change to
+   a page, rule or skill can be seen and undone.
 7. [`your-library`](#your-library) **Your library lives on your computer, and
    goes only where you choose to share it.** Kept when nothing leaves except in
    the ways `docs/PRIVACY.md` lists.
 8. [`team-brain`](#team-brain) **Your team shares one brain, and what's private
-   stays private.** Kept when a teammate's agent finds what you shared and
-   nothing else.
+   stays private.** Kept when a teammate's agent finds what you shared, and
+   nothing you kept private.
 9. [`by-itself`](#by-itself) **It works by itself, and rarely asks you.** Kept
-   when you are asked only for what Wenlan cannot decide or only you may.
+   when saving, finding and syncing need no button, and you are asked only what
+   Wenlan cannot decide or only you may.
 
 **Six stories.** Each names the promises it proves, and the nightly check tries
 it.
@@ -168,7 +171,7 @@ says so (UX-MEM-7) breaks no promise.
 What a person told any of their AI tools is there in the next one. It comes from
 three places together: what Wenlan saved, Claude Code's and Codex's own
 memories, and the pages made from both. Reading those tools' own memories needs
-automatic Steep today.
+automatic Steep today; it should not (Qi-Xuan, 2026-12-24).
 
 - Broken when: the person has to repeat it, the other tool can't find it or
   gives the old answer; with automatic Steep on, also when it sits only in one
@@ -232,8 +235,9 @@ except any deleted or forgotten since.
 #### your-library
 
 Pages are Markdown files and memories a database. The ways out are the person's
-choice: a team or shared folder (only what they share there), GitHub (pages
-published to a repository), an AI tool or web app they connect, a cloud model
+choice: a team or shared folder (only what they share there), a folder that
+syncs their whole library to their own other computers, a code host such as
+GitHub (pages published to a repository), an AI tool or web app they connect, a cloud model
 they pick, automatic Steep, and usage counts, never content, if they turn those
 on. A cloud AI tool sends what it reads to its provider, and we say so.
 
