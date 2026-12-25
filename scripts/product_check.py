@@ -327,8 +327,8 @@ RULE_FILES = {
 }
 
 
-def spreads(s, stale, seconds=200):
-    """Waits (Wenlan looks every two minutes) for a change to spread with nobody asking; `stale` lists where it has not
+def spreads(s, stale, seconds=270):
+    """Waits (Wenlan looks every two minutes, and may need a second look) for a change to spread with nobody asking; `stale` lists where it has not
     arrived. Only then asks for a sync, to tell "slow or stuck" from "never":
     (still missing, whether the sync was needed)."""
     if wait_until(lambda: not stale(), seconds):
@@ -2020,6 +2020,10 @@ def strict(rows):
     return worst([r["status"] for r in rows])
 
 
+def right(result):
+    return result.get("score", 0) + result.get("asked", 0)
+
+
 def got_worse(runs, out):
     """Checks that did better the last time a posted night tried them, that the night
     before still ran, or that count more misses or leaks: the ids of their lines."""
@@ -2048,9 +2052,9 @@ def got_worse(runs, out):
                 fell = c in ran.get(r["setup"], ())
             else:
                 fell = before and (rank.index(j["status"]) < rank.index(before["status"])
-                                   # More questions asked than last time may miss more: that is not worse.
+                                   # New questions may miss more: that is not worse unless fewer were right.
                                    or j.get("score", 1) < before.get("score", 0)
-                                   and j.get("asked", 0) <= before.get("asked", 0))
+                                   and right(j) < right(before))
             if fell:
                 worse.add(c)
     return lines_of(worse)
