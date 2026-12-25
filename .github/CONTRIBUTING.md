@@ -32,8 +32,7 @@ tooling; you do not need them to make a change.
 macOS arm64, Linux (x86_64 + arm64; glibc), or Windows x86_64, with:
 
 - the platform's build tools ([Xcode Command Line Tools](https://developer.apple.com/xcode/resources/) on macOS, MSVC Build Tools on Windows, gcc + make on Linux);
-- [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) and [pnpm](https://pnpm.io/);
-- for the desktop app, [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) on `PATH` (or `CLOUDFLARED_BIN` pointing at it). Wenlan ships it for Remote Access, so `pnpm dev:all`, `pnpm build:all` and `pnpm tauri build` fail without it.
+- [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) and [pnpm](https://pnpm.io/).
 
 The first build takes several minutes while `llama.cpp` compiles.
 macOS Intel is not a supported stock build target: the pinned ONNX Runtime
@@ -62,6 +61,8 @@ cargo build --release -p wenlan -p wenlan-server
 See [app/AGENTS.md](../app/AGENTS.md) for the desktop app's full workflow.
 
 ## Architecture Overview
+
+Start with [ARCHITECTURE.md](../ARCHITECTURE.md): how the parts fit together, where data lives, and what must not break. In short:
 
 - **Shared types**: `crates/wenlan-types` (Apache-2.0). Lightweight wire types shared with `wenlan-mcp` and `wenlan-app` as in-workspace path deps.
 - **Core logic**: `crates/wenlan-core` (Apache-2.0). DB, embeddings, LLM engine, search, knowledge graph, distill cycles, eval. No tauri / no axum dependencies.
