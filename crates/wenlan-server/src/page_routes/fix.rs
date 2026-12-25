@@ -217,7 +217,8 @@ pub(super) async fn fix_with(
         .generate(prompt(&mark, before, &req.text, after, req.note.trim()))
         .await
         .map_err(|error| fix_error(tool_failure(&error), current))?;
-    let answer = marked_answer(&answer, &mark).map_err(|code| fix_error(code, current))?;
+    let answer =
+        marked_answer(&answer, &mark, &req.text).map_err(|code| fix_error(code, current))?;
     let line_after = checked.content[req.end..].split('\n').next().unwrap_or("");
     let line_before = checked.content[..req.start]
         .rsplit('\n')
@@ -458,7 +459,7 @@ fn prompt(mark: &str, before: &str, selected: &str, after: &str, note: &str) -> 
 /// The new text inside the answer's markers. `UNCLEAR` is the model saying
 /// the note is not enough; anything else, or any text outside the markers,
 /// is not an answer, so nothing of it reaches the page.
-fn marked_answer(answer: &str, mark: &str) -> Result<String, Code> {
+fn marked_answer(answer: &str, mark: &str, selected: &str) -> Result<String, Code> {
     let answer = answer.replace("\r\n", "\n");
     let answer = answer.trim();
     let new_text = format!("<<<{mark} NEW TEXT");
@@ -483,7 +484,11 @@ fn marked_answer(answer: &str, mark: &str) -> Result<String, Code> {
         .map(|inner| inner.strip_suffix('\n').unwrap_or(inner))
         .filter(|inner| !inner.contains(mark))
         .ok_or(Code::FixNoAnswer)?;
-    if inner.trim().trim_matches(['*', '_', '.']) == "UNCLEAR" {
+    if inner
+        .trim_start_matches(['*', '_', ' '])
+        .starts_with("UNCLEAR")
+        && !selected.contains("UNCLEAR")
+    {
         return Err(Code::FixNoteUnclear);
     }
     Ok(inner.to_string())
@@ -560,39 +565,46 @@ fn wide(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff)
 }
 
-/// The one word (or wide character) `text` starts with, lower-cased; none
-/// when it starts with anything else.
-fn first_unit(text: &str) -> Option<String> {
-    let first = text.chars().next()?;
-    if wide(first) {
-        return Some(first.to_string());
-    }
-    let word: String = text
-        .chars()
-        .take_while(|c| c.is_alphanumeric() && !wide(*c))
-        .collect();
-    (!word.is_empty()).then(|| word.to_lowercase())
+/// Lower-cased characters, one for one, so places line up.
+fn folded(text: &str) -> Vec<char> {
+    text.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
 }
 
-/// The one word (or wide character) `text` ends with; see [`first_unit`].
-fn last_unit(text: &str) -> Option<String> {
-    let reversed: String = text.chars().rev().collect();
-    first_unit(&reversed).map(|unit| unit.chars().rev().collect())
-}
-
-/// Whether the answer, put in place, reads the word that touches the
-/// stretch twice ("keep the [old logo]" -> "the new logo"): the answer
-/// starts with the word right before the stretch, or ends with the word
-/// right after it, and the stretch itself did not. Only spaces may stand
-/// between that word and the stretch; any other mark between, or a line
-/// end, and nothing is compared.
-fn repeats_neighbours(selected: &str, answer: &str, line_before: &str, line_after: &str) -> bool {
-    let before = last_unit(line_before.trim_end_matches(' '));
-    let after = first_unit(line_after.trim_start_matches(' '));
-    let twice = |touching: Option<String>, of: fn(&str) -> Option<String>| {
-        touching.is_some() && of(answer) == touching && of(selected) != touching
+/// Whether `text` starts with `head` and the match ends at a word edge.
+fn starts_with_words(text: &[char], head: &[char]) -> bool {
+    let edge = match (head.last(), text.get(head.len())) {
+        (Some(last), Some(next)) => {
+            wide(*last) || !last.is_alphanumeric() || wide(*next) || !next.is_alphanumeric()
+        }
+        _ => true,
     };
-    twice(before, first_unit) || twice(after, last_unit)
+    !head.is_empty() && text.starts_with(head) && edge
+}
+
+/// Whether the answer, put in place, reads the words around the stretch
+/// twice ("Keep the [old logo]" -> "the new logo"): it starts with the text
+/// right before the stretch from some word on, or ends with the text right
+/// after it up to some word, and the stretch itself did not. The whole text
+/// up to the stretch must match, so a mark between ("Notion." before
+/// "Notion is slow.") never matches. Source numbers are left out.
+fn repeats_neighbours(selected: &str, answer: &str, line_before: &str, line_after: &str) -> bool {
+    let starts_word = |line: &[char], i: usize| {
+        wide(line[i]) || (line[i].is_alphanumeric() && (i == 0 || !line[i - 1].is_alphanumeric()))
+    };
+    let twice = |line: Vec<char>, answer: Vec<char>, selected: Vec<char>| {
+        (0..line.len()).any(|i| {
+            starts_word(&line, i)
+                && starts_with_words(&answer, &line[i..])
+                && !starts_with_words(&selected, &line[i..])
+        })
+    };
+    let reversed = |text: &str| folded(&text.chars().rev().collect::<String>());
+    let before = trailing_numbers(line_before).0.trim_end();
+    let after = leading_numbers(line_after).0.trim_start();
+    twice(folded(before), folded(answer), folded(selected))
+        || twice(reversed(after), reversed(answer), reversed(selected))
 }
 
 /// Whether `text` ends a sentence: its last mark, past closing brackets,

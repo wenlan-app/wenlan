@@ -508,7 +508,6 @@ async fn a_failed_or_unusable_answer_writes_nothing() {
             Ok("RAW:Sure!\n<<<{mark} NEW TEXT\nThe launch is on Tuesday.\n{mark}>>>"),
             "fix_no_answer",
         ),
-        // The note itself, as the answer.
     ];
     for (answer, code) in cases {
         let model = Fake {
@@ -662,7 +661,7 @@ async fn sources_that_do_not_match_the_numbers_are_refused_before_claude_code() 
 
 #[test]
 fn only_an_answer_inside_the_markers_is_read() {
-    use super::marked_answer as read;
+    let read = |answer: &str, mark: &str| super::marked_answer(answer, mark, "Monday");
     let m = "abc123";
     assert_eq!(
         read("<<<abc123 NEW TEXT\nTuesday\nabc123>>>", m),
@@ -683,9 +682,19 @@ fn only_an_answer_inside_the_markers_is_read() {
         "**UNCLEAR**",
         "abc123 UNCLEAR\nThe note does not say which day.",
         "<<<abc123 NEW TEXT\nUNCLEAR\nabc123>>>",
+        "<<<abc123 NEW TEXT\nUNCLEAR: the note does not say which day.\nabc123>>>",
     ] {
         assert_eq!(read(unclear, m), Err(Code::FixNoteUnclear), "{unclear:?}");
     }
+    // The selection itself has the word: it is text like any other.
+    assert_eq!(
+        super::marked_answer(
+            "<<<abc123 NEW TEXT\nUNCLEAR state\nabc123>>>",
+            m,
+            "UNCLEAR flag"
+        ),
+        Ok("UNCLEAR state".into())
+    );
     for bad in [
         "Tuesday",
         "Unclear: say more.",
@@ -703,6 +712,28 @@ fn an_answer_that_reads_its_neighbours_twice_does_not_fit() {
     // (selected, answer, line before, line after, refused)
     let cases = [
         ("new logo", "the new logo", "Keep the ", " for now.", true),
+        (
+            "old logo",
+            "Keep the new logo",
+            "Keep the ",
+            " for now.",
+            true,
+        ),
+        ("大廳", "我們在主大廳", "我們在", "集合。", true),
+        (
+            "Monday",
+            "The launch is on Tuesday",
+            "The launch is on ",
+            ".",
+            true,
+        ),
+        (
+            "two weeks",
+            "three weeks for now",
+            "Stay ",
+            " for now.",
+            true,
+        ),
         ("two weeks", "two weeks for", "Stay ", " for now.", true),
         ("下午", "在下午", "我們在", "開會。", true),
         ("大廳", "主大廳集", "在", "集合。", true),
