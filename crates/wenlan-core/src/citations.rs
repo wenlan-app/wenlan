@@ -1947,6 +1947,33 @@ pub struct PageAsItStands<'a> {
     pub source_ids: &'a [String],
 }
 
+/// The page's own source order, when a write sends its source list back as
+/// read and its text still uses the page's numbers: at least one paragraph
+/// came back word for word with a number the two orders read differently. A
+/// writer that renumbered the text to match the list is taken at its word.
+fn order_the_text_kept(
+    content: &str,
+    sent: &[String],
+    current: &PageAsItStands<'_>,
+) -> Option<Vec<String>> {
+    if current.source_ids != sent {
+        return None;
+    }
+    let own = source_ids_in_marker_order(sent, current.citations);
+    let old_body = normalize_markers(current.body);
+    let old: std::collections::HashSet<&str> = RE_PARAGRAPH_BREAK.split(&old_body).collect();
+    let content = normalize_markers(content);
+    let kept_numbers = RE_PARAGRAPH_BREAK
+        .split(&content)
+        .filter(|paragraph| old.contains(paragraph))
+        .flat_map(marker_numbers)
+        .any(|marker| {
+            let index = (marker as usize).wrapping_sub(1);
+            sent.get(index) != own.get(index)
+        });
+    kept_numbers.then_some(own)
+}
+
 /// Which cited paragraphs of a write are carried over unchanged from the
 /// page as it stands.
 struct CarriedCitations {
@@ -2068,12 +2095,11 @@ pub async fn check_write_citations_keeping(
         }));
     }
     // A page can list its sources in another order than its text numbers
-    // them. Sent back as read, `[n]` still means what the text meant.
+    // them. A write that keeps those numbers still means what the text meant.
     let sent = source_ids;
     let own_order = current
         .as_ref()
-        .filter(|current| current.source_ids == sent)
-        .map(|current| source_ids_in_marker_order(sent, current.citations));
+        .and_then(|current| order_the_text_kept(content, sent, current));
     let source_ids = own_order.as_deref().unwrap_or(sent);
     let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
@@ -5327,5 +5353,28 @@ mod tests {
         );
         // Without citation records, the ids the page was written with decide.
         assert_eq!(order(&["d", "b"], &[]), ["d", "b", "a", "c"]);
+    }
+
+    #[test]
+    fn the_pages_own_order_counts_only_while_its_numbers_are_kept() {
+        let ids = ["b", "a", "c"].map(String::from);
+        let citations = [
+            sentence_reference(1, 1, "a"),
+            sentence_reference(2, 2, "b"),
+            sentence_reference(3, 3, "c"),
+        ];
+        let page = PageAsItStands {
+            body: "Apples [1].\n\nBears [2].\n\nCats [3].",
+            citations: &citations,
+            source_ids: &ids,
+        };
+        let read = |text: &str| order_the_text_kept(text, &ids, &page);
+        assert_eq!(
+            read("New.\n\nApples [1].\n\nMore cats [3].").unwrap(),
+            ["a", "b", "c"]
+        );
+        // Renumbered to match the list: `[3]` is the same either way.
+        assert_eq!(read("Apples [2].\n\nBears [1].\n\nCats [3]."), None);
+        assert!(order_the_text_kept("Apples [1].", &ids[..2], &page).is_none());
     }
 }

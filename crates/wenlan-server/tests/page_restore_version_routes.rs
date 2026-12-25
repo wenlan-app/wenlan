@@ -524,4 +524,23 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
         before.citations[1].cited_digest
     );
     assert_eq!(last_entry(&db, &id).await.edited_by, "agent_refresh");
+
+    // On a locked page the same change waits, and lands when it is accepted.
+    assert!(db.set_page_review_required(&id, true).await.unwrap());
+    let again = asked.replace("the new page.", "the newest page.\n\nOld notes follow.");
+    let request = json!({
+        "content": again,
+        "source_memory_ids": landed.source_memory_ids,
+        "expected_version": landed.version,
+    });
+    let (status, body) = call(&router, Method::PUT, &uri, Some(request), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card = body["revision_card_id"].as_str().expect("a card waits");
+    let accept = format!("/api/memory/revision/{card}/accept");
+    let (status, body) = call(&router, Method::POST, &accept, None, Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let accepted = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(accepted.content, again);
+    assert_eq!(accepted.citations[0].locator, landed.citations[0].locator);
+    assert_eq!(accepted.citations[1].locator, landed.citations[1].locator);
 }

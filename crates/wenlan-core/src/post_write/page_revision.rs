@@ -346,11 +346,18 @@ pub(super) async fn accept_page_revision_card_with_edit(
     } else if citation_snapshots.is_empty() {
         None
     } else {
-        match crate::citations::check_write_citations(
+        // Read the same way as when the card was made: against the page the
+        // write read, whose untouched sentences keep their records.
+        match crate::citations::check_write_citations_keeping(
             db,
             &card.content,
             &source_memory_ids,
             &citation_scope,
+            Some(crate::citations::PageAsItStands {
+                body: &current.content,
+                citations: &current.citations,
+                source_ids: &current.source_memory_ids,
+            }),
         )
         .await?
         {
