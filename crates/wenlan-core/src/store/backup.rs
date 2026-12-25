@@ -155,11 +155,17 @@ fn named_blobs(value: &serde_json::Value, skill: bool, into: &mut HashMap<String
             items.iter().for_each(|item| named_blobs(item, skill, into));
         }
         serde_json::Value::Object(fields) => {
+            // Windows writes some of these paths with backslashes.
+            let in_a_skill = |path: &str| path.replace('\\', "/").contains("/skills/");
+            // A change that did not finish names its file beside its versions.
+            let skill = skill
+                || fields
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(in_a_skill);
             for (key, item) in fields {
-                let skill = skill
-                    || key == "skills"
-                    || key == "flowed_skill_updates"
-                    || key.contains("/skills/");
+                let skill =
+                    skill || key == "skills" || key == "flowed_skill_updates" || in_a_skill(key);
                 named_blobs(item, skill, into);
             }
         }
