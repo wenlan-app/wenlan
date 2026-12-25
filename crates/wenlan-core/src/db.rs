@@ -120,7 +120,6 @@ mod scoped_entities;
 mod scoped_pages;
 pub mod sentence_history;
 pub use citation_sources::{CitationSource, CitationSourceSnapshot};
-pub(crate) use sentence_history::CitationFence;
 
 pub(crate) struct PageSpaceWriteContext<'a> {
     pub page_id: &'a str,

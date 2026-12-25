@@ -84,7 +84,7 @@ describe("ThisSentence", () => {
   it("UX-WHO-4: a sentence nobody has read the source of can be rechecked, and an unread source is never called backed", async () => {
     renderIt(sentence({ evidence: "unevaluated", weak: [] }));
     fireEvent.click(screen.getByRole("button", { name: "Ask AI to recheck" }));
-    expect(await screen.findByText(/^Not read yet/)).toBeTruthy();
+    expect(await screen.findByText(/^Not checked:/)).toBeTruthy();
     expect(screen.queryByText("Rechecked. Its source backs it.")).toBeNull();
   });
 

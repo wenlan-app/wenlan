@@ -87,7 +87,7 @@ async fn citation_snapshot_late_body_and_exact_file_kind_are_supported() {
     let citations: Vec<wenlan_types::pages::PageCitation> = serde_json::from_str(&json).unwrap();
     assert_eq!(citations[0].source_kind, "memory");
     assert_eq!(citations[0].locator, "zotero::paper");
-    assert_eq!(citations[0].status, "verified");
+    assert!(citations[0].shares_words());
     assert_eq!(snapshots[0].chunk_count, 2);
     assert_eq!(
         citations[0].cited_digest.as_deref(),
@@ -149,7 +149,7 @@ async fn citation_snapshot_saved_memory_checks_later_chunks_without_borrowing_ro
         let citations: Vec<wenlan_types::pages::PageCitation> =
             serde_json::from_str(&citations_json).unwrap();
         assert_eq!(citations.len(), 1);
-        assert_eq!(citations[0].status, "verified");
+        assert!(citations[0].shares_words());
         assert_eq!(citations[0].source_kind, "memory");
         assert_eq!(citations[0].locator, locator);
         assert_eq!(snapshots.len(), 1);
@@ -672,9 +672,7 @@ async fn citation_snapshot_twenty_long_sources_record_bounded_window_timing() {
     let citations: Vec<wenlan_types::pages::PageCitation> =
         serde_json::from_str(&citations_json).unwrap();
     assert_eq!(citations.len(), 22);
-    assert!(citations
-        .iter()
-        .all(|citation| citation.status == "verified"));
+    assert!(citations.iter().all(|citation| citation.shares_words()));
     for (i, citation) in citations.iter().take(20).enumerate() {
         assert_eq!(citation.locator, ids[i]);
     }
@@ -1102,7 +1100,7 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
         serde_json::from_str(&citations_json).unwrap();
     assert_eq!(citations.len(), 2);
     assert_eq!(citations[0].locator, "zotero::paper");
-    assert_eq!(citations[0].status, "verified");
+    assert!(citations[0].shares_words());
     assert_eq!(
         serde_json::to_value(&citations[1]).unwrap(),
         serde_json::to_value(&moved).unwrap()

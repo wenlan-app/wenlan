@@ -6,29 +6,51 @@ use crate::llm_provider::LlmBackend;
 use std::sync::Arc;
 
 /// A reader that finds a sentence in its source only word for word.
-pub(crate) struct Reader {
-    pub(crate) name: &'static str,
+pub(crate) struct Reader<'a> {
+    name: &'static str,
+    backend: LlmBackend,
+    /// Says yes to everything, quoting the source it was shown.
+    agrees: bool,
+    /// A source of the page changes while the reader is reading.
+    meanwhile: Option<&'a MemoryDB>,
+}
+
+impl Reader<'_> {
+    pub(crate) fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            backend: LlmBackend::Api,
+            agrees: false,
+            meanwhile: None,
+        }
+    }
 }
 
 #[async_trait::async_trait]
-impl LlmProvider for Reader {
+impl LlmProvider for Reader<'_> {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if let Some(db) = self.meanwhile {
+            db.execute_batch_for_test(
+                "UPDATE pages SET source_revision = COALESCE(source_revision, 0) + 1",
+            )
+            .await;
+        }
         let (sentence, source) = request
             .user_prompt
             .strip_prefix("SENTENCE:\n")
             .and_then(|rest| rest.split_once("\n\nSOURCE:\n"))
             .expect("the asked-for prompt");
         let sentence = sentence.trim_end_matches('.');
-        let quote = if source.contains(sentence) {
-            sentence
-        } else {
-            "NONE"
+        let quote = match source.contains(sentence) {
+            _ if self.agrees => source,
+            true => sentence,
+            false => "NONE",
         };
-        let backed = quote != "NONE";
-        Ok(
-            serde_json::json!({"facts": [{"fact": sentence, "quote": quote}], "backed": backed})
-                .to_string(),
-        )
+        Ok(serde_json::json!({
+            "facts": [{"fact": sentence, "quote": quote}],
+            "backed": quote != "NONE"
+        })
+        .to_string())
     }
     fn is_available(&self) -> bool {
         true
@@ -40,7 +62,7 @@ impl LlmProvider for Reader {
         self.name.into()
     }
     fn backend(&self) -> LlmBackend {
-        LlmBackend::OnDevice
+        self.backend
     }
     fn kind(&self) -> &'static str {
         "test"
@@ -68,6 +90,8 @@ fn a_yes_counts_only_when_every_quote_is_in_the_source() {
     assert!(!one("alarm is armed at 2", source) && !one("larm", source));
     assert!(!one("every night ... The alarm", source));
     assert!(one("下午三點", "會議改到下午三點開始"));
+    assert!(!one("costs 3", "It costs 3.5 euros.") && one("costs 3", "It costs 3."));
+    assert!(!one("None.", "None of them left."));
     assert!(!one("NONE", source) && !one("", source) && !one("...", source));
     let none = r#"{"facts":[],"backed":true}"#;
     assert!(!read(none, &[source]).unwrap().backed);
@@ -145,6 +169,14 @@ async fn statuses(db: &MemoryDB) -> Vec<String> {
     page.citations.into_iter().map(|c| c.status).collect()
 }
 
+async fn check(db: &MemoryDB, judge: &Reader<'_>) -> Vec<Result<bool, WenlanError>> {
+    let mut done = Vec::new();
+    for unit in crate::authorship::sentence_units(BODY) {
+        done.push(check_sentence_sources(db, "p", &unit.hash, judge).await);
+    }
+    done
+}
+
 /// The words of a sentence and of its opposite are the same, so shared words
 /// alone must never be shown as a check.
 #[tokio::test]
@@ -154,99 +186,59 @@ async fn a_sentence_that_says_the_opposite_of_its_source_is_never_checked() {
             .await;
     assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
 
-    let judge = Reader { name: "honest" };
-    let mut round = SourceCheckRound::default();
-    while run_source_check_turn(&db, &judge, &mut round)
-        .await
-        .unwrap()
-        != SourceCheckTurn::Idle
-    {}
+    check(&db, &Reader::new("honest")).await;
     assert_eq!(statuses(&db).await, ["verified", "unverified"]);
     let stored = db.get_page("p").await.unwrap().unwrap().citations;
-    assert_eq!(
-        stored[0].checked_by.as_deref(),
-        Some("honest/source-quotes-v1")
-    );
+    let by = stored[0].checked_by.as_deref();
+    assert_eq!(by, Some("honest/source-quotes-v1"));
     assert!(!stored[1].disproven, "not confirmed is not wrong");
-}
-
-/// Says yes to everything, quoting the source it was shown.
-struct Agrees;
-
-#[async_trait::async_trait]
-impl LlmProvider for Agrees {
-    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        let source = request.user_prompt.split("SOURCE:\n").last().unwrap();
-        Ok(
-            serde_json::json!({"facts": [{"fact": "f", "quote": source}], "backed": true})
-                .to_string(),
-        )
-    }
-    fn is_available(&self) -> bool {
-        true
-    }
-    fn name(&self) -> &str {
-        "agrees"
-    }
-    fn model_id(&self) -> String {
-        "agrees".into()
-    }
-    fn backend(&self) -> LlmBackend {
-        LlmBackend::OnDevice
-    }
-    fn kind(&self) -> &'static str {
-        "test"
-    }
+    assert_eq!(stored[0].scope, "sentence", "it was judged alone");
 }
 
 #[tokio::test]
-async fn a_model_that_backs_the_opposite_sentence_checks_nothing() {
-    let (db, _dir) = page("The alarm is armed every night, not on Sundays.").await;
-    let mut round = SourceCheckRound::default();
-    while run_source_check_turn(&db, &Agrees, &mut round)
-        .await
-        .unwrap()
-        != SourceCheckTurn::Idle
-    {}
-    assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
+async fn two_rechecks_at_once_keep_both_answers() {
+    let (db, _dir) =
+        page("The alarm is armed every night. The alarm is not armed on Sundays.").await;
+    let units = crate::authorship::sentence_units(BODY);
+    let judge = Reader::new("both");
+    let one =
+        |at: usize| crate::sentences::recheck_sentence(&db, "p", &units[at].hash, Some(&judge));
+    let (first, second) = tokio::join!(one(0), one(1));
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(statuses(&db).await, ["verified", "verified"]);
 }
 
-/// Changes another citation while the model is reading.
-struct Meanwhile<'a>(&'a MemoryDB);
-
-#[async_trait::async_trait]
-impl LlmProvider for Meanwhile<'_> {
-    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
-        self.0
-            .execute_batch_for_test(
-                "UPDATE pages SET source_revision = COALESCE(source_revision, 0) + 1",
-            )
-            .await;
-        Reader { name: "meanwhile" }.generate(request).await
-    }
-    fn is_available(&self) -> bool {
-        true
-    }
-    fn name(&self) -> &str {
-        "meanwhile"
-    }
-    fn model_id(&self) -> String {
-        "meanwhile".into()
-    }
-    fn backend(&self) -> LlmBackend {
-        LlmBackend::OnDevice
-    }
-    fn kind(&self) -> &'static str {
-        "test"
+#[tokio::test]
+async fn a_model_that_may_not_decide_changes_nothing() {
+    let (db, _dir) = page("The alarm is armed every night, not on Sundays.").await;
+    let on_device = Reader {
+        backend: LlmBackend::OnDevice,
+        ..Reader::new("local")
+    };
+    let agrees = Reader {
+        agrees: true,
+        ..Reader::new("agrees")
+    };
+    for judge in [on_device, agrees] {
+        check(&db, &judge).await;
+        assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
     }
 }
 
 #[tokio::test]
 async fn a_late_answer_does_not_land_on_changed_sources() {
     let (db, _dir) = page("The alarm is armed every night, not on Sundays.").await;
-    let mut round = SourceCheckRound::default();
-    let late = check_page_sources(&db, "p", &Meanwhile(&db), None, &mut round).await;
-    assert!(matches!(late, Err(WenlanError::Conflict(_))), "{late:?}");
+    let judge = Reader {
+        meanwhile: Some(&db),
+        ..Reader::new("meanwhile")
+    };
+    let late = check(&db, &judge).await;
+    assert!(
+        late.iter()
+            .all(|done| matches!(done, Err(WenlanError::Conflict(_)))),
+        "{late:?}"
+    );
     assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
 }
 

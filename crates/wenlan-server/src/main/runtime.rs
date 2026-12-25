@@ -596,15 +596,17 @@ pub(super) async fn register_optional_runtime_workers(
                 return;
             }
 
+            // Before a page can show it: "checked" used to mean shared words.
+            {
+                let _maintenance_guard = maintenance_for_reconcile.begin_background().await;
+                if let Err(error) = db_for_reconcile.uncheck_word_matches().await {
+                    tracing::warn!("[source-check] could not put old citations back: {error}");
+                }
+            }
+
             let mut backlog_complete = false;
             let mut completion_logged = false;
             let mut last_error = None;
-            // Pages whose citations no model has read yet (`source_check`).
-            let mut source_round = wenlan_core::source_check::SourceCheckRound::default();
-            let mut next_source_check = std::time::Instant::now();
-            if let Err(error) = db_for_reconcile.uncheck_word_matches().await {
-                tracing::warn!("[source-check] could not put old citations back: {error}");
-            }
             loop {
                 // The on-device model may finish loading after this worker has
                 // started. Re-snapshot every turn and end the read guard before
@@ -633,46 +635,19 @@ pub(super) async fn register_optional_runtime_workers(
                     let promotion = if let Some(provider) = truth_provider
                         .filter(|_| wenlan_core::config::load_config().background_ai_enabled())
                     {
-                        let promotion_provider = provider.clone();
                         // Dropping this future on shutdown prevents the worker
                         // from making any later writes. The durable lease is
                         // intentionally left for a later process to reclaim.
-                        let promotion = Some(tokio::select! {
+                        Some(tokio::select! {
                             biased;
                             _ = lifecycle::wait_for_shutdown(reconcile_shutdown.clone()) => {
                                 return Ok::<_, wenlan_core::WenlanError>((enqueued, pass, None));
                             }
                             result = db_for_reconcile.run_page_linked_truth_promotion_turn(
-                                promotion_provider.as_ref(),
+                                provider.as_ref(),
                                 "wenlan-server-truth-maintenance",
                             ) => result,
-                        }?);
-                        if next_source_check <= std::time::Instant::now() {
-                            let turn = tokio::select! {
-                                biased;
-                                _ = lifecycle::wait_for_shutdown(reconcile_shutdown.clone()) => {
-                                    return Ok((enqueued, pass, None));
-                                }
-                                turn = wenlan_core::source_check::run_source_check_turn(
-                                    &db_for_reconcile,
-                                    provider.as_ref(),
-                                    &mut source_round,
-                                ) => turn,
-                            };
-                            match turn {
-                                Ok(wenlan_core::source_check::SourceCheckTurn::Worked) => {}
-                                Ok(wenlan_core::source_check::SourceCheckTurn::Idle) => {
-                                    next_source_check = std::time::Instant::now()
-                                        + std::time::Duration::from_secs(30);
-                                }
-                                Err(error) => {
-                                    tracing::warn!("[source-check] {error}");
-                                    next_source_check = std::time::Instant::now()
-                                        + std::time::Duration::from_secs(30);
-                                }
-                            }
-                        }
-                        promotion
+                        }?)
                     } else {
                         None
                     };

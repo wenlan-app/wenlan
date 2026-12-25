@@ -2298,7 +2298,7 @@ mod tests {
         };
         page.content = body;
         page.citations = serde_json::from_str(&citations_json).unwrap();
-        assert_eq!(page.citations[0].status, "verified");
+        assert!(page.citations[0].shares_words());
         assert!(growth_sources(&db, &page, id, text, Some(1))
             .await
             .unwrap()

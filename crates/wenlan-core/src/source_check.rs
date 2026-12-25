@@ -12,16 +12,17 @@
 //! so a page says "not confirmed", never "wrong".
 //!
 //! A stored citation without `checked_by` waits: "not checked yet", or "not
-//! confirmed" when it does not even share its source's words. The daemon reads
-//! them a few at a time in the background ([`run_source_check_turn`]).
+//! confirmed" when it does not even share its source's words. The on-device
+//! model never decides: on the same sentences it passed 17 of 53 that their
+//! source does not back.
 
 use std::collections::{HashMap, HashSet};
 
 use wenlan_types::pages::{Page, PageCitation};
 
-use crate::db::{CitationFence, CitationSource, CitationSourceSnapshot, MemoryDB};
+use crate::db::{CitationSource, CitationSourceSnapshot, MemoryDB};
 use crate::error::WenlanError;
-use crate::llm_provider::{LlmError, LlmProvider, LlmRequest};
+use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
 use crate::sentences::{load_page, occurrence_units};
 
 /// Changes with the prompt or with how its answer is read, so a later version
@@ -75,10 +76,15 @@ fn show(sentence: &str, sources: &[&CitationSource]) -> Vec<String> {
 fn plain(text: &str) -> (String, Vec<bool>) {
     let (mut plain, mut edges) = (String::new(), Vec::new());
     let mut edge = true;
-    for c in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         let word = c.is_alphanumeric();
         // Chinese and Japanese put no space between words.
         let spaced = word && !matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}');
+        // "3" is not in "3.5", nor "10" in "10,000".
+        let inside = matches!(c, '.' | ',')
+            && plain.ends_with(|c: char| c.is_ascii_digit())
+            && chars.peek().is_some_and(char::is_ascii_digit);
         if c.is_whitespace() || "*`\"'“”‘’「」『』".contains(c) {
             edge = true;
             continue;
@@ -86,8 +92,8 @@ fn plain(text: &str) -> (String, Vec<bool>) {
         let start = plain.len();
         plain.extend(c.to_lowercase());
         edges.resize(plain.len(), false);
-        edges[start] = edge || !spaced;
-        edge = !spaced;
+        edges[start] = edge || !(spaced || inside);
+        edge = !(spaced || inside);
     }
     edges.push(true);
     (plain, edges)
@@ -136,9 +142,10 @@ fn verdict(raw: &str, shown: &[String]) -> Option<Verdict> {
     let mut backed = answer.backed && !answer.facts.is_empty();
     for fact in answer.facts {
         let quote = fact.quote.unwrap_or_default();
+        let none = plain(&quote).0.trim_end_matches('.') == "none";
         let mut found = false;
         for (used, text) in used.iter_mut().zip(&texts) {
-            if quote.trim() != "NONE" && holds(text, &quote) {
+            if !none && holds(text, &quote) {
                 *used = true;
                 found = true;
             }
@@ -172,10 +179,11 @@ async fn ask(
 }
 
 /// The model and prompt a verdict is stored under. `None` for a model that
-/// cannot be named or is not there.
+/// may not decide: the on-device one, one without a name, or one not there.
 fn checked_by(judge: &dyn LlmProvider) -> Option<String> {
     let model = judge.model_id();
-    (judge.is_available() && !model.trim().is_empty()).then(|| format!("{model}/{PROMPT_VERSION}"))
+    let may = judge.is_available() && judge.backend() != LlmBackend::OnDevice;
+    (may && !model.trim().is_empty()).then(|| format!("{model}/{PROMPT_VERSION}"))
 }
 
 /// Sentences no source check may get wrong: a model that says yes to the
@@ -209,8 +217,11 @@ async fn can_check(judge: &dyn LlmProvider, name: &str) -> Result<bool, LlmError
     }
     for (sentence, source, backed) in PROBES {
         let shown = [source.to_string()];
-        let answer = ask(judge, sentence, &shown).await?;
-        if answer.map(|verdict| verdict.confirms(0)) != Some(backed) {
+        let Some(verdict) = ask(judge, sentence, &shown).await? else {
+            log::warn!("[source-check] {name} gave an unreadable answer to a test sentence");
+            return Ok(false);
+        };
+        if verdict.confirms(0) != backed {
             log::warn!("[source-check] {name} fails a test sentence, so it checks no page");
             decided(Some(false));
             return Ok(false);
@@ -247,18 +258,9 @@ async fn read_sentence(
     if !can_check(judge, &by).await.map_err(failed)? {
         return Ok(false);
     }
-    let verdict = match ask(judge, sentence, &shown).await {
-        Ok(Some(verdict)) => verdict,
-        Ok(None) => {
-            log::warn!("[source-check] {by} gave an unreadable answer");
-            return Ok(false);
-        }
-        // This sentence is too much for the model; asking again changes nothing.
-        Err(error @ (LlmError::Timeout | LlmError::InputContextTooLarge { .. })) => {
-            log::warn!("[source-check] {by}: {error}");
-            return Ok(false);
-        }
-        Err(error) => return Err(failed(error)),
+    let Some(verdict) = ask(judge, sentence, &shown).await.map_err(failed)? else {
+        log::warn!("[source-check] {by} gave an unreadable answer");
+        return Ok(false);
     };
     let confirmed: Vec<(String, bool)> = locators
         .iter()
@@ -274,6 +276,8 @@ async fn read_sentence(
         citation.status = if yes { "verified" } else { "unverified" }.into();
         citation.disproven &= !yes;
         citation.checked_by = Some(by.clone());
+        // It was judged alone, so it stands while its own text does.
+        citation.scope = "sentence".into();
         citation.cited_version = Some(source.snapshot.version);
         citation.cited_digest = Some(source.snapshot.text_digest.clone());
     }
@@ -307,27 +311,14 @@ async fn readable_sources(
     Ok(sources)
 }
 
-/// What this process could not decide: the source is gone, or the model could
-/// not say. Tried again after a restart, when the page's citations or the
-/// source change, or with another model.
-#[derive(Default)]
-pub struct SourceCheckRound {
-    pages: HashSet<(String, CitationFence, String)>,
-    /// Page, sentence, the digests of its sources, and the model.
-    sentences: HashSet<(String, String, Vec<String>, String)>,
-}
-
-/// Read the sources of the first waiting sentence of a page that can be
-/// decided, or of the sentence `only`, waiting or not. One at a time: each is
-/// a model call, and maintenance a person asked for waits for the turn to end.
-/// Returns whether one was decided. A page that changed meanwhile keeps its
-/// new text and is read again later.
-pub(crate) async fn check_page_sources(
+/// Read the sources of one sentence of a page now and store what the model
+/// said. Returns whether it could be decided. A page, source or citation that
+/// changed meanwhile keeps its new state (`Conflict`).
+pub(crate) async fn check_sentence_sources(
     db: &MemoryDB,
     page_id: &str,
+    sentence_hash: &str,
     judge: &dyn LlmProvider,
-    only: Option<&str>,
-    round: &mut SourceCheckRound,
 ) -> Result<bool, WenlanError> {
     // Taken first: anything that changes after it refuses the late answer.
     let Some(fence) = db.citation_fence(page_id).await? else {
@@ -335,107 +326,44 @@ pub(crate) async fn check_page_sources(
     };
     let page = load_page(db, page_id).await?;
     let units = crate::authorship::sentence_units(&page.content);
+    let Some(at) = units.iter().position(|unit| unit.hash == sentence_hash) else {
+        return Ok(false);
+    };
     let owners = occurrence_units(&page.content, &units);
     let mut citations = page.citations.clone();
-    for (at, unit) in units.iter().enumerate() {
-        if only.is_some_and(|hash| hash != unit.hash) {
-            continue;
-        }
-        let targets: Vec<usize> = citations
-            .iter()
-            .enumerate()
-            .filter(|(_, citation)| {
-                let owner = (citation.occurrence as usize)
-                    .checked_sub(1)
-                    .and_then(|index| owners.get(index));
-                !citation.historical && owner == Some(&Some(at))
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let waiting = targets
-            .iter()
-            .any(|&index| citations[index].checked_by.is_none());
-        if targets.is_empty() || !(waiting || only.is_some()) {
-            continue;
-        }
-        let cited: Vec<&PageCitation> = targets.iter().map(|&index| &citations[index]).collect();
-        let sources = readable_sources(db, &page, &cited).await?;
-        let mut digests: Vec<String> = sources
-            .values()
-            .map(|source| source.snapshot.text_digest.clone())
-            .collect();
-        digests.sort();
-        let attempt = (
-            page_id.to_string(),
-            unit.hash.clone(),
-            digests,
-            judge.model_id(),
-        );
-        if round.sentences.contains(&attempt) {
-            continue;
-        }
-        let sentence = crate::citations::strip_markers(&unit.text);
-        if !read_sentence(judge, &sentence, &mut citations, &targets, &sources).await? {
-            round.sentences.insert(attempt);
-            continue;
-        }
-        let snapshots: Vec<CitationSourceSnapshot> = sources
-            .into_values()
-            .map(|source| source.snapshot)
-            .collect();
-        let json = serde_json::to_string(&citations)?;
-        if !db
-            .set_page_citations_at_page_version(
-                page_id,
-                &json,
-                page.version,
-                &snapshots,
-                Some(&fence),
-            )
-            .await?
-        {
-            return Err(WenlanError::Conflict(format!(
-                "page {page_id} changed during the source check"
-            )));
-        }
-        return Ok(true);
+    let targets: Vec<usize> = citations
+        .iter()
+        .enumerate()
+        .filter(|(_, citation)| {
+            let owner = (citation.occurrence as usize)
+                .checked_sub(1)
+                .and_then(|index| owners.get(index));
+            !citation.historical && owner == Some(&Some(at))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let cited: Vec<&PageCitation> = targets.iter().map(|&index| &citations[index]).collect();
+    let sources = readable_sources(db, &page, &cited).await?;
+    let sentence = crate::citations::strip_markers(&units[at].text);
+    if targets.is_empty()
+        || !read_sentence(judge, &sentence, &mut citations, &targets, &sources).await?
+    {
+        return Ok(false);
     }
-    Ok(false)
-}
-
-/// What one background turn did.
-#[derive(Debug, PartialEq, Eq)]
-pub enum SourceCheckTurn {
-    /// No page has a citation left to read.
-    Idle,
-    /// A sentence was read, or a page turned out to have none left.
-    Worked,
-}
-
-/// Read the sources of one waiting sentence. An error is the model's or the
-/// database's, not the page's: wait before the next turn.
-pub async fn run_source_check_turn(
-    db: &MemoryDB,
-    judge: &dyn LlmProvider,
-    round: &mut SourceCheckRound,
-) -> Result<SourceCheckTurn, WenlanError> {
-    let next = db
-        .pages_with_unread_citations()
+    let snapshots: Vec<CitationSourceSnapshot> = sources
+        .into_values()
+        .map(|source| source.snapshot)
+        .collect();
+    let json = serde_json::to_string(&citations)?;
+    if !db
+        .set_page_citations_at_page_version(page_id, &json, page.version, &snapshots, Some(&fence))
         .await?
-        .into_iter()
-        .map(|(id, fence)| (id, fence, judge.model_id()))
-        .find(|page| !round.pages.contains(page));
-    let Some(page) = next else {
-        return Ok(SourceCheckTurn::Idle);
-    };
-    match check_page_sources(db, &page.0, judge, None, round).await {
-        Ok(true) | Err(WenlanError::Conflict(_)) => {}
-        Ok(false) => {
-            round.pages.insert(page);
-        }
-        Err(error) => return Err(error),
+    {
+        return Err(WenlanError::Conflict(format!(
+            "page {page_id} changed during the source check"
+        )));
     }
-    Ok(SourceCheckTurn::Worked)
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -962,7 +962,7 @@ async fn citations_record_the_cited_version_and_go_stale_only_when_the_text_chan
     let restored = recheck_sentence(&db, "c", &hash, None).await.unwrap();
     assert_eq!(restored.sentence.evidence, EvidenceState::Unevaluated);
     assert_eq!(restored.sentence.weak, []);
-    let judge = crate::source_check::tests::Reader { name: "recheck" };
+    let judge = crate::source_check::tests::Reader::new("recheck");
     let restored = recheck_sentence(&db, "c", &hash, Some(&judge))
         .await
         .unwrap();

@@ -14,7 +14,7 @@ A tracked source change marks dependent pages stale, advances their source revis
 
 **When a page is written**, a quick word comparison (below) decides whether the draft is kept. It cannot tell a sentence from its opposite, so passing it never shows a sentence as checked: the sentence says "source not checked yet". A sentence that does not even share its source's words says "not confirmed by its source".
 
-**In the background**, when the on-device model is set up and background AI is on, a model reads the source of each waiting sentence, splits the sentence into facts, and copies the source's own words for each. Wenlan then looks those words up in the source. Only when every fact has words that are really there does the sentence say "source checked" (`verified`); otherwise it says "not confirmed by its source" (`unverified`). A model that gets a set of test sentences wrong, such as a sentence and its opposite, checks nothing. "Ask AI to recheck" under Info does the same for one sentence at once. Without an on-device model, sentences stay "not checked yet".
+**When a model reads the source.** "Ask AI to recheck" under Info has your chosen AI model read the source, split the sentence into facts, and copy the source's own words for each. Wenlan then looks those words up in the source. Only when every fact has words that are really there does the sentence say "source checked" (`verified`); otherwise it says "not confirmed by its source" (`unverified`). A model that gets a set of test sentences wrong, such as a sentence and its opposite, checks nothing. Neither does the on-device model: in our tests it accepted too many wrong sentences.
 
 ## What the word comparison does
 

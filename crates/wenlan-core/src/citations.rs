@@ -640,9 +640,12 @@ pub(crate) fn citation_claim_groups(
         let span = ascii.iter().rposition(|span| span.0 <= at).unwrap_or(0);
         let entry = across.entry(span).or_default();
         entry.0.insert(owner);
-        entry.1 |= citations
-            .iter()
-            .any(|c| c.occurrence as usize == index + 1 && c.shares_words() && c.score < 0.5);
+        entry.1 |= citations.iter().any(|c| {
+            c.occurrence as usize == index + 1
+                && c.checked_by.is_none()
+                && c.shares_words()
+                && c.score < 0.5
+        });
     }
     if across
         .values()
@@ -2237,7 +2240,7 @@ pub(crate) const SOURCE_CHANGED_NOTE: &str =
     "A source this page cites was archived or changed. Open the page and review those lines.";
 
 /// The citation line a person reads on a page's history: how many citations
-/// share words with their source, do not, or wait to be checked, then one note.
+/// share words with their source, are not confirmed by it, or wait to be checked, then one note.
 pub(crate) fn plain_citation_summary(
     verified: usize,
     unverified: usize,
@@ -2245,7 +2248,7 @@ pub(crate) fn plain_citation_summary(
     note: &str,
 ) -> String {
     format!(
-        "{verified} share words with their source, {unverified} do not, {unchecked} not checked yet. {note}"
+        "{verified} share words with their source, {unverified} not confirmed by it, {unchecked} not checked yet. {note}"
     )
 }
 

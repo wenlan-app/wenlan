@@ -486,7 +486,10 @@ impl MemoryDB {
             }
         }
         drop(rows);
+        drop(conn);
         for (id, before, after) in &old {
+            // Taken per page, so other work gets its turn on a large library.
+            let conn = self.conn.lock().await;
             conn.execute(
                 "UPDATE pages SET citations = ?3 WHERE id = ?1 AND citations = ?2",
                 libsql::params![id.as_str(), before.as_str(), after.as_str()],
@@ -495,38 +498,6 @@ impl MemoryDB {
             .map_err(&failed)?;
         }
         Ok(old.len())
-    }
-
-    /// Active pages with a citation nobody has read the source of, newest
-    /// change first.
-    pub(crate) async fn pages_with_unread_citations(
-        &self,
-    ) -> Result<Vec<(String, CitationFence)>, WenlanError> {
-        let conn = self.conn.lock().await;
-        let failed = db_error("pages_with_unread_citations");
-        let mut rows = conn
-            .query(
-                "SELECT id, citations, COALESCE(source_revision, 0) FROM pages
-                  WHERE status = 'active' AND json_valid(citations) AND EXISTS (
-                          SELECT 1 FROM json_each(pages.citations) AS cited
-                           WHERE json_extract(cited.value, '$.checked_by') IS NULL
-                             AND COALESCE(json_extract(cited.value, '$.historical'), 0) = 0)
-                  ORDER BY last_modified DESC, id",
-                (),
-            )
-            .await
-            .map_err(&failed)?;
-        let mut pages = Vec::new();
-        while let Some(row) = rows.next().await.map_err(&failed)? {
-            pages.push((
-                row.get(0).map_err(&failed)?,
-                CitationFence {
-                    citations: row.get(1).map_err(&failed)?,
-                    source_revision: row.get(2).map_err(&failed)?,
-                },
-            ));
-        }
-        Ok(pages)
     }
 }
 

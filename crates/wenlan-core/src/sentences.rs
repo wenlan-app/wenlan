@@ -1716,9 +1716,8 @@ fn paragraph_at(content: &str, at: usize) -> &str {
 
 /// Recheck one sentence's citations against their sources' current text,
 /// and store the result on those citations only. `judge` reads the sources
-/// now (`crate::source_check`); without one only the words are compared and
-/// the sentence waits for the background check. A citation that was verified and no longer even shares
-/// its source's words is marked disproven. Every rechecked citation is
+/// now (`crate::source_check`); without one only the words are compared. A citation a model had verified that no
+/// longer even shares its source's words is marked disproven. Every rechecked citation is
 /// restamped with the version it was checked against.
 pub async fn recheck_sentence(
     db: &MemoryDB,
@@ -1726,6 +1725,10 @@ pub async fn recheck_sentence(
     sentence_hash: &str,
     judge: Option<&dyn crate::llm_provider::LlmProvider>,
 ) -> Result<SentenceRecheckResponse, WenlanError> {
+    // Both store the page's whole citation list, so two at once would drop
+    // one another's answer.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE_AT_A_TIME.lock().await;
     let page = load_page(db, page_id).await?;
     let units = authorship::sentence_units(&page.content);
     let unit_index = units
@@ -1802,8 +1805,8 @@ pub async fn recheck_sentence(
             let citation = &mut citations[i];
             let verified = supported.get(k).copied().unwrap_or(false);
             let digest = state.map(|(_, digest, _)| digest.clone());
-            let was_verified = citation.status != "unverified"
-                && (citation.status == "verified" || citation.shares_words())
+            let was_verified = citation.status == "verified"
+                && citation.checked_by.is_some()
                 && !citation.disproven;
             // What a model said about this same text stands until one reads it
             // again; anything else is stored as "not checked yet".
@@ -1812,9 +1815,9 @@ pub async fn recheck_sentence(
                 citation.checked_by = None;
                 citation.words = None;
                 citation.disproven = !verified && was_verified;
+                citation.scope = scope.to_string();
             }
             citation.historical = false;
-            citation.scope = scope.to_string();
             citation.score = scores.get(k).copied().unwrap_or(0.0);
             if matches!(
                 texts[k].source_kind.as_str(),
@@ -1835,17 +1838,13 @@ pub async fn recheck_sentence(
             )));
         }
         if let Some(judge) = judge {
-            let mut round = crate::source_check::SourceCheckRound::default();
-            if let Err(error) = crate::source_check::check_page_sources(
-                db,
-                page_id,
-                judge,
-                Some(sentence_hash),
-                &mut round,
-            )
-            .await
+            if let Err(error) =
+                crate::source_check::check_sentence_sources(db, page_id, sentence_hash, judge).await
             {
-                // What was known before stays, and the background check tries again.
+                // What was known before stays.
+                if matches!(error, WenlanError::Conflict(_)) {
+                    return Err(error);
+                }
                 log::warn!("[sentences] source check: {error}");
             }
         }
