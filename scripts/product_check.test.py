@@ -309,7 +309,7 @@ class Seen(object):
 
 class WebTest(unittest.TestCase):
     ok = {"screens": [{"name": "Rules", "backs": 1, "repeated": []}], "skills": {"held": 0, "walked": 0},
-          "recent": {"found": True, "opened": 6, "shown": 6}}
+          "recent": {"found": True, "opened": 6, "shown": 3}}
 
     def test_one_back_one_label_all_recent_is_true(self):
         for j in (pc.web_back_once, pc.web_shown_once, pc.web_recent_all):
@@ -317,7 +317,7 @@ class WebTest(unittest.TestCase):
 
     def test_two_backs_a_twice_label_and_a_short_recent_are_not_yet(self):
         seen = {"screens": [{"name": "Skills", "backs": 2, "repeated": ["My additions\nhint"]}],
-                "recent": {"found": True, "opened": 6, "shown": 4}}
+                "recent": {"found": True, "opened": 6, "shown": 2}}
         self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.NOT_YET)
         status, summary, _ = pc.web_shown_once(Seen(seen))
         self.assertEqual(status, pc.NOT_YET)

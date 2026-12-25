@@ -46,24 +46,29 @@ async function look(page) {
     const backs = [...document.querySelectorAll("button,a,[role=button]")]
       .filter((e) => seen(e) && /^(go )?back\b/i.test(name(e))).length;
     const main = document.querySelector("main") || document.body;
+    // A heading only screen readers get (1 px wide) is not on the screen.
     const labels = [...main.querySelectorAll("h1,h2,h3,h4,label,legend,[role=heading]")]
-      .filter(seen).map((e) => e.innerText.trim()).filter(Boolean);
+      .filter((e) => seen(e) && e.getBoundingClientRect().width > 1).map((e) => e.innerText.trim()).filter(Boolean);
     const repeated = [...new Set(labels.filter((t, i) => labels.indexOf(t) !== i))];
     return { backs, repeated };
   });
 }
 
-// Opens a sidebar screen and waits until it is really there: its button is the
-// current one, the network is quiet and the main area shows text. Throws if not.
+// Opens a screen from the sidebar and waits until it is really there: its row is
+// the current one, the network is quiet and the main area shows text. Throws if
+// not. Plugins and Connectors are tabs beside Skills, Spaces is the last row
+// under the Spaces, and Graph opens from the top of the folder tree (UX-FIND-4).
 async function nav(page, label) {
-  const directory = ["Skills", "Connectors"].includes(label);
-  const destination = directory ? "Plugins" : label;
-  const button = page.getByRole("button", { name: destination, exact: true }).first();
-  await button.click();
-  await page.waitForFunction(
-    (l) => [...document.querySelectorAll("[aria-current=page]")].some((e) => e.getAttribute("aria-label") === l || e.innerText.trim().startsWith(l)),
-    destination, { timeout: 20000 });
-  if (directory) await page.getByRole("tab", { name: label, exact: true }).click();
+  const tab = ["Plugins", "Skills", "Connectors"].includes(label);
+  const row = label === "Spaces" ? page.locator("nav .notes-new-sidebar-space-list button").last()
+    : page.locator("nav").getByRole("button", { name: tab ? "Skills" : label === "Graph" ? "Pages" : label, exact: true }).first();
+  await row.click({ timeout: 20000 });
+  if (label === "Graph") {
+    await page.locator("main").getByRole("button", { name: "Graph", exact: true }).first().click({ timeout: 20000 });
+  } else if (label !== "Pages") { // Pages opens the page read last, whose own Recent row is then the current one.
+    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
+  }
+  if (tab) await page.getByRole("tab", { name: label, exact: true }).click({ timeout: 20000 });
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
@@ -92,7 +97,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     await page.goto(url);
     await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
     const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
-    for (const screen of ["Home", "Spaces", "Rules", "Plugins", "Skills", "Connectors", "Docs", "Graph"]) {
+    for (const screen of ["Activity", "Pages", "Rules", "Skills", "Plugins", "Connectors", "Spaces", "Graph"]) {
       try {
         await nav(page, screen);
         await shot(screen.toLowerCase());
@@ -101,14 +106,12 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         out.screens.push({ name: screen, error: clean(e) });
       }
     }
-    // Every skill's own screen. The active Skills tab count says how many there are.
+    // Every skill's own screen. The "All · N" chip says how many there are.
     try {
       await nav(page, "Skills");
       const held = await page.evaluate(() => {
-        const b = document.querySelector('[data-skill-source="personal"]')
-          || document.querySelector('[data-directory="skills"][aria-selected="true"]');
-        const m = b && b.innerText.match(/(\d+)\s*$/);
-        return m ? Number(m[1]) : null;
+        const all = [...document.querySelectorAll("main button")].map((b) => b.innerText.trim().match(/^All\s*·\s*(\d+)$/)).find(Boolean);
+        return all ? Number(all[1]) : null;
       });
       const tiles = "main button[aria-label^='Open ']";
       // Wait for the tiles even when the count is missing: a slow list must not look empty.
@@ -133,11 +136,11 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     } catch (e) {
       out.skills = { error: clean(e) };
     }
-    // Recent keeps every page just opened.
+    // Recent holds the last three pages opened (UX-FIND-4).
     if (pages.length) {
       try {
         for (const t of pages) {
-          await nav(page, "Docs");
+          await nav(page, "Pages");
           await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
           await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
         }
@@ -147,7 +150,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
           return g ? g.innerText : null;
         });
         out.recent = listed === null ? { found: false } :
-          { found: true, opened: pages.length, shown: pages.filter((t) => listed.includes(t)).length };
+          { found: true, opened: pages.length, shown: pages.slice(-3).filter((t) => listed.includes(t)).length };
       } catch (e) {
         out.recent = { error: clean(e) };
       }
@@ -207,7 +210,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         await nav(page, screen);
         await reload();
         const same = screen === "Rules" ? await current(screen)
-          : await current("Plugins") && await page.getByRole("tab", { name: screen, selected: true, exact: true }).isVisible();
+          : await current("Skills") && await page.getByRole("tab", { name: screen, selected: true, exact: true }).isVisible();
         out.refresh.push({ what: screen, same });
       } catch (e) {
         out.refresh.push({ what: screen, error: clean(e) });
@@ -227,7 +230,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     };
     if (pages.length) {
       await reopened("a doc", async () => {
-        await nav(page, "Docs");
+        await nav(page, "Pages");
         await page.getByText(pages[0], { exact: true }).first().click({ timeout: 20000 });
       }, pages[0]);
     }
@@ -252,7 +255,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
       out.refresh.push({ what: "a Space", error: clean(e) });
     }
     // Sidebar: icons drawn at one size (within 1 px), and a Recent row shows its
-    // section icon and its title, no type word (his 12-12 catch). Each icon's
+    // title with no type word (his 12-12 catch). Each icon's
     // ink is measured on a 2x picture of it, the way a person sees it.
     try {
       await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
@@ -291,7 +294,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
       const rows = await page.evaluate(() => [...document.querySelectorAll("[role=group].notes-recent-pages button")].map((b) => {
         const title = b.getAttribute("aria-label") || "";
         const text = b.innerText.trim();
-        return { title, icon: !!b.querySelector("svg"), extra: text !== title ? text.replace(title, "").trim() : "" };
+        return { title, extra: text !== title ? text.replace(title, "").trim() : "" };
       }));
       out.sidebar = { icons, rows };
     } catch (e) {
