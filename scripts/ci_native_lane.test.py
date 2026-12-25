@@ -40,7 +40,7 @@ class NativeLaneTests(unittest.TestCase):
             "scripts/ci_test_plan.py",
             "scripts/platform-contracts/check.sh",
             ".github/workflows/release.yml",
-            "vendor/tauri-plugin-updater/src/lib.rs",
+            "app/vendor/tauri-plugin-updater/src/lib.rs",
             "srcx/file",
             "tooling/vite.review.config.ts",
         ]:
@@ -53,7 +53,7 @@ class NativeLaneTests(unittest.TestCase):
         for files in (
             [],
             ["app/src/lib.rs"],
-            ["vendor/tauri-plugin-updater/src/lib.rs", "Cargo.lock"],
+            ["app/vendor/tauri-plugin-updater/src/lib.rs", "Cargo.lock"],
             ["crates/wenlan-core/build.rs", "rust-toolchain.toml"],
             [".github/workflows/release.yml", ".github/workflows/ci.yml"],
         ):

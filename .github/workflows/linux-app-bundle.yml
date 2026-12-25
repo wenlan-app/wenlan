@@ -18,7 +18,6 @@ on:
       - '!app/eval/**'
       - 'crates/**/Cargo.toml'
       - 'crates/**/build.rs'
-      - 'vendor/**'
       - 'rust-toolchain.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
