@@ -8,6 +8,7 @@ The journeys themselves run against a real scratch daemon (scripts/product-check
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -217,6 +218,62 @@ class PageTest(unittest.TestCase):
                 self.assertTrue(c.get("why"), c["catch"])
             if c.get("check"):
                 self.assertIn(c["check"], pc.JOURNEYS)
+
+    def test_promises_are_the_spec_ones_and_every_line_names_one(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "docs", "ux", "spec.md"), encoding="utf-8") as f:
+            spec = f.read().split("### Our promises to users", 1)[1].split("\n## ", 1)[0]
+        said = [(i, " ".join(t.split())) for i, t in re.findall(r"^\d+\. `([a-z-]+)` \*\*(.+?)\*\*", spec, re.M | re.S)]
+        self.assertEqual(said, [(p["promise"], p["text"]) for p in pc.PROMISES])
+        self.assertEqual({line["promise"] for line in pc.LINES}, {i for i, _ in said})
+
+    def test_a_promise_is_kept_only_when_every_line_was_checked(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", keys=pc.TRUE, page_catches_up=pc.TRUE)
+            md, data = self.page(out, expect="fresh")
+            by_id = {p["promise"]: p["status"] for p in data["promises"]}
+            self.assertEqual(by_id["pages-current"], pc.TRUE)
+            self.assertEqual(by_id["your-library"], pc.PARTLY)  # "ways out" has no check
+            self.assertEqual(by_id["weak-marked"], pc.UNCHECKED)
+            self.assertIn("- **Not checked** Weak sources are marked.", md)
+
+    def test_a_line_tried_on_one_setup_only_counts_that_setup(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", keys=pc.TRUE, first_day=pc.TRUE)
+            _, data = self.page(out, expect="fresh,your-setup")
+            by_id = {r["id"]: r["status"] for r in data["lines"]}
+            self.assertEqual(by_id["first-day"], pc.TRUE)
+            self.assertEqual(by_id["real-answers"], pc.UNCHECKED)
+
+    def test_real_questions_are_counted_and_never_named(self):
+        class S(object):
+            pass
+
+        class M(object):
+            def __init__(self, s, tool):
+                pass
+
+            def call(self, name, args):
+                hits = {"where is it": ["a", "b", "c", "right"], "who said so": ["x", "right"]}[args["query"]]
+                return json.dumps([{"source_id": h} for h in hits]) + "\nmore text", False
+
+            def close(self):
+                pass
+
+        self.assertEqual(pc.real_answers(S())[0], pc.UNCHECKED)
+        s = S()
+        with tempfile.TemporaryDirectory() as out:
+            s.questions = os.path.join(out, "q.json")
+            with open(s.questions, "w") as f:
+                json.dump([{"question": "where is it", "expect": ["right"]},
+                           {"question": "who said so", "expect": ["right"]}], f)
+            real, pc.Mcp = pc.Mcp, M
+            try:
+                status, summary, proof = pc.real_answers(s)
+            finally:
+                pc.Mcp = real
+        self.assertEqual((status, proof), (pc.PARTLY, ["missed: question 1"]))
+        self.assertIn("1 of 2 real questions", summary)
 
     def test_every_line_names_known_journeys(self):
         for line in pc.LINES:
