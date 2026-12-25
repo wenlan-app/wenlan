@@ -4,6 +4,7 @@ use crate::{
     error::WenlanError,
     read_scope::ReadScope,
 };
+use futures::future::BoxFuture;
 use std::path::Path;
 use wenlan_types::{requests::UpdatePageRequest, RawDocument};
 
@@ -514,340 +515,346 @@ pub(crate) async fn stage_basis_preview_card(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn stage_page_revision_card_inner(
-    db: &MemoryDB,
-    page: &crate::pages::Page,
-    content: &str,
-    source_memory_ids: Option<&[String]>,
+fn stage_page_revision_card_inner<'a>(
+    db: &'a MemoryDB,
+    page: &'a crate::pages::Page,
+    content: &'a str,
+    source_memory_ids: Option<&'a [String]>,
     source_revision: i64,
-    fence: Option<&PageFence>,
-    space_guard: Option<&ReadScope>,
-    edited_by: &str,
-    proposer: Option<&str>,
-    retry: Option<&RetryIdentity>,
-    basis_snapshot: Option<&[crate::db::BasisSnapshotEntry]>,
-    basis_marks: &[crate::db::StagedBasisMark],
-    citation_snapshots: &[crate::db::CitationSourceSnapshot],
-    citations_json: Option<&str>,
-    research_write: Option<&crate::db::research_write::ResearchWriteFence>,
-    member_basis: Option<&BasisWrite>,
-    steep_sources: Option<&crate::steep::SteepSources>,
+    fence: Option<&'a PageFence>,
+    space_guard: Option<&'a ReadScope>,
+    edited_by: &'a str,
+    proposer: Option<&'a str>,
+    retry: Option<&'a RetryIdentity>,
+    basis_snapshot: Option<&'a [crate::db::BasisSnapshotEntry]>,
+    basis_marks: &'a [crate::db::StagedBasisMark],
+    citation_snapshots: &'a [crate::db::CitationSourceSnapshot],
+    citations_json: Option<&'a str>,
+    research_write: Option<&'a crate::db::research_write::ResearchWriteFence>,
+    member_basis: Option<&'a BasisWrite>,
+    steep_sources: Option<&'a crate::steep::SteepSources>,
     restored_from: Option<i64>,
-) -> Result<Option<WriteResult>, WenlanError> {
-    let checked_scope = page
-        .space
-        .clone()
-        .filter(|space| space != crate::db::UNFILED_SPACE_ID)
-        .map(ReadScope::Space)
-        .unwrap_or(ReadScope::Uncategorized);
-    let space_guard = if citation_snapshots.is_empty() && steep_sources.is_none() {
-        space_guard
-    } else {
-        Some(&checked_scope)
-    };
-    crate::export::provenance::validate_canonical_page_content(content)?;
-    let restored = match member_basis.filter(|basis| basis.member_projected_body) {
-        Some(_) => crate::citations::restore_unchanged_member_sentence_markers(
-            &page.content,
-            content,
-            &page.citations,
-        )?,
-        None => None,
-    };
-    let restored_citations = restored
-        .as_ref()
-        .map(|(_, citations)| serde_json::to_string(citations))
-        .transpose()?;
-    let content = restored.as_ref().map_or(content, |(body, _)| body.as_str());
-    let citations_json = restored_citations.as_deref().or(citations_json);
-    // Who the human sees on the card. Never the internal `page_write` kind:
-    // the named agent when the caller knows it, Wenlan for its own pipeline
-    // lanes, otherwise nothing.
-    let proposer: Option<String> = proposer
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            matches!(Writer::classify(edited_by), Writer::Pipeline(_)).then(|| "wenlan".to_string())
-        });
-
-    // A page has at most one open card of a kind: a new proposal is staged
-    // under a new id and the open card it replaces is retired once the new
-    // one is written (below), so an id always names the one body it was
-    // staged with and an Accept of the old card can never land this newer
-    // body unseen. A card bound to a research write is never retired by
-    // another proposal (its adoption fence names it), nor is a card the
-    // person changed after staging (`open_page_write_card_id` checks its
-    // `proposal_digest`). A link card keeps its own lifecycle
-    // (`page_link_rename`).
-    let open_card = match research_write {
-        None if !matches!(
-            Writer::classify(edited_by),
-            Writer::Pipeline(PipelineStage::LinkRename)
-        ) =>
-        {
-            db.open_page_write_card_id(&page.id).await?
-        }
-        _ => None,
-    };
-    let replaces_open_card = open_card.is_some();
-    let revision_card_id = format!(
-        "mem_{}",
-        uuid::Uuid::new_v4()
-            .to_string()
-            .replace('-', "")
-            .chars()
-            .take(12)
-            .collect::<String>()
-    );
-    // One timestamp for the row and its digest: the upsert grounds relative
-    // dates against `last_modified`.
-    let staged_at = chrono::Utc::now().timestamp();
-    // Why this write needed review, so the card can say so: the review lock
-    // first, then Wenlan's own background lanes, else the page has the
-    // person's edits, or its records cannot rule them out. A locked page the person wrote is `authored` (pages
-    // auto-locked before "Lock pages I've written" was removed are such
-    // pages), and the card says they wrote it rather than that they asked to
-    // review every change. A pipeline write
-    // an AI tool made on demand (steep) names that tool, so it is not called
-    // background.
-    // A locked note brought in line with a page it follows says which page
-    // changed, rather than only that the note is locked.
-    let follows_title = match basis_marks.iter().find(|mark| mark.follows) {
-        Some(mark) if page.review_required => db
-            .get_page(&mark.basis_page_id)
-            .await?
-            .map(|basis| basis.title),
-        _ => None,
-    };
-    let review_reason = if selection_review_pending(page) {
-        "source_selection_changed"
-    } else if follows_title.is_some() {
-        "follows"
-    } else if page.review_required && page.user_edited {
-        "authored"
-    } else if page.review_required {
-        "locked"
-    } else if matches!(Writer::classify(edited_by), Writer::Pipeline(_))
-        && proposer.as_deref() == Some("wenlan")
-    {
-        "background"
-    } else if page.user_edited || crate::sentences::holds_person_sentences(db, page).await? {
-        "owned"
-    } else {
-        "maybe_owned"
-    };
-    let page_incarnation = db
-        .try_get_page_fence(&page.id)
-        .await?
-        .ok_or_else(|| WenlanError::NotFound("revision target is gone".into()))?
-        .incarnation;
-    let stored_content = crate::db::revision_cards::stored_card_body(content, staged_at);
-    let mut structured = serde_json::json!({
-        "page_incarnation": page_incarnation,
-        "revision_kind": "page_write",
-        "target_kind": "page",
-        "revises_page": page.id,
-        "page_version": page.version,
-        "source_revision": source_revision,
-        "edited_by": edited_by,
-        "source_memory_ids": source_memory_ids.unwrap_or_default(),
-        "review_reason": review_reason,
-        // The body as stored (PII redacted, dates grounded, as the upsert
-        // writes it), so a later proposal can tell an untouched card (safe
-        // to replace) from one the person changed.
-        "proposal_digest": crate::provenance::revision_content_digest(&stored_content),
-    });
-    if source_memory_ids.is_none() {
-        structured["preserve_source_links"] = serde_json::json!(true);
-    }
-    // Only an update-from-sources card carries the notes it was written from.
-    if let Some(snapshot) = basis_snapshot {
-        structured["basis_snapshot"] = serde_json::to_value(snapshot)?;
-    }
-    if let Some(title) = &follows_title {
-        structured["follows_title"] = serde_json::json!(title);
-    }
-    // The notes an agent's gated write relied on, recorded when it is accepted.
-    if !basis_marks.is_empty() {
-        structured["basis_marks"] = serde_json::to_value(basis_marks)?;
-    }
-    if !citation_snapshots.is_empty() {
-        structured["citation_source_snapshots"] = serde_json::to_value(citation_snapshots)?;
-    }
-    if let Some(json) = citations_json {
-        structured["citations"] = serde_json::from_str(json)?;
-        let digest_body = if steep_sources.is_some() {
-            stored_content.as_str()
+) -> BoxFuture<'a, Result<Option<WriteResult>, WenlanError>> {
+    Box::pin(async move {
+        let checked_scope = page
+            .space
+            .clone()
+            .filter(|space| space != crate::db::UNFILED_SPACE_ID)
+            .map(ReadScope::Space)
+            .unwrap_or(ReadScope::Uncategorized);
+        let space_guard = if citation_snapshots.is_empty() && steep_sources.is_none() {
+            space_guard
         } else {
-            content
+            Some(&checked_scope)
         };
-        structured["citation_body_digest"] =
-            serde_json::json!(crate::pdf_citations::body_digest(digest_body));
-    }
-    if let Some(version) = restored_from {
-        structured["restored_from"] = serde_json::json!(version);
-    }
-    if let Some(sources) = steep_sources {
-        structured["steep_sources"] = serde_json::to_value(sources)?;
-    }
-    if let Some(fence) = research_write {
-        let mut adoption = fence.clone();
-        adoption.revision += 1;
-        structured["research_write"] = serde_json::to_value(adoption)?;
-    }
-    let structured = structured.to_string();
-    let title: String = format!("Revision: {}", page.title)
-        .chars()
-        .take(80)
-        .collect();
-    let row = RawDocument {
-        source: "memory".to_string(),
-        source_id: revision_card_id.clone(),
-        title,
-        content: content.to_string(),
-        last_modified: staged_at,
-        memory_type: Some("fact".to_string()),
-        space: page.space.clone().or_else(|| page.workspace.clone()),
-        source_agent: proposer.clone(),
-        confidence: Some(0.9),
-        confirmed: Some(false),
-        stability: Some("new".to_string()),
-        supersedes: Some(page.id.clone()),
-        pending_revision: true,
-        structured_fields: Some(structured.clone()),
-        source_text: Some(content.to_string()),
-        ..Default::default()
-    };
-    let result = WriteResult {
-        version: None,
-        basis_confirm: None,
-        id: page.id.clone(),
-        attached_to: None,
-        warnings: if replaces_open_card {
-            vec![
-                "human-owned page; staged a revision card that replaces the page's open card \
-                 instead of overwriting the page or adding a second card"
-                    .to_string(),
-            ]
+        crate::export::provenance::validate_canonical_page_content(content)?;
+        let restored = match member_basis.filter(|basis| basis.member_projected_body) {
+            Some(_) => crate::citations::restore_unchanged_member_sentence_markers(
+                &page.content,
+                content,
+                &page.citations,
+            )?,
+            None => None,
+        };
+        let restored_citations = restored
+            .as_ref()
+            .map(|(_, citations)| serde_json::to_string(citations))
+            .transpose()?;
+        let content = restored.as_ref().map_or(content, |(body, _)| body.as_str());
+        let citations_json = restored_citations.as_deref().or(citations_json);
+        // Who the human sees on the card. Never the internal `page_write` kind:
+        // the named agent when the caller knows it, Wenlan for its own pipeline
+        // lanes, otherwise nothing.
+        let proposer: Option<String> = proposer
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                matches!(Writer::classify(edited_by), Writer::Pipeline(_))
+                    .then(|| "wenlan".to_string())
+            });
+
+        // A page has at most one open card of a kind: a new proposal is staged
+        // under a new id and the open card it replaces is retired once the new
+        // one is written (below), so an id always names the one body it was
+        // staged with and an Accept of the old card can never land this newer
+        // body unseen. A card bound to a research write is never retired by
+        // another proposal (its adoption fence names it), nor is a card the
+        // person changed after staging (`open_page_write_card_id` checks its
+        // `proposal_digest`). A link card keeps its own lifecycle
+        // (`page_link_rename`).
+        let open_card = match research_write {
+            None if !matches!(
+                Writer::classify(edited_by),
+                Writer::Pipeline(PipelineStage::LinkRename)
+            ) =>
+            {
+                db.open_page_write_card_id(&page.id).await?
+            }
+            _ => None,
+        };
+        let replaces_open_card = open_card.is_some();
+        let revision_card_id = format!(
+            "mem_{}",
+            uuid::Uuid::new_v4()
+                .to_string()
+                .replace('-', "")
+                .chars()
+                .take(12)
+                .collect::<String>()
+        );
+        // One timestamp for the row and its digest: the upsert grounds relative
+        // dates against `last_modified`.
+        let staged_at = chrono::Utc::now().timestamp();
+        // Why this write needed review, so the card can say so: the review lock
+        // first, then Wenlan's own background lanes, else the page has the
+        // person's edits, or its records cannot rule them out. A locked page the person wrote is `authored` (pages
+        // auto-locked before "Lock pages I've written" was removed are such
+        // pages), and the card says they wrote it rather than that they asked to
+        // review every change. A pipeline write
+        // an AI tool made on demand (steep) names that tool, so it is not called
+        // background.
+        // A locked note brought in line with a page it follows says which page
+        // changed, rather than only that the note is locked.
+        let follows_title = match basis_marks.iter().find(|mark| mark.follows) {
+            Some(mark) if page.review_required => db
+                .get_page(&mark.basis_page_id)
+                .await?
+                .map(|basis| basis.title),
+            _ => None,
+        };
+        let review_reason = if selection_review_pending(page) {
+            "source_selection_changed"
+        } else if follows_title.is_some() {
+            "follows"
+        } else if page.review_required && page.user_edited {
+            "authored"
+        } else if page.review_required {
+            "locked"
+        } else if matches!(Writer::classify(edited_by), Writer::Pipeline(_))
+            && proposer.as_deref() == Some("wenlan")
+        {
+            "background"
+        } else if page.user_edited || crate::sentences::holds_person_sentences(db, page).await? {
+            "owned"
         } else {
-            vec![
-                "human-owned page; staged revision card instead of overwriting content".to_string(),
-            ]
-        },
-        wrote: false,
-        revision_card_id: Some(revision_card_id.clone()),
-        gated: true,
-        outcome: WriteOutcome::Gated,
-        acknowledged: false,
-        sentence_proposals: Vec::new(),
-        edits_not_applied: Vec::new(),
-    };
-    let response = match retry {
-        Some(_) => Some(serde_json::to_string(&result)?),
-        None => None,
-    };
-    let receipt = match (retry, response.as_deref()) {
-        (Some((caller, operation, digest)), Some(response)) => Some(crate::db::OperationReceipt {
-            caller_id: caller,
-            operation_id: operation,
-            request_digest: digest,
-            response,
-        }),
-        _ => None,
-    };
-    let write = match (fence, space_guard, receipt) {
-        // Only an agent's write carries a Space and only a pipeline rebuild
-        // carries a page fence; a card is never fenced on both.
-        (Some(_), Some(_), _) => {
-            return Err(WenlanError::Validation(
-                "a revision card is fenced on its page row or on its Space, not both".into(),
-            ));
+            "maybe_owned"
+        };
+        let page_incarnation = db
+            .try_get_page_fence(&page.id)
+            .await?
+            .ok_or_else(|| WenlanError::NotFound("revision target is gone".into()))?
+            .incarnation;
+        let stored_content = crate::db::revision_cards::stored_card_body(content, staged_at);
+        let mut structured = serde_json::json!({
+            "page_incarnation": page_incarnation,
+            "revision_kind": "page_write",
+            "target_kind": "page",
+            "revises_page": page.id,
+            "page_version": page.version,
+            "source_revision": source_revision,
+            "edited_by": edited_by,
+            "source_memory_ids": source_memory_ids.unwrap_or_default(),
+            "review_reason": review_reason,
+            // The body as stored (PII redacted, dates grounded, as the upsert
+            // writes it), so a later proposal can tell an untouched card (safe
+            // to replace) from one the person changed.
+            "proposal_digest": crate::provenance::revision_content_digest(&stored_content),
+        });
+        if source_memory_ids.is_none() {
+            structured["preserve_source_links"] = serde_json::json!(true);
         }
-        (Some(fence), None, receipt) => {
-            db.upsert_documents_at_page_fence(vec![row], receipt, &page.id, page.version, fence)
+        // Only an update-from-sources card carries the notes it was written from.
+        if let Some(snapshot) = basis_snapshot {
+            structured["basis_snapshot"] = serde_json::to_value(snapshot)?;
+        }
+        if let Some(title) = &follows_title {
+            structured["follows_title"] = serde_json::json!(title);
+        }
+        // The notes an agent's gated write relied on, recorded when it is accepted.
+        if !basis_marks.is_empty() {
+            structured["basis_marks"] = serde_json::to_value(basis_marks)?;
+        }
+        if !citation_snapshots.is_empty() {
+            structured["citation_source_snapshots"] = serde_json::to_value(citation_snapshots)?;
+        }
+        if let Some(json) = citations_json {
+            structured["citations"] = serde_json::from_str(json)?;
+            let digest_body = if steep_sources.is_some() {
+                stored_content.as_str()
+            } else {
+                content
+            };
+            structured["citation_body_digest"] =
+                serde_json::json!(crate::pdf_citations::body_digest(digest_body));
+        }
+        if let Some(version) = restored_from {
+            structured["restored_from"] = serde_json::json!(version);
+        }
+        if let Some(sources) = steep_sources {
+            structured["steep_sources"] = serde_json::to_value(sources)?;
+        }
+        if let Some(fence) = research_write {
+            let mut adoption = fence.clone();
+            adoption.revision += 1;
+            structured["research_write"] = serde_json::to_value(adoption)?;
+        }
+        let structured = structured.to_string();
+        let title: String = format!("Revision: {}", page.title)
+            .chars()
+            .take(80)
+            .collect();
+        let row = RawDocument {
+            source: "memory".to_string(),
+            source_id: revision_card_id.clone(),
+            title,
+            content: content.to_string(),
+            last_modified: staged_at,
+            memory_type: Some("fact".to_string()),
+            space: page.space.clone().or_else(|| page.workspace.clone()),
+            source_agent: proposer.clone(),
+            confidence: Some(0.9),
+            confirmed: Some(false),
+            stability: Some("new".to_string()),
+            supersedes: Some(page.id.clone()),
+            pending_revision: true,
+            structured_fields: Some(structured.clone()),
+            source_text: Some(content.to_string()),
+            ..Default::default()
+        };
+        let result = WriteResult {
+            version: None,
+            basis_confirm: None,
+            id: page.id.clone(),
+            attached_to: None,
+            warnings: if replaces_open_card {
+                vec![
+                    "human-owned page; staged a revision card that replaces the page's open card \
+                 instead of overwriting the page or adding a second card"
+                        .to_string(),
+                ]
+            } else {
+                vec![
+                    "human-owned page; staged revision card instead of overwriting content"
+                        .to_string(),
+                ]
+            },
+            wrote: false,
+            revision_card_id: Some(revision_card_id.clone()),
+            gated: true,
+            outcome: WriteOutcome::Gated,
+            acknowledged: false,
+            sentence_proposals: Vec::new(),
+            edits_not_applied: Vec::new(),
+        };
+        let response = match retry {
+            Some(_) => Some(serde_json::to_string(&result)?),
+            None => None,
+        };
+        let receipt = match (retry, response.as_deref()) {
+            (Some((caller, operation, digest)), Some(response)) => {
+                Some(crate::db::OperationReceipt {
+                    caller_id: caller,
+                    operation_id: operation,
+                    request_digest: digest,
+                    response,
+                })
+            }
+            _ => None,
+        };
+        let write = match (fence, space_guard, receipt) {
+            // Only an agent's write carries a Space and only a pipeline rebuild
+            // carries a page fence; a card is never fenced on both.
+            (Some(_), Some(_), _) => {
+                return Err(WenlanError::Validation(
+                    "a revision card is fenced on its page row or on its Space, not both".into(),
+                ));
+            }
+            (Some(fence), None, receipt) => {
+                db.upsert_documents_at_page_fence(vec![row], receipt, &page.id, page.version, fence)
+                    .await
+            }
+            (None, Some(scope), receipt) => {
+                db.upsert_documents_in_page_space(
+                    vec![row],
+                    receipt,
+                    crate::db::PageSpaceWriteContext {
+                        page_id: &page.id,
+                        scope,
+                        citation_snapshots,
+                        research_stage: research_write.map(|fence| {
+                            (
+                                fence,
+                                source_memory_ids.unwrap_or_default(),
+                                revision_card_id.as_str(),
+                            )
+                        }),
+                        member_version: member_basis.map(|_| page.version),
+                    },
+                )
                 .await
-        }
-        (None, Some(scope), receipt) => {
-            db.upsert_documents_in_page_space(
-                vec![row],
-                receipt,
-                crate::db::PageSpaceWriteContext {
-                    page_id: &page.id,
-                    scope,
-                    citation_snapshots,
-                    research_stage: research_write.map(|fence| {
-                        (
-                            fence,
-                            source_memory_ids.unwrap_or_default(),
-                            revision_card_id.as_str(),
-                        )
-                    }),
-                    member_version: member_basis.map(|_| page.version),
-                },
-            )
-            .await
-        }
-        (None, None, _) if member_basis.is_some() => {
-            return Err(page_not_in_space(&page.id));
-        }
-        (None, None, Some(receipt)) => db
-            .upsert_documents_with_operation_receipt(vec![row], receipt)
-            .await
-            .map(|_| true),
-        (None, None, None) => db.upsert_documents(vec![row]).await.map(|_| true),
-    };
-    match (write, retry) {
-        (Ok(true), _) => {}
-        (Ok(false), _) => return Ok(None),
-        (Err(error @ WenlanError::Conflict(_)), Some(retry_identity)) => {
-            return replay_matching_operation_receipt(db, retry_identity, error)
+            }
+            (None, None, _) if member_basis.is_some() => {
+                return Err(page_not_in_space(&page.id));
+            }
+            (None, None, Some(receipt)) => db
+                .upsert_documents_with_operation_receipt(vec![row], receipt)
                 .await
-                .map(Some);
+                .map(|_| true),
+            (None, None, None) => db.upsert_documents(vec![row]).await.map(|_| true),
+        };
+        match (write, retry) {
+            (Ok(true), _) => {}
+            (Ok(false), _) => return Ok(None),
+            (Err(error @ WenlanError::Conflict(_)), Some(retry_identity)) => {
+                return replay_matching_operation_receipt(db, retry_identity, error)
+                    .await
+                    .map(Some);
+            }
+            (Err(error), _) => return Err(error),
         }
-        (Err(error), _) => return Err(error),
-    }
-    // Retire the card this one replaces only now that the new card is
-    // written: a failure in between leaves two open cards, which the nightly
-    // scan reports, never a page with none.
-    if let Some(old_card_id) = open_card.as_deref() {
-        match db
-            .retire_replaced_page_card(
-                old_card_id,
-                &revision_card_id,
+        // Retire the card this one replaces only now that the new card is
+        // written: a failure in between leaves two open cards, which the nightly
+        // scan reports, never a page with none.
+        if let Some(old_card_id) = open_card.as_deref() {
+            match db
+                .retire_replaced_page_card(
+                    old_card_id,
+                    &revision_card_id,
+                    proposer.as_deref().unwrap_or(edited_by),
+                )
+                .await
+            {
+                Ok(true) => {
+                    super::page_revision::saved_rule_card_gone(db, old_card_id).await;
+                }
+                Ok(false) => log::info!(
+                    "[page_revision_card] open card {old_card_id} of page {} changed before it \
+                 could be replaced; left it open beside {revision_card_id}",
+                    page.id
+                ),
+                Err(e) => log::warn!(
+                    "[page_revision_card] retiring replaced card {old_card_id} of page {} \
+                 failed: {e}",
+                    page.id
+                ),
+            }
+        }
+        if let Err(e) = db
+            .log_agent_activity(
                 proposer.as_deref().unwrap_or(edited_by),
+                "page_revision_card",
+                &[page.id.clone(), revision_card_id.clone()],
+                None,
+                &structured,
             )
             .await
         {
-            Ok(true) => {
-                super::page_revision::saved_rule_card_gone(db, old_card_id).await;
-            }
-            Ok(false) => log::info!(
-                "[page_revision_card] open card {old_card_id} of page {} changed before it \
-                 could be replaced; left it open beside {revision_card_id}",
-                page.id
-            ),
-            Err(e) => log::warn!(
-                "[page_revision_card] retiring replaced card {old_card_id} of page {} \
-                 failed: {e}",
-                page.id
-            ),
+            log::warn!("[page_revision_card] activity log failed: {e}");
         }
-    }
-    if let Err(e) = db
-        .log_agent_activity(
-            proposer.as_deref().unwrap_or(edited_by),
-            "page_revision_card",
-            &[page.id.clone(), revision_card_id.clone()],
-            None,
-            &structured,
-        )
-        .await
-    {
-        log::warn!("[page_revision_card] activity log failed: {e}");
-    }
 
-    Ok(Some(result))
+        Ok(Some(result))
+    })
 }
 
 /// The smallest share of a page an LLM rewrite may keep when
@@ -1105,58 +1112,63 @@ async fn terminal_result_with_receipt(
     }
 }
 
+/// Boxed, and built here rather than in its callers: a save that first takes
+/// in an edit waiting in the page's file runs one page write inside another,
+/// and two unboxed ones did not fit on a debug build's 2 MiB thread stack.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn update_page_impl(
-    db: &MemoryDB,
-    page_id: &str,
+pub(super) fn update_page_impl<'a>(
+    db: &'a MemoryDB,
+    page_id: &'a str,
     req: UpdatePageRequest,
-    edited_by: &str,
+    edited_by: &'a str,
     require_stale: bool,
     expected_source_revision: Option<i64>,
-    knowledge_path: Option<&Path>,
+    knowledge_path: Option<&'a Path>,
     citations: Option<(String, String)>,
-    page_growth: Option<PageGrowthCommit<'_>>,
+    page_growth: Option<PageGrowthCommit<'a>>,
     preserve_sources: bool,
     user_forced: bool,
-    page_fence: Option<&PageFence>,
-    agent: Option<&str>,
-    basis: &BasisWrite,
-) -> Result<WriteResult, WenlanError> {
-    let mut result = update_page_db_impl(
-        db,
-        page_id,
-        req,
-        edited_by,
-        require_stale,
-        expected_source_revision,
-        knowledge_path,
-        citations,
-        page_growth,
-        preserve_sources,
-        user_forced,
-        page_fence,
-        agent,
-        basis,
-    )
-    .await?;
-    // A confirm asked for with a save that did not land (unchanged text, a
-    // contended write) confirmed nothing; say so rather than saying nothing.
-    if basis.confirm.is_some() && result.basis_confirm.is_none() {
-        result.basis_confirm = Some(wenlan_types::BasisConfirmOutcome::NotSaved);
-    }
-    log_write_outcome(page_id, edited_by, agent, &result);
-    // Receipts describe the DB transaction. Repairing an independent
-    // projection on replay must neither change that receipt nor replay old
-    // content over a newer Page. Unchanged saves repair too.
-    if matches!(
-        result.outcome,
-        WriteOutcome::Wrote | WriteOutcome::Unchanged
-    ) {
-        if let Some(path) = knowledge_path {
-            project_latest_page(db, page_id, path).await;
+    page_fence: Option<&'a PageFence>,
+    agent: Option<&'a str>,
+    basis: &'a BasisWrite,
+) -> BoxFuture<'a, Result<WriteResult, WenlanError>> {
+    Box::pin(async move {
+        let mut result = update_page_db_impl(
+            db,
+            page_id,
+            req,
+            edited_by,
+            require_stale,
+            expected_source_revision,
+            knowledge_path,
+            citations,
+            page_growth,
+            preserve_sources,
+            user_forced,
+            page_fence,
+            agent,
+            basis,
+        )
+        .await?;
+        // A confirm asked for with a save that did not land (unchanged text, a
+        // contended write) confirmed nothing; say so rather than saying nothing.
+        if basis.confirm.is_some() && result.basis_confirm.is_none() {
+            result.basis_confirm = Some(wenlan_types::BasisConfirmOutcome::NotSaved);
         }
-    }
-    Ok(result)
+        log_write_outcome(page_id, edited_by, agent, &result);
+        // Receipts describe the DB transaction. Repairing an independent
+        // projection on replay must neither change that receipt nor replay old
+        // content over a newer Page. Unchanged saves repair too.
+        if matches!(
+            result.outcome,
+            WriteOutcome::Wrote | WriteOutcome::Unchanged
+        ) {
+            if let Some(path) = knowledge_path {
+                project_latest_page(db, page_id, path).await;
+            }
+        }
+        Ok(result)
+    })
 }
 
 /// One log line for a write that did not simply land: a refusal, or work
