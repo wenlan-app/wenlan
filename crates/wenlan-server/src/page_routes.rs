@@ -2844,10 +2844,13 @@ pub async fn handle_update_page(
                 // own transaction: a move in between is not seen above. A
                 // caller held to one Space restores only a page in it, and
                 // (as in restore-version) without the links it had elsewhere.
-                space_guard: member_space_guard(
-                    !private || (restored_from.is_some() && header_space.is_some()),
-                    header_space.as_deref(),
-                ),
+                space_guard: match member_space_guard(!private, header_space.as_deref()) {
+                    None if restored_from.is_some() && header_space.is_some() => Some(
+                        crate::read_scope::effective_read_scope(&db, None, header_space.as_deref())
+                            .await?,
+                    ),
+                    guard => guard,
+                },
                 member_write: !private,
                 member_projected_body: !private,
                 person_asked: None,
