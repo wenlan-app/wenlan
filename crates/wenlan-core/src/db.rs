@@ -2635,6 +2635,10 @@ fn acquire_embedder_init_file_lock(cache_dir: Option<&std::path::Path>) -> Optio
     Some(file)
 }
 
+/// Put before a search question, as the embedding model's authors ask for:
+/// <https://huggingface.co/BAAI/bge-base-en-v1.5>.
+const SEARCH_INSTRUCTION: &str = "Represent this sentence for searching relevant passages: ";
+
 /// Construct a FastEmbed text model behind the shared process + filesystem
 /// locks. Every `TextEmbedding` initializer in this crate must use this seam:
 /// nextest runs tests in separate processes, so a process-local singleton does
@@ -27149,6 +27153,23 @@ impl MemoryDB {
         s
     }
 
+    /// The vector of what a person or AI tool searches for: the embedding
+    /// model compares a question with a passage better when the question says
+    /// it is one. Only the question's vector is made this way; stored texts,
+    /// and two texts compared with each other, are not.
+    pub(crate) fn search_embedding(&self, query: &str) -> Result<Vec<f32>, WenlanError> {
+        self.get_or_compute_embedding(&format!("{SEARCH_INSTRUCTION}{query}"))
+    }
+
+    /// [`Self::search_embedding`] as a SQL vector literal, or `None` while no
+    /// model is loaded.
+    fn search_vector_sql(&self, query: &str) -> Result<Option<String>, WenlanError> {
+        if !self.embedder_ready() {
+            return Ok(None);
+        }
+        Ok(Some(Self::vec_to_sql(&self.search_embedding(query)?)))
+    }
+
     /// The query as a SQL vector literal for a vector channel, or `None` while
     /// no model is loaded; callers then run their keyword channel alone.
     fn query_vector_sql(&self, query: &str) -> Result<Option<String>, WenlanError> {
@@ -29847,7 +29868,7 @@ impl MemoryDB {
         source_filter: Option<&str>,
         scope: &ReadScope,
     ) -> Result<Vec<SearchResult>, WenlanError> {
-        let query_vector = self.query_vector_sql(query)?;
+        let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
 
         let conn = self.conn.lock().await;
@@ -30171,7 +30192,7 @@ impl MemoryDB {
         allow_graph_stream: bool,
     ) -> Result<Vec<SearchResult>, WenlanError> {
         let t_embed = std::time::Instant::now();
-        let query_vector = self.query_vector_sql(query)?;
+        let query_vector = self.search_vector_sql(query)?;
         let embed_ms = t_embed.elapsed().as_millis();
         log::warn!(
             "[memory_db] timing: embed={}ms ({})",
@@ -31115,7 +31136,7 @@ impl MemoryDB {
         limit: usize,
         scope: &ReadScope,
     ) -> Result<Vec<SearchResult>, WenlanError> {
-        let query_vector = self.query_vector_sql(query)?;
+        let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
 
         let conn = self.conn.lock().await;
@@ -61561,7 +61582,7 @@ impl MemoryDB {
         strict_scan: bool,
     ) -> Result<Vec<Page>, WenlanError> {
         // Embed query before acquiring conn lock (same pattern as search_memory)
-        let query_vector = self.query_vector_sql(query)?;
+        let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
 
         let conn = self.conn.lock().await;
