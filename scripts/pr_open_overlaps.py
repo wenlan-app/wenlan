@@ -18,13 +18,12 @@ import sys
 
 
 def overlaps(my_files, open_prs, my_number=None):
+    """Other open PRs sharing a path with my_files. `files` holds plain paths."""
     result = []
     for pr in open_prs:
-        if pr['headRefName'].startswith(('release-please--', 'dependabot/')):
-            continue
         if my_number is not None and pr['number'] >= my_number:
             continue
-        shared = sorted(set(my_files) & {f['path'] for f in pr['files']})
+        shared = sorted(set(my_files) & set(pr['files']))
         if shared:
             result.append((pr['number'], pr['title'], shared))
     return result
@@ -32,6 +31,12 @@ def overlaps(my_files, open_prs, my_number=None):
 
 def run(*args):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+
+def pr_files(repo, number):
+    """Every path a PR changes; a renamed file counts under its old and new path."""
+    pages = json.loads(run('gh', 'api', f'repos/{repo}/pulls/{number}/files', '--paginate', '--slurp'))
+    return sorted({name for page in pages for f in page for name in (f['filename'], f.get('previous_filename')) if name})
 
 
 def main():
@@ -45,11 +50,20 @@ def main():
     try:
         repo = os.environ.get('GITHUB_REPOSITORY') or run('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip()
         if args.pr:
-            pages = run('gh', 'api', f'repos/{repo}/pulls/{args.pr}/files', '--paginate', '--slurp')
-            my_files = [f['filename'] for page in json.loads(pages) for f in page]
+            my_files = pr_files(repo, args.pr)
         else:
             my_files = args.paths or run('git', 'diff', '--name-only', 'origin/main...HEAD').splitlines()
-        prs = json.loads(run('gh', 'pr', 'list', '--repo', repo, '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName,files'))
+        listed = json.loads(run('gh', 'pr', 'list', '--repo', repo, '--state', 'open', '--limit', '1000', '--json', 'number,title,headRefName,files'))
+        # Release and dependency PRs are opened by bots and share lock and version
+        # files with most changes; naming them would say nothing.
+        prs = [pr for pr in listed
+               if not pr['headRefName'].startswith(('release-please--', 'dependabot/'))
+               and pr['number'] != args.pr and (args.pr is None or pr['number'] < args.pr)]
+        for pr in prs:
+            # The list gives 100 files at most and only a renamed file's new path;
+            # ask for the full list only where that could hide a shared file.
+            partial = len(pr['files']) >= 100 or any(f.get('changeType') in ('RENAMED', 'COPIED') for f in pr['files'])
+            pr['files'] = pr_files(repo, pr['number']) if partial else [f['path'] for f in pr['files']]
         found = overlaps(my_files, prs, args.pr)
         if args.numbers:
             print(','.join(str(number) for number, _, _ in found))

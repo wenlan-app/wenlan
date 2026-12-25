@@ -39,7 +39,7 @@ def problems(body, ids, must_name=()):
         out.append("How verified is missing or empty: say what you ran and what it showed, or none and why.")
     overlap = section(body, "Overlaps checked") or ""
     for number in must_name:
-        if not re.search(r"#" + re.escape(str(number)) + r"(?![0-9])", overlap):
+        if not re.search(r"(?<![\w/])#" + re.escape(str(number)) + r"(?![0-9])", overlap):
             out.append(f"Overlaps checked does not name open PR #{number}, which changes some of the same files: say in a line whether both changes can land.")
     return out
 

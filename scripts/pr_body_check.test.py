@@ -53,6 +53,7 @@ class PrBodyCheck(unittest.TestCase):
         for text, numbers, count in [
             ("#1997", ["1997"], 0), ("none", ["1997"], 1),
             ("#1997", ["199"], 1), ("<!-- #1997 -->", ["1997"], 1),
+            ("other/repo#1997", ["1997"], 1), ("(#1997)", ["1997"], 0),
             ("none", [], 0),
         ]:
             with self.subTest(text=text, numbers=numbers):
