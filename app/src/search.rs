@@ -1984,6 +1984,7 @@ pub async fn store_memory(
         warnings: resp.warnings,
         enrichment: resp.enrichment,
         hint: resp.hint,
+        earlier_decisions: Vec::new(),
     })
 }
 

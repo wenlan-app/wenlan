@@ -65,6 +65,20 @@ pub struct StoreMemoryResponse {
     pub space_source: Option<WriteSpaceSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_outcome: Option<WriteOutcome>,
+    /// For a decision saved without `supersedes`: the standing decisions
+    /// closest to it. The AI tool that saved it knows whether it takes the
+    /// place of one, and says so by saving the same text with `supersedes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_decisions: Vec<EarlierDecision>,
+}
+
+/// A decision saved before, as an AI tool is shown it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierDecision {
+    pub source_id: String,
+    pub content: String,
+    /// Unix seconds.
+    pub saved_at: i64,
 }
 
 fn default_extraction_method() -> String {
@@ -2757,6 +2771,7 @@ mod tests {
             space: None,
             space_source: None,
             write_outcome: None,
+            earlier_decisions: Vec::new(),
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(json.contains("\"enrichment\":\"not_needed\""));
@@ -2790,6 +2805,7 @@ mod tests {
             space: None,
             space_source: None,
             write_outcome: None,
+            earlier_decisions: Vec::new(),
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(
@@ -2817,6 +2833,7 @@ mod tests {
             space: None,
             space_source: None,
             write_outcome: None,
+            earlier_decisions: Vec::new(),
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(json.contains("\"enrichment\":\"paused\""));
