@@ -82,6 +82,10 @@ fn projected_markdown(root: &Path, id: &str) -> String {
 
 const LINKING_BODY: &str = "See [[Old]] and [[Old|alias text]] and [[ old #Part]].\n\
 Embed ![[Old]] and qualified [[work/Old]].\n\
+\n\
+| [[Old\\|in a table]] |\n\
+| --- |\n\
+\n\
 Inline `[[Old]]` and ``a ` [[Old]]`` stay. Escaped \\[[Old]] stays.\n\
 \n\
 ```\n\
@@ -90,6 +94,10 @@ Inline `[[Old]]` and ``a ` [[Old]]`` stay. Escaped \\[[Old]] stays.\n\
 
 const REWRITTEN_BODY: &str = "See [[New]] and [[New|alias text]] and [[ New #Part]].\n\
 Embed ![[New]] and qualified [[work/New]].\n\
+\n\
+| [[New\\|in a table]] |\n\
+| --- |\n\
+\n\
 Inline `[[Old]]` and ``a ` [[Old]]`` stay. Escaped \\[[Old]] stays.\n\
 \n\
 ```\n\

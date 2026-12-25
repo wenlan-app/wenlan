@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Wenlan is a local-first agent memory system. This monorepo ships the daemon, CLI,
-shared wire types, business-logic core, MCP server, and Tauri desktop app.
+Wenlan is a local-first agent memory system. `ARCHITECTURE.md` shows how the
+parts fit together. Before reopening a big choice, read `docs/decisions.md`.
 
 ## Start here
 
