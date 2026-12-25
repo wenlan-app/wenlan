@@ -83,14 +83,14 @@ const fn aside(path: &'static str) -> Part {
 
 /// Pages come before the database, so a page written in between is in the
 /// database and its file is written again at start, never the other way round.
+///
+/// The switch for rules sync, the prompts, the themes and `intelligence.toml`
+/// are settings, so they are not here: going back must not turn on again what
+/// the person turned off. A backup that still holds them keeps them unused.
 const PARTS: &[Part] = &[
     part(Root::Pages, ""),
     part(Root::Data, "rulesync"),
-    part(Root::Data, "rulesync.on"),
     part(Root::Data, "tool-rules-files.json"),
-    part(Root::Data, "prompts"),
-    part(Root::Data, "themes"),
-    part(Root::Data, "intelligence.toml"),
     part(Root::Home, "rules"),
     part(Root::Home, "skills"),
     part(Root::Home, "spaces"),
@@ -657,6 +657,10 @@ pub struct Restored {
     /// The saved rules name a file that held something like a key, so it is
     /// in no backup, and it is gone from this computer too.
     pub rules_need_a_new_start: bool,
+    /// Which tools are on, and the team whose rules a project gets, are as
+    /// they were before. False when they went back too: undoing a restore, or
+    /// a library that could not be read.
+    pub settings_kept: bool,
 }
 
 /// Puts `backup` in place of what is there. The caller holds the data
@@ -667,7 +671,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     separate(places)?;
     // Both are finished by the daemon at start, on the library they belong to.
     let repairs = crate::repair::RepairArtifactStore::new(places.data.join("repairs"));
-    if !repairs.pending_verification_manifest_ids()?.is_empty() {
+    if !repairs.interrupted_apply_manifest_ids()?.is_empty() {
         return Err(invalid(
             "a repair of this library has not finished. Run `wenlan start`, then `wenlan lint`, \
              and go back after that.",
@@ -710,6 +714,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     };
     let clear_staged = || parts.iter().for_each(|part| drop(remove(&staged(part))));
     let mut rules_need_a_new_start = false;
+    let mut settings_kept = false;
     let stage = async {
         for part in &parts {
             let (from, to) = (backup.dir.join(part.name()), staged(part));
@@ -761,6 +766,16 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
                  `wenlan backup`.",
                 backup.name
             )));
+        }
+        // Which tools are on is a setting that lives in the database. A try
+        // that stopped may have moved it without its log; opening it then
+        // would start a new log in the place of its own.
+        let (kept, today) = (
+            before.join(format!("data/{DATABASE}")),
+            places.data.join(DATABASE),
+        );
+        if !exists(&kept) && today.is_file() {
+            settings_kept = crate::db::keep_settings(&today, &database).await?;
         }
         Ok(())
     };
@@ -842,6 +857,7 @@ pub async fn restore(places: &Places, backup: &Backup, now: i64) -> Result<Resto
     Ok(Restored {
         before_restore: before,
         rules_need_a_new_start,
+        settings_kept,
     })
 }
 

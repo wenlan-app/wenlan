@@ -25,6 +25,7 @@
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::sources::obsidian;
+use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -621,306 +622,318 @@ use crate::export::provenance::{
     page_body_from_projection as projected_content, same_page_text_ignoring_save_noise,
 };
 
-async fn sync_one_file(
-    db: &MemoryDB,
-    relative: &str,
-    knowledge_path: &Path,
-    targets: &HashMap<String, String>,
-    person: &HashMap<String, crate::export::knowledge::PersonPageFile>,
-    written: &HashMap<String, crate::export::knowledge::WrittenPageFile>,
-) -> Result<Outcome, WenlanError> {
-    let (raw, modified) =
-        crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
-    let (fm, _) = obsidian::extract_frontmatter(&raw);
-    let mut broken_text = None;
-    // Line by line too, for a note whose frontmatter YAML does not parse.
-    let page_id = match fm
-        .get_str("origin_id")
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .or_else(|| crate::export::knowledge::origin_id_line(&raw))
-    {
-        Some(id) => id,
-        // The file Wenlan wrote for a page, saved with its front matter
-        // broken or gone: still that page, known by its place.
-        None => {
-            match (
-                written.iter().find(|(_, last)| last.file == relative),
-                text_past_broken_frontmatter(&raw),
-            ) {
-                (Some((id, _)), Some(text)) => {
-                    broken_text = Some(text);
-                    id.clone()
-                }
-                _ => return Ok(Outcome::SkippedNoOriginId),
-            }
-        }
-    };
-
-    // Wenlan is writing this page right now and put the file in place
-    // first: its own write, not the person's.
-    if crate::export::knowledge::file_first_in_flight(&page_id) {
-        return Ok(Outcome::Unchanged);
-    }
-    // Such a write may have finished, and been put back, between the read
-    // above and that check; the file must still be what was read.
-    if crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?.0 != raw {
-        return Ok(Outcome::Unchanged);
-    }
-    let existing = match db.get_page(&page_id).await? {
-        Some(p) => p,
-        None => return Ok(Outcome::SkippedUnknownPage { page_id }),
-    };
-    if existing.status == "archived"
-        && crate::export::knowledge::KnowledgeWriter::new(knowledge_path.to_path_buf(), db)
-            .page_filename(&page_id)
-            .is_none()
-    {
-        bring_back_archived_page(db, knowledge_path, relative, &raw, existing).await?;
-        return Ok(Outcome::Applied { page_id });
-    }
-
-    // Skip when md is stale relative to DB. `origin_version` in the
-    // frontmatter is written by KnowledgeWriter::render_markdown and
-    // tracks the DB's version column at projection time. If the daemon
-    // bumped version without re-projecting (e.g. refinery write without
-    // KnowledgeWriter call), the md is behind — we'd otherwise roll the
-    // DB back to a stale body.
-    // Shared with the startup reconcile, which repairs exactly the files this
-    // branch declines to touch — they must read the stamp identically or
-    // reconcile would overwrite what this skip protects.
-    // A note the person put in the folder carries no version stamp: its
-    // bytes are compared with the ones recorded for it instead.
-    let person_file = person.get(&page_id).filter(|file| file.file == relative);
-    if let Some(file) = person_file {
-        if file.digest.as_deref()
-            == Some(crate::sources::directory::sha256_hex(raw.as_bytes()).as_str())
-            && file.version != existing.version + 1
+/// Boxed so a page save that takes in a waiting edit keeps its stack small.
+fn sync_one_file<'a>(
+    db: &'a MemoryDB,
+    relative: &'a str,
+    knowledge_path: &'a Path,
+    targets: &'a HashMap<String, String>,
+    person: &'a HashMap<String, crate::export::knowledge::PersonPageFile>,
+    written: &'a HashMap<String, crate::export::knowledge::WrittenPageFile>,
+) -> BoxFuture<'a, Result<Outcome, WenlanError>> {
+    Box::pin(async move {
+        let (raw, modified) =
+            crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
+        let (fm, _) = obsidian::extract_frontmatter(&raw);
+        let mut broken_text = None;
+        // Line by line too, for a note whose frontmatter YAML does not parse.
+        let page_id = match fm
+            .get_str("origin_id")
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .or_else(|| crate::export::knowledge::origin_id_line(&raw))
         {
-            return Ok(Outcome::Unchanged);
-        }
-    } else {
-        let md_version = page_file_version(&fm, &raw);
-        let last = written.get(&page_id).filter(|last| last.file == relative);
-        // The file holds exactly the bytes Wenlan last wrote for this page:
-        // its own write, not the person's, even when today's render differs
-        // (a newer build renders differently, or the page changed without a
-        // new version). Decided by the stored checksum, never by history.
-        let own_bytes = last.is_some_and(|last| {
-            last.digest == crate::sources::directory::sha256_hex(raw.as_bytes())
-        });
-        if own_bytes && md_version < existing.version {
-            return Ok(Outcome::SkippedDaemonAhead { page_id });
-        }
-        // One version ahead, with no write under way (checked above): the
-        // write stopped after its file and before the database. The file
-        // may be the only place that text is, so it is read like an edit.
-        if own_bytes && md_version != existing.version + 1 {
-            return Ok(Outcome::Unchanged);
-        }
-        if !own_bytes && (md_version < existing.version || broken_text.is_some()) {
-            let Some(last) = last else {
-                if targets
-                    .get(&page_id)
-                    .is_some_and(|original| original != relative)
-                {
-                    return release_edited_copy(
-                        db,
-                        knowledge_path,
-                        relative,
-                        &raw,
-                        modified,
-                        &existing,
-                    )
-                    .await;
-                }
-                return Ok(Outcome::SkippedDaemonAhead { page_id });
-            };
-            let older = OlderEdit {
-                relative,
-                text: broken_text.unwrap_or_else(|| projected_content(&raw)),
-                raw: &raw,
-                version: if md_version > 0 {
-                    md_version
-                } else {
-                    last.version
-                },
-            };
-            return take_in_older_edit(db, knowledge_path, &existing, older).await;
-        }
-    }
-
-    // Decode BOTH sides with the projection's own envelope decoder: it drops
-    // the writer-owned separators and the export-only Sources block (which
-    // the projected file always carries and Page.content never does) and
-    // keeps every authored byte. Comparing against a fresh render of the DB
-    // row, link conversion included, means a fresh export is never mistaken
-    // for an external edit; a raw compare would mark every page
-    // user_edited on the first tick and lock the refinery out.
-    let body_norm = projected_content(&raw);
-    let fresh = crate::export::knowledge::render_markdown_for(&existing);
-    // Line endings and whitespace after the last visible character are what
-    // an editor changes on save without the author typing (see
-    // `same_page_text_ignoring_save_noise`); they are not a human edit.
-    // Indentation, leading blank lines and inner trailing spaces are.
-    let mut existing = existing;
-    let mut fresh = fresh;
-    if let Some(file) = person_file {
-        // The person changed the `title:` in their own frontmatter: the page
-        // is renamed to it, as a rename in the app would.
-        let title_of = |yaml: &str| {
-            serde_yaml::from_str::<HashMap<String, serde_yaml::Value>>(yaml)
-                .ok()
-                .and_then(|fields| {
-                    fields
-                        .get("title")
-                        .and_then(serde_yaml::Value::as_str)
-                        .map(|title| title.trim().to_string())
-                })
-                .filter(|title| !title.is_empty())
-        };
-        let now = crate::export::knowledge::adoption_frontmatter(&raw)
-            .as_deref()
-            .and_then(title_of);
-        if let Some(title) = now.filter(|title| {
-            Some(title) != title_of(&file.frontmatter).as_ref() && *title != existing.title
-        }) {
-            match crate::post_write::rename_page(
-                db,
-                &page_id,
-                &title,
-                existing.version,
-                &crate::read_scope::ReadScope::Global,
-                None,
-            )
-            .await
-            {
-                Ok(_) => {
-                    if let Some(renamed) = db.get_page(&page_id).await? {
-                        existing = renamed;
-                        fresh = crate::export::knowledge::render_markdown_for(&existing);
+            Some(id) => id,
+            // The file Wenlan wrote for a page, saved with its front matter
+            // broken or gone: still that page, known by its place.
+            None => {
+                match (
+                    written.iter().find(|(_, last)| last.file == relative),
+                    text_past_broken_frontmatter(&raw),
+                ) {
+                    (Some((id, _)), Some(text)) => {
+                        broken_text = Some(text);
+                        id.clone()
                     }
+                    _ => return Ok(Outcome::SkippedNoOriginId),
                 }
-                Err(error) => log::warn!(
-                    "[page-watcher] {relative}: could not rename page {page_id} to its \
-                     new title: {error}"
-                ),
+            }
+        };
+
+        // Wenlan is writing this page right now and put the file in place
+        // first: its own write, not the person's.
+        if crate::export::knowledge::file_first_in_flight(&page_id) {
+            return Ok(Outcome::Unchanged);
+        }
+        // Such a write may have finished, and been put back, between the read
+        // above and that check; the file must still be what was read.
+        if crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?.0 != raw {
+            return Ok(Outcome::Unchanged);
+        }
+        let existing = match db.get_page(&page_id).await? {
+            Some(p) => p,
+            None => return Ok(Outcome::SkippedUnknownPage { page_id }),
+        };
+        if existing.status == "archived"
+            && crate::export::knowledge::KnowledgeWriter::new(knowledge_path.to_path_buf(), db)
+                .page_filename(&page_id)
+                .is_none()
+        {
+            bring_back_archived_page(db, knowledge_path, relative, &raw, existing).await?;
+            return Ok(Outcome::Applied { page_id });
+        }
+
+        // Skip when md is stale relative to DB. `origin_version` in the
+        // frontmatter is written by KnowledgeWriter::render_markdown and
+        // tracks the DB's version column at projection time. If the daemon
+        // bumped version without re-projecting (e.g. refinery write without
+        // KnowledgeWriter call), the md is behind — we'd otherwise roll the
+        // DB back to a stale body.
+        // Shared with the startup reconcile, which repairs exactly the files this
+        // branch declines to touch — they must read the stamp identically or
+        // reconcile would overwrite what this skip protects.
+        // A note the person put in the folder carries no version stamp: its
+        // bytes are compared with the ones recorded for it instead.
+        let person_file = person.get(&page_id).filter(|file| file.file == relative);
+        if let Some(file) = person_file {
+            if file.digest.as_deref()
+                == Some(crate::sources::directory::sha256_hex(raw.as_bytes()).as_str())
+                && file.version != existing.version + 1
+            {
+                return Ok(Outcome::Unchanged);
+            }
+        } else {
+            let md_version = page_file_version(&fm, &raw);
+            let last = written.get(&page_id).filter(|last| last.file == relative);
+            // The file holds exactly the bytes Wenlan last wrote for this page:
+            // its own write, not the person's, even when today's render differs
+            // (a newer build renders differently, or the page changed without a
+            // new version). Decided by the stored checksum, never by history.
+            let own_bytes = last.is_some_and(|last| {
+                last.digest == crate::sources::directory::sha256_hex(raw.as_bytes())
+            });
+            if own_bytes && md_version < existing.version {
+                return Ok(Outcome::SkippedDaemonAhead { page_id });
+            }
+            // One version ahead, with no write under way (checked above): the
+            // write stopped after its file and before the database. The file
+            // may be the only place that text is, so it is read like an edit.
+            if own_bytes && md_version != existing.version + 1 {
+                return Ok(Outcome::Unchanged);
+            }
+            if !own_bytes && (md_version < existing.version || broken_text.is_some()) {
+                let Some(last) = last else {
+                    if targets
+                        .get(&page_id)
+                        .is_some_and(|original| original != relative)
+                    {
+                        return release_edited_copy(
+                            db,
+                            knowledge_path,
+                            relative,
+                            &raw,
+                            modified,
+                            &existing,
+                        )
+                        .await;
+                    }
+                    return Ok(Outcome::SkippedDaemonAhead { page_id });
+                };
+                let older = OlderEdit {
+                    relative,
+                    text: broken_text.unwrap_or_else(|| projected_content(&raw)),
+                    raw: &raw,
+                    version: if md_version > 0 {
+                        md_version
+                    } else {
+                        last.version
+                    },
+                };
+                return take_in_older_edit(db, knowledge_path, &existing, older).await;
             }
         }
-        if same_page_text_ignoring_save_noise(&body_norm, &projected_content(&fresh)) {
-            // The text is the page's; only the frontmatter (or how the
-            // editor saved it) changed. Kept for Wenlan's next write; the
-            // person's file is never rewritten for it.
-            crate::export::knowledge::note_person_file(
-                knowledge_path,
-                &page_id,
-                &raw,
-                Some(existing.version),
-            )?;
-            return Ok(Outcome::Unchanged);
-        }
-        // An edit: the frontmatter as it is now goes with it.
-        crate::export::knowledge::note_person_file(knowledge_path, &page_id, &raw, None)?;
-    } else if same_page_text_ignoring_save_noise(&body_norm, &projected_content(&fresh)) {
-        // The page text is unchanged, but the file's body bytes may still
-        // differ from what Wenlan writes: the user touched the protected
-        // Sources block, or an editor rewrote line endings or trailing
-        // whitespace. Re-project from DB truth so the file stops lying about
-        // its sources and holds the bytes the writer recorded. The writer
-        // accepts replacing such a file because its `adopted` check uses the
-        // same save-noise rule. Frontmatter-only differences are left alone.
-        let on_disk = obsidian::split_frontmatter_untrimmed(&raw).map(|(_, body)| body);
-        let projected = obsidian::split_frontmatter_untrimmed(&fresh).map(|(_, body)| body);
-        if on_disk != projected {
-            let writer =
-                crate::export::knowledge::KnowledgeWriter::new(knowledge_path.to_path_buf(), db);
-            // Only re-project if the writer already maps this page to a file (state
-            // entry present) — otherwise write_page's unique_filename would fork a
-            // `<slug>-2.md` duplicate against the on-disk file we're reading (real on a
-            // vault synced without `.wenlan/state.json`). Without state we can't safely
-            // pick the canonical file; leave it as-is until a genuine re-distill
-            // re-establishes the mapping. The page row is untouched either way.
-            if writer.page_filename(&existing.id).is_some() {
-                if targets.get(&page_id).map(String::as_str) != Some(relative) {
-                    return Err(WenlanError::Conflict(
-                        "page_projection_identity_ambiguous".into(),
-                    ));
-                }
-                // The permit is taken before the projection lock, not inside it,
-                // so no await happens while the lock is held. Skipping is right
-                // here — unlike the receipted repair path, this is an ambient
-                // reaction to a file the user touched, and the honest response
-                // to "this page may not be projected" is to leave it alone. The
-                // startup invariant is the only pass that evicts hidden pages,
-                // so an ungated rewrite here would outlive the ceremony.
-                match crate::truth_adapter::page_write_permit(db, &existing.id).await? {
-                    Some(permit) => {
-                        writer
-                            .begin_projection_write()
-                            .write_page_permitted(&permit, &existing)?;
+
+        // Decode BOTH sides with the projection's own envelope decoder: it drops
+        // the writer-owned separators and the export-only Sources block (which
+        // the projected file always carries and Page.content never does) and
+        // keeps every authored byte. Comparing against a fresh render of the DB
+        // row, link conversion included, means a fresh export is never mistaken
+        // for an external edit; a raw compare would mark every page
+        // user_edited on the first tick and lock the refinery out.
+        let body_norm = projected_content(&raw);
+        let fresh = crate::export::knowledge::render_markdown_for(&existing);
+        // Line endings and whitespace after the last visible character are what
+        // an editor changes on save without the author typing (see
+        // `same_page_text_ignoring_save_noise`); they are not a human edit.
+        // Indentation, leading blank lines and inner trailing spaces are.
+        let mut existing = existing;
+        let mut fresh = fresh;
+        if let Some(file) = person_file {
+            // The person changed the `title:` in their own frontmatter: the page
+            // is renamed to it, as a rename in the app would.
+            let title_of = |yaml: &str| {
+                serde_yaml::from_str::<HashMap<String, serde_yaml::Value>>(yaml)
+                    .ok()
+                    .and_then(|fields| {
+                        fields
+                            .get("title")
+                            .and_then(serde_yaml::Value::as_str)
+                            .map(|title| title.trim().to_string())
+                    })
+                    .filter(|title| !title.is_empty())
+            };
+            let now = crate::export::knowledge::adoption_frontmatter(&raw)
+                .as_deref()
+                .and_then(title_of);
+            if let Some(title) = now.filter(|title| {
+                Some(title) != title_of(&file.frontmatter).as_ref() && *title != existing.title
+            }) {
+                match crate::post_write::rename_page(
+                    db,
+                    &page_id,
+                    &title,
+                    existing.version,
+                    &crate::read_scope::ReadScope::Global,
+                    None,
+                )
+                .await
+                {
+                    Ok(_) => {
+                        if let Some(renamed) = db.get_page(&page_id).await? {
+                            existing = renamed;
+                            fresh = crate::export::knowledge::render_markdown_for(&existing);
+                        }
                     }
-                    None => log::info!(
-                        "[truth] not re-projecting page {} after an edit — an automatic \
-                         reader may not see it",
-                        existing.id
+                    Err(error) => log::warn!(
+                        "[page-watcher] {relative}: could not rename page {page_id} to its \
+                     new title: {error}"
                     ),
                 }
             }
+            if same_page_text_ignoring_save_noise(&body_norm, &projected_content(&fresh)) {
+                // The text is the page's; only the frontmatter (or how the
+                // editor saved it) changed. Kept for Wenlan's next write; the
+                // person's file is never rewritten for it.
+                crate::export::knowledge::note_person_file(
+                    knowledge_path,
+                    &page_id,
+                    &raw,
+                    Some(existing.version),
+                )?;
+                return Ok(Outcome::Unchanged);
+            }
+            // An edit: the frontmatter as it is now goes with it.
+            crate::export::knowledge::note_person_file(knowledge_path, &page_id, &raw, None)?;
+        } else if same_page_text_ignoring_save_noise(&body_norm, &projected_content(&fresh)) {
+            // The page text is unchanged, but the file's body bytes may still
+            // differ from what Wenlan writes: the user touched the protected
+            // Sources block, or an editor rewrote line endings or trailing
+            // whitespace. Re-project from DB truth so the file stops lying about
+            // its sources and holds the bytes the writer recorded. The writer
+            // accepts replacing such a file because its `adopted` check uses the
+            // same save-noise rule. Frontmatter-only differences are left alone.
+            let on_disk = obsidian::split_frontmatter_untrimmed(&raw).map(|(_, body)| body);
+            let projected = obsidian::split_frontmatter_untrimmed(&fresh).map(|(_, body)| body);
+            if on_disk != projected {
+                let writer = crate::export::knowledge::KnowledgeWriter::new(
+                    knowledge_path.to_path_buf(),
+                    db,
+                );
+                // Only re-project if the writer already maps this page to a file (state
+                // entry present) — otherwise write_page's unique_filename would fork a
+                // `<slug>-2.md` duplicate against the on-disk file we're reading (real on a
+                // vault synced without `.wenlan/state.json`). Without state we can't safely
+                // pick the canonical file; leave it as-is until a genuine re-distill
+                // re-establishes the mapping. The page row is untouched either way.
+                if writer.page_filename(&existing.id).is_some() {
+                    if targets.get(&page_id).map(String::as_str) != Some(relative) {
+                        return Err(WenlanError::Conflict(
+                            "page_projection_identity_ambiguous".into(),
+                        ));
+                    }
+                    // The permit is taken before the projection lock, not inside it,
+                    // so no await happens while the lock is held. Skipping is right
+                    // here — unlike the receipted repair path, this is an ambient
+                    // reaction to a file the user touched, and the honest response
+                    // to "this page may not be projected" is to leave it alone. The
+                    // startup invariant is the only pass that evicts hidden pages,
+                    // so an ungated rewrite here would outlive the ceremony.
+                    match crate::truth_adapter::page_write_permit(db, &existing.id).await? {
+                        Some(permit) => {
+                            writer
+                                .begin_projection_write()
+                                .write_page_permitted(&permit, &existing)?;
+                        }
+                        None => log::info!(
+                            "[truth] not re-projecting page {} after an edit — an automatic \
+                         reader may not see it",
+                            existing.id
+                        ),
+                    }
+                }
+            }
+            return Ok(Outcome::Unchanged);
         }
-        return Ok(Outcome::Unchanged);
-    }
 
-    // Only the file recorded for the page edits it; an edited copy becomes a
-    // page of its own.
-    if targets.get(&page_id).map(String::as_str) != Some(relative) {
-        if targets.contains_key(&page_id) {
-            return release_edited_copy(db, knowledge_path, relative, &raw, modified, &existing)
+        // Only the file recorded for the page edits it; an edited copy becomes a
+        // page of its own.
+        if targets.get(&page_id).map(String::as_str) != Some(relative) {
+            if targets.contains_key(&page_id) {
+                return release_edited_copy(
+                    db,
+                    knowledge_path,
+                    relative,
+                    &raw,
+                    modified,
+                    &existing,
+                )
                 .await;
+            }
+            return Err(WenlanError::Conflict(
+                "page_projection_identity_ambiguous".into(),
+            ));
         }
-        return Err(WenlanError::Conflict(
-            "page_projection_identity_ambiguous".into(),
-        ));
-    }
 
-    // The user edited prose, not the memory provenance -- sources change
-    // only via /distill refresh or explicit POST. `existing` here is a
-    // snapshot taken above, before this function's only other await
-    // (`page_write_permit`, only reached on the Unchanged branch above) and
-    // well before the write's own CAS loop, so a source attached via API in
-    // that window must not be reverted by handing the write a stale
-    // `source_memory_ids` list. `update_page_preserving_sources` re-reads
-    // the source list from the exact Page generation the CAS loop selects
-    // (page_dispatch.rs's `UpdatePreservingSources`), so `req`'s
-    // `source_memory_ids` below is never read for the actual write --
-    // keeping this snapshot value on the struct is only to satisfy
-    // `UpdatePageRequest`'s shape.
-    let req = wenlan_types::requests::UpdatePageRequest {
-        content: body_norm,
-        source_memory_ids: existing.source_memory_ids.clone(),
-        expected_version: None,
-        caller_id: None,
-        operation_id: None,
-    };
-    // Pass knowledge_path so update_page re-projects the md with the new
-    // version stamp; without that the next tick would see origin_version
-    // trailing the DB and skip as SkippedDaemonAhead.
-    // knowledge_path=Some: page_watcher IS the fs writer; update_page
-    //   re-projects rather than skipping the write.
-    crate::post_write::page_write(
-        db,
-        crate::post_write::PageWrite::UpdatePreservingSources {
-            page_id: &page_id,
-            req,
-            edited_by: "fs_edit",
-            knowledge_path: Some(knowledge_path),
-            basis: crate::db::BasisWrite::default(),
-        },
-    )
-    .await?;
-    remember_edit(knowledge_path, &page_id, &raw, None);
+        // The user edited prose, not the memory provenance -- sources change
+        // only via /distill refresh or explicit POST. `existing` here is a
+        // snapshot taken above, before this function's only other await
+        // (`page_write_permit`, only reached on the Unchanged branch above) and
+        // well before the write's own CAS loop, so a source attached via API in
+        // that window must not be reverted by handing the write a stale
+        // `source_memory_ids` list. `update_page_preserving_sources` re-reads
+        // the source list from the exact Page generation the CAS loop selects
+        // (page_dispatch.rs's `UpdatePreservingSources`), so `req`'s
+        // `source_memory_ids` below is never read for the actual write --
+        // keeping this snapshot value on the struct is only to satisfy
+        // `UpdatePageRequest`'s shape.
+        let req = wenlan_types::requests::UpdatePageRequest {
+            content: body_norm,
+            source_memory_ids: existing.source_memory_ids.clone(),
+            expected_version: None,
+            caller_id: None,
+            operation_id: None,
+        };
+        // Pass knowledge_path so update_page re-projects the md with the new
+        // version stamp; without that the next tick would see origin_version
+        // trailing the DB and skip as SkippedDaemonAhead.
+        // knowledge_path=Some: page_watcher IS the fs writer; update_page
+        //   re-projects rather than skipping the write.
+        crate::post_write::page_write(
+            db,
+            crate::post_write::PageWrite::UpdatePreservingSources {
+                page_id: &page_id,
+                req,
+                edited_by: "fs_edit",
+                knowledge_path: Some(knowledge_path),
+                basis: crate::db::BasisWrite::default(),
+            },
+        )
+        .await?;
+        remember_edit(knowledge_path, &page_id, &raw, None);
 
-    Ok(Outcome::Applied { page_id })
+        Ok(Outcome::Applied { page_id })
+    })
 }
 
 /// The version a page file is stamped with, read line by line too when its

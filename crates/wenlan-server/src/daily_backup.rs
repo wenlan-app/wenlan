@@ -16,6 +16,9 @@ const EVERY: i64 = 24 * 60 * 60;
 /// reading is tried again soon; a failure that lasts is tried less often.
 const TICK: Duration = Duration::from_secs(60);
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
+/// A reader is done soon: the file copy's check, which starts at the same
+/// minute as the first backup, takes some minutes on a large library.
+const LONGEST_WAIT_FOR_A_READER: Duration = Duration::from_secs(5 * 60);
 /// Free space left after a backup.
 const SPARE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -51,7 +54,12 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
             }
             Err(error) => {
                 tracing::warn!("[daily_backup] no backup yet: {error}");
-                wait = after_failure;
+                let met_a_reader = error.to_string().contains(wenlan_core::db::BACKUP_BUSY);
+                wait = if met_a_reader {
+                    after_failure.min(LONGEST_WAIT_FOR_A_READER)
+                } else {
+                    after_failure
+                };
                 after_failure = (after_failure * 2).min(LONGEST_WAIT);
             }
         }

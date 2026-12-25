@@ -77,7 +77,7 @@ async fn write(
     let (db, space_id) = scoped(&state, &request.space, header.as_deref()).await?;
     let coordinator = { state.read().await.maintenance_coordinator.clone() };
     let _guard = coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".into()))?;
     let actor = crate::memory_routes::extract_agent_name(&headers, None);
     Ok(Json(
