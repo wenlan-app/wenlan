@@ -468,7 +468,7 @@ fn list_item_start(line: &str) -> usize {
 /// sentence ends at `.`, `!` or `?` outside backticks, followed by a space
 /// and a capital letter, so a path ("rules/a.md") does not end one, and
 /// not after an abbreviation ("e.g. Vercel").
-fn sentences(line: &str, start: usize) -> Vec<Range<usize>> {
+pub(crate) fn sentences(line: &str, start: usize) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut begin = start;
     let mut code = false;
