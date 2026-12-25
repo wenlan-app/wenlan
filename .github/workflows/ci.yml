@@ -291,9 +291,7 @@ jobs:
               - 'tsconfig.json'
               - 'tsconfig.tools.json'
               - 'vite.config.ts'
-              # Its config files only: the generated plugin folders under it
-              # belong to the plugin filter.
-              - 'tooling/*'
+              - 'tooling/**'
               - 'vitest.config.ts'
               # Readies apt before the Playwright browser install.
               - 'scripts/ci-apt-prepare.sh'
