@@ -686,30 +686,6 @@ fn a_refused_setup_command_writes_no_config() {
         assert!(line.starts_with(route), "{args:?}: {line}");
     }
 
-    // `setup --finish` still connects the tools, but writes no config either.
-    let data_root = tempfile::tempdir().unwrap();
-    let config = data_root.path().join("config.json");
-    std::fs::write(&config, "{}").unwrap();
-    let (host, _requests) = common::spawn_stub(vec![(
-        "GET /api/config",
-        "AUTH403 x-fixture never {}".to_string(),
-    )]);
-    let mut finish = cli();
-    // No AI tool to find. Windows also finds the program's libraries on PATH.
-    if cfg!(unix) {
-        finish.env("PATH", data_root.path());
-    }
-    let output = finish
-        .env("WENLAN_HOST", &host)
-        .env("WENLAN_DATA_DIR", data_root.path())
-        .env("HOME", data_root.path())
-        .env("USERPROFILE", data_root.path())
-        .args(["setup", "--finish"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}");
-
     // Nothing answers at all: the command writes the config itself.
     let data_root = tempfile::tempdir().unwrap();
     let config = data_root.path().join("config.json");

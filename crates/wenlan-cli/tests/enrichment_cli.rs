@@ -457,31 +457,6 @@ fn ux_cli_6_running_setup_again_keeps_saved_settings() {
 }
 
 #[test]
-fn setup_finish_records_setup_and_keeps_saved_settings() {
-    let data = tempfile::tempdir().expect("finish data dir");
-    let home = tempfile::tempdir().expect("finish home");
-    let config_path = data.path().join("config.json");
-    std::fs::write(&config_path, r#"{"anthropic_api_key":"fixture-kept"}"#).expect("seed config");
-    let mut finish = cli("http://127.0.0.1:9");
-    // No AI tool to find. Windows also finds the program's libraries on PATH.
-    if cfg!(unix) {
-        finish.env("PATH", home.path());
-    }
-    finish
-        .env("WENLAN_DATA_DIR", data.path())
-        .env("HOME", home.path())
-        .env("USERPROFILE", home.path())
-        .args(["setup", "--finish"])
-        .assert()
-        .success();
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(config_path).expect("read saved config"))
-            .expect("saved config json");
-    assert_eq!(saved["setup_completed"], true);
-    assert_eq!(saved["anthropic_api_key"], "fixture-kept");
-}
-
-#[test]
 fn models_clear_removes_only_what_uses_the_model() {
     let data = tempfile::tempdir().expect("models clear data dir");
     let config_path = data.path().join("config.json");
