@@ -316,25 +316,34 @@ async fn handle_apply(
             // though this HTTP attempt returns an error. Pre-commit failures
             // abort and remove the pending artifact, so their provisional
             // fence still drops normally.
+            let holds = |ids: Vec<String>| ids.contains(&manifest_id);
             let durable_apply = store
                 .pending_verification_manifest_ids()
-                .map(|ids| ids.iter().any(|id| id == &manifest_id));
+                .and_then(|ids| Ok((holds(ids), holds(store.interrupted_apply_manifest_ids()?))));
             match durable_apply {
-                Ok(true) => repair_fence.retain_until_verification().map_err(|error| {
+                Ok((true, interrupted)) => if interrupted {
+                    repair_fence.retain_uncertain_apply()
+                } else {
+                    // Asked twice: the first apply is in place.
+                    repair_fence.retain_until_verification()
+                }
+                .map_err(|error| {
                     ServerError::from(wenlan_core::error::WenlanError::Conflict(error.to_string()))
                 })?,
-                Ok(false) => repair_fence
-                    .release_after_precommit_failure()
-                    .map_err(|error| {
-                        ServerError::from(wenlan_core::error::WenlanError::Conflict(
-                            error.to_string(),
-                        ))
-                    })?,
+                Ok((false, _)) => {
+                    repair_fence
+                        .release_after_precommit_failure()
+                        .map_err(|error| {
+                            ServerError::from(wenlan_core::error::WenlanError::Conflict(
+                                error.to_string(),
+                            ))
+                        })?
+                }
                 Err(scan_error) => {
                     // Unreadable durable state is itself fail-closed: keep the
                     // fence and surface the scan error instead of resuming
                     // background writers under uncertainty.
-                    repair_fence.retain_until_verification().map_err(|error| {
+                    repair_fence.retain_uncertain_apply().map_err(|error| {
                         ServerError::from(wenlan_core::error::WenlanError::Conflict(
                             error.to_string(),
                         ))
@@ -373,7 +382,26 @@ async fn handle_verify(
     let already_verified = store
         .has_completed_verification(&manifest_id)
         .map_err(ServerError::from)?;
-    let repair_fence = match coordinator.acquire_repair_verification(&manifest_id) {
+    let mut fence = coordinator.acquire_repair_verification(&manifest_id);
+    if matches!(
+        fence,
+        Err(
+            crate::maintenance_coordinator::MaintenanceFenceError::Expired
+                | crate::maintenance_coordinator::MaintenanceFenceError::Conflict
+        )
+    ) && !already_verified
+        && store
+            .pending_verification_manifest_ids()?
+            .contains(&manifest_id)
+        && !store
+            .interrupted_apply_manifest_ids()?
+            .contains(&manifest_id)
+    {
+        fence = coordinator
+            .reopen_repair_verification(&manifest_id, Duration::from_secs(30))
+            .await;
+    }
+    let repair_fence = match fence {
         Ok(repair_fence) => Some(repair_fence),
         Err(error) => {
             let matching_retry = already_verified
