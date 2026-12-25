@@ -159,7 +159,7 @@ fn terminal_message(refusal: &FixRefusal, id: &str) -> String {
         Some("fix_tool_timed_out") => "Claude Code took too long, so nothing was changed. Run this again.",
         Some("fix_no_answer" | "fix_answer_empty") => "Claude Code didn't answer, so nothing was changed. Run this again.",
         // Said by a Wenlan that lets Claude Code answer that the note is not enough.
-        Some("fix_note_unclear") => "Claude Code needs to know what should change. Say it in --note in a few words, like \"it moved to Tuesday\".",
+        Some("fix_note_unclear") => "Claude Code needs to know what should change, so nothing was changed. Say it in --note in a few words, like \"it moved to Tuesday\".",
         Some("fix_answer_unchanged") => "Claude Code left this as it was, so nothing was changed. Say in --note what should change.",
         Some("fix_answer_too_long") => "Claude Code's answer didn't fit the words you gave, so nothing was changed. Give the whole sentence in --text and run it again.",
         Some("fix_not_saved") => "The fix couldn't be saved, so nothing was changed. Run this again.",
