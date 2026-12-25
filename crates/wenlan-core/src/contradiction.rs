@@ -92,23 +92,26 @@ fn get_str<'a>(map: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a
     map.get(key).and_then(|v| v.as_str())
 }
 
+/// The distinct neighbouring letter pairs of a text, ignoring case.
+pub(crate) fn bigrams(text: &str) -> std::collections::HashSet<(char, char)> {
+    let lower = text.to_lowercase();
+    lower.chars().zip(lower.chars().skip(1)).collect()
+}
+
 pub fn bigram_jaccard(a: &str, b: &str) -> f64 {
-    let a_lower = a.to_lowercase();
-    let b_lower = b.to_lowercase();
-    let a_bigrams: std::collections::HashSet<(char, char)> =
-        a_lower.chars().zip(a_lower.chars().skip(1)).collect();
-    let b_bigrams: std::collections::HashSet<(char, char)> =
-        b_lower.chars().zip(b_lower.chars().skip(1)).collect();
-    if a_bigrams.is_empty() && b_bigrams.is_empty() {
+    bigram_overlap(&bigrams(a), &bigrams(b))
+}
+
+/// `bigram_jaccard` for texts whose `bigrams` are already at hand.
+pub(crate) fn bigram_overlap(
+    a: &std::collections::HashSet<(char, char)>,
+    b: &std::collections::HashSet<(char, char)>,
+) -> f64 {
+    if a.is_empty() && b.is_empty() {
         return 1.0;
     }
-    let intersection = a_bigrams.intersection(&b_bigrams).count();
-    let union = a_bigrams.union(&b_bigrams).count();
-    if union == 0 {
-        0.0
-    } else {
-        intersection as f64 / union as f64
-    }
+    let shared = a.intersection(b).count();
+    shared as f64 / (a.len() + b.len() - shared) as f64
 }
 
 // ── A statement against a recorded decision ─────────────────────────────

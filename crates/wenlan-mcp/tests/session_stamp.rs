@@ -76,6 +76,7 @@ fn capture(session: Option<&str>) -> CaptureParams {
         retrieval_cue: None,
         session: session.map(str::to_string),
         said: None,
+        unasked: None,
     }
 }
 

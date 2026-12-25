@@ -186,6 +186,18 @@ describe("UX-SKILL-42: Remove asks first, in the words of the skill's kind", () 
     await waitFor(() => expect(removedLine("last30days")).toHaveTextContent("Removed from: ~/.agents/skills/last30days, ~/.codex/skills/last30days"));
   });
 
+  it("UX-SKILL-46: a skill deleted by hand in one tool is told, with one press to put it back", async () => {
+    const owner = createOwnerRulesFixture();
+    const answer: Answer = async (command, args, clear) => command === "rules_setup_review_list"
+      ? { items: [], review_tools: {}, removed: [{ id: "removed:by-hand:1", name: "last30days", tools: ["Codex"], folders: [".codex/skills/last30days"], at: 1, by_hand: true }] }
+      : owner(command, args, clear);
+    mountList(answer, newClient());
+    await waitFor(() => expect(removedLine("last30days")).toHaveTextContent("You deleted last30days in Codex, so Wenlan leaves it out there."));
+    expect(removedLine("last30days")).not.toHaveTextContent(".codex/skills");
+    await userEvent.click(screen.getByRole("button", { name: "Put last30days back" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_undo_update", expect.objectContaining({ id: "removed:by-hand:1" })));
+  });
+
   it("UX-SKILL-42: an installed copy takes precedence over a same-name personal skill and skips preflight", async () => {
     const owner = createOwnerRulesFixture();
     const answer: Answer = async (command, args, clear) => {

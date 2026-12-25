@@ -1213,7 +1213,7 @@ pub mod refusal {
             ("each of those rule files", "each")
         };
         format!(
-            "{names}: the person's own edit in {file} changed the same lines this change edits, so the change was not made. Only the person, not an AI tool, can clear this: in {file}, put those lines back as the shared rules have them and answer the card Wenlan shows for {them}. Then the change can be proposed again."
+            "{names}: the person's own edit in {file} changed the same lines this change edits, so the change was not made. Only the person, not an AI tool, can clear this: in {file}, put those lines back as the shared rules have them. If Wenlan still shows a card for {them}, answer it. Then the change can be proposed again."
         )
     }
 

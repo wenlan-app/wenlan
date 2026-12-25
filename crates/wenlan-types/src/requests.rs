@@ -8,6 +8,11 @@ use std::collections::HashMap;
 
 // ===== Caller =====
 
+/// Header an AI tool sends with a save the person did not ask for: a decision
+/// they settled in the conversation (UX-WHO-12). It only narrows what the daemon
+/// accepts, so a tool that leaves it out gains nothing.
+pub const UNASKED_SAVE_HEADER: &str = "x-wenlan-unasked";
+
 /// Header the desktop app sends on a request the person made with their own
 /// gesture (delete a page, forget a memory). The daemon treats a request as
 /// the person's only when it carries this header with [`PERSON_CALLER_VALUE`],

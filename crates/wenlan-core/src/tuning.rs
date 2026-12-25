@@ -126,9 +126,6 @@ fn d_085_f32() -> f32 {
 fn d_115_f32() -> f32 {
     1.15
 }
-fn d_02_f32() -> f32 {
-    0.2
-}
 fn d_25_f32() -> f32 {
     2.5
 }
@@ -500,10 +497,6 @@ pub struct SearchScoringConfig {
     pub rrf_k: f32,
     #[serde(default = "d_15_f32")]
     pub domain_boost: f32,
-    /// Weight for FTS/BM25 signal in RRF fusion (0.0-1.0). Lower values reduce
-    /// keyword-matching noise that can overpower semantic similarity.
-    #[serde(default = "d_02_f32")]
-    pub fts_weight: f32,
     /// T8 salience prior band floor: importance=1 maps to this multiplier.
     #[serde(default = "d_085_f32")]
     pub salience_floor: f32,
@@ -618,7 +611,6 @@ impl Default for SearchScoringConfig {
             recap_penalty: 0.3,
             rrf_k: 60.0,
             domain_boost: 1.5,
-            fts_weight: 0.5,
             salience_floor: 0.85,
             salience_ceil: 1.15,
         }

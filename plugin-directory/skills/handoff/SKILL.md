@@ -37,7 +37,8 @@ stop at the first step that gives a name:
    `space` (`cwd-config`).
 5. Inside a Git repository: the main repository's folder name, when
    `wenlan spaces show <name> --format json` succeeds (`cwd-repo`). When that
-   command fails, still use the folder name (`cwd-repo-new`).
+   command fails, still use the folder name (`cwd-repo-new`), unless it is a
+   pasted link such as `https-www-...`.
 6. Otherwise none: leave it empty (`unscoped`).
 
 Then `space` is the name and `source_layer` is the label in brackets.
@@ -48,7 +49,8 @@ step 2 of the order above.
 Print `space` and `source_layer`. Explicit pins, defaults, and mappings still
 win. `cwd-repo-new` is the approved first-handoff fallback: use the canonical
 repository basename, which the user can override through normal Space config.
-Do not invent any other Space name.
+Do not invent any other Space name. A folder named after a pasted link
+(`https-www-...`) gives no Space.
 
 Outside a Git repository, do not derive a new Space from the directory
 basename. If resolution still leaves `space` empty, skip the Brief read and the

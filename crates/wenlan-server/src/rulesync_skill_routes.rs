@@ -1536,6 +1536,10 @@ struct SkillState<Content = Vec<u8>> {
     /// asks again (UX-SKILL-53).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_twins: BTreeSet<String>,
+    /// When Wenlan saw that the person had deleted a copy by hand, in seconds
+    /// since 1970, so it can be told once (UX-SKILL-46).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    removed_by_hand_at: BTreeMap<PathBuf, u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1594,6 +1598,7 @@ impl<Content> Default for SkillState<Content> {
             flowed: Vec::new(),
             declined: Vec::new(),
             kept_twins: BTreeSet::new(),
+            removed_by_hand_at: BTreeMap::new(),
         }
     }
 }
@@ -2935,6 +2940,7 @@ fn map_skill_state<From, To>(
         flowed,
         declined: state.declined,
         kept_twins: state.kept_twins,
+        removed_by_hand_at: state.removed_by_hand_at,
     })
 }
 
@@ -3576,12 +3582,22 @@ pub(crate) const REMOVED_BY_HAND: &str = "removed by the person";
 /// under the setup lock.
 pub(crate) fn leave_out_removed_copies(data: &Path, folders: &BTreeSet<PathBuf>) -> Result<()> {
     let mut store = SkillStore::open(data)?;
+    let at = sent::now();
     for folder in folders {
         store
             .state
             .ignored
             .insert(folder.clone(), REMOVED_BY_HAND.to_owned());
+        store.state.removed_by_hand_at.insert(folder.clone(), at);
     }
+    // One that is back, or that became something else, is not told any more.
+    let SkillState {
+        ignored,
+        removed_by_hand_at,
+        ..
+    } = &mut store.state;
+    removed_by_hand_at
+        .retain(|folder, _| ignored.get(folder).map(String::as_str) == Some(REMOVED_BY_HAND));
     store.save()?;
     Ok(())
 }
@@ -3597,6 +3613,22 @@ pub(crate) fn removed_by_hand_folders(data: &Path) -> Result<BTreeSet<PathBuf>> 
         .into_iter()
         .filter(|(_, mark)| mark == REMOVED_BY_HAND)
         .map(|(folder, _)| folder)
+        .collect())
+}
+
+/// The folders the person removed by hand that are still left out, each with
+/// when Wenlan saw it. One left out before Wenlan kept the time is not here.
+pub(crate) fn removed_by_hand_times(data: &Path) -> Result<BTreeMap<PathBuf, u64>> {
+    if !data.try_exists()? {
+        return Ok(BTreeMap::new());
+    }
+    let state = SkillStore::open(data)?.state;
+    Ok(state
+        .removed_by_hand_at
+        .into_iter()
+        .filter(|(folder, _)| {
+            state.ignored.get(folder).map(String::as_str) == Some(REMOVED_BY_HAND)
+        })
         .collect())
 }
 

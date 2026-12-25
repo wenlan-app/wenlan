@@ -3,7 +3,7 @@ import { Fragment, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
+import i18next, { type TFunction } from "i18next";
 import {
   applyPersonalRulePlan, applyRulesReview, applyRulesSettings, declinePageRuleMerge, dismissRulesSkillUpdate, previewRulesReview, reviewRulesSkill,
   type PullbackAction, type PullbackCard, type PullbackDecision, type PullbackPreview, type RulesSettingsPlan,
@@ -591,7 +591,8 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
     const tool = rulesSetupName(review.review_tools[item.id]?.name);
     return [tool ? t("rulesSetup.need.whySkillFrom", { tool }) : t("rulesSetup.need.whySkillProposalAny")];
   }
-  const tool = rulesSetupName(review.review_tools[item.card.files[0]]?.name);
+  const names = [...new Set(item.card.files.map((file) => rulesSetupName(review.review_tools[file]?.name)).filter(Boolean))];
+  const tool = sameInSeveral(item.card) ? toolList(i18next.resolvedLanguage, names) : names[0];
   if (item.card.reason_code === "rule_file_removed") return [t("rulesSetup.need.whyLeave", { tool: tool || t("rulesSetup.thisTool") })];
   if (item.card.reason_code === "read_when_needed_edit") return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
   // Both outcomes in plain words: share it, or put the tool back (or keep it there).
@@ -771,6 +772,7 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
     const rule = overview?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]);
     return rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited");
   }
+  if (names.length > 1 && sameInSeveral(card)) return t("rulesSetup.toolChanged", { tool: toolList(i18next.resolvedLanguage, names) });
   if (names.length !== 1) return t("rulesSetup.reviewTitle");
   if (card.kind === "scope") return t("rulesSetup.ruleChanged", { tool: names[0] });
   // "Claude Code changed harness-retro": the skill, command or agent by its name.
@@ -778,6 +780,11 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   const itemName = fileLabel?.startsWith(prefix) ? fileLabel.slice(prefix.length) : "";
   if (!itemName) return t("rulesSetup.toolChanged", { tool: names[0] });
   return t(removesFile(card) ? "rulesSetup.need.toolDeletedItem" : "rulesSetup.need.toolChangedItem", { tool: names[0], item: humanName(itemName) });
+}
+
+/** Several tools' rules files got the very same change: one question for all of them. */
+function sameInSeveral(card: PullbackCard): boolean {
+  return card.files.length > 1 && (card.reason_code === "unverified_rule" || card.reason_code === "scope_edit");
 }
 
 function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy }: {
@@ -792,8 +799,9 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   const { t, i18n } = useTranslation();
   const headingId = useId();
   const [source, setSource] = useState(card.files[0]);
-  const tool = rulesSetupName(tools[source]?.name) || t("rulesSetup.thisTool");
   const names = [...new Set(card.files.map((file) => rulesSetupName(tools[file]?.name)).filter(Boolean))];
+  const same = sameInSeveral(card);
+  const tool = (same && toolList(i18n.resolvedLanguage, names)) || rulesSetupName(tools[source]?.name) || t("rulesSetup.thisTool");
   const [file] = card.files;
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
   const exactFileLabels = Object.fromEntries(card.files.map((path) => [
@@ -802,6 +810,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   ]));
   const exactFileLabelList = card.files.map((path) => exactFileLabels[path]);
   const plainFileLabelList = card.files.map((path) => rulesSetupName(tools[path]?.name) || t("rulesSetup.thisTool"));
+  const choosing = card.files.length > 1 && !same;
   const scope = card.kind === "scope";
   const edited = card.reason_code === "read_when_needed_edit";
   // A delivered rules file deleted by hand: put it back, or keep it removed (UX-SKILL-30).
@@ -820,22 +829,22 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
     : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
   const no = edited ? t("rulesSetup.useWenlansText") : removed || deleted ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
   // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
-  const done = (action: PullbackAction) => action !== "tool_only" || removed || onlyHere ? undefined
+  const done = (action: PullbackAction) => action !== "tool_only" || removed || onlyHere || same ? undefined
     : t(deleted ? "rulesSetup.removedInTool" : leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
-    onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
+    onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && choosing ? { file: source } : {}) }, label, done(action));
 
   return (
     <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? headingId} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
-      {!labelledBy && <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
-        ? t(scope ? "rulesSetup.ruleChanged" : deleted ? "rulesSetup.toolDeleted" : "rulesSetup.toolChanged", { tool: names[0] })
+      {!labelledBy && <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1 || same
+        ? t(scope ? "rulesSetup.ruleChanged" : deleted ? "rulesSetup.toolDeleted" : "rulesSetup.toolChanged", { tool })
         : t("rulesSetup.reviewTitle")}</h2>}
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
-      {(!scope || card.reason_code !== "scope_edit") &&
+      {(!scope || card.reason_code !== "scope_edit") && !same &&
         <p className="rules-setup-reason">{onlyHere ? t("rulesSetup.deletedOnlyReason", { tool }) : deleted ? t("rulesSetup.deletedReason", { tool }) : rulesSetupMessage(t, card.reason_code)}</p>}
-      {edited ? null : card.files.length > 1 ? (
+      {edited ? null : choosing ? (
         <label className="rules-setup-source">
           {t("rulesSetup.chooseSource")}
           <select value={source} disabled={busy} onChange={(event) => setSource(event.target.value)}>
