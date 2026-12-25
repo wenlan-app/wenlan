@@ -3,6 +3,9 @@
 Wenlan is a local-first agent memory system. `ARCHITECTURE.md` shows how the
 parts fit together. Before reopening a big choice, read `docs/decisions.md`.
 
+This page is a map plus the rules every session needs. A document named below is part
+of these rules: read it when you reach the moment it is named for.
+
 ## Start here
 
 |Work|Read|
@@ -22,124 +25,56 @@ parts fit together. Before reopening a big choice, read `docs/decisions.md`.
 |Platform and release work|`docs/cross-platform.md`, `docs/RELEASING.md`|
 |Live daemon/app verification|`.claude/skills/run-wenlan/SKILL.md`, then the relevant verify/prove skill|
 
+|When you are about to|Read first|
+|---|---|
+|Finish or report a change a person sees, or test rules, skills, sync, keys or lists|`docs/before-a-person-sees-it.md`|
+|Hand work to a worker session, or work as one|`docs/workers.md`|
+|Touch CI, or add a native check or a test that starts a daemon or browser|`docs/test-layers.md`, "CI time budget"|
+|Rerun or quarantine an intermittent CI failure|`docs/ci-flake-policy.md`|
+|Start a scratch daemon, CLI or MCP server|`scripts/REFERENCE.md`, "Scratch runs"|
+|Change or test how the CLI or MCP server picks its agent name, Space or daemon|`crates/wenlan-cli/REFERENCE.md`, "Request defaults and daemon recovery"|
+|Share or free build folders, or a build stops on low disk|`docs/build-folders.md`|
+
 Before the first task, read the person's Wenlan rules (`read_personal_rules`, layer `shared`);
 if you can't, say so in your first reply and carry on.
 
 ## Build and verification
 
-The default Cargo workspace covers the five daemon crates; the desktop app must be
-selected explicitly with `-p wenlan-app`.
-
-- One `target/` per checkout, never shared across checkouts; low-disk build stop
-  and freeing space: `docs/build-folders.md`.
+- The default Cargo workspace covers the five daemon crates; select the desktop app
+  with `-p wenlan-app`. One `target/` per checkout, never shared across checkouts.
 - During implementation, run the smallest test that exercises the changed behavior.
-- Before publishing a stable head, run the affected-package and reverse-dependency
-  closure selected by the existing CI planner, or locally via `WENLAN_PUSH_FULL=1
-  git push` (pre-push is fast/non-compiling by default; CI is the required gate).
-- The full workspace suite is the CI/main backstop, not a per-worker or per-review-pass
-  default. Do not rerun an unchanged, trustworthy receipt without a concrete reason.
-- A failing scripted check (tests, lint, build) gets three runs at most, local or cloud,
-  each rerun after a fix (CI flakes: see below); then stop and report the failing output
-  to whoever handed you the work.
-- Eval quality runs, live GPU smokes, and deployed checks are measurement lanes. Run
-  them only when the change or requested evidence requires them.
-- A change to what a person sees (a screen, wording, a flow) is not done on green tests:
-  walk the changed screens on a copy of real data (`scripts/dev-channel.sh try <PR>`,
-  or the maintainer's dev build after merge), screenshot them, and have an independent
-  agent review the shots before reporting. Changes nobody sees need no screen.
-- Live testing is in the browser by default, for agents and for the maintainer. Walk
-  screens in the web build, and when asking the maintainer to try something, send him
-  a web link: after merge, http://127.0.0.1:7878/ (his dev build, which his browser
-  opened with `wenlan open`, so it is connected as him); before merge, the PR's preview
-  address (next rule). No
-  shortcut apps. Use the desktop app only when the change is native (window, tray,
-  menus, installer, updater, file pickers) or the web build cannot show it, and say why.
-  Agents walk screens in their own browser (headless, on a copy), never in the
-  maintainer's connected browser: a page there is him and can answer his own confirms.
-- Every open PR gets a preview by itself on the maintainer's Mac, on a copy of his
-  library: `http://127.0.0.1:<7900 + PR number % 90>/`, usually within fifteen minutes
-  of a push and longer when several PRs move (one is built per round). Drafts, forks,
-  the Release PR, PRs untouched for two weeks and those past the newest six get none.
-  `dev-channel.sh status` lists them. A report on a change a person sees leads with
-  that link, then the before and after screenshots, and the change is on the Director
-  desk with the same link. Before sending the link, check that the list shows it
-  running on the PR's latest commit; a preview that did not build is said so, never
-  linked. Previews stop and are removed by themselves when the PR merges or closes.
-- Work that changes rules, skills, sync or delivery is not done on sample data alone:
-  also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
-  then `scripts/real-data-daemon.sh <copy>`, run in the background). The copy reads
-  the real folders and never writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
-- Rules, skills, sync or keys work: run `scripts/product-check.sh --fresh`; report it in "How verified".
-- Test lists for completeness and readability with `crates/wenlan-server/src/large_library_fixture.rs`.
-- A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
-  `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
+  Before publishing a stable head, run the affected-package and reverse-dependency
+  closure: CI's planner selects it, or `WENLAN_PUSH_FULL=1 git push` runs it locally
+  (pre-push is otherwise fast and non-compiling). CI is the required gate, and the full
+  workspace suite is its backstop, not a per-worker or per-review step.
+- Do not rerun an unchanged, trustworthy receipt without a concrete reason. A failing
+  scripted check (tests, lint, build) gets three runs at most, local or cloud, each
+  rerun after a fix; then stop and report the failing output to whoever handed you the
+  work.
+- Eval quality runs, live GPU smokes and deployed checks run only when the change or
+  the requested evidence requires them.
+- A missing fixture or unavailable gate is `unchecked`, never a pass.
+- Hooks install on `pnpm install`; without it, run `git config core.hooksPath .githooks`.
+  Do not claim hooks are active without checking the current worktree. Cloud threads skip
+  `.claude/settings.json` hooks; guards they need live in CI.
 
 ## Before a person sees it
 
-During the walk above, the lead answers each question for every changed screen, and
-the independent reviewer answers them again. A change seen only in the terminal or an
-AI tool (MCP) gets the same questions, answered on the real command output or tool
-reply. A "no" is fixed first, or stated at the top of the report (after the preview
-link when there is one). Where a rule in `docs/ux/spec.md` says otherwise, the spec
-wins.
+A change to what a person sees is not done on green tests. Walk the changed screens in
+your own browser on a copy of real data, screenshot them, answer the questions in
+`docs/before-a-person-sees-it.md`, and have an independent agent answer them again. A
+report leads with the preview link, checked to be running the PR's latest commit. Rules,
+skills, sync, delivery and keys work also runs the checks named there. Changes nobody
+sees need no screen.
 
-- Remove: can a person remove, undo or hide each item they or an AI tool added, from
-  where it is shown? An outdated tile, card or row that cannot be removed is a bug.
-- Duplicates: is each thing shown and asked once? Check on the real-setup copy
-  (`scripts/real-data-copy.sh`), where the same skill or rule lives in several tools.
-- Numbers: does every cap and count ("show 4", "at most 3") come from the
-  maintainer's words or a measurement the PR cites? Otherwise show everything, or
-  ask the maintainer. Does the change add no setting nobody asked for?
-- Long lists: does a list that can outgrow one screen have search or a filter?
-- Navigation: can the person reach the changed screen from where they already are?
-  Is there one way back, and no two controls on one screen that do the same thing?
-- Cause: does each message name what actually happened and the right actor? A tool
-  is not "deleted" when one file is missing.
-- Next step: does every error, refusal and empty result, in the terminal and in an
-  AI tool too, say what to do next without needing the app?
-- Reviews: where the spec does not require the person's own yes, does the change go
-  ahead, tell the person after and offer Undo, rather than ask them to review items
-  one by one? A button they must press before the work starts is an ask too. Can
-  each ask that remains be judged at a glance?
-- Same everywhere: does the action behave and read the same from the web, the CLI and
-  an AI tool? Does it also work on a fresh setup (the shared fake-home helper) that
-  has none of the maintainer's own folders?
-- Leftovers: are the old name and screen of anything this replaces gone? Do counts of
-  the same thing agree everywhere they are shown?
-- Look: in screenshots placed side by side with the screens and tabs around it, does
-  the changed screen match their layout, borders and contrast, and is everything on
-  screen something the person needs there?
-- Words: is the text free of internal ids, paths and jargon, of one tool's name in
-  copy meant for any tool, and of "Untitled"? Does English fit as the spec's wrap
-  rules allow, at the widths they name and at 1280 and 2000 px?
-- Desk: is every open PR and preview of this work on the Director desk (the
-  maintainer's pinned status page, kept by leads; its link is in the lead's project
-  notes) before the report is sent?
+## On the maintainer's computer
 
-## Worker sessions
-
-A lead that hands work to a worker session (on the maintainer's Mac through Remote
-Control, or another agent) makes sure the worker's answer reaches the lead's thread.
-
-- The worker writes its final report to a file first, then sends it to the lead. On
-  the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
-  send tool is missing or fails, it says so on its last line and stops.
-- A lead that hands work to the Mac sets its own check-in when it does, so the
-  work never sits unseen; a missed report is looked into and said, not waited on.
-- The lead closes the worker's connection only after reading the final report. A
-  closed worker cannot be messaged, so if no report arrived the lead starts a new
-  worker to read the report file back, and tells the maintainer the report is missing
-  rather than saying nothing.
-- The worker's brief says it does not answer the maintainer's messages; the lead does.
-  After the connection is closed, the maintainer's messages in the thread reach only
-  the lead. If the maintainer types into a finished worker's own window, the worker
-  acts on nothing: it copies the message into its report file and replies only that
-  the project thread will answer.
-- Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews them and big changes; Codex builds.
-- The lead owns a worker's result (Codex often over-tests and over-engineers): it gives
-  a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
-  the spec and these rules require. Real review findings are fixed, or stated with the PR
-  held; never dropped.
+- Agents never walk screens in the maintainer's connected browser: a page there is the
+  maintainer and can answer their own confirms.
+- Dev and production share a port and data folders by default. A test that starts a
+  daemon isolates its port, `WENLAN_DATA_DIR` and its pages path, checks the running
+  daemon reports those, and sets `WENLAN_NO_AUTOSTART=1` (every test harness and CI job
+  does), so it never reaches the real library.
 - A worker AI tool keeps its native login; never copy its login files into a temp home.
   Test only on a scratch daemon (`scripts/REFERENCE.md`, "Scratch runs").
 - A worker whose step is refused by a safety check does not retry it or proceed on
@@ -153,31 +88,18 @@ Control, or another agent) makes sure the worker's answer reaches the lead's thr
 - A session puts an untracked `IN-USE` file (its thread or session name, and the
   date) at the top of each worktree and data copy it creates, never commits it, and
   removes only folders whose `IN-USE` file names itself. The maintainer's Mac removes
-  merged-looking worktrees by itself and spares one with an untracked file. A folder with another name in it, or with no marker,
-  is someone else's: leave it and list it in the report. Never build by hand inside
-  `~/.wenlan-dev/pr/`, which `scripts/dev-channel.sh` owns and cleans; use
-  `dev-channel.sh try <PR>` or a folder of your own.
+  merged-looking worktrees by itself and spares one with an untracked file. A folder
+  with another name in it, or with no marker, is someone else's: leave it and list it in
+  the report. Never build by hand inside `~/.wenlan-dev/pr/`, which
+  `scripts/dev-channel.sh` owns and cleans; use `dev-channel.sh try <PR>` or a folder of
+  your own.
 
 ## CI time budget
 
-The goal is a PR merged within 30 minutes of its last push. Limits live in
-`.github/ci-time-budget.txt`; `scripts/ci_time_budget.py` checks them on every PR and
-once a day against real runs.
-
-- PR and merge-queue checks cover the core, the CLI, the MCP server and the web UI,
-  on Linux. Desktop app, Windows and macOS checks run only when native code changes
-  (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR.
-  Exception: `app-linux-compile` (docs/test-layers.md).
-  Do not add a native check to every PR.
-- A new CI job needs a line in the budget file, and that file waits for the
-  maintainer's yes. Do not raise a limit to get a PR through; make the check faster,
-  or move it to the main push after merge or to the release checks.
-- A test that starts a daemon or a browser costs seconds on every PR. Before adding
-  one, extend an existing test that already has that setup, and delete any test the
-  new one makes redundant in the same PR.
-- When the daily check reports a passed limit, the next thread that touches CI fixes
-  the cause first: remove or merge slow tests, or split the job. Raising the limit is
-  the maintainer's call.
+The goal is a PR merged within 30 minutes of its last push. Do not add a native
+(desktop app, Windows, macOS) check to every PR, and do not raise a limit to get a PR
+through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest is in
+`docs/test-layers.md`.
 
 ## Writing changes
 
@@ -191,10 +113,6 @@ once a day against real runs.
   say how to start over.
 - Put setup that tests repeat (a fake home, tool folders, a scratch daemon) in a shared
   helper. Reuse or extend the helper instead of copying setup into a new test.
-
-Hooks install on `pnpm install`; without it, run `git config core.hooksPath .githooks`.
-Do not claim hooks are active without checking the current worktree.
-Cloud threads skip `.claude/settings.json` hooks; guards they need live in CI.
 
 ## Repository invariants
 
@@ -210,29 +128,9 @@ Cloud threads skip `.claude/settings.json` hooks; guards they need live in CI.
   guard first.
 - Canonical write-time enrichment routing: see `crates/wenlan-core/AGENTS.md` ("Core
   invariants").
-- Dev and production use the same daemon port and data roots by default. Isolated tests
-  that can create pages must isolate the daemon port, `WENLAN_DATA_DIR`, and the
-  configured knowledge/page path, then verify the live daemon reports those scratch
-  paths. For a scratch daemon, the CLI reads `WENLAN_HOST` (a full URL such as
-  `http://127.0.0.1:17917`, not a port), `wenlan-mcp` takes `--origin-url`, and a
-  `WENLAN_DATA_DIR` other than the installed app's root puts the default pages folder
-  at `$WENLAN_DATA_DIR/pages`; such a daemon refuses a `knowledge_path` inside the
-  real pages folder.
-- Request defaults: `WENLAN_AGENT_NAME` supplies the CLI identity when no explicit
-  agent name is given; `WENLAN_DEFAULT_SPACE` is an overridable CLI/MCP fallback, while
-  the strict `WENLAN_SPACE` lock wins over both explicit and default values. With none
-  of them, the CLI and the stdio MCP server use the Space their working folder points
-  at (`wenlan_types::folder_space`); a test that must not pick one runs outside a
-  repository whose folder name is a registered Space.
-- Daemon recovery: on a connect failure to a loopback host the CLI starts the registered
-  background service once and re-polls health before failing. `WENLAN_NO_AUTOSTART=1`
-  turns that off — every test harness and CI job must set it so a run can never start the
-  developer's daemon. The `autostart.off` marker file in the data root is the persistent
-  equivalent (`wenlan background off` writes it).
 - Preserve cross-platform behavior on macOS arm64, Linux x86_64/aarch64, and Windows
   x86_64. Read `docs/cross-platform.md` before changing platform conditionals or release
-  matrices.
-- For platform bugs, check the equivalent Windows, macOS, and Linux paths in
+  matrices. For platform bugs, check the equivalent Windows, macOS, and Linux paths in
   the same change. Add regression coverage for each applicable platform; never
   treat one platform's pass as evidence for another, and report untested paths.
 

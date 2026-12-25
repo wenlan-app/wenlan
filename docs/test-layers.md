@@ -204,3 +204,27 @@ full build of the four binaries, measured on the Linux container).
   crates, old builds of main. If that is not enough it skips the build and
   `dev-channel.sh status` prints "builds paused" with the reason. Nobody is asked
   to delete anything.
+
+## CI time budget
+
+Read this before touching CI or adding a native check or a test that starts a daemon
+or a browser.
+
+The goal is a PR merged within 30 minutes of its last push. Limits live in
+`.github/ci-time-budget.txt`; `scripts/ci_time_budget.py` checks them on every PR and
+once a day against real runs.
+
+- PR and merge-queue checks cover the core, the CLI, the MCP server and the web UI,
+  on Linux. Desktop app, Windows and macOS checks run only when native code changes
+  (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR.
+  Exception: `app-linux-compile` (above).
+  Do not add a native check to every PR.
+- A new CI job needs a line in the budget file, and that file waits for the
+  maintainer's yes. Do not raise a limit to get a PR through; make the check faster,
+  or move it to the main push after merge or to the release checks.
+- A test that starts a daemon or a browser costs seconds on every PR. Before adding
+  one, extend an existing test that already has that setup, and delete any test the
+  new one makes redundant in the same PR.
+- When the daily check reports a passed limit, the next thread that touches CI fixes
+  the cause first: remove or merge slow tests, or split the job. Raising the limit is
+  the maintainer's call.
