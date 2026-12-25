@@ -327,8 +327,8 @@ RULE_FILES = {
 }
 
 
-def spreads(s, stale, seconds=200):
-    """Waits (Wenlan looks every two minutes) for a change to spread with nobody asking; `stale` lists where it has not
+def spreads(s, stale, seconds=270):
+    """Waits (Wenlan looks every two minutes, and may need a second look) for a change to spread with nobody asking; `stale` lists where it has not
     arrived. Only then asks for a sync, to tell "slow or stuck" from "never":
     (still missing, whether the sync was needed)."""
     if wait_until(lambda: not stale(), seconds):
