@@ -1486,3 +1486,87 @@ fn ux_skill_50_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
     assert!(!flow(&f), "a left-out text must ask again");
     assert!(!claude(&f).contains("Hand job one"));
 }
+
+/// A skill saved in Wenlan and sent to every tool is told like any other when
+/// the person deletes it by hand from one tool, also from the one it came
+/// from, and goes back whole.
+#[test]
+fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
+    // Taken in from one tool, then sent to every tool by a save.
+    let adopted = || {
+        let f = Fixture::new();
+        let original = format!(".claude/skills/{NAME}");
+        fs::create_dir_all(f.setup.home.join(&original)).unwrap();
+        f.write(&format!("{original}/SKILL.md"), &skill_md(FIRST));
+        f.adopt_from_plan();
+        f.sync_with("");
+        save(&f, "codex", "Hand small jobs to one helper.\n");
+        let card = pending(&f).remove(0);
+        review(
+            &f,
+            &card.id,
+            wenlan_types::rulesync_skill::SkillReviewAction::Accept,
+        );
+        f
+    };
+    for f in [held(), adopted()] {
+        let text = copy(&f);
+        for (root, tool) in [(".agents", "Codex"), (".claude", "Claude Code")] {
+            let folder = f.setup.home.join(root).join("skills").join(NAME);
+            assert!(folder.join("SKILL.md").is_file(), "{tool}");
+            fs::remove_dir_all(&folder).unwrap();
+            for _ in 0..2 {
+                let report = f.sync_with("");
+                assert!(report.blocked.is_empty(), "{tool} {report:?}");
+                assert!(!folder.exists(), "{tool}");
+                let told = f.setup.removed_by_hand_lines().unwrap();
+                assert_eq!(told.len(), 1, "{tool} {told:?}");
+                assert_eq!(told[0].name, NAME);
+                assert_eq!(told[0].tools, [tool]);
+            }
+            // An old reason saved by a share never stands in for this one.
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            manifest
+                .skill_share_reasons
+                .insert(NAME.into(), "Another tool has its own copy.".into());
+            f.setup.save(&manifest).unwrap();
+            assert_eq!(
+                tile_reason(&f),
+                Some(format!("Not in {tool} because you removed it there.")),
+            );
+            let id = f.setup.removed_by_hand_lines().unwrap()[0].id.clone();
+            f.setup
+                .undo_removed_by_hand(&id, fixture_skill_renderer)
+                .unwrap();
+            assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
+            let report = f.sync_with("");
+            assert!(report.blocked.is_empty(), "{tool} {report:?}");
+            assert_eq!(
+                fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+                text,
+                "{tool}"
+            );
+        }
+    }
+}
+
+/// Why the saved skill's tile says it is not in every tool.
+fn tile_reason(f: &Fixture) -> Option<String> {
+    use super::held_skills::{held_skills, place_on_disk, stated_reasons};
+    let manifest = f.setup.load().unwrap().unwrap();
+    let adopted = &manifest.master.skills;
+    let saved = vec![(
+        NAME.to_owned(),
+        wenlan_types::held_skills::HeldSkillScope::Every,
+        std::collections::BTreeMap::from([("SKILL.md".into(), skill_md(FIRST).into_bytes())]),
+    )];
+    let mut tiles: Vec<_> = held_skills(adopted, saved, Default::default(), &Default::default())
+        .into_iter()
+        .map(|skill| skill.summary)
+        .collect();
+    let managed: Vec<&str> = f.setup.enrolled_target_ids().unwrap().into_iter().collect();
+    place_on_disk(&f.setup.home, &managed, adopted, &mut tiles);
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut tiles);
+    assert_eq!(tiles.len(), 1);
+    tiles[0].reason.clone()
+}
