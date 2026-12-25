@@ -1771,6 +1771,18 @@ pub async fn run_redistill_page_slice(
         return Ok(contradiction_fix_slice(&report));
     }
 
+    // Before the rewrites too: one of those that keeps failing would hold it
+    // up for good.
+    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+        db,
+        provider.as_ref(),
+        knowledge_path,
+    ))
+    .await?
+    {
+        return Ok(contradiction_fix_slice(&report));
+    }
+
     let cursor = load_background_stale_cursor(db).await;
     let selected = match db
         .get_stale_page_after("source_updated", cursor.as_ref())
@@ -1852,16 +1864,6 @@ pub async fn run_redistill_page_slice(
                 })
             }
         };
-    }
-
-    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
-        db,
-        provider.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        return Ok(contradiction_fix_slice(&report));
     }
 
     // Then a note whose code changed, once a model judged it `stale`: the

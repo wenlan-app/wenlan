@@ -254,7 +254,8 @@ and wait for evidence that people need them.
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
-  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited` and
+  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
+  `ux_hand_7_a_long_page_is_checked_over_several_turns` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
   project-file test bounds the offline write to the one handoff file.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第二項「Any saved decision fixes just the sentences it contradicts」）
