@@ -26,11 +26,11 @@ Config files:
 
 ## Merging the Release PR
 
-Hold other merges first, so sessions that never see your messages wait too. The hold is the description of the `merge-hold` label, which every session reads before it enqueues (`AGENTS.md`, "Git and release"). The label is never put on a PR.
+Hold other merges as soon as release preparation starts, without being asked, and keep the hold until the release is out, so sessions that never see your messages wait too. The hold is the description of the `merge-hold` label, which every session reads before it enqueues (`AGENTS.md`, "Git and release"). The label is never put on a PR.
 
-- **Set** it when the release contents close, with an end time in UTC at most 12 hours ahead: `gh api -X PATCH repos/wenlan-app/wenlan/labels/merge-hold -f description="Held until 2026-01-31T18:00Z for v0.0.0"`. If the release runs longer, set a later time before that one passes.
-- **Clear** it once both macOS jobs of the tag's `release.yml` run ("Build macOS desktop app bundle" and "Update Homebrew tap") have started, or as soon as the release is called off: the same command with `description="Merging is open"`. The release builds from the tag, so later merges cannot change it, but their CI competes for the same few macOS runners.
-- During a hold, only the Release PR and the PRs the release thread names are enqueued.
+- **Set** it when release preparation starts, with an end time in UTC at most 12 hours ahead: `gh api -X PATCH repos/wenlan-app/wenlan/labels/merge-hold -f description="Held until 2026-01-31T18:00Z for v0.0.0"`. If the release runs longer, set a later time before that one passes.
+- **Clear** it once the release is stable and `releases/latest`, or as soon as it is called off: the same command with `description="Merging is open"`.
+- During a hold, only the Release PR and the PRs the release thread names are enqueued. When the hold starts, the release thread lists those PRs and sends the list to the other leads.
 - A hold nobody clears ends by itself at its time. It asks sessions to wait; it does not block the queue, so in step 1 still check that the queue is empty and that no other open PR has auto-merge on.
 
 `main` merges through GitHub's merge queue (see [Multiple merge-ready PRs](ci-flake-policy.md#multiple-merge-ready-prs)). The Release PR goes through it too, but by itself and last:

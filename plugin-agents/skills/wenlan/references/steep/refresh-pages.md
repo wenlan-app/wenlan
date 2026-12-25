@@ -23,8 +23,9 @@ the token-based `steep` actions may commit or release it.
   If the result remains stale, claim the page again for refresh.
 - `stale_reason="source_updated"`: compare the page with its numbered
   surviving sources. A smaller helper may judge whether every sentence still
-  matches; if none is available, rewrite. If the page still matches, call
-  `still_accurate`; otherwise rewrite.
+  matches; if none is available, judge it yourself. If the page still matches,
+  call `still_accurate`. Otherwise change only the sentences a source now
+  contradicts and keep every other sentence word for word.
 - `stale_reason="source_removed"`: rewrite to remove claims supported only
   by removed sources.
 - `stale_reason="code_changed"`: inspect the current code and the claim's

@@ -96,3 +96,22 @@ export function validateMarkdownDraft(
     ? { valid: true, content }
     : { valid: false, reason: "empty" };
 }
+
+/** Where a stretch of the editor's text sits in the stored Markdown: UTF-8
+ * byte offsets and the exact stored text, as the daemon's Fix now route
+ * reads them. Null when the stored text cannot be mapped losslessly. */
+export function storedRangeForEditorRange(
+  raw: string,
+  from: number,
+  to: number,
+): { start: number; end: number; text: string } | null {
+  const prepared = prepareMarkdownSource(raw);
+  if (!prepared.canEditLosslessly || from < 0 || to < from || to > prepared.editorDocument.length) return null;
+  const stored = (part: string) => serializeMarkdownSource(part, { ...prepared.profile, bom: false });
+  const lead = prepared.profile.bom ? BOM : "";
+  const before = lead + stored(prepared.editorDocument.slice(0, from));
+  const text = stored(prepared.editorDocument.slice(from, to));
+  const bytes = (value: string) => new TextEncoder().encode(value).length;
+  const start = bytes(before);
+  return { start, end: start + bytes(text), text };
+}

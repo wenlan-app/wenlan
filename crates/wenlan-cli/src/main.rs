@@ -66,6 +66,17 @@ enum Commands {
         #[arg(long, default_value_t = 20, value_name = "N", conflicts_with = "code")]
         limit: usize,
     },
+    /// Ask your Claude Code to fix a few words on one of your pages, as Fix now does in the app.
+    Fix {
+        /// The page's title, part of it, or its id.
+        page: String,
+        /// The exact words to fix, as they stand on the page.
+        #[arg(long, value_name = "WORDS", allow_hyphen_values = true)]
+        text: String,
+        /// What is wrong with them, in your own words.
+        #[arg(long, value_name = "NOTE", allow_hyphen_values = true)]
+        note: String,
+    },
     /// See what changed and what your AI tools read, today or over some days.
     Activity {
         /// How many days to show, counting today (1 to 90).
@@ -352,8 +363,8 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
         "More",
         &[
             "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
-            "undo", "backup", "activity", "curate", "lint", "models", "keys", "steep", "outbox",
-            "export", "entities", "tool",
+            "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys", "steep",
+            "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -679,6 +690,38 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             .await?;
             return Ok(ExitCode::SUCCESS);
         }
+    }
+    // Fix now from the terminal is the person's own act: the Wenlan on this
+    // computer, no Space, no AI tool, no AI session, and a terminal they type
+    // in, so an AI tool's shell that names no tool is refused too.
+    if let Commands::Fix { page, text, note } = &cli.command {
+        use std::io::IsTerminal;
+        if !client::WenlanClient::from_env().is_local() {
+            anyhow::bail!("`wenlan fix` works only with the Wenlan on this computer. Run it there, or clear WENLAN_HOST.");
+        }
+        if cli.space.is_some() || cli.all_spaces || strict_space().is_some() {
+            anyhow::bail!("`wenlan fix` works on your own pages, not one Space's. Run it without --space or WENLAN_SPACE.");
+        }
+        let session =
+            wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session;
+        let ai = agent_name.is_some() || session.is_some();
+        if !commands::page_tools::confirm_is_the_persons(
+            ai,
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ) {
+            anyhow::bail!(if ai {
+                commands::fix::NOT_THE_PERSON
+            } else {
+                commands::fix::NOT_A_TERMINAL
+            });
+        }
+        let client = client::WenlanClient::for_local_rules_with_identity(None, None)?;
+        let said = commands::fix::run(&client, page, text, note, cli.format.resolve()).await?;
+        if !cli.quiet {
+            println!("{said}");
+        }
+        return Ok(ExitCode::SUCCESS);
     }
     // Forgetting a memory the daemon does not know is said before any question.
     if let Commands::Memories {
@@ -1255,8 +1298,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Commands::Tool { .. }
         | Commands::Follow(_)
         | Commands::Unfollow(_)
-        | Commands::Follows(_) => {
-            unreachable!("tool commands return before a daemon client is made")
+        | Commands::Follows(_)
+        | Commands::Fix { .. } => {
+            unreachable!("tool commands and fix return before a daemon client is made")
         }
         Commands::Doctor { repair } => commands::setup::run_doctor(repair).await?,
         Commands::Lint {

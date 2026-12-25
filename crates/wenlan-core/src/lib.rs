@@ -32,6 +32,7 @@ pub mod community_partition;
 pub mod community_routing;
 pub mod config;
 pub mod contradiction;
+pub mod contradiction_fix;
 pub mod conversation_intake;
 pub mod data_lock;
 pub mod db;

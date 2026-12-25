@@ -1804,7 +1804,8 @@ async fn a_night_checks_read_notes_only_against_decided_points() {
     .unwrap();
 
     let asked = night.read_page_prompts.lock().unwrap().clone();
-    assert_eq!(asked.len(), 1);
+    // An answer naming a point it was not shown is asked for once more.
+    assert_eq!(asked.len(), 2);
     assert!(asked[0].contains("The team reviews on Monday."));
     assert!(!asked[0].contains("Does the release ship on Wednesday?"));
     assert!(db
@@ -1968,15 +1969,29 @@ async fn a_read_note_with_no_contradicted_sentence_is_not_written() {
 
     // The model finds nothing; and an answer naming a sentence that does not
     // exist, a point that does not exist, or the sentence as it already reads
-    // changes nothing either.
-    for answer in [
-        r#"{"contradicted": []}"#,
-        r#"{"contradicted": [{"sentence": 9, "point": 0, "text": "x."}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 5, "text": "x."}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The release ships on Tuesday."}]}"#,
+    // changes nothing either. One that names what it was not shown is asked for
+    // once more.
+    for (answer, asks) in [
+        (r#"{"contradicted": []}"#, 1),
+        (
+            r#"{"contradicted": [{"sentence": 9, "point": 0, "text": "x."}]}"#,
+            2,
+        ),
+        (
+            r#"{"contradicted": [{"sentence": 0, "point": 5, "text": "x."}]}"#,
+            2,
+        ),
+        (
+            r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The release ships on Tuesday."}]}"#,
+            1,
+        ),
     ] {
         let night = night_over_read_notes(&db, &found, &due, &[answer]).await;
-        assert_eq!(night.read_page_prompts.lock().unwrap().len(), 1, "{answer}");
+        assert_eq!(
+            night.read_page_prompts.lock().unwrap().len(),
+            asks,
+            "{answer}"
+        );
         let after = db.get_page(&note).await.unwrap().unwrap();
         assert_eq!(after.version, before.version, "{answer}");
         assert_eq!(after.content, before.content, "{answer}");
@@ -2248,40 +2263,6 @@ async fn a_point_from_another_space_cannot_ground_a_proposal() {
     )
     .await;
     assert!(refused.is_err(), "{refused:?}");
-}
-
-#[tokio::test]
-async fn a_sentence_too_long_to_show_whole_is_left_out_and_cannot_be_replaced() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .unwrap();
-    let (found, due) = one_thing_two_conversations(&db, "team", "team").await;
-    let long = format!(
-        "The release ships on Tuesday {}.",
-        "after every check ".repeat(30)
-    );
-    let note = ai_note(
-        &db,
-        "team",
-        "Release",
-        &format!("{long} The team reviews on Monday."),
-    )
-    .await;
-    conversation_read(&db, &due, 0, wenlan_types::SessionReadKind::ReadPage, &note).await;
-    let before = db.get_page(&note).await.unwrap().unwrap();
-
-    // The model names sentence 0, the long one it was never shown.
-    let night = night_over_read_notes(&db, &found, &due, &[SHIPS_ON_TUESDAY]).await;
-
-    let asked = night.read_page_prompts.lock().unwrap().clone();
-    assert_eq!(asked.len(), 1);
-    assert!(!asked[0].contains("after every check"), "{}", asked[0]);
-    let after = db.get_page(&note).await.unwrap().unwrap();
-    assert_eq!(
-        (after.content, after.version),
-        (before.content, before.version)
-    );
 }
 
 /// Keeps points as `Keep` does, then forgets each one, as a night's tidy

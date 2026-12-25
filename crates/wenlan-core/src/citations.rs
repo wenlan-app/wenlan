@@ -1885,24 +1885,11 @@ pub enum WriteCitations {
 }
 
 /// The refusal for a write naming sources the target scope cannot read, or
-/// `None` when every source was read. It names each unreadable source only by
+/// `None` when there are none. It names each unreadable source only by
 /// its 1-based position in the caller's own `source_ids` and says whether the
 /// target is unfiled, so the caller can tell which ids to fix without learning
 /// anything about a memory outside its scope: a memory in another Space reads
 /// exactly like one that is gone.
-pub(crate) fn source_read_refusal<T>(
-    resolved: &[Option<T>],
-    scope: &crate::read_scope::ReadScope,
-) -> Option<String> {
-    let positions: Vec<usize> = resolved
-        .iter()
-        .enumerate()
-        .filter(|(_, source)| source.is_none())
-        .map(|(index, _)| index + 1)
-        .collect();
-    refusal_for_positions(&positions, scope)
-}
-
 fn refusal_for_positions(
     positions: &[usize],
     scope: &crate::read_scope::ReadScope,
@@ -2032,7 +2019,7 @@ pub async fn check_write_citations(
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    check_write_citations_keeping(db, content, source_ids, scope, None).await
+    check_write_citations_keeping(db, content, source_ids, scope, None, false).await
 }
 
 /// [`check_write_citations`] for a write the person explicitly asked for.
@@ -2041,12 +2028,17 @@ pub async fn check_write_citations(
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
 /// their recorded citations, and only the changed ones are checked. A changed
 /// sentence citing an unreadable source is refused exactly as before.
+///
+/// `restoring`: the page puts back text it had before, so too few matches
+/// refuse nothing; the ones that don't match are marked as weak. Nor does a
+/// source a newer memory has replaced since, which no longer backs anything.
 pub async fn check_write_citations_keeping(
     db: &MemoryDB,
     content: &str,
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
     current: Option<PageAsItStands<'_>>,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     // Without sources a bracketed number is just text the writer typed.
     if source_ids.is_empty() {
@@ -2056,17 +2048,25 @@ pub async fn check_write_citations_keeping(
     }
     let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
-    if let Some(refusal) = source_read_refusal(&resolved, scope) {
+    let replaced = if restoring {
+        db.replaced_sources(source_ids, scope).await?
+    } else {
+        Default::default()
+    };
+    let unread: Vec<usize> = resolved
+        .iter()
+        .enumerate()
+        .filter(|(index, source)| source.is_none() && !replaced.contains(&source_ids[*index]))
+        .map(|(index, _)| index + 1)
+        .collect();
+    if let Some(refusal) = refusal_for_positions(&unread, scope) {
         let Some(current) = current else {
             return Err(WenlanError::Validation(refusal));
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, &current, source_ids);
-        let blocking: Vec<usize> = resolved
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| source.is_none())
-            .map(|(index, _)| index + 1)
+        let blocking: Vec<usize> = unread
+            .into_iter()
             .filter(|&position| {
                 !current.source_ids.contains(&source_ids[position - 1])
                     || u32::try_from(position)
@@ -2109,8 +2109,8 @@ pub async fn check_write_citations_keeping(
         })
         .collect();
     let mut checked = match &carried {
-        None => check_numbered_citations(content, &numbered, &chunks)?,
-        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks)?,
+        None => check_numbered_citations(content, &numbered, &chunks, restoring)?,
+        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, restoring)?,
     };
     if let Ok(WriteCitations::Checked {
         citations_json,
@@ -2177,6 +2177,154 @@ pub(crate) fn plain_citation_summary(
     )
 }
 
+/// Said on a version whose one changed stretch kept its source numbers.
+pub const CARRIED_NOTE: &str = "The changed lines keep their sources and are not checked yet.";
+
+/// Whether `new` has the same `[n]` numbers as `old`, in the same order.
+pub fn same_marker_numbers(old: &str, new: &str) -> bool {
+    marker_numbers(&normalize_markers(old)) == marker_numbers(&normalize_markers(new))
+}
+
+/// Whether a page's source records line up one to one with its `[n]`
+/// numbers: one record for each number, in order, with that number.
+pub fn citations_line_up(body: &str, citations: &[PageCitation]) -> bool {
+    let markers = marker_numbers(&normalize_markers(body));
+    markers.len() == citations.len()
+        && markers.iter().enumerate().all(|(index, &marker)| {
+            let mut matching = citations
+                .iter()
+                .filter(|c| usize::try_from(c.occurrence).is_ok_and(|o| o == index + 1));
+            matching.next().is_some_and(|c| c.marker == marker) && matching.next().is_none()
+        })
+}
+
+fn marker_numbers(body: &str) -> Vec<u32> {
+    RE_MARKER
+        .captures_iter(body)
+        .map(|cap| cap[1].parse().unwrap_or(0))
+        .collect()
+}
+
+/// The page's citation records carried onto `new`, a body that differs from
+/// `old` in one stretch and has the same source numbers in the same order.
+/// Nothing is read again: each record keeps its source and its check, except
+/// those of a sentence the stretch touches (and, for a record checked by its
+/// paragraph, that paragraph), which are set to not checked. `None` when the
+/// numbers moved or the records do not match them one for one.
+pub fn carry_citations_over_one_change(
+    old: &str,
+    citations: &[PageCitation],
+    new: &str,
+) -> Option<Vec<PageCitation>> {
+    let (old, new) = (normalize_markers(old), normalize_markers(new));
+    let markers = marker_numbers(&new);
+    if markers != marker_numbers(&old) || markers.len() != citations.len() {
+        return None;
+    }
+    let mut records = Vec::with_capacity(markers.len());
+    for (index, &marker) in markers.iter().enumerate() {
+        let occurrence = u32::try_from(index + 1).ok()?;
+        let mut matching = citations.iter().filter(|c| c.occurrence == occurrence);
+        let record = matching.next().filter(|c| c.marker == marker)?;
+        if matching.next().is_some() {
+            return None;
+        }
+        records.push(record.clone());
+    }
+    // The changed stretch of `new`, on character boundaries.
+    let mut head = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !new.is_char_boundary(head) {
+        head -= 1;
+    }
+    let room = old.len().min(new.len()) - head;
+    let mut tail = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !new.is_char_boundary(new.len() - tail) {
+        tail -= 1;
+    }
+    // A record is not checked any more when its sentence (or, for a
+    // paragraph record, its paragraph) touches the change, as the page read
+    // before it or as it reads after: an added full stop can move a number
+    // out of the sentence that changed.
+    let before = changed_records(&old, head, old.len() - tail);
+    let after = changed_records(&new, head, new.len() - tail);
+    for (index, record) in records.iter_mut().enumerate() {
+        let paragraph = record.scope == "paragraph";
+        let changed = |marks: &[(bool, bool)]| {
+            marks
+                .get(index)
+                .is_some_and(|&(sentence, para)| sentence || (paragraph && para))
+        };
+        if changed(&before) || changed(&after) {
+            record.status = "unevaluated".into();
+            record.score = 0.0;
+            record.disproven = false;
+        }
+    }
+    Some(records)
+}
+
+/// For each marker of `body`, in order: whether the sentence it cites, and
+/// whether its paragraph, touches the bytes `from..to`. Sentences and
+/// paragraphs are found on the text without its markers, as the check that
+/// made the records found them.
+fn changed_records(body: &str, from: usize, to: usize) -> Vec<(bool, bool)> {
+    let spans = marker_spans(body);
+    let to_bare = |raw: usize| {
+        raw - spans
+            .iter()
+            .map(|&(start, stop)| stop.min(raw).saturating_sub(start))
+            .sum::<usize>()
+    };
+    let mut bare = String::new();
+    let mut at = Vec::new();
+    let mut end = 0;
+    for &(start, stop) in &spans {
+        bare.push_str(&body[end..start]);
+        at.push(bare.len());
+        end = stop;
+    }
+    bare.push_str(&body[end..]);
+    let (from, to) = (to_bare(from), to_bare(to));
+    let (sentences, owners) = cited_sentences(&bare, &at);
+    let touches = |(start, stop): (usize, usize)| start <= to && from <= stop;
+    let paragraph = |at: usize| {
+        let start = bare[..at].rfind("\n\n").map_or(0, |i| i + 2);
+        let stop = bare[at..].find("\n\n").map_or(bare.len(), |i| at + i);
+        (start, stop)
+    };
+    at.iter()
+        .zip(&owners)
+        .map(|(&at, &owner)| {
+            (
+                sentences.get(owner).is_some_and(|&span| touches(span)),
+                touches(paragraph(at)),
+            )
+        })
+        .collect()
+}
+
+/// The citation line for a version written by
+/// [`carry_citations_over_one_change`].
+pub fn carried_citation_summary(records: &[PageCitation]) -> String {
+    let count = |status: &str| records.iter().filter(|c| c.status == status).count();
+    plain_citation_summary(
+        count("verified"),
+        count("unverified"),
+        count("unevaluated"),
+        CARRIED_NOTE,
+    )
+}
+
 /// The gate for a person-asked write that keeps unchanged cited paragraphs:
 /// only the changed paragraphs are checked and gated; the unchanged ones get
 /// back the records the page already had.
@@ -2185,9 +2333,10 @@ fn check_carried_citations(
     numbered: &[NumberedSource],
     carry: &CarriedCitations,
     chunks: &MemoryChunks,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
-    if RE_MARKER.is_match(&carry.changed) {
+    if !restoring && RE_MARKER.is_match(&carry.changed) {
         let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
@@ -2222,9 +2371,10 @@ fn check_numbered_citations(
     content: &str,
     numbered: &[NumberedSource],
     chunks: &MemoryChunks,
+    restoring: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
-    if stats.insufficient_support() {
+    if !restoring && stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {
@@ -2257,6 +2407,20 @@ mod tests {
             }),
             historical: true,
         }
+    }
+
+    #[test]
+    fn a_change_that_moves_a_number_out_of_its_sentence_unchecks_it() {
+        // An added full stop leaves "[1]" after the sentence it cites.
+        let old = "First claim is long [1]. Second claim [2].";
+        let new = "First claim is short. [1]. Second claim [2].";
+        let records = [
+            sentence_reference(1, 1, "file::first"),
+            sentence_reference(2, 2, "file::second"),
+        ];
+        let carried = carry_citations_over_one_change(old, &records, new).unwrap();
+        let status: Vec<&str> = carried.iter().map(|c| c.status.as_str()).collect();
+        assert_eq!(status, ["unevaluated", "verified"]);
     }
 
     #[test]
@@ -2423,19 +2587,15 @@ mod tests {
     #[test]
     fn a_source_read_refusal_names_positions_and_target_only() {
         use crate::read_scope::ReadScope;
-        let resolved = [Some(()), None, Some(()), None];
-        let unfiled = source_read_refusal(&resolved, &ReadScope::Uncategorized).unwrap();
+        let unfiled = refusal_for_positions(&[2, 4], &ReadScope::Uncategorized).unwrap();
         assert!(
             unfiled.starts_with("source_read_refused: positions=2,4 target=unfiled;"),
             "{unfiled}"
         );
-        let space = source_read_refusal(&resolved, &ReadScope::Space("secret".into())).unwrap();
+        let space = refusal_for_positions(&[2, 4], &ReadScope::Space("secret".into())).unwrap();
         assert!(space.contains("target=space;"), "{space}");
         assert!(!space.contains("secret"), "{space}");
-        assert_eq!(
-            source_read_refusal(&[Some(()), Some(())], &ReadScope::Global),
-            None
-        );
+        assert_eq!(refusal_for_positions(&[], &ReadScope::Global), None);
     }
 
     use super::*;
@@ -5008,6 +5168,7 @@ mod tests {
             "The daemon binds to port 7878 by default [2].",
             &sources,
             &MemoryChunks::new(),
+            false,
         )
         .unwrap();
         let Ok(WriteCitations::Checked {
@@ -5031,7 +5192,7 @@ mod tests {
         let content = "Quarterly revenue tripled after the marketing launch [1]. \
                        The cafeteria serves lunch at noon every weekday [2].";
         let Err(counts) =
-            check_numbered_citations(content, &sources, &MemoryChunks::new()).unwrap()
+            check_numbered_citations(content, &sources, &MemoryChunks::new(), false).unwrap()
         else {
             panic!("unsupported citations must be refused");
         };

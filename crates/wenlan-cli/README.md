@@ -156,6 +156,14 @@ wenlan undo k7m2qp           # undo one, by the code on its receipt
 
 A change that can be undone shows its code where Wenlan tells you about it, in the terminal and in an AI tool. This covers updated and archived pages, forgotten memories, and the skill and rule changes in `wenlan rules review`. Only the newest change of a page can be undone this way; for older ones use `wenlan pages history` and `wenlan pages restore`. Apart from a page's text, only you can undo, from your own terminal.
 
+**`wenlan fix`**
+
+```bash
+wenlan fix "Garden plan" --text "We plant tomatos" --note "tomatoes is misspelled"
+```
+
+Fix now from the terminal: your Claude Code rewrites only those words, as Fix now does in the app, and Wenlan prints the line before and after and the `wenlan undo` code. The words must be on the page exactly once. Only you can run it, from your own terminal; an AI tool can't.
+
 **`wenlan activity`**
 
 See what changed and what your AI tools read, newest first.
@@ -2374,6 +2382,23 @@ wenlan backup restore [OPTIONS] [NAME]
 Arguments:
 
 - `[NAME]`: A backup's name, as `wenlan backup` lists it. Leave it out for the newest daily one.
+
+### `wenlan fix`
+
+Ask your Claude Code to fix a few words on one of your pages, as Fix now does in the app.
+
+```text
+wenlan fix [OPTIONS] --text <WORDS> --note <NOTE> <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+Options:
+
+- `--text <WORDS>`: The exact words to fix, as they stand on the page.
+- `--note <NOTE>`: What is wrong with them, in your own words.
 
 ### `wenlan activity`
 

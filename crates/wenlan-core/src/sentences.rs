@@ -654,8 +654,7 @@ enum ProposalGrant {
     /// [`ask_ai_to_fix`] uses this; the HTTP propose route never does.
     PersonFlagged,
     /// A newer memory (its id) says the opposite of the sentence. Only
-    /// [`propose_contradicted_sentence`] uses this, from the night's reading
-    /// of a note a conversation read; the HTTP propose route never does. The
+    /// [`propose_contradicted_sentence`] uses this, from [`crate::contradiction_fix`]; the HTTP propose route never does. The
     /// memory must exist and stand now, and the proposal's `why` names it.
     ContradictedBy(String),
 }
@@ -671,8 +670,7 @@ enum ProposalGrant {
 /// `None` when nothing was filed because a proposal already waits on this
 /// sentence, or the person already rejected a night's proposal for it.
 ///
-/// Only the night (`wenlan-server`'s `things_read_pages`) may call this. It is
-/// `pub` because that caller lives in another crate; no route reaches it, and
+/// Only [`crate::contradiction_fix`] may call this. No route reaches it, and
 /// the HTTP propose route keeps using [`propose_sentence`].
 pub async fn propose_contradicted_sentence(
     db: &MemoryDB,
@@ -696,7 +694,11 @@ pub async fn propose_contradicted_sentence(
         }
     };
     let page = load_page(db, page_id).await?;
-    if !same_space(db, memory.space.as_deref(), page.space.as_deref()).await {
+    let cited = page.source_memory_ids.iter().any(|id| id == memory_id);
+    let space = memory.space.as_deref();
+    let allowed = same_space(db, space, page.space.as_deref()).await
+        || (cited && crate::contradiction_fix::may_quote_here(db, &page, space).await?);
+    if !allowed {
         return Err(WenlanError::Validation(format!(
             "contradicting_memory_other_space: memory {memory_id} is not in the page's Space"
         )));
@@ -704,7 +706,8 @@ pub async fn propose_contradicted_sentence(
     // One suggestion per sentence at a time, whatever memory or wording it
     // comes from; and once the person has said no to a night's suggestion on
     // a sentence, none comes back for it. A changed sentence has a new hash,
-    // so it starts afresh.
+    // so it starts afresh; one that is back after a yes was undone, and the
+    // same memory does not suggest it again.
     let entries = db.list_sentence_history("page", page_id).await?;
     let existing = proposals_from(&entries, page_id);
     if existing.iter().any(|p| {
@@ -712,18 +715,21 @@ pub async fn propose_contradicted_sentence(
     }) {
         return Ok(None);
     }
-    let rejected: HashSet<&str> = existing
-        .iter()
-        .filter(|p| p.status == SentenceProposalStatus::Rejected)
-        .map(|p| p.id.as_str())
-        .collect();
-    let refused_before = entries.iter().any(|entry| {
+    let answered = |id: &str, by: &str| {
+        existing.iter().any(|p| {
+            p.id == id
+                && (p.status == SentenceProposalStatus::Rejected
+                    || (p.status == SentenceProposalStatus::Accepted && by == memory_id))
+        })
+    };
+    let answered_before = entries.iter().any(|entry| {
         entry.op == OP_SENTENCE_PROPOSE
             && str_field(entry, "sentence_hash") == Some(req.sentence_hash.as_str())
-            && str_field(entry, "contradicted_by").is_some()
-            && str_field(entry, "proposal_id").is_some_and(|id| rejected.contains(id))
+            && str_field(entry, "contradicted_by").is_some_and(|by| {
+                str_field(entry, "proposal_id").is_some_and(|id| answered(id, by))
+            })
     });
-    if refused_before {
+    if answered_before {
         return Ok(None);
     }
     // The person reads the new point beside the sentence it would replace.
