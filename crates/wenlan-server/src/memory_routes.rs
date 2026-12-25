@@ -522,6 +522,37 @@ pub(crate) async fn handle_store_memory_with_marker(
     result
 }
 
+/// Why a save the person did not ask for is refused (UX-WHO-12). `private` is
+/// whether nobody else reads the Space it goes to.
+fn unasked_save_refusal(req: &StoreMemoryRequest, private: bool) -> Option<&'static str> {
+    use wenlan_types::conversations::ConversationSpeaker;
+    let settled =
+        req.memory_type.as_deref() == Some("decision")
+            && req.said.iter().flatten().any(|line| {
+                line.speaker == ConversationSpeaker::You && !line.text.trim().is_empty()
+            });
+    if !settled {
+        Some(wenlan_types::save_refusal::UNASKED_NEEDS_THEIR_WORDS)
+    } else if !private {
+        Some(wenlan_types::save_refusal::UNASKED_IN_SHARED_SPACE)
+    } else {
+        None
+    }
+}
+
+/// Whether nobody else reads `space`; one whose sharing can't be read counts
+/// as shared.
+async fn space_is_private(space: Option<&str>) -> bool {
+    let Some(space) = space.map(str::to_string) else {
+        return true;
+    };
+    tokio::task::spawn_blocking(move || {
+        wenlan_core::db::derived_space::SpaceFacts::here().is_shared(&space) == Some(false)
+    })
+    .await
+    .unwrap_or(false)
+}
+
 async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -542,7 +573,7 @@ async fn handle_store_memory_inner(
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    let resolved_write_space = db
+    let mut resolved_write_space = db
         .resolve_write_space(&req.space, header_space.as_deref())
         .await?;
     let trimmed_content = req.content.trim();
@@ -550,6 +581,26 @@ async fn handle_store_memory_inner(
         return Err(ServerError::ValidationError(
             wenlan_types::save_refusal::TOO_SHORT.into(),
         ));
+    }
+
+    // A save the person did not ask for (UX-WHO-12): only a decision, with
+    // the line where they settled it, and never where other people read.
+    if headers.contains_key(wenlan_types::requests::UNASKED_SAVE_HEADER) {
+        let mut private = space_is_private(resolved_write_space.space_name.as_deref()).await;
+        if !private && resolved_write_space.source == wenlan_types::WriteSpaceSource::Default {
+            // Nobody named this Space, so the save stays the person's own.
+            req.space = wenlan_types::WriteSpaceTarget::Uncategorized;
+            resolved_write_space = db.resolve_write_space(&req.space, None).await?;
+            private = true;
+        }
+        if let Some(old) = req.supersedes.as_deref().filter(|_| private) {
+            if let Some(old) = db.get_memory_detail(old).await? {
+                private = space_is_private(old.space.as_deref()).await;
+            }
+        }
+        if let Some(reason) = unasked_save_refusal(&req, private) {
+            return Err(ServerError::ValidationError(reason.into()));
+        }
     }
 
     // A Space-locked caller (the `x-wenlan-space` header) links only an
@@ -5101,6 +5152,132 @@ mod gated_store_tests {
             .expect("staged row must appear in the pending-revisions queue");
         assert_eq!(card.target_source_id, "mem_a1b2c3");
         assert_eq!(card.source_agent.as_deref(), Some("cursor"));
+    }
+
+    /// A decision saved without being asked carries the person's own line and
+    /// stays private, and forgetting it brings the earlier decision back.
+    #[tokio::test]
+    async fn ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back() {
+        let (state, _tmp) = build_state_with_db().await;
+        seed_target(&state, "mem_a1b2c3", "The banner says One brain for you").await;
+        let app = crate::router::build_router(state.clone());
+        let send = |body: serde_json::Value| {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .header(wenlan_types::requests::UNASKED_SAVE_HEADER, "1")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+                    .await
+                    .unwrap();
+                (status, String::from_utf8(bytes.to_vec()).unwrap())
+            }
+        };
+        let body = |kind: &str, speaker: &str| {
+            serde_json::json!({
+                "content": "The banner says One brain for you and your team",
+                "memory_type": kind,
+                "supersedes": "mem_a1b2c3",
+                "said": [{"speaker": speaker, "text": "yes, with the team in it"}],
+            })
+        };
+        for (kind, speaker) in [("fact", "you"), ("decision", "ai")] {
+            let (status, text) = send(body(kind, speaker)).await;
+            assert!(status.is_client_error(), "{kind}/{speaker}: {text}");
+            assert!(text.contains("Only a decision the user settled"), "{text}");
+        }
+        let (status, text) = send(body("decision", "you")).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let saved: wenlan_types::responses::StoreMemoryResponse =
+            serde_json::from_str(&text).unwrap();
+        let found = search_source_ids(app.clone(), "what does the banner say").await;
+        assert!(found.contains(&saved.source_id), "{found:?}");
+        assert!(!found.contains(&"mem_a1b2c3".to_string()), "{found:?}");
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/memory/delete/{}", saved.source_id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let found = search_source_ids(app.clone(), "what does the banner say").await;
+        assert_eq!(found, ["mem_a1b2c3"]);
+
+        let settled: super::StoreMemoryRequest =
+            serde_json::from_value(body("decision", "you")).unwrap();
+        assert_eq!(super::unasked_save_refusal(&settled, true), None);
+        assert_eq!(
+            super::unasked_save_refusal(&settled, false),
+            Some(wenlan_types::save_refusal::UNASKED_IN_SHARED_SPACE)
+        );
+    }
+
+    /// Every Space counts as shared here: the sharing settings can't be read.
+    #[tokio::test]
+    async fn an_unasked_save_never_lands_in_a_shared_space() {
+        let scratch = tempfile::tempdir().unwrap();
+        if !crate::person_key::person_key_test::in_isolated_child(
+            "memory_routes::tests::an_unasked_save_never_lands_in_a_shared_space",
+            &[],
+            scratch.path(),
+        ) {
+            return;
+        }
+        let settings = wenlan_core::shared_space::settings_path();
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, "not json").unwrap();
+        let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        let team = db.create_space("team", None, false).await.unwrap();
+        db.set_default_space(&team.id).await.unwrap();
+        let app = crate::router::build_router(state);
+        let save = |content: &str, more: serde_json::Value| {
+            let mut body = serde_json::json!({
+                "content": content,
+                "memory_type": "decision",
+                "said": [{"speaker": "you", "text": "yes, that one"}],
+            });
+            body.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .header(wenlan_types::requests::UNASKED_SAVE_HEADER, "1")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            app.clone().oneshot(request)
+        };
+        let named = save(
+            "The banner says one brain",
+            serde_json::json!({"space": "team"}),
+        );
+        assert!(named.await.unwrap().status().is_client_error());
+        // The default Space is not one the person chose for it.
+        let resp = save("The banner says one brain", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+            .await
+            .unwrap();
+        let saved: wenlan_types::responses::StoreMemoryResponse =
+            serde_json::from_slice(&bytes).unwrap();
+        let memory = db.get_memory_detail(&saved.source_id).await.unwrap();
+        assert_ne!(memory.unwrap().space.as_deref(), Some("team"));
     }
 
     /// A write that names its tool only by its AI session gets the trust the

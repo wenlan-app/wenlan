@@ -512,6 +512,18 @@ and wait for evidence that people need them.
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
 
+- **UX-WHO-12** `shipped` An AI app on the web that you let write in your whole
+  library (claude.ai, ChatGPT) saves a decision you settle in the chat without
+  being asked, keeps the line where you settled it, and tells you in one line
+  what it saved and that you can take it back. Taking it back makes the
+  earlier decision count again. Something you only weigh, a suggestion you did
+  not accept, and anything private or about someone else are not saved.
+  Wenlan refuses an unasked save that is not a decision with your own line, and
+  any into a Space other people read. A connection to one Space, and a team
+  member's, still save only what they are asked to. Tests
+  `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
+  `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -1234,11 +1246,12 @@ and wait for evidence that people need them.
   原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
 - **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
-  terminal, says the day each memory and page last changed, and marks a page
-  that is waiting for an update because a source it was written from changed or
-  was removed. AI tools are told to trust a memory that disagrees with such a
-  page, whichever day is later. A page that follows another page or code says
-  so in its own way, and a team member's connection shows no mark yet. Tests
+  terminal, says the day each memory and page last changed (a page the results
+  link to as well), and marks a page that is waiting for an update because a
+  source it was written from changed or was removed. AI tools are told to trust
+  a memory that disagrees with such a page, whichever day is later. A page that
+  follows another page or code says so in its own way, and a team member's
+  connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.

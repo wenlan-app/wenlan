@@ -13,6 +13,12 @@ pub const KNOWLEDGE_TOO_BROAD: &str =
     "memory_type \"knowledge\" is too broad to store; pass fact, lesson, or gotcha";
 /// `supersedes` names a memory that is not there.
 pub const SUPERSEDES_UNKNOWN: &str = "No memory has the id given in supersedes, so nothing was saved. Find the right id with recall, or leave supersedes out to save this as a new memory.";
+/// A save the person did not ask for (UX-WHO-12) that is not a decision, or
+/// carries none of their own words.
+pub const UNASKED_NEEDS_THEIR_WORDS: &str = "Only a decision the user settled can be saved without being asked. Pass memory_type \"decision\" and, in said, the line where they settled it (speaker \"you\"). Nothing was saved.";
+/// A save the person did not ask for, into a Space other people read, or in
+/// place of a memory there.
+pub const UNASKED_IN_SHARED_SPACE: &str = "Other people read this Space, so nothing is saved or replaced there unless the user asks. Nothing was saved. Ask them first.";
 /// Start of the notice that part of a memory's text was cut before saving.
 pub const CUT_OUT: &str = "Wenlan cut out part of this text before saving";
 
@@ -41,6 +47,8 @@ pub fn for_tools(reason: &str) -> Option<String> {
         TOO_SHORT,
         KNOWLEDGE_TOO_BROAD,
         SUPERSEDES_UNKNOWN,
+        UNASKED_NEEDS_THEIR_WORDS,
+        UNASKED_IN_SHARED_SPACE,
     ]
     .into_iter()
     .find(|fixed| *fixed == reason)

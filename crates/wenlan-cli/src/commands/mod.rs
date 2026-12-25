@@ -64,15 +64,20 @@ pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult
                     .format("%Y-%m-%d")
                     .to_string()
             });
-        match (day, result.waiting_for_update) {
-            (Some(day), true) => output.push_str(&format!(" ({day}, waiting for an update)")),
-            (Some(day), false) => output.push_str(&format!(" ({day})")),
-            (None, true) => output.push_str(" (waiting for an update)"),
-            (None, false) => {}
-        }
+        push_day(&mut output, day.as_deref(), result.waiting_for_update);
         output.push('\n');
     }
     output
+}
+
+/// The day a result last changed and whether it waits, after its title.
+pub(crate) fn push_day(output: &mut String, day: Option<&str>, waiting: bool) {
+    match (day, waiting) {
+        (Some(day), true) => output.push_str(&format!(" ({day}, waiting for an update)")),
+        (Some(day), false) => output.push_str(&format!(" ({day})")),
+        (None, true) => output.push_str(" (waiting for an update)"),
+        (None, false) => {}
+    }
 }
 
 #[cfg(test)]

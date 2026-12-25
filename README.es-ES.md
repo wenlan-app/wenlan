@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=caa563096f21e77e41cb021589232d5541ce87e86a749d066a7902820810bed9 -->
+<!-- README_SYNC: source=README.md sha256=e3b41e6353e926d2b6a230d0a268ec3541faca9bc6aaf55130f794dafdeac61b -->
 
 <p align="center">
   <picture>
@@ -223,7 +223,7 @@ Tu herramienta de IA escribe un resumen general y una página por cada parte, y 
 - **Steep automático** está desactivado en las instalaciones nuevas. Si lo activas, Wenlan también lee las notas propias de Claude Code y Codex y tus conversaciones con ellos, y guarda los puntos clave como memorias. Cualquier modelo en la nube que elijas recibe el texto con el que trabaja. Anthropic recibe texto de esas notas y conversaciones, a través de tu modelo de Anthropic o del Claude Code que tengas instalado. `wenlan steep disable` lo desactiva.
 - Cuando traspasas un trabajo, Wenlan puede añadirle mensajes posteriores de esa conversación, incluso con Steep automático desactivado.
 - Las estadísticas de uso están desactivadas por defecto.
-- **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives.
+- **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives. Una app a la que permites escribir también guarda una decisión que tomas en su chat, con tus palabras, te lo dice en una línea y la retira si se lo pides.
 
 [Detalles de privacidad](docs/PRIVACY.md) · [Copias de seguridad y desinstalación](docs/setup-and-data.es-ES.md#backup-and-removal)
 

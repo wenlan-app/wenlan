@@ -118,12 +118,16 @@ pub struct QueryHit {
     pub waiting_for_update: bool,
 }
 
-/// The day of a hit's last change, or `None` when it is not known.
+/// The day of a hit's last change on this computer, or `None` when it is not known.
 pub(crate) fn updated_day(unix_seconds: i64) -> Option<String> {
     (unix_seconds > 0)
         .then(|| chrono::DateTime::from_timestamp(unix_seconds, 0))
         .flatten()
-        .map(|at| at.format("%Y-%m-%d").to_string())
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
 }
 
 impl From<&SearchResult> for QueryHit {
@@ -170,6 +174,10 @@ pub struct QueryLinkedPage {
     pub title: String,
     pub point: String,
     pub linked_from: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_update: bool,
 }
 
 pub fn project_recall(response: &SearchMemoryResponse) -> QueryRecallOutput {
@@ -192,6 +200,8 @@ pub fn project_recall(response: &SearchMemoryResponse) -> QueryRecallOutput {
                 title: page.title.clone(),
                 point: page.point.clone(),
                 linked_from: page.linked_from.clone(),
+                updated: page.updated.clone(),
+                waiting_for_update: page.waiting_for_update,
             })
             .collect(),
     }
@@ -629,7 +639,7 @@ mod space_rules_tests {
 fn ux_find_10_a_hit_says_its_day_and_whether_the_page_waits() {
     let mut hit = wenlan_types::SearchResult {
         source: "page".into(),
-        last_modified: 1_763_251_200,
+        last_modified: 1_763_294_400,
         waiting_for_update: true,
         ..Default::default()
     };

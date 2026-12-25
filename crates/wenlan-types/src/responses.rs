@@ -102,6 +102,12 @@ pub struct LinkedPage {
     /// Same meaning as a hit's `confirmed`: a person wrote, edited or
     /// confirmed it.
     pub confirmed: bool,
+    /// The day it last changed, where the library is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<String>,
+    /// Same meaning as a hit's `waiting_for_update`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_update: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
