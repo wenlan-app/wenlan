@@ -14,7 +14,7 @@ cleanup() {
 trap cleanup EXIT
 
 cat >"$tmpbase/server.py" <<'PY'
-import http.server, json, os, sys
+import http.server, json, os, sys, time
 base = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
@@ -27,6 +27,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
+        if self.path == "/api/import/ai-memory/session":
+            if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
+            if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
         body = open(os.path.join(base, "notes"), "rb").read() if self.path == "/api/import/ai-memory/session" else b"{}"
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *args): pass
@@ -170,4 +173,11 @@ for said in "$off" "$notes" "$locked" "$named"; do
     printf '%s' "$said" | grep -Fq 'call recall for it' ||
         { echo "a conversation was not told to look in Wenlan first" >&2; exit 1; }
 done
-printf '12 passed, 0 failed\n'
+# A slow answer still means Wenlan is there; a tool turned off hears nothing.
+: >"$tmpbase/slow"
+slow=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$slow" | grep -Fq 'call recall for it'
+: >"$tmpbase/refuse"
+refused=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" bash "$HOOK")
+[ -z "$refused" ] || { echo "a tool the person turned off was told something" >&2; exit 1; }
+printf '14 passed, 0 failed\n'

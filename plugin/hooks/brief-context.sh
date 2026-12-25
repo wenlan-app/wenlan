@@ -73,7 +73,7 @@ except Exception:
 fi
 
 WENLAN_BRIEF_HOST="$HOST" WENLAN_BRIEF_SPACE="$space" WENLAN_BRIEF_CODEX="$codex" WENLAN_BRIEF_SESSION="$session" WENLAN_IMPORT_NOTE="$import_note" python3 -I - <<'PY' 2>/dev/null || true
-import json, os, urllib.request
+import json, os, socket, urllib.request
 try:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     # As UTF-8 bytes: urllib sends text as Latin-1, which fails on most scripts.
@@ -103,6 +103,8 @@ if not os.environ.get("WENLAN_SPACE"):
         waiting = ask("/api/import/ai-memory/session", 0.8)
         up = True
         unread = int(waiting.get("unread") or 0) if waiting.get("state") == "waiting" else 0
+    except socket.timeout:
+        up = True  # Slow, but there: a tool the person turned off is refused at once.
     except Exception:
         pass
 brief = body.get("brief") or {}
@@ -144,7 +146,7 @@ if settled:
         "with capture, with the id of what it replaces in `supersedes`. Never save something they only "
         "consider, or anything private or sensitive. The user may see only your last message: give the "
         "full answer to their request there, and under it one short line on what you saved, or that it "
-        'waits for their yes, and that "forget that" takes it back. If you saved nothing, say nothing about it.\n' + out
+        'waits for their yes, and that "forget that" takes it back, also when the tool asks for a line of its own. If you saved nothing, say nothing about it.\n' + out
     ).rstrip()
 if up:
     out = (
