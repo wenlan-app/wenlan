@@ -235,6 +235,30 @@ test("typing and every undo wait while Claude Code answers", async ({ page }) =>
   await expect(page.locator(".cm-content")).not.toContainText("typed while waiting");
 });
 
+test("a table cell waits too while Claude Code answers", async ({ page }) => {
+  const mock = await openFixturePage(page, [{ ...fixture(), content: `${SOURCE}\n| Fruit | Where |\n|---|---|\n| Apples | Kitchen |\n| Pears |\n` }], {}, { fix_page_range: 3000 });
+  await page.locator(".cm-line", { hasText: "Bring a laptop" }).dblclick({ position: { x: 12, y: 8 } });
+  await page.getByTestId("fix-now-open").click();
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  const cell = page.locator(".cm-md-table td", { hasText: "Kitchen" });
+  await cell.click();
+  await page.keyboard.type("Upstairs ");
+  await page.keyboard.press("Backspace");
+  // Nor does a click write the cell this row is missing.
+  await page.locator(".cm-md-table tr").last().locator("td").nth(1).click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  await expect(cell).toHaveText("Kitchen");
+  await expect(page.locator(".cm-fix-now-new")).toHaveText(REPLY);
+  // Then the cell takes typing, and the page keeps it.
+  await cell.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" shelf");
+  await expect.poll(() => mock.calls().filter((call) => call.command === "update_page")
+    .some((call) => (call.args as { content: string }).content.includes("| Apples | Kitchen shelf |"))).toBe(true);
+});
+
 test("keyboard only: select, open the box, fix", async ({ page }) => {
   await openFixturePage(page, [fixture()], {}, { fix_page_range: 1200 });
   const lines = await page.locator(".cm-line").count();

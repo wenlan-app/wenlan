@@ -1993,83 +1993,6 @@ async fn graph_seed_ab_dualbench() {
     }
 }
 
-/// T12 FTS-hardening A/B on BOTH benches (retrieval-only). Hardening only changes
-/// special-char/overlong queries (absent from clean LoCoMo/LME), so the expected
-/// result is delta about 0 — this confirms no-regression on clean-query benchmarks.
-#[tokio::test]
-#[ignore = "needs cached scenario DBs; retrieval-only, no GPU"]
-async fn fts_hardening_ab_dualbench() {
-    use wenlan_core::eval::locomo::run_locomo_eval_from_db;
-    use wenlan_core::eval::longmemeval::run_longmemeval_eval_from_db;
-    let root = resolve_scenario_db_root_from_harness();
-
-    let lo_dir = root.join("locomo_v1");
-    if lo_dir.join("origin_memory.db").exists() {
-        let fx = eval_root().join("data/locomo10.json");
-        if fx.exists() {
-            let db = wenlan_core::db::MemoryDB::new(
-                &lo_dir,
-                std::sync::Arc::new(wenlan_core::events::NoopEmitter),
-            )
-            .await
-            .unwrap();
-            let off = temp_env::async_with_vars(
-                [("WENLAN_ENABLE_FTS_HARDENING", Some("0"))],
-                run_locomo_eval_from_db(&db, &fx),
-            )
-            .await
-            .unwrap();
-            let on = temp_env::async_with_vars(
-                [("WENLAN_ENABLE_FTS_HARDENING", Some("1"))],
-                run_locomo_eval_from_db(&db, &fx),
-            )
-            .await
-            .unwrap();
-            println!(
-                "[FTS A/B LoCoMo] q={} ndcg@10 off={:.4} on={:.4} d={:+.4} | recall@5 d={:+.4}",
-                off.total_questions,
-                off.aggregate_ndcg_at_10,
-                on.aggregate_ndcg_at_10,
-                on.aggregate_ndcg_at_10 - off.aggregate_ndcg_at_10,
-                on.aggregate_recall_at_5 - off.aggregate_recall_at_5
-            );
-        }
-    }
-
-    let lme_dir = root.join("lme_v1");
-    if lme_dir.join("origin_memory.db").exists() {
-        let fx = eval_root().join("data/longmemeval_oracle.json");
-        if fx.exists() {
-            let db = wenlan_core::db::MemoryDB::new(
-                &lme_dir,
-                std::sync::Arc::new(wenlan_core::events::NoopEmitter),
-            )
-            .await
-            .unwrap();
-            let off = temp_env::async_with_vars(
-                [("WENLAN_ENABLE_FTS_HARDENING", Some("0"))],
-                run_longmemeval_eval_from_db(&db, &fx),
-            )
-            .await
-            .unwrap();
-            let on = temp_env::async_with_vars(
-                [("WENLAN_ENABLE_FTS_HARDENING", Some("1"))],
-                run_longmemeval_eval_from_db(&db, &fx),
-            )
-            .await
-            .unwrap();
-            println!(
-                "[FTS A/B LME] q={} ndcg@10 off={:.4} on={:.4} d={:+.4} | recall@5 d={:+.4}",
-                off.total_questions,
-                off.aggregate_ndcg_at_10,
-                on.aggregate_ndcg_at_10,
-                on.aggregate_ndcg_at_10 - off.aggregate_ndcg_at_10,
-                on.aggregate_recall_at_5 - off.aggregate_recall_at_5
-            );
-        }
-    }
-}
-
 /// STEP 7 (a2): inject `event_date` from dataset session metadata into the cached
 /// seed DBs (locomo_v1 + lme_v1). GPU-FREE — classify-from-text cannot recover
 /// these dates because the observation/turn text is date-stripped; the per-session
@@ -2567,7 +2490,7 @@ async fn graph_gate_ab_lme() {
 //     --ignored --nocapture --test-threads=1 paired_ab_emit
 //
 // Filter to one feature for a smoke run with $EVAL_PAIRED_ONLY (comma list),
-// e.g. EVAL_PAIRED_ONLY=fts_hardening.
+// e.g. EVAL_PAIRED_ONLY=graph_stream.
 
 /// Resolve the per-query JSONL output directory ($EVAL_OUT, default a fresh
 /// tmp dir). Created if missing.
@@ -2608,15 +2531,14 @@ async fn paired_run_cached_feature(feature: &str, flag: &str) {
     use wenlan_core::eval::locomo::run_locomo_eval_from_db_collect;
     use wenlan_core::eval::longmemeval::run_longmemeval_eval_from_db_collect;
     let root = resolve_scenario_db_root_from_harness();
-    // WENLAN_GRAPH_MEMORY_STREAM (since 2026-06-10) and WENLAN_ENABLE_FTS_HARDENING
-    // (since T14) are default-ON, so their OFF arm must explicitly disable it
-    // ("0"); every other paired flag is opt-in (OFF = unset).
-    let off_val: Option<&str> =
-        if flag == "WENLAN_GRAPH_MEMORY_STREAM" || flag == "WENLAN_ENABLE_FTS_HARDENING" {
-            Some("0")
-        } else {
-            None
-        };
+    // WENLAN_GRAPH_MEMORY_STREAM is default-ON (since 2026-06-10), so its OFF arm
+    // must explicitly disable it ("0"); every other paired flag is opt-in
+    // (OFF = unset).
+    let off_val: Option<&str> = if flag == "WENLAN_GRAPH_MEMORY_STREAM" {
+        Some("0")
+    } else {
+        None
+    };
     // Seed-vs-stream mutual exclusion: the seeded branch is reachable only when
     // !(allow_graph_stream && graph_memory_stream_enabled()), so with the stream
     // default-ON a graph_seed A/B routes BOTH arms through the stream (byte-
@@ -3249,11 +3171,10 @@ async fn paired_ab_emit() {
     println!("EVAL_OUT = {}", paired_out_dir().display());
 
     // (feature_tag, env_flag) for the cached-DB / base `search_memory` features.
-    let cached: [(&str, &str); 8] = [
+    let cached: [(&str, &str); 7] = [
         ("graph_stream", "WENLAN_GRAPH_MEMORY_STREAM"),
         ("graph_gate", "WENLAN_ENABLE_GRAPH_GATE"),
         ("graph_seed", "WENLAN_ENABLE_GRAPH_SEED"),
-        ("fts_hardening", "WENLAN_ENABLE_FTS_HARDENING"),
         ("magnitude_fusion", "WENLAN_MAGNITUDE_FUSION"),
         ("query_intent", "WENLAN_ENABLE_QUERY_INTENT"),
         // Cached-DB temporal arms: unlike the self-seeded `temporal_*` arms

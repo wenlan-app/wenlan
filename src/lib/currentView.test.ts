@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, readOpenTabs, rememberCurrentView, pruneStalePages, rememberOpenTabs } from "./currentView";
+import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, pruneStalePages, rememberOpenTabs, rememberParkedSides } from "./currentView";
 
 function memoryStore() {
   const data = new Map<string, string>();
@@ -102,8 +102,35 @@ describe("UX-HOME-8: a refresh opens the screen and tabs the browser tab showed"
     const store = memoryStore();
     rememberCurrentView({ kind: "rule-tile", key: "tool-codex", title: "Codex" }, store);
     rememberOpenTabs([{ view: { kind: "page", pageId: "p1" }, title: "One" }], store);
+    rememberParkedSides("team:t1", new Map([["private", { view: { kind: "page", pageId: "p1" }, tabs: [{ view: { kind: "page", pageId: "p1" }, title: "One" }], tab: "home" }]]), store);
     forgetCurrentView(store);
     expect(readCurrentView(store)).toBeNull();
     expect(readOpenTabs(store)).toEqual([]);
+    expect(readParkedSides(store)).toEqual({ shown: null, sides: new Map() });
+  });
+
+  it("UX-HOME-8: each side set aside comes back with its screen and tabs; an unsaved new page opens its first tab", () => {
+    const store = memoryStore();
+    rememberParkedSides("team:t1", new Map([
+      ["private", { view: { kind: "page", pageId: "p2", mode: "edit" }, tabs: [{ view: { kind: "page", pageId: "p1" }, title: "One" }, { view: { kind: "page", pageId: "p2" }, title: "Two" }], tab: "pages" }],
+      ["team:t2", { view: { kind: "page-draft", space: "Roadmap" }, tabs: [{ view: { kind: "page-draft", space: "Roadmap" }, title: "" }, { view: { kind: "page", pageId: "p3" }, title: "Three" }], tab: "activity" }],
+    ]), store);
+    expect(readParkedSides(store)).toEqual({ shown: "team:t1", sides: new Map([
+      ["private", { view: { kind: "page", pageId: "p2" }, tabs: [{ view: { kind: "page", pageId: "p1" }, title: "One" }, { view: { kind: "page", pageId: "p2" }, title: "Two" }], tab: "pages" }],
+      ["team:t2", { view: { kind: "page", pageId: "p3" }, tabs: [{ view: { kind: "page", pageId: "p3" }, title: "Three" }], tab: "activity" }],
+    ]) });
+    store.setItem("wenlan:parked-sides:v1", "not json");
+    expect(readParkedSides(store)).toEqual({ shown: null, sides: new Map() });
+  });
+
+  it("UX-HOME-8: a full store keeps no tabs under the side they no longer belong to", () => {
+    const store = memoryStore();
+    rememberOpenTabs([{ view: { kind: "page", pageId: "p1" }, title: "One" }], store);
+    rememberParkedSides("private", new Map(), store);
+    const full = { ...store, setItem: (key: string, value: string) => { if (key === "wenlan:parked-sides:v1") throw new Error("full"); store.setItem(key, value); } };
+    rememberOpenTabs([{ view: { kind: "page", pageId: "p2" }, title: "Two" }], full);
+    rememberParkedSides("team:t1", new Map([["private", { view: { kind: "page", pageId: "p1" }, tabs: [], tab: "home" }]]), full);
+    expect(readOpenTabs(store)).toEqual([]);
+    expect(readParkedSides(store)).toEqual({ shown: null, sides: new Map() });
   });
 });

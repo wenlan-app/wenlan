@@ -48,6 +48,7 @@ import {
   writingPresentation,
 } from "./writingPresentation";
 import { markdownBlocks } from "./markdownBlocks";
+import { openCellEditor, refreshTableLinks, runOnPage, type TableLabels } from "./tableEditing";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
 import { fixNow, fixNowBusy, setFixNow } from "./fixNow";
@@ -75,6 +76,18 @@ const sourceLinkPreviewChoice = {
     }
   },
 };
+
+const markdownHighlighting = syntaxHighlighting(
+  HighlightStyle.define([
+    { tag: tags.heading, color: "var(--mem-accent-page)", fontWeight: "600" },
+    { tag: tags.strong, color: "var(--mem-text)", fontWeight: "700" },
+    { tag: tags.emphasis, color: "var(--mem-text-secondary)", fontStyle: "italic" },
+    { tag: [tags.link, tags.url], color: "var(--mem-link)" },
+    { tag: tags.monospace, color: "var(--mem-accent-warm)" },
+    { tag: [tags.comment, tags.meta], color: "var(--mem-text-tertiary)" },
+    { tag: [tags.atom, tags.keyword], color: "var(--mem-accent-sage)" },
+  ]),
+);
 
 const sourcePreservingDefaultKeymap = defaultKeymap.filter(
   (binding) => binding.key !== "Mod-Enter" && binding.key !== "Escape",
@@ -105,6 +118,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   const linkLabelsRef = useRef<LinkCompletionLabels>(linkCompletionLabels(t));
   const linkNotesRef = useRef<readonly LinkCompletionNote[] | null>(props.linkNotes ?? null);
   const sourcePasteLabelsRef = useRef<SourcePasteLabels>(sourcePasteLabels(t));
+  const tableLabelsRef = useRef<TableLabels>(tableLabels(t));
+  const latestLinksRef = useRef({ targets: props.wikiLinkTargets, context: props.referenceContext });
+  latestLinksRef.current = { targets: props.wikiLinkTargets, context: props.referenceContext };
   const mountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const focusRequestedRef = useRef(false);
@@ -232,7 +248,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         const view = viewRef.current;
         if (!view || actionsBlocked(view)) return false;
         if (command === "find") return openSearchPanel(view);
-        const applied = runMarkdownCommand(view, command);
+        let applied = false;
+        if (command === "undo" || command === "redo") runOnPage(view, (page) => (applied = runMarkdownCommand(page, command)));
+        else applied = runMarkdownCommand(openCellEditor(view) ?? view, command);
         publishStatus(view);
         return applied;
       },
@@ -289,6 +307,8 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     slashLabelsRef.current = { label: t("slashEditing.label"), ...Object.fromEntries(slashItems.map((item) => [item.id, t(`slashEditing.${item.id}`)])) } as SlashLabels;
     linkLabelsRef.current = linkCompletionLabels(t);
     sourcePasteLabelsRef.current = sourcePasteLabels(t);
+    tableLabelsRef.current = tableLabels(t);
+    dispatchToOpenCell(viewRef.current, refreshLinkCompletion.of(null));
     viewRef.current?.dispatch({ effects: [
       refreshSlashLabels.of(null),
       refreshLinkCompletion.of(null),
@@ -323,6 +343,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   useLayoutEffect(() => {
     linkNotesRef.current = props.linkNotes ?? null;
     viewRef.current?.dispatch({ effects: refreshLinkCompletion.of(null) });
+    dispatchToOpenCell(viewRef.current, refreshLinkCompletion.of(null));
   }, [props.linkNotes]);
 
   useLayoutEffect(() => {
@@ -375,6 +396,52 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     compositionActiveRef.current = false;
     externalEditsRef.current = [];
     lastStatusRef.current = null;
+    const linkCompletion = () => props.linkNotes !== undefined ? createLinkCompletion({
+      notes: () => linkNotesRef.current,
+      labels: () => linkLabelsRef.current,
+      blocked: actionsBlocked,
+      onPick: (note, asSource) => callbacksRef.current.onLinkPick?.(note, asSource),
+      onOpenChange: (open) => callbacksRef.current.onLinkMenuChange?.(open),
+      onBracket: () => callbacksRef.current.onLinkBracket?.(),
+    }).extension : [];
+    const wikiLinks = (context: typeof props.referenceContext) => createWikiLinkEditing(latestLinksRef.current.targets ?? new Map(), {
+      onActivate: (pageId, anchor) => callbacksRef.current.onWikiPageActivate?.(pageId, anchor),
+      onPreview: (pageId, anchor, keyboard) => callbacksRef.current.onWikiLinkPreview?.(pageId, anchor, keyboard),
+      onPreviewLeave: () => callbacksRef.current.onWikiLinkPreviewLeave?.(),
+      onReferenceActivate: (target, anchor) => callbacksRef.current.onReferenceActivate?.(target, anchor),
+      onReferencePreview: (target, anchor, keyboard) => callbacksRef.current.onReferencePreview?.(target, anchor, keyboard),
+    }, context);
+    /** For the page's editor, and for a table cell's own editor in it. */
+    const compositionHandlers = (page?: EditorView) => {
+      const setComposing = (currentView: EditorView, active: boolean): void => {
+        compositionActiveRef.current = active;
+        for (const target of page ? [currentView, page] : [currentView]) {
+          target.dispatch({ effects: setWritingCompositionActive.of(active) });
+        }
+        publishStatus(page ?? currentView);
+      };
+      const isCurrent = (currentView: EditorView) => viewRef.current === (page ?? currentView);
+      return EditorView.domEventHandlers({
+        compositionstart: (_event, currentView) => {
+          if (isCurrent(currentView)) setComposing(currentView, true);
+          return false;
+        },
+        compositionend: (_event, currentView) => {
+          if (!isCurrent(currentView)) return false;
+          Promise.resolve().then(() => {
+            if (!isCurrent(currentView) || currentView.compositionStarted) return;
+            setComposing(currentView, false);
+          });
+          return false;
+        },
+        // Focus loss ends a composition in WebView2 and WebKit, even
+        // when compositionend is not delivered; keep the preedit as text.
+        blur: (_event, currentView) => {
+          if (isCurrent(currentView) && compositionActiveRef.current) setComposing(currentView, false);
+          return false;
+        },
+      });
+    };
     try {
       view = new EditorView({
         parent: mount,
@@ -417,17 +484,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
               pasteURLAsLink: false,
               completeHTMLTags: false,
             }),
-            syntaxHighlighting(
-              HighlightStyle.define([
-                { tag: tags.heading, color: "var(--mem-accent-page)", fontWeight: "600" },
-                { tag: tags.strong, color: "var(--mem-text)", fontWeight: "700" },
-                { tag: tags.emphasis, color: "var(--mem-text-secondary)", fontStyle: "italic" },
-                { tag: [tags.link, tags.url], color: "var(--mem-link)" },
-                { tag: tags.monospace, color: "var(--mem-accent-warm)" },
-                { tag: [tags.comment, tags.meta], color: "var(--mem-text-tertiary)" },
-                { tag: [tags.atom, tags.keyword], color: "var(--mem-accent-sage)" },
-              ]),
-            ),
+            markdownHighlighting,
             EditorView.theme({
               // Tooltip wrappers inherit theme classes; keep editor layout off that portal.
               "&.cm-editor": {
@@ -628,7 +685,18 @@ export const CodeMirrorMarkdownEditor = forwardRef<
               },
             }),
             writingPresentation(),
-            markdownBlocks(),
+            markdownBlocks({
+              labels: () => tableLabelsRef.current,
+              held: (page) => fixNowBusy(page.state),
+              cellExtensions: (page) => [
+                linkCompletion(),
+                wikiLinks(cellReferences(latestLinksRef.current.context)),
+                markdownHighlighting,
+                writingPresentation(),
+                markdownBrackets(),
+                compositionHandlers(page),
+              ],
+            }),
             createSlashEditing({ labels: () => slashLabelsRef.current, blocked: actionsBlocked }).extension,
             mediaPaste({
               blocked: actionsBlocked,
@@ -650,60 +718,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 return save ? save(url, label) : Promise.reject(new Error("unavailable"));
               },
             }),
-            props.linkNotes !== undefined ? createLinkCompletion({
-              notes: () => linkNotesRef.current,
-              labels: () => linkLabelsRef.current,
-              blocked: actionsBlocked,
-              onPick: (note, asSource) => callbacksRef.current.onLinkPick?.(note, asSource),
-              onOpenChange: (open) => callbacksRef.current.onLinkMenuChange?.(open),
-              onBracket: () => callbacksRef.current.onLinkBracket?.(),
-            }).extension : [],
-            createWikiLinkEditing(props.wikiLinkTargets ?? new Map(), {
-              onActivate: (pageId, anchor) => callbacksRef.current.onWikiPageActivate?.(pageId, anchor),
-              onPreview: (pageId, anchor, keyboard) => callbacksRef.current.onWikiLinkPreview?.(pageId, anchor, keyboard),
-              onPreviewLeave: () => callbacksRef.current.onWikiLinkPreviewLeave?.(),
-              onReferenceActivate: (target, anchor) => callbacksRef.current.onReferenceActivate?.(target, anchor),
-              onReferencePreview: (target, anchor, keyboard) => callbacksRef.current.onReferencePreview?.(target, anchor, keyboard),
-            }, props.referenceContext),
-            EditorView.domEventHandlers({
-              compositionstart: (_event, currentView) => {
-                if (viewRef.current !== currentView) return false;
-                compositionActiveRef.current = true;
-                currentView.dispatch({
-                  effects: setWritingCompositionActive.of(true),
-                });
-                publishStatus(currentView);
-                return false;
-              },
-              compositionend: (_event, currentView) => {
-                if (viewRef.current !== currentView) return false;
-                Promise.resolve().then(() => {
-                  if (
-                    viewRef.current !== currentView ||
-                    currentView.compositionStarted
-                  ) {
-                    return;
-                  }
-                  compositionActiveRef.current = false;
-                  currentView.dispatch({
-                    effects: setWritingCompositionActive.of(false),
-                  });
-                  publishStatus(currentView);
-                });
-                return false;
-              },
-              // Focus loss ends a composition in WebView2 and WebKit, even
-              // when compositionend is not delivered; keep the preedit as text.
-              blur: (_event, currentView) => {
-                if (viewRef.current !== currentView || !compositionActiveRef.current) return false;
-                compositionActiveRef.current = false;
-                currentView.dispatch({
-                  effects: setWritingCompositionActive.of(false),
-                });
-                publishStatus(currentView);
-                return false;
-              },
-            }),
+            linkCompletion(),
+            wikiLinks(props.referenceContext),
+            compositionHandlers(),
             keymap.of([
               ...([ ["Mod-b", "bold"], ["Mod-i", "italic"] ] as const).map(([key, command]) => ({
                 key,
@@ -779,10 +796,10 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     viewRef.current = view;
     const onNativeHistory = (event: Event): void => {
       const direction: unknown = (event as CustomEvent<unknown>).detail;
-      if ((direction !== "undo" && direction !== "redo") || viewRef.current !== view || !view.hasFocus) return;
+      if ((direction !== "undo" && direction !== "redo") || viewRef.current !== view || !(view.hasFocus || openCellEditor(view)?.hasFocus)) return;
       // Even an empty or blocked history belongs to this editor, never Cocoa.
       event.preventDefault();
-      if (!actionsBlocked(view)) (direction === "undo" ? undo : redo)(view);
+      if (!actionsBlocked(view)) runOnPage(view, direction === "undo" ? undo : redo);
     };
     window.addEventListener("wenlan-native-history", onNativeHistory);
     publishStatus(view);
@@ -802,6 +819,8 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({ effects: [setResolvedWikiLinkTargets(props.wikiLinkTargets ?? new Map()), setEditorReferenceContext(props.referenceContext ?? {})] });
+    dispatchToOpenCell(view, [setResolvedWikiLinkTargets(props.wikiLinkTargets ?? new Map()), setEditorReferenceContext(cellReferences(props.referenceContext))]);
+    refreshTableLinks(view);
   }, [props.wikiLinkTargets, props.referenceContext, props.sessionId]);
 
   useLayoutEffect(() => {
@@ -847,6 +866,16 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   );
 });
 
+/** Citations are numbered over the whole page, so a table cell leaves them as written. */
+function cellReferences(context: MarkdownEditorProps["referenceContext"]) {
+  return { ...context, citations: undefined, sourceMemories: undefined };
+}
+
+/** What the page's editor hears about links, the cell being typed in must too. */
+function dispatchToOpenCell(view: EditorView | null, effects: TransactionSpec["effects"]): void {
+  if (view) openCellEditor(view)?.dispatch({ effects });
+}
+
 /** The first caret, too, starts after a heading's hidden mark. */
 function withSettledCaret(state: EditorState): EditorState {
   return state.update({ selection: state.selection }).state;
@@ -874,6 +903,15 @@ function linkCompletionLabels(t: TFunction): LinkCompletionLabels {
     empty: t("linkCompletion.empty"),
     useAsSource: t("noteBasis.useAsSource"),
     useAsSourceHint: t("noteBasis.useAsSourceHint"),
+  };
+}
+
+function tableLabels(t: TFunction): TableLabels {
+  const keys = ["addRow", "addColumn", "rowMenu", "columnMenu", "insertAbove", "insertBelow", "moveUp", "moveDown", "deleteRow",
+    "insertLeft", "insertRight", "moveLeft", "moveRight", "deleteColumn", "deleteTable"] as const;
+  return {
+    ...Object.fromEntries(keys.map((key) => [key, t(`tableEditing.${key}`)])) as Omit<TableLabels, "cell">,
+    cell: (row, column) => t("tableEditing.cell", { row, column }),
   };
 }
 
