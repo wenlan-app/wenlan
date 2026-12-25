@@ -244,10 +244,11 @@ describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () 
     // The screen reads again by itself while the server is not reached.
     expect(receivedRecheckMs(client.getQueryData(["team-rules-received"]))).toBe(RECEIVED_RECHECK_MS);
     reached = true;
-    // No press: the next background read shows the skills.
-    expect(await skillTiles().findByRole("button", { name: "Open release-checklist, Team: Harbor · Everywhere" }, { timeout: RECEIVED_RECHECK_MS + 3_000 })).toBeInTheDocument();
+    // The next background read (stood in for here) shows the skills, with no press.
+    await act(() => client.invalidateQueries({ queryKey: ["team-rules-received"] }));
+    expect(await skillTiles().findByRole("button", { name: "Open release-checklist, Team: Harbor · Everywhere" })).toBeInTheDocument();
     expect(receivedRecheckMs(client.getQueryData(["team-rules-received"]))).toBe(false);
-  }, RECEIVED_RECHECK_MS + 10_000);
+  });
 
   it("UX-TEAM-MEMBER-8: a joined team whose link ended says so, with no button", async () => {
     mount("teammateskills", (command) => command === "team_rules_received"

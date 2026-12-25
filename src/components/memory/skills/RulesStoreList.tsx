@@ -304,7 +304,7 @@ export function useReceivedTeamRules(showStore: boolean): { received: TeamRulesR
 /** How soon to read the received teams again: while a team is not asked yet
  *  or not reached, Wenlan keeps trying in the background, so the screen reads
  *  again until it has an answer. A link that ended waits for a new one. */
-export const RECEIVED_RECHECK_MS = 5_000;
+export const RECEIVED_RECHECK_MS = 15_000;
 export function receivedRecheckMs(received: TeamRulesReceived | undefined): number | false {
   return received?.teams.some((team) => !team.link_ended && (team.not_asked || !team.reachable)) ? RECEIVED_RECHECK_MS : false;
 }
