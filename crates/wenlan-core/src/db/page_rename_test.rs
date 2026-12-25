@@ -480,9 +480,11 @@ async fn rename_accepts_a_file_from_before_a_new_summary_and_refuses_an_edit_aft
     assert!(written.contains("A summary written later."));
 
     new_summary().await.unwrap();
-    let edited = written + "\nunsynced user edit\n";
+    let edited = written.replace("A summary written later.", "The person's own words.");
+    assert_ne!(edited, written);
     std::fs::write(&target, &edited).unwrap();
-    assert!(rename("Another title", 8).await.is_err());
+    let refused = rename("Another title", 8).await.unwrap_err();
+    assert!(refused.to_string().contains("unsynced edits"), "{refused}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), edited);
 }
 
