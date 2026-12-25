@@ -207,6 +207,20 @@ const REPAIR_PLAN_NO_ANSWER: &str = "The repair plan request was sent but Wenlan
      Do not retry this call: the cached lint reports were consumed. Run `lint` again and open \
      a new plan once Wenlan answers.";
 
+/// Said when a plan was opened from a fresh plain lint because the library
+/// changed after the deep one.
+const REPAIR_PLAN_LOOKED_AGAIN: &str = "The library changed after the deep lint, so this plan \
+     uses a fresh plain lint only. For the deep findings, run `lint` deep again and open a new plan.";
+
+/// Whether a plan was refused because something was saved after its reports.
+fn plan_reports_are_stale<T>(answer: &Result<T, WenlanError>) -> bool {
+    matches!(
+        answer,
+        Err(WenlanError::Api { status: 409, reason: Some(reason) })
+            if reason == "repair_source_reports_stale"
+    )
+}
+
 /// Most characters of rule text the instructions carry; the rest are named
 /// by count and `read_space_rules` lists them.
 const STARTUP_RULES_MAX_CHARS: usize = 1_200;
@@ -5274,6 +5288,7 @@ impl WenlanMcpServer {
         deep_report: Option<wenlan_types::lint::LintReport>,
         limit: Option<usize>,
     ) -> Result<CallToolResult, McpError> {
+        let from_cache = general_report.is_none();
         let (general_report, deep_report) = match (general_report, deep_report) {
             (Some(general_report), deep_report) => (general_report, deep_report),
             (None, Some(_)) => {
@@ -5301,26 +5316,40 @@ impl WenlanMcpServer {
                 (general_report, deep_report)
             }
         };
-        let request = wenlan_types::repair_plan::RepairPlanRequest::try_new(
-            lint_scope,
+        let mut request = wenlan_types::repair_plan::RepairPlanRequest::try_new(
+            lint_scope.clone(),
             general_report,
             deep_report,
         )
         .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
+        let mut warnings = Vec::new();
         // The cached reports are already consumed, so a lost response must not
         // read as "nothing happened": the daemon may have written the plan.
-        let summary: wenlan_types::repair_plan::RepairPlanSummary =
-            match self.client.post("/api/repairs/plan", &request).await {
-                Ok(summary) => summary,
-                // Only a lost answer is unknown; a connection that never opened
-                // sent nothing and gets the ordinary not-running text.
-                Err(WenlanError::NoAnswer) => {
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(
-                        REPAIR_PLAN_NO_ANSWER.to_string(),
-                    )]));
-                }
-                Err(error) => return Ok(tool_error(error, "repair plan prepare")),
-            };
+        let mut answer = self.client.post("/api/repairs/plan", &request).await;
+        // Any save between the lint and this call makes the reports old, and
+        // Wenlan saves by itself in the background. The refusal wrote nothing,
+        // so look again and plan from that, once.
+        if from_cache && plan_reports_are_stale(&answer) {
+            let general = try_call!(self.general_report_now(&lint_scope), "lint");
+            if request.deep_report().is_some() {
+                warnings.push(REPAIR_PLAN_LOOKED_AGAIN.to_string());
+            }
+            request =
+                wenlan_types::repair_plan::RepairPlanRequest::try_new(lint_scope, general, None)
+                    .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
+            answer = self.client.post("/api/repairs/plan", &request).await;
+        }
+        let summary: wenlan_types::repair_plan::RepairPlanSummary = match answer {
+            Ok(summary) => summary,
+            // Only a lost answer is unknown; a connection that never opened
+            // sent nothing and gets the ordinary not-running text.
+            Err(WenlanError::NoAnswer) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    REPAIR_PLAN_NO_ANSWER.to_string(),
+                )]));
+            }
+            Err(error) => return Ok(tool_error(error, "repair plan prepare")),
+        };
         let value = serde_json::to_value(summary)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         let mut value =
@@ -5349,12 +5378,34 @@ impl WenlanMcpServer {
                 }
             }
             Err(error) => {
-                value["warnings"] = serde_json::json!([format!(
+                warnings.push(format!(
                     "first page of entries unavailable ({error}); page it with plan_id and plan_digest"
-                )]);
+                ));
             }
         }
+        if !warnings.is_empty() {
+            value["warnings"] = serde_json::json!(warnings);
+        }
         Ok(CallToolResult::structured(value))
+    }
+
+    /// The plain lint report of a repair scope as the library is now.
+    async fn general_report_now(
+        &self,
+        lint_scope: &wenlan_types::repair::RepairLintScope,
+    ) -> Result<wenlan_types::lint::LintReport, WenlanError> {
+        use wenlan_types::repair::RepairLintScope;
+        let space = match lint_scope {
+            RepairLintScope::Global => None,
+            RepairLintScope::Uncategorized => Some("uncategorized".to_string()),
+            RepairLintScope::Registered { space } => Some(space.clone()),
+        };
+        let query = wenlan_types::lint::LintRequestQuery::new(
+            wenlan_types::lint::LintQuery::new(None, space),
+            false,
+            false,
+        );
+        self.client.get_with_query("/api/lint", &query).await
     }
 
     async fn fetch_repair_plan_page(
@@ -14072,6 +14123,64 @@ mod tests {
         assert!(second
             .message
             .contains("General report is not cached for this lint scope"));
+    }
+
+    /// Wenlan saves by itself between a lint and its plan: the tool looks
+    /// again instead of giving up, once, and says the deep findings are out.
+    #[tokio::test]
+    async fn a_repair_plan_looks_again_when_something_was_saved_after_the_lint() {
+        use wenlan_types::{
+            lint::{LintProfile, LintScope},
+            repair::RepairLintScope,
+        };
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        std::env::remove_var("WENLAN_SPACE");
+        crate::lock_state::init_from_env();
+        let mock = MockServer::start().await;
+        let report =
+            |profile, id| make_complete_lint_report(profile, LintScope::global(), id, None);
+        Mock::given(method("GET"))
+            .and(path("/api/lint"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(report(LintProfile::General, 3)))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/repairs/plan"))
+            .respond_with(
+                ResponseTemplate::new(409)
+                    .set_body_json(serde_json::json!({"error": "repair_source_reports_stale"})),
+            )
+            .expect(2)
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        {
+            let mut cache = server.lint_report_cache.lock().unwrap();
+            let scope = RepairLintScope::global();
+            cache.record_general(scope, report(LintProfile::General, 1));
+        }
+        let refused = server
+            .lint_repair_prepare_impl(plan_params(RepairLintScopeParam::Global, None, None))
+            .await
+            .unwrap();
+        // Still changing: told so, and never in a loop.
+        assert_eq!(refused.is_error, Some(true));
+        let sent = mock.received_requests().await.unwrap();
+        let last: serde_json::Value = serde_json::from_slice(&sent[2].body).unwrap();
+        assert_eq!(
+            last["general_report"],
+            serde_json::to_value(report(LintProfile::General, 3)).unwrap()
+        );
+        assert!(last["deep_report"].is_null());
     }
 
     #[test]
