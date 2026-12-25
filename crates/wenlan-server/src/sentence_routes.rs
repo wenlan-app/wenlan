@@ -351,7 +351,9 @@ pub async fn handle_recheck_sentence(
 ) -> Result<Json<SentenceRecheckResponse>, ServerError> {
     let db = open_db(&state).await?;
     require_visible_page(&db, &view.grant, header_space.as_deref(), &id).await?;
+    let judge = state.read().await.llm.clone();
     Ok(Json(
-        wenlan_core::sentences::recheck_sentence(&db, &id, &req.sentence_hash).await?,
+        wenlan_core::sentences::recheck_sentence(&db, &id, &req.sentence_hash, judge.as_deref())
+            .await?,
     ))
 }

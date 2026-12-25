@@ -332,6 +332,8 @@ mod tests {
             cited_version: Some(1),
             cited_digest: Some("digest".into()),
             disproven: false,
+            checked_by: None,
+            words: None,
             historical: false,
             pdf_target: None,
         };

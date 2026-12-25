@@ -5201,7 +5201,7 @@ pub(crate) mod create_page_endpoint_tests {
             assert_eq!(status, StatusCode::OK, "{result}");
             let page_id = result["id"].as_str().unwrap();
             let page = db.get_page(page_id).await.unwrap().unwrap();
-            assert_eq!(page.citations[0].status, "verified");
+            assert!(page.citations[0].shares_words());
             assert_eq!(page.citations[0].locator, id);
             assert_eq!(page.citations[0].source_kind, "memory");
             let response = app

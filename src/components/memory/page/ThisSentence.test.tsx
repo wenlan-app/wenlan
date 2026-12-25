@@ -81,6 +81,13 @@ describe("ThisSentence", () => {
     await waitFor(() => expect(recheckPageSentence).toHaveBeenCalledWith("page-1", "h3"));
   });
 
+  it("UX-WHO-4: a sentence nobody has read the source of can be rechecked, and an unread source is never called backed", async () => {
+    renderIt(sentence({ evidence: "unevaluated", weak: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI to recheck" }));
+    expect(await screen.findByText(/^Not read yet/)).toBeTruthy();
+    expect(screen.queryByText("Rechecked. Its source backs it.")).toBeNull();
+  });
+
   it("UX-WHO-3: 「不對」 lets the person fix it themselves", () => {
     const { onFixMyself } = renderIt(sentence());
     fireEvent.click(screen.getByRole("button", { name: "Not right" }));

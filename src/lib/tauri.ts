@@ -3835,6 +3835,7 @@ export interface PageCitation {
   source_kind: "memory" | "external_url" | "external_file" | "authored";
   locator: string;
   score: number;
+  /** "verified" only after a model read the source and found the words that back the sentence. */
   status: "verified" | "unverified" | "unevaluated";
   scope: "sentence" | "paragraph";
 }

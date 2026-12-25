@@ -615,7 +615,7 @@ async fn append_proposal(
     .await
 }
 
-async fn load_page(db: &MemoryDB, page_id: &str) -> Result<Page, WenlanError> {
+pub(crate) async fn load_page(db: &MemoryDB, page_id: &str) -> Result<Page, WenlanError> {
     db.get_page(page_id)
         .await?
         .ok_or_else(|| WenlanError::NotFound(format!("page {page_id} not found")))
@@ -1127,11 +1127,20 @@ pub async fn flag_sentence(
 }
 
 /// Citation occurrence (1-based) → the index of the unit its marker sits in.
-fn occurrence_units(content: &str, units: &[SentenceUnit]) -> Vec<Option<usize>> {
+pub(crate) fn occurrence_units(content: &str, units: &[SentenceUnit]) -> Vec<Option<usize>> {
     crate::citations::marker_spans(content)
         .into_iter()
         .map(|(start, _)| units.iter().position(|u| u.start <= start && start < u.end))
         .collect()
+}
+
+/// What a page may cite: its own Space, or the unsorted memories.
+pub(crate) fn page_scope(page: &Page) -> crate::read_scope::ReadScope {
+    page.space
+        .clone()
+        .filter(|space| space != crate::db::UNFILED_SPACE_ID)
+        .map(crate::read_scope::ReadScope::Space)
+        .unwrap_or(crate::read_scope::ReadScope::Uncategorized)
 }
 
 /// A cited source's current version and text digest, per locator.
@@ -1147,12 +1156,7 @@ async fn source_states(
     ),
     WenlanError,
 > {
-    let scope = page
-        .space
-        .clone()
-        .filter(|space| space != crate::db::UNFILED_SPACE_ID)
-        .map(crate::read_scope::ReadScope::Space)
-        .unwrap_or(crate::read_scope::ReadScope::Uncategorized);
+    let scope = page_scope(page);
     let locators = citations
         .iter()
         .map(|citation| citation.locator.clone())
@@ -1659,7 +1663,8 @@ fn evidence_of(citations: &[SentenceCitation]) -> EvidenceState {
     // to a sentence other sources support does not fail the sentence; it
     // shows as unsupported on its own chip (`weak_reasons`).
     if !citations.iter().any(|c| c.status == "verified") {
-        return if citations.iter().any(|c| c.status == "unverified") {
+        // A source nobody has read yet may still back it.
+        return if citations.iter().all(|c| c.status == "unverified") {
             EvidenceState::Unverified
         } else {
             EvidenceState::Unevaluated
@@ -1710,14 +1715,16 @@ fn paragraph_at(content: &str, at: usize) -> &str {
 }
 
 /// Recheck one sentence's citations against their sources' current text,
-/// and store the result on those citations only. A citation that was
-/// verified and no longer finds support is marked disproven; one that never
-/// had support stays unsupported. Every rechecked citation is restamped with
-/// the version it was checked against.
+/// and store the result on those citations only. `judge` reads the sources
+/// now (`crate::source_check`); without one only the words are compared and
+/// the sentence waits for the background check. A citation that was verified and no longer even shares
+/// its source's words is marked disproven. Every rechecked citation is
+/// restamped with the version it was checked against.
 pub async fn recheck_sentence(
     db: &MemoryDB,
     page_id: &str,
     sentence_hash: &str,
+    judge: Option<&dyn crate::llm_provider::LlmProvider>,
 ) -> Result<SentenceRecheckResponse, WenlanError> {
     let page = load_page(db, page_id).await?;
     let units = authorship::sentence_units(&page.content);
@@ -1794,9 +1801,18 @@ pub async fn recheck_sentence(
             let state = states.get(&citations[i].locator).and_then(Option::as_ref);
             let citation = &mut citations[i];
             let verified = supported.get(k).copied().unwrap_or(false);
-            let was_verified = citation.status == "verified" && !citation.disproven;
-            citation.disproven = !verified && was_verified;
-            citation.status = if verified { "verified" } else { "unverified" }.to_string();
+            let digest = state.map(|(_, digest, _)| digest.clone());
+            let was_verified = citation.status != "unverified"
+                && (citation.status == "verified" || citation.shares_words())
+                && !citation.disproven;
+            // What a model said about this same text stands until one reads it
+            // again; anything else is stored as "not checked yet".
+            if citation.checked_by.is_none() || citation.cited_digest != digest {
+                citation.status = if verified { "verified" } else { "unverified" }.to_string();
+                citation.checked_by = None;
+                citation.words = None;
+                citation.disproven = !verified && was_verified;
+            }
             citation.historical = false;
             citation.scope = scope.to_string();
             citation.score = scores.get(k).copied().unwrap_or(0.0);
@@ -1807,16 +1823,31 @@ pub async fn recheck_sentence(
                 citation.source_kind = texts[k].source_kind.clone();
             }
             citation.cited_version = state.map(|(version, _, _)| *version);
-            citation.cited_digest = state.map(|(_, digest, _)| digest.clone());
+            citation.cited_digest = digest;
         }
         let json = serde_json::to_string(&citations)?;
         if !db
-            .set_page_citations_at_page_version(page_id, &json, page.version, &snapshots)
+            .set_page_citations_at_page_version(page_id, &json, page.version, &snapshots, None)
             .await?
         {
             return Err(WenlanError::Conflict(format!(
                 "page {page_id} changed during the recheck; read it again"
             )));
+        }
+        if let Some(judge) = judge {
+            let mut round = crate::source_check::SourceCheckRound::default();
+            if let Err(error) = crate::source_check::check_page_sources(
+                db,
+                page_id,
+                judge,
+                Some(sentence_hash),
+                &mut round,
+            )
+            .await
+            {
+                // What was known before stays, and the background check tries again.
+                log::warn!("[sentences] source check: {error}");
+            }
         }
     }
     let view = page_sentences(db, page_id).await?;

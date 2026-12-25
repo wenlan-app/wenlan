@@ -2891,7 +2891,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
 
         let page = db.get_page(&page_id).await.unwrap().unwrap();
         assert_eq!(page.citations.len(), 2, "citations: {:?}", page.citations);
-        assert_eq!(page.citations[0].status, "verified");
+        assert!(page.citations[0].shares_words());
         assert_eq!(page.citations[0].locator, "mem_daemon");
         assert!(page.content.contains("[1]"));
     }
@@ -3862,7 +3862,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         assert!(page.content.contains(amended_fact));
         assert!(
             page.citations.iter().any(|citation| {
-                citation.locator == "folder-docs::cedar-atlas.md" && citation.status == "verified"
+                citation.locator == "folder-docs::cedar-atlas.md" && citation.shares_words()
             }),
             "the tail claim's citation must be verified and persisted against the full source"
         );
@@ -4069,7 +4069,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         assert_eq!(page.refresh_blocked_reason, None);
         assert!(
             page.citations.iter().any(|citation| {
-                citation.locator == "folder-docs::cedar-parts.md" && citation.status == "verified"
+                citation.locator == "folder-docs::cedar-parts.md" && citation.shares_words()
             }),
             "the citation is still checked against the complete source"
         );

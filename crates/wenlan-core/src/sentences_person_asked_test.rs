@@ -88,7 +88,7 @@ async fn page_with_my_line(db: &MemoryDB, id: &str) -> Page {
     }])
     .to_string();
     assert!(db
-        .set_page_citations_at_page_version(id, &citations, page.version, &[])
+        .set_page_citations_at_page_version(id, &citations, page.version, &[], None)
         .await
         .unwrap());
     db.get_page(id).await.unwrap().unwrap()
