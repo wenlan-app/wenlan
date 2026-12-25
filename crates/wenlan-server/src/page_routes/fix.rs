@@ -572,39 +572,64 @@ fn folded(text: &str) -> Vec<char> {
         .collect()
 }
 
-/// Whether `text` starts with `head` and the match ends at a word edge.
-fn starts_with_words(text: &[char], head: &[char]) -> bool {
-    let edge = match (head.last(), text.get(head.len())) {
-        (Some(last), Some(next)) => {
-            wide(*last) || !last.is_alphanumeric() || wide(*next) || !next.is_alphanumeric()
-        }
-        _ => true,
-    };
-    !head.is_empty() && text.starts_with(head) && edge
+/// A letter or digit that is not a wide character: part of a word.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() && !wide(c)
 }
 
-/// Whether the answer, put in place, reads the words around the stretch
-/// twice ("Keep the [old logo]" -> "the new logo"): it starts with the text
-/// right before the stretch from some word on, or ends with the text right
-/// after it up to some word, and the stretch itself did not. The whole text
-/// up to the stretch must match, so a mark between ("Notion." before
-/// "Notion is slow.") never matches. Source numbers are left out.
-fn repeats_neighbours(selected: &str, answer: &str, line_before: &str, line_after: &str) -> bool {
-    let starts_word = |line: &[char], i: usize| {
-        wide(line[i]) || (line[i].is_alphanumeric() && (i == 0 || !line[i - 1].is_alphanumeric()))
+/// Whether `text` starts with `head`, the match ending at a word edge
+/// unless `edge` is false.
+fn starts_with_words(text: &[char], head: &[char], edge: bool) -> bool {
+    let at_edge = match (head.last(), text.get(head.len())) {
+        (Some(last), Some(next)) => !(in_word(*last) && in_word(*next)),
+        _ => true,
     };
-    let twice = |line: Vec<char>, answer: Vec<char>, selected: Vec<char>| {
+    !head.is_empty() && text.starts_with(head) && (at_edge || !edge)
+}
+
+/// Whether the answer, put in place, reads the text around the stretch
+/// twice ("Keep the [old logo]" -> "the new logo"): it starts with the text
+/// right before the stretch from any place not inside a word, or ends with
+/// the text right after it up to such a place, and the stretch itself did
+/// not. The matched text must hold a letter or a wide character, so a lone
+/// mark never counts; when the stretch begins (ends) inside a word
+/// ("Mon[day]"), the match needs no word edge there. Source numbers are left
+/// out. Also refused: the answer starts with the whole line before the
+/// stretch ("- ", "1. ") and the stretch did not.
+fn repeats_neighbours(selected: &str, answer: &str, line_before: &str, line_after: &str) -> bool {
+    let twice = |line: Vec<char>, answer: Vec<char>, selected: Vec<char>, split: bool| {
         (0..line.len()).any(|i| {
-            starts_word(&line, i)
-                && starts_with_words(&answer, &line[i..])
-                && !starts_with_words(&selected, &line[i..])
+            let run = &line[i..];
+            let outside = i == 0 || !(in_word(line[i]) && in_word(line[i - 1]));
+            outside
+                && run.iter().any(|c| c.is_alphabetic() || wide(*c))
+                && starts_with_words(&answer, run, !split)
+                && !starts_with_words(&selected, run, !split)
         })
     };
     let reversed = |text: &str| folded(&text.chars().rev().collect::<String>());
-    let before = trailing_numbers(line_before).0.trim_end();
-    let after = leading_numbers(line_after).0.trim_start();
-    twice(folded(before), folded(answer), folded(selected))
-        || twice(reversed(after), reversed(answer), reversed(selected))
+    // The stretch begins (ends) inside a word of the page.
+    let split = |side: Option<char>, edge: Option<char>| matches!((side, edge), (Some(a), Some(b)) if in_word(a) && in_word(b));
+    let split_before = split(line_before.chars().last(), selected.chars().next());
+    let split_after = split(line_after.chars().next(), selected.chars().last());
+    let before = trailing_numbers(line_before).0;
+    let after = leading_numbers(line_after).0;
+    let whole_line = !line_before.is_empty()
+        && answer.starts_with(line_before)
+        && !selected.starts_with(line_before);
+    whole_line
+        || twice(
+            folded(before),
+            folded(answer),
+            folded(selected),
+            split_before,
+        )
+        || twice(
+            reversed(after),
+            reversed(answer),
+            reversed(selected),
+            split_after,
+        )
 }
 
 /// Whether `text` ends a sentence: its last mark, past closing brackets,
