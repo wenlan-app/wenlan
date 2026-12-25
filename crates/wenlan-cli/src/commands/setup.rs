@@ -1044,6 +1044,21 @@ pub async fn print_enrichment_status() {
     }
 }
 
+fn steep_summary(modes: [&str; 2]) -> &'static str {
+    match modes {
+        ["pinned_unavailable", _] | [_, "pinned_unavailable"] => {
+            "paused (run `wenlan steep status`)"
+        }
+        ["unconfigured", "unconfigured"] => "off",
+        ["pinned", "pinned"] => "ready",
+        // `wenlan models clear` leaves the job that runs on another source.
+        ["pinned", "unconfigured"] | ["unconfigured", "pinned"] => {
+            "partly set up (run `wenlan steep status`)"
+        }
+        _ => "status unavailable (run `wenlan steep status`)",
+    }
+}
+
 /// One line for `wenlan status`: is Steep off, ready, or paused? The
 /// per-task breakdown stays in `wenlan steep status`.
 pub async fn print_steep_summary() {
@@ -1054,15 +1069,7 @@ pub async fn print_steep_summary() {
             Ok(routing) => {
                 let modes = [&routing["everyday"], &routing["synthesis"]]
                     .map(|route| route["mode"].as_str().unwrap_or("unsupported"));
-                if modes.contains(&"pinned_unavailable") {
-                    "paused (run `wenlan steep status`)".to_string()
-                } else if modes.iter().all(|mode| *mode == "unconfigured") {
-                    "off".to_string()
-                } else if modes.iter().all(|mode| *mode == "pinned") {
-                    "ready".to_string()
-                } else {
-                    "status unavailable (run `wenlan steep status`)".to_string()
-                }
+                steep_summary(modes).to_string()
             }
             Err(err) => format!("status unavailable ({err})"),
         },
@@ -1464,6 +1471,16 @@ fn prompt_secret(prompt: &str) -> anyhow::Result<String> {
 mod finish_tests {
     use super::{codex_hooks_summary, folder_answer, should_offer_setup_share};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn steep_summary_names_a_half_set_up_steep() {
+        use super::steep_summary;
+        assert_eq!(steep_summary(["pinned", "pinned"]), "ready");
+        assert_eq!(steep_summary(["unconfigured", "unconfigured"]), "off");
+        assert!(steep_summary(["pinned", "unconfigured"]).starts_with("partly set up"));
+        assert!(steep_summary(["pinned", "pinned_unavailable"]).starts_with("paused"));
+        assert!(steep_summary(["pinned", "unsupported"]).starts_with("status unavailable"));
+    }
 
     #[test]
     fn enter_skips_the_folder_and_a_typed_path_names_it() {
