@@ -824,6 +824,8 @@ async fn an_accepted_suggestion_that_was_undone_is_not_made_again() {
     check_again(&db).await;
     let waiting = proposals(&db).await;
     assert_eq!(waiting.len(), 1);
+    let untouched = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(untouched.content, mine);
     crate::sentences::accept_sentence_proposal(&db, "page_a", &waiting[0].id, None, None)
         .await
         .unwrap();

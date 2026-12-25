@@ -29,6 +29,7 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 - Retrieval, graph, and model details: `technical-foundations.md`
 - Contributor workflow and CI commands: `.github/CONTRIBUTING.md`
 - Agent and developer conventions: `AGENTS.md` at the repo root (`CLAUDE.md` re-imports it)
+- How we check that promises hold, from PR to week, and how a miss becomes a check: [`how-we-check.md`](how-we-check.md)
 - Test layers (what runs at L1-L8, where, when, whether it blocks): `test-layers.md`
 - Platform code (per-OS data dirs, service registration, GPU backends): `cross-platform.md`
 - Release operator runbook: `docs/RELEASING.md`
