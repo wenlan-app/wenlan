@@ -1495,7 +1495,7 @@ def memory_private(s):
     proof = []
     m = Mcp(s, "claude-code")
     try:
-        text, err = m.call("capture", {"content": first, "memory_type": "fact"})
+        text, err = m.call("capture", {"content": first, "memory_type": "decision"})
     finally:
         m.close()
     found = re.search(r"source_memory_id: (\S+)", text or "")
@@ -1510,7 +1510,7 @@ def memory_private(s):
         gaps.append("Codex could not recall what Claude Code saved")
     m = Mcp(s, "codex")
     try:
-        text, err = m.call("capture", {"content": fixed, "memory_type": "fact", "supersedes": old_id})
+        text, err = m.call("capture", {"content": fixed, "memory_type": "decision", "supersedes": old_id})
     finally:
         m.close()
     if err or "source_memory_id" not in (text or ""):
@@ -1595,6 +1595,7 @@ def real_answers(s):
     finally:
         m.close()
     right = len(here) - len(missed)
+    s.score = right / len(here)
     proof = ["missed: " + ", ".join("question %d" % n for n in missed)] if missed else []
     status = TRUE if not missed else NOT_YET if not right else PARTLY
     summary = "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(here))
@@ -1722,9 +1723,9 @@ def page_catches_up(s):
             m.close()
         if not hit:
             return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not bring it back.", proof
-        if not hit[0].get("waiting_for_update") and look() == "flagged":
-            return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not say so.", proof
-        proof.append("Codex's lookup says the page waits for an update")
+        if not (hit[0].get("waiting_for_update") and hit[0].get("updated")) and look() == "flagged":
+            return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not say so with its day.", proof
+        proof.append("Codex's lookup gives the page's day and says it waits for an update")
     if got:
         return TRUE, "A page whose decision was replaced from another tool was %s." % got, proof
     return NOT_YET, "A page kept the old answer, unflagged, after its decision was replaced.", proof
