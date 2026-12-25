@@ -41,6 +41,7 @@
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
+.cm-selection-menu > .cm-selection-action { margin-right: 2px; padding: 0 8px; color: var(--mem-accent-page); font-weight: 600; }
 .cm-selection-menu > .is-bold { font-weight: 700; }
 .cm-selection-menu > .is-italic { font-family: Georgia, serif; font-size: 15px; font-style: italic; }
 .cm-selection-menu > .is-strikethrough { text-decoration: line-through; }

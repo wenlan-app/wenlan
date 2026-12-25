@@ -14,6 +14,8 @@ export type SelectionMenuLabels = Record<BlockKind | InlineFormat | "label" | "t
 };
 
 export interface SelectionMenuOptions {
+  /** What else can be done with the selected text, offered before the formats; null when it cannot now. */
+  action?(view: EditorView): { label: string; title: string; keys: string; run(): void } | null;
   labels(): SelectionMenuLabels;
   blocked(view: EditorView): boolean;
   /** The pages a link can lead to; null while they are being read, undefined where only addresses can be linked. */
@@ -100,6 +102,8 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
   let bar: Bar | null = null;
   /** Text was selected and the bar has not come yet. */
   let wanted = false;
+  const hasOffer = (view: EditorView): boolean =>
+    selectedText(view.state).length > 0 || (!options.inCell && !!blockKind(view.state)) || !!options.action?.(view);
   const hide = (view: EditorView): boolean => {
     wanted = false;
     if (!view.state.field(field)) return false;
@@ -110,6 +114,12 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
   class Bar implements TooltipView {
     readonly dom = document.createElement("div");
     readonly offset = { x: 0, y: 6 };
+    private readonly action = button("cm-selection-action", "", () => {
+      this.closePanel();
+      const action = options.action?.(this.view);
+      if (action) action.run();
+      else this.drawAction();
+    });
     private readonly kind = button("cm-selection-kind", "", () => this.openKinds());
     private readonly formats = new Map<InlineFormat | "code", HTMLButtonElement>();
     private readonly link = button("", "", () => this.openLink());
@@ -119,6 +129,9 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
       const { dom } = this;
       dom.className = "mem-popover-surface cm-selection-menu";
       dom.setAttribute("role", "toolbar");
+      this.action.hidden = true;
+      this.action.dataset.testid = "fix-now-open";
+      dom.append(this.action);
       if (!options.inCell) {
         this.kind.setAttribute("aria-haspopup", "menu");
         dom.append(this.kind);
@@ -145,10 +158,14 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
 
     update(update?: ViewUpdate): void {
       if (update && !update.docChanged && !update.selectionSet && !update.transactions.some(({ effects }) => effects.length)) return;
+      this.drawAction();
+      // A cell's bar hears of a change before the page does.
+      if (update && options.inCell) queueMicrotask(() => this.drawAction());
       const { state } = this.view;
       const { from, to } = state.selection.main;
       const isLong = to - from > READ_LENGTH;
       const labels = options.labels();
+      const isText = isLong || selectedText(state).length > 0;
       this.dom.setAttribute("aria-label", labels.label);
       const kind = options.inCell ? null : isLong ? "mixed" : blockKind(state);
       this.kind.hidden = !kind;
@@ -160,18 +177,33 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
       }
       for (const { id, key, shift } of FORMATS) {
         const element = this.formats.get(id)!;
+        element.hidden = !isText;
         element.setAttribute("aria-label", labels[id]);
         element.title = `${labels[id]} ${shortcut(key, shift)}`;
         element.setAttribute("aria-pressed", String(!isLong && (id === "code" ? isCode(state) : hasFormat(state, id))));
         element.disabled = isLong ? id === "code" : !(id === "code" ? toggleCode(state) : toggleFormat(state, id));
       }
       const spot = isLong ? null : linkSpot(state);
+      this.link.hidden = !isText;
       this.link.setAttribute("aria-label", labels.link);
       this.link.title = labels.link;
       this.link.setAttribute("aria-pressed", String(Boolean(spot?.link)));
       this.link.disabled = !spot;
       if (update?.docChanged || update?.selectionSet) this.closePanel();
       else this.panel?.update?.();
+    }
+
+    /** Kept in its place, but off, once the text has changed: the other buttons must not move under the pointer. */
+    private drawAction(): void {
+      const action = options.action?.(this.view);
+      if (!action && document.activeElement === this.action) this.view.focus();
+      this.action.disabled = !action;
+      if (!action) return;
+      this.action.hidden = false;
+      this.action.textContent = action.label;
+      this.action.title = action.title;
+      this.action.setAttribute("aria-label", action.label);
+      this.action.setAttribute("aria-keyshortcuts", action.keys);
     }
 
     focus(): void {
@@ -351,8 +383,8 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
       wanted = false;
       if (state.field(field)) return;
       if (main.empty || ranges.length !== 1 || !view.hasFocus || options.blocked(view)) return;
+      if (!hasOffer(view)) return;
       const [first] = selectedText(state);
-      if (!first && (options.inCell || !blockKind(state))) return;
       const start = first?.from ?? main.from;
       const { top } = view.scrollDOM.getBoundingClientRect();
       const onScreen = (pos: number) => { const at = view.coordsAtPos(pos); return !!at && at.top > Math.max(top, 0) && at.bottom < innerHeight; };
@@ -401,7 +433,7 @@ export function createSelectionMenu(options: SelectionMenuOptions): Extension {
           return true;
         },
       },
-      { key: "Alt-F10", run: onSelection((view) => { open(view); bar?.focus(); }) },
+      { key: "Alt-F10", run: onSelection((view) => { if (hasOffer(view)) { open(view); bar?.focus(); } }) },
       { key: "Mod-e", run: onSelection((view) => runMarkdownCommand(view, "inlineCode")) },
       { key: "Mod-Shift-s", run: onSelection((view) => runMarkdownCommand(view, "strikethrough")) },
     ])),

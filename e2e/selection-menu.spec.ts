@@ -50,6 +50,8 @@ test("the bar over selected text formats, turns and links it while the page stay
   await expect(bar.getByRole("button", { name: "Bold" })).toHaveAttribute("aria-pressed", "true");
   expect(await source(page)).toContain("We agreed the **plan** in October.");
   expect(await bar.boundingBox()).toEqual(place);
+  // A fix is of text as it was selected, so it waits for a new selection.
+  await expect(bar.getByRole("button", { name: "Fix now" })).toBeDisabled();
   expect((await layout(page)).map((line) => line.split(",")[1])).toEqual(before.map((line) => line.split(",")[1]));
 
   await bar.getByRole("button", { name: "Turn into: Text" }).click();
@@ -79,6 +81,8 @@ test("the bar over selected text formats, turns and links it while the page stay
   await pick(page, "Last");
   await expect(bar).toBeVisible();
   await page.keyboard.press("Alt+F10");
+  await expect(bar.getByRole("button", { name: "Fix now" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");

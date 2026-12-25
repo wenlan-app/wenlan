@@ -52,7 +52,7 @@ import { markdownBlocks } from "./markdownBlocks";
 import { openCellEditor, refreshTableLinks, runOnPage, type TableLabels } from "./tableEditing";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
-import { fixNow, fixNowBusy, setFixNow } from "./fixNow";
+import { fixNow, fixNowAction, fixNowBusy, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { headingKey } from "../../../lib/pageSection";
@@ -407,8 +407,13 @@ export const CodeMirrorMarkdownEditor = forwardRef<
       onOpenChange: (open) => callbacksRef.current.onLinkMenuChange?.(open),
       onBracket: () => callbacksRef.current.onLinkBracket?.(),
     }).extension : [];
-    const selectionMenu = (inCell: boolean) => createSelectionMenu({
-      inCell,
+    const selectionMenu = (page?: EditorView) => createSelectionMenu({
+      inCell: !!page,
+      action: (view) => {
+        const target = page ?? view;
+        const action = fixNowAction(target.state);
+        return action && { ...action, run: () => action.run(target) };
+      },
       labels: () => selectionLabelsRef.current,
       blocked: actionsBlocked,
       notes: () => props.linkNotes === undefined ? undefined : linkNotesRef.current,
@@ -700,7 +705,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
               labels: () => tableLabelsRef.current,
               held: (page) => fixNowBusy(page.state),
               cellExtensions: (page) => [
-                selectionMenu(true),
+                selectionMenu(page),
                 linkCompletion(),
                 wikiLinks(cellReferences(latestLinksRef.current.context)),
                 markdownHighlighting,
@@ -730,7 +735,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 return save ? save(url, label) : Promise.reject(new Error("unavailable"));
               },
             }),
-            selectionMenu(false),
+            selectionMenu(),
             linkCompletion(),
             wikiLinks(props.referenceContext),
             compositionHandlers(),
