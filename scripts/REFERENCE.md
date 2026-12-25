@@ -62,10 +62,8 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
   real home or data folders.
 - The worker's own Wenlan tools stay on the real library, so it uses them only for what
   the brief asks (such as saving a handoff), never to test a change.
-- Dev and production use the same daemon port and data roots by default. Isolated tests
-  that can create pages must isolate the daemon port, `WENLAN_DATA_DIR`, and the
-  configured knowledge/page path, then verify the live daemon reports those scratch
-  paths. For a scratch daemon, the CLI reads `WENLAN_HOST` (a full URL such as
+- What a test must isolate and check is in the root
+  `AGENTS.md` "Real data, logins and worktrees". For a scratch daemon, the CLI reads `WENLAN_HOST` (a full URL such as
   `http://127.0.0.1:17917`, not a port), `wenlan-mcp` takes `--origin-url`, and a
   `WENLAN_DATA_DIR` other than the installed app's root puts the default pages folder
   at `$WENLAN_DATA_DIR/pages`; such a daemon refuses a `knowledge_path` inside the

@@ -2,7 +2,7 @@
 
 Read this before you hand work to a worker session (on the maintainer's Mac through
 Remote Control, or another agent), and when you are one. Logins, refused steps, cleaning
-up and `IN-USE` files are in the root `AGENTS.md`, "On the maintainer's computer".
+up and `IN-USE` files are in the root `AGENTS.md` "Real data, logins and worktrees".
 
 A lead that hands work to a worker makes sure the worker's answer reaches the lead's
 thread.
@@ -29,5 +29,5 @@ thread.
 - Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews them and big changes; Codex builds.
 - The lead owns a worker's result (Codex often over-tests and over-engineers): it gives
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
-  the spec and these rules require. Real review findings are fixed, or stated with the PR
+  the spec and the root `AGENTS.md` require. Real review findings are fixed, or stated with the PR
   held; never dropped.

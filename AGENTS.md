@@ -27,8 +27,8 @@ of these rules: read it when you reach the moment it is named for.
 
 |When you are about to|Read first|
 |---|---|
-|Finish or report a change a person sees, or test rules, skills, sync, keys or lists|`docs/before-a-person-sees-it.md`|
-|Hand work to a worker session, or work as one|`docs/workers.md`|
+|Test live, ask the maintainer to try something, or finish or report a change a person sees (a screen, wording, CLI output, an AI-tool reply) or one to rules, skills, sync, delivery, keys or lists|`docs/before-a-person-sees-it.md`|
+|Hand work to a worker session, work as one, or start a design or a big change|`docs/workers.md`|
 |Touch CI, or add a native check or a test that starts a daemon or browser|`docs/test-layers.md`, "CI time budget"|
 |Rerun or quarantine an intermittent CI failure|`docs/ci-flake-policy.md`|
 |Start a scratch daemon, CLI or MCP server|`scripts/REFERENCE.md`, "Scratch runs"|
@@ -64,17 +64,22 @@ A change to what a person sees is not done on green tests. Walk the changed scre
 your own browser on a copy of real data, screenshot them, answer the questions in
 `docs/before-a-person-sees-it.md`, and have an independent agent answer them again. A
 report leads with the preview link, checked to be running the PR's latest commit. Rules,
-skills, sync, delivery and keys work also runs the checks named there. Changes nobody
-sees need no screen.
+skills, sync, delivery and keys work also runs the checks named there. A terminal or AI-tool
+change answers the same questions on its real output. Changes nobody sees need no
+screen. Live testing is in the browser; use the desktop app only for native changes, and
+say why.
 
-## On the maintainer's computer
+## Real data, logins and worktrees
+
+These apply in every session, cloud included.
 
 - Agents never walk screens in the maintainer's connected browser: a page there is the
   maintainer and can answer their own confirms.
 - Dev and production share a port and data folders by default. A test that starts a
-  daemon isolates its port, `WENLAN_DATA_DIR` and its pages path, checks the running
-  daemon reports those, and sets `WENLAN_NO_AUTOSTART=1` (every test harness and CI job
-  does), so it never reaches the real library.
+  daemon isolates its port, `WENLAN_DATA_DIR` and its pages path, and checks the running
+  daemon reports those, so it never reaches the real library.
+- Every test harness and CI job must set `WENLAN_NO_AUTOSTART=1`: without it, a CLI that
+  cannot connect starts the developer's real daemon.
 - A worker AI tool keeps its native login; never copy its login files into a temp home.
   Test only on a scratch daemon (`scripts/REFERENCE.md`, "Scratch runs").
 - A worker whose step is refused by a safety check does not retry it or proceed on
