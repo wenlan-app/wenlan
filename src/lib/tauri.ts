@@ -1492,6 +1492,8 @@ export interface SkillRemovedLine {
   at: number;
   /** The removal stopped before Wenlan could prove recovery is complete. */
   recovery_pending?: boolean;
+  /** The person deleted the copy in the tool itself; Wenlan leaves it out there only. */
+  by_hand?: boolean;
 }
 export interface AppliedChangeLine {
   /** Names this change for Undo. */

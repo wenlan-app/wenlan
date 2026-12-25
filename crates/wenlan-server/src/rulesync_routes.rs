@@ -2145,16 +2145,13 @@ impl Setup {
         status
             .proposals
             .extend(cards.into_iter().map(|card| card.wire));
-        status.proposals.extend(
-            manifest
-                .current_scope_reviews()
-                .filter(|review| {
-                    manifest.delivered.contains_key(&review.path)
-                        && !blocked.contains_key(&review.path)
-                        && !drafts.iter().any(|draft| draft.path == review.path)
-                })
-                .map(|review| scope_card(&manifest, &self.home, review)),
-        );
+        status
+            .proposals
+            .extend(scope_cards(&manifest, &self.home, |review| {
+                manifest.delivered.contains_key(&review.path)
+                    && !blocked.contains_key(&review.path)
+                    && !drafts.iter().any(|draft| draft.path == review.path)
+            }));
         let view = personal_settings::View::read(&self.home, &root, &manifest)?;
         status.mcp_key_notices = view.key_notices(&manifest);
         let settings = self.personal_setting_proposals(&view, &manifest)?;
@@ -2655,7 +2652,7 @@ fn share_held_skills(
             }
         }
         // A copy the person removed by hand from a tool goes back first.
-        let put_back = match setup.put_back_removed_copies(&name, render) {
+        let put_back = match setup.put_back_removed_copies(&name, None, render) {
             Ok(put_back) => put_back,
             Err(error) => {
                 result.failed.push((name, format!("{error:#}")));
@@ -7385,12 +7382,11 @@ impl Setup {
             }
             result.proposals.push(card.wire);
         }
-        result.proposals.extend(
-            manifest
-                .current_scope_reviews()
-                .filter(|review| !blocked.contains_key(&review.path))
-                .map(|review| scope_card(manifest, &self.home, review)),
-        );
+        result
+            .proposals
+            .extend(scope_cards(manifest, &self.home, |review| {
+                !blocked.contains_key(&review.path)
+            }));
         for (path, (code, reason)) in &blocked {
             if skills.covered.contains(path) {
                 continue;
@@ -8214,10 +8210,11 @@ impl Setup {
 
     /// Use in all tools on a skill the person removed by hand from some
     /// tools: those folders are the skill's again and are written back now
-    /// from what Wenlan holds. True when any was.
+    /// from what Wenlan holds, or just the ones in `only`. True when any was.
     fn put_back_removed_copies(
         &self,
         name: &str,
+        only: Option<&BTreeSet<PathBuf>>,
         render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<bool> {
         let _lock = self.lock()?;
@@ -8232,6 +8229,7 @@ impl Setup {
             .filter(|skill| skill.name == name && !share::is_old_wenlan_copy(skill))
             .flat_map(|skill| skill.locations.values().flatten())
             .filter(|folder| removed.contains(*folder))
+            .filter(|folder| only.is_none_or(|only| only.contains(*folder)))
             .cloned()
             .collect();
         if folders.is_empty() {
@@ -8478,103 +8476,30 @@ impl Setup {
             return Ok(result);
         }
         let before_review = manifest.clone();
-        if let Some(scope) = manifest.scope_reviews.get(&request.id) {
+        if let Some(scope) = manifest.scope_reviews.get(&request.id).cloned() {
             ensure!(
-                manifest.is_current_scope_review(scope),
+                manifest.is_current_scope_review(&scope),
                 "the proposal is no longer current"
             );
-            let live = root.read(&scope.path, false)?;
-            // Its file was removed: the removal card is answered first, and
-            // keeping it removed drops this card.
-            ensure!(
-                live != Snapshot::Absent,
-                "This file was removed outside Wenlan. Answer that card first with `{TO_REVIEW_COMMAND}`."
-            );
-            ensure!(!snapshot_has_credentials(&live), CREDENTIAL_FILE_REASON);
-            let scope = scope.clone();
-            if action == PullbackAction::AllTools {
-                let delivery = manifest
-                    .delivered
-                    .get(&scope.path)
-                    .context("file is no longer managed")?;
-                let expected = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
-                ensure!(
-                    read_rule(&root, &scope.path, Some(&delivery.kind))? == *expected,
-                    "the tool edited this file again. Run {SYNC_COMMAND}"
-                );
-                let Kind::Rule {
-                    target,
-                    base,
-                    source,
-                    ..
-                } = &delivery.kind
-                else {
-                    bail!("the proposal no longer belongs to a managed rule");
-                };
-                let authored = restore_rules::AuthoredRules::for_review(
-                    &manifest,
-                    &scope.path,
-                    expected,
-                    &scope.before,
-                    &scope.after,
-                )?;
-                promote_keeping_rules(&mut manifest.master, target, &scope.before, &scope.after)?;
-                // Pullback kept the reviewed edit locally. Once it is
-                // shared, remove only that edit from the local override.
-                let local = current_rule_source(&manifest.master, target, base, source)?;
-                let previous = merge_rule_text(&scope.after, &scope.before, &local)?;
-                if previous == *base {
-                    manifest.master.overrides.remove(target);
-                } else {
-                    manifest.master.overrides.insert(
-                        target.clone(),
-                        LocalText {
-                            base: base.clone(),
-                            edited: previous,
-                        },
-                    );
-                }
-                let expected = expected.clone();
-                let delivery = manifest
-                    .delivered
-                    .get_mut(&scope.path)
-                    .expect("managed rule");
-                delivery.observe(expected);
-                delivery.reviewed = true;
-                if let Some(authored) = authored {
-                    manifest.authored_rules.insert(scope.path.clone(), authored);
-                }
-            } else if action == PullbackAction::Revert {
-                // Put the shared rules back: drop the tool's version, and the
-                // next sync writes the file from the shared rules again.
-                let delivery = manifest
-                    .delivered
-                    .get(&scope.path)
-                    .context("file is no longer managed")?;
-                let expected = delivery
-                    .observed
-                    .as_ref()
-                    .unwrap_or(&delivery.delivered)
-                    .clone();
-                ensure!(
-                    read_rule(&root, &scope.path, Some(&delivery.kind))? == expected,
-                    "the tool edited this file again. Run {SYNC_COMMAND}"
-                );
-                let Kind::Rule { target, .. } = &delivery.kind else {
-                    bail!("the proposal no longer belongs to a managed rule");
-                };
-                let target = target.clone();
-                manifest.master.overrides.remove(&target);
-                manifest
-                    .delivered
-                    .get_mut(&scope.path)
-                    .expect("managed rule")
-                    .observe(expected);
+            // The same edit in other tools' files is this same question.
+            let others: Vec<ScopeReview> = manifest
+                .current_scope_reviews()
+                .filter(|other| {
+                    other.path != scope.path
+                        && same_scope_edit(&manifest, &scope, other)
+                        // One edited again since keeps its own question.
+                        && manifest.delivered.get(&other.path).is_some_and(|delivery| {
+                            read_rule(&root, &other.path, Some(&delivery.kind)).is_ok_and(|live| {
+                                live == *delivery.observed.as_ref().unwrap_or(&delivery.delivered)
+                            })
+                        })
+                })
+                .cloned()
+                .collect();
+            answer_scope_review(&root, &mut manifest, &scope, action, true)?;
+            for other in &others {
+                answer_scope_review(&root, &mut manifest, other, action, false)?;
             }
-            manifest
-                .scope_reviews
-                .retain(|_, review| review.path != scope.path);
-            manifest.scope_review_heads.remove(&scope.path);
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             release_kept_versions(&mut manifest);
             personal_rules::checkpoint_master_change_with_origin(
@@ -8633,7 +8558,7 @@ impl Setup {
             let selected = path == Some(draft.path.as_path());
             match action {
                 PullbackAction::ToolOnly => {
-                    if selected {
+                    if selected || card.same_edit {
                         accept_tool_edit(&mut manifest, draft)?;
                     }
                     continue;
@@ -10246,6 +10171,9 @@ struct Card {
     wire: PullbackCard,
     paths: BTreeSet<PathBuf>,
     share_plans: BTreeMap<PathBuf, personal_files::SharePlan>,
+    /// Several tools made this same rule edit: one question, and its answer
+    /// is for each of them (UX-SKILL-55).
+    same_edit: bool,
 }
 
 impl Card {
@@ -10258,6 +10186,7 @@ impl Card {
                     .context("this file does not belong to the proposal")?,
             )),
             (None, 1, _) => Ok(self.paths.first().map(PathBuf::as_path)),
+            (None, _, _) if self.same_edit => Ok(self.paths.first().map(PathBuf::as_path)),
             (None, _, _) => bail!("choose a file to resolve the conflicting edits"),
         }
     }
@@ -10441,6 +10370,10 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
             .map(|i| (&drafts[*i].path, &drafts[*i].current, &drafts[*i].diff))
             .collect::<Vec<_>>();
         entries.sort_by_key(|(path, _, _)| *path);
+        let same_edit = group.len() > 1
+            && group[1..]
+                .iter()
+                .all(|&index| same_rule_edit(&drafts[group[0]], &drafts[index]));
         let mut share_plans = BTreeMap::new();
         let diff_codes = group
             .iter()
@@ -10483,7 +10416,13 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                     code,
                 )
             } else {
-                let (reason, code) = if paths.len() > 1 {
+                let (reason, code) = if same_edit {
+                    (
+                        "The same change was made in several tools' rules files outside Wenlan"
+                            .into(),
+                        Code::UnverifiedRule,
+                    )
+                } else if paths.len() > 1 {
                     (
                         "Several tools changed the same lines".into(),
                         Code::CompetingRules,
@@ -10508,7 +10447,11 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect(),
-                diff: entries.iter().map(|(_, _, diff)| diff.as_str()).collect(),
+                diff: entries
+                    .iter()
+                    .take(if same_edit { 1 } else { entries.len() })
+                    .map(|(_, _, diff)| diff.as_str())
+                    .collect(),
                 reason,
                 reason_code: Some(reason_code),
                 diff_codes,
@@ -10526,6 +10469,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
             },
             paths,
             share_plans,
+            same_edit,
         });
         {
             let card = cards.last_mut().expect("just pushed");
@@ -10853,10 +10797,9 @@ fn group_drafts(drafts: &[Draft]) -> Vec<Vec<usize>> {
     for (index, draft) in drafts.iter().enumerate() {
         let mut group = vec![index];
         grouped.retain(|previous| {
-            if previous
-                .iter()
-                .any(|other| competing_edits(draft, &drafts[*other]))
-            {
+            if previous.iter().any(|other| {
+                competing_edits(draft, &drafts[*other]) || same_rule_edit(draft, &drafts[*other])
+            }) {
                 group.extend(previous);
                 false
             } else {
@@ -10911,6 +10854,23 @@ fn rule_review_code(action: PullbackAction) -> Code {
         PullbackAction::ToolOnly | PullbackAction::Dismiss => Code::KeepRule,
         PullbackAction::Revert => Code::RestoreReview,
     }
+}
+
+/// Whether two tools' rules files, both waiting for an answer, got the very
+/// same lines out and in.
+fn same_rule_edit(first: &Draft, second: &Draft) -> bool {
+    if !first.needs_review || !second.needs_review {
+        return false;
+    }
+    let (DraftScope::Rule(first), DraftScope::Rule(second)) = (&first.scope, &second.scope) else {
+        return false;
+    };
+    !first.is_empty()
+        && first.len() == second.len()
+        && first
+            .iter()
+            .zip(second)
+            .all(|(one, other)| one.removed == other.removed && one.added == other.added)
 }
 
 fn competing_edits(first: &Draft, second: &Draft) -> bool {
@@ -11230,6 +11190,57 @@ fn draft_outcome(manifest: &Manifest, home: &Path, draft: &Draft) -> Option<(boo
     )
 }
 
+/// Whether two tools got the very same rule edit, and nothing else of theirs
+/// waits: one answer then does the same in both (UX-SKILL-55).
+fn same_scope_edit(manifest: &Manifest, first: &ScopeReview, second: &ScopeReview) -> bool {
+    let changes = |review: &ScopeReview| {
+        let Kind::Rule { base, .. } = &manifest.delivered.get(&review.path)?.kind else {
+            return None;
+        };
+        let only_this = review.asks_to_keep
+            && rulesync_layers::only_personal(base).ok()?.as_str() == review.before;
+        let changes = line_changes(&review.before, &review.after).ok()?;
+        (only_this && !changes.is_empty()).then(|| {
+            changes
+                .into_iter()
+                .map(|change| (change.removed, change.added))
+                .collect::<Vec<_>>()
+        })
+    };
+    changes(first).is_some_and(|first| Some(first) == changes(second))
+}
+
+/// The waiting scope cards, one for the same edit made in several tools.
+fn scope_cards(
+    manifest: &Manifest,
+    home: &Path,
+    shown: impl Fn(&ScopeReview) -> bool,
+) -> Vec<PullbackCard> {
+    let mut groups: Vec<Vec<&ScopeReview>> = Vec::new();
+    for review in manifest.current_scope_reviews().filter(|one| shown(one)) {
+        match groups
+            .iter_mut()
+            .find(|group| same_scope_edit(manifest, group[0], review))
+        {
+            Some(group) => group.push(review),
+            None => groups.push(vec![review]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|group| {
+            let mut card = scope_card(manifest, home, group[0]);
+            for other in &group[1..] {
+                let other = scope_card(manifest, home, other);
+                card.files.extend(other.files);
+                card.leaves_shared.extend(other.leaves_shared);
+                card.empties_shared.extend(other.empties_shared);
+            }
+            card
+        })
+        .collect()
+}
+
 /// A scope card as the person sees it, with what its answers would do.
 fn scope_card(manifest: &Manifest, home: &Path, review: &ScopeReview) -> PullbackCard {
     let mut card = review.wire();
@@ -11256,6 +11267,111 @@ fn scope_card(manifest: &Manifest, home: &Path, review: &ScopeReview) -> Pullbac
         }
     }
     card
+}
+
+/// The answer to one tool's scope card. `share` is false for the other tools
+/// that made the same edit: the first one already put it in the shared rules.
+fn answer_scope_review(
+    root: &FileRoot,
+    manifest: &mut Manifest,
+    scope: &ScopeReview,
+    action: PullbackAction,
+    share: bool,
+) -> Result<()> {
+    let live = root.read(&scope.path, false)?;
+    // Its file was removed: the removal card is answered first, and
+    // keeping it removed drops this card.
+    ensure!(
+        live != Snapshot::Absent,
+        "This file was removed outside Wenlan. Answer that card first with `{TO_REVIEW_COMMAND}`."
+    );
+    ensure!(!snapshot_has_credentials(&live), CREDENTIAL_FILE_REASON);
+    if action == PullbackAction::AllTools {
+        let delivery = manifest
+            .delivered
+            .get(&scope.path)
+            .context("file is no longer managed")?;
+        let expected = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
+        ensure!(
+            read_rule(root, &scope.path, Some(&delivery.kind))? == *expected,
+            "the tool edited this file again. Run {SYNC_COMMAND}"
+        );
+        let Kind::Rule {
+            target,
+            base,
+            source,
+            ..
+        } = &delivery.kind
+        else {
+            bail!("the proposal no longer belongs to a managed rule");
+        };
+        let authored = restore_rules::AuthoredRules::for_review(
+            manifest,
+            &scope.path,
+            expected,
+            &scope.before,
+            &scope.after,
+        )?;
+        if share {
+            promote_keeping_rules(&mut manifest.master, target, &scope.before, &scope.after)?;
+        }
+        // Pullback kept the reviewed edit locally. Once it is
+        // shared, remove only that edit from the local override.
+        let local = current_rule_source(&manifest.master, target, base, source)?;
+        let previous = merge_rule_text(&scope.after, &scope.before, &local)?;
+        if previous == *base {
+            manifest.master.overrides.remove(target);
+        } else {
+            manifest.master.overrides.insert(
+                target.clone(),
+                LocalText {
+                    base: base.clone(),
+                    edited: previous,
+                },
+            );
+        }
+        let expected = expected.clone();
+        let delivery = manifest
+            .delivered
+            .get_mut(&scope.path)
+            .expect("managed rule");
+        delivery.observe(expected);
+        delivery.reviewed = true;
+        if let Some(authored) = authored {
+            manifest.authored_rules.insert(scope.path.clone(), authored);
+        }
+    } else if action == PullbackAction::Revert {
+        // Put the shared rules back: drop the tool's version, and the
+        // next sync writes the file from the shared rules again.
+        let delivery = manifest
+            .delivered
+            .get(&scope.path)
+            .context("file is no longer managed")?;
+        let expected = delivery
+            .observed
+            .as_ref()
+            .unwrap_or(&delivery.delivered)
+            .clone();
+        ensure!(
+            read_rule(root, &scope.path, Some(&delivery.kind))? == expected,
+            "the tool edited this file again. Run {SYNC_COMMAND}"
+        );
+        let Kind::Rule { target, .. } = &delivery.kind else {
+            bail!("the proposal no longer belongs to a managed rule");
+        };
+        let target = target.clone();
+        manifest.master.overrides.remove(&target);
+        manifest
+            .delivered
+            .get_mut(&scope.path)
+            .expect("managed rule")
+            .observe(expected);
+    }
+    manifest
+        .scope_reviews
+        .retain(|_, review| review.path != scope.path);
+    manifest.scope_review_heads.remove(&scope.path);
+    Ok(())
 }
 
 /// A tool's own version that drops or changes a shared rule can't be a layer

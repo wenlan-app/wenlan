@@ -263,6 +263,24 @@ it.each([
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
 });
 
+it("UX-SKILL-55: the same change in two tools is one question that names both, with no file to choose", async () => {
+  await i18n.changeLanguage("en");
+  const second = ".claude/CLAUDE.md";
+  const card: PullbackCard = { id: "same", kind: "conflict", files: [file, second], reason: raw, reason_code: "unverified_rule",
+    diff: `--- ${file}\n+++ ${file}\n@@ -1,1 +1,2 @@\n One rule.\n+Check the receipt.\n` };
+  mock.mockImplementation(async (command) => command === "rules_setup_review_preview" ? { diff: card.diff, plan: "" } : undefined);
+  const tools = { [file]: codex, [second]: { ...codex, id: "claudecode", name: "Claude Code" } };
+  mount(<RulesSetupReviews review={{ review_tools: tools, items: [{ id: "same", kind: "tool_edit", card, answers: ["all_tools", "tool_only", "revert"] }] }} />);
+  const article = await screen.findByRole("article", { name: /Codex.*Claude Code/ });
+  expect(within(article).queryAllByRole("radio")).toEqual([]);
+  const buttons = within(article).getAllByRole("button");
+  for (const button of buttons) expect(button).toBeEnabled();
+  expect(article).toHaveTextContent("Codex and Claude Code changed a file");
+  expect(article).toHaveTextContent("Keep in Codex and Claude Code only");
+  await userEvent.click(buttons[0]);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_review_preview", { decision: expect.objectContaining({ id: "same" }) }));
+});
+
 it.each([
   ["en", "The Codex rules file is missing", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
   ["zh-Hant", "Codex 的規則檔不見了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
