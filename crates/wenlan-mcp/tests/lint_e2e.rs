@@ -81,6 +81,21 @@ async fn mcp_general_lint_returns_the_cli_text_and_no_structured_report() {
         .expect(1)
         .mount(&mock)
         .await;
+    let odd = wenlan_types::odd_pages::OddPagesResponse {
+        checked: 2,
+        pages: vec![wenlan_types::odd_pages::OddPage {
+            page_id: "page_1".into(),
+            title: "Overview".into(),
+            space: None,
+            reasons: vec!["the title does not say what it is about".into()],
+        }],
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/pages/odd"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&odd))
+        .expect(1)
+        .mount(&mock)
+        .await;
     let server = WenlanMcpServer::new(
         WenlanClient::new(mock.uri()),
         TransportMode::Stdio,
@@ -108,7 +123,7 @@ async fn mcp_general_lint_returns_the_cli_text_and_no_structured_report() {
     assert_eq!(result.content.len(), 1);
     assert_eq!(
         result.content[0].as_text().map(|text| text.text.as_str()),
-        Some(report.render_text().as_str())
+        Some(format!("{}{}", report.render_text(), odd.render_text()).as_str())
     );
 }
 

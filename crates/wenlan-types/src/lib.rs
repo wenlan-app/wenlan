@@ -26,6 +26,7 @@ pub mod member_view;
 pub mod memory;
 pub mod memory_type;
 pub mod narrative;
+pub mod odd_pages;
 pub mod onboarding;
 pub mod originals;
 pub mod outbox;

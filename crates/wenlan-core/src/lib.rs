@@ -76,7 +76,7 @@ pub mod on_device_models;
 pub mod onboarding;
 pub mod origin;
 pub mod page_body;
-pub(crate) mod page_check;
+pub mod page_check;
 pub mod page_history;
 pub mod page_look;
 pub mod page_map_improve;

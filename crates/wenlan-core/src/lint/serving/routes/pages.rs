@@ -13,6 +13,7 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Get,"/api/pages/recent","page_list",HeaderOnly,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/pages/recent-changes","page_activity",HeaderOnly,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/pages","page_list",QueryThenHeader,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
+    row!(Get,"/api/pages/odd","page_list",QueryThenHeader,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Post,"/api/pages/search","page_search",BodyThenHeader,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Post,"/api/pages/export","page_export",HeaderOnly,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/pages/orphan-links","page_links",HeaderOnly,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),

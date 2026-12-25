@@ -5194,6 +5194,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and
   `explicit_page_root_clears_default_flag`.
+- **UX-CLI-21** `shipped` `wenlan lint`, and lint in any AI tool, ends by
+  naming the pages an AI wrote that need a look, by title under their main
+  reason in plain words, the most common reason first, using the same check a new page must pass
+  (UX-MEM-13), and says how to fix one. It changes no page, leaves out pages
+  the person wrote or edited and the rules pages Wenlan keeps itself, tells two pages of one title apart by their Space, and says nothing when every page is fine. It
+  does not count as a finding: the exit code stays as it was. What only a
+  reader can tell, such as two subjects on one page, is not in this list.
+  原文："It's a great way to fix the pages (lint) and meta improve the lint process itself from first principles"（2026-12-24 19:02Z）。
 - **UX-CLI-14** `planned` `wenlan open` is the one everyday command. It
   starts Wenlan if it is off (with its menu bar icon), then opens the page,
   one line per step: `Starting Wenlan…` only when it had to start it, then

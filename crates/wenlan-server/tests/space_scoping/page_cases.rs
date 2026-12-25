@@ -84,6 +84,13 @@ pub async fn unknown_selectors_are_rejected() {
             Method::Get,
         ),
         (
+            HttpMethod::GET,
+            "/api/pages/odd?space=missing-space".to_string(),
+            None,
+            "/api/pages/odd",
+            Method::Get,
+        ),
+        (
             HttpMethod::POST,
             "/api/pages/search".to_string(),
             Some(json!({"query":"canary","space":"missing-space"})),

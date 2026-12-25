@@ -677,6 +677,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/outbox/drain` | main | no | not_applicable | `none` | — | drain report only |
 | `GET` | `/api/outbox/status` | main | no | not_applicable | `none` | — | outbox counts only |
 | `GET` | `/api/pages` | main | yes | automatic | **`collection`** | `handle_list_pages` | opaque response type — fail-closed |
+| `GET` | `/api/pages/odd` | main | yes | automatic | `none` | `handle_odd_pages` | OddPage.title |
 | `POST` | `/api/pages` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/pages/drafts` | main | yes | automatic | `none` | `handle_create_page_draft` | PageDraftResponse.page — filter_page on the echoed page |
 | `DELETE` | `/api/pages/drafts/{id}` | main | no | not_applicable | `none` | — | no prose fields |
@@ -1431,7 +1432,7 @@ carrying the authority of agreement.
 | `core/db/steep_new.rs::notes_sharing_entities` | `pub(crate)` | no | no | — | — |
 | `core/db/steep_new.rs::notes_titled` | `pub(crate)` | no | no | — | — |
 | `core/db/steep_new.rs::recent_notes` | `pub(crate)` | no | no | — | — |
-| `core/db/trust_scan.rs::trust_scan_pages` | `pub` | no | no | — | — |
+| `core/db/trust_scan.rs::scan_pages` | `private` | yes | no | — | — |
 | `core/db/trust_scan.rs::trust_scan_previous_versions` | `pub` | no | no | — | — |
 | `core/db/truth_exposure.rs::conflict_identity_snapshot` | `pub` | no | **yes** | `server/page_routes.rs::visible_conflict_identity` | — |
 | `core/db/truth_exposure.rs::page_truth_states_on_conn` | `pub(super)` | no | no | — | — |
@@ -1622,7 +1623,7 @@ carrying the authority of agreement.
 | `core/synthesis/distill.rs::refresh_page_with_prompt` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
 | `core/synthesis/distill.rs::resolve_distill_target` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner` | `core/db.rs::resolve_entity_by_name` |
 | `core/synthesis/wikilinks.rs::resolve_against_pages` | `pub` | no | no | — | `core/db.rs::find_unique_active_page_id_by_title_scoped` |
-| `core/trust_scan.rs::run_trust_scan` | `pub` | no | no | — | `core/db/trust_scan.rs::trust_scan_pages`, `core/db/trust_scan.rs::trust_scan_previous_versions` |
+| `core/trust_scan.rs::run_trust_scan` | `pub` | no | no | — | `core/db/trust_scan.rs::trust_scan_previous_versions` |
 | `server/activity_routes.rs::add_review_waiting` | `private` | no | no | `server/activity_routes.rs::handle_activity` | `core/db.rs::list_pending_revisions_scoped` |
 | `server/cmd_backfill.rs::run` | `pub` | yes | no | — | `core/db.rs::find_stale_archived_pages` |
 | `server/entity_graph_routes.rs::handle_create_entity` | `pub` | no | no | — | `core/db.rs::get_entity_detail` |
@@ -2048,7 +2049,7 @@ carrying the authority of agreement.
 | `core/synthesis/distill.rs::force_redistill_single` | `pub` | no | **yes** | `server/routes.rs::handle_distill_inner`, `server/routes.rs::handle_redistill_inner` | `core/synthesis/distill.rs::refresh_page` |
 | `core/synthesis/refinement_queue.rs::apply_refinement` | `pub` | no | no | — | `core/synthesis/refinement_queue.rs::apply_refinement_with_decision` |
 | `core/trust_scan.rs::in_person_sentences` | `private` | no | no | — | `core/db.rs::get_page_browse` |
-| `core/truth_adapter.rs::filter_page_refs` | `pub` | no | **yes** | `server/brief_routes.rs::handle_read_brief`, `server/check_routes.rs::hide_unservable_pages`, `server/entity_graph_routes.rs::handle_get_knowledge_graph`, `server/memory_routes.rs::handle_search_memory_inner`, `server/page_basis_routes.rs::visible_ids_for`, `server/page_routes.rs::handle_get_page`, `server/page_routes.rs::handle_get_page_links`, `server/page_routes.rs::handle_get_page_revisions`, `server/page_routes.rs::handle_get_page_sources`, `server/page_routes.rs::handle_list_orphan_links`, `server/page_routes.rs::handle_restore_page`, `server/page_routes.rs::handle_restore_page_version`, `server/page_routes.rs::handle_set_page_space`, `server/page_routes.rs::search_hosted_page_hits`, `server/page_routes/fix.rs::check`, `server/routes.rs::handle_distill_inner`, `server/routes.rs::handle_recent_page_changes`, `server/routes.rs::handle_recent_pages`, `server/routes.rs::handle_recent_retrievals`, `server/routes.rs::handle_search_inner`, `server/session_routes.rs::handle_get_session`, `server/things_routes.rs::handle_get_thing` | `core/db/truth_exposure.rs::page_visibility` |
+| `core/truth_adapter.rs::filter_page_refs` | `pub` | no | **yes** | `server/brief_routes.rs::handle_read_brief`, `server/check_routes.rs::hide_unservable_pages`, `server/entity_graph_routes.rs::handle_get_knowledge_graph`, `server/memory_routes.rs::handle_search_memory_inner`, `server/page_basis_routes.rs::visible_ids_for`, `server/page_routes.rs::handle_get_page`, `server/page_routes.rs::handle_get_page_links`, `server/page_routes.rs::handle_get_page_revisions`, `server/page_routes.rs::handle_get_page_sources`, `server/page_routes.rs::handle_list_orphan_links`, `server/page_routes.rs::handle_restore_page`, `server/page_routes.rs::handle_restore_page_version`, `server/page_routes.rs::handle_set_page_space`, `server/page_routes.rs::search_hosted_page_hits`, `server/page_routes/fix.rs::check`, `server/routes.rs::handle_distill_inner`, `server/routes.rs::handle_recent_page_changes`, `server/routes.rs::handle_recent_pages`, `server/routes.rs::handle_recent_retrievals`, `server/routes.rs::handle_search_inner`, `server/session_routes.rs::handle_get_session`, `server/things_routes.rs::handle_get_thing`, `server/trust_scan_routes.rs::handle_odd_pages` | `core/db/truth_exposure.rs::page_visibility` |
 | `core/truth_adapter.rs::filter_pages` | `pub` | no | **yes** | `server/knowledge_routes.rs::handle_list_knowledge_folders`, `server/page_routes.rs::handle_search_pages`, `server/page_routes.rs::list_visible_browse_pages`, `server/routes.rs::handle_distill_inner`, `server/skill_grow.rs::pages_for_space` | `core/truth_adapter.rs::verdicts` |
 | `core/truth_adapter.rs::page_write_permit` | `pub` | no | **yes** | `server/page_routes.rs::handle_export_page`, `server/page_routes.rs::handle_export_pages`, `server/repo_wiki_routes.rs::exportable_pages` | `core/db/truth_exposure.rs::page_visibility` |
 | `core/truth_adapter.rs::redact_page_activity_detail` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities` | `core/db/truth_exposure.rs::page_visibility` |

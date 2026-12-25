@@ -400,3 +400,61 @@ async fn trust_scan_on_a_copy() {
     .await;
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
+
+#[tokio::test]
+async fn ux_cli_21_odd_pages_names_ai_pages_only_and_changes_none() {
+    let (db, _dir) = test_db().await;
+    let fine = "The sourdough starter peaks four to six hours after feeding. [1]";
+    let odd = "Bakers value consistency. It supports planning. Many people enjoy bread.";
+    page(&db, "p_fine", "concept", fine, 1, &["gone"]).await;
+    page(&db, "p_odd", "concept", odd, 1, &["gone"]).await;
+    page(&db, "p_mine", "authored", odd, 1, &[]).await;
+    page(&db, "p_edited", "concept", odd, 1, &[]).await;
+    // An AI tool's own page has nothing to cite, but must not stop mid-sentence.
+    page(&db, "p_tool", "authored", odd, 1, &[]).await;
+    page(
+        &db,
+        "p_tool_cut",
+        "authored",
+        "The oven needs a new",
+        1,
+        &[],
+    )
+    .await;
+    // The rules page Wenlan keeps for a Space carries ids of its own.
+    let ids = "Reply in English. mem_1a2b3c4d5e6f mem_6f5e4d3c2b1a";
+    page(&db, "p_rules", "authored", ids, 1, &[]).await;
+    history(&db, "p_rules", 1, "", "agent_create").await;
+    history(&db, "p_tool", 1, "", "agent_create").await;
+    history(&db, "p_tool_cut", 1, "", "agent_create").await;
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("UPDATE pages SET user_edited = 1 WHERE id = 'p_edited'", ())
+            .await
+            .unwrap();
+        conn.execute(
+            "INSERT INTO source_sync_state (source_id, file_path, mtime_ns, content_hash, last_synced_at)
+             VALUES ('skills', 'space:bakery', 0, '{\"rules_page_id\":\"p_rules\"}', 0)",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+
+    let found = crate::page_check::odd_pages(&db, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
+    assert_eq!(found.checked, 4);
+    assert_eq!(found.pages.len(), 2);
+    assert_eq!(found.pages[1].title, "Title p_tool_cut");
+    assert_eq!(
+        found.pages[1].reasons,
+        ["stops in the middle of a sentence"]
+    );
+    assert_eq!(found.pages[0].title, "Title p_odd");
+    assert_eq!(found.pages[0].reasons, ["most sentences name no source"]);
+    // Another Space sees none of them.
+    let elsewhere = crate::read_scope::ReadScope::Space("elsewhere".into());
+    let found = crate::page_check::odd_pages(&db, &elsewhere).await.unwrap();
+    assert_eq!(found.checked, 0);
+}

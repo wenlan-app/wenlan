@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one check of an AI-written page: does it say only what is behind it,
-//! and can a person read it? A new page passes it before it is saved.
+//! and can a person read it? A new page passes it before it is saved, and
+//! lint runs the same check over the pages already in the library
+//! ([`odd_pages`]).
 //!
 //! It only counts; it does not judge meaning. Whether a page is about one
 //! thing is asked of the writer before it writes
 //! (`steep_new_automatic::keep_on_subject`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use wenlan_types::odd_pages::{OddPage, OddPagesResponse};
+
+use crate::db::MemoryDB;
+use crate::error::WenlanError;
+use crate::read_scope::ReadScope;
 
 use crate::refinery::helpers::{
     is_all_generic_tokens, looks_like_path, looks_like_short_hash, looks_like_uuid,
@@ -45,6 +52,17 @@ pub(crate) enum PageProblem {
 }
 
 impl PageProblem {
+    /// What a person is told about a page that has it.
+    fn seen(self) -> &'static str {
+        match self {
+            Self::Padded => "says far more than its few sources",
+            Self::MostlyUncited => "most sentences name no source",
+            Self::InternalIds => "shows codes only Wenlan uses, such as mem_1a2b",
+            Self::CutOff => "stops in the middle of a sentence",
+            Self::RawTitle => "the title does not say what it is about",
+        }
+    }
+
     /// What the writer should change.
     pub(crate) fn fix(self) -> &'static str {
         match self {
@@ -63,6 +81,62 @@ impl PageProblem {
             }
         }
     }
+}
+
+const PAGES_PER_READ: usize = 100;
+
+/// The pages an AI wrote in this Space that fail the check, by title. Pages
+/// the person edited are theirs and are left out. Reads only.
+pub async fn odd_pages(db: &MemoryDB, scope: &ReadScope) -> Result<OddPagesResponse, WenlanError> {
+    let mut found = OddPagesResponse::default();
+    // The rules pages Wenlan keeps itself carry ids for its own use.
+    let rules: HashSet<String> = db.personal_rule_page_ids().await?.into_iter().collect();
+    let mut pages = db.ai_written_pages(scope).await?;
+    pages.retain(|page| !rules.contains(&page.id));
+    found.checked = pages.len();
+    // Sources in one read per batch, whole documents included: one read per
+    // page is slow in a large library.
+    for batch in pages.chunks(PAGES_PER_READ) {
+        let ids: HashSet<&String> = batch.iter().flat_map(|page| &page.listed).collect();
+        let ids: Vec<String> = ids.into_iter().cloned().collect();
+        // A damaged document must not hide the other pages: its batch is then
+        // judged on the text alone.
+        let texts: HashMap<String, String> = db
+            .get_refresh_source_contents_by_ids(&ids)
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("[page-check] sources unreadable: {error}");
+                Vec::new()
+            })
+            .into_iter()
+            .collect();
+        for page in batch {
+            // With a source missing, the page may rest on it: length is not
+            // judged.
+            let sources: Vec<&str> = page
+                .listed
+                .iter()
+                .map(|id| texts.get(id).map(String::as_str))
+                .collect::<Option<_>>()
+                .unwrap_or_default();
+            let mut problems = page_problems(&page.title, &page.content, &sources);
+            if page.creation_kind == "authored" {
+                // An AI tool writes from the conversation, and need not cite.
+                problems.retain(|problem| {
+                    !matches!(problem, PageProblem::MostlyUncited | PageProblem::Padded)
+                });
+            }
+            if !problems.is_empty() {
+                found.pages.push(OddPage {
+                    page_id: page.id.clone(),
+                    title: page.title.clone(),
+                    space: page.space.clone(),
+                    reasons: problems.iter().map(|p| p.seen().to_string()).collect(),
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Everything wrong with a page. `sources` are the texts it was written from;
@@ -159,11 +233,14 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\d+\]").expect(
 /// A marker after the full stop, or its closing quote, belongs to the sentence
 /// before it.
 static MARKER_AFTER_STOP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:\[\d+\]\s*)+)"#).expect("static regex")
+    Regex::new(r#"([.!?。！？]+["'”’」』）)*]*)\s*((?:(?:\[\d+\]|\[+[^\[\]]*(?:\b(?:mem|import|merged|page)_[0-9a-f]{8}|::/)[^\[\]]*\]+)\s*)+)"#).expect("static regex")
 });
-/// What names where a sentence comes from: a source number, or a web address.
-static NAMES_SOURCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[\d+\]|https?://").expect("static regex"));
+/// What names where a sentence comes from: a source number, a web address, or
+/// what earlier versions wrote there, an item id or `vault::/note.md::0`.
+static NAMES_SOURCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\d+\]|https?://|\b(?:mem|import|merged|page)_[0-9a-f]{8}|::/")
+        .expect("static regex")
+});
 static LIST_ITEM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:[-*+]|\d+[.)])\s").expect("static regex"));
 
