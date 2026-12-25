@@ -494,7 +494,7 @@ pub struct FactFloor {
 /// nothing). Kept strict on purpose: a wrong fact in every prompt costs more
 /// than a missed one, which a tool can still find with recall.
 /// Checked again when recall began weighing words by rarity (2026-12-24, 400
-/// of his prompts, the same hits before and after): 30 prompts got 41 facts
+/// real prompts, the same hits before and after): 30 prompts got 41 facts
 /// before and 27 got 38 after, 36 of them the same, so the bar stayed.
 pub const FACT_FLOOR: FactFloor = FactFloor {
     score: 0.15,

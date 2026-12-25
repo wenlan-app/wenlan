@@ -30354,7 +30354,8 @@ impl MemoryDB {
             };
 
             // ?1 holds the matching rowids, best first; `place` is the position
-            // in that list.
+            // in that list. Ordering by `w.rowid`, the same number, lets SQLite
+            // stop at the limit instead of sorting every matching row.
             let fts_sql = format!(
                 "SELECT c.id, c.content, c.source, c.source_id, c.title, c.summary, c.url,
                         c.chunk_index, c.last_modified, c.chunk_type, c.language, c.byte_start,
@@ -30369,7 +30370,7 @@ impl MemoryDB {
                          FROM json_each(?1) w
                         CROSS JOIN memories c ON c.rowid = w.value
                         WHERE 1=1 {supersedes_exclusion} {fts_extra}
-                        ORDER BY w.key
+                        ORDER BY w.rowid
                         LIMIT ?2) hit
                  CROSS JOIN memories c ON c.rowid = hit.id
                  ORDER BY hit.place"
