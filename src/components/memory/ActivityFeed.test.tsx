@@ -1352,7 +1352,8 @@ describe("private Activity", () => {
 
   it("See what changed on a save compares the version it carries with the one before", async () => {
     activityMock.mockResolvedValue([]);
-    versionsMock.mockResolvedValue([save("p1", 3, 10)]);
+    // A brought-in file's part label is not part of the name shown.
+    versionsMock.mockResolvedValue([{ ...save("p1", 3, 10), title: "Page p1 (section_h1)" }]);
     versionTextMock.mockImplementation(async (_page: string, version: number) => (version === 3 ? "kept new" : "kept old"));
 
     renderActivityFeed(undefined, { privateActivity: true });
@@ -1360,8 +1361,9 @@ describe("private Activity", () => {
     await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByTestId("history-change-text");
-    // Opened away from the page, it names the page.
+    // Opened away from the page, it names the page as the row does.
     expect(within(dialog).getByText(/^Page p1 · /)).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("section_h1");
     expect(dialog.querySelector("del")).toHaveTextContent("old");
     expect(dialog.querySelector("ins")).toHaveTextContent("new");
     expect(versionTextMock.mock.calls).toEqual([["p1", 2], ["p1", 3]]);

@@ -118,10 +118,11 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, tit
   if (textsQuery.isPending) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.loading")}</p>;
   } else if (textsQuery.isError) {
-    // Asks again: the query runs its reads anew.
+    // Asks again: the query runs its reads anew. The dialog keeps the focus,
+    // since the button leaves once the change shows, so Escape still closes it.
     body = <p className="basis-diff__status" role="alert">
       {t("pageHistory.error")}{" "}
-      <Button variant="secondary" onClick={() => void textsQuery.refetch()}>{t("pageHistory.retry")}</Button>
+      <Button variant="secondary" onClick={() => { panelRef.current?.focus(); void textsQuery.refetch(); }}>{t("pageHistory.retry")}</Button>
     </p>;
   } else if (texts?.after == null) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.notKept")}</p>;

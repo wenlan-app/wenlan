@@ -56,6 +56,11 @@
   padding-top: 4px;
 }
 
+/* A change that opens at its first changed words opens below that name, not under it. */
+.basis-diff__text [data-page-change] :is(ins, del) {
+  scroll-margin-top: 28px;
+}
+
 .basis-diff__heading {
   margin: 0 0 6px;
   color: var(--mem-text-secondary);

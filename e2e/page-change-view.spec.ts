@@ -145,6 +145,29 @@ test("at 390, a change far down one long paragraph opens with its name in view",
   expect(errors.pageErrors).toEqual([]);
 });
 
+for (const width of [390, 1280]) {
+  test(`at ${width}, a paragraph with a long run of new words opens with its first changed line below its name`, async ({ page }, testInfo) => {
+    const start = Array.from({ length: 10 }, (_, i) => `Sentence ${i + 1} of the long paragraph says what to check.`).join(" ");
+    const { dialog, errors } = await openChange(page, "light", width, {
+      // One run of new words, longer than the box is tall.
+      before: `# Lisbon trip\n\n${start} The end.`,
+      after: `# Lisbon trip\n\n${start} ${"Quokka ".repeat(200).trim()} The end.`,
+    });
+    const text = dialog.getByTestId("history-change-text");
+    const block = text.locator('[data-page-change="changed"]');
+    const first = block.locator("ins").first();
+    await expect(first).toBeVisible();
+    const [box, label, line] = [await text.boundingBox(), await block.locator(".page-change__label").boundingBox(), await first.boundingBox()];
+    // The run is taller than the box, so it opens at its start.
+    expect(line!.height).toBeGreaterThan(box!.height);
+    expect(label!.y).toBeGreaterThanOrEqual(box!.y);
+    expect(line!.y).toBeGreaterThanOrEqual(label!.y + label!.height);
+    expect(line!.y).toBeLessThan(box!.y + box!.height);
+    await page.screenshot({ path: testInfo.outputPath(`cv2f-${width}-long-rewrite.png`), animations: "disabled" });
+    expect(errors.pageErrors).toEqual([]);
+  });
+}
+
 for (const theme of ["light", "dark"] as const) {
   test(`Space recent changes keep their time at 390 in ${theme}, with a long title cut short`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });

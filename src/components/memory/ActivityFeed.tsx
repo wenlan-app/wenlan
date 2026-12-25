@@ -1567,7 +1567,7 @@ function ActivityEntry({
               <button
                 type="button"
                 className="mem-activity-open-text"
-                onClick={() => onSeeChange({ pageId: changedPageId!, item: changed, pageTitle: pageTitle ?? undefined })}
+                onClick={() => onSeeChange({ pageId: changedPageId!, item: changed, pageTitle: pageTitle ? displayTitle(pageTitle) : undefined })}
                 style={{ fontFamily: "var(--mem-font-body)", fontSize: "12px", color: "var(--mem-accent-indigo)" }}
               >
                 {t("sidebar.seeChange")}
