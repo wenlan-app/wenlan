@@ -76,33 +76,21 @@ function numbered(state: EditorState, lines: readonly BlockLine[]): ChangeSpec[]
   const first = lines.length ? state.doc.lineAt(lines[0].from).number : state.doc.lines + 1;
   const last = lines.length ? lines[lines.length - 1].from : 0;
   let depth = 0;
-  // Right after a numbered list the first line takes that list's next number,
-  // and so does each list around it that the selection goes on to.
+  // Right under a numbered item the count goes on. Only up to 9: a wider
+  // number would need everything nested under it moved.
   const start = lines[0];
   if (start && (!start.indent || /^([-+*]|\d)/.test(start.mark))) {
-    const width = (space: string) => space.replace(/\t/g, "    ").length;
-    depth = start.quote.split(">").length;
-    let limit = width(start.indent);
-    for (let number = first - 1; number > 0 && limit >= 0; number--) {
-      const { from, text } = state.doc.line(number);
-      const [before, quote, space] = /^((?:>[ \t]?)*)([ \t]*)/.exec(text)!;
-      const sameQuote = quote.split(">").length === depth;
-      if (!text.trim() || (sameQuote && (before === text || width(space) > limit))) continue;
-      // Prose and code can start with "2024." too; only a real item counts.
-      if (!sameQuote || syntaxTree(state).resolveInner(from + before.length, 1).name !== "ListMark") break;
-      const above = /^(\d+)[.)][ \t]/.exec(text.slice(before.length));
-      if (above) levels.unshift({ indent: width(space), count: Number(above[1]), shift: 0 });
-      limit = width(space) - 1;
+    let number = first - 1;
+    while (number > 0 && !state.doc.line(number).text.trim()) number--;
+    const above = number > 0 ? state.doc.line(number) : null;
+    const lead = start.quote + start.indent;
+    const count = Number(above?.text.startsWith(lead) && /^\d(?=\. )/.exec(above.text.slice(lead.length))?.[0]);
+    // Prose and code can start with "2." too.
+    if (count && count + lines.length <= 9 && syntaxTree(state).resolveInner(above!.from + lead.length, 1).name === "ListMark") {
+      levels.push({ indent: start.indent.replace(/\t/g, "    ").length, count, shift: 0 });
+      depth = start.quote.split(">").length;
     }
   }
-  // What stands under a line that was no item is indented for "1." at least.
-  const held = (number: number, most: number) => {
-    while (++number <= state.doc.lines) {
-      const below = state.doc.line(number).text.replace(/^(?:>[ \t]?)*/, "");
-      if (below.trim()) return Math.max(3, Math.min(most, below.search(/\S/)));
-    }
-    return most;
-  };
   for (let number = first; number <= state.doc.lines; number++) {
     const { from, text } = state.doc.line(number);
     if (!text.trim()) continue;
@@ -125,7 +113,7 @@ function numbered(state: EditorState, lines: readonly BlockLine[]): ChangeSpec[]
     }
     const count = (same?.count ?? 0) + 1;
     const mark = `${count}. `;
-    const old = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(line.mark)?.[0].length ?? held(number, mark.length);
+    const old = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(line.mark)?.[0].length ?? mark.length;
     levels.push({ indent: isItem ? indent : 0, count, shift: Math.max(0, shift + mark.length - old) });
     changes.push({ from, to: line.textFrom, insert: `${quote}${isItem ? space : ""}${" ".repeat(shift)}${mark}` });
   }
