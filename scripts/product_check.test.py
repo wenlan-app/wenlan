@@ -219,10 +219,10 @@ class PageTest(unittest.TestCase):
             os.mkdir(os.path.join(nights, "0"))
             for name in ("posted", "scorecard.json"):  # a night cut off while it wrote stops no later one
                 open(os.path.join(nights, "0", name), "w").close()
-            for night, score, asked in (("1", -1, 9), ("2", -9, 9), ("3", -11, 14), ("4", -13, 15)):
+            for night, score, asked in (("1", 0, 8), ("2", -9, 9), ("3", -11, 14), ("4", -13, 15), ("5", 0, 3), ("6", -1, 4)):
                 out = os.path.join(nights, night)
                 os.mkdir(out)
-                write_run(out, "your-setup", real_answers=pc.PARTLY)
+                write_run(out, "your-setup", real_answers=pc.PARTLY if score else pc.TRUE)
                 path = os.path.join(out, "your-setup.json")
                 with open(path) as f:
                     run = json.load(f)
@@ -589,6 +589,8 @@ class NeedYouTest(unittest.TestCase):
     def test_a_scope_edit_or_a_second_skill_from_the_same_author_is_not_yet(self):
         edit = {"kind": "tool_edit", "card": {"reason_code": "scope_edit", "reason": "Kept for this tool."}}
         self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.NOT_YET)
+        edit["card"]["leaves_shared"] = [".claude/CLAUDE.md"]  # a shared line changed by hand asks on purpose
+        self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.PARTLY)
         status, summary, _ = pc.need_you(Waiting([proposal("a", "codex"), proposal("b", "codex")]))
         self.assertEqual(status, pc.NOT_YET)
         self.assertIn("1 of 2", summary)
