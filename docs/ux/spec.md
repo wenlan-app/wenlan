@@ -110,7 +110,8 @@ Each promise has an id, for checks and reviews to name.
    pages made from both. Reading those tools' own memories needs automatic
    Steep today.
    In a team: teammates' agents know the pages, rules and skills shared with
-   them. Personal memories stay with the person.
+   them. Personal memories stay with the person unless they send one along with
+   a page.
    - Kept when: a decision saved from one tool is found, used and cited by
      another, without the person repeating it.
    - Broken when: the other tool can't find it or gives the old answer; with
@@ -122,9 +123,9 @@ Each promise has an id, for checks and reviews to name.
    - Broken when: it is saved but not found, or a replaced decision is given as
      the current one.
 3. `pages-current` **Pages stay current with their sources.** When a decision
-   or a source changes, every page of theirs that cites it catches up. With automatic
-   Steep Wenlan updates them; without it, Wenlan flags them and the person's AI
-   tool can.
+   or a source changes, every page of theirs that cites it catches up. With
+   automatic Steep Wenlan updates them; without it, Wenlan flags them and the
+   person's AI tool can.
    - Kept when: after a change, every page that cites it is updated, flagged, or
      has an update waiting for the person's OK, and sentences the change did not
      touch are as they were.
@@ -160,11 +161,13 @@ Each promise has an id, for checks and reviews to name.
      with no trace or no way back, or a locked page or followed vault by itself.
 7. `your-library` **Your library lives on your computer, and goes only where
    you choose to share it.** Pages are Markdown files and memories a database.
-   The ways out are the person's choice: a team (only what they share there),
-   GitHub (pages published to a repository), an AI tool or web app they
-   connect, and a cloud model they pick or automatic Steep they turn on. A
-   cloud AI tool sends what it reads to its provider, and we say so. What is in
-   a team lives on the team's server and with its members, not only here.
+   The ways out are the person's choice: a team or shared folder (only what
+   they share there), GitHub (pages published to a repository), an AI tool or
+   web app they connect, a cloud model they pick, automatic Steep, and usage
+   counts, never content, if they turn those on. A cloud AI tool sends what it
+   reads to its provider, and we say so.
+   In a team: what is shared lives on the team's server and with its members,
+   not only on this computer.
    - Kept when: nothing leaves another way, teammates see the shared items and
      nothing else, and `docs/PRIVACY.md` lists every way out, small exceptions
      included (a web image in a page loads from its host).
