@@ -147,7 +147,7 @@ async fn run(db: &MemoryDB, sql: &str) {
 
 #[tokio::test]
 async fn a_renamed_space_reaches_the_vector() {
-    let (db, _dir) = test_db().await;
+    let (mut db, _dir) = test_db().await;
     db.create_space("Cartography", None, false).await.unwrap();
     db.upsert_documents(vec![doc("moved", Some("Cartography"), None)])
         .await
@@ -156,6 +156,14 @@ async fn a_renamed_space_reaches_the_vector() {
         .await
         .unwrap();
     assert_eq!(outdated(&db).await, 1);
+
+    // With no model loaded the row waits, and that is not an error.
+    let model = std::mem::take(&mut db.embedder);
+    let written = db.refresh_outdated_embeddings_batch(2, &mut None).await;
+    assert_eq!(written.unwrap(), 0);
+    assert_eq!(outdated(&db).await, 1);
+    db.embedder = model;
+
     db.refresh_outdated_embeddings_batch(2, &mut None)
         .await
         .unwrap();

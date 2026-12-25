@@ -61,11 +61,16 @@ impl MemoryDB {
     /// `cursor` walks one pass over the marked rows: it moves past every row
     /// read, even when the batch fails, so rows that always fail cannot hold
     /// back older ones. It is `None` again when the pass is over.
+    ///
+    /// Does nothing while no embedding model is loaded.
     pub async fn refresh_outdated_embeddings_batch(
         &self,
         limit: usize,
         cursor: &mut Option<i64>,
     ) -> Result<usize, WenlanError> {
+        if !self.embedder_ready() {
+            return Ok(0);
+        }
         let batch = self.outdated_rows(limit, *cursor).await?;
         *cursor = batch.last().map(|row| row.rowid);
         if batch.is_empty() {
