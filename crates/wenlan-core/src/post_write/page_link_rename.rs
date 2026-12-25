@@ -384,7 +384,7 @@ async fn write_link_rewrite(
             return Ok(());
         }
     }
-    // The same automatic-reader permit the rename itself needs.
+    // A page without the automatic-reader permit is left as it is.
     if crate::truth_adapter::page_write_permit(db, &page.id)
         .await?
         .is_none()

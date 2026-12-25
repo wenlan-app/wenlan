@@ -384,7 +384,7 @@ export default function PageDetail({
   const [renameError, setRenameError] = useState(false);
   // Refused for a reason a reload cannot change: which text says so.
   const [renameRefused, setRenameRefused] = useState<
-    "pageDetail.renameReviewRequired" | "pages.archive.titleTaken" | null
+    "pages.archive.titleTaken" | null
   >(null);
   const exampleWiki = useExampleWikiActive();
   const teamScope = useScope();
@@ -1514,9 +1514,7 @@ export default function PageDetail({
     },
     onError: (error, input) => {
       if (activePageIdRef.current !== input.id) return;
-      const refused = String(error).includes("page_review_required")
-        ? "pageDetail.renameReviewRequired"
-        : String(error).includes("page title already exists") ? "pages.archive.titleTaken" : null;
+      const refused = String(error).includes("page title already exists") ? "pages.archive.titleTaken" : null;
       // Renamed from the page's first line: there is no form to answer in.
       if (!renaming) {
         titleLineRefusedRef.current = true;

@@ -130,14 +130,6 @@ describe("translation resources", () => {
     ]);
   });
 
-  it("explains the page-review requirement before rename in every locale", () => {
-    expect(supportedAppLocales.map((locale) => resources[locale].translation.pageDetail.renameReviewRequired)).toEqual([
-      "Review this page before renaming it.",
-      "请先复核此页面，再进行重命名。",
-      "請先覆核此頁面，再進行重新命名。",
-    ]);
-  });
-
   it("localizes Settings disclosure labels and the compact telemetry summary", () => {
     expect(supportedAppLocales.map((locale) => resources[locale].translation.settings.detailsLabel)).toEqual([
       "Details",

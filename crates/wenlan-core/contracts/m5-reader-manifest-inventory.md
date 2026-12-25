@@ -838,7 +838,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/memory/sort-topics` | main | no | not_applicable | `none` | — | MemoryTopicSort: counts and a reason code only, no memory or page text |
 | `GET` | `/api/pages/{id}/sessions` | main | yes | automatic | `none` | `handle_get_page_sessions` | names the page; AgentSession carries no page prose |
 | `POST` | `/api/pages/{id}/archive` | main | yes | automatic | `none` | `handle_archive_page` | opaque response type — fail-closed |
-| `POST` | `/api/pages/{id}/rename` | main | yes | automatic | `none` | `handle_rename_page` | title metadata — core page_write_permit before mutation |
+| `POST` | `/api/pages/{id}/rename` | main | yes | automatic | `none` | `handle_rename_page` | title metadata — echoes only the caller's title; projection retains automatic page_write_permit |
 | `POST` | `/api/pages/{id}/restore` | main | yes | automatic | **`named_page`** | `handle_restore_page` | scoped title receipt after named-page truth filter; projection retains automatic page_write_permit |
 | `POST` | `/api/pages/{id}/restore-version` | main | yes | automatic | **`named_page`** | `handle_restore_page_version` | PageWriteResponse held-back sentences of one page after the named-page truth filter, like its revisions; the write itself goes through the normal page write path |
 | `POST` | `/api/pages/{id}/fix` | main | yes | automatic | **`named_page`** | `handle_fix_page_range` | the rewritten stretch of one page after the named-page truth filter, like restore-version; the write itself goes through the normal page write path |

@@ -379,7 +379,6 @@ describe("PageDetail", () => {
   });
 
   it.each([
-    ["page_review_required: review this page before renaming", "Review this page before renaming it."],
     ["page title already exists", "Another page already has this title. Choose a different title."],
   ])("says why a rename was refused and retains the original page title: %s", async (reason, says) => {
     const { renamePage } = await import("../../lib/tauri");

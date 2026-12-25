@@ -751,8 +751,11 @@ async fn rename_keeps_current_human_review_but_requeues_machine_derivation() {
 }
 
 #[tokio::test]
-async fn unsupported_page_is_renamed_without_a_file() {
+async fn unsupported_page_is_renamed_and_its_file_follows_later() {
     let fixture = fixture().await;
+    let root = fixture.page_root.path();
+    let target = root.join(projected_filename(root, "page-rename"));
+    let before_file = std::fs::read(&target).unwrap();
     seed_supported_truth(&fixture.db, "page-rename", 7).await;
     fixture
         .db
@@ -772,7 +775,6 @@ async fn unsupported_page_is_renamed_without_a_file() {
         effective_truth(&fixture.db, "page-rename").await.0,
         crate::truth_contract::Support::Unsupported
     );
-    let empty_projection_root = tempfile::tempdir().unwrap();
 
     let before = fixture.db.get_page("page-rename").await.unwrap().unwrap();
     rename_page(
@@ -781,7 +783,7 @@ async fn unsupported_page_is_renamed_without_a_file() {
         "Clearer title",
         7,
         &ReadScope::Global,
-        Some(empty_projection_root.path()),
+        Some(root),
     )
     .await
     .unwrap();
@@ -803,12 +805,23 @@ async fn unsupported_page_is_renamed_without_a_file() {
             .unwrap()["page-rename"],
         crate::truth_contract::Visibility::Hidden
     );
-    assert_eq!(
-        std::fs::read_dir(empty_projection_root.path())
-            .unwrap()
-            .count(),
-        0
-    );
+    assert_eq!(std::fs::read(&target).unwrap(), before_file);
+
+    // Backed again, the next rename writes the file it left behind.
+    publish_supported_page_for_rename_test(&fixture.db, "page-rename", 8).await;
+    rename_page(
+        &fixture.db,
+        "page-rename",
+        "Clearest title",
+        8,
+        &ReadScope::Global,
+        Some(root),
+    )
+    .await
+    .unwrap();
+    assert!(std::fs::read_to_string(&target)
+        .unwrap()
+        .contains("title: \"Clearest title\""));
 }
 
 #[tokio::test]

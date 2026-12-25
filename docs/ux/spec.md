@@ -449,7 +449,8 @@ and wait for evidence that people need them.
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
-  sources. A changed sentence citing an unreadable source is still refused.
+  sources. A changed sentence citing an unreadable source is still refused,
+  and so is a page citing a source too long to read in full.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
   sentences: it adds one new line to the "Rules I saved" page, or takes one
   saved line out, and never changes or removes a sentence that was already
