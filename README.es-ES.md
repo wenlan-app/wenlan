@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=e62cf1135240353049593f070c09bc1cc5094699730987a04b74d6fae2e2cf83 -->
+<!-- README_SYNC: source=README.md sha256=caa563096f21e77e41cb021589232d5541ce87e86a749d066a7902820810bed9 -->
 
 <p align="center">
   <picture>
@@ -47,7 +47,7 @@ Como una LLM wiki, convierte tus notas y lo que recuerdan tus agentes en página
 
 - **Guarda una decisión una sola vez.** Díselo a Claude Code y Codex podrá encontrarla, usarla y citarla.
 - **Define una regla o skill una sola vez.** Wenlan [la escribe en tus otras herramientas conectadas](https://wenlan.app/docs/rules-and-skills).
-- **Las páginas se ponen al día juntas.** Pide a un agente que corrija una página y las demás pueden seguir mal. Cuando cambia una respuesta guardada, Wenlan marca todas las páginas que la citan y tu herramienta de IA puede actualizarlas con la nueva fuente.
+- **Las páginas se ponen al día juntas.** Pide a un agente que corrija una página y las demás pueden seguir mal. Cuando cambias una decisión, Wenlan cambia las frases que la contradicen en las páginas que la citan y deja el resto como estaba. Para eso hace falta el Steep automático; sin él, Wenlan marca esas páginas y tu herramienta de IA puede actualizarlas.
 - **Confía en lo que lees.** Wenlan compara cada frase citada con su fuente y marca las coincidencias débiles.
 - **Comparte lo que elijas.** Publica páginas, reglas y skills para tu equipo. Tus memorias personales se quedan contigo.
 
