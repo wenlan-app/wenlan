@@ -139,7 +139,7 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
+export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team, teamOnly = false }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
   readonly onOpenPlugin?: (key: string, skill?: string) => void;
@@ -165,6 +165,8 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   /** Team skills (UX-SKILL-SHARE-3): the owner's shared ones, by name, for
    *  their chip; and the team tiles after the person's own (received, or
    *  shared and no longer held), under All only and outside the counts. */
+  /** A team's side: only its tiles, none of the person's own lines. */
+  readonly teamOnly?: boolean;
   readonly team?: { readonly name?: string; readonly shared?: readonly TeamSkillsSharedRow[]; readonly tiles: readonly TeamSkillEntry[]; readonly received?: TeamRulesReceived };
 }) {
   const { t, i18n } = useTranslation();
@@ -183,7 +185,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   // What the person just removed, then what the review list still holds Undo for (a skill that is back has no line).
   const removedNote = useRemovedNote();
   // A skill removed from one tool may still be in another: its line goes only once it is back where it was removed from.
-  const removedLines = [
+  const removedLines = teamOnly ? [] : [
     ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, folders: note.folders, tools: note.tool ? [targetDisplayName(note.tool)] : [], undoUnavailable: note.undoUnavailable, recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
     ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending })),
   ].filter((line) => line.tools.length === 0
@@ -207,7 +209,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   ].sort((a, b) => a.skill.name.localeCompare(b.skill.name));
   // A skill with no tile of its own, or whose tile shows it waits for an answer, keeps its Undo here.
   const recentAnswers = done.filter((line) => !!line.answer && line.at >= openedAt);
-  const otherUpdates = done.filter((line) => line.answer && line.at >= openedAt ? false : line.answer === "dismissed" ? true : !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
+  const otherUpdates = teamOnly ? [] : done.filter((line) => line.answer && line.at >= openedAt ? false : line.answer === "dismissed" ? true : !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
   // A tool's chip shows the skills that tool has; an every-tool skill counts for every tool.
   const has = (tool: string) => (entry: typeof entries[number]) => {
     if (entry.kind === "local") return entry.skill.tools.some((id) => targetDisplayName(id) === tool);

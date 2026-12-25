@@ -14,6 +14,7 @@ import { SkillTabView } from "./TileTabView";
 import { teamSkillRefusal } from "./TeamSkills";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
 import { TeamRulesShareError } from "../../../lib/tauri";
+import { ScopeProvider, type ScopeState } from "../team/scope";
 
 vi.mock("../IdentityCard", () => ({ default: () => null }));
 vi.mock("../../../lib/confirmAction", () => ({ confirmAction: vi.fn(() => Promise.resolve(true)) }));
@@ -30,7 +31,7 @@ function SkillsWithTabs() {
 }
 
 /** The Skills page on one of the preview harness's states; `answer` goes first. */
-function mount(state: "ownerteamskills" | "teammateskills" | "teammateskillssyncoff", answer: Answer = () => undefined) {
+function mount(state: "ownerteamskills" | "teammateskills" | "teammateskillssyncoff", answer: Answer = () => undefined, scope?: ScopeState) {
   const fixture = createRulesSetupFixture();
   mock.mockImplementation(async (command, args) => {
     const next = () => fixture(command, args as Record<string, unknown> | undefined, state);
@@ -38,7 +39,14 @@ function mount(state: "ownerteamskills" | "teammateskills" | "teammateskillssync
     return given !== undefined ? given : next();
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><SkillsWithTabs /></QueryClientProvider>);
+  const page = <QueryClientProvider client={client}><SkillsWithTabs /></QueryClientProvider>;
+  render(scope ? <ScopeProvider value={scope}>{page}</ScopeProvider> : page);
+}
+
+/** A team's side, as the new sidebar shows it. */
+function teamSide(team: { key: string; hosted: boolean; host: string | null; name: string }, pending = false): ScopeState {
+  const group = { key: team.key, team: { id: team.key, name: team.name }, hosted: team.hosted, owner: team.hosted, host: team.host, shares: [] };
+  return { teams: [group], team: pending ? null : group, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [], teamPending: pending } as unknown as ScopeState;
 }
 
 const skillTiles = () => within(screen.getByRole("region", { name: "Skills" }));
@@ -165,6 +173,43 @@ describe("UX-SKILL-SHARE-3: a teammate's computer shows the team's skills as til
       expect(await screen.findByText(line)).toHaveClass("rules-received-line");
       cleanup();
     }
+  });
+});
+
+describe("UX-FIND-4: on a team's side Skills shows only that team's skills", () => {
+  it("UX-FIND-4: a joined team's side lists the skills its server sent, matched by address, and none of the person's own", async () => {
+    // Another scheme and a trailing slash still name the same server.
+    mount("teammateskills", undefined, teamSide({ key: "team:harbor", hosted: false, host: "http://Harbor.example.test/", name: "Harbor" }));
+    const release = await skillTiles().findByRole("button", { name: "Open release-checklist, Team: Harbor · Everywhere" });
+    expect(release).toBeInTheDocument();
+    const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile")];
+    expect(tiles.every((tile) => tile.hasAttribute("data-team"))).toBe(true);
+    expect(skillTiles().queryByRole("button", { name: /Fixture team/ })).toBeNull();
+    expect(skillTiles().queryByRole("button", { name: /^All · / })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Plugins" })).toBeNull();
+    // The search reads only these.
+    await userEvent.type(screen.getByRole("searchbox"), "release");
+    await waitFor(() => expect(screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile")).toHaveLength(1));
+  });
+
+  it("UX-FIND-4: the hosted team's side lists the skills shared with it and the offers, none of the owner's own", async () => {
+    mount("ownerteamskills", undefined, teamSide({ key: "hosted", hosted: true, host: null, name: "Harbor" }));
+    expect(await skillTiles().findByRole("button", { name: "Open old-standup, Team: Harbor · Everywhere" })).toBeInTheDocument();
+    expect(skillTiles().queryByRole("button", { name: "Open changelog" })).toBeNull();
+    const tiles = [...screen.getByRole("region", { name: "Skills" }).querySelectorAll(".skills-list-tile")];
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(tiles.every((tile) => tile.hasAttribute("data-team"))).toBe(true);
+  });
+
+  it("UX-FIND-4: a team with no skills says how one gets there; while the team loads, none of the person's own show", async () => {
+    mount("teammateskills", undefined, teamSide({ key: "team:other", hosted: false, host: "https://other.example.test", name: "Other" }));
+    expect(await screen.findByText("The team’s owner shares skills from the computer that hosts the team. They show here once shared.")).toBeInTheDocument();
+    expect(screen.getByText("No skills yet")).toBeInTheDocument();
+    cleanup();
+    mount("ownerteamskills", undefined, teamSide({ key: "hosted", hosted: true, host: null, name: "Harbor" }, true));
+    await waitFor(() => expect(calls("rules_setup_held_skills")).toEqual([]));
+    expect(screen.queryByRole("button", { name: "Open changelog" })).toBeNull();
+    expect(screen.queryByText("No skills yet")).toBeNull();
   });
 });
 

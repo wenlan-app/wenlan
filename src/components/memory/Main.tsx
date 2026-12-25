@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { teamLabel } from "./sharing/sharing";
 import {
   listMemoriesRich,
   getAiMemoryImport,
@@ -879,9 +880,16 @@ export default function Main({
   };
   // With the new sidebar, a new page on a team's side goes in a Space of the
   // team this person may write in: with none, it is refused, never Private.
+  // The team this computer hosts takes new pages by publishing them from
+  // Private: the refusal says so and takes the person there in one press.
+  const refuseTeamNewPage = (hosted: boolean) => {
+    if (!hosted || !teamSide) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+    toast.error(t("sidebar.teamHasNoSpace", { team: teamLabel(t, teamSide.team) }),
+      { action: { label: t("sidebar.goToPrivate"), onClick: () => scope.setScope(SCOPE_PRIVATE) } });
+  };
   const refusesTeamDraft = (next: View): boolean => {
     if (!newSidebarOn || !teamSide || next.kind !== "page-draft" || next.space || next.draftId || next.sessionKey != null) return false;
-    toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam"));
+    refuseTeamNewPage(teamSide.hosted);
     return true;
   };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
@@ -2143,7 +2151,7 @@ export default function Main({
                 : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
               // The owner writes in every Space of the team, so an empty list
               // means the team has none yet, not that this person may not write.
-              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam")); return; }
+              if (teamSide && createSpace === null) { refuseTeamNewPage(teamSide.hosted && scope.teamWritable.length === 0); return; }
               navigateTo({
                 kind: "page-draft",
                 space: createSpace,
