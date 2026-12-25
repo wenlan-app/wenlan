@@ -103,8 +103,13 @@ codex=$(printf '{"cwd":"%s","model":"gpt-6.2","source":"startup","hook_event_nam
 printf '%s' "$codex" | python3 -c 'import json,sys
 body=json.load(sys.stdin)
 assert body["hookSpecificOutput"]["hookEventName"] == "SessionStart"
-assert "item-1: Ship S2" in body["hookSpecificOutput"]["additionalContext"]'
+context = body["hookSpecificOutput"]["additionalContext"]
+assert "item-1: Ship S2" in context
+assert "settles or changes a decision" in context and "forget that" in context'
+if printf '%s' "$out" | grep -Fq 'settles or changes'; then echo "Claude Code was told twice what to save" >&2; exit 1; fi
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
+[ -z "$down" ]
+down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOOK_HOST=codex WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]
 python3 - "$tmpbase/response" <<'PY'
 import json, sys
@@ -120,6 +125,9 @@ big=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash 
 printf '%s' "$big" | grep -Fq 'recently-changed: changed last'
 if printf '%s' "$big" | grep -Fq 'old-000'; then echo "oldest line was not the one cut" >&2; exit 1; fi
 [ "$(printf '%s' "$big" | wc -c | tr -d ' ')" -le 8000 ]
+printf '%s' "{\"cwd\":\"$PWD\"}" | WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK" | python3 -c 'import json,sys
+context = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+assert len(context) <= 8000 and "forget that" in context and "recently-changed" in context'
 # The hook says which tool and conversation is asking, on its own requests
 # and on the `wenlan` command it runs.
 ask_as() { # host tool as WENLAN_HOOK_HOST, session id

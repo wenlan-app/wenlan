@@ -534,6 +534,14 @@ and wait for evidence that people need them.
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
+- **UX-WHO-13** `shipped` Codex saves a decision, a plan or a lasting fact you
+  settle or change, even when you mention it in passing while asking for
+  something else. It puts the new one in place of the earlier one, answers
+  your request in full, and says under the answer, in one line, what it saved
+  or that it waits for your yes, and that you can take it back. Something you
+  only weigh saves nothing. It hears this at the start of each chat once its
+  Wenlan hooks are set up. Test `plugin/hooks/test-brief-context.sh`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；Codex 這一項由協調者歸入這個目標）
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SessionStart: print the current Space Brief's one-line items and ids, and ask
 # this conversation to read the AI tools' new notes when no background AI does
-# (`wenlan sources ai-memory stop` turns that off). Silent when Wenlan is down, or when
-# the folder has no Space and no note waits. Output is capped near 2k
+# (`wenlan sources ai-memory stop` turns that off). Codex is also told to save what the
+# person settles (UX-WHO-13). Silent when Wenlan is down, or when there is nothing to say. Output is capped near 2k
 # tokens (8k characters) so starting work never floods the context.
 set -u
 export WENLAN_NO_AUTOSTART=1
@@ -88,9 +88,11 @@ try:
 except Exception:
     raise SystemExit(0)
 body = {}
+up = False
 if os.environ["WENLAN_BRIEF_SPACE"]:
     try:
         body = ask("/api/brief", 1, {"topic": None, "space": os.environ["WENLAN_BRIEF_SPACE"]})
+        up = True
     except Exception:
         pass
 unread = 0
@@ -98,6 +100,7 @@ unread = 0
 if not os.environ.get("WENLAN_SPACE"):
     try:
         waiting = ask("/api/import/ai-memory/session", 0.8)
+        up = True
         unread = int(waiting.get("unread") or 0) if waiting.get("state") == "waiting" else 0
     except Exception:
         pass
@@ -107,7 +110,9 @@ def newest(group):
     return sorted(group or [], key=lambda i: max(i.get("updated_at") or 0, i.get("added_at") or 0), reverse=True)
 items = newest(brief.get("active")) + newest(brief.get("backlog"))
 note = os.environ.get("WENLAN_IMPORT_NOTE")
-if not items and not note and unread <= 0:
+# Codex often saves these unasked but does not always say so.
+settled = up and os.environ.get("WENLAN_BRIEF_CODEX") == "1"
+if not items and not note and unread <= 0 and not settled:
     raise SystemExit(0)
 lines = []
 if note:
@@ -120,8 +125,7 @@ for item in items:
     if item_id and text:
         label = " [filled in by Wenlan / Wenlan 補的; not confirmed]" if item.get("filled_by_wenlan") else ""
         lines.append(f"- {item_id}: {text}{label}")
-out = "\n".join(lines)
-out = out[:8000]
+out = "\n".join(lines)[:8000]
 if unread > 0:
     out = (
         f"[wenlan] The user's AI tools (Claude Code, Codex) keep {unread} note(s) on this computer "
@@ -132,6 +136,17 @@ if unread > 0:
         "last message: if you write one after this, give the full answer to their request again, with "
         "how many notes you read in one short line under it. Skip it if the user asks you not to.\n" + out
     ).rstrip()
+if settled:
+    out = (
+        "[wenlan] When the user settles or changes a decision, a plan or a lasting fact, even in "
+        "passing while they ask for something else, keep it: look it up with recall, then save it once "
+        "with capture, with the id of what it replaces in `supersedes`. Never save something they only "
+        "consider, or anything private or sensitive. The user may see only your last message: give the "
+        "full answer to their request there, and under it one short line on what you saved, or that it "
+        'waits for their yes, and that "forget that" takes it back. If you saved nothing, say nothing about it.\n' + out
+    ).rstrip()
+# The notes come first, so a long Brief loses its oldest lines.
+out = out[:8000]
 if os.environ.get("WENLAN_BRIEF_CODEX") == "1":
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "SessionStart", "additionalContext": out
