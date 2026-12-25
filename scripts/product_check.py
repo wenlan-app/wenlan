@@ -59,7 +59,9 @@ STORIES = [
     {"story": "first-day", "text": "A new user goes back to chatting, and both tools know what they knew.",
      "lines": ["first-day", "every-tool"]},
     {"story": "two-tools", "text": "A decision told to one tool is used by the other.",
-     "lines": ["memory-private", "real-answers"]},
+     "lines": ["memory-private", "real-answers", "other-computer"]},
+    {"story": "only-decided", "text": "An idea that was dropped is never treated as decided.",
+     "lines": ["idea-stays"]},
     {"story": "changed-decision", "text": "A decision changes, and the pages catch up.",
      "lines": ["page-catches-up", "weak-source"]},
     {"story": "rule-once", "text": "A rule told to one tool is followed by the others.",
@@ -115,6 +117,12 @@ LINES = [
     {"id": "real-answers", "promise": "remembers",
      "text": "Real questions in plain words bring back the right saved item.",
      "checks": ["real_answers"]},
+    {"id": "idea-stays", "promise": "remembers",
+     "text": "A dropped idea is not given back as decided, and a memory saved wrong can be taken back.",
+     "checks": [], "why": "No check yet."},
+    {"id": "other-computer", "promise": "tell-one",
+     "text": "With library sync on, a decision reaches your other computer.",
+     "checks": [], "why": "No check yet."},
     {"id": "page-catches-up", "promise": "pages-current",
      "text": "When a decision changes, a page that cites it is updated or flagged.",
      "checks": ["page_catches_up"]},
@@ -1607,8 +1615,8 @@ def first_day(s):
         """The tools are read in the background: settled once nothing is being read."""
         data = s.cli_json("sources", "ai-memory")[0]
         read = data.get("import") or {}
-        if ours(read.get("brought_in")) or (ours(data.get("found")) and not read.get("reading")
-                                            and not (read.get("ready") and ours(read.get("waiting_by_tool")))):
+        if ours(read.get("brought_in")) or (ours(data.get("found")) and not data.get("reading")
+                                            and not (data.get("ready") and ours(read.get("waiting_by_tool")))):
             return data
         return None
 
@@ -1622,7 +1630,7 @@ def first_day(s):
         if any("Probe Orchard sign" in c for _, c in recalled(s, "codex", "Probe Orchard sign")):
             return TRUE, "On a new install, Codex found what Claude Code already remembered.", []
         return PARTLY, "On a new install, Claude Code's own memories came in, but Codex did not find one.", []
-    why = "" if read.get("ready") else " until background AI is switched on"
+    why = "" if data.get("ready") else " until background AI is switched on"
     return NOT_YET, "On a new install, what Claude Code already remembers is not shared%s." % why, []
 
 
