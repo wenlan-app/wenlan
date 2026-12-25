@@ -326,12 +326,27 @@ fn before_index(raw: &str) -> &str {
 /// the conversation was about, so it travels with every other one, after it,
 /// as in [`topic_memories`].
 fn chat_facts(chat: &str) -> Vec<String> {
-    let sentences: Vec<&str> = crate::rulesync_adopt::sentences(chat, 0)
-        .into_iter()
-        .map(|span| chat[span].trim())
-        .collect();
+    let mut sentences: Vec<&str> = Vec::new();
+    for span in crate::rulesync_adopt::sentences(chat, 0) {
+        let mut rest = &chat[span];
+        // Back to front, so each start still fits what is left.
+        let at = sentences.len();
+        for start in crate::faithfulness::cjk_sentence_starts(rest)
+            .into_iter()
+            .rev()
+        {
+            sentences.insert(at, rest[start..].trim());
+            rest = &rest[..start];
+        }
+        sentences.insert(at, rest.trim());
+    }
     // A secret cut in two by the split: the whole summary is left out.
-    if looks_sensitive(chat) && !sentences.iter().any(|s| looks_sensitive(s)) {
+    let clean: Vec<&str> = sentences
+        .iter()
+        .copied()
+        .filter(|sentence| !looks_sensitive(sentence))
+        .collect();
+    if looks_sensitive(&clean.join(" ")) {
         return vec![chat.to_string()];
     }
     let about = sentences.first().copied().unwrap_or_default();

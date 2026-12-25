@@ -221,13 +221,22 @@ fn a_newer_codex_folder_is_read_beside_the_older_one() {
 }
 
 #[test]
+fn a_chinese_chat_summary_is_split_too() {
+    let facts = chat_facts("用户在做通讯。他们决定每周五发。已在 Wenlan 保存为 mem_0a1b2c3d4e5f。");
+    assert_eq!(
+        facts,
+        ["用户在做通讯。", "他们决定每周五发。\n(用户在做通讯。)"]
+    );
+}
+
+#[test]
 fn a_secret_two_sentences_long_leaves_the_whole_chat_out() {
     let tmp = tempfile::tempdir().unwrap();
     let begin = format!("-----{} PRIVATE KEY-----", "BEGIN");
     write(
         &tmp.path()
             .join(".codex/memories_v2/rollout_summaries/chat.md"),
-        &format!("They showed a key. It read {begin} MIIE. Then came the rest -----END PRIVATE KEY----- at last.\n"),
+        &format!("They showed a key. Mail a@example.com about it. It read {begin} MIIE. Then came the rest -----END PRIVATE KEY----- at last.\n"),
     );
     let found = scan(&roots(tmp.path()));
     assert!(found.len() == 1 && found[0].sensitive, "{found:?}");
