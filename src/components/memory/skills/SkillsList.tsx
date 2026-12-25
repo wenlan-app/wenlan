@@ -272,7 +272,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
       </ul>
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
       {showBundles && <BundledSkills rows={pluginSkills} query={query} tool={shownFilter} onOpen={onOpenPlugin} />}
-      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
+      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0 || (team?.tiles.length ?? 0) > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>

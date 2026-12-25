@@ -1659,23 +1659,44 @@ describe("Main search", () => {
     expect(list).toHaveAttribute("data-directory-tab", tab);
   });
 
-  it("tells the owner of a hosted team to write a new page in Private and publish it, with one press to Private", async () => {
+  it("tells the owner of a hosted team to write a new page in Private, keeps saying it until closed, and starts the page there in one press", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(teamStatus).mockImplementation(async () => ({ members: [], spaces: [], listening: "127.0.0.1:7879" }) as never);
     const team = { key: "hosted", hosted: true, team: { id: "t1", name: "Acme" }, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
-    const setScope = vi.fn();
+    const privateSide = { teams: [team], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => true, teamWritable: [] };
+    // Choosing Private shows Private, as the real side switch does.
+    const setScope = vi.fn((key: string) => { if (key === "private") testScope.value = privateSide; });
     testScope.value = { teams: [team], team, setScope, teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
     const error = vi.spyOn(toast, "error");
     const user = userEvent.setup();
     renderMain();
+    await waitFor(() => expect(teamStatus).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
     expect(error).toHaveBeenCalledWith(
       "A new page for Acme starts in Private. Write it there, then on the page choose Share with people…, With Acme, and Publish to Acme.",
-      { action: { label: "Go to Private", onClick: expect.any(Function) } },
+      expect.objectContaining({ duration: Infinity, action: { label: "New page in Private", onClick: expect.any(Function) }, cancel: expect.objectContaining({ label: "Close" }) }),
     );
-    expect(error.mock.calls[0]![0]).not.toMatch(/no Space/);
-    (error.mock.calls[0]![1] as unknown as { action: { onClick: () => void } }).action.onClick();
-    expect(setScope).toHaveBeenCalledWith("private");
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
+    act(() => (error.mock.calls[0]![1] as unknown as { action: { onClick: () => void } }).action.onClick());
+    await waitFor(() => expect(setScope).toHaveBeenCalledWith("private"));
+    expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-space", "none");
+    error.mockRestore();
+  });
+
+  it("tells the owner to turn the hosted team on first when it is off here, since it can't be published to", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(teamStatus).mockImplementation(async () => ({ members: [], spaces: [], listening: null }) as never);
+    const team = { key: "hosted", hosted: true, team: { id: "t1", name: "Acme" }, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
+    const error = vi.spyOn(toast, "error");
+    const user = userEvent.setup();
+    renderMain();
+    await waitFor(() => expect(teamStatus).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(error).toHaveBeenCalledWith(
+      "Acme is off on this computer. Turn it on in Settings, Team, before you publish a page to it.",
+      expect.objectContaining({ duration: Infinity, action: { label: "Open Team settings", onClick: expect.any(Function) } }),
+    );
     error.mockRestore();
   });
 

@@ -11,6 +11,7 @@ import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { teamLabel } from "./sharing/sharing";
+import { useTeamStatus } from "./sharing/team";
 import {
   listMemoriesRich,
   getAiMemoryImport,
@@ -72,7 +73,7 @@ import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
 import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
-import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
+import { sideTileListMemory, TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
 import { pruneStalePages, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
@@ -524,8 +525,8 @@ export default function Main({
   };
   const pageSelectionsRef = useRef(new Map<string, MarkdownEditorSelection>());
   const readingPositions = noteReadingPositionsFor(pageSelectionsRef.current);
-  // The Skills and Rules lists keep their filters and search while a tile is open as a tab.
-  const [tileListMemory] = useState<TileListMemory>(() => new Map());
+  // The Skills and Rules lists keep their filters and search while a tile is open as a tab, per side.
+  const [tileListMemories] = useState(() => new Map<string, TileListMemory>());
   const [readyEditorView, setReadyEditorView] = useState<View | null>(null);
   const [readySourceView, setReadySourceView] = useState<View | null>(null);
   const [sourceLibraryState, setSourceLibraryState] = useState<SourceLibraryState>({ search: "", filter: "all" });
@@ -881,12 +882,30 @@ export default function Main({
   // With the new sidebar, a new page on a team's side goes in a Space of the
   // team this person may write in: with none, it is refused, never Private.
   // The team this computer hosts takes new pages by publishing them from
-  // Private: the refusal says so and takes the person there in one press.
+  // Private: the refusal says so, stays until closed, and starts the page in
+  // Private in one press. A team turned off here can't be published to, so it
+  // says to turn it on first.
+  const hostedTeamStatus = useTeamStatus({ enabled: !!teamSide?.hosted });
+  const draftInPrivate = useRef(false);
   const refuseTeamNewPage = (hosted: boolean) => {
     if (!hosted || !teamSide) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
-    toast.error(t("sidebar.teamHasNoSpace", { team: teamLabel(t, teamSide.team) }),
-      { action: { label: t("sidebar.goToPrivate"), onClick: () => scope.setScope(SCOPE_PRIVATE) } });
+    const team = teamLabel(t, teamSide.team);
+    const off = !!hostedTeamStatus.data && !hostedTeamStatus.data.listening;
+    toast.error(t(off ? "sidebar.teamOffNoNewPage" : "sidebar.teamHasNoSpace", { team }), {
+      duration: Infinity,
+      action: off
+        ? { label: t("sidebar.openTeamSettings"), onClick: () => navigateTo({ kind: "settings", section: "team" }) }
+        : { label: t("sidebar.newPageInPrivate"), onClick: () => { draftInPrivate.current = true; if (newSidebarOn) switchSide(SCOPE_PRIVATE); else scope.setScope(SCOPE_PRIVATE); } },
+      cancel: { label: t("common.close"), onClick: () => {} },
+      classNames: { cancelButton: "mem-toast-action" },
+    });
   };
+  // Once Private is shown, the page asked for from the team's side starts there.
+  useEffect(() => {
+    if (!draftInPrivate.current || teamSide || scopeBlocked(scope)) return;
+    draftInPrivate.current = false;
+    navigateTo({ kind: "page-draft", space: null });
+  });
   const refusesTeamDraft = (next: View): boolean => {
     if (!newSidebarOn || !teamSide || next.kind !== "page-draft" || next.space || next.draftId || next.sessionKey != null) return false;
     refuseTeamNewPage(teamSide.hosted);
@@ -1466,7 +1485,7 @@ export default function Main({
       updateHistory([], []);
       pageSelectionsRef.current.clear();
       readingPositions.clear();
-      tileListMemory.clear();
+      tileListMemories.clear();
       setOwnershipNotice(null);
       setSecondaryOpen(false);
       setExampleWorkspaceEpoch(value => value + 1);
@@ -2002,7 +2021,7 @@ export default function Main({
 
   return (
     <ScopeProvider value={scope}>
-    <TileListMemoryContext.Provider value={tileListMemory}>
+    <TileListMemoryContext.Provider value={sideTileListMemory(tileListMemories, scope.team?.key ?? SCOPE_PRIVATE)}>
     <ReferenceNavigationProvider
       onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
       onOpenMemory={(sourceId) => navigateTo({ kind: "memory", sourceId })}

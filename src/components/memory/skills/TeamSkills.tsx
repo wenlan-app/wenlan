@@ -65,7 +65,7 @@ export function teamSkillRefusal(t: TFunction, error: unknown, name: string, spa
 
 /** The team this computer hosts and the skills its owner shares with it.
  *  A team managed on a server elsewhere shares from there: none here. */
-export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean; settled: boolean } {
+export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean; settled: boolean; retry: () => void } {
   const host = useTeamStatus({ enabled });
   const hosting = enabled && Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY, queryFn: teamSkillsShared, enabled: hosting, retry: false });
@@ -77,6 +77,7 @@ export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: s
     spaces: hosting ? [...host.data?.spaces ?? []].sort((a, b) => a.localeCompare(b)) : [],
     failed: host.isError || (hosting && shared.isError && shared.data === undefined),
     settled: !enabled || (host.isSuccess && (!hosting || shared.data !== undefined)),
+    retry: () => void (host.isError ? host.refetch() : shared.refetch()),
   };
 }
 

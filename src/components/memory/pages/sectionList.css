@@ -185,6 +185,8 @@
 .directory-tabs button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 4px; }
 /* Search keeps its place on every tab; the Skills tab's New and "⋯" come before it, on screen and for the Tab key. */
 .directory-tabs { margin-inline-end: auto; }
+/* A team's Skills has no tabs: its title stands where Private's chosen tab does, in the same type. */
+.directory-header > h1:not(.sr-only) { margin-inline-end: auto; padding: 4px 0; font: 650 clamp(17px, 4.5cqi, 26px)/1.3 var(--mem-font-heading); letter-spacing: -.02em; color: var(--mem-text); }
 .directory-header .skills-list-search {
   margin: 0;
   flex: 0 1 264px;

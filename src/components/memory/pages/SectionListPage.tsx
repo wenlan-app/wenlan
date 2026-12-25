@@ -379,13 +379,16 @@ export function SectionListPage({
   // The Review build has no team commands, as on the Rules page (useRulesStoreShown).
   const teamSkillsShown = skillsRoot && !scope.teamPending && !__WENLAN_REVIEW__;
   const hostSkills = useHostTeamSkills(teamSkillsShown);
-  const { received: receivedSkills, settled: receivedSettled } = useReceivedTeamRules(teamSkillsShown);
+  const { received: allReceived, settled: receivedSettled, failed: receivedFailed, retry: retryReceived } = useReceivedTeamRules(teamSkillsShown);
   // A change offered to a shared skill waits for the owner (UX-SKILL-SHARE-4): its tile comes first.
   const sideTeam = teamSide ? scope.team : null;
+  // On a team's side only what that team sent shows: its tiles and its notices, never another team's.
+  const receivedSkills = teamSide && allReceived
+    ? { ...allReceived, teams: allReceived.teams.filter((team) => !!sideTeam?.host && sameTeamServer(team.url, sideTeam.host)) } : allReceived;
   // On a team's side, the hosted team's tiles come from this computer and a
   // joined team's from what its server sent.
   const hostShown = !teamSide || !!sideTeam?.hosted;
-  const receivedTiles = receivedSkillEntries(receivedSkills, t).filter((entry) => !teamSide || (!!sideTeam?.host && !!entry.received && sameTeamServer(entry.received.team.url, sideTeam.host)));
+  const receivedTiles = receivedSkillEntries(receivedSkills, t);
   const teamSkillTiles = teamSkillsShown ? [...hostShown ? offerSkillEntries(hostSkills.offers, hostSkills.team, t) : [], ...receivedTiles, ...hostShown ? notHeldSkillEntries(hostSkills.rows, hostSkills.team, t) : []] : [];
   // The hosted team's side shows the owner's skills shared with it, and no other.
   const sharedNames = new Set((hostSkills.rows ?? []).map((row) => row.name));
@@ -414,7 +417,8 @@ export function SectionListPage({
   // One search for the Skills page: the list's box narrows its tiles and, while
   // the box is on screen, the cards that need the person above them.
   const skillListState = useTileListState("skills");
-  const SectionBody = ownSkills ? "div" : Fragment;
+  // A team's Skills is laid out as Private's: the same header and panel, with its title in place of the tabs.
+  const SectionBody = skillsRoot ? "div" : Fragment;
   const [localTab, setLocalTab] = useState<DirectoryTab>("skills");
   const [directoryQuery, setDirectoryQuery] = useState("");
   const directorySection = useRef<HTMLElement>(null);
@@ -483,9 +487,13 @@ export function SectionListPage({
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
   // "No skills yet" only after the skill lists answered: while they load (a real setup takes a while) the page says nothing wrong.
   const skillsPending = ownSkills ? heldSkills.isPending || localSkills.isPending : teamSide && (!!scope.teamPending || (hostedSide ? (!hostSkills.settled && !hostSkills.failed) || heldSkills.isPending : !receivedSettled));
-  // The hosted team's side lists the owner's shared skills from the held ones: a failed read says so.
-  const hostedFailed = skillsRoot && hostedSide && heldSkills.isError;
-  const empty = !hostedFailed && !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  // A team's side whose skills couldn't be read says so, with Retry, never "No skills yet":
+  // the hosted team's from the held skills and what it shares, a joined team's from what it sent.
+  const teamFailed = teamSkillsShown && teamSide && (hostedSide ? heldSkills.isError || hostSkills.failed : receivedFailed);
+  const retryTeamSkills = () => { if (!hostedSide) { retryReceived(); return; } if (heldSkills.isError) void heldSkills.refetch(); if (hostSkills.failed) hostSkills.retry(); };
+  // A joined team whose server can't be reached and that sent nothing yet.
+  const unreachableTeam = teamSide && !hostedSide && teamSkillTiles.length === 0 ? receivedSkills?.teams.find((team) => !team.reachable) : undefined;
+  const empty = !teamFailed && !unreachableTeam && !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   // Beside the folder tree the lists would only repeat it, so the tree is the
   // list and this side offers a start. The stylesheet picks one by whether the
   // tree is on screen; a team this computer joined has no tree of its pages.
@@ -513,7 +521,7 @@ export function SectionListPage({
           <span>{parentName}</span>
         </button>
       )}
-      <header style={openPlugin ? { display: "none" } : undefined} className={ownSkills ? "section-list-header directory-header" : "section-list-header"}>
+      <header style={openPlugin ? { display: "none" } : undefined} className={skillsRoot ? "section-list-header directory-header" : "section-list-header"}>
         <h1 id={`${id}-title`} className={ownSkills ? "sr-only" : undefined}>{directory ? labels[tab] : title}</h1>
         {ownSkills && <div role="tablist" className="directory-tabs" aria-label={labels.plugins}>
           {directoryTabs.map((key, index) => (
@@ -534,7 +542,7 @@ export function SectionListPage({
             </button>
           ))}
         </div>}
-        {!ownSkills && showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
+        {!skillsRoot && showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
           label={t("rulesSetup.skillList.search")} />}
         {!directory && <div className="section-list-header-actions">
         {section === "docs" && onOpenGraph && <button className="section-list-graph-button" onClick={onOpenGraph} type="button"><ShareNetwork aria-hidden="true" size={16} />{t("sidebar.graph")}</button>}
@@ -581,7 +589,7 @@ export function SectionListPage({
         {section !== "docs" && rulesSetup && <span className="section-list-more" ref={setMenuSlot} />}
         </div>}
         {/* On the directory the search comes last, so it keeps its place on every tab and the Tab key follows what is seen. */}
-        {ownSkills && (directory ? <TileSearch key={tab} value={directoryQuery} onChange={setDirectoryQuery}
+        {skillsRoot && (directory ? <TileSearch key={tab} value={directoryQuery} onChange={setDirectoryQuery}
           label={t(tab === "plugins" ? "rulesSetup.skillList.searchPlugins" : "rulesSetup.skillList.searchConnectors")} />
           : showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
             label={t("rulesSetup.skillList.search")} />)}
@@ -591,7 +599,7 @@ export function SectionListPage({
         <button ref={pluginBack} type="button" className="section-list-back" onClick={closePlugin}>{t(openPlugin.from === "plugins" ? "rulesSetup.skillList.backPlugins" : openPlugin.from === "skills" ? "rulesSetup.skillList.backSkills" : "rulesSetup.skillList.backConnectors")}</button>
         <PluginView rows={heldSkills.data?.pluginSkills ?? []} connectors={heldSkills.data?.connectors ?? []} groupKey={openPlugin.key} highlight={openPlugin.skill} />
       </>}
-      <SectionBody {...(ownSkills ? { style: openPlugin ? { display: "none" } : undefined, className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : {})}>
+      <SectionBody {...(ownSkills ? { style: openPlugin ? { display: "none" } : undefined, className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : skillsRoot ? { className: "directory-panel" } : {})}>
       {directory ? (
         heldSkills.isPending ? <p role="status" className="section-list-state">{t("rulesSetup.skillList.directoryLoading")}</p>
           : heldSkills.isError || (tab === "plugins" ? !heldSkills.data.pluginSkills : !heldSkills.data.connectors) ? (
@@ -625,12 +633,14 @@ export function SectionListPage({
       )}
 
       {/* The directory is independent of the library pages that follow it. */}
-      {hostedFailed ? (
+      {teamFailed ? (
         <div role="alert" className="section-list-state">
-          <p>{t("rulesSetup.teamSkillsFailed")}</p>
-          <button type="button" onClick={() => void heldSkills.refetch()}>{t("pageDetail.retry")}</button>
+          <p>{t(hostedSide ? "rulesSetup.teamSkillsFailed" : "rulesSetup.teamReceivedSkillsFailed")}</p>
+          <button type="button" onClick={retryTeamSkills}>{t("pageDetail.retry")}</button>
         </div>
-      ) : showSkillList && <SkillsList pluginSkills={pluginSkills} onOpenPlugin={showPlugin} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup && !teamSide} teamOnly={teamSide}
+      ) : unreachableTeam ? (
+        <p role="status" className="section-list-state">{t("rulesSetup.store.teamSkill.unreachableNone", { team: unreachableTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
+      ) : showSkillList && <SkillsList pluginSkills={pluginSkills} onOpenPlugin={showPlugin} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={teamSide ? undefined : heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup && !teamSide} teamOnly={teamSide}
         team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
       {sections.pending ? (
         !showSkillList && <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.loadingSkills" : "pages.overview.loading")}</p>
