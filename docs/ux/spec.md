@@ -1681,7 +1681,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   work: Claude Code and Codex get them with each request, without being
   asked. Other tools get a pointer in the rule file Wenlan already delivers
   and look the facts up through their Wenlan connection; the pointer holds no
-  facts.
+  facts. At most two come with a request, each about what it names, and a long
+  memory comes from the part that fits; the measured bar is in
+  `crates/wenlan-core/src/chat_check.rs`.
   原文：brief v3 steps 4（2026-12-10）。
 - **UX-MEM-9** `planned` Following is on by default: once background AI is
   on and ready and an AI tool keeps notes on this computer, Wenlan reads them

@@ -26,7 +26,7 @@ use crate::error::WenlanError;
 use crate::read_scope::ReadScope;
 use crate::tuning::SearchScoringConfig;
 use chrono::{DateTime, Local, TimeZone, Utc};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use wenlan_types::chat_check::{
     memory_link, page_link, ChatCheckResponse, ChatCheckSkipped, ChatReminder, DecisionSource,
     PastDecision, RememberedFact, SourcePageRef, CHAT_REMINDER_DAILY_CAP, CHAT_REMINDER_OP,
@@ -484,7 +484,8 @@ pub struct FactFloor {
     pub shared_words: usize,
 }
 
-/// The bar a fact must pass to come with a prompt, and how many may come.
+/// The bar a fact must pass to come with a prompt, and how many may come, in a
+/// Space of fewer than [`NEAR_BAR_FROM`] memories (or with no search model).
 /// Set from a measurement on a copy of the maintainer's real library
 /// (2026-12-11, 40 of his own prompts in 4 Spaces, every recall hit
 /// labelled): sending recall's top 10 was 0.08 precise (about 950 tokens a
@@ -503,6 +504,35 @@ pub const FACT_FLOOR: FactFloor = FactFloor {
     score: 0.15,
     shared_words: 3,
 };
+/// Memories a Space needs before [`NEAR_BAR`] is used: in a smaller one no
+/// word is rare enough to tell.
+const NEAR_BAR_FROM: usize = 30;
+
+/// The bar in every larger Space. Three shared words are easy to reach with
+/// common ones and hard with rare ones, so [`FACT_FLOOR`] missed most needed
+/// facts. Here one rare name counts as much as several common words, and the
+/// meaning must be close too.
+///
+/// Measured 2026-12-26 on a copy of the maintainer's library, 740 prompts (400
+/// real), every fact judged needed / not needed / wrong or outdated:
+/// [`FACT_FLOOR`] handed out 17 / 53 / 0, this 48 / 179 / 2. On the half of
+/// the prompts it was not chosen on: 7 / 29 / 0 and 22 / 102 / 2. Reading
+/// search's first 20 or 30 instead of 10 added only facts nobody needed.
+struct NearBar {
+    /// As [`FactFloor::score`].
+    score: f32,
+    /// Sum over the shared words of ln(memories / memories holding the word).
+    rarity: f64,
+    /// Cosine closeness of the memory's nearest part to the prompt.
+    closeness: f64,
+}
+
+const NEAR_BAR: NearBar = NearBar {
+    score: 0.08,
+    rarity: 6.0,
+    closeness: 0.55,
+};
+
 /// The most facts handed out with one prompt (see [`FACT_FLOOR`]).
 pub const FACTS_PER_PROMPT: usize = 2;
 /// Hits read from recall's ranking before the fact bar is applied: recall's
@@ -519,6 +549,173 @@ fn reminder_scoring() -> SearchScoringConfig {
         rrf_k: 60.0,
         ..Default::default()
     }
+}
+
+/// A word without the common English endings ing, ed, es, s and e, so "rule",
+/// "rules" and "ruled" are one word. Other scripts and words with digits stay as they are.
+fn stem(word: &str) -> String {
+    if !word.bytes().all(|b| b.is_ascii_lowercase()) {
+        return word.to_string();
+    }
+    let mut stem = word;
+    if !word.ends_with("ss") {
+        let ending = ["ing", "ed", "es", "s"]
+            .into_iter()
+            .find(|ending| word.len() >= ending.len() + 3 && word.ends_with(ending));
+        stem = &word[..word.len() - ending.map_or(0, str::len)];
+    }
+    let bytes = stem.as_bytes();
+    let doubled = |b: &[u8]| b[b.len() - 1] == b[b.len() - 2] && !b"ls".contains(&b[b.len() - 1]);
+    if stem.len() > 3 && doubled(bytes) {
+        stem = &stem[..stem.len() - 1];
+    }
+    if stem.len() > 3 {
+        stem = stem.strip_suffix('e').unwrap_or(stem);
+    }
+    stem.to_string()
+}
+
+/// The words [`stem`] brings back to `stem`, to look them up in the word index.
+pub(crate) fn word_forms(stem: &str) -> Vec<String> {
+    let mut bases = ["", "e", "ee"].map(|end| format!("{stem}{end}")).to_vec();
+    if let Some(last) = stem.chars().last().filter(|c| !"ls".contains(*c)) {
+        bases.push(format!("{stem}{last}"));
+    }
+    bases
+        .iter()
+        .flat_map(|base| ["", "s", "es", "ed", "ing"].map(|ending| format!("{base}{ending}")))
+        .filter(|form| self::stem(form) == stem)
+        .collect()
+}
+
+fn stems(text: &str) -> HashSet<String> {
+    tokens(text).iter().map(|word| stem(word)).collect()
+}
+
+/// The words a hit shares with the prompt, without their endings. Longest
+/// first: those are the rarer ones, so the fewest have to be counted.
+fn shared_stems(prompt: &HashSet<String>, hit: &SearchResult) -> Vec<String> {
+    let mut words = stems(&hit.content);
+    words.extend(stems(&hit.title));
+    let mut shared: Vec<String> = words.intersection(prompt).cloned().collect();
+    shared.sort_by_key(|word| (std::cmp::Reverse(word.chars().count()), word.clone()));
+    shared
+}
+
+/// How long the words of one prompt may be counted. A long prompt can share
+/// hundreds with a memory; one not counted in time weighs nothing, so a fact
+/// may stay out, and those already picked still come.
+const WORD_COUNT_TIME: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The hits that pass [`NEAR_BAR`], in recall's order, one per memory, at most
+/// `max`. `None` when it can't be used: a small Space, or no search model.
+async fn pick_near_facts<'a>(
+    db: &MemoryDB,
+    prompt: &str,
+    scope: &ReadScope,
+    hits: &'a [SearchResult],
+    max: usize,
+) -> Result<Option<Vec<&'a SearchResult>>, WenlanError> {
+    let memories = db.memories_holding(scope, None).await?;
+    if memories < NEAR_BAR_FROM {
+        return Ok(None);
+    }
+    let mut seen = HashSet::new();
+    let hits: Vec<&SearchResult> = hits
+        .iter()
+        .filter(|hit| hit.source == "memory" && !hit.is_archived)
+        .filter(|hit| hit.score.is_finite() && hit.score >= NEAR_BAR.score)
+        .filter(|hit| seen.insert(hit.source_id.as_str()))
+        .collect();
+    let ids: Vec<&str> = hits.iter().map(|hit| hit.source_id.as_str()).collect();
+    let Some(closeness) = db.fact_closeness(prompt, &ids).await? else {
+        return Ok(None);
+    };
+    let prompt_stems = stems(prompt);
+    let started = std::time::Instant::now();
+    let mut rarity: HashMap<String, f64> = HashMap::new();
+    let mut picked = Vec::new();
+    for hit in hits {
+        if picked.len() == max {
+            break;
+        }
+        let close = closeness.get(&hit.source_id);
+        if !close.is_some_and(|close| *close >= NEAR_BAR.closeness) {
+            continue;
+        }
+        let mut sum = 0.0;
+        for word in shared_stems(&prompt_stems, hit) {
+            if sum >= NEAR_BAR.rarity {
+                break;
+            }
+            if !rarity.contains_key(&word) {
+                if started.elapsed() >= WORD_COUNT_TIME {
+                    continue;
+                }
+                let holding = db.memories_holding(scope, Some(&word)).await?;
+                rarity.insert(word.clone(), word_rarity(memories, holding));
+            }
+            sum += rarity[&word];
+        }
+        if sum >= NEAR_BAR.rarity {
+            picked.push(hit);
+        }
+    }
+    Ok(Some(picked))
+}
+
+/// `holding` is 0 when the index can't find a word the memory does hold (an
+/// English name written against Chinese text): nothing says that it is rare.
+fn word_rarity(memories: usize, holding: usize) -> f64 {
+    if holding == 0 {
+        return 0.0;
+    }
+    (memories as f64 / holding as f64).ln().max(0.0)
+}
+
+/// A fact's text for the prompt: one too long to show whole starts at the
+/// sentence that shares the most words with it, so the point is not cut off.
+fn fact_text(memory: &MemoryItem, prompt: &str) -> String {
+    let whole = decided_text(memory);
+    let content = memory.content.trim();
+    let one_spaced = content
+        .split_whitespace()
+        .map(|word| word.chars().count() + 1);
+    if one_spaced.sum::<usize>() <= DECIDED_CHAR_LIMIT + 1 {
+        return whole;
+    }
+    let prompt = stems(prompt);
+    let starts = sentence_starts(content);
+    let mut best = (0, 0);
+    for (at, start) in starts.iter().enumerate() {
+        let end = starts.get(at + 1).copied().unwrap_or(content.len());
+        let shared = stems(&content[*start..end]).intersection(&prompt).count();
+        if shared > best.0 {
+            best = (shared, *start);
+        }
+    }
+    if best.1 == 0 {
+        return whole;
+    }
+    let rest: Vec<&str> = content[best.1..].split_whitespace().collect();
+    cut(&format!("… {}", rest.join(" ")), DECIDED_CHAR_LIMIT)
+}
+
+/// Where the lines and sentences of `text` start. A dot inside a version, an
+/// address or a file name ends nothing.
+fn sentence_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        let next = at + c.len_utf8();
+        let ends = matches!(c, '\n' | '。' | '！' | '？')
+            || (c.is_whitespace() && matches!(before, '.' | '!' | '?'));
+        if ends && next < text.len() {
+            starts.push(next);
+        }
+        before = c;
+    }
+    starts
 }
 
 /// The hits of recall's ranking that pass `floor`, best first, at most `max`,
@@ -551,7 +748,8 @@ pub fn pick_facts<'a>(
 ///
 /// Ranked by recall's own search (`MemoryDB::search_memory`, which already
 /// leaves out held, forgotten, pending and superseded memories) in `scope`,
-/// then cut by `floor` and `max`: the daemon passes [`FACT_FLOOR`] and
+/// then cut by [`NEAR_BAR`], or by `floor` where that can't be used, and
+/// `max`: the daemon passes [`FACT_FLOOR`] and
 /// [`FACTS_PER_PROMPT`]; a test of the plumbing may pass a looser bar, since
 /// recall's score in a tiny test library is far below one measured on a real
 /// library. Facts come only when
@@ -586,7 +784,16 @@ pub async fn fact_context(
         .into_iter()
         .filter(|hit| !leave_out.contains(&hit.source_id))
         .collect();
-    let picked: Vec<String> = pick_facts(prompt, &hits, floor, max)
+    let picked = match pick_near_facts(db, prompt, scope, &hits, max).await {
+        Ok(Some(picked)) => picked,
+        Ok(None) => pick_facts(prompt, &hits, floor, max),
+        // The prompt still gets its decisions.
+        Err(e) => {
+            log::warn!("[chat_check] facts for the prompt left out: {e}");
+            Vec::new()
+        }
+    };
+    let picked: Vec<String> = picked
         .into_iter()
         .map(|hit| hit.source_id.clone())
         .collect();
@@ -599,7 +806,7 @@ pub async fn fact_context(
             continue;
         };
         out.push(RememberedFact {
-            fact: decided_text(memory),
+            fact: fact_text(memory, prompt),
             source: decision_source(db, memory, scope).await?,
         });
     }
