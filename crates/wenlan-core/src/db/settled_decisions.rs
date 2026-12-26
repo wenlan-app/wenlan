@@ -339,23 +339,35 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Whether this memory took another's place at or after `since`, rather
-    /// than only being edited since: it was saved then, or accepted then,
-    /// which dates the one it replaced.
-    pub async fn replaced_another_since(&self, id: &str, since: i64) -> Result<bool, WenlanError> {
-        let err = |e: libsql::Error| WenlanError::VectorDb(format!("replaced since: {e}"));
+    /// How often a memory took another's place at or after `since`, from this
+    /// one back over those it replaced in turn. One only edited since does not
+    /// count: it has to be saved then, or accepted then, which dates the one it
+    /// replaced.
+    pub async fn replacements_since(&self, id: &str, since: i64) -> Result<usize, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("replacements since: {e}"));
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT 1 FROM memories m
-                   LEFT JOIN memories old ON old.source_id = m.supersedes AND old.chunk_index = 0
-                  WHERE m.source_id = ?1 AND m.chunk_index = 0 AND m.supersedes IS NOT NULL
-                    AND (m.created_at >= ?2 OR old.last_modified >= ?2)",
+                "WITH RECURSIVE replaced(id) AS (
+                   SELECT ?1
+                   UNION
+                   SELECT m.supersedes FROM replaced
+                     JOIN memories m ON m.source_id = replaced.id AND m.chunk_index = 0
+                     LEFT JOIN memories old
+                       ON old.source_id = m.supersedes AND old.chunk_index = 0
+                    WHERE m.supersedes IS NOT NULL
+                      AND (m.created_at >= ?2 OR old.last_modified >= ?2)
+                 )
+                 SELECT COUNT(*) - 1 FROM replaced",
                 libsql::params![id, since],
             )
             .await
             .map_err(err)?;
-        Ok(rows.next().await.map_err(err)?.is_some())
+        let count: i64 = match rows.next().await.map_err(err)? {
+            Some(row) => row.get(0).map_err(err)?,
+            None => 0,
+        };
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     /// Date every memory this many seconds earlier.

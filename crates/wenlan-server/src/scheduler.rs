@@ -777,6 +777,10 @@ impl wenlan_core::llm_provider::LlmProvider for AmbientBudgetProvider {
         self.inner.backend()
     }
 
+    fn corrects_sentences(&self) -> bool {
+        self.inner.corrects_sentences()
+    }
+
     fn synthesis_token_limit(&self) -> usize {
         self.inner.synthesis_token_limit()
     }
@@ -825,11 +829,11 @@ fn automatic_synthesis_pin(
 }
 
 /// Model calls one automatic phase turn may make. An Emergence turn writes
-/// one new page through steep's new-page path: one call groups the waiting
-/// items, one writes the page. Every other phase keeps the single call.
+/// one new page through steep's new-page path, which says how many it needs.
+/// Every other phase keeps the single call.
 fn automatic_phase_call_budget(phase: wenlan_core::refinery::Phase) -> usize {
     match phase {
-        wenlan_core::refinery::Phase::Emergence => 2,
+        wenlan_core::refinery::Phase::Emergence => wenlan_core::steep_new::NEW_PAGE_MODEL_CALLS,
         _ => 1,
     }
 }
