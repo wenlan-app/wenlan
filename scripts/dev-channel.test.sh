@@ -95,7 +95,7 @@ if printf '%s\n' "\$@" | grep -qx -- -p; then
 fi
 port=\$(printf '%s\n' "\$@" | sed -n 's/^-iTCP:\([0-9]*\)$/\1/p')
 [ -s "$st/\$port" ] || exit 1
-echo "\$port"
+cat "$st/\$port.pid" 2>/dev/null || echo "\$port"
 EOF
   # ps -p <port-pid> -o comm= prints that listener's executable.
   cat >"$fb/ps" <<EOF
@@ -645,6 +645,23 @@ check "a hand-made PR folder keeps its build folder" '[ -d "$(dev "$root")/pr/83
 mkdir -p "$p81/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
+
+# A preview server that ignores a polite stop, and whose pid file an earlier stop
+# removed, is still found by its port and ended. Its program decides, not its number.
+base="$(dev "$root")/pr/77"; mkdir -p "$base/bin"
+python3 -c 'import os, signal, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+os.execv("/bin/sleep", ["sleep", "300"])' & stuck=$!
+/bin/sleep 300 & other=$!
+port=$((7900 + 77)); echo 0.0.9 >"$root/state/$port"; echo "$stuck" >"$root/state/$port.pid"
+echo "$base/bin/wenlan-server" >"$root/state/$stuck.exe"
+echo "$other" >"$base/server.pid"; echo /somewhere/else >"$root/state/$other.exe"
+/bin/sleep 0.5
+run "$root" try-stop 77 >/dev/null 2>&1 || true
+/bin/sleep 0.5
+check "a preview that will not stop is ended, by its program" '! /bin/kill -0 "$stuck" 2>/dev/null && /bin/kill -0 "$other"'
+/bin/kill "$other" 2>/dev/null || true
+rm -rf "$base" "$root/state/$port"* "$root/state/$stuck.exe" "$root/state/$other.exe"
 
 # 19b. The nightly product check: only between 2 and 5 AM, once a day, from
 # main's own copy of the script, on main's build, in the background.

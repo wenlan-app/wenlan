@@ -1055,16 +1055,29 @@ cmd_try_open() {
   try_open "$n"
 }
 
-try_stop_quiet() {
+# This PR's own running servers: the one in server.pid, and the one that holds its port
+# when that file is gone. Only by their program: the file outlives a restart of the
+# Mac, and by then the number may belong to the live service or another preview.
+preview_pids() {
   local base="$DEV_ROOT/pr/$1" pid
-  pid=$(cat "$base/server.pid" 2>/dev/null || true)
-  # Only this PR's own server: the file outlives a restart of the Mac, and
-  # by then the number may belong to the live service or another preview.
-  if [[ $pid =~ ^[0-9]+$ && $(ps -p "$pid" -o comm= 2>/dev/null) == "$base/bin/wenlan-server" ]]; then
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 20); do ps -p "$pid" >/dev/null 2>&1 || break; sleep 0.5; done
-  fi
-  rm -f "$base/server.pid"
+  { cat "$base/server.pid" 2>/dev/null; lsof -w -nP -iTCP:"$(pr_port "$1")" -sTCP:LISTEN -t 2>/dev/null; } | sort -u \
+    | while read -r pid; do
+      [[ $pid =~ ^[0-9]+$ && $(ps -p "$pid" -o comm= 2>/dev/null) == "$base/bin/wenlan-server" ]] && echo "$pid"
+    done || true
+}
+
+# Asked first. One that does not end in ten seconds is ended: it runs on a throwaway
+# copy, and left alone it would hold its port and its folder for good.
+try_stop_quiet() {
+  local signal pids
+  for signal in TERM KILL; do
+    pids=$(preview_pids "$1")
+    [[ -n $pids ]] || break
+    # shellcheck disable=SC2086
+    kill -s "$signal" $pids 2>/dev/null || true
+    for _ in $(seq 1 20); do [[ -n $(preview_pids "$1") ]] || break; sleep 0.5; done
+  done
+  rm -f "$DEV_ROOT/pr/$1/server.pid"
 }
 
 cmd_try_stop() {
