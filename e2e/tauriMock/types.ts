@@ -27,6 +27,10 @@ export type TauriMockPageScenario = {
   readonly saveDaemonVersion?: string;
   /** What Fix now's Claude Code answers for the selected text. */
   readonly fixNowReply?: string;
+  /** The tool Fix now would ask (`get_fix_tool`); Claude Code when not set. */
+  readonly fixTool?: "claude-code" | "codex" | "none" | "held-back" | null;
+  /** Answers `get_fix_tool` gives in turn, the last one from then on; wins over `fixTool`. */
+  readonly fixToolAnswers?: readonly ("claude-code" | "codex" | "none" | "held-back" | null)[];
   /**
    * Page-review readiness and refusals. `supported` drives the daemon-cutover
    * gate; `outcome` forces one answer for the refusals a fixture cannot

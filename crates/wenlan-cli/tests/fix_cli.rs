@@ -75,8 +75,14 @@ fn daemon(
         ),
     ];
     if let Some(fix) = fix {
+        // The tool is named before the fix is sent, and that tool is sent.
+        routes.push((
+            "GET /api/status",
+            json!({ "is_running": true, "fix_tool": "claude-code" }).to_string(),
+        ));
+        routes.push(("GET /api/health", health.clone()));
         routes.push(("GET /api/health", health));
-        routes.push(("POST /api/pages/page_atlas/fix", fix));
+        routes.push(("POST /api/pages/page_atlas/fix?tool=claude-code", fix));
     }
     // The list goes before the read; its rows carry only what lookup needs.
     routes.insert(
@@ -143,7 +149,7 @@ fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
     let requests: Vec<_> = requests.try_iter().collect();
     let (_, body) = requests
         .iter()
-        .find(|(line, _)| line.starts_with("POST /api/pages/page_atlas/fix"))
+        .find(|(line, _)| line == "POST /api/pages/page_atlas/fix?tool=claude-code")
         .expect("the fix was asked for");
     assert_eq!(
         serde_json::from_str::<Value>(body).unwrap()["note"],
