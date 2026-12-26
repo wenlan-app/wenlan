@@ -33,10 +33,11 @@ banner says one brain for you."
 | 5 | You say yes to a decision that replaces nothing, and a close page states the old answer | That page is fixed too | test `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it` |
 | 6 | "Maybe the banner says one brain" is saved, and you did not say yes | No page changes | test `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it` |
 | 7 | You wrote the banner sentence yourself | It stays, with one suggestion under it | test `an_accepted_suggestion_that_was_undone_is_not_made_again` |
-| 8 | The page is locked | It stays, with one suggestion under it, and lookups say it waits | tests `ux_hand_7_a_locked_page_only_gets_a_suggestion`, `ux_find_10_a_page_waits_until_its_suggestion_is_answered` |
+| 8 | The page is locked | It stays, with one suggestion under it | test `ux_hand_7_a_locked_page_only_gets_a_suggestion` |
 | 9 | The new decision still waits for your OK | No page changes until you give it | test `ux_hand_7_a_replacement_waiting_for_an_ok_changes_no_page_until_then` |
 | 10 | You put the old text back | It is back exactly, and the same decision does not change it again | test `ux_hand_7_a_change_that_was_undone_is_not_made_again` |
 | 11 | You settle a new banner on claude.ai, then take it back | It is saved without asking; after you take it back, the old one counts again | test `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back` |
+| 12 | An AI tool looks up a page whose suggestion waits for you | The answer says the page waits, and reading it names the old sentence | test `ux_find_10_a_page_waits_until_its_suggestion_is_answered` |
 
 ## Where it falls short today
 
