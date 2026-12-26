@@ -370,8 +370,8 @@ const STALLED_SECS: i64 = 24 * 60 * 60;
 const STALLED_RUNNING_SECS: i64 = 8 * 60 * 60;
 /// How often the scheduler looks ([`look_for_stall`]).
 pub const STALL_LOOK_SECS: i64 = 10 * 60;
-/// Groups in a row the writer must have failed on, with no page changing, before
-/// what it set aside counts as stuck. One failure is a slow model, not a fault.
+/// Groups the writer must have failed on, with no page changing and no sign
+/// since that it works, before what it set aside counts as stuck. One failure is a slow model, not a fault.
 const STALLED_FAILED_GROUPS: usize = 3;
 const STALL_CLOCK_KEY: &str = "steep_new_automatic_stall_clock_v1";
 
@@ -460,21 +460,28 @@ async fn stuck_material(db: &MemoryDB, since: i64) -> Result<(u64, u64), WenlanE
         .iter()
         .filter(|(id, at)| !set_aside.contains(&(id.as_str(), *at)))
         .count();
-    let failed: Vec<usize> = record
-        .groups
-        .iter()
-        .filter(|group| {
-            group.reason == SteepSetAsideReason::Other
-                && !group.is_from_before()
-                && group.set_aside_at >= since
-        })
-        .map(|group| {
-            let still =
-                |key: &&SetAsideKey| waiting.contains(&(key.item_id.clone(), key.last_modified));
-            group.items.iter().filter(still).count()
-        })
-        .filter(|items| *items > 0)
-        .collect();
+    // Newest first, back to the last sign that the writer works: a text that was
+    // refused for its sources was written, and a group found too short was read.
+    let mut failed: Vec<usize> = Vec::new();
+    let mut reads = false;
+    for group in record.groups.iter().rev() {
+        match group.reason {
+            SteepSetAsideReason::SourcesDidNotMatch => break,
+            SteepSetAsideReason::TooShort => reads = true,
+            SteepSetAsideReason::Other => {
+                if group.is_from_before() || group.set_aside_at < since {
+                    break;
+                }
+                let still = |key: &&SetAsideKey| {
+                    waiting.contains(&(key.item_id.clone(), key.last_modified))
+                };
+                let items = group.items.iter().filter(still).count();
+                if items > 0 && !(reads && group.unread) {
+                    failed.push(items);
+                }
+            }
+        }
+    }
     let failed = if failed.len() < STALLED_FAILED_GROUPS {
         0
     } else {

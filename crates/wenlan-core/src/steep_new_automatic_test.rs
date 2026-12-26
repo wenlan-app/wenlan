@@ -980,7 +980,12 @@ async fn a_model_that_never_answers_is_a_stall_and_its_items_come_back() {
     let late = look_through(&db, now, 9).await;
     let seen = pages_stalled(&db, late).await.unwrap().unwrap();
     assert_eq!((seen.waiting, seen.failed), (0, 3));
-    // It answers again, and a new item brings the others back.
+    // It answers again, though what is new is too short for a page.
+    row(&db, "na_short", "A short line.", "claude-code", now + 5).await;
+    turn(&db, &Scripted::new("I am not sure.", BODY)).await;
+    let later = look_through(&db, late, 9).await;
+    assert_eq!(pages_stalled(&db, later).await.unwrap(), None);
+    // A new item brings the others back.
     row(&db, "na_new", BREAD_2, "claude-code", now + 9).await;
     let model = Scripted::new("TOPIC: Sourdough\nITEMS: na_0, na_new", BODY);
     let done = turn(&db, &model).await.unwrap();
@@ -1005,6 +1010,16 @@ async fn a_writer_that_fails_every_time_is_a_stall() {
             let done = turn(&db, &model).await.unwrap();
             assert_eq!(done.outcome, NewPageOutcome::Failed);
         }
+        // Too little to say in between does not show that writing works.
+        row(
+            &db,
+            &format!("fw_s{tries}"),
+            "A short line.",
+            "claude-code",
+            now,
+        )
+        .await;
+        turn(&db, &Scripted::new("I am not sure.", BODY)).await;
         at = look_through(&db, at, 9).await;
         let seen = pages_stalled(&db, at).await.unwrap();
         assert_eq!(seen.map(|s| (s.waiting, s.failed)), stalled);
