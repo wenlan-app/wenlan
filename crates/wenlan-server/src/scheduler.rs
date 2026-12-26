@@ -777,6 +777,10 @@ impl wenlan_core::llm_provider::LlmProvider for AmbientBudgetProvider {
         self.inner.backend()
     }
 
+    fn corrects_sentences(&self) -> bool {
+        self.inner.corrects_sentences()
+    }
+
     fn synthesis_token_limit(&self) -> usize {
         self.inner.synthesis_token_limit()
     }
