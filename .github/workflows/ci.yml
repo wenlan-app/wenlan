@@ -23,8 +23,9 @@ concurrency:
   # A manual run on main (cache maintenance rebuilding the Windows cache) has
   # its own group, so it never cancels a pending main push run.
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
-  # PRs: cancel superseded pushes to save runner time. main: never cancel, so
-  # every fail-closed differential verification runs to completion. The L6 eval canary has its
+  # PRs: cancel superseded pushes to save runner time. main: never cancel
+  # a started run. GitHub still drops a waiting one when the next PR lands, so
+  # each main run tests the whole tree on Linux (scripts/ci_test_plan.py). The L6 eval canary has its
   # own non-cancelling workflow and never extends this required critical path.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -48,6 +49,7 @@ jobs:
     outputs:
       rust:    ${{ steps.filter.outputs.rust }}
       docs:    ${{ steps.filter.outputs.docs }}
+      ux-spec: ${{ steps.filter.outputs.ux-spec }}
       plugin:  ${{ steps.filter.outputs.plugin }}
       plugin-rust-contract: ${{ steps.filter.outputs.plugin-rust-contract }}
       plugin-version-contract: ${{ steps.filter.outputs.plugin-version-contract }}
@@ -473,6 +475,8 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - 'scripts/pr_open_overlaps.py'
+              - 'scripts/pr_open_overlaps.test.py'
               - 'scripts/release_files_check.py'
               - 'scripts/release_files_check.test.py'
               - 'scripts/root_files_check.py'
@@ -488,8 +492,15 @@ jobs:
               # Without this entry a change to the truth table alone would be
               # measured only on the host that cannot measure that row.
               - 'scripts/release-workflow-contract.test.py'
+              # Named by the UX spec check below.
+              - 'plugin/hooks/test-*.sh'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
+            # Files src/uxSpec.test.ts reads that skip app-frontend. #2008 edited
+            # only these, so no job ran that test and it went red on main.
+            ux-spec:
+              - 'docs/ux/spec.md'
+              - 'plugin/hooks/test-*.sh'
             # The release workflow's shipped contracts. `docs` already routes
             # release.yml and ci.yml to the Ubuntu provenance lane, which runs
             # this suite -- but the Authenticode half of it needs a host that
@@ -1194,6 +1205,7 @@ jobs:
           python3 scripts/ci_native_lane.test.py
           python3 scripts/ci_runner_retry.test.py
           python3 scripts/ci_queue_tested.test.py
+          python3 scripts/merge-queue-watch.test.py
       # Main is fast-forwarded to the commit the merge queue just tested. Fail
       # closed: no passing queue run built on the previous main, or any API
       # error, lists no lane and the push runs every lane.
@@ -1525,8 +1537,8 @@ jobs:
           --sha "${{ github.event.pull_request.base.sha }}"
           --wait-seconds 5400
 
-  # On PRs and main pushes, Rust fmt + lint run only when their exact source
-  # classes changed. Non-Rust changes still get the required aggregate
+  # On PRs and queue entries, Rust fmt + lint run only when their exact source
+  # classes changed; a main push plans both. Non-Rust changes still get the required aggregate
   # `conclusion` without spending runners on Cargo jobs; manual dispatch keeps
   # the full backstop. The fail-open surface is closed by `conclusion`, which
   # explicitly fails if `detect-changes` itself fails.
@@ -2659,16 +2671,13 @@ jobs:
       - name: E2E folder ingest over HTTP (Linux)
         if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: bash scripts/smoke-folder-ingest.sh
-      # Surface smokes ride the non-PR backstop only: each boots its own
-      # daemon (~3-4 min like folder-ingest above), and the ordinary PR lane
-      # holds the sub-20-minute budget from #393. /prove runs them locally
-      # when a PR actually touches the CLI/MCP surface. The Release PR runs
-      # them too, so its canonical-acceptance can stand in for a red main's.
+      # Surface smokes run on PRs because the merge queue skips this job: they
+      # add about three minutes and stay below the longest PR job.
       - name: E2E CLI surface smoke (Linux)
-        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))
+        if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: bash scripts/smoke-cli.sh
       - name: E2E MCP stdio surface smoke (Linux)
-        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))
+        if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: bash scripts/smoke-mcp.sh
 
   linux-integration:
@@ -3366,11 +3375,24 @@ jobs:
           python3 scripts/check-agents-budget.test.py
           python3 scripts/check-agents-budget.py
       - name: PR description check
-        run: python3 scripts/pr_body_check.test.py
+        run: |
+          python3 scripts/pr_body_check.test.py
+          python3 scripts/pr_open_overlaps.test.py
       - name: Release-please files check
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
         run: python3 scripts/root_files_check.test.py
+      # app-frontend runs this test when the app filter matches.
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+      - name: UX spec rules have tests
+        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        run: pnpm install && pnpm vitest run src/uxSpec.test.ts
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
@@ -3460,75 +3482,6 @@ jobs:
       - name: Test the runtime image contracts
         run: python3 scripts/verify-release-runtime-image.test.py
 
-  # Merge-queue fail-fast. `conclusion` is the only required check and it waits
-  # for every job it needs, so a queue entry whose early job failed was only
-  # dropped once the slowest job finished. On merge_group runs this watches the
-  # run's jobs and cancels the run at the first failure; `conclusion` still runs
-  # (see its `if:`) and reports the failure. Not in `conclusion.needs`, which
-  # would make the aggregate wait on its own watcher. Jobs blocked by `needs`
-  # are not listed until they exist, so "every listed job is done" would end the
-  # watch between stages; `conclusion` appearing is the only end-of-run signal.
-  merge-group-fail-fast:
-    name: merge-group-fail-fast
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
-    # Matches the merge queue's 150-minute status-check timeout, so a slow but
-    # green run is never reported with a timed-out watcher.
-    timeout-minutes: 150
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel the run at the first failed job, or once the queue drops it
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.run_id }}
-          REPO: ${{ github.repository }}
-          QUEUE_REF: ${{ github.ref }}
-        run: |
-          # GitHub's bash runs with -e: a transient API error (a 502) must retry
-          # on the next tick, not turn this job red.
-          ref_path="${QUEUE_REF#refs/}"
-          while true; do
-            # When an entry ahead fails, the queue rebuilds every entry behind it
-            # on a new gh-readonly-queue ref and deletes this one. The old run
-            # would otherwise keep testing a base that can no longer land and
-            # hold runners the rebuilt entries are waiting for. Only a definite
-            # 404 counts; any other answer is "could not tell" and waits.
-            status="$(gh api --include "repos/$REPO/git/ref/$ref_path" 2>/dev/null \
-              | sed -n '1{s/^HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p;q;}')" || status=""
-            if [ "$status" = 404 ]; then
-              echo "queue ref $QUEUE_REF is gone; this entry was rebuilt, cancelling run $RUN"
-              if gh api -X POST "repos/$REPO/actions/runs/$RUN/cancel"; then
-                exit 0
-              fi
-            fi
-            rows="$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100&filter=latest" --paginate \
-              --jq '.jobs[] | [.name, (.conclusion // "")] | @tsv')" || { sleep 20; continue; }
-            failed=""
-            conclusion_started=0
-            while IFS=$'\t' read -r name result; do
-              case "$name" in
-                merge-group-fail-fast) ;;
-                conclusion) conclusion_started=1 ;;
-                # A job killed by its own timeout-minutes reports `cancelled`;
-                # nothing else cancels a single job while this watcher runs.
-                *) case "$result" in failure|timed_out|cancelled) failed="$failed$name"$'\n' ;; esac ;;
-              esac
-            done <<<"$rows"
-            # `conclusion` only starts once every needed job is done; cancelling
-            # now would kill the very job that reports the result.
-            if [ "$conclusion_started" = 1 ]; then
-              exit 0
-            fi
-            if [ -n "$failed" ]; then
-              printf 'failed, cancelling run %s:\n%s' "$RUN" "$failed"
-              if gh api -X POST "repos/$REPO/actions/runs/$RUN/cancel"; then
-                exit 0
-              fi
-            fi
-            sleep 20
-          done
-
   # Aggregate gate for branch protection. `if: always()` lets docs-only PRs
   # (where the test matrix skips via detect-changes) report success instead
   # of stalling forever on a never-run required check.
@@ -3566,7 +3519,7 @@ jobs:
   conclusion:
     name: conclusion
     needs: [detect-changes, release-base-proof, fmt, lint, linux-nextest-build, linux-nextest, macos-nextest-build, macos-nextest, test, mcp-platform, canonical-acceptance, linux-integration, contract-integration, rulesync-real-renderer, release-preflight, docs, windows-release-contract, plugin, plugin-rust-contract, npm, relay-check, runtime-image, app-check, app-linux-compile, app-frontend, app-e2e, native-platform-contracts]
-    # merge_group: still run after fail-fast cancels the run so the queue gets the failure; a PR run superseded by a newer push stays cancelled.
+    # merge_group: still run after merge-queue-watch.yml cancels the run so the queue gets the failure; a PR run superseded by a newer push stays cancelled.
     if: always() && (github.event_name == 'merge_group' || !cancelled())
     runs-on: ubuntu-24.04
     permissions:
@@ -3574,8 +3527,10 @@ jobs:
       pull-requests: read
     steps:
       # The PR template asks which intent line a change serves and how it was
-      # verified; the nightly product check reads them. The description is read
-      # fresh, so editing it and re-running this job is enough.
+      # verified; the nightly product check reads them. It also has to name each
+      # older open PR that changes the same files, so two fixes for one problem
+      # meet before either lands. The description is read fresh, so editing it
+      # and re-running this job is enough.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         with:
@@ -3587,7 +3542,12 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
-          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md"
+          # PRs opened before this check (#2007) keep their descriptions.
+          older=""
+          if [ "$PR" -ge 2007 ]; then
+            older="$(python3 scripts/pr_open_overlaps.py --pr "$PR" --numbers)"
+          fi
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" --must-name "$older"
       # Cloud project threads do not run .claude/settings.json hooks, so the
       # local release-please guard never fires for them; this is its CI half.
       - name: PR leaves release-please files alone

@@ -655,6 +655,7 @@ fn a_refused_setup_command_writes_no_config() {
             "GET /api/config",
             &["setup", "--basic", "--config-only"][..],
         ),
+        ("GET /api/config", &["models", "clear"][..]),
     ] {
         let data_root = tempfile::tempdir().unwrap();
         let config = data_root.path().join("config.json");
