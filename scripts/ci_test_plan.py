@@ -110,6 +110,9 @@ DETECT_CONTRACT_INPUTS = {
     # detect-changes.
     "scripts/ci_queue_tested.py",
     "scripts/ci_queue_tested.test.py",
+    # The merge queue watcher; its test runs in detect-changes.
+    ".github/workflows/merge-queue-watch.yml",
+    "scripts/merge-queue-watch.test.py",
     # CI time budget; its tests and the job check run in detect-changes.
     ".github/ci-time-budget.txt",
     ".github/workflows/ci-time-budget.yml",
@@ -473,9 +476,9 @@ def _daily_gate_requirements(
     event_name: str,
     existing: set[str],
 ) -> tuple[bool, bool]:
-    # PRs, merge-queue groups, and ordinary main pushes pay only for gates that
-    # can observe their inputs. Manual, release, and unknown events retain the
-    # full backstop. A full differential fallback remains conservative unless
+    # PRs, merge-queue groups, and platform plans of main pushes pay only for
+    # gates that can observe their inputs. Manual, release, and unknown events,
+    # and the canonical plan of a main push, retain the full backstop. A full differential fallback remains conservative unless
     # every path has an explicit non-Clippy contract owner.
     if event_name not in DIFFERENTIAL_EVENTS:
         return True, True
@@ -1904,10 +1907,25 @@ def _require_filterset_match(command: list[str]) -> None:
     _require_nextest_match(command, label="workspace-lib filterset")
 
 
-def _write_github_output(path: str, plan: object, plan_json: str) -> None:
+# The Linux Rust test jobs a merge queue entry does not repeat. They passed on
+# the PR itself and run again, in full, on the main push after the merge.
+QUEUE_SKIPPED_GATES = (
+    "workspace-lib-required",
+    "linux-integration-required",
+    "contract-integration-required",
+    "canonical-smokes-required",
+)
+
+
+def _write_github_output(
+    path: str, plan: object, plan_json: str, *, queue_entry: bool = False
+) -> None:
     if "\n" in plan_json or "\r" in plan_json:
         raise PlanError("compact plan JSON unexpectedly contains a newline")
     required = required_suite_outputs(plan)
+    if queue_entry:
+        # `rust-ci-required` stays as planned: Windows jobs still need it.
+        required.update(dict.fromkeys(QUEUE_SKIPPED_GATES, False))
     with Path(path).open("a", encoding="utf-8") as output:
         output.write(f"test-plan={plan_json}\n")
         for name, value in required.items():
@@ -1980,16 +1998,29 @@ def _main(argv: list[str]) -> int:
             raise PlanError("changed-files-json is invalid") from error
         if not isinstance(changed_paths, list):
             raise PlanError("changed-files-json must be an array")
-        planner = build_platform_plan if arguments.scope == "platform" else build_plan
+        canonical = arguments.scope == "canonical"
+        event_name = arguments.event_name
+        if canonical and event_name == "push":
+            # The merge queue skips these suites, and GitHub drops a waiting
+            # main run when the next PR lands. A plan from this push's own diff
+            # would leave the dropped run's changes untested, so every main run
+            # tests the whole tree.
+            event_name = "main push"
+        planner = build_plan if canonical else build_platform_plan
         plan = planner(
             changed_paths,
             _load_json_file(arguments.metadata_file),
-            event_name=arguments.event_name,
+            event_name=event_name,
         )
         plan_json = json.dumps(plan, separators=(",", ":"), sort_keys=True)
         print(plan_json)
         if arguments.github_output:
-            _write_github_output(arguments.github_output, plan, plan_json)
+            _write_github_output(
+                arguments.github_output,
+                plan,
+                plan_json,
+                queue_entry=canonical and event_name == "merge_group",
+            )
         return 0
 
     metadata = _cargo_metadata()

@@ -43,7 +43,6 @@ job plugin-rust-contract 10
 job docs 2
 job windows-release-contract 3
 job runtime-image 20
-job merge-group-fail-fast 50
 job native-platform-contracts 3
 job conclusion 1
 job plugin 5

@@ -1923,6 +1923,61 @@ class FailClosedTests(unittest.TestCase):
                 )
                 self.assertEqual(plan["mode"], "full")
 
+    def run_plan_command(self, event_name: str, scope: str, *paths: str) -> dict:
+        with tempfile.TemporaryDirectory() as raw:
+            metadata_path = Path(raw, "metadata.json")
+            metadata_path.write_text(json.dumps(cargo_metadata()), encoding="utf-8")
+            output_path = Path(raw, "output")
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("ci_test_plan.py")),
+                    "plan",
+                    "--scope",
+                    scope,
+                    "--changed-files-json",
+                    json.dumps(paths),
+                    "--metadata-file",
+                    str(metadata_path),
+                    "--event-name",
+                    event_name,
+                    "--github-output",
+                    str(output_path),
+                ],
+                check=True,
+                capture_output=True,
+                cwd=Path(__file__).parent.parent,
+            )
+            lines = output_path.read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+    def test_merge_queue_skips_only_the_linux_rust_test_jobs(self) -> None:
+        path = "crates/wenlan-server/src/routes.rs"
+        pull_request = self.run_plan_command("pull_request", "canonical", path)
+        queue = self.run_plan_command("merge_group", "canonical", path)
+
+        skipped = {
+            "workspace-lib-required",
+            "linux-integration-required",
+            "contract-integration-required",
+            "canonical-smokes-required",
+        }
+        self.assertEqual({pull_request[name] for name in skipped}, {"true"})
+        self.assertEqual(queue, pull_request | dict.fromkeys(skipped, "false"))
+        # Windows and macOS jobs read the platform plan, which stays whole.
+        self.assertEqual(
+            self.run_plan_command("merge_group", "platform", path),
+            self.run_plan_command("pull_request", "platform", path),
+        )
+
+    def test_main_push_tests_the_whole_tree_whatever_changed(self) -> None:
+        # GitHub drops a waiting main run when the next PR lands, so the run
+        # that finishes must cover what the dropped one would have.
+        output = self.run_plan_command("push", "canonical", "README.md")
+
+        self.assertEqual(json.loads(output.pop("test-plan"))["mode"], "full")
+        self.assertEqual(set(output.values()), {"true"})
+
     def test_malformed_metadata_fails_instead_of_emitting_empty_plan(self) -> None:
         with self.assertRaises(PlanError):
             build_plan(
