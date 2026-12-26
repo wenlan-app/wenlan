@@ -185,9 +185,14 @@ class Setup(object):
         return path
 
     def cli_json(self, *args, **kw):
-        out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
-                             cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             universal_newlines=True, timeout=300)
+        for wait in (60, 0):
+            out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
+                                 cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 universal_newlines=True, timeout=300)
+            # A loaded computer answers so; do once what a person is told to do.
+            if out.returncode == 0 or not wait or "Try again in a minute; nothing changed" not in out.stderr:
+                break
+            time.sleep(wait)
         if out.returncode != 0:
             raise RuntimeError("wenlan %s failed: %s" % (" ".join(args), out.stderr.strip()[-300:]))
         return json.loads(out.stdout or "null"), out.stderr

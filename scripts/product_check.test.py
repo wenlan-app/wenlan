@@ -222,6 +222,20 @@ class PageTest(unittest.TestCase):
                 _, data = self.page(out, expect="fresh", posted=True)
                 self.assertEqual(data["worse"], worse)
 
+    def test_a_busy_answer_is_tried_once_more(self):
+        s = pc.Setup.__new__(pc.Setup)
+        s.cli, s.env, s.home = "wenlan", {}, "/"
+        busy = mock.Mock(returncode=1, stdout="", stderr="Wenlan is busy. Try again in a minute; nothing changed.")
+        fine, broken = mock.Mock(returncode=0, stdout="[1]", stderr=""), mock.Mock(returncode=1, stdout="", stderr="no")
+        for answers, tries, works in (([busy, fine], 2, True), ([busy, busy], 2, False), ([broken], 1, False)):
+            with mock.patch.object(pc.subprocess, "run", side_effect=answers) as run, \
+                    mock.patch.object(pc.time, "sleep"):
+                if works:
+                    self.assertEqual(s.cli_json("tool", "list")[0], [1])
+                else:
+                    self.assertRaises(RuntimeError, s.cli_json, "tool", "list")
+                self.assertEqual(run.call_count, tries)
+
     def test_a_release_waits_for_what_got_worse_or_was_not_checked(self):
         checks = {c for x in pc.LINES for c in x["checks"]}
 
