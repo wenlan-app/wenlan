@@ -41,6 +41,7 @@
 //! process, so a restart ends every hold together with the work behind it; a
 //! caller whose token is gone claims again.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -50,7 +51,7 @@ use wenlan_types::steep::{
     SteepCode, SteepCodeAnswer, SteepCodeCheck, SteepSource, SteepWorkItem, STEEP_ACTION_JUDGE,
     STEEP_ACTION_RELEASE, STEEP_ACTION_REWRITE, STEEP_ACTION_STILL_ACCURATE, STEEP_PLAN_JUDGE,
     STEEP_PLAN_NEEDS_YOU, STEEP_PLAN_REVIEW_CARD, STEEP_PLAN_REWRITE, STEEP_REASON_BASIS_CHANGED,
-    STEEP_REASON_CODE_CHANGED, STEEP_REASON_CODE_CHECK,
+    STEEP_REASON_CODE_CHANGED, STEEP_REASON_CODE_CHECK, STEEP_REASON_SOURCE_CHECK,
 };
 use wenlan_types::CodeBasisLocator;
 use wenlan_types::SteepBasis;
@@ -130,6 +131,8 @@ struct Snapshot {
     /// For `code_changed` and `code_check`: the code bases the claim is
     /// about, in the order the claim numbered them.
     code: Vec<CodeSnap>,
+    /// For `source_check`: the sentences the claim asked about.
+    source_check: Option<crate::source_check::SourceQuestions>,
     /// The pages the note relies on, `(page id, version)` as the claim showed
     /// them. A commit lands only while each is still at that version.
     bases: Vec<(String, i64)>,
@@ -148,6 +151,10 @@ struct CodeSnap {
     code_digest: String,
     /// The file was deleted: a commit removes the row instead of settling it.
     deleted: bool,
+}
+
+fn is_judging(reason: &str) -> bool {
+    reason == STEEP_REASON_CODE_CHECK || reason == STEEP_REASON_SOURCE_CHECK
 }
 
 fn is_code_work(reason: &str) -> bool {
@@ -381,7 +388,9 @@ pub struct SteepCommit {
 /// next page.
 pub struct SteepWorklist {
     pub items: Vec<SteepWorkItem>,
+    /// Out-of-date notes; `to_check` counts the `source_check` ones apart.
     pub total: u32,
+    pub to_check: u32,
     pub next_cursor: Option<String>,
 }
 
@@ -448,6 +457,8 @@ pub async fn waiting_page_ids(db: &MemoryDB) -> Result<Vec<String>, WenlanError>
             .map(|(page, _, _)| page.id),
     );
     ids.extend(basis_work(db).await?.into_iter().map(|page| page.id));
+    let checks = db.list_source_check_pages().await?;
+    ids.extend(checks.into_iter().map(|page| page.id));
     Ok(ids)
 }
 
@@ -515,16 +526,30 @@ async fn steep_work(
             work.push((page, STEEP_REASON_BASIS_CHANGED.to_string()));
         }
     }
-    work.sort_by(|(a, _), (b, _)| {
-        b.last_modified
-            .cmp(&a.last_modified)
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let listed: HashSet<String> = work.iter().map(|(page, _)| page.id.clone()).collect();
+    for page in db.list_source_check_pages().await? {
+        if !listed.contains(&page.id) {
+            work.push((page, STEEP_REASON_SOURCE_CHECK.to_string()));
+        }
+    }
+    work.sort_by(|a, b| place(a).cmp(&place(b)));
     Ok(work)
 }
 
-fn cursor_for(page: &crate::pages::Page) -> String {
-    format!("{}|{}", page.last_modified, page.id)
+/// Where a work item stands in the list: out-of-date notes first, then the
+/// ones to check, each newest change first, ties by id.
+fn place((page, reason): &(crate::pages::Page, String)) -> (bool, Reverse<&str>, &str) {
+    let check = reason == STEEP_REASON_SOURCE_CHECK;
+    (
+        check,
+        Reverse(page.last_modified.as_str()),
+        page.id.as_str(),
+    )
+}
+
+fn cursor_for(item: &(crate::pages::Page, String)) -> String {
+    let (check, Reverse(modified), id) = place(item);
+    format!("{modified}|{id}{}", if check { "|check" } else { "" })
 }
 
 /// The notes waiting for steep in `scope`, `limit` at a time after `cursor`.
@@ -546,28 +571,29 @@ pub async fn list_work(
         .into_iter()
         .filter(|(page, _)| scope.matches(page.space.as_deref()) && visible(&page.id))
         .collect();
-    let pages: Vec<&crate::pages::Page> = work.iter().map(|(page, _)| page).collect();
-    let total = u32::try_from(pages.len()).unwrap_or(u32::MAX);
-    // Keyset: newest change first, ties by id, the same order the query uses.
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let to_check = work.iter().filter(|item| place(item).0).count();
+    // Keyset: the first item after the one the cursor names.
     let start = match cursor.and_then(|c| c.split_once('|')) {
-        Some((last_modified, id)) => pages
-            .iter()
-            .position(|page| {
-                page.last_modified.as_str() < last_modified
-                    || (page.last_modified == last_modified && page.id.as_str() > id)
-            })
-            .unwrap_or(pages.len()),
+        Some((last_modified, id)) => {
+            let (id, check) = match id.strip_suffix("|check") {
+                Some(id) => (id, true),
+                None => (id, false),
+            };
+            let last = (check, Reverse(last_modified), id);
+            work.partition_point(|item| place(item) <= last)
+        }
         None => 0,
     };
     let limit = limit.clamp(1, 100);
     let window = &work[start..work.len().min(start + limit)];
     let next_cursor = (start + window.len() < work.len())
-        .then(|| window.last().map(|(page, _)| cursor_for(page)))
+        .then(|| window.last().map(cursor_for))
         .flatten();
     let mut items = Vec::with_capacity(window.len());
     for (page, reason) in window {
         let has_basis = db.page_has_basis(&page.id).await?;
-        let code_work = is_code_work(reason);
+        let code_work = is_code_work(reason) || reason == STEEP_REASON_SOURCE_CHECK;
         let ids = current_source_ids(db, page).await?;
         let source_count: u32 = db
             .get_memory_contents_by_ids(&ids)
@@ -576,10 +602,10 @@ pub async fn list_work(
             .try_into()
             .unwrap_or(u32::MAX);
         // Rewrites check the linked IDs before discarding unavailable text.
-        // Judging code does not require a rewrite.
-        let over_cap = reason != STEEP_REASON_CODE_CHECK && ids.len() > STEEP_SOURCE_CAP;
-        let shared_with_others = reason != STEEP_REASON_CODE_CHECK
-            && !SourcesOutside::read(db, page, &ids).await?.allowed;
+        // Judging does not require a rewrite.
+        let over_cap = !is_judging(reason) && ids.len() > STEEP_SOURCE_CAP;
+        let shared_with_others =
+            !is_judging(reason) && !SourcesOutside::read(db, page, &ids).await?.allowed;
         let needs_you =
             over_cap || shared_with_others || (!code_work && !has_basis && source_count == 0);
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
@@ -610,7 +636,8 @@ pub async fn list_work(
     }
     Ok(SteepWorklist {
         items,
-        total,
+        total: count(work.len() - to_check),
+        to_check: count(to_check),
         next_cursor,
     })
 }
@@ -752,7 +779,22 @@ async fn claim_as(
         _ if holder == SteepHolder::OnDemand && basis_changed(db, &page).await? => {
             STEEP_REASON_BASIS_CHANGED.to_string()
         }
-        _ => return claim_code(db, page, fence, scope, judge_instructions, holder).await,
+        _ => {
+            // Only a caller's own AI tool reads sources.
+            let code = db.list_steep_code_pages().await?.into_iter();
+            let mut code =
+                code.filter(|(_, rewrite, _)| *rewrite > 0 || judge_instructions.is_some());
+            if holder == SteepHolder::OnDemand
+                && !code.any(|(waiting, _, _)| waiting.id == page.id)
+                && db.get_pending_revision_for(&page.id).await?.is_none()
+            {
+                let asked = claim_source_check(db, page.clone(), fence.clone(), scope).await?;
+                if let Some(claim) = asked {
+                    return Ok(claim);
+                }
+            }
+            return claim_code(db, page, fence, scope, judge_instructions, holder).await;
+        }
     };
     let basis_work = stale_reason == STEEP_REASON_BASIS_CHANGED;
 
@@ -788,6 +830,7 @@ async fn claim_as(
         scope: scope.clone(),
         page_stale_reason: page.stale_reason.clone(),
         code: Vec::new(),
+        source_check: None,
         bases: basis_snap,
     };
     let (token, held_until) = hold(db, page_id, holder, snapshot)?;
@@ -1146,6 +1189,7 @@ async fn claim_code(
                 scope: scope.clone(),
                 page_stale_reason: page.stale_reason.clone(),
                 code: snaps,
+                source_check: None,
                 bases: Vec::new(),
             },
         )?;
@@ -1260,6 +1304,7 @@ async fn claim_code(
             scope: scope.clone(),
             page_stale_reason: page.stale_reason.clone(),
             code: snaps,
+            source_check: None,
             bases: Vec::new(),
         },
     )?;
@@ -1283,6 +1328,76 @@ async fn claim_code(
                [{n, answer}]. Do not rewrite the page."
             .into(),
     })
+}
+
+/// Claim a note whose new sentences nobody has checked against their source:
+/// the caller's small model answers one question per sentence.
+async fn claim_source_check(
+    db: &MemoryDB,
+    page: crate::pages::Page,
+    fence: PageFence,
+    scope: &ReadScope,
+) -> Result<Option<SteepClaim>, SteepError> {
+    let Some((asked, questions)) = crate::source_check::claim(db, &page.id).await? else {
+        return Ok(None);
+    };
+    if questions.is_empty() {
+        // Every waiting source is gone or out of reach: nothing to ask.
+        crate::source_check::land(db, &page.id, &asked, &[], "").await?;
+        return Ok(None);
+    }
+    let (token, held_until) = hold(
+        db,
+        &page.id,
+        SteepHolder::OnDemand,
+        Snapshot {
+            fence,
+            version: page.version,
+            stale_reason: STEEP_REASON_SOURCE_CHECK.to_string(),
+            sources: Vec::new(),
+            attached_links: Vec::new(),
+            scope: scope.clone(),
+            page_stale_reason: page.stale_reason.clone(),
+            code: Vec::new(),
+            source_check: Some(asked),
+            bases: Vec::new(),
+        },
+    )?;
+    let code_checks = (1..)
+        .zip(questions)
+        .map(|(n, prompt)| SteepCodeCheck {
+            n,
+            path: String::new(),
+            prompt,
+        })
+        .collect();
+    Ok(Some(SteepClaim {
+        page_id: page.id,
+        title: page.title,
+        plan: STEEP_PLAN_JUDGE,
+        token: Some(token),
+        held_until: Some(held_until),
+        version: page.version,
+        stale_reason: STEEP_REASON_SOURCE_CHECK.to_string(),
+        // The questions carry all the text they need.
+        current_content: String::new(),
+        sources: Vec::new(),
+        code: Vec::new(),
+        judge_instructions: Some(crate::source_check::SYSTEM_PROMPT.to_string()),
+        code_checks,
+        bases: Vec::new(),
+        note: format!(
+            "Nobody has checked this page's new sentences against their sources yet. Put each \
+             check to a small model, one at a time: judge_instructions as the system prompt, the \
+             check's prompt as the user message. Where a reply after the first 3 (test questions) \
+             says backed false, read that check's prompt yourself and answer the second question \
+             below. Pass every reply back unchanged with action judge, as answers [{{n, answer}}], \
+             your second answer as one more entry with the same n. Without it that sentence stays \
+             \"not checked yet\". Do not rewrite the page. A long page is listed again with the \
+             rest of its sentences.\n\nSecond question: {}",
+            crate::source_check::SECOND_PROMPT
+        ),
+    }))
 }
 
 /// A recorded commit, handed back for the same token.
@@ -1514,7 +1629,7 @@ pub async fn commit(
             )))
         }
     }
-    let judging = snapshot.stale_reason == STEEP_REASON_CODE_CHECK;
+    let judging = is_judging(&snapshot.stale_reason);
     if judging != (action == STEEP_ACTION_JUDGE) {
         return Err(SteepError::Invalid(if judging {
             "this claim asks for judgements: pass the answers with action judge".into()
@@ -1574,7 +1689,9 @@ pub async fn commit(
     }
     // The pages the note relies on are still the ones, at the versions, the
     // claim showed. Code claims do not read them.
-    if !is_code_work(&snapshot.stale_reason) && current_bases(db, &page_id).await? != snapshot.bases
+    if !is_code_work(&snapshot.stale_reason)
+        && !judging
+        && current_bases(db, &page_id).await? != snapshot.bases
     {
         release();
         return Err(SteepError::Changed(CHANGED.into()));
@@ -1595,8 +1712,23 @@ pub async fn commit(
     let basis_work = snapshot.stale_reason == STEEP_REASON_BASIS_CHANGED;
 
     if judging {
-        let judged = judge(db, &page_id, &snapshot, answers).await;
+        let judged = match &snapshot.source_check {
+            Some(asked) => {
+                let said: Vec<Vec<&str>> = (1..=asked.questions())
+                    .map(|n| {
+                        let given = answers.iter().filter(|answer| answer.n as usize == n);
+                        given.map(|answer| answer.answer.as_str()).collect()
+                    })
+                    .collect();
+                let by = agent.unwrap_or(STEEP_CONFIRMED_BY);
+                crate::source_check::land(db, &page_id, asked, &said, by).await
+            }
+            None => judge(db, &page_id, &snapshot, answers).await,
+        };
         release();
+        if let Err(WenlanError::Conflict(_)) = judged {
+            return Err(SteepError::Changed(CHANGED.into()));
+        }
         return Ok(SteepCommit {
             page_id,
             outcome: "judged",
