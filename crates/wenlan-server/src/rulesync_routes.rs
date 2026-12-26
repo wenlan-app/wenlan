@@ -3313,7 +3313,8 @@ struct Manifest<Content = Vec<u8>> {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     skill_share_undo: BTreeMap<String, SkillShareUndo>,
     /// The AI tools whose own skill folders held a skill when Bring in took
-    /// it in, by skill name, when there were several.
+    /// it in, by skill name, when there were several; else the one tool a
+    /// skill was shared from, once that share can no longer be undone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     skill_found_in: BTreeMap<String, BTreeSet<String>>,
     /// A person's explicit Keep only answer suppresses automatic re-sharing.

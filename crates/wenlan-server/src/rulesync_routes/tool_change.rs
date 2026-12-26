@@ -1163,13 +1163,10 @@ mod tests {
         f.setup
             .prune_stale_skill_share_undo(&fixture_skill_renderer)
             .unwrap();
-        assert!(!f
-            .setup
-            .load()
-            .unwrap()
-            .unwrap()
-            .skill_share_undo
-            .contains_key("solo"));
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.skill_share_undo.contains_key("solo"));
+        // The Undo is gone; where the person added the skill is not.
+        assert!(manifest.skill_found_in["solo"].contains("claudecode"));
     }
 
     #[test]
