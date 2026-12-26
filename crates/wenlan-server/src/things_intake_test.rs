@@ -86,6 +86,9 @@ impl LlmProvider for Scripted {
     fn backend(&self) -> LlmBackend {
         LlmBackend::Api
     }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
 }
 
 /// Answers once it is let go, so a test can act while a call is waiting.
@@ -1760,8 +1763,7 @@ async fn night_over_read_notes_in(
     night
 }
 
-const SHIPS_ON_TUESDAY: &str =
-    r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The release ships on Wednesday."}]}"#;
+const SHIPS_ON_TUESDAY: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "The release ships on Wednesday."}]}"#;
 
 #[tokio::test]
 async fn a_night_checks_read_notes_only_against_decided_points() {
@@ -1786,7 +1788,7 @@ async fn a_night_checks_read_notes_only_against_decided_points() {
             r#"{"conclusion": []}"#,
         ],
         &[
-            r#"{"contradicted": [{"sentence": 0, "point": 1, "text": "The release ships on Wednesday."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 1, "was": "Tuesday", "now": "Wednesday", "text": "The release ships on Wednesday."}]}"#,
         ],
     );
     dream_with(
@@ -1911,7 +1913,7 @@ async fn a_night_only_proposes_when_the_contradicted_sentence_is_the_persons() {
         &db,
         &found,
         &due,
-        &[r#"{"contradicted": [{"sentence": 1, "point": 0, "text": "I check the release on Wednesday morning."}]}"#],
+        &[r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check the release on Wednesday morning."}]}"#],
     )
     .await;
 
@@ -1982,7 +1984,7 @@ async fn a_read_note_with_no_contradicted_sentence_is_not_written() {
             2,
         ),
         (
-            r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The release ships on Tuesday."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "The release ships on Tuesday."}]}"#,
             1,
         ),
     ] {
@@ -2120,8 +2122,10 @@ async fn an_ai_sentence_with_citations_is_replaced_and_the_others_keep_theirs() 
     assert_eq!(after.citations[0].occurrence, 1);
 }
 
+/// 2026-12-26: a small model answered without a replacement, and 29 sentences
+/// nothing contradicted were deleted from a real library.
 #[tokio::test]
-async fn a_contradicted_ai_sentence_can_be_deleted() {
+async fn a_night_never_deletes_a_sentence() {
     let dir = tempfile::tempdir().unwrap();
     let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
         .await
@@ -2135,20 +2139,26 @@ async fn a_contradicted_ai_sentence_can_be_deleted() {
     )
     .await;
     conversation_read(&db, &due, 0, wenlan_types::SessionReadKind::ReadPage, &note).await;
+    let before = db.get_page(&note).await.unwrap().unwrap();
 
-    night_over_read_notes(
-        &db,
-        &found,
-        &due,
-        &[r#"{"contradicted": [{"sentence": 0, "point": 0, "text": ""}]}"#],
-    )
-    .await;
-
-    let after = db.get_page(&note).await.unwrap().unwrap();
-    assert_eq!(
-        after.content,
-        "The team reviews every change on Monday morning before it goes out."
-    );
+    for rest in [
+        r#""was": "Tuesday", "now": "Wednesday", "text": """#,
+        r#""was": "Tuesday", "now": "Wednesday""#,
+        r#""was": "Tuesday", "now": "Wednesday", "text": "[1]""#,
+    ] {
+        let answer = format!(r#"{{"contradicted": [{{"sentence": 0, "point": 0, {rest}}}]}}"#);
+        night_over_read_notes(&db, &found, &due, &[&answer]).await;
+        let after = db.get_page(&note).await.unwrap().unwrap();
+        assert_eq!(
+            (after.content, after.version),
+            (before.content.clone(), before.version),
+            "{answer}"
+        );
+        let view = wenlan_core::sentences::page_sentences(&db, &note)
+            .await
+            .unwrap();
+        assert!(view.proposals.is_empty(), "{answer}");
+    }
 }
 
 #[tokio::test]
@@ -2202,7 +2212,7 @@ async fn a_proposal_already_waiting_or_refused_is_not_filed_again() {
     )
     .await;
     conversation_read(&db, &due, 0, wenlan_types::SessionReadKind::ReadPage, &note).await;
-    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "text": "I check the release on Wednesday morning."}]}"#;
+    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check the release on Wednesday morning."}]}"#;
 
     night_over_read_notes(&db, &found, &due, &[answer]).await;
     // The same night again, with the same point: nothing new is filed.
@@ -2317,7 +2327,7 @@ async fn a_point_tonights_tidy_evicted_changes_nothing_on_a_read_note() {
         &due,
         &[
             // The newest-read note is asked first.
-            r#"{"contradicted": [{"sentence": 1, "point": 0, "text": "I file mine on the last day."}]}"#,
+            r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "first day", "now": "Wednesday", "text": "I file mine on Wednesday."}]}"#,
             SHIPS_ON_TUESDAY,
         ],
         None,
@@ -2357,9 +2367,8 @@ async fn a_rejected_suggestion_does_not_come_back_under_another_memory() {
     )
     .await;
     conversation_read(&db, &due, 0, wenlan_types::SessionReadKind::ReadPage, &note).await;
-    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "text": "I check the release on Wednesday morning."}]}"#;
-    let reworded =
-        r#"{"contradicted": [{"sentence": 1, "point": 0, "text": "I check it on Wednesday."}]}"#;
+    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check the release on Wednesday morning."}]}"#;
+    let reworded = r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check it on Wednesday."}]}"#;
 
     // mem_0 makes the claim; the suggestion waits.
     let first = Keep(&db, Default::default());
