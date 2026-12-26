@@ -25,7 +25,7 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 | 1 | Two notes about bread timing and one about a bicycle wait to become a page | The page is about bread; the bicycle note keeps waiting | test `an_item_about_something_else_is_left_out_and_keeps_waiting` |
 | 2 | The AI pads two short notes into a long page | It is sent back once, and the shorter text is saved | test `ux_mem_13_a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved` |
 | 3 | A sentence is backed by its first source; the second is about something else | The first is shown as checked, the second is marked | test `ux_who_5_a_weak_source_cited_beside_a_strong_one_is_not_verified` |
-| 4 | A sentence says the opposite of its source, in the same words | It is marked | nightly `weak-source` |
+| 4 | A sentence says the opposite of its source, in the same words, and Steep has run | It is marked | nightly `weak-source` |
 | 5 | An AI tool writes a page none of whose cited sentences its sources back | Nothing is saved, and the tool is told why | test `an_agent_write_whose_citations_its_sources_do_not_back_writes_nothing` |
 | 6 | Codex made the page and Claude Code changed one sentence, then you changed another | Each sentence names its writer; yours names no tool | test `ux_who_9_each_ai_sentence_names_the_tool_that_last_wrote_it` |
 | 7 | An AI tool spoils a page, and you put the earlier version back | The change is named, and the text and source are back | nightly `page-back` |
@@ -36,9 +36,10 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 
 ## Where it falls short today
 
-- Example 4 holds in part: such a sentence says "source not checked yet", and is
-  marked only once an AI model reads its source, which today is when you press
-  Recheck.
+- Example 4 holds once Steep has run: until an AI tool has read the source, such
+  a sentence says "source not checked yet". The nightly check answers as a
+  careful reader would, so it does not show how well a real AI reads. Pages
+  written before this reading existed wait until you press Recheck.
 - Examples 1 and 2 use a scripted stand-in for the AI in their tests. With a real
   AI, new pages were read by hand on a copy of a real library, not every night.
 - Odd pages are listed in the terminal and to AI tools, not in the app.
