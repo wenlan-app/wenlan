@@ -174,8 +174,8 @@ reviewed UI lands switched on; only half-done work hides behind an off switch.
 Revert or fix a merged change the maintainer calls wrong the same day.
 
 Before enqueueing, run `gh api repos/wenlan-app/wenlan/labels/merge-hold --jq .description`.
-"Held until <time>", not yet passed: a release is going out; enqueue after, unless the
-release thread named your PR. If reads keep failing, enqueue and say so.
+"Held until <time>", not yet passed: the last part of a release is running; enqueue
+after it, unless the release thread named your PR. If reads keep failing, enqueue and say so.
 
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
 never update a branch and rerun CI by hand to land it. Queue the Release PR alone and
