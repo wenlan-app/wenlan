@@ -95,12 +95,13 @@ if printf '%s\n' "\$@" | grep -qx -- -p; then
 fi
 port=\$(printf '%s\n' "\$@" | sed -n 's/^-iTCP:\([0-9]*\)$/\1/p')
 [ -s "$st/\$port" ] || exit 1
-echo "\$port"
+cat "$st/\$port.pid" 2>/dev/null || echo "\$port"
 EOF
   # ps -p <port-pid> -o comm= prints that listener's executable.
   cat >"$fb/ps" <<EOF
 #!/usr/bin/env bash
 if [ "\$1" = -p ] && [ -s "$st/\$2.exe" ]; then
+  [ ! -f "$st/\$2.real" ] || /bin/kill -0 "\$2" 2>/dev/null || exit 1
   [ "\${3:-}" = -o ] && cat "$st/\$2.exe"
   exit 0
 fi
@@ -646,6 +647,25 @@ mkdir -p "$p81/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 
+# A preview server whose pid file is gone is still found by its port and stopped. Its
+# program decides, not its number. Where ps cannot run, nothing is touched.
+base="$(dev "$root")/pr/77"; mkdir -p "$base/bin"
+/bin/sleep 300 & lost=$!
+/bin/sleep 300 & other=$!
+port=$((7900 + 77)); echo 0.0.9 >"$root/state/$port"; echo "$lost" >"$root/state/$port.pid"
+echo "$base/bin/wenlan-server" >"$root/state/$lost.exe"
+touch "$root/state/$lost.real"
+echo "$other" >"$base/server.pid"; echo /somewhere/else >"$root/state/$other.exe"
+mv "$root/fake-bin/ps" "$root/state/ps"; printf '#!/bin/sh\nexit 126\n' >"$root/fake-bin/ps"; chmod +x "$root/fake-bin/ps"
+check "without ps a preview is not stopped, and its pid file stays" \
+  '! run "$root" try-stop 77 >/dev/null 2>&1 && [ -s "$base/server.pid" ] && /bin/kill -0 "$lost"'
+mv "$root/state/ps" "$root/fake-bin/ps"
+run "$root" try-stop 77 >/dev/null 2>&1 || true
+/bin/sleep 0.5
+check "a preview without a pid file is found by its port and stopped" '! /bin/kill -0 "$lost" 2>/dev/null && /bin/kill -0 "$other" && [ ! -e "$base/server.pid" ]'
+/bin/kill "$other" 2>/dev/null || true
+rm -rf "$base" "$root/state/$port"* "$root/state/$lost."* "$root/state/$other.exe"
+
 # 19b. The nightly product check: only between 2 and 5 AM, once a day, from
 # main's own copy of the script, on main's build, in the background.
 rm -f "$(dev "$root")/previews.off"
@@ -709,6 +729,30 @@ night="$(dev "$root")/product-check/$(date +%Y-%m-%d)/nightly.log"
 for _ in $(seq 60); do grep -q " page: " "$night" 2>/dev/null && break; /bin/sleep 0.5; done
 check "the real check scripts run as the nightly starts them" \
   'grep -q " page: " "$night" && ls "$root"/home/wenlan-real-copy/product-check/*/setups/fresh.*/.sealed >/dev/null'
+# 19c. The release check: the last release's published build first, then main's, which
+# is told where the first one's results are and gets the marks.
+src="$(dev "$root")/src"
+echo "0.0.9" >"$src/version.txt"
+echo 'import os, sys; sys.exit(os.path.exists("behind"))' >"$src/scripts/release_stop.py"
+cat >"$src/scripts/product-check.sh" <<EOF
+echo "\$*" >>"$root/state/release-check.log"
+out="\$(mktemp -d "$root/state/results.XXXXXX")"
+echo "results: \$out"
+case "\$*" in *"--publish"*) [ -e "$root/state/no-post" ] || echo "success nothing worse since v0.0.9" >"\$out/release" ;; esac
+EOF
+mkdir "$root/state/published" && touch "$root/state/published/wenlan"
+printf '#!/usr/bin/env bash\ntar -czf - -C "%s/state/published" .\n' "$root" >"$root/fake-bin/gh"
+got="$(run "$root" release-check 2>&1)" || true
+log="$root/state/release-check.log"
+check "the release check tries the last release, then main's build against it" \
+  '[ "$(wc -l <"$log")" -eq 2 ] && head -1 "$log" | grep -q -- "--fresh --your-setup --bin .*/last " \
+   && ! head -1 "$log" | grep -q -- --publish \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
+   && grep -q "nothing worse since v0.0.9" <<<"$got"'
+touch "$root/state/no-post"
+check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
+rm "$log"; touch "$src/behind"
+check "a build behind main is not checked for a release" '! run "$root" release-check >/dev/null 2>&1 && [ ! -e "$log" ]'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

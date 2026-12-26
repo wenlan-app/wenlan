@@ -1265,15 +1265,38 @@ impl WenlanClient {
         Ok(read.page.page)
     }
 
-    /// POST /api/pages/{id}/fix as the person. A refusal comes back as its
-    /// code and sentence, so the terminal says what the screen says.
+    /// The tool Fix now would ask (`fix_tool` of `/api/status`:
+    /// `claude-code`, `codex` or `none`, or `None` from a Wenlan before it),
+    /// and whether a `none` is an installed Codex held back by its self-test.
+    pub(crate) async fn fix_tool(&self) -> (Option<String>, bool) {
+        let Ok(status) = self
+            .get_json::<serde_json::Value>("/api/status", false)
+            .await
+        else {
+            return (None, false);
+        };
+        let held_back = status["fix_codex_held_back"].as_bool().unwrap_or(false);
+        (status["fix_tool"].as_str().map(str::to_string), held_back)
+    }
+
+    /// POST /api/pages/{id}/fix as the person, saying which tool the
+    /// terminal named (`tool`); without one only Claude Code is asked. A
+    /// refusal comes back as its code and sentence, so the terminal says
+    /// what the screen says.
     pub(crate) async fn fix_page_range_as_person(
         &self,
         id: &str,
         req: &wenlan_types::requests::FixPageRangeRequest,
+        tool: Option<&str>,
     ) -> Result<std::result::Result<wenlan_types::responses::FixPageRangeResponse, FixRefusal>>
     {
-        let path = format!("/api/pages/{}/fix", page_id_in_path(id)?);
+        let mut path = format!("/api/pages/{}/fix", page_id_in_path(id)?);
+        if let Some(tool) = tool {
+            path.push_str(&format!(
+                "?{}={tool}",
+                wenlan_types::requests::FIX_TOOL_QUERY
+            ));
+        }
         let request = self
             .person_request_here(reqwest::Method::POST, &path)
             .await?
@@ -1292,6 +1315,7 @@ impl WenlanClient {
         let refusal = serde_json::from_str::<FixRefusal>(&body).unwrap_or(FixRefusal {
             code: None,
             error: daemon_error_message(&body),
+            tool: None,
         });
         Ok(Err(refusal))
     }
@@ -3197,6 +3221,9 @@ pub(crate) struct FixRefusal {
     pub code: Option<String>,
     #[serde(default)]
     pub error: String,
+    /// The tool that was asked, when the daemon says (`claude-code`, `codex`).
+    #[serde(default)]
+    pub tool: Option<String>,
 }
 
 /// A page id that is safe in a URL path.

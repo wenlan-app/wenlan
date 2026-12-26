@@ -13,6 +13,8 @@ pub const KNOWLEDGE_TOO_BROAD: &str =
     "memory_type \"knowledge\" is too broad to store; pass fact, lesson, or gotcha";
 /// `supersedes` names a memory that is not there.
 pub const SUPERSEDES_UNKNOWN: &str = "No memory has the id given in supersedes, so nothing was saved. Find the right id with recall, or leave supersedes out to save this as a new memory.";
+/// A saved decision asked to take the place of one that no longer stands.
+pub const CANNOT_REPLACE: &str = "The decision is already saved, but it was not linked: the memory given in supersedes was forgotten, replaced or not accepted yet, or the saved copy is not a decision that can replace it. Use recall to find what stands now, and save again with that id only if the new decision replaces it.";
 /// A save the person did not ask for (UX-WHO-12) that is not a decision, or
 /// carries none of their own words.
 pub const UNASKED_NEEDS_THEIR_WORDS: &str = "Only a decision the user settled can be saved without being asked. Pass memory_type \"decision\" and, in said, the line where they settled it (speaker \"you\"). Nothing was saved.";
@@ -47,6 +49,7 @@ pub fn for_tools(reason: &str) -> Option<String> {
         TOO_SHORT,
         KNOWLEDGE_TOO_BROAD,
         SUPERSEDES_UNKNOWN,
+        CANNOT_REPLACE,
         UNASKED_NEEDS_THEIR_WORDS,
         UNASKED_IN_SHARED_SPACE,
     ]

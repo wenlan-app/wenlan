@@ -62,12 +62,12 @@ If present but the local runtime is down:
 
 ```bash
 export PATH="$HOME/.wenlan/bin:$PATH"
-wenlan setup --basic 2>/dev/null || true
 wenlan background on
 ```
 
-`wenlan setup --basic` is idempotent. `wenlan background on` starts the
-managed background process.
+This starts Wenlan in the background and keeps its settings as they are. Do not
+run `wenlan setup --basic` here: older versions erase a saved API key, local
+model and Steep choice.
 
 Once the daemon answers, run `wenlan setup --finish`: it also turns tool
 sync on and brings the person's AI-tool setup in, then prints a short report.

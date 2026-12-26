@@ -81,6 +81,20 @@ describe("ThisSentence", () => {
     await waitFor(() => expect(recheckPageSentence).toHaveBeenCalledWith("page-1", "h3"));
   });
 
+  it("UX-WHO-4: a sentence nobody has read the source of can be rechecked, and an unread source is never called backed", async () => {
+    renderIt(sentence({ evidence: "unevaluated", weak: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI to recheck" }));
+    expect(await screen.findByText(/^Not checked:/)).toBeTruthy();
+    expect(screen.queryByText("Rechecked. Its source backs it.")).toBeNull();
+  });
+
+  it("UX-WHO-4: a recheck whose source is gone says so, not to try again", async () => {
+    vi.mocked(recheckPageSentence).mockRejectedValue(new Error("source_requires_review: cited source missing"));
+    renderIt(sentence());
+    fireEvent.click(screen.getByRole("button", { name: "Ask AI to recheck" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Can't recheck: this page can no longer use its source. Press Not right to fix the sentence.");
+  });
+
   it("UX-WHO-3: 「不對」 lets the person fix it themselves", () => {
     const { onFixMyself } = renderIt(sentence());
     fireEvent.click(screen.getByRole("button", { name: "Not right" }));

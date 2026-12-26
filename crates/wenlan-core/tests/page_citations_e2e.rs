@@ -112,7 +112,7 @@ async fn distill_emits_verified_citations() {
     let page = db.get_page(&page_id).await.unwrap().unwrap();
     assert_eq!(page.citations.len(), 2, "citations: {:?}", page.citations);
     assert!(
-        page.citations.iter().all(|c| c.status == "verified"),
+        page.citations.iter().all(|c| c.shares_words()),
         "both claims closely paraphrase their cited source: {:?}",
         page.citations
     );
@@ -177,7 +177,7 @@ async fn unmatched_claim_unverified() {
         .iter()
         .find(|c| c.marker == 2)
         .expect("marker 2 citation present");
-    assert_eq!(verified.status, "verified");
+    assert!(verified.shares_words());
     let unverified = page
         .citations
         .iter()

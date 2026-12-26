@@ -24,7 +24,13 @@
 #                  `product-check/nightly` commit status on the commit given by
 #                  --sha (the build that was checked; default: this checkout's HEAD),
 #                  which the daily alarm (.github/workflows/product-check.yml)
-#                  looks for
+#                  looks for. What it found is a second status, product-check/found:
+#                  a failure while any line is broken or worse than last time
+#   --since VERSION DIR TIME
+#                  for a release (scripts/dev-channel.sh release-check): DIR holds this
+#                  check's results on the build of VERSION, the last release, made at
+#                  TIME (YYYYmmdd-HHMMSS). With --publish, a third status says whether
+#                  a promise got worse since: product-check/release
 #   --web-from DIR a checkout whose node_modules holds Playwright: each
 #                  setup's web screens (served by its own daemon from --bin) are
 #                  then walked. Without it, the web_* journeys are unchecked
@@ -53,7 +59,7 @@ set -euo pipefail
 umask 077 # the results and copies are for this user only
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
+FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0; SINCE=()
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
@@ -64,7 +70,8 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,46p' "$0"; exit 0 ;;
+    --since) SINCE=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
+    -h|--help) sed -n '4,53p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -88,6 +95,15 @@ case "$(uname -s)" in
 esac
 python3 "$REPO/scripts/real-data-copy-seal.py" apart "$REAL_DATA" "$HOME/wenlan-real-copy"
 mkdir -p "$HOME/wenlan-real-copy/product-check"
+# One run at a time: they share ports, and each copies the whole library.
+RUNNING="$HOME/wenlan-real-copy/product-check/running"
+if ! (set -C; echo $$ >"$RUNNING") 2>/dev/null; then
+  if kill -0 "$(cat "$RUNNING")" 2>/dev/null; then
+    echo "refusing: another product check is running (process $(cat "$RUNNING")); if it is not, remove $RUNNING" >&2; exit 1
+  fi
+  echo $$ >"$RUNNING"
+fi
+trap 'rm -f "$RUNNING"' EXIT
 # A new folder each run, so nothing already on disk is read as tonight's or
 # written over: mkdir without -p fails on one that exists.
 OUT="$HOME/wenlan-real-copy/product-check/$(date +%Y%m%d-%H%M%S)-$RANDOM"
@@ -236,7 +252,7 @@ if ((YOURS)); then
   EXPECT="${EXPECT:+$EXPECT,}your-setup"
   copy="$SCRATCH/your-setup"
   mkdir -p "$copy"
-  trap 'remove_setup "$copy"' EXIT
+  trap 'remove_setup "$copy"; rm -f "$RUNNING"' EXIT
   if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" >"$OUT/copy.out" 2>>"$LOGF"; then
     cat "$OUT/copy.out" >>"$LOGF"
     # Its last line is the copy it just made: never the folder's "last" one.
@@ -248,7 +264,7 @@ if ((YOURS)); then
 fi
 
 python3 "$REPO/scripts/product_check.py" page --out "$OUT" --expect "$EXPECT" \
-  --catches "$REPO/scripts/product_check_catches.json" >/dev/null
+  --catches "$REPO/scripts/product_check_catches.json" ${SINCE[@]+"${SINCE[@]}"} >/dev/null
 log "page: $OUT/scorecard.md"
 # Astra (through Codex) adds look-and-wording notes to the page; never a pass or fail.
 if ((JUDGE)); then
@@ -287,6 +303,13 @@ sys.exit(0 if p.get("title") == "Nightly product check" and p.get("space") == "w
 tried = c["true"] + c["partly"] + c["not yet"]
 print(("%d true, %d partly, %d not yet, %d unchecked" % (c["true"], c["partly"], c["not yet"], c["unchecked"]))
       + ("; not run: " + ", ".join(m) if m else "") + ("" if tried else "; nothing was checked"))' "$OUT/scorecard.json")"
+  # Whether it ran, and what it found, are two marks: a night that ran and found
+  # promises broken is never all green.
+  found="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
+print((("worse: " + ", ".join(d["worse"]) + "; ") if d["worse"] else "")
+      + ("broken: " + ", ".join(d["broken"]) if d["broken"] else "nothing broken"))' "$OUT/scorecard.json")"
+  found_state=success
+  case "$found" in worse:*|broken:*) found_state=failure ;; esac
   # A night that missed a setup or checked nothing is a failure, never a green mark.
   state=success
   case "$desc" in *"not run:"*|*"nothing was checked"*) state=failure ;; esac
@@ -295,10 +318,23 @@ print(("%d true, %d partly, %d not yet, %d unchecked" % (c["true"], c["partly"],
   for g in /opt/homebrew/bin/gh /usr/local/bin/gh; do
     [[ -z $GH && -x $g ]] && GH=$g
   done
+  # Whether the next release may go out (scripts/release_stop.py reads it).
+  post_release_mark() {
+    local mark
+    ((${#SINCE[@]})) || return 0
+    mark="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["release"]
+print("success" if r["green"] else "failure", r["text"])' "$OUT/scorecard.json")" || return 1
+    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="${mark%% *}" \
+      -f context=product-check/release -f description="${mark#* }" >>"$LOGF" 2>&1 \
+      && echo "$mark" >"$OUT/release"
+  }
   if [[ -n $sha && -n $GH ]]; then
-    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
-      -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
-      && log "published: commit status on $sha" || log "could not post the commit status (the daily alarm will say so)"
+    # What it found goes first: without it the night counts as missed.
+    "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$found_state" \
+      -f context=product-check/found -f description="${found:0:140}" >>"$LOGF" 2>&1 \
+      && "$GH" api -X POST "repos/wenlan-app/wenlan/statuses/$sha" -f state="$state" \
+        -f context=product-check/nightly -f description="$desc" >>"$LOGF" 2>&1 \
+      && post_release_mark && touch "$OUT/posted" && log "published: commit statuses on $sha" || log "could not post the commit status (the daily alarm will say so)"
   else
     log "no gh or no commit: the daily alarm will say the check did not run"
   fi

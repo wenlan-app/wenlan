@@ -55,6 +55,15 @@ fn plugin_setup_repairs_stale_daemon_versions() {
                 "/setup missing stale-daemon repair contract: {needle}"
             );
         }
+        let stopped = text
+            .split("If present but the local runtime is down:")
+            .nth(1)
+            .and_then(|rest| rest.split("```").nth(1))
+            .expect("the commands for a stopped runtime");
+        assert!(
+            !stopped.contains("wenlan setup"),
+            "starting a stopped runtime must not rerun setup: older CLIs erase saved settings"
+        );
         assert!(
             !text.contains("wenlan install"),
             "/setup should use `wenlan background on`, not `wenlan install`"

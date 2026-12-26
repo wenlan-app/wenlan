@@ -838,8 +838,6 @@ pub struct UpdateConfigRequest {
     pub clipboard_enabled: Option<bool>,
     #[serde(default)]
     pub screen_capture_enabled: Option<bool>,
-    #[serde(default)]
-    pub remote_access_enabled: Option<bool>,
     /// Surface for opening links: `app` or `web`. Omitted preserves; `""` clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_in: Option<String>,
@@ -1136,6 +1134,14 @@ pub struct RestorePageVersionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_asked: Option<String>,
 }
+
+/// The query parameter of `POST /api/pages/{id}/fix` that says which tool
+/// the person was shown: `claude-code`, `codex` or `none` (the `fix_tool`
+/// of `/api/status`). Only with it may the fix be asked of Codex, where
+/// Claude Code is not used; a tool other than the one shown is never asked.
+/// Without it the fix is asked of Claude Code alone. A query parameter, so a
+/// Wenlan from before it ignores it.
+pub const FIX_TOOL_QUERY: &str = "tool";
 
 /// Body for `POST /api/pages/{id}/fix`: the person selected a stretch of
 /// the page in the app and asks the person's own Claude Code to rewrite it

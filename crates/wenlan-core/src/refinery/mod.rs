@@ -5082,7 +5082,7 @@ mod tests {
             !page.citations.is_empty(),
             "re-distill must persist the per-claim citation map, not leave it empty"
         );
-        assert_eq!(page.citations[0].status, "verified");
+        assert!(page.citations[0].shares_words());
         assert!(!page.citations[0].historical);
 
         let changelog_raw = db.get_page_changelog("page_stale").await.unwrap();

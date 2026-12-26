@@ -7398,12 +7398,10 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
         "E2E MCP stdio surface smoke (Linux)",
     ] {
         if job_step(&ci, "canonical-acceptance", step_name).and_then(|step| step["if"].as_str())
-            != Some(
-                "needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))",
-            )
+            != Some("needs.detect-changes.outputs.canonical-smokes-required == 'true'")
         {
             violations.push(format!(
-                "Canonical acceptance surface smoke {step_name} is not backstop-and-Release-PR-only and planner-gated"
+                "Canonical acceptance surface smoke {step_name} is not planner-gated on every event"
             ));
         }
     }

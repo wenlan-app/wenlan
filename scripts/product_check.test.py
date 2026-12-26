@@ -6,6 +6,7 @@ The journeys themselves run against a real scratch daemon (scripts/product-check
 --fresh); these tests cover what decides the page and the alarm.
 """
 
+import glob
 import json
 import os
 import re
@@ -14,9 +15,14 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import product_check as pc  # noqa: E402
 import product_check_alarm as alarm  # noqa: E402
+
+
+def setUpModule():
+    pc.wait_until = lambda check, seconds=180: check()  # nothing here changes by waiting
 
 
 def write_run(out, setup, **statuses):
@@ -37,7 +43,7 @@ class ProductInventoryTest(unittest.TestCase):
     def cli_json(self, *args):
         if args[0] == "tool":
             return self.rules, ""
-        return ({"skills": []} if args[1] == "scan" else self.data), ""
+        return ({"skills": getattr(self, "scan", [])} if args[1] == "scan" else self.data), ""
 
     def status(self, sync=False):
         if sync:
@@ -74,9 +80,14 @@ class ProductInventoryTest(unittest.TestCase):
         linked = {"kept_shared": True, "pages": [dict(pages, confirmer="person")]}
         self.rules = {"text": "# Rules\nPage line\nMine\nOld line\n", "origins": [None, pages, wrote, linked]}
         status, summary, proof = pc.rules_from_you(self)
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of 3 shared rule lines were made from Wenlan's own pages", summary)
+        self.assertEqual(proof, ["  Page line"])
+        self.rules["origins"][1] = {"proposer": "codex", "confirmer": "wenlan"}
+        status, summary, proof = pc.rules_from_you(self)
         self.assertEqual(status, pc.PARTLY)
         self.assertIn("2 of 3 shared rule lines", summary)
-        self.assertEqual(proof, ["  Page line (proposed by Wenlan pages)", "  Old line (proposed by unknown)"])
+        self.assertEqual(proof, ["  Page line (proposed by codex)", "  Old line (proposed by unknown)"])
         self.rules = {"text": "A\nB\nC\n", "origins": [wrote, confirmed, on_a_page]}
         self.assertIn("every shared rule line", pc.rules_from_you(self)[1])
         self.rules["origins"].pop()
@@ -92,6 +103,9 @@ class ProductInventoryTest(unittest.TestCase):
         self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
         self.shared.update(delivered=["codexcli"], leftOut=["claudecode"])
         self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        for size, status in (({"tooLarge": True}, pc.TRUE), ({}, pc.NOT_YET)):  # too large to share, by design
+            self.scan = [dict(size, name="big")]
+            self.assertEqual(pc.every_tool(self)[0], status)
         self.data["tools"].remove("claudecode")
         self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
 
@@ -131,7 +145,7 @@ class TypedYesTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
-    def page(self, out, expect="", catches=None):
+    def page(self, out, expect="", catches=None, posted=False):
         cpath = None
         if catches is not None:
             cpath = os.path.join(out, "catches.txt")
@@ -142,7 +156,10 @@ class PageTest(unittest.TestCase):
         with open(os.path.join(out, "scorecard.md")) as f:
             md = f.read()
         with open(os.path.join(out, "scorecard.json")) as f:
-            return md, json.load(f)
+            data = json.load(f)
+        if posted:
+            open(os.path.join(out, "posted"), "w").close()
+        return md, data
 
     def test_missing_setup_is_named(self):
         with tempfile.TemporaryDirectory() as out:
@@ -160,6 +177,128 @@ class PageTest(unittest.TestCase):
             md, data = self.page(out, expect="fresh,your-setup")
             self.assertEqual(data["missing_setups"], ["your-setup"])
             self.assertIn("**Could not run on: your-setup.**", md)
+
+    def test_broken_on_one_setup_is_broken_and_a_private_line_decides_alone(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", keys=pc.TRUE, every_tool=pc.TRUE, team_reach=pc.TRUE)
+            write_run(out, "your-setup", keys=pc.NOT_YET, every_tool=pc.TRUE)
+            _, data = self.page(out, expect="fresh,your-setup")
+            self.assertEqual({r["id"]: r["status"] for r in data["lines"]}["keys"], pc.NOT_YET)
+            self.assertEqual(data["broken"], ["keys"])
+        rows = [{"id": "keys", "status": pc.NOT_YET}, {"id": "every-tool", "status": pc.TRUE}]
+        self.assertEqual(pc.strict(rows), pc.NOT_YET)
+        self.assertEqual(pc.strict([dict(rows[0], id="spreads"), rows[1]]), pc.PARTLY)
+
+    def test_only_what_got_worse_since_the_last_published_try_is_new(self):
+        with tempfile.TemporaryDirectory() as nights:
+            for night, seen in (("1", {"keys": pc.TRUE, "every_tool": pc.NOT_YET}),
+                                ("2", {"keys": pc.UNCHECKED, "every_tool": pc.NOT_YET}),
+                                ("2-by-hand", {"keys": pc.NOT_YET, "every_tool": pc.TRUE}),
+                                ("3", {"keys": pc.NOT_YET, "every_tool": pc.NOT_YET})):
+                out = os.path.join(nights, night)
+                os.mkdir(out)
+                write_run(out, "fresh", **seen)
+                by_hand = night.endswith("hand")
+                md, data = self.page(out, expect="fresh", posted=not by_hand)
+                if not by_hand:
+                    self.assertEqual(data["worse"], ["keys"] if night in "23" else [])
+            self.assertIn("**Worse than last time:**", md)
+
+    def test_one_broken_check_shows_through_a_line_where_another_is_fine(self):
+        with tempfile.TemporaryDirectory() as nights:
+            for night, edit in (("1", pc.TRUE), ("2", pc.NOT_YET)):
+                out = os.path.join(nights, night)
+                os.mkdir(out)
+                write_run(out, "fresh", add_rule=pc.TRUE, edit_rule=edit)
+                _, data = self.page(out, expect="fresh", posted=True)
+            self.assertEqual((data["broken"], data["worse"]), (["spreads"], ["spreads"]))
+
+    def test_a_check_that_stops_running_is_worse_once_and_goes_by_its_name(self):
+        with tempfile.TemporaryDirectory() as nights:
+            for night, status, worse in (("1", pc.TRUE, []), ("2", pc.UNCHECKED, ["web_back_once"]), ("3", pc.UNCHECKED, [])):
+                out = os.path.join(nights, night)
+                os.mkdir(out)
+                write_run(out, "fresh", keys=pc.TRUE, web_back_once=status)
+                _, data = self.page(out, expect="fresh", posted=True)
+                self.assertEqual(data["worse"], worse)
+
+    def test_a_busy_answer_is_tried_once_more(self):
+        s = pc.Setup.__new__(pc.Setup)
+        s.cli, s.env, s.home = "wenlan", {}, "/"
+        busy = mock.Mock(returncode=1, stdout="", stderr="Wenlan is busy. Try again in a minute; nothing changed.")
+        fine, broken = mock.Mock(returncode=0, stdout="[1]", stderr=""), mock.Mock(returncode=1, stdout="", stderr="no")
+        for answers, tries, works in (([busy, fine], 2, True), ([busy, busy], 2, False), ([broken], 1, False)):
+            with mock.patch.object(pc.subprocess, "run", side_effect=answers) as run, \
+                    mock.patch.object(pc.time, "sleep"):
+                if works:
+                    self.assertEqual(s.cli_json("tool", "list")[0], [1])
+                else:
+                    self.assertRaises(RuntimeError, s.cli_json, "tool", "list")
+                self.assertEqual(run.call_count, tries)
+
+    def test_a_release_waits_for_what_got_worse_or_was_not_checked(self):
+        checks = {c for x in pc.LINES for c in x["checks"]}
+
+        def runs(**changed):
+            out = []
+            for setup in ("fresh", "your-setup"):
+                mine = {c: {"status": pc.TRUE} for c in checks if pc.ONE_SETUP.get(c, setup) == setup
+                        and not (c in pc.TEAM_ONLY and setup != "fresh")}
+                mine.update({c: x for c, x in changed.get(setup.replace("-", "_"), {}).items()})
+                out.append({"setup": setup, "journeys": mine})
+            return out
+
+        def stops(now, then, nights=None):
+            return pc.since_release(now, ["fresh", "your-setup"], then, nights or {})
+
+        partly, unchecked = {"status": pc.PARTLY}, {"status": pc.UNCHECKED}
+        # Lines without a check stop nothing, and a flaw the last release had is not new.
+        self.assertEqual(stops(runs(), runs()), ([], []))
+        self.assertEqual(stops(runs(fresh={"asks": partly}), runs(fresh={"asks": partly})), ([], []))
+        self.assertEqual(stops(runs(fresh={"keys": partly}), runs()), (["keys"], []))
+        self.assertEqual(stops(runs(fresh={"keys": unchecked}), runs()), ([], ["keys"]))
+        nowhere = {"fresh": {"keys": unchecked}, "your_setup": {"keys": unchecked}}
+        self.assertEqual(stops(runs(**nowhere), runs(**nowhere)), ([], ["keys"]))
+        self.assertEqual(stops(runs(fresh={"keys": unchecked}), runs(fresh={"keys": unchecked})), ([], []))
+        # A check that is gone, or a flaw with nothing to compare it with, is not a pass.
+        self.assertEqual(stops([dict(r, journeys={c: j for c, j in r["journeys"].items() if c != "keys"})
+                                for r in runs()], runs()), ([], ["keys"]))
+        self.assertEqual(stops(runs(fresh={"keys": partly}), runs(fresh={"keys": unchecked})), ([], ["keys"]))
+        self.assertIn("real-answers", stops(runs()[:1], runs())[1])
+        # The last release could not open the newer library: the nights before it say how it did.
+        self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1], {"your-setup": {"keys": partly}}), ([], []))
+        self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1],
+                               {"your-setup": {"keys": {"status": pc.TRUE}}}), (["keys"], []))
+        # A web-only past problem belongs to no promise.
+        self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
+
+    def test_the_release_mark_fits_and_tells_long_lists_apart(self):
+        self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))
+        self.assertEqual(pc.release_mark(["keys"], ["asks"], "v1.0.0"),
+                         (False, "1 worse: keys; 1 not checked: asks since v1.0.0"))
+        many = ["a-long-line-id-%d" % i for i in range(12)]
+        texts = {pc.release_mark(many[:11] + [x], [], "v1.0.0")[1] for x in many[10:]}
+        self.assertEqual(len(texts), 2)
+        self.assertTrue(all(len(x) <= 140 and x.endswith(" since v1.0.0") for x in texts))
+
+    def test_fewer_right_answers_is_worse(self):
+        with tempfile.TemporaryDirectory() as nights:
+            os.mkdir(os.path.join(nights, "0"))
+            for name in ("posted", "scorecard.json"):  # a night cut off while it wrote stops no later one
+                open(os.path.join(nights, "0", name), "w").close()
+            for night, score, asked in (("1", 0, 8), ("2", -9, 9), ("3", -11, 14), ("4", -13, 15), ("5", 0, 3), ("6", -1, 4)):
+                out = os.path.join(nights, night)
+                os.mkdir(out)
+                write_run(out, "your-setup", real_answers=pc.PARTLY if score else pc.TRUE)
+                path = os.path.join(out, "your-setup.json")
+                with open(path) as f:
+                    run = json.load(f)
+                run["journeys"]["real_answers"].update(score=score, asked=asked)
+                with open(path, "w") as f:
+                    json.dump(run, f)
+                _, data = self.page(out, expect="your-setup", posted=True)
+                # New questions on the third night may miss more: that is not worse.
+                self.assertEqual(data["worse"], ["real-answers"] if night in "24" else [])
 
     def test_team_line_counts_only_the_setup_that_ran_it(self):
         # The copy of a real setup never gets a team, so it does not run the team checks.
@@ -229,6 +368,24 @@ class PageTest(unittest.TestCase):
         self.assertEqual({line["promise"] for line in pc.LINES}, {i for i, _ in said})
         self.assertEqual(re.findall(r"^- `([a-z-]+)` ", spec, re.M), [x["story"] for x in pc.STORIES])
         self.assertLessEqual({i for x in pc.STORIES for i in x["lines"]}, {line["id"] for line in pc.LINES})
+
+    def test_each_example_of_a_requirement_names_a_check_that_exists(self):
+        root = os.path.dirname(HERE)
+        pages = [p for p in glob.glob(os.path.join(root, "docs", "product", "*.md")) if not p.endswith("README.md")]
+        rust = "".join(open(p, encoding="utf-8").read() for p in
+                       glob.glob(os.path.join(root, "crates", "**", "*.rs"), recursive=True))
+        for page in pages:
+            with open(page, encoding="utf-8") as f:
+                rows = re.findall(r"^\| \d+ \|.*\| ([^|]+) \|$", f.read(), re.M)
+            self.assertTrue(rows, page)
+            for row in rows:
+                named = re.findall(r"(nightly|test) `([\w-]+)`", row)
+                self.assertTrue(named or row == "Not checked", row)
+                for kind, name in named:
+                    if kind == "nightly":
+                        self.assertIn(name, [line["id"] for line in pc.LINES if line["checks"]])
+                    else:
+                        self.assertIn("fn %s(" % name, rust)
 
     def test_a_promise_is_kept_only_when_every_line_was_checked(self):
         with tempfile.TemporaryDirectory() as out:
@@ -499,6 +656,8 @@ class NeedYouTest(unittest.TestCase):
     def test_a_scope_edit_or_a_second_skill_from_the_same_author_is_not_yet(self):
         edit = {"kind": "tool_edit", "card": {"reason_code": "scope_edit", "reason": "Kept for this tool."}}
         self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.NOT_YET)
+        edit["card"]["leaves_shared"] = [".claude/CLAUDE.md"]  # a shared line changed by hand asks on purpose
+        self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.PARTLY)
         status, summary, _ = pc.need_you(Waiting([proposal("a", "codex"), proposal("b", "codex")]))
         self.assertEqual(status, pc.NOT_YET)
         self.assertIn("1 of 2", summary)
@@ -648,6 +807,18 @@ class AlarmTest(unittest.TestCase):
                                self.NOW)
         self.assertFalse(ok)
         self.assertIn("your-setup", msg)
+
+    def test_something_newly_broken_alarms_and_a_known_gap_does_not(self):
+        since = alarm.iso(self.NOW - 30 * 3600)
+
+        def found(desc):
+            return alarm.newly_broken([dict(self.status(5, desc), context=alarm.FOUND)], since)
+        self.assertEqual(found("worse: keys; broken: keys, spreads"), "worse: keys; broken: keys, spreads")
+        self.assertIsNone(found("broken: spreads"))
+        self.assertIsNone(alarm.newly_broken([self.status(5)], since))
+        nights = [dict(self.status(h, d), context=alarm.FOUND) for h, d in ((29, "worse: keys"), (5, "nothing broken"))]
+        self.assertEqual(alarm.newly_broken(nights, since), "worse: keys")  # an alarm that started late skips no night
+        self.assertIsNone(alarm.newly_broken(nights, alarm.iso(self.NOW - 28 * 3600)))  # nor says one twice
 
     def test_run_that_checked_nothing_alarms(self):
         ok, msg = alarm.decide([self.status(5, "0 true, 0 partly, 0 not yet, 11 unchecked; nothing was checked")],

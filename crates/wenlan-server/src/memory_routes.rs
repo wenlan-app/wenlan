@@ -211,6 +211,11 @@ async fn record_near_duplicate_flag(
     ))
 }
 
+/// How many earlier decisions a saved one is shown. Measured on a real library
+/// (2026-12-25): the replaced decision was among the closest 3 for 4 of 6
+/// changed decisions; a fifth took 89.
+const EARLIER_DECISIONS: usize = 3;
+
 /// What a capture's `entity` / `entity_id` asks for, decided before the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CaptureEntity {
@@ -627,11 +632,11 @@ async fn handle_store_memory_inner(
         Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
         None => wenlan_core::read_scope::ReadScope::Uncategorized,
     };
-    if db
-        .has_standing_memory_content(&req.content, &write_scope)
+    let already_saved = db
+        .standing_memory_with_content(&req.content, &write_scope)
         .await
-        .unwrap_or(false)
-    {
+        .unwrap_or(None);
+    if already_saved.is_some() && req.supersedes.is_none() {
         return Err(ServerError::ValidationError(
             wenlan_types::save_refusal::DUPLICATE.into(),
         ));
@@ -840,6 +845,52 @@ async fn handle_store_memory_inner(
                 pending_revision = working && old.confirmed;
             }
         }
+    }
+    // The same text again, now naming what it replaces: the saved copy takes
+    // that one's place instead of being stored twice.
+    if let (Some(saved), Some(target)) = (&already_saved, req.supersedes.as_deref()) {
+        if pending_revision || !db.replace_with_saved(saved, target).await? {
+            return Err(ServerError::ValidationError(
+                wenlan_types::save_refusal::CANNOT_REPLACE.into(),
+            ));
+        }
+        let ids = vec![saved.clone(), target.to_string()];
+        if let Err(error) = db
+            .log_agent_activity(
+                &resolved_agent,
+                "refine",
+                &ids,
+                None,
+                "updated with new reasoning",
+            )
+            .await
+        {
+            tracing::warn!("Failed to log agent refine activity: {error}");
+        }
+        if replaced_preference {
+            crate::skill_grow::rules_may_have_changed(&state).await;
+        }
+        let space = db
+            .get_memory_space(saved)
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))?;
+        return Ok(Json(StoreMemoryResponse {
+            source_id: saved.clone(),
+            chunks_created: 0,
+            memory_type: "decision".into(),
+            entity_id: None,
+            quality: None,
+            warnings,
+            near_duplicate: None,
+            gated: false,
+            extraction_method,
+            enrichment: String::new(),
+            hint: String::new(),
+            space_source: space.is_some().then_some(resolved_write_space.source),
+            space,
+            write_outcome: Some(WriteOutcome::ResolvedExisting),
+            earlier_decisions: Vec::new(),
+        }));
     }
     let final_supersedes = req.supersedes.clone();
 
@@ -1248,6 +1299,25 @@ async fn handle_store_memory_inner(
     // pre-supplies tags in the future; can be removed with an API cleanup.
     let _ = classified_tags; // intentionally unused
 
+    // A decision seldom shares its words with the one it changes, and only the
+    // tool that was in the conversation knows that it does. Best effort: the
+    // memory is already stored.
+    let earlier_decisions = if memory_type_str == "decision"
+        && supersedes_for_activity.is_none()
+        && trust_level == "full"
+        && !caller_is_person(&headers)
+    {
+        origin_db
+            .earlier_decisions(&source_id, &req.content, &caller_scope, EARLIER_DECISIONS)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[memory] earlier decisions not read: {error}");
+                Vec::new()
+            })
+    } else {
+        Vec::new()
+    };
+
     // Log agent activity
     let db = {
         let s = state.read().await;
@@ -1399,6 +1469,7 @@ async fn handle_store_memory_inner(
         write_outcome: Some(WriteOutcome::Created),
         near_duplicate: near_duplicate_response.map(|(near_duplicate, _)| near_duplicate),
         gated: pending_revision,
+        earlier_decisions,
     }))
 }
 
@@ -1696,12 +1767,13 @@ async fn handle_search_memory_inner(
     // body. `source_id` is the page id (`search_result_from_page`, db.rs).
     let supplemental_pages = match supplemental_pages {
         Some(pages) => {
-            let kept =
+            let mut kept =
                 wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, pages, |row| {
                     row.source_id.as_str()
                 })
                 .await
                 .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+            wenlan_core::sentences::mark_hits_waiting(&db, &mut kept).await;
             // A hit on a note whose basis needs a look says so, in the same
             // shape `read_page` uses. Quiet notes carry nothing.
             let ids: Vec<String> = kept.iter().map(|row| row.source_id.clone()).collect();
@@ -5222,6 +5294,79 @@ mod gated_store_tests {
             super::unasked_save_refusal(&settled, false),
             Some(wenlan_types::save_refusal::UNASKED_IN_SHARED_SPACE)
         );
+    }
+
+    /// A changed decision seldom repeats the words of the one it replaces, so
+    /// the tool that saved it is shown the closest ones and names the old one.
+    #[tokio::test]
+    async fn ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace() {
+        let (state, _tmp) = build_state_with_db().await;
+        let app = crate::router::build_router(state.clone());
+        let send = |content: &str, supersedes: Option<&str>| {
+            let body = serde_json::json!({
+                "content": content, "memory_type": "decision", "supersedes": supersedes,
+            });
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .header("x-agent-name", "codex")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+                    .await
+                    .unwrap();
+                (status, String::from_utf8(bytes.to_vec()).unwrap())
+            }
+        };
+        let read = |(status, text): (StatusCode, String)| {
+            assert_eq!(status, StatusCode::OK, "{text}");
+            serde_json::from_str::<wenlan_types::responses::StoreMemoryResponse>(&text).unwrap()
+        };
+        let old = read(send("The orders database runs on MySQL in Frankfurt", None).await);
+        assert!(old.earlier_decisions.is_empty());
+        let words = "We moved orders to Postgres, hosted in Dublin";
+        let new = read(send(words, None).await);
+        let shown: Vec<_> = new.earlier_decisions.iter().map(|d| &d.source_id).collect();
+        assert_eq!(shown, [&old.source_id]);
+
+        // The same words without naming one are still a duplicate.
+        let (status, text) = send(words, None).await;
+        assert!(status.is_client_error(), "{text}");
+
+        let again = read(send(words, Some(&old.source_id)).await);
+        assert_eq!(again.source_id, new.source_id, "nothing is stored twice");
+        assert!(again.earlier_decisions.is_empty());
+        // An answer that got lost is asked for again.
+        read(send(words, Some(&old.source_id)).await);
+        let db = state.read().await.db.clone().unwrap();
+        let saved = db.get_memory_detail(&new.source_id).await.unwrap().unwrap();
+        assert_eq!(saved.supersedes.as_deref(), Some(old.source_id.as_str()));
+        // The replaced one is no longer offered to the next decision.
+        let next = read(send("Orders are archived after two years", None).await);
+        let shown: Vec<_> = next
+            .earlier_decisions
+            .iter()
+            .map(|d| &d.source_id)
+            .collect();
+        assert_eq!(shown, [&new.source_id]);
+        // Two decisions never replace each other.
+        assert!(!db
+            .replace_with_saved(&old.source_id, &new.source_id)
+            .await
+            .unwrap());
+        // One that was forgotten since is not replaced.
+        read(send("Backups of orders are kept in Oslo", None).await);
+        db.forget_memory(&new.source_id, "person", "test")
+            .await
+            .unwrap();
+        let (status, text) = send("Backups of orders are kept in Oslo", Some(&new.source_id)).await;
+        assert!(status.is_client_error(), "{text}");
+        assert!(text.contains("it was not linked"), "{text}");
     }
 
     /// Every Space counts as shared here: the sharing settings can't be read.

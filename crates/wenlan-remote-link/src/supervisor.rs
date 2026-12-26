@@ -2061,7 +2061,14 @@ mod tests {
                 .kill_on_drop(true)
                 .spawn()
                 .unwrap();
-            let mut identity = super::ProcessIdentity::capture(child.id().unwrap()).unwrap();
+            // A child just spawned may still be starting, so one read can miss it.
+            let pid = child.id().unwrap();
+            let mut identity = super::capture_stable_identity(
+                || super::ProcessIdentity::capture(pid),
+                || child.try_wait().ok().flatten().is_some(),
+            )
+            .await
+            .unwrap();
             if !matches {
                 identity.started_at += 1;
             }

@@ -29,6 +29,7 @@ Runs under the macOS system Python 3.9: standard library only.
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -79,7 +80,7 @@ LINES = [
      "text": "Every rule and skill works in every tool, and nobody presses anything.",
      "checks": ["every_tool"]},
     {"id": "spreads", "promise": "set-once",
-     "text": "Add or change one in any tool and it shows up everywhere.",
+     "text": "Add or change one in any tool and it shows up everywhere; a shared rule line changed by hand asks once.",
      "checks": ["add_rule", "add_skill", "edit_rule"]},
     {"id": "newest-wins", "promise": "set-once",
      "text": "If two copies differ, the newest wins, and you are told once with Undo.",
@@ -184,9 +185,14 @@ class Setup(object):
         return path
 
     def cli_json(self, *args, **kw):
-        out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
-                             cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             universal_newlines=True, timeout=300)
+        for wait in (60, 0):
+            out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
+                                 cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 universal_newlines=True, timeout=300)
+            # A loaded computer answers so; do once what a person is told to do.
+            if out.returncode == 0 or not wait or "Try again in a minute; nothing changed" not in out.stderr:
+                break
+            time.sleep(wait)
         if out.returncode != 0:
             raise RuntimeError("wenlan %s failed: %s" % (" ".join(args), out.stderr.strip()[-300:]))
         return json.loads(out.stdout or "null"), out.stderr
@@ -280,7 +286,8 @@ def skill_delivery(s, tools):
         # Only unexcused gaps fail. The add-skill probe also checks that
         # it reached every original target, even if its scope was narrowed.
         checked[name] = (chosen.difference(actual, left_out), expected.difference(actual))
-    return {row["name"] for row in scan["skills"]}, checked
+    # One over the size limit stays in its tool by design, and its tile says so.
+    return {row["name"] for row in scan["skills"] if not row.get("tooLarge")}, checked
 
 
 def every_tool(s):
@@ -318,6 +325,25 @@ CLAUDE_RULES = ".claude/CLAUDE.md"
 CLAUDE_SKILLS = ".claude/skills"
 
 
+# Where each tool reads its everywhere rules, by the id `rules status` gives it.
+RULE_FILES = {
+    "claude-code": ".claude/CLAUDE.md", "codex": ".codex/AGENTS.md", "gemini-cli": ".gemini/GEMINI.md",
+    "cursor": ".cursor/rules/wenlan.mdc", "opencode": ".config/opencode/AGENTS.md",
+    "copilot-cli": ".copilot/copilot-instructions.md", "antigravity": ".gemini/config/GEMINI.md",
+    "muse-code": ".config/muse/AGENTS.md",
+}
+
+
+def spreads(s, stale, seconds=270):
+    """Waits (Wenlan looks every two minutes, and may need a second look) for a change to spread with nobody asking; `stale` lists where it has not
+    arrived. Only then asks for a sync, to tell "slow or stuck" from "never":
+    (still missing, whether the sync was needed)."""
+    if wait_until(lambda: not stale(), seconds):
+        return [], False
+    s.status(sync=True)
+    return stale(), True
+
+
 def add_rule(s):
     st, _ = s.status()
     tools = s.managed(st)
@@ -325,22 +351,35 @@ def add_rule(s):
         return UNCHECKED, "Needs Claude Code and one more tool set up.", []
     path = os.path.join(s.home, CLAUDE_RULES)
     line = "- %s rule %d: say which file a fact came from." % (PROBE, int(time.time()))
-    before = {t["id"]: t["counts"]["rules"] for t in tools}
+    others = [t for t in tools if t["id"] in RULE_FILES and t["id"] != "claude-code"]
+    unread = [t for t in tools if t["id"] not in RULE_FILES]
+    if not others:
+        return UNCHECKED, "No other tool here keeps its rules in a file this check can read.", []
+
+    def stale():
+        out = []
+        for t in others:
+            p = os.path.join(s.home, RULE_FILES[t["id"]])
+            if not os.path.isfile(p) or line[2:] not in open(p).read():
+                out.append(t)
+        return out
     asks_before = len(s.review_items())
     with open(s.guard(path), "a") as f:
         f.write("\n" + line + "\n")
-    after, err = s.status(sync=True)
-    got = {t["id"]: t["counts"]["rules"] for t in s.managed(after)}
-    missed = [t for t in tools if t["id"] != "claude-code" and got.get(t["id"], 0) <= before[t["id"]]]
+    missed, pushed = spreads(s, stale)
     asks = len(s.review_items()) - asks_before
-    proof = ["added to Claude Code's rules: `%s`" % line, "ran `wenlan rules status --sync`"]
-    proof += ["  " + x for x in err.strip().splitlines()[:6]]
+    proof = ["added to Claude Code's rules: `%s`" % line,
+             "looked for that line in the rules file of: " + tool_names(others)]
+    if unread:
+        proof.append("not looked at, its rules are not in a file: " + tool_names(unread))
     s.probe_rule = line
     if missed:
         return NOT_YET, "A rule line added in Claude Code did not reach %s." % tool_names(missed), proof
+    if pushed:
+        return PARTLY, "A rule line added in Claude Code reached the other tools only after a sync was asked for.", proof
     if asks > 0:
         return PARTLY, "A rule line added in Claude Code spread, but Wenlan also asked a question.", proof
-    return TRUE, "A rule line added in Claude Code reached every other tool, with nothing pressed.", proof
+    return TRUE, ("A rule line added in Claude Code reached %s, with nothing pressed." % tool_names(others)), proof
 
 
 def add_skill(s):
@@ -355,9 +394,13 @@ def add_skill(s):
     with open(s.guard(os.path.join(folder, "SKILL.md")), "w") as f:
         f.write("---\nname: %s\ndescription: Probe skill. Use only when asked for %s.\n---\n"
                 "Say that the probe skill ran.\n" % (name, name))
-    after, _ = s.status(sync=True)
-    current = s.managed(after)
-    proof = ["added skill `%s` to Claude Code's skills folder" % name, "ran `wenlan rules status --sync`",
+
+    def stale():
+        evidence = skill_delivery(s, s.managed(s.status()[0]))
+        return [] if evidence and name in evidence[1] and not evidence[1][name][0] else [name]
+    _, pushed = spreads(s, stale)
+    current = s.managed(s.status()[0])
+    proof = ["added skill `%s` to Claude Code's skills folder" % name,
              "after: " + ", ".join("%s %d skills" % (t["name"], t["counts"]["skills"]) for t in current)]
     s.probe_skill = name
     if {t["id"] for t in current} != {t["id"] for t in tools}:
@@ -374,14 +417,14 @@ def add_skill(s):
         return NOT_YET, "The added skill did not reach every intended tool.", proof
     if checked[name][1]:
         return PARTLY, "The added skill was left out of some tools.", proof
+    if pushed:
+        return PARTLY, "The added skill reached every tool only after a sync was asked for.", proof
     return TRUE, "The added skill reached every tool.", proof
 
 
 def rule_files(s):
     out = []
-    for rel in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md", ".cursor/rules/wenlan.mdc",
-                ".config/opencode/AGENTS.md", ".copilot/copilot-instructions.md",
-                ".gemini/antigravity/GEMINI.md", ".muse/AGENTS.md"):
+    for rel in RULE_FILES.values():
         p = os.path.join(s.home, rel)
         if os.path.isfile(p):
             out.append(p)
@@ -389,6 +432,8 @@ def rule_files(s):
 
 
 def edit_rule(s):
+    """A shared line changed by hand in one tool's file asks one question (UX-SKILL-10): which
+    tools the new wording is for is the person's call. Until then the others keep the old one."""
     line = getattr(s, "probe_rule", None)
     if not line:
         return UNCHECKED, "Skipped: the add-a-rule step did not run first.", []
@@ -398,26 +443,31 @@ def edit_rule(s):
     path = os.path.join(s.home, CLAUDE_RULES)
     new = line.replace("say which file", "always say which file")
     text = open(path).read()
+    asks_before = {i.get("id") for i in s.review_items()}
     with open(s.guard(path), "w") as f:
         f.write(text.replace(line, new))
-    asks_before = {i.get("id") for i in s.review_items()}
-    _, err = s.status(sync=True)
     others = [p for p in holders if not p.endswith(CLAUDE_RULES)]
-    stale = [os.path.relpath(p, s.home) for p in others if new not in open(p).read()]
-    new_asks = [i for i in s.review_items() if i.get("id") not in asks_before]
-    proof = ["edited the shared probe line in Claude Code", "ran `wenlan rules status --sync`"]
-    proof += ["  " + x for x in err.strip().splitlines()[:6]]
-    for i in new_asks:
+
+    def asked():
+        return [i for i in s.review_items() if i.get("id") not in asks_before]
+    wait_until(lambda: asked() or all(line not in open(p).read() for p in others), 270)
+    asks = asked()
+    s.edit_asks = {i.get("id") for i in asks}
+    proof = ["edited the shared probe line in Claude Code"]
+    for i in asks:
         card = i.get("card") or {}
         proof.append("new question: %s (%s)" % (card.get("reason", i.get("kind")), card.get("reason_code", "")))
-    if stale and new_asks:
-        return NOT_YET, ("Editing a shared rule line in Claude Code did not reach the other tools; "
-                         "Wenlan asked instead (\"%s\")." % ((new_asks[0].get("card") or {}).get("reason", ""))), proof
-    if stale:
-        return NOT_YET, "Editing a shared rule line in Claude Code did not reach %s." % ", ".join(stale), proof
-    if new_asks:
-        return PARTLY, "The edit spread, but Wenlan also asked a question.", proof
-    return TRUE, "Editing a shared rule line in one tool updated every tool, with nothing pressed.", proof
+    if not asks:
+        changed = [os.path.relpath(p, s.home) for p in others if line not in open(p).read()]
+        return NOT_YET, ("Changing a shared rule line in Claude Code asked nothing; %s."
+                         % ("it was sent to %s" % ", ".join(changed) if changed else "the other tools have the old one")), proof
+    card = asks[0].get("card") or {}
+    if len(asks) > 1 or new not in card.get("diff", "") or "all_tools" not in asks[0].get("answers", ()):
+        return NOT_YET, "Changing one shared rule line made %d question(s), not one that shows the new line and offers every tool." % len(asks), proof
+    lost = [os.path.relpath(p, s.home) for p in others if line not in open(p).read()]
+    if lost or new not in open(path).read():
+        return NOT_YET, "While Wenlan asks about a changed rule line, %s changed." % (", ".join(lost) or CLAUDE_RULES), proof
+    return TRUE, "Changing a shared rule line in one tool asked once whether every tool should have it.", proof
 
 
 def skill_copies(s):
@@ -457,12 +507,12 @@ def differ_skill(s):
     asks_before = {i.get("id") for i in s.review_items()}
     with open(s.guard(target), "a") as f:
         f.write("\nOne more line added by the product check.\n")
-    _, err = s.status(sync=True)
     others = [p for p in same[name] if p != target]
-    stale = [os.path.relpath(p, s.home) for p in others if "added by the product check" not in open(p).read()]
+    stale, pushed = spreads(s, lambda: [os.path.relpath(p, s.home) for p in others
+                                        if "added by the product check" not in open(p).read()])
     new_asks = [i for i in s.review_items() if i.get("id") not in asks_before]
     proof = ["skill `%s` held by: %s" % (name, ", ".join(os.path.relpath(p, s.home) for p in same[name])),
-             "edited the copy in %s, ran `wenlan rules status --sync`" % os.path.relpath(target, s.home)]
+             "edited the copy in %s" % os.path.relpath(target, s.home)]
     for i in new_asks:
         card = i.get("card") or {}
         proof.append("new question: %s (%s)" % (card.get("reason", i.get("kind")), card.get("reason_code", "")))
@@ -470,13 +520,16 @@ def differ_skill(s):
         return NOT_YET, "A newer copy of a skill did not replace the others; Wenlan asked instead.", proof
     if stale:
         return NOT_YET, "A newer copy of a skill did not reach %s." % ", ".join(stale), proof
+    if pushed:
+        return PARTLY, "A newer copy of a skill reached the other tools only after a sync was asked for.", proof
     if new_asks:
         return PARTLY, "The newer copy spread, but Wenlan also asked a question.", proof
     return TRUE, "The newest copy of a skill replaced the others, with nothing pressed.", proof
 
 
 def asks(s):
-    items = s.review_items()
+    # A shared line changed by hand asks on purpose (edit_rule).
+    items = [i for i in s.review_items() if i.get("id") not in getattr(s, "edit_asks", ())]
     kinds = {}
     for i in items:
         card = i.get("card") or {}
@@ -521,9 +574,9 @@ def from_person(origin):
 
 
 def rules_from_you(s):
-    """Rules come only from the person's words. A line without their mark may
-    still be theirs, and only the shared rules are read here, so this never
-    says more than partly."""
+    """Rules come only from the person's words, never from Wenlan's own pages. A line an
+    AI tool proposed goes on with Undo and names the tool, but whether it is their
+    words can't be seen here, so this never says more than partly."""
     data = read_shared_rules(s)
     if not isinstance((data or {}).get("text"), str):
         return UNCHECKED, "Rule information is unavailable.", []
@@ -534,10 +587,15 @@ def rules_from_you(s):
     if not rules:
         return UNCHECKED, "There are no shared rule lines here to check.", []
     unmarked = [i for i in rules if not from_person(origins[i] or {})]
+    from_pages = [i for i in unmarked if (origins[i] or {}).get("proposer") == "Wenlan pages"]
+    s.score = -len(from_pages)
+    if from_pages:
+        return NOT_YET, "%d of %d shared rule lines were made from Wenlan's own pages, not from your words." % (
+            len(from_pages), len(rules)), ["  " + lines[i].strip()[:80] for i in from_pages[:5]]
     if unmarked:
         proof = ["  %s (proposed by %s)" % (lines[i].strip()[:80], (origins[i] or {}).get("proposer") or "unknown")
                  for i in unmarked[:5]]
-        return PARTLY, "%d of %d shared rule lines do not show that you wrote or confirmed them." % (
+        return PARTLY, "None came from Wenlan's own pages; for %d of %d shared rule lines, who said them can't be seen." % (
             len(unmarked), len(rules)), proof
     return PARTLY, "You wrote or confirmed every shared rule line; rules read only when needed were not checked.", []
 
@@ -572,6 +630,7 @@ def who_set_it(s):
     skills = [row for row in held["skills"] if row["held"]]
     unknown = sum(not rule_known(i) for i in rules)
     no_who = sum(not skill_known(row) for row in skills)
+    s.score = -(unknown + no_who)
     proof = ["%d shared rule lines, %d with unknown origin." % (len(rules), unknown),
              "%d held skills, %d with unknown origin." % (len(skills), no_who)]
     gaps = []
@@ -630,6 +689,8 @@ def keys(s):
             for (server, field), value in mcp_values(p).items():
                 seen.setdefault(value, set()).add((rel, server, field))
     copied = [v for v in seen.values() if len({r for r, _, _ in v}) >= 2]
+    # Each extra copy counts, so a key that spreads further is worse again.
+    s.score = -sum(len({r for r, _, _ in v}) - 1 for v in copied) - ("--include-keys" in help_text)
     proof.append("MCP configs checked for the same literal key in two tools: %d found" % len(copied))
     for c in copied[:5]:
         proof.append("  same key in: " + ", ".join("%s (%s)" % (r, srv) for r, srv, _ in sorted(c)))
@@ -1022,6 +1083,8 @@ def need_you(s):
                 # so this can let one card per author through.
                 cause = "a first skill from a new author"
             authors.add(who)
+        elif card.get("leaves_shared"):
+            cause = "a shared rule line changed by hand"  # the question of edit_rule
         else:
             for label, rx in ALLOWED_CAUSES:
                 if rx.search(code) or rx.search(kind):
@@ -1072,8 +1135,8 @@ def project(s):
     s.cli_json("rules", "add", rule, cwd=repo)
     s.cli_json("wiki", "bind", "--repo", repo, cwd=repo)
     proof.append("inside it ran `wenlan spaces add`, `wenlan rules add \"%s\"`, `wenlan wiki bind`" % rule)
-    s.status(sync=True)
-    proof.append("ran `wenlan rules status --sync`")
+    local = os.path.join(repo, "CLAUDE.local.md")
+    _, pushed = spreads(s, lambda: [] if os.path.isfile(local) and rule in open(local).read() else [local])
     gaps = []
     read, _ = s.cli_json("tool", "call", "read_space_rules", "space=%s" % space, cwd=repo)
     repo_rules = (read or {}).get("repo_rules") or ""
@@ -1083,10 +1146,11 @@ def project(s):
         gaps.append("the project's own AGENTS.md is not read as its rules")
     if rule not in lines:
         gaps.append("a rule saved for the project is not among its rules")
-    local = os.path.join(repo, "CLAUDE.local.md")
     local_text = open(local).read() if os.path.isfile(local) else ""
     if rule not in local_text:
         gaps.append("the project's rule did not reach its own folder")
+    elif pushed:
+        gaps.append("the project's rule reached its own folder only after a sync was asked for")
     leaked = [os.path.relpath(p, s.home) for p in rule_files(s) if rule in open(p, errors="replace").read()]
     if leaked:
         gaps.append("the project's rule was put in rules for everywhere (%s)" % ", ".join(leaked))
@@ -1096,9 +1160,8 @@ def project(s):
     if not gaps:
         return PARTLY, ("For your own projects, a project's AGENTS.md is read as its rules and its rule reached "
                         "only its own folder. Team projects are not tried yet."), proof
-    if len(gaps) >= 3:
-        return NOT_YET, "In a project: " + "; ".join(gaps) + ".", proof
-    return PARTLY, "In a project: " + "; ".join(gaps) + ".", proof
+    # Partly is the best this can say, so a gap has to show as broken.
+    return NOT_YET, "In a project: " + "; ".join(gaps) + ".", proof
 
 
 def team_member(s, member):
@@ -1493,6 +1556,7 @@ def memory_private(s):
     if member is not None:
         got = [c for _, c in recalled(member, "claude-code", place)]
         proof.append("a teammate's Wenlan (on the scratch team) finds: %s" % ("; ".join(got) or "nothing"))
+        s.score = -len(got)
         if got:
             gaps.append("a teammate's Wenlan finds the private fact")
     if member is None and getattr(s, "member_expected", False):
@@ -1500,10 +1564,8 @@ def memory_private(s):
                     % ("could not be put on a scratch team" if getattr(s, "member_setup", None) is not None
                        else "did not start"))
     if gaps:
-        bad = [g for g in gaps if "not tried" not in g]
-        # A leak or a fact that does not reach the other tool breaks the line itself.
-        severe = [g for g in bad if "finds the private fact" in g or "could not recall" in g]
-        status = NOT_YET if severe or len(bad) >= 2 else PARTLY
+        # Partly is the best this can say with a teammate, so a gap has to show as broken.
+        status = UNCHECKED if all("not tried" in g for g in gaps) else NOT_YET
         return status, "Memory across tools: " + "; ".join(gaps) + ".", proof
     if member is not None:
         # A folder tied to a team Space is the case most likely to leak; not tried yet.
@@ -1556,7 +1618,7 @@ def real_answers(s):
     finally:
         m.close()
     right = len(here) - len(missed)
-    s.score = right / len(here)
+    s.score, s.asked = -len(missed), len(here)
     proof = ["missed: " + ", ".join("question %d" % n for n in missed)] if missed else []
     status = TRUE if not missed else NOT_YET if not right else PARTLY
     summary = "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(here))
@@ -1648,10 +1710,13 @@ def weak_source(s):
         raise RuntimeError("the page shows %d of %d citations" % (len(marks), len(sentences)))
     proof = ["\"%s\": %s" % x for x in zip(sentences, marks)]
     gaps = []
-    if any(m != "verified" for m in marks[:1] + marks[3:]):
+    # "unevaluated" shows as "source not checked yet": no fault for a backed sentence,
+    # and for the opposite one honest, but not yet the mark.
+    if "unverified" in marks[:1] + marks[3:]:
         gaps.append("a sentence its source backs is marked weak")
     if marks[1] != "unverified":
-        gaps.append("a sentence that says the opposite of its source is not marked")
+        gaps.append("a sentence that says the opposite of its source is " + (
+            "shown as checked" if marks[1] == "verified" else "only shown as not checked yet"))
     if marks[2] != "unverified":
         gaps.append("a sentence about something else is not marked")
     if gaps:
@@ -1718,8 +1783,10 @@ def page_back(s):
             raise RuntimeError("the page write failed: %s" % (text or "no reply")[:200])
         return text
 
-    def text_and_citations(page):
-        return page["content"], [(c.get("occurrence"), c.get("locator"), c.get("status")) for c in page["citations"]]
+    def text_and_links(page):
+        # A restored link waits to be checked again ("unevaluated"); only a bad mark is a fault.
+        return page["content"], [(c.get("occurrence"), c.get("locator"), c.get("status") == "unverified")
+                                 for c in page["citations"]]
 
     first = read()
     if not first["citations"]:
@@ -1735,7 +1802,7 @@ def page_back(s):
             gaps.append("the history does not say which tool changed the page")
         s.cli_json("pages", "restore", page_id, str(first["version"]))
         back = read()
-        if text_and_citations(back) != text_and_citations(first):
+        if text_and_links(back) != text_and_links(first):
             gaps.append("the earlier version did not come back with its source")
         s.cli_json("pages", "lock", page_id)
         kept = back["content"]
@@ -1943,6 +2010,9 @@ def run(args):
         except Exception as e:  # a broken step is unchecked, never a pass
             status, summary, proof = UNCHECKED, "The check itself failed: %s" % str(e)[:300], []
         results[name] = {"status": status, "summary": summary, "proof": proof}
+        if hasattr(s, "score"):
+            results[name].update(score=s.score, asked=s.__dict__.pop("asked", 0))
+            del s.score
         print("%-18s %-9s %s" % (name, status, summary))
     os.makedirs(args.out, exist_ok=True)
     out = {"setup": args.setup, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1966,6 +2036,119 @@ def worst(statuses):
     return PARTLY if any(x in (TRUE, PARTLY) for x in statuses) else NOT_YET
 
 
+# Lines whose failure means something private got out, so no other result softens them.
+PRIVATE = ("keys", "memory-private")
+
+
+def strict(rows):
+    """The worst of some lines, where a private one that broke decides alone."""
+    if any(r["status"] == NOT_YET and r["id"] in PRIVATE for r in rows):
+        return NOT_YET
+    return worst([r["status"] for r in rows])
+
+
+def right(result):
+    return result.get("score", 0) + result.get("asked", 0)
+
+
+def past_nights(out, until=None):
+    """Per setup, each check's last real result on the posted nights before out (or before
+    the folder time `until`), and the checks the last of those nights still ran."""
+    last, ran = {}, {}
+    for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(out)), "*", "scorecard.json"))):
+        night = os.path.dirname(p)
+        if night >= os.path.abspath(out) or (until and os.path.basename(night) >= until):
+            continue
+        # A run by hand says nothing about main, and a night whose marks never went out
+        # told nobody: what it found is still news.
+        if not os.path.exists(os.path.join(night, "posted")):
+            continue
+        try:
+            with open(p) as f:
+                seen_by = json.load(f).get("journeys") or {}
+        except (OSError, ValueError):
+            continue  # one damaged file never stops the nights after it
+        for setup, seen in seen_by.items():
+            last.setdefault(setup, {}).update((c, x) for c, x in seen.items() if x["status"] != UNCHECKED)
+            ran[setup] = {c for c, x in seen.items() if x["status"] in (TRUE, PARTLY)}
+    return last, ran
+
+
+def fell(before, now):
+    """Whether a real result is worse than an earlier one."""
+    rank = [NOT_YET, PARTLY, TRUE]
+    lower = (rank.index(now["status"]) < rank.index(before["status"])
+             or now.get("score", 1) < before.get("score", now.get("score", 1)))
+    # New questions may miss more: that is not worse unless fewer were right.
+    if lower and now.get("asked") and before.get("asked"):
+        return right(now) < right(before)
+    return lower
+
+
+def got_worse(runs, out):
+    """Checks that did better the last time a posted night tried them, that the night
+    before still ran, or that count more misses or leaks: the ids of their lines."""
+    last, ran = past_nights(out)
+    worse = set()
+    for r in runs:
+        for c, j in r["journeys"].items():
+            before = last.get(r["setup"], {}).get(c)
+            if c in ran.get(r["setup"], ()) if j["status"] == UNCHECKED else before and fell(before, j):
+                worse.add(c)
+    return lines_of(worse)
+
+
+def since_release(runs, expected, before, nights):
+    """What stops a release (docs/RELEASING.md, "The release stop"): the lines of a promise
+    that got worse than the last release, and those whose check has no result now or nothing
+    to compare a flawed one with. `before` holds the last release's own runs of these same
+    checks; a setup it could not run (an old build cannot open a newer library) goes by the
+    posted `nights` before it. A line with no check never stops one."""
+    now = {r["setup"]: r["journeys"] for r in runs}
+    then = {r["setup"]: r["journeys"] for r in before
+            if any(j["status"] != UNCHECKED for j in r["journeys"].values())}
+    worse, not_run = set(), set()
+    for setup in expected:
+        old = then.get(setup) or nights.get(setup, {})
+        for c in {c for x in LINES for c in x["checks"]}:
+            if ONE_SETUP.get(c, setup) != setup or (c in TEAM_ONLY and setup != "fresh"):
+                continue
+            j = now.get(setup, {}).get(c)
+            b = old.get(c)
+            if not j or j["status"] == UNCHECKED:
+                # A setup may lack what a check needs (two AI tools, say): then the last
+                # release has no result there either, and the other setup's one counts.
+                tried = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
+                if (b and b["status"] != UNCHECKED) or not tried:
+                    not_run.add(c)
+            elif b and b["status"] != UNCHECKED:
+                if fell(b, j):
+                    worse.add(c)
+            elif j["status"] != TRUE:
+                not_run.add(c)
+    return lines_of(worse), lines_of(not_run)
+
+
+def release_mark(worse, not_run, since):
+    """The `product-check/release` mark: (green, text). GitHub keeps 140 characters, so ids
+    that do not fit go by a fingerprint: a signature must cover all of them."""
+    parts = ["%d %s: %s" % (len(ids), word, ", ".join(ids))
+             for word, ids in (("worse", worse), ("not checked", not_run)) if ids]
+    text, tail = "; ".join(parts) or "nothing worse", " since " + since
+    if len(text + tail) > 140:
+        tail = "... %s%s" % (hashlib.sha256(text.encode()).hexdigest()[:12], tail)
+        text = text[:140 - len(tail)]
+    return not parts, text + tail
+
+
+def lines_of(journeys):
+    """The ids of the lines these checks belong to; a check of a past problem has none
+    and goes by its own name."""
+    journeys = set(journeys)
+    loose = journeys - {c for x in LINES for c in x["checks"]}
+    return [x["id"] for x in LINES if journeys & set(x["checks"])] + sorted(loose)
+
+
 def line_status(line, runs, missing=()):
     per = []
     for r in runs:
@@ -1979,12 +2162,17 @@ def line_status(line, runs, missing=()):
     return per
 
 
-def page(args):
+def runs_in(out):
     runs = []
-    for p in sorted(glob.glob(os.path.join(args.out, "*.json"))):
+    for p in sorted(glob.glob(os.path.join(out, "*.json"))):
         if os.path.basename(p) == "scorecard.json":
             continue
         runs.append(json.load(open(p)))
+    return runs
+
+
+def page(args):
+    runs = runs_in(args.out)
     expected = [x for x in (args.expect or "").split(",") if x]
     absent = [x for x in expected if x not in [r["setup"] for r in runs]]
     # A setup that ran but could try nothing (links out, daemon gone) did not run either.
@@ -1996,7 +2184,8 @@ def page(args):
     rows = []
     for line in LINES:
         per = line_status(line, runs, absent)
-        overall = worst(per) if line["checks"] else UNCHECKED
+        # Broken on one setup is broken: a good result on the other does not halve it.
+        overall = NOT_YET if NOT_YET in per else worst(per) if line["checks"] else UNCHECKED
         notes = []
         for r in runs:
             for c in line["checks"]:
@@ -2013,16 +2202,22 @@ def page(args):
     counts = dict((k, sum(1 for r in rows if r["status"] == k)) for k in ORDER)
     promises = []
     for p in PROMISES:
-        mine = [r["status"] for r in rows if r["promise"] == p["promise"]]
-        promises.append(dict(p, status=worst(mine), unchecked=mine.count(UNCHECKED), checks=len(mine)))
-    by_id = dict((r["id"], r["status"]) for r in rows)
-    stories = [{"story": x["story"], "text": x["text"], "status": worst([by_id[i] for i in x["lines"]])}
+        mine = [r for r in rows if r["promise"] == p["promise"]]
+        promises.append(dict(p, status=strict(mine), checks=len(mine),
+                             unchecked=sum(1 for r in mine if r["status"] == UNCHECKED)))
+    by_id = dict((r["id"], r) for r in rows)
+    stories = [{"story": x["story"], "text": x["text"], "status": strict([by_id[i] for i in x["lines"]])}
                for x in STORIES]
     unmapped = [c for c in catches if not c.get("check")]
     md = ["# Nightly product check, %s" % today, ""]
     md.append("%d of %d promises kept as far as checked, %d partly, %d not yet, %d not checked."
               % tuple([sum(1 for p in promises if p["status"] == TRUE), len(promises)]
                       + [sum(1 for p in promises if p["status"] == k) for k in (PARTLY, NOT_YET, UNCHECKED)]))
+    broken = lines_of(c for r in runs for c, j in r["journeys"].items() if j["status"] == NOT_YET)
+    worse = got_worse(runs, args.out)
+    if worse:
+        said = dict((r["id"], r["text"]) for r in rows)
+        md += ["", "**Worse than last time:** " + " ".join(said.get(x, x.replace("_", " ") + ".") for x in worse)]
     if missing:
         md.append("")
         md.append("**Could not run on: %s.** Those lines are not checked tonight." % ", ".join(missing))
@@ -2038,6 +2233,8 @@ def page(args):
     md += ["- %s: %s" % ("True" if x["status"] == TRUE else names[x["status"]], x["text"]) for x in stories]
     md.append("")
     md.append("Your catches with a permanent check: %d of %d." % (len(catches) - len(unmapped), len(catches)))
+    red = sum(1 for c in catches if c.get("seen_red"))
+    md.append("Seen to fail on a release that had the problem, or with it put back by hand: %d of those %d." % (red, len(catches) - len(unmapped)))
     for c in catches:
         if c.get("check"):
             got = [r["journeys"].get(c["check"], {}).get("status") for r in runs]
@@ -2049,10 +2246,19 @@ def page(args):
         md.append("- No check yet: %s (%s)%s" % (c["catch"], c["date"], ". " + c["why"] if c.get("why") else ""))
     md.append("")
     md.append("How each was tried: %s" % ", ".join("%s at %s" % (r["setup"], r["at"]) for r in runs))
+    release = None
+    if args.since:
+        green, text = release_mark(*since_release(runs, expected, runs_in(args.before),
+                                                  past_nights(args.out, args.since_time)[0]), args.since)
+        release = {"green": green, "text": text}
+        md += ["", "Next release: %s." % text]
     with open(os.path.join(args.out, "scorecard.md"), "w") as f:
         f.write("\n".join(md) + "\n")
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
+                   "broken": broken, "worse": worse, "release": release,
+                   "journeys": {r["setup"]: {c: {k: j[k] for k in ("status", "score", "asked") if k in j}
+                                             for c, j in r["journeys"].items()} for r in runs},
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
     print("\n".join(md))
 
@@ -2159,6 +2365,9 @@ def main(argv=None):
     p.add_argument("--catches")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
+    p.add_argument("--since", help="the last release, e.g. v0.0.0: also says whether the next one may go out")
+    p.add_argument("--before", help="with --since: the results of this check on that release's own build")
+    p.add_argument("--since-time", help="with --since: when it was made, as results folders are named")
     j = sub.add_parser("judge")
     j.add_argument("--out", required=True)
     j.add_argument("--model", help="default: PRODUCT_CHECK_JUDGE_MODEL, else Codex's own default")

@@ -99,3 +99,9 @@ removed speed .github/workflows/ci.yml ci_time_budget
 path security .github/maintainer-gate.txt
 path security .github/workflows/maintainer-gate.yml
 path security scripts/maintainer_gate.py
+
+# The release stop, and whose signature it takes (docs/RELEASING.md, "The release stop").
+path security scripts/release_stop.py
+path security scripts/release_exception.swift
+path security scripts/release-exception.sh
+path security .github/release-exception.pem

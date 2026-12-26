@@ -144,7 +144,10 @@ intent and spec"); every change is checked against these:
 - Every rule and skill works in every tool, and nobody presses anything to
   make that happen.
 - Add or change one in any tool and it shows up everywhere. If two copies
-  differ, the newest wins, and the person is told once with Undo.
+  differ, the newest wins, and the person is told once with Undo. One
+  exception: changing or deleting a shared rule line by hand in one tool's file
+  asks once whether to use it in all tools or only there, and the AI tool can
+  show that question (Qi-Xuan, 2026-12-15; UX-SKILL-10).
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
@@ -231,7 +234,8 @@ Today the check compares words, so a match is a hint, not proof.
 #### set-once
 
 Nobody presses anything to make that happen. A project's own items stay in that
-project, and a tool the person set to keep its own version keeps it.
+project, and a tool the person set to keep its own version keeps it. Changing or
+deleting a shared rule line by hand asks once first.
 
 - In a team: what the owner shares reaches every member's tools the same way. A
   member's own line wins, except one an admin locked for safety or permissions.
@@ -714,6 +718,8 @@ and wait for evidence that people need them.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.
+  When the page can no longer use the source, the recheck says that and points
+  to Not right, instead of asking to try again.
   閱讀體驗修正：在 Info 的「這一句」看原因、只重查這一句；正文不插入來源檢查提示。
 - **UX-WHO-5** `shipped` An unverified source can't be hidden and can't look
   verified.
@@ -721,10 +727,13 @@ and wait for evidence that people need them.
 
 - **UX-WHO-11** `shipped` A citation whose source does not clearly support its
   sentence is still saved, and the page shows it with a visible amber "?"
-  beside its number ([2?]), in reading and editing, and says in words "source
-  doesn't clearly say this" on the sentence (short form "not confirmed by its
-  source" in the popover, Info and the screen-reader name). Not-yet-checked
-  and historical citations get no "?".
+  beside its number ([2?]), in reading and editing, and says in words "not
+  confirmed by its source" everywhere. Not-yet-checked and historical citations
+  get no "?".
+  "source checked" is said only after a model read the source and Wenlan found
+  the quoted words in it; sharing words with the source is "not checked yet",
+  because the opposite sentence shares them too. Test
+  `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
@@ -756,6 +765,13 @@ and wait for evidence that people need them.
   Wenlan hooks are set up, in a folder with no Space too; Codex hooks set up
   before need `wenlan setup` again. Test (that they are told) `plugin/hooks/test-brief-context.sh`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
+- **UX-WHO-15** `shipped` An AI tool that saves a decision without naming the
+  one it replaces is shown the three closest standing decisions it may read.
+  When it says the new one takes the place of one of them, the copy already
+  saved is linked to it and nothing is stored twice; the earlier one is marked
+  as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
+  this from similar words by itself. Tests
+  `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -1482,12 +1498,15 @@ and wait for evidence that people need them.
 - **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
-  source it was written from changed or was removed. AI tools are told to trust
+  source it was written from changed or was removed, or because a
+  suggestion to correct an outdated sentence waits for your answer; an AI tool
+  that reads the page is told which sentence. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
-  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
+  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 
@@ -1664,7 +1683,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   work: Claude Code and Codex get them with each request, without being
   asked. Other tools get a pointer in the rule file Wenlan already delivers
   and look the facts up through their Wenlan connection; the pointer holds no
-  facts.
+  facts. At most two come with a request, each about what it names, and a long
+  memory comes from the part that fits; the measured bar is in
+  `crates/wenlan-core/src/chat_check.rs`.
   原文：brief v3 steps 4（2026-12-10）。
 - **UX-MEM-9** `planned` Following is on by default: once background AI is
   on and ready and an AI tool keeps notes on this computer, Wenlan reads them
@@ -5318,7 +5339,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   this computer without asking, asks once whether to bring a folder in (Enter
   skips), and says what to try; the one thing left by hand is restarting the
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
-  run, is left as it is. It works the same outside a repository; inside one
+  run, is left as it is. Running it again keeps a saved key, local model and
+  Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
+  `ux_cli_6_running_setup_again_keeps_saved_settings`. It works the same
+  outside a repository; inside one
   it names `wenlan init` and ties nothing. `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
   or as script updates when already installed; `--details` shows the full

@@ -1173,7 +1173,7 @@ async fn growth_sources(
             && page.citations.iter().any(|c| {
                 c.source_kind == "memory"
                     && c.locator == source_id
-                    && c.status == "verified"
+                    && c.shares_words()
                     && !c.historical
                     && !c.disproven
                     && c.cited_version == Some(snapshot.version)
@@ -2298,7 +2298,7 @@ mod tests {
         };
         page.content = body;
         page.citations = serde_json::from_str(&citations_json).unwrap();
-        assert_eq!(page.citations[0].status, "verified");
+        assert!(page.citations[0].shares_words());
         assert!(growth_sources(&db, &page, id, text, Some(1))
             .await
             .unwrap()
@@ -2522,11 +2522,7 @@ mod tests {
                         .source_memory_ids
                         .contains(&"citation-gate-memory".to_string()));
                     assert_eq!(
-                        after
-                            .citations
-                            .iter()
-                            .filter(|c| c.status == "verified")
-                            .count(),
+                        after.citations.iter().filter(|c| c.shares_words()).count(),
                         1
                     );
                     assert_eq!(

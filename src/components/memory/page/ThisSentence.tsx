@@ -100,6 +100,8 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
   }, [aiQueued, proposalCount, pageId]);
   if (!sentence || sentence.author === "original") return null;
   const weak = leadingWeakReason(sentence.weak ?? []);
+  const unread = sentence.evidence === "unevaluated";
+  const canRecheck = unread || (weak && weak !== "no_citation");
   // Another member's sentence names them, not "Yours".
   const sharedName = sharedWriter(sentence.shared_by, shares.data, t);
   // The memories it cites; the daemon finds which lines of their
@@ -125,10 +127,17 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
         </p>
       ) : null}
       {memories.length > 0 ? <SaidLines sourceIds={memories} /> : null}
-      {recheck.isSuccess && recheck.variables === sentence.hash && !weak ? (
+      {recheck.isSuccess && recheck.variables === sentence.hash && !weak && sentence.evidence === "verified" ? (
         <p className="this-sentence-line" role="status">{t("thisSentence.recheckedOk")}</p>
       ) : null}
-      {recheck.isError ? <p className="this-sentence-error" role="alert">{t("thisSentence.recheckFailed")}</p> : null}
+      {recheck.isSuccess && recheck.variables === sentence.hash && unread ? (
+        <p className="this-sentence-line" role="status">{t("thisSentence.recheckLater")}</p>
+      ) : null}
+      {recheck.isError ? (
+        <p className="this-sentence-error" role="alert">
+          {t(String(recheck.error).includes("source_requires_review") ? "thisSentence.recheckNoSource" : "thisSentence.recheckFailed")}
+        </p>
+      ) : null}
       {askedAi || sentence.flagged ? (
         <p className="this-sentence-line" role="status">
           {proposalCount > 0
@@ -163,7 +172,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
         </div>
       ) : (
         <div className="this-sentence-actions">
-          {weak && weak !== "no_citation" ? (
+          {canRecheck ? (
             <button
               type="button"
               className="this-sentence-button"
@@ -176,7 +185,7 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
           <button type="button" className="this-sentence-button" disabled={disabled} onClick={() => setChoosing(true)}>
             {t("thisSentence.notRight")}
           </button>
-          {weak && weak !== "no_citation" ? null : <span className="this-sentence-hint">{t("thisSentence.notRightHint")}</span>}
+          {canRecheck ? null : <span className="this-sentence-hint">{t("thisSentence.notRightHint")}</span>}
         </div>
       )}
       {flag.isError ? <p className="this-sentence-error" role="alert">{t("thisSentence.flagFailed")}</p> : null}

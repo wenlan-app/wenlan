@@ -204,8 +204,23 @@ pub async fn handle_status(
         None => wenlan_types::responses::EmbeddingModelStatus::Ready,
     };
 
+    // The tool Fix now would ask; a Codex already seen failing the self-test
+    // is not named.
+    use wenlan_core::agent_cli_llm::AgentCliProvider;
+    let fix_codex_held_back = AgentCliProvider::codex_refused();
+    let fix_tool = Some(
+        match AgentCliProvider::tool_to_ask() {
+            Some("codex") if fix_codex_held_back => "none",
+            Some(tool) => tool,
+            None => "none",
+        }
+        .to_string(),
+    );
+
     Ok(Json(wenlan_types::responses::StatusResponse {
         is_running: true,
+        fix_tool,
+        fix_codex_held_back,
         files_indexed,
         files_total: 0,
         sources_connected: vec![],
@@ -375,12 +390,13 @@ async fn handle_search_inner(
             .into_iter()
             .map(wenlan_core::db::MemoryDB::search_result_from_page)
             .collect();
-        let surfaced =
+        let mut surfaced =
             wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, surfaced, |row| {
                 row.source_id.as_str()
             })
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+        wenlan_core::sentences::mark_hits_waiting(&db, &mut surfaced).await;
         (!surfaced.is_empty()).then_some(surfaced)
     };
 

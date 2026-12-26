@@ -386,8 +386,9 @@ fn setup_fixture_routes(
     let report = json!({"written":[],"blocked":[],"proposals":[],"message":"done"});
     // Every request to the daemon first asks for health.
     let health = json!({"status":"ok","db_initialized":true,"version":"test"}).to_string();
-    let mut routes = vec![("GET /api/health", health); 10];
+    let mut routes = vec![("GET /api/health", health); 11];
     routes.extend([
+        ("GET /api/config", "{}".to_string()),
         ("GET /api/rules/setup/status", status.to_string()),
         ("GET /api/rules/setup/status", status.to_string()),
         (
