@@ -130,11 +130,10 @@ def release_preflight_matrix(
     matrix = _event_preflight_matrix(event_name=event_name, ref=ref, head_ref=head_ref)
     if macos_allowed:
         return matrix
-    # The merge queue never waits for a macOS runner (scripts/ci_native_lane.py
-    # darwin-preflight); the main push and the release-please PR run darwin.
-    # Never empty: the Linux targets always remain.
-    if event_name != "merge_group":
-        raise TargetError("only a merge queue entry may drop the darwin preflight")
+    # scripts/ci_native_lane.py `darwin-preflight`. The Release PR builds the
+    # macOS download itself, so it never drops darwin.
+    if event_name == "pull_request" and head_ref.startswith("release-please--branches--"):
+        raise TargetError("a Release PR always builds the darwin target")
     return {
         "include": [
             entry for entry in matrix["include"] if entry["target"] != "aarch64-apple-darwin"
@@ -148,19 +147,17 @@ def _event_preflight_matrix(*, event_name: str, ref: str, head_ref: str) -> dict
         if head_ref.startswith("release-please--branches--"):
             return release_matrix()
         # Hosted macOS runs at most five jobs at once, so ordinary PRs leave the
-        # darwin target to the merge queue, which re-proves it on the commit
-        # main will become before anything lands.
+        # darwin target to the nightly full run and the Release PR.
         return release_matrix(
             exclude_targets=["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
         )
     if event_name == "push":
         if ref != "refs/heads/main":
             raise TargetError(f"release preflight does not accept push ref {ref!r}")
-        # Linux was proved in the queue. Windows warms its cache here, and
-        # darwin runs here because the queue never waits for a macOS runner:
-        # a darwin packaging break is fixed forward before the release.
+        # Linux was proved in the queue. Windows warms its cache here.
         return release_matrix(
             exclude_targets=[
+                "aarch64-apple-darwin",
                 "aarch64-unknown-linux-gnu",
                 "x86_64-unknown-linux-gnu",
             ]
@@ -168,8 +165,8 @@ def _event_preflight_matrix(*, event_name: str, ref: str, head_ref: str) -> dict
     if event_name == "merge_group":
         # A queue entry re-proves the Linux targets on the commit main will
         # become. The Windows cache warmer stays on the main push, the only
-        # event allowed to save that cache; darwin runs there too, so no
-        # queue entry waits for a macOS runner.
+        # event allowed to save that cache; darwin runs in the nightly full
+        # run and the Release PR, so no queue entry waits for a macOS runner.
         if not ref.startswith(MERGE_QUEUE_REF_PREFIX):
             raise TargetError(f"release preflight does not accept merge queue ref {ref!r}")
         return release_matrix(
@@ -250,10 +247,7 @@ def _main(argv: list[str]) -> int:
             event_name=arguments.event_name,
             ref=arguments.ref,
             head_ref=arguments.head_ref,
-            macos_allowed=(
-                arguments.macos_allowed == "true"
-                or arguments.event_name != "merge_group"
-            ),
+            macos_allowed=arguments.macos_allowed == "true",
         )
     else:
         matrix = release_matrix(exclude_targets=arguments.exclude_target)
