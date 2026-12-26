@@ -33,7 +33,7 @@ A release takes what is on `main`. Merging stays open while it is prepared; the 
 - **Start from what last night already tested.** Read the last green full run (step 2 below) and the last nightly product check, and fix what they found before the cutoff, not after it.
 - **Check the machines**: the maintainer's Mac needs 40 GB free to build `main`, and nothing heavy should run on it during the release stop's check.
 
-Once the last change on the list is in, start these together: the hold, the release stop's check on the Mac, the real chats on that build, and the Release PR's sync and tests as soon as `main` is green (step 2). Ask the maintainer for the OK when the check and the chats have passed, without waiting for the Release PR's tests: say they are still running, and that the release goes out only if they pass. Queue the Release PR when both are there.
+Once the last change on the list is in, start these together: the hold, the full macOS and Windows run on `main` unless one already covers it (step 2; about 2.5 hours, the longest part), the release stop's check on the Mac, the real chats on that build, and the Release PR's sync and tests as soon as `main` is green (step 2). Ask the maintainer for the OK when the check and the chats have passed, without waiting for the full run and the Release PR's tests: say they are still running, and that the release goes out only if they pass. Queue the Release PR when all of them are there.
 
 ## Merging the Release PR
 
