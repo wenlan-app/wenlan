@@ -4148,7 +4148,7 @@ async fn ux_find_11_a_merge_of_two_open_questions_stays_open() {
     let night = Scripted::new(&[
         r#"{"points": [
         {"text": "Does tram 28 run at night?", "settled": false, "from": "C0"},
-        {"text": "Does tram 28 run all night?", "settled": false, "from": "C0"}
+        {"text": "Does tram 28 still run at night?", "settled": false, "from": "C0"}
     ]}"#,
         r#"{"changes": [
         {"do": "merge", "memories": ["M0", "M1"], "text": "Does tram 28 run at night?"}
