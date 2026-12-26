@@ -142,8 +142,11 @@ export default function TrayPanel() {
   const openIn = useQuery({ queryKey: ["tray-panel", "open-in"], queryFn: getOpenIn, enabled: up });
   const keysFor = (id: string) => {
     const shortcut = shortcuts.data?.active?.find((item) => item.id === id);
-    return shortcut ? <kbd className="tray-panel-keys">{acceleratorLabel(shortcut.accelerator)}</kbd> : null;
+    return shortcut ? acceleratorLabel(shortcut.accelerator) : null;
   };
+  // The search keys open the app's search; the row may open the browser.
+  const searchKeys = openIn.isSuccess && openIn.data !== "web" ? keysFor("toggle-search") : null;
+  const captureKeys = keysFor("quick-capture");
 
   // The panel's webview lives on while hidden; reread everything each time
   // it opens, so it never shows what was true an hour ago.
@@ -215,14 +218,13 @@ export default function TrayPanel() {
             <button type="button" className="tray-panel-action" onClick={() => void openMain({ kind: "search" })}>
               <SearchIcon />
               <span className="tray-panel-action-text">{t("trayPanel.search")}</span>
-              {/* The keys open the app's search; this row may open the browser. */}
-              {openIn.isSuccess && openIn.data !== "web" && keysFor("toggle-search")}
+              {searchKeys && <kbd className="tray-panel-keys">{searchKeys}</kbd>}
             </button>
             <button
               type="button"
               className="tray-panel-capture"
               title={t("trayPanel.quickCapture")}
-              aria-label={t("trayPanel.quickCapture")}
+              aria-label={[t("trayPanel.quickCapture"), captureKeys].filter(Boolean).join(" ")}
               onClick={() => {
                 void invoke("tray_panel_hide")
                   .then(() => invoke("open_quick_capture", { placement: "bottom-right" }))
@@ -231,7 +233,7 @@ export default function TrayPanel() {
             >
               <CaptureIcon />
               {/* Without its keys the pencil alone would not say what it does. */}
-              {keysFor("quick-capture") ?? t("trayPanel.quickCapture")}
+              {captureKeys ? <kbd className="tray-panel-keys">{captureKeys}</kbd> : t("trayPanel.quickCapture")}
             </button>
           </div>
 

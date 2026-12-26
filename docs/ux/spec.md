@@ -1542,7 +1542,7 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   row, each with the keys that open it, and only the keys that work right now.
   Test `UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user`,
   `saved_today_counts_only_memories_first_saved_since_then`.
-  原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）；「sth still added for each page? Or sth like memories missing?」（07:55Z）；「Quick capture need extra row」（08:02Z）
+  原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）；「sth still added for each page? Or sth like memories missing?」（07:55Z）；「Quick capture need extra row」（08:02Z），選「Yes, one line」（08:15Z）
 
 ## What AI tools made (HTML, images)
 

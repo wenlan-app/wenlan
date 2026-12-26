@@ -58,8 +58,10 @@ pub(super) fn local_midnight() -> Option<i64> {
 }
 
 /// Memories first saved at or after `since` and still standing. Saving a
-/// memory again under its id restarts `created_at` with a higher version, so
-/// such a row is left out: when it was first saved is no longer known.
+/// memory again under its id restarts `created_at` with a higher version and
+/// an empty changelog, so such a row is left out: when it was first saved is
+/// no longer known. A hold or an undone forget also raises the version, but
+/// writes the changelog. `merged_` rows are made from memories saved before.
 pub(super) async fn count_saved_since(
     conn: &libsql::Connection,
     since: i64,
@@ -67,13 +69,17 @@ pub(super) async fn count_saved_since(
     let sql = format!(
         "SELECT COUNT(DISTINCT m.source_id) FROM memories m \
          WHERE m.source = 'memory' AND m.chunk_index = 0 AND m.created_at >= ?1 \
-         AND NOT (COALESCE(m.version, 1) > 1 AND m.created_at = m.last_modified) \
+         AND NOT (COALESCE(m.version, 1) > 1 AND m.created_at = m.last_modified \
+                  AND COALESCE(m.changelog, '[]') = '[]') \
+         AND m.source_id NOT LIKE 'merged\\_%' ESCAPE '\\' \
          AND COALESCE(m.is_recap, 0) = 0 AND COALESCE(m.pending_revision, 0) = 0 \
          AND COALESCE(m.semantic_unit, '') <> '{chat_turn}' \
-         AND {standing} AND {not_replaced}",
+         AND {standing} AND {not_held} AND {not_replaced} AND NOT {outdated}",
         chat_turn = super::chat_turns::CHAT_TURN_UNIT,
         standing = super::not_self_archived("m"),
+        not_held = super::not_held("m"),
         not_replaced = super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+        outdated = super::superseder_archives(&ReadScope::Global, "m"),
     );
     let mut rows = conn
         .query(&sql, [since])

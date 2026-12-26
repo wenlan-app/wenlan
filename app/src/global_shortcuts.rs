@@ -468,8 +468,7 @@ pub fn register_all(
 
 /// Which global shortcuts this session holds, and which it could not get.
 ///
-/// Present so a taken hotkey is answerable rather than only logged; see the
-/// module docs for the UI wiring this is waiting for.
+/// The menu bar panel reads it, to show only the keys that work.
 #[tauri::command]
 pub fn global_shortcut_status(
     status: tauri::State<'_, GlobalShortcutStatus>,
