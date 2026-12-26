@@ -5666,7 +5666,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   in no backup and stay as they are: rules sync that was turned off stays off,
   and so does a tool that was turned off, or whose notes Wenlan was told not to
   read; memories from those notes that the backup holds come back with it.
-  That goes back only in an undo, or
+  Those settings go back only in an undo, or
   when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
