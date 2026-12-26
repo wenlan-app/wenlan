@@ -3,14 +3,20 @@ name: Nightly full test
 # Runs every CI job, all macOS and Windows tests included, on main's newest
 # commit once a night. A push to main tests only what that push changed and is
 # dropped when a newer one lands, so breaks used to be found while a release
-# waited (docs/RELEASING.md). GitHub is least short of Macs around 05:00 to
-# 07:00 UTC: 14 to 20% of our macOS jobs got no machine then, against 50 to 70%
-# at 14:00 to 20:00 (2026-12-12 to 2026-12-25).
+# waited (docs/RELEASING.md). GitHub is least short of Macs from 04:00 to 08:00
+# UTC: 8% of our macOS jobs got no machine then, 31 to 47% at other hours
+# (2026-12-12 to 2026-12-26).
+# GitHub starts this repository's schedules 4 to 7 hours late, so the first CI run
+# that ends in those hours starts it. The schedule is for a night without one, and
+# does nothing when it comes too late.
 # A red run opens an issue (main-red-alert.yml); a job that got no machine is
 # restarted (ci-runner-retry.yml). It stays away while a release needs the Macs.
 on:
   schedule:
-    - cron: '40 5 * * *'
+    - cron: '40 1 * * *'
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -24,15 +30,27 @@ concurrency:
 jobs:
   start:
     name: start the full CI run on main
-    if: github.ref == 'refs/heads/main'
+    # Decided here, so that a CI run ending at another hour takes no machine.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       contains(github.event.workflow_run.updated_at, 'T04:') ||
+       contains(github.event.workflow_run.updated_at, 'T05:') ||
+       contains(github.event.workflow_run.updated_at, 'T06:') ||
+       contains(github.event.workflow_run.updated_at, 'T07:'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Start it, unless this commit already has one
+      - name: Start it, once a night
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          hour=$((10#$(date -u +%H)))
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]] && ((hour >= 8)); then
+            echo "Not now: the schedule came too late for the quiet hours."
+            exit 0
+          fi
           # "Held until 2026-01-31T18:00Z for v0.0.0": a release is being finished.
           hold="$(gh api "repos/$GITHUB_REPOSITORY/labels/merge-hold" --jq .description)"
           if [[ "$hold" =~ ^Held\ until\ ([0-9TZ:-]+) ]] && [[ "${BASH_REMATCH[1]}" > "$(date -u +%Y-%m-%dT%H:%MZ)" ]]; then
@@ -52,6 +70,15 @@ jobs:
           if [[ -n "$tested" ]]; then
             echo "Main (${head:0:8}) already has a full run: $tested"
             exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            since="$(date -u -d '8 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+            tonight="$(gh api "$runs/runs?event=workflow_dispatch&branch=main&created=%3E$since&per_page=1" \
+              --jq '.workflow_runs[0].html_url // empty')"
+            if [[ -n "$tonight" ]]; then
+              echo "Tonight's full run was already started: $tonight"
+              exit 0
+            fi
           fi
           gh api -X POST "$runs/dispatches" -f ref=main
           echo "Started a full CI run on main (${head:0:8})."
