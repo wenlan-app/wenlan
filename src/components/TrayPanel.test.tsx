@@ -188,7 +188,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "2 saved items to go through when your computer is idle",
+      "Wenlan has 2 saved items left to go through",
     );
   });
 
