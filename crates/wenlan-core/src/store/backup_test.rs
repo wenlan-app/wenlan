@@ -282,6 +282,50 @@ async fn going_back_keeps_which_tools_are_on_and_can_be_undone() {
 }
 
 #[tokio::test]
+async fn going_back_keeps_what_the_person_stopped_wenlan_from_reading() {
+    use crate::db::ai_memory_import::{AiMemoryImport, Following};
+    let mut library = Library::new().await;
+    let places = library.places.clone();
+    let db = library.db.as_ref().unwrap();
+    let then = AiMemoryImport {
+        at: 1,
+        by_tool: vec![("codex".into(), 3)],
+        ..Default::default()
+    };
+    db.record_ai_memory_import(&then).await.unwrap();
+    let backup = library.take(NOON).await.unwrap();
+
+    // One tool stopped since: it stays stopped, and the counts are the old ones.
+    let stopped = AiMemoryImport {
+        by_tool: Vec::new(),
+        stopped: vec!["codex".into()],
+        ..then.clone()
+    };
+    let db = library.db.as_ref().unwrap();
+    db.record_ai_memory_import(&stopped).await.unwrap();
+    library.db = None;
+    restore(&places, &backup, NOON + DAY).await.unwrap();
+    library.open().await;
+    let db = library.db.as_ref().unwrap();
+    let expected = AiMemoryImport {
+        stopped: stopped.stopped,
+        ..then
+    };
+    assert_eq!(
+        db.ai_memory_following().await.unwrap(),
+        Following::On(expected)
+    );
+
+    // All of it turned off since: it stays off.
+    db.undo_ai_memory_import().await.unwrap();
+    library.db = None;
+    restore(&places, &backup, NOON + 2 * DAY).await.unwrap();
+    library.open().await;
+    let db = library.db.as_ref().unwrap();
+    assert_eq!(db.ai_memory_following().await.unwrap(), Following::Off);
+}
+
+#[tokio::test]
 async fn lost_rules_come_back_and_a_file_that_is_in_no_backup_is_said() {
     let mut library = Library::new().await;
     let backup = library.take(NOON).await.unwrap();
