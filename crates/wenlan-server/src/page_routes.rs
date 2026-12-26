@@ -3426,6 +3426,12 @@ async fn handle_refresh_page_inner(
                         citations: &existing.citations,
                         source_ids: &existing.source_memory_ids,
                         earlier: &earlier,
+                        other_spaces: (whole_library && private).then(|| {
+                            wenlan_core::citations::OtherSpaces {
+                                page: &existing.id,
+                                space: existing.space.as_deref(),
+                            }
+                        }),
                     }),
                 restored_from.is_some(),
             )
