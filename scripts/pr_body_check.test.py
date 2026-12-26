@@ -48,6 +48,17 @@ class PrBodyCheck(unittest.TestCase):
     def test_missing_sections_fail(self):
         self.assertEqual(len(check.problems("## What this PR does\nstuff\n", IDS)), 2)
 
+    def test_must_name(self):
+        body = filled("none", "ran it")
+        for text, numbers, count in [
+            ("#1997", ["1997"], 0), ("none", ["1997"], 1),
+            ("#1997", ["199"], 1), ("<!-- #1997 -->", ["1997"], 1),
+            ("other/repo#1997", ["1997"], 1), ("(#1997)", ["1997"], 0),
+            ("none", [], 0),
+        ]:
+            with self.subTest(text=text, numbers=numbers):
+                self.assertEqual(len(check.problems(body.replace("## Overlaps checked", "## Overlaps checked\n" + text), IDS, numbers)), count)
+
 
 if __name__ == "__main__":
     unittest.main()
