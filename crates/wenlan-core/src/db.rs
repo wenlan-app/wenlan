@@ -33729,6 +33729,7 @@ impl MemoryDB {
             .unwrap_or(0);
         SearchResult {
             waiting_for_update: page.stale_reason.is_some(),
+            open_question: false,
             on_hold: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
