@@ -1619,6 +1619,19 @@ fn selected_inference_or_panic_consumes_an_automatic_thermal_turn() {
     assert!(automatic_work_consumes_thermal_turn(false, 0, true));
 }
 
+/// Or no background turn would correct a sentence (UX-HAND-7).
+#[test]
+fn ambient_provider_keeps_whether_its_model_corrects_sentences() {
+    use wenlan_core::llm_provider::{ApiProvider, LlmProvider};
+
+    let claude = Arc::new(ApiProvider::new("key".into(), "claude".into()));
+    assert!(AmbientBudgetProvider::new(claude).corrects_sentences());
+    let other = Arc::new(MaintenanceTestProvider {
+        body: String::new(),
+    });
+    assert!(!AmbientBudgetProvider::new(other).corrects_sentences());
+}
+
 #[tokio::test]
 async fn ambient_provider_hard_caps_forwarded_inference_calls() {
     use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
@@ -4874,12 +4887,8 @@ fn automatic_writes_new_pages_one_page_per_turn() {
         );
         assert_eq!(automatic_phase_allowed(phase), expected, "{phase}");
     }
-    // One new page is a grouping call and a writing call; nothing else gets more
-    // than the single call.
-    assert_eq!(
-        automatic_phase_call_budget(wenlan_core::refinery::Phase::Emergence),
-        2
-    );
+    // Only a new page gets more than the single call; how many it needs is
+    // tested in `automatic_budget_lets_an_emergence_turn_save_a_new_page`.
     for phase in [
         wenlan_core::refinery::Phase::Detect,
         wenlan_core::refinery::Phase::ReDistill,
@@ -4912,41 +4921,112 @@ fn automatic_writes_new_pages_one_page_per_turn() {
     );
 }
 
-#[tokio::test]
-async fn automatic_budget_lets_an_emergence_turn_make_two_calls_and_no_third() {
-    let inner: Arc<dyn wenlan_core::llm_provider::LlmProvider> = Arc::new(BudgetProbeProvider);
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let provider = with_shared_automatic_budget(
-        Some(&inner),
-        calls.clone(),
-        automatic_phase_call_budget(wenlan_core::refinery::Phase::Emergence),
-    )
-    .expect("provider present");
-    // Or no background turn would correct a sentence (UX-HAND-7).
-    assert!(provider.corrects_sentences());
-    let request = || wenlan_core::llm_provider::LlmRequest {
-        system_prompt: None,
-        user_prompt: "x".into(),
-        max_tokens: 8,
-        temperature: 0.0,
-        label: None,
-        timeout_secs: None,
-    };
-    assert!(provider.generate(request()).await.is_ok());
-    assert!(provider.generate(request()).await.is_ok());
-    assert!(matches!(
-        provider.generate(request()).await,
-        Err(wenlan_core::llm_provider::LlmError::NotAvailable)
-    ));
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+#[test]
+fn automatic_budget_lets_an_emergence_turn_save_a_new_page() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .blocking_lock();
+    let config = tempfile::tempdir().unwrap();
+    temp_env::with_var("WENLAN_DATA_DIR", Some(config.path()), || {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(emergence_turns_save_new_pages(config.path()))
+    });
 }
 
-struct BudgetProbeProvider;
+async fn emergence_turns_save_new_pages(config: &std::path::Path) {
+    use wenlan_core::llm_provider::LlmBackend;
+    use wenlan_core::refinery::Phase;
+    let now = chrono::Utc::now().timestamp();
+    let note = |id: &str, content: &str| wenlan_types::RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: id.into(),
+        content: content.into(),
+        last_modified: now,
+        memory_type: Some("fact".into()),
+        source_agent: Some("claude-code".into()),
+        confirmed: Some(true),
+        ..Default::default()
+    };
+    for backend in [LlmBackend::OnDevice, LlmBackend::Api] {
+        let (db, _tmp) = new_test_db().await;
+        let on = format!("{backend:?}").to_lowercase();
+        let (first, second) = (format!("{on}_1"), format!("{on}_2"));
+        db.upsert_documents(vec![
+            note(
+                &first,
+                &format!("The {on} starter peaks four to six hours after feeding."),
+            ),
+            note(
+                &second,
+                &format!("Below 22 degrees the {on} ferment needs about eight hours."),
+            ),
+        ])
+        .await
+        .unwrap();
+        // The first text cites nothing and is refused, so the turn takes every
+        // step it has.
+        let writer: Arc<dyn wenlan_core::llm_provider::LlmProvider> = Arc::new(PageWriterStub {
+            backend,
+            group: format!("TOPIC: {on} timing\nITEMS: {first}, {second}"),
+            body: format!(
+                "The {on} starter peaks four to six hours after feeding [1]. \
+                 Below 22 degrees the {on} ferment needs about eight hours [2]."
+            ),
+            writes: Default::default(),
+        });
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writer = with_shared_automatic_budget(
+            Some(&writer),
+            calls.clone(),
+            automatic_phase_call_budget(Phase::Emergence),
+        );
+        let pin = match backend {
+            LlmBackend::OnDevice => "on_device",
+            LlmBackend::Api => "external",
+        };
+        std::fs::write(
+            config.join("config.json"),
+            serde_json::json!({ "synthesis_source": pin }).to_string(),
+        )
+        .unwrap();
+        let report = wenlan_core::refinery::run_periodic_steep_phase_with_api(
+            &db,
+            writer.as_ref(),
+            writer.as_ref(),
+            writer.as_ref(),
+            writer.as_ref(),
+            &wenlan_core::prompts::PromptRegistry::default(),
+            &wenlan_core::tuning::RefineryConfig::default(),
+            &wenlan_core::tuning::ConfidenceConfig::default(),
+            &wenlan_core::tuning::DistillationConfig::default(),
+            None,
+            wenlan_core::refinery::TriggerKind::Idle,
+            Phase::Emergence,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.result.distilled, 1, "{on}: a new page is saved");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4, "{on}");
+        let pages = db.list_pages("active", 10, 0).await.unwrap();
+        assert_eq!(pages.len(), 1, "{on}");
+        assert_eq!(pages[0].citations.len(), 2, "{on}");
+    }
+}
 
-impl wenlan_core::llm_provider::LlmProvider for BudgetProbeProvider {
+/// Groups two notes, then writes a page: the first text is refused.
+struct PageWriterStub {
+    backend: wenlan_core::llm_provider::LlmBackend,
+    group: String,
+    body: String,
+    writes: std::sync::atomic::AtomicUsize,
+}
+
+impl wenlan_core::llm_provider::LlmProvider for PageWriterStub {
     fn generate<'life0, 'async_trait>(
         &'life0 self,
-        _request: wenlan_core::llm_provider::LlmRequest,
+        request: wenlan_core::llm_provider::LlmRequest,
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<Output = Result<String, wenlan_core::llm_provider::LlmError>>
@@ -4958,22 +5038,31 @@ impl wenlan_core::llm_provider::LlmProvider for BudgetProbeProvider {
         'life0: 'async_trait,
         Self: 'async_trait,
     {
-        Box::pin(async { Ok("ok".to_string()) })
+        let reply = match request.label.as_deref() {
+            Some("steep_new_group") => self.group.clone(),
+            Some("steep_new_subject") => "SOURCES: 1, 2".to_string(),
+            _ if self
+                .writes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                == 0 =>
+            {
+                "Bread is a topic many people enjoy, and it has a long history.".to_string()
+            }
+            _ => self.body.clone(),
+        };
+        Box::pin(async move { Ok(reply) })
     }
 
-    fn corrects_sentences(&self) -> bool {
-        true
-    }
     fn is_available(&self) -> bool {
         true
     }
 
     fn name(&self) -> &str {
-        "budget-probe"
+        "page-writer-stub"
     }
 
     fn backend(&self) -> wenlan_core::llm_provider::LlmBackend {
-        wenlan_core::llm_provider::LlmBackend::Api
+        self.backend
     }
 }
 

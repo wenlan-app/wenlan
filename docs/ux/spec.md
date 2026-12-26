@@ -456,9 +456,9 @@ and wait for evidence that people need them.
   change needs a new sentence, and must quote the words it corrects and the words
   of the decision that say otherwise. Only Claude, or the person's own Claude Code
   or Codex, makes these changes. A model on this computer or behind an address of
-  the person's own changes none: a page whose cited decision was replaced then
-  stays as it is, marked outdated, until the person runs Steep in an AI tool. A
-  change someone undid is not made again for
+  the person's own changes none: a page outdated only because a decision it cites
+  was replaced then stays as it is, marked, until the person runs Steep in an AI
+  tool. A change someone undid is not made again for
   the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which

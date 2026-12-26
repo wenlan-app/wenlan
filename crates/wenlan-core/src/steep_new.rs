@@ -2217,7 +2217,7 @@ mod tests {
 mod automatic;
 pub use automatic::{
     local_day, note_paid_new_pages, paid_new_pages_on, release_set_aside, set_aside_groups,
-    write_one_new_page, NewPageOutcome, NewPageTurn, PAID_NEW_PAGES_PER_DAY,
+    write_one_new_page, NewPageOutcome, NewPageTurn, NEW_PAGE_MODEL_CALLS, PAID_NEW_PAGES_PER_DAY,
 };
 
 #[cfg(test)]

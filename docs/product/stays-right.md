@@ -56,8 +56,8 @@ banner says one brain for you."
 - While a suggestion waits on your own sentence or a locked page, a lookup says
   so, but the page list and page search do not. A waiting rewrite of a whole
   locked page is not marked anywhere.
-- A page that also builds on other pages, or whose other sources were edited, is
-  refreshed whole instead of sentence by sentence.
+- A page that also builds on other pages, or whose other sources were edited or
+  added, is refreshed whole instead of sentence by sentence.
 - With background AI off, a page waits, marked, for your next Claude Code or
   Codex conversation. With neither tool, it waits until you ask an AI tool.
 - With background AI on and a model that is not Claude chosen for pages, a page
