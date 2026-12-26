@@ -1926,3 +1926,61 @@ async fn ux_who_9_an_ai_sentence_whose_tool_was_not_kept_names_none() {
         .iter()
         .all(|s| s.author == SentenceAuthor::Ai && s.writer_tool.is_none()));
 }
+
+/// A decision the page did not cite yet joins its sources at the end, and the
+/// corrected sentence cites it there; the others keep their records.
+#[tokio::test]
+async fn ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page() {
+    let (db, _dir) = test_db().await;
+    let mut page = ai_page(&db, "page_new_cite", None).await;
+    page.content = "Tea is green [2]. Launch is in March [1]. Tea is hot [2].".into();
+    let record = |occurrence: u32, marker: u32, locator: &str| -> PageCitation {
+        serde_json::from_value(serde_json::json!({
+            "occurrence": occurrence, "marker": marker, "source_kind": "memory",
+            "locator": locator, "score": 1.0, "status": "verified"
+        }))
+        .unwrap()
+    };
+    page.citations = vec![
+        record(1, 2, "tea"),
+        record(2, 1, "march"),
+        record(3, 2, "tea"),
+    ];
+    let sources = ["march", "tea", "april"].map(String::from);
+    let hash = authorship::sentence_units(&page.content)[1].hash.clone();
+
+    let after = "Launch is in April.";
+    let (body, citations) =
+        body_with_replaced_sentence(&page, &hash, after, &sources, "april").unwrap();
+
+    assert_eq!(
+        body,
+        "Tea is green [2]. Launch is in April [3]. Tea is hot [2]."
+    );
+    let records: Vec<PageCitation> = serde_json::from_str(&citations.unwrap().0).unwrap();
+    let seen: Vec<_> = records
+        .iter()
+        .map(|c| {
+            (
+                c.occurrence,
+                c.marker,
+                c.locator.as_str(),
+                c.status.as_str(),
+            )
+        })
+        .collect();
+    let expected = [
+        (1, 2, "tea", "verified"),
+        (2, 3, "april", "unevaluated"),
+        (3, 2, "tea", "verified"),
+    ];
+    assert_eq!(seen, expected);
+
+    // Without records nothing says which source [1] means here.
+    page.citations = Vec::new();
+    let sources = ["april", "tea"].map(String::from);
+    page.content = "Tea is hot [1]. Launch is in March [2].".into();
+    let hash = authorship::sentence_units(&page.content)[1].hash.clone();
+    let (body, _) = body_with_replaced_sentence(&page, &hash, after, &sources, "april").unwrap();
+    assert_eq!(body, "Tea is hot [1]. Launch is in April.");
+}

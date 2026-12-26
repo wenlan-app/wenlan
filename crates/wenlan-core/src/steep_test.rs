@@ -644,6 +644,9 @@ async fn a_note_the_user_wrote_becomes_a_revision_card() {
     .await
     .unwrap();
     assert_eq!(done.outcome, "review_card");
+    // The page still says the old text, so a lookup says it waits (UX-FIND-10).
+    assert_eq!(page(&db, "page_h").await.stale_reason, None);
+    assert!(crate::sentences::waits_for_an_answer(&db, "page_h").await);
     assert!(done.revision_card_id.is_some());
 
     let after = page(&db, "page_h").await;

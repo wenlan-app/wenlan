@@ -474,6 +474,8 @@ and wait for evidence that people need them.
   `ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it`,
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_current`,
+  `ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
   `ux_hand_7_a_long_page_is_checked_over_several_turns` and
@@ -490,8 +492,10 @@ and wait for evidence that people need them.
   transcript boundary.
 - **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
   changed decision: the person's next Claude Code or Codex conversation does the
-  check of UX-HAND-7, after the person's own request, and says in one line what
-  changed, or nothing when nothing did. It gets one question at a time, with the
+  check of UX-HAND-7 as the last step of the person's first request, before it
+  writes the answer, so the answer comes once, with one line under it on what
+  changed, or nothing when nothing did. At most three questions, so the answer
+  is not held up long. It gets one question at a time, with the
   decision and the sentences of one page. Wenlan writes the change, so the
   conversation can touch only a sentence it was shown, under the same rules for
   the person's own sentences, locked pages, shared Spaces and undo. One that
@@ -1542,8 +1546,9 @@ and wait for evidence that people need them.
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
   source it was written from changed or was removed, or because a
-  suggestion to correct an outdated sentence waits for your answer; an AI tool
-  that reads the page is told which sentence. AI tools are told to trust
+  suggestion to correct an outdated sentence, or to update the whole page from
+  its changed sources, waits for your answer; an AI tool that reads the page is
+  told which sentence. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
@@ -1820,8 +1825,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 - **UX-MEM-14** `shipped` What Claude Code and Codex remember reaches the other
   tools with no background AI too: the next Claude Code or Codex conversation
-  reads the new notes, after the person's own request, and says in one line how
-  many. The conversation is asked when it starts by the Wenlan plugin or hooks,
+  reads the new notes as the last step of the person's first request, as in
+  UX-HAND-9, and says in one line how many. The conversation is asked when it starts by the Wenlan plugin or hooks,
   or with the Brief when the tool is connected without them. It answers the
   same questions a background AI would, under the same rules: it is on by
   itself, off stays off, a tool the person stopped is not read, a note that

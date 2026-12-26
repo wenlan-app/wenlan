@@ -1213,7 +1213,7 @@ fn take_in_waiting_edit<'a>(
     })
 }
 
-async fn project_latest_page(db: &MemoryDB, page_id: &str, path: &Path) {
+pub(crate) async fn project_latest_page(db: &MemoryDB, page_id: &str, path: &Path) {
     let result = async {
         let page = db
             .get_page(page_id)

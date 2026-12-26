@@ -149,6 +149,26 @@ impl MemoryDB {
         Ok(untouched.then_some(card_id))
     }
 
+    /// Whether an update of the page from its changed sources waits for the
+    /// person. Staging it took the page's outdated mark off.
+    pub(crate) async fn page_update_waits(&self, page_id: &str) -> Result<bool, WenlanError> {
+        let sql = format!(
+            "SELECT 1 FROM memories
+             WHERE supersedes = ?1 AND {OPEN_CARD_SQL}
+               AND json_extract(structured_fields, '$.revision_kind') = ?2
+               AND (json_extract(structured_fields, '$.edited_by') = 're_distill'
+                 OR json_extract(structured_fields, '$.steep_sources') IS NOT NULL)
+             LIMIT 1"
+        );
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("page_update_waits: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, libsql::params![page_id, PAGE_WRITE_CARD_KIND])
+            .await
+            .map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
     /// Retire open card `old_card_id` because `new_card_id`, a newer proposal
     /// for the same page, now stands in its place. Its rows leave the queue
     /// (`pending_revision = 0`) and every reader (`supersede_mode =
