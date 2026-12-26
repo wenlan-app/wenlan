@@ -67,11 +67,12 @@
 
 .tray-panel-actions {
   display: flex;
-  flex-direction: column;
   gap: 6px;
 }
 
 .tray-panel .tray-panel-action {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -81,6 +82,20 @@
   color: var(--mem-text-tertiary);
 }
 .tray-panel .tray-panel-action:hover { background: var(--tray-control-hover); }
+
+/* A button beside the search field, so it must not read as a second field. */
+.tray-panel .tray-panel-capture {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-8);
+  color: var(--mem-text);
+  white-space: nowrap;
+}
+.tray-panel .tray-panel-capture:hover { background: var(--tray-control-hover); }
 
 .tray-panel-action-text {
   flex: 1;

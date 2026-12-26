@@ -220,7 +220,9 @@ export default function TrayPanel() {
             </button>
             <button
               type="button"
-              className="tray-panel-action"
+              className="tray-panel-capture"
+              title={t("trayPanel.quickCapture")}
+              aria-label={t("trayPanel.quickCapture")}
               onClick={() => {
                 void invoke("tray_panel_hide")
                   .then(() => invoke("open_quick_capture", { placement: "bottom-right" }))
@@ -228,8 +230,8 @@ export default function TrayPanel() {
               }}
             >
               <CaptureIcon />
-              <span className="tray-panel-action-text">{t("trayPanel.quickCapture")}</span>
-              {keysFor("quick-capture")}
+              {/* Without its keys the pencil alone would not say what it does. */}
+              {keysFor("quick-capture") ?? t("trayPanel.quickCapture")}
             </button>
           </div>
 
