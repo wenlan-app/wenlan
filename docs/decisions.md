@@ -10,6 +10,18 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2026-12-26: Mac tests run once a night
+
+- **Chosen:** no Mac test runs before or after a merge. All of them run once a night
+  on main, and a release needs a night of the last 48 hours where they all passed.
+  The release itself still builds the Mac download and checks that it starts.
+- **Why:** in three weeks of December the Mac tests found no confirmed Mac-only fault,
+  one in four got no machine, and they were the longest wait of a release.
+- **Turned down:** requiring them on the exact commit that is released. The cost is
+  that a Mac-only fault in shared code, merged after that night, can ship; code
+  written for the Mac still needs a new run.
+- **Source:** [the macOS tests](RELEASING.md#the-macos-tests).
+
 ## 2026-12-11: Rules come only from the person's own words
 
 - **Chosen:** a rule is a line the person typed, told an AI tool, wrote or accepted
@@ -28,6 +40,8 @@ already public.
 - **Source:** [UX spec](ux/spec.md), "Product goal" and UX-SKILL-27.
 
 ## 2026-11-05: Mac checks do not run on every pull request
+
+Replaced by "Mac tests run once a night" (2026-12-26) for what runs after a merge.
 
 - **Chosen:** Mac checks run after merge and on the release. Windows checks also run
   before merge when native code changes. This came in steps: Mac checks left pull
