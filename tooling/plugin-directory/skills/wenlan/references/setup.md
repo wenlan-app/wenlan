@@ -6,6 +6,25 @@ ready, and so does asking to set up or fix it.
 Self-healing setup. Goal: the user only types `/wenlan`.
 Default backend is local memory: no local model, no API key, no prompts.
 
+## Claude on the web or phone
+
+On claude.ai, on the phone or in a cloud session, any shell you have is not
+the person's computer. Skip the steps below and run no command. Call `brief`
+once. If it answers, Wenlan is connected: say so and stop. If the tool is
+missing or the call fails, tell the person how to connect:
+
+1. In the Wenlan app on the computer that holds the library, open Settings,
+   Connections, Web access, and turn it on. Keep that computer on.
+2. In Claude, open this plugin's Connectors tab and connect Wenlan.
+3. Approve it in the Wenlan window that names the app asking. Choose Search
+   and write if Claude should also save. If the page shows a code instead,
+   type it in the Wenlan app under Settings, Connections, Web access, Have a
+   code?
+
+Tell them first that what Claude looks up or saves this way passes through
+`relay.wenlan.app`. Without the Wenlan app, they install it from
+<https://wenlan.app>.
+
 ## Check the skill list
 
 For a missing skill or a count question, start here. A working Brief can
@@ -54,9 +73,8 @@ Detect whether the `wenlan` CLI is on PATH:
 ```
 
 If absent, the runtime is not installed. Do not fetch or run an installer
-yourself. Stop and tell the user to install the runtime by following
-<https://github.com/wenlan-app/wenlan/blob/main/docs/setup-with-ai.md#install-the-runtime>,
-then run `/wenlan` again.
+yourself. Stop and ask the person to install the free Wenlan app from
+<https://wenlan.app>, then run `/wenlan` again.
 
 If present but the local runtime is down:
 
@@ -69,8 +87,9 @@ This starts Wenlan in the background and keeps its settings as they are. Do not
 run `wenlan setup --basic` here: older versions erase a saved API key, local
 model and Steep choice.
 
-Once the daemon answers, run `wenlan setup --finish`: it also turns tool
-sync on and brings the person's AI-tool setup in, then prints a short report.
+Once the daemon answers, tell the person that `wenlan setup --finish` connects
+the AI tools found on this computer to Wenlan, turns tool sync on and brings
+their AI-tool setup in. Run it only after they say yes. It prints a short report.
 Show the person that report, including its `To undo` line. There is no
 separate adopt step.
 
@@ -122,9 +141,14 @@ Call the Wenlan MCP `brief` tool as a read-only round-trip.
 brief()
 ```
 
-Pass: continue. If the call fails, do not assume the MCP server is missing.
-Check Claude Code's MCP settings:
-- If `wenlan` is absent, ask the person once, then run `wenlan connect claude-code`.
+Then check Claude Code's MCP settings, even when the call passes. Use the local
+server, which keeps the connection on this computer. If it is listed and the
+call passed, continue. If the call fails, do not assume the MCP server is missing:
+- If the only `wenlan` entry is this plugin's (`plugin:wenlan:wenlan`, at
+  `relay.wenlan.app`), the local server is absent. That entry asking for a
+  sign-in is expected; the local server does not need it.
+- If the local `wenlan` server is absent, ask the person once, then run
+  `wenlan connect claude-code`.
 - If it is listed but disabled, ask the person to enable it; do not run connect.
 - If it is listed and enabled, explain that Claude Code could not reach Wenlan.
   Ask them to check that Wenlan is running and the server entry is configured
