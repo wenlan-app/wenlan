@@ -149,6 +149,23 @@ impl MemoryDB {
         Ok(untouched.then_some(card_id))
     }
 
+    /// Record on a staged card that it updates a page whose sources changed.
+    pub(crate) async fn mark_card_updates_outdated_page(
+        &self,
+        card_id: &str,
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET structured_fields =
+                 json_set(structured_fields, '$.updates_outdated_page', json('true'))
+             WHERE source_id = ?1",
+            libsql::params![card_id],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("mark_card_updates_outdated_page: {e}")))?;
+        Ok(())
+    }
+
     /// Whether an update of the page from its changed sources waits for the
     /// person. Staging it took the page's outdated mark off.
     pub(crate) async fn page_update_waits(&self, page_id: &str) -> Result<bool, WenlanError> {

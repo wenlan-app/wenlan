@@ -594,10 +594,9 @@ fn stage_page_revision_card_inner<'a>(
             _ => None,
         };
         let replaces_open_card = open_card.is_some();
-        // Staging takes the outdated mark off the page, so the card keeps it;
-        // a card that replaces such a card stands for the same changed sources.
-        let updates_outdated_page =
-            page.stale_reason.is_some() || db.page_update_waits(&page.id).await?;
+        // A card that replaces an update of an outdated page stands for the
+        // same changed sources.
+        let updates_outdated_page = replaces_open_card && db.page_update_waits(&page.id).await?;
         let revision_card_id = format!(
             "mem_{}",
             uuid::Uuid::new_v4()
@@ -1842,6 +1841,13 @@ async fn update_page_db_impl(
                 // dispatch leaves the page stale. A fenced rebuild also requires
                 // the same row incarnation.
                 if require_stale || user_forced {
+                    // The page still says the old text, so the card carries
+                    // the outdated mark that comes off here.
+                    if let (Some(_), Some(card_id)) =
+                        (&current.stale_reason, &result.revision_card_id)
+                    {
+                        db.mark_card_updates_outdated_page(card_id).await?;
+                    }
                     let _ = match page_fence {
                         Some(fence) => {
                             db.clear_page_staleness_at_fence(page_id, current.version, fence)

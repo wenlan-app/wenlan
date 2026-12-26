@@ -627,6 +627,20 @@ async fn ux_find_10_a_page_waits_until_its_suggested_update_is_answered() {
         .await
         .unwrap();
     db.set_page_stale("page_h", "source_updated").await.unwrap();
+    // A suggestion about something else leaves the page's own mark on, and
+    // does not count as the update.
+    crate::post_write::stage_page_revision_card(
+        &db,
+        &page(&db, "page_h").await,
+        "my own words, shorter",
+        &["mem_a".to_string()],
+        0,
+        "agent",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!crate::sentences::waits_for_an_answer(&db, "page_h").await);
 
     let claim = claim(&db, "page_h", &ReadScope::Global, None)
         .await
