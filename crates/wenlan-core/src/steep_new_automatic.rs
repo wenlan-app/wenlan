@@ -83,6 +83,11 @@ Which sources are about what the title names? A source belongs only if it says s
 Answer with exactly one line and nothing else:\n\
 SOURCES: <the numbers of the sources that belong, separated by commas, or none>";
 
+/// Model calls one [`write_one_new_page`] turn may make: group the items, settle
+/// the subject, write, and write once more after a refusal. A caller that allows
+/// fewer stops short of the page, and its notes are set aside.
+pub const NEW_PAGE_MODEL_CALLS: usize = 4;
+
 /// New pages a paid page writer (the Anthropic or external API route) may
 /// write per local calendar day, across every automatic round and import
 /// window. 8 matches the existing first-import batch; it is our own choice,
