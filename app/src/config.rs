@@ -32,8 +32,6 @@ pub struct Config {
     #[serde(default)]
     pub synthesis_model: Option<String>,
     #[serde(default)]
-    pub remote_access_enabled: bool,
-    #[serde(default)]
     pub on_device_model: Option<String>,
     #[serde(default)]
     pub external_llm_endpoint: Option<String>,
@@ -308,7 +306,6 @@ mod tests {
         let mut config = Config {
             setup_completed: false,
             anthropic_api_key: None,
-            remote_access_enabled: false,
             ..Config::default()
         };
         config.watch_paths = vec![PathBuf::from("/tmp/test")];
@@ -405,32 +402,6 @@ mod tests {
         let json = r#"{"clipboard_enabled": true}"#;
         let config: Config = serde_json::from_str(json).unwrap();
         assert!(!config.setup_completed);
-    }
-
-    // --- remote_access_enabled ---
-
-    #[test]
-    fn test_remote_access_enabled_defaults_to_false() {
-        let config = Config::default();
-        assert!(!config.remote_access_enabled);
-    }
-
-    #[test]
-    fn test_remote_access_enabled_roundtrip() {
-        let config = Config {
-            remote_access_enabled: true,
-            ..Config::default()
-        };
-        let json = serde_json::to_string(&config).unwrap();
-        let restored: Config = serde_json::from_str(&json).unwrap();
-        assert!(restored.remote_access_enabled);
-    }
-
-    #[test]
-    fn test_remote_access_enabled_missing_in_json_defaults_false() {
-        let json = r#"{"clipboard_enabled": true}"#;
-        let config: Config = serde_json::from_str(json).unwrap();
-        assert!(!config.remote_access_enabled);
     }
 
     // --- migrate() / watch_paths / sources / knowledge_path ---
