@@ -4018,7 +4018,7 @@ export default function PageDetail({
                   ? t("pageDetail.dateline.updateBlocked")
                   : t("noteReview.sourceUpdated")}
             </span>}
-            <PageTruthBadges cutoverLive={cutoverLive} truth={page.truth} />
+            <PageTruthBadges cutoverLive={cutoverLive} truth={page.truth} citations={page.citations} />
           </div>
           </div>
           {/* The daemon refuses to lock an entity shadow page. The switch is
