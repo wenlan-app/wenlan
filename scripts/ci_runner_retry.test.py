@@ -176,7 +176,8 @@ class RetryLimitTests(unittest.TestCase):
     def test_runs_a_release_waits_for_are_retried_more(self):
         release_pr = {"event": "pull_request", "head_branch": "release-please--branches--main"}
         by_hand = {"event": "workflow_dispatch", "head_branch": "main"}
-        self.assertEqual((max_retries(release_pr), max_retries(by_hand)), (5, 5))
+        publishing = {"event": "push", "head_branch": "v0.24.2", "path": ".github/workflows/release.yml"}
+        self.assertEqual([max_retries(run) for run in (release_pr, by_hand, publishing)], [5, 5, 5])
         self.assertIn("workflow_dispatch", RETRIED_EVENTS)
 
     def test_every_other_run_keeps_two(self):
@@ -200,6 +201,23 @@ class RetryLimitTests(unittest.TestCase):
             ):
                 ci_runner_retry._main(["--repo", "o/r", "--run-id", "5"])
             self.assertEqual(any("POST" in call for call in calls), retried)
+
+    def test_publishing_is_retried_while_a_main_run_waits(self):
+        run = {"event": "push", "head_branch": "v0.24.2", "conclusion": "failure", "run_attempt": 1,
+               "path": ".github/workflows/release.yml"}
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return json.dumps({"workflow_runs": [{"id": 6}]} if "status=pending" in args[-1] else run)
+
+        with (
+            mock.patch.object(ci_runner_retry, "_gh", gh),
+            mock.patch.object(ci_runner_retry, "_run_jobs", return_value=[starved(1, "Build macOS desktop app bundle")]),
+            mock.patch.object(ci_runner_retry, "_annotations", return_value=["not acquired by Runner"]),
+        ):
+            ci_runner_retry._main(["--repo", "o/r", "--run-id", "5"])
+        self.assertTrue(any("POST" in call for call in calls))
 
 
 if __name__ == "__main__":

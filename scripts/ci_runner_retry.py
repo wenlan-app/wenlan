@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Retry a CI run that failed only because GitHub never gave a job a runner.
+"""Retry a CI or Release run that failed only because GitHub never gave a job a runner.
 
 Hosted runner pools (macOS arm64 most often) can be short. A queued job that
 no runner picks up is cancelled after about 15 minutes with "The job was not
 acquired by Runner of type hosted", and the run fails although no code ran.
-`.github/workflows/ci-runner-retry.yml` calls this after every finished CI run:
+`.github/workflows/ci-runner-retry.yml` calls this after every finished CI or Release run:
 
 - PR, main-push and manual runs: re-run the failed jobs, at most twice per run.
 - Release PR runs and manual runs on main (the full run before a release): the
   same, at most five times. A release waits for these, and from
   2026-12-23 to 2026-12-25 about half of the macOS jobs (150 of 288) got no
   runner, so two retries still left about one job in seven without a machine.
+- Release runs (publishing, on a release tag): also at most five times. 0.24.0, 0.24.1
+  and 0.24.2 each waited for someone to restart a macOS job that got no runner. A
+  publishing job is safe to run again (docs/RELEASING.md).
 - Merge-queue runs are not retried. The queue has already dropped the entry,
   and a PR this workflow puts back in the queue gets no CI run: GitHub starts
   no workflow for an event made with the workflow's own token, so the entry
@@ -42,6 +45,7 @@ from datetime import datetime, timedelta
 
 MAX_RETRIES = 2
 MAX_RELEASE_RETRIES = 5
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
 RELEASE_BRANCH = "release-please--branches--main"
 RETRIED_EVENTS = frozenset({"pull_request", "push", "workflow_dispatch"})
 STARVED_MIN_WAIT = timedelta(minutes=10)
@@ -60,7 +64,7 @@ def max_retries(run: dict) -> int:
     """How often one run may be retried: more when a release waits for it."""
 
     release_runs = {("workflow_dispatch", "main"), ("pull_request", RELEASE_BRANCH)}
-    waits = (run["event"], run.get("head_branch")) in release_runs
+    waits = (run["event"], run.get("head_branch")) in release_runs or run.get("path") == RELEASE_WORKFLOW
     return MAX_RELEASE_RETRIES if waits else MAX_RETRIES
 
 
@@ -223,7 +227,7 @@ def _main(argv: list[str]) -> int:
     if attempt > max_retries(run):
         print(f"already retried {attempt - 1} times; leaving it red")
         return 0
-    if event == "push" and newer_waiting_main_runs(args.repo, args.run_id):
+    if event == "push" and run["head_branch"] == "main" and newer_waiting_main_runs(args.repo, args.run_id):
         print("a newer main run is waiting to start; not retried")
         return 0
     if args.dry_run:

@@ -63,7 +63,7 @@ For a hotfix, first release, or version correction, use the version script on a 
 bash scripts/bump-version.sh 0.2.0
 ```
 
-This updates workspace Cargo versions, npm package manifests, plugin metadata, and pinned plugin URLs. Review the diff and send it through the normal Release PR CI, observer, merge, and promotion path. Do not manually push a release tag: a tag without the exact main-promotion receipt has no validated archive identity and `release.yml` fails closed. For a normal transient publication failure, rerun only its failed jobs; do not select an artifact named "latest".
+This updates workspace Cargo versions, npm package manifests, plugin metadata, and pinned plugin URLs. Review the diff and send it through the normal Release PR CI, observer, merge, and promotion path. Do not manually push a release tag: a tag without the exact main-promotion receipt has no validated archive identity and `release.yml` fails closed. For a normal transient publication failure, rerun only its failed jobs; do not select an artifact named "latest". When the only failure is a job GitHub gave no machine, `ci-runner-retry` does that by itself, up to five times.
 
 ## Recovering an unavailable tag-trigger release
 
@@ -136,7 +136,7 @@ The receipt-derived `v*` tag normally triggers `.github/workflows/release.yml`. 
 1. Resolves and validates the exact main-promotion and closed candidate receipts.
 2. Downloads the receipt-bound validated assets once and verifies all six archive digests and sizes.
 3. Creates or refreshes the gated GitHub prerelease and release notes (reviewed highlights from `docs/release-notes/<version>.md` when present, then the generated changelog and install steps); an existing stable release fails closed.
-4. Uploads the already tested standalone archives to the gated GitHub prerelease.
+4. Uploads the already tested standalone archives to the gated GitHub prerelease. Each of these uploads, and each desktop app upload, stops after two minutes and is tried up to three times (`scripts/upload-release-asset.sh`).
 5. Publishes `wenlan-types` and `wenlan-mcp` to crates.io. Each real `cargo publish` retains Cargo's package-build verification; there is no duplicate preflight `--dry-run` compilation. `scripts/publish-crate.py` first checks the exact sparse-index name and version, then performs a short bounded visibility check. If Cargo reports its documented post-upload index timeout, the helper accepts the immutable version only after that same exact index proof; otherwise it preserves Cargo's failure. A missing registry token fails unless the exact version is already present.
 6. Publishes `wenlan-mcp` and `wenlan` to npm.
 7. Updates the public Homebrew tap for `wenlan` and `wenlan-mcp`, then anonymously taps, installs, and runs both formula tests on macOS arm64.

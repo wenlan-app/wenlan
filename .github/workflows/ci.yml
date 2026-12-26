@@ -1449,6 +1449,8 @@ jobs:
           --github-output "$GITHUB_OUTPUT"
       - name: Test artifact download retry
         run: bash scripts/download-run-artifact.test.sh
+      - name: Test release asset upload
+        run: bash scripts/upload-release-asset.test.sh
       - name: Test FastEmbed cache preparation
         run: python3 scripts/prepare-fastembed-cache.test.py
       # The run-scoped model is shared by every Rust test partition and the

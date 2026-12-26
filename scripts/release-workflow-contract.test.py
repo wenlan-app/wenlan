@@ -35,6 +35,7 @@ PROMOTION_PATH = REPO_ROOT / "scripts" / "release-promotion.py"
 SYNC_RELEASE_PR_PATH = REPO_ROOT / "scripts" / "sync-release-pr.py"
 SIGNPATH_STATUS_PATH = REPO_ROOT / ".github" / "workflows" / "signpath-status.yml"
 SIGNPATH_TEST_PATH = REPO_ROOT / ".github" / "workflows" / "signpath-test.yml"
+UPLOAD_ASSET_PATH = REPO_ROOT / "scripts" / "upload-release-asset.sh"
 RUNTIME_IMAGE_PATH = REPO_ROOT / "scripts" / "verify-release-runtime-image.py"
 PUBLISH_CRATE_TEST_PATH = REPO_ROOT / "scripts" / "publish-crate.test.py"
 
@@ -577,6 +578,8 @@ def contract_violations(
         "finalize-release",
     ]:
         job = job_body(release, job_name)
+        if "scripts/upload-release-asset.sh " in job:
+            job += UPLOAD_ASSET_PATH.read_text(encoding="utf-8")
         for marker in ["/git/ref/tags/$RELEASE_TAG", "RELEASE_SHA"]:
             if marker not in job:
                 violations.append(
@@ -593,7 +596,7 @@ def contract_violations(
     for marker in [
         "scripts/release-promotion.py download-assets",
         "Download exact validated wrapper once",
-        "Existing release asset $name differs; refusing to clobber.",
+        "bash scripts/upload-release-asset.sh ",
         "name: release-promotion-plan-${{ github.run_id }}",
         "name: homebrew-artifacts",
         "promoted-assets/wenlan-darwin-arm64.tar.gz",
