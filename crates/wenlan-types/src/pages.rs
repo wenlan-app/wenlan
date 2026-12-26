@@ -280,10 +280,11 @@ pub struct PageCitation {
     /// Claim-vs-this-source-alone content-token overlap (0..=1) at the
     /// recorded `scope` granularity, audit only.
     pub score: f64,
-    /// "verified" | "unverified" for a completed claim-level check against the
-    /// UNION of cited sources (spec §5). "unevaluated" means the reference target
-    /// was retained after a human edit but the current claim has not been checked;
-    /// it must not be presented as unsupported or verified.
+    /// "verified": a model read the source and found the words that back the
+    /// sentence. "unverified": it did not, or the sentence does not even share
+    /// its source's words. "unevaluated": not read yet; it must not be
+    /// presented as either. Shared words alone never store "verified": see
+    /// `words`.
     pub status: String,
     /// Granularity that decided the status: "sentence" (the marker's own
     /// sentence cleared the floor) or "paragraph" (sentence failed; the
@@ -303,6 +304,14 @@ pub struct PageCitation {
     /// changed text makes it stale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cited_digest: Option<String>,
+    /// The model and prompt behind `status`; `None` until one read the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_by: Option<String>,
+    /// Whether the sentence shares enough words with its source. Wenlan writes
+    /// a page only when most do, but a sentence can share every word with its
+    /// source and still say the opposite, so nobody is shown this as a check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<bool>,
     /// A one-sentence recheck against the source's current version found no
     /// support for a citation that had support at the version it cited.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -313,6 +322,14 @@ pub struct PageCitation {
     /// current selected input or an active cites-edge producer.
     #[serde(default, skip_serializing_if = "is_false")]
     pub historical: bool,
+}
+
+impl PageCitation {
+    /// Whether the sentence shares enough words with its source. A record
+    /// stored before `words` was kept says so in its `status`.
+    pub fn shares_words(&self) -> bool {
+        self.words.unwrap_or(self.status == "verified")
+    }
 }
 
 fn default_citation_scope() -> String {
@@ -345,6 +362,8 @@ mod citation_tests {
             cited_version: Some(4),
             cited_digest: Some("d".into()),
             disproven: false,
+            checked_by: None,
+            words: None,
             historical: false,
             pdf_target: None,
         };

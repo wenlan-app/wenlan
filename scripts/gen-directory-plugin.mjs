@@ -161,20 +161,6 @@ export const REPLACE = [
     ],
   },
   {
-    // `setup --basic` clears a saved key, model and background AI choice, and
-    // connects every AI tool it finds. Starting a stopped Wenlan needs neither.
-    file: "wenlan/references/setup.md",
-    from: [
-      "wenlan setup --basic 2>/dev/null || true",
-      "wenlan background on",
-      "```",
-      "",
-      "`wenlan setup --basic` is idempotent. `wenlan background on` starts the",
-      "managed background process.",
-    ],
-    to: ["wenlan background on", "```", "", "This starts Wenlan in the background and keeps its settings as they are."],
-  },
-  {
     // That guide's first command connects every AI tool without asking.
     file: "wenlan/references/setup.md",
     from: [

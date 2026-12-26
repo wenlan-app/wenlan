@@ -260,7 +260,7 @@ async fn claim_then_write_creates_a_cited_note_and_the_items_leave_the_list() {
     assert!(page
         .citations
         .iter()
-        .all(|c| c.status == "verified" && !c.historical));
+        .all(|c| c.shares_words() && !c.historical));
 
     let after = new_material(&db, &ReadScope::Global).await.unwrap();
     assert!(after.iter().all(|m| !items.contains(&m.item.item_id)));

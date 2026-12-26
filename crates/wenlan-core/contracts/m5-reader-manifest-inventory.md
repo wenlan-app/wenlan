@@ -1830,6 +1830,8 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::write_merged` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/review.rs::decide` | `private` | yes | no | — | `core/db/member_sync.rs::publish_current_review` |
 | `core/shared_space/review.rs::propose` | `private` | yes | no | — | `core/db/member_sync.rs::publish_current_review` |
+| `core/source_check.rs::check_sentence_sources` | `pub(crate)` | no | no | — | `core/db/sentence_history.rs::set_page_citations_at_page_version` |
+| `core/source_check.rs::readable_sources` | `private` | no | no | — | `core/db/citation_sources.rs::citation_page_source` |
 | `core/steep.rs::claim_as` | `private` | yes | no | — | `core/steep.rs::claim_bases` |
 | `core/steep.rs::list_work` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/steep.rs::steep_work` |
 | `core/steep_new.rs::attach_new` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `core/steep_new.rs::existing_page` |
@@ -2021,7 +2023,7 @@ carrying the authority of agreement.
 | `core/repair.rs::validate_deterministic_target_resolved` | `pub(crate)` | no | no | — | `core/repair_plan.rs::deterministic_target_still_actionable` |
 | `core/repair_plan/deterministic.rs::resolve_page_projections` | `private` | no | no | — | `core/repair.rs::capture_page_projection_rollback` |
 | `core/sentence_fix.rs::ask_ai_to_fix` | `pub` | no | **yes** | `server/sentence_routes.rs::spawn_ai_fix` | `core/sentences.rs::source_states` |
-| `core/sentences.rs::load_page` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/sentences.rs::load_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |
 | `core/sentences.rs::page_sentences` | `pub` | no | **yes** | `server/sentence_routes.rs::handle_get_page_sentences` | `core/sentences.rs::source_states` |
 | `core/sentences.rs::unit_citations` | `private` | no | no | — | `core/sentences.rs::source_states` |
 | `core/shared_space/library.rs::main_jobs` | `pub(super)` | no | no | — | `core/shared_space/library.rs::write_copy` |

@@ -609,3 +609,128 @@ async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forg
          (wenlan://memory/mem_sidecar)\n"
     );
 }
+
+#[test]
+fn ux_mem_8_a_word_matches_without_its_ending() {
+    for (word, expected) in [
+        ("rules", "rul"),
+        ("rule", "rul"),
+        ("ruled", "rul"),
+        ("shipping", "ship"),
+        ("installed", "install"),
+        ("class", "class"),
+        ("used", "used"),
+        ("python3", "python3"),
+        ("規則", "規則"),
+    ] {
+        assert_eq!(stem(word), expected, "{word}");
+    }
+}
+
+async fn heron_space(db: &MemoryDB, notes: usize) {
+    for n in 0..notes {
+        let text = format!("Lunch note number {n}: the team ordered soup.");
+        store_fact(db, &format!("n{n}"), &text, Some("work")).await;
+    }
+    for (id, text, space) in [
+        ("port", "Heron staging listens on port 4100.", "work"),
+        (
+            "three",
+            "Three committees agree on 發布前先跑測試。",
+            "work",
+        ),
+        ("name", "ПРОЕКТ Heron rules.", "work"),
+        ("glued", "在Zebra上部署。", "work"),
+        ("home", "Heron rules elsewhere.", "home"),
+    ] {
+        store_fact(db, id, text, Some(space)).await;
+    }
+}
+
+#[tokio::test]
+async fn ux_mem_8_words_are_counted_in_the_projects_space() {
+    let (db, _dir) = test_db().await;
+    let work = ReadScope::Space("work".into());
+    heron_space(&db, 0).await;
+    assert_eq!(db.memories_holding(&work, None).await.unwrap(), 4);
+    for (word, held) in [
+        ("heron", 2),
+        ("rule", 1),
+        ("three", 1),
+        ("agree", 1),
+        ("проект", 1),
+        ("發布", 1),
+        ("zebra", 0),
+        ("nothing", 0),
+    ] {
+        let found = db.memories_holding(&work, Some(&stem(word))).await.unwrap();
+        assert_eq!(found, held, "{word}");
+    }
+    // Held by all, by few, and not found by the index.
+    assert_eq!(word_rarity(1000, 1000), 0.0);
+    assert!(word_rarity(1000, 3) > 5.0);
+    assert_eq!(word_rarity(1000, 0), 0.0);
+}
+
+/// In a Space large enough to tell, two rare words and a close meaning are
+/// enough; one shared name or an unrelated memory is not. A smaller Space keeps
+/// the older bar.
+#[tokio::test]
+async fn ux_mem_8_in_a_larger_space_rare_words_and_a_close_meaning_count() {
+    let work = ReadScope::Space("work".into());
+    let prompt = "Heron staging listens on which port?";
+    for (notes, expected) in [(40, Some(vec!["port"])), (5, None)] {
+        let (db, _dir) = test_db().await;
+        heron_space(&db, notes).await;
+        let hits = vec![
+            hit("n1", "Lunch note number 1: the team ordered soup.", 0.4),
+            hit("name", "ПРОЕКТ Heron rules.", 0.3),
+            hit("port", "Heron staging listens on port 4100.", 0.1),
+            hit("port", "Heron staging listens on port 4100.", 0.09),
+        ];
+        let picked = pick_near_facts(&db, prompt, &work, &hits, FACTS_PER_PROMPT)
+            .await
+            .unwrap();
+        let ids = picked.map(|p| p.iter().map(|h| h.source_id.as_str()).collect::<Vec<_>>());
+        assert_eq!(ids, expected);
+    }
+}
+
+/// A long memory comes with its point, though it opens with other things.
+#[tokio::test]
+async fn ux_mem_8_a_long_memory_shows_the_part_that_matters() {
+    let (db, _dir) = test_db().await;
+    let work = ReadScope::Space("work".into());
+    let opening = "The team met on Monday and went through the list of open items. ".repeat(5);
+    let long =
+        format!("{opening}Project Heron v0.14.2 keeps staging on http://127.0.0.1:4100/ today.");
+    store_fact(&db, "long", &long, Some("work")).await;
+    let memories = db
+        .get_memories_by_source_ids_scoped(&["long".to_string()], &work)
+        .await
+        .unwrap();
+    let text = fact_text(&memories[0], "Where does Heron staging run?");
+    assert_eq!(
+        text,
+        "… Project Heron v0.14.2 keeps staging on http://127.0.0.1:4100/ today."
+    );
+    let text = fact_text(&memories[0], "Something else entirely?");
+    assert!(text.starts_with("The team met on Monday"), "{text}");
+}
+
+#[test]
+fn ux_mem_8_the_word_index_is_asked_for_every_form() {
+    let forms = word_forms("rul");
+    for form in ["rule", "rules", "ruled", "ruling"] {
+        assert!(forms.contains(&form.to_string()), "{form}: {forms:?}");
+    }
+    assert!(word_forms("ship").contains(&"shipping".to_string()));
+    for word in [
+        "used", "three", "agree", "coffee", "class", "code", "proces",
+    ] {
+        assert!(
+            word_forms(&stem(word)).contains(&word.to_string()),
+            "{word}"
+        );
+    }
+}

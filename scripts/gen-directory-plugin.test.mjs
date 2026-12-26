@@ -98,7 +98,7 @@ test("setup distinguishes an absent MCP server from disabled or unreachable", ()
   assert.match(out, /If it is listed and enabled, explain that Claude Code could not reach Wenlan/);
   assert.match(out, /even when the call passes/);
   assert.match(out, /setup --finish`[\s\S]*Run it only after they say yes/);
-  assert.doesNotMatch(out, /setup --basic|#install-the-runtime/); // would clear saved settings, or connect tools unasked
+  assert.doesNotMatch(out, /^wenlan setup --basic|#install-the-runtime/m); // would clear saved settings, or connect tools unasked
   assert.match(out, /any shell you have is not\s+the person's computer/);
   assert.match(out, /do not run connect unless the server is absent/);
   assert.doesNotMatch(out, /Fail: the `wenlan` MCP server is not added/);

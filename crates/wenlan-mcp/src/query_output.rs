@@ -112,8 +112,9 @@ pub struct QueryHit {
     /// the later one is more likely what is true now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated: Option<String>,
-    /// True for a page whose sources changed since it was written: it may
-    /// still say what is no longer true. Left out otherwise.
+    /// True for a page whose sources changed since it was written, or with a
+    /// sentence that waits for the person's answer: it may still say what is
+    /// no longer true. Left out otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_update: bool,
 }

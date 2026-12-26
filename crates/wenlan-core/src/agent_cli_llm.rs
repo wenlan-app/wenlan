@@ -69,14 +69,10 @@ impl AgentCliProvider {
     /// a self-test. Work that names Claude Code to the person uses
     /// [`Self::find_claude_code`].
     pub async fn find(version_wait: Duration) -> Option<Self> {
-        let find = crate::repo_wiki::find_agent;
-        if find(RepoWikiAgent::Claude).is_some() {
+        if Self::tool_to_ask()? == "claude-code" {
             return Self::find_claude_code(version_wait).await;
         }
-        if cfg!(windows) || uses_claude_code() {
-            return None;
-        }
-        let program = find(RepoWikiAgent::Codex)?;
+        let program = crate::repo_wiki::find_agent(RepoWikiAgent::Codex)?;
         let stays_out = if version_wait <= STATUS_VERSION_WAIT {
             codex::known_to_stay_out(&program, version_wait).await
         } else {
@@ -84,6 +80,28 @@ impl AgentCliProvider {
         };
         let agent = Agent::Codex;
         stays_out.then_some(Self { program, agent })
+    }
+
+    /// The tool [`Self::find`] would try, by its Wenlan name (`claude-code`
+    /// or `codex`), found without asking it anything: no version read and no
+    /// self-test. A caller can check it is not turned off before that runs.
+    pub fn tool_to_ask() -> Option<&'static str> {
+        let find = crate::repo_wiki::find_agent;
+        if find(RepoWikiAgent::Claude).is_some() {
+            return Some("claude-code");
+        }
+        if cfg!(windows) || uses_claude_code() {
+            return None;
+        }
+        find(RepoWikiAgent::Codex).map(|_| "codex")
+    }
+
+    /// Whether Codex is installed but Wenlan does not use it on this system
+    /// (Windows, where it was not tried yet).
+    pub fn codex_not_tried_here() -> bool {
+        cfg!(windows)
+            && crate::repo_wiki::find_agent(RepoWikiAgent::Claude).is_none()
+            && crate::repo_wiki::find_agent(RepoWikiAgent::Codex).is_some()
     }
 
     /// Whether an installed Codex is held back because Wenlan could not see it

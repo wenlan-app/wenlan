@@ -258,6 +258,7 @@ pub async fn handle_read_brief(
             // belongs where that merge put it.
             let mut results = results;
             results.retain(|row| row.source != "page" || visible.contains(&row.source_id));
+            wenlan_core::sentences::mark_hits_waiting(&recall_db, &mut results).await;
             Ok(results)
         }
     })

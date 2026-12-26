@@ -835,8 +835,16 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // Fix now is the person's own ask: the daemon takes it only with the
   // person marker and this tab's key or session. Its refusal body (a `fix_`
   // code) is the error message, so the page can say why.
+  // The tool the box named rides along, so the daemon never asks another.
   fix_page_range: (a) =>
-    post(`/api/pages/${enc(String(a.id))}/fix`, a.request, AS_PERSON),
+    post(
+      `/api/pages/${enc(String(a.id))}/fix${a.tool === "claude-code" || a.tool === "codex" ? `?tool=${a.tool}` : ""}`,
+      a.request,
+      AS_PERSON,
+    ),
+  // As the app's command: `held-back` for none because Codex failed its self-test.
+  get_fix_tool: () => get("/api/status")
+    .then((r) => r?.fix_tool === "none" && r?.fix_codex_held_back ? "held-back" : r?.fix_tool ?? null),
   rename_page: (a): Promise<RenamePageResponse> =>
     post(`/api/pages/${enc(String(a.id))}/rename`, {
       title: String(a.title),

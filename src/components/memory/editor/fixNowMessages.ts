@@ -25,9 +25,15 @@ export const FIX_NOW_ERROR_KEYS = {
   fix_answer_unchanged: "fix_answer_unchanged",
   fix_answer_too_long: "fix_answer_too_long",
   fix_not_saved: "fix_not_saved",
+  fix_tool_changed: "fix_tool_changed",
 } as const;
 
 export type FixNowErrorKey = (typeof FIX_NOW_ERROR_KEYS)[keyof typeof FIX_NOW_ERROR_KEYS] | "other";
+
+/** The line for a missing tool: which one was looked for (`null`: neither). */
+export function fixNowMissingKey(tool: string | null | undefined): "fix_tool_missing" | "fix_tool_missing_codex" | "fix_tool_missing_none" {
+  return tool === "claude-code" ? "fix_tool_missing" : tool === "codex" ? "fix_tool_missing_codex" : "fix_tool_missing_none";
+}
 
 export function fixNowErrorKey(code: string): FixNowErrorKey {
   return Object.prototype.hasOwnProperty.call(FIX_NOW_ERROR_KEYS, code)

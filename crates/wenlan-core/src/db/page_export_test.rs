@@ -431,7 +431,7 @@ async fn page_export_malformed_source_downgrades_only_new_bundle() {
             .unwrap();
         let old = db.capture_page_export("page", &scope()).await.unwrap();
         let old_bytes = serde_json::to_vec(&old).unwrap();
-        assert_eq!(old.citations.as_ref().unwrap()[0].status, "verified");
+        assert!(old.citations.as_ref().unwrap()[0].shares_words());
         assert!(!old.citations.as_ref().unwrap()[0].historical);
         assert!(!old.sources[0].historical);
         {

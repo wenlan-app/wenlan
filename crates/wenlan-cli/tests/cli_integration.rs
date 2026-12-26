@@ -1686,6 +1686,39 @@ fn ux_cli_6_setup_leaves_a_tool_that_has_the_wenlan_plugin_alone() {
     );
 }
 
+/// `setup --finish` records that setup is done and keeps what was saved, but
+/// writes no config when the daemon refuses this tool.
+#[cfg(unix)]
+#[test]
+fn setup_finish_records_setup_unless_the_daemon_refuses() {
+    for refused in [false, true] {
+        let runtime = IsolatedRuntime::new();
+        let before = r#"{"anthropic_api_key":"fixture-kept"}"#;
+        let config = runtime.data.path().join("config.json");
+        fs::write(&config, before).unwrap();
+        let mut finish = cli_with_isolated_runtime(&runtime);
+        if refused {
+            let (host, _requests) = common::spawn_stub(vec![(
+                "GET /api/config",
+                "AUTH403 x-fixture never {}".to_string(),
+            )]);
+            finish.env("WENLAN_HOST", host);
+        }
+        finish
+            .env("PATH", only_fake_tools_on_path(&runtime))
+            .args(["setup", "--finish"])
+            .assert()
+            .success();
+        let after = fs::read_to_string(&config).unwrap();
+        if refused {
+            assert_eq!(after, before);
+        } else {
+            assert!(after.contains(r#""setup_completed": true"#), "{after}");
+            assert!(after.contains("fixture-kept"), "{after}");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn setup_config_only_connects_nothing() {

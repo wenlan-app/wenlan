@@ -311,7 +311,7 @@ describe("CitationChip", () => {
     fireEvent.focus(screen.getByRole("button", { name: /Memory/ }));
     const line = document.querySelector("[data-citation-check]");
     expect(line?.getAttribute("data-status")).toBe("unverified");
-    expect(line?.textContent).toBe("This sentence · source doesn’t clearly say this · Written by Codex");
+    expect(line?.textContent).toBe("This sentence · not confirmed by its source · Written by Codex");
     expect(line?.textContent).not.toContain("✓");
   });
 

@@ -206,6 +206,29 @@ struct Verdict {
     tried: Tried,
     outcome: Outcome,
     at: Instant,
+    /// The program and login as they stood on disk when it was tried.
+    on_disk: Option<OnDisk>,
+}
+
+/// The Codex at a path as it stands on disk, read without running it: its
+/// file (a new version is a new file) and its login as last written.
+type OnDisk = (
+    u64,
+    u64,
+    Option<std::time::SystemTime>,
+    Option<std::time::SystemTime>,
+);
+
+fn on_disk(program: &Path) -> Option<OnDisk> {
+    let file = std::fs::metadata(program).ok()?;
+    #[cfg(unix)]
+    let id = std::os::unix::fs::MetadataExt::ino(&file);
+    #[cfg(not(unix))]
+    let id = 0;
+    let login = codex_home()
+        .and_then(|home| std::fs::metadata(home.join("auth.json")).ok())
+        .and_then(|login| login.modified().ok());
+    Some((id, file.len(), file.modified().ok(), login))
 }
 
 static VERDICTS: std::sync::LazyLock<tokio::sync::Mutex<HashMap<PathBuf, Verdict>>> =
@@ -228,6 +251,7 @@ pub(super) async fn stays_out(program: &Path, version_wait: Duration) -> Option<
                 tried,
                 outcome: outcome.clone(),
                 at: Instant::now(),
+                on_disk: on_disk(program),
             };
             verdicts.insert(program.to_path_buf(), verdict);
             outcome
@@ -264,12 +288,21 @@ pub(super) async fn known_to_stay_out(program: &Path, version_wait: Duration) ->
 
 /// Whether the Codex at `program` is held back because Wenlan could not see
 /// it stay out of files.
+/// As the real choice does, it is offered again for a new version or login,
+/// or once an hour has passed.
 pub(super) fn refused(program: &Path) -> bool {
-    let failed = |v: &Verdict| v.outcome == Outcome::Refused;
+    let now = on_disk(program);
     managed_here()
         || VERDICTS
             .try_lock()
-            .is_ok_and(|verdicts| verdicts.get(program).is_some_and(failed))
+            .is_ok_and(|verdicts| verdicts.get(program).is_some_and(|v| still_refused(v, now)))
+}
+
+fn still_refused(verdict: &Verdict, now: Option<OnDisk>) -> bool {
+    verdict.outcome == Outcome::Refused
+        && verdict.at.elapsed() < RETRY_AFTER
+        && verdict.on_disk.is_some()
+        && verdict.on_disk == now
 }
 
 /// What was seen of this version and login, if it was tried.

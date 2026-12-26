@@ -83,7 +83,9 @@ export PATH="$HOME/.wenlan/bin:$PATH"
 wenlan background on
 ```
 
-This starts Wenlan in the background and keeps its settings as they are.
+This starts Wenlan in the background and keeps its settings as they are. Do not
+run `wenlan setup --basic` here: older versions erase a saved API key, local
+model and Steep choice.
 
 Once the daemon answers, tell the person that `wenlan setup --finish` connects
 the AI tools found on this computer to Wenlan, turns tool sync on and brings

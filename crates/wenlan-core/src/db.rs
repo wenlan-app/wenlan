@@ -46,6 +46,7 @@ mod eval_pipeline_reads;
 mod eval_substrate_guard;
 mod eval_temporal_seed;
 pub(crate) mod export_reads;
+mod fact_evidence;
 pub use export_reads::{copy_database_file, database_file_is_sound, keep_settings};
 mod kg_quality_diagnostics;
 mod kg_quality_duplicate_candidates;
@@ -28215,56 +28216,63 @@ impl MemoryDB {
     /// superseder hides does not count; forgotten and pending ones do.
     pub async fn has_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
         let counts = not_hidden_by_superseder(&ReadScope::Global, "m");
-        self.has_whole_text(content, &ReadScope::Global, &counts)
-            .await
+        Ok(self
+            .whole_text(content, &ReadScope::Global, &counts)
+            .await?
+            .is_some())
     }
 
-    /// Whether `scope` holds a memory with this whole text that has not been
-    /// forgotten or replaced, so a decision can be changed back and a
-    /// forgotten memory saved again. A pending one still counts.
-    pub async fn has_standing_memory_content(
+    /// The memory in `scope` with this whole text that has not been forgotten
+    /// or replaced, so a decision can be changed back and a forgotten memory
+    /// saved again. A pending one still counts.
+    pub async fn standing_memory_with_content(
         &self,
         content: &str,
         scope: &ReadScope,
-    ) -> Result<bool, WenlanError> {
+    ) -> Result<Option<String>, WenlanError> {
         let counts = format!(
             "{} AND {} AND NOT {}",
             not_self_archived("m"),
             not_hidden_by_superseder(&ReadScope::Global, "m"),
             superseder_archives(&ReadScope::Global, "m"),
         );
-        self.has_whole_text(content, scope, &counts).await
+        self.whole_text(content, scope, &counts).await
     }
 
     /// Whether a memory with this whole text was forgotten, in any Space.
     pub async fn has_forgotten_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
-        self.has_whole_text(content, &ReadScope::Global, "m.supersede_mode = 'evicted'")
-            .await
+        Ok(self
+            .whole_text(content, &ReadScope::Global, "m.supersede_mode = 'evicted'")
+            .await?
+            .is_some())
     }
 
     /// Looks for `content` as given and as a save keeps it (redacted).
-    async fn has_whole_text(
+    async fn whole_text(
         &self,
         content: &str,
         scope: &ReadScope,
         counts: &str,
-    ) -> Result<bool, WenlanError> {
+    ) -> Result<Option<String>, WenlanError> {
         let content = content.trim();
-        if self.has_exact_text(content, scope, counts).await? {
-            return Ok(true);
+        if let Some(id) = self.exact_text(content, scope, counts).await? {
+            return Ok(Some(id));
         }
         let redacted = redact_pii(content);
-        Ok(redacted != content && self.has_exact_text(&redacted, scope, counts).await?)
+        if redacted == content {
+            return Ok(None);
+        }
+        self.exact_text(&redacted, scope, counts).await
     }
 
     /// Compares trimmed `content` with every chunk of each memory in `scope`
     /// that `counts` (SQL over `m`) lets through and that begins the same way.
-    async fn has_exact_text(
+    async fn exact_text(
         &self,
         content: &str,
         scope: &ReadScope,
         counts: &str,
-    ) -> Result<bool, WenlanError> {
+    ) -> Result<Option<String>, WenlanError> {
         let mut conditions = vec!["m.source = 'memory' AND m.chunk_index = 0 AND (\
              substr(?, 1, length(trim(m.content, char(9,10,13,32)))) \
                  = trim(m.content, char(9,10,13,32)) \
@@ -28295,11 +28303,11 @@ impl MemoryDB {
             let chunk: String = row.get(1).map_err(db_err)?;
             let original: Option<String> = row.get(2).map_err(db_err)?;
             if original.is_some_and(|text| text.trim() == content) {
-                return Ok(true);
+                return Ok(Some(source_id));
             }
             if source_id != current {
                 if rest == Some("") {
-                    return Ok(true);
+                    return Ok(Some(current));
                 }
                 current = source_id;
                 rest = Some(content);
@@ -28308,7 +28316,7 @@ impl MemoryDB {
                 .and_then(|text| text.strip_prefix(chunk.trim()))
                 .map(str::trim_start);
         }
-        Ok(rest == Some(""))
+        Ok((rest == Some("")).then_some(current))
     }
 
     /// The Space the saved copy of a link is in (`Some(None)`: no Space), or
@@ -29765,14 +29773,13 @@ impl MemoryDB {
                             .cloned()
                             .or_else(|| doc.space.clone())
                             .unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
-                        let hidden = conn
-                            .execute(
-                                "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL
-                                  WHERE source_id = ?1 AND source = 'memory' AND space = ?2",
-                                libsql::params![superseded_id.to_string(), superseder_space],
-                            )
-                            .await
-                            .unwrap_or(0); // Best effort
+                        let hidden = settled_decisions::unconfirm_replaced(
+                            &conn,
+                            superseded_id,
+                            &superseder_space,
+                        )
+                        .await
+                        .unwrap_or(0); // Best effort
                         // A page that cited the replaced memory now cites the
                         // one that replaces it and is marked to be rewritten,
                         // the same as when a person accepts a revision. Without
@@ -60928,11 +60935,15 @@ impl MemoryDB {
         // Keep the identity of a resolved backlink when this body is
         // saved again after its target was renamed. Its old display label
         // may no longer resolve by title, and a newly created page may
-        // later reuse that label. Only retain an active, same-space,
-        // ordinary target already linked from this exact source page.
+        // later reuse that label. Only retain an active, ordinary target
+        // already linked from this exact source page. One in the page's own
+        // Space wins over what the title says now; one elsewhere is kept
+        // only when the title no longer names a single page, and never by a
+        // team member's write, which must not tie a team page to one outside.
         // Imported concept links are resolved by their concept registry;
         // preserving them here would resurrect removed concept targets.
         let mut stable_targets: HashMap<String, Option<String>> = HashMap::new();
+        let mut targets_elsewhere: HashMap<String, Option<String>> = HashMap::new();
         let member_filter = if member {
             format!(" AND {}", scoped_pages::shared_page_predicate("target."))
         } else {
@@ -60941,7 +60952,9 @@ impl MemoryDB {
         let mut existing_edges = conn
             .query(
                 &format!(
-                    "SELECT e.dst_id,e.payload
+                    "SELECT e.dst_id,e.payload,
+                        target.space IS source.space
+                          AND target.workspace IS source.workspace
                    FROM edges e
                    JOIN pages source ON source.id=e.src_id
                    JOIN pages target ON target.id=e.dst_id
@@ -60949,8 +60962,6 @@ impl MemoryDB {
                     AND e.edge_type='links' AND e.valid_until IS NULL
                     AND source.status='active' AND target.status='active'
                     AND COALESCE(target.kind,'concept')!='entity'
-                    AND target.space IS source.space
-                    AND target.workspace IS source.workspace
                     AND NOT EXISTS (
                         SELECT 1 FROM okf_concept_links concept_link
                         WHERE concept_link.page_id=e.src_id
@@ -60976,10 +60987,22 @@ impl MemoryDB {
                 continue;
             };
             let key = Self::page_title_key(&label);
-            stable_targets
+            let same_space = row.get::<i64>(2)? != 0;
+            let targets = if same_space {
+                &mut stable_targets
+            } else if member {
+                continue;
+            } else {
+                &mut targets_elsewhere
+            };
+            targets
                 .entry(key)
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(target_id));
+                .and_modify(|existing| {
+                    if existing.as_deref() != Some(target_id.as_str()) {
+                        *existing = None;
+                    }
+                })
+                .or_insert(Some(target_id.clone()));
         }
         drop(existing_edges);
 
@@ -61006,7 +61029,9 @@ impl MemoryDB {
         for link in links {
             let label_key = Self::page_title_key(&link.label);
             let stable_target = stable_targets.get(&label_key).and_then(Option::as_deref);
-            let target_page_id = stable_target.or(link.target_page_id.as_deref());
+            let target_page_id = stable_target
+                .or(link.target_page_id.as_deref())
+                .or_else(|| targets_elsewhere.get(&label_key)?.as_deref());
 
             let Some(target_page_id) = target_page_id else {
                 // G6 Stage 2 PR 2b: orphan-only narrowing (item 3) --
