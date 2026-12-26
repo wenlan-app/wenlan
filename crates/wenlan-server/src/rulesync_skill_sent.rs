@@ -11,6 +11,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
@@ -463,16 +464,33 @@ pub(crate) fn send_tool_edits(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<crate::rulesync_routes::PlainEditsSent> {
+    send_tool_edits_left_for(setup, Duration::ZERO, render)
+}
+
+/// As [`send_tool_edits`], for files nobody wrote to in the last `quiet`:
+/// the rest may still be being edited.
+pub(crate) fn send_tool_edits_left_for(
+    setup: &Setup,
+    quiet: Duration,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<crate::rulesync_routes::PlainEditsSent> {
     // Each card, and whether an AI tool saved it (UX-SKILL-50).
     let cards: Vec<(String, bool, bool)> = {
         let _lock = setup.lock_quick()?;
         let state = SkillStore::open(&setup.data)?.state;
+        let home = setup.home_files()?;
         state
             .proposals
             .iter()
-            .filter(|(_, draft)| {
-                matches!(draft.source, Candidate::Tool { .. })
-                    || matches!(draft.source, Candidate::Agent { .. })
+            .filter(|(_, draft)| match &draft.source {
+                Candidate::Tool {
+                    folder, snapshot, ..
+                } => {
+                    let files = snapshot.files().into_keys().map(|file| folder.join(file));
+                    home.left_alone_for(&files.collect::<Vec<_>>(), quiet)
+                }
+                Candidate::Agent { .. } => true,
+                Candidate::Delivery => false,
             })
             .map(|(id, draft)| {
                 (

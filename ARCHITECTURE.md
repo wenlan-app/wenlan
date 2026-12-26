@@ -90,7 +90,7 @@ The data folder is `~/Library/Application Support/wenlan` on macOS,
 `WENLAN_DATA_DIR` moves it, and puts pages in its `pages/` folder by default.
 A test daemon needs its own data folder and its own port (`WENLAN_PORT`), and its
 clients must point at that port; otherwise the test can reach your own library. See
-"Repository invariants" in [AGENTS.md](AGENTS.md).
+"Real data, logins and worktrees" in [AGENTS.md](AGENTS.md).
 More: [setup and data](docs/setup-and-data.md),
 [how page files and edits are reconciled](docs/markdown-projection.md).
 
@@ -152,7 +152,7 @@ A hosted version for one person is in a closed trial:
 
 The full rules for contributors and agents are in [AGENTS.md](AGENTS.md). What a
 person should see is in the [UX spec](docs/ux/spec.md), how the app looks is in
-[DESIGN.md](DESIGN.md), and why the big choices were made is in
+[DESIGN.md](docs/DESIGN.md), and why the big choices were made is in
 [decisions](docs/decisions.md).
 
 ## Keeping this page true

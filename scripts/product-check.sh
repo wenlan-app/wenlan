@@ -32,6 +32,10 @@
 #                  Codex's default) adds look-and-wording notes from the
 #                  screenshots. Notes only; they never change a result
 #
+# --your-setup also asks real questions with known answers, from a private file:
+# PRODUCT_CHECK_QUESTIONS, else ~/.wenlan-dev/product-check/questions.json. Never
+# commit it. Without it that line is unchecked.
+#
 # Each run makes a new folder for the setups, the results and scorecard.md,
 # ~/wenlan-real-copy/product-check/<time>-<number>, and prints "results: <folder>".
 # Every setup this makes is a scratch copy with its own port, data root and
@@ -60,7 +64,7 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,42p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,46p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -171,10 +175,10 @@ check_setup() (
     ( source "$dir/scratch.env" && cd "$HOME" && "$BIN/wenlan" setup --basic --yes --format table ) >>"$LOGF" 2>&1 \
       || { log "fresh: wenlan setup failed; see $LOGF"; return 1; }
   fi
-  local web=()
+  local web=(--questions "${PRODUCT_CHECK_QUESTIONS:-$HOME/.wenlan-dev/product-check/questions.json}")
   # The web walk uses Playwright from a checkout's node_modules, on the setup's
   # own daemon, which serves the built web screens.
-  [[ -n $WEB_FROM ]] && web=(--web-from "$WEB_FROM")
+  [[ -n $WEB_FROM ]] && web+=(--web-from "$WEB_FROM")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
     start_daemon "$member" $((port + 2)); mate_daemon=$!

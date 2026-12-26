@@ -3341,6 +3341,10 @@ struct Manifest<Content = Vec<u8>> {
         skip_serializing_if = "personal_rules::PageRulesState::is_unanswered"
     )]
     page_rules: personal_rules::PageRulesState,
+    /// The shared lines Wenlan had taken from pages were judged once more
+    /// by the bar of UX-SKILL-51: only the person's own words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    page_rules_rechecked: bool,
     /// The person said no to the one card that takes the older "How I work"
     /// heading out of their rules (UX-SKILL-31), so it is not offered again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3536,6 +3540,7 @@ impl Manifest {
             bring_in_rule_undo: None,
             personal_rule_journal: None,
             page_rules: Default::default(),
+            page_rules_rechecked: false,
             how_i_work_heading_kept: false,
             legacy_source_following: false,
             rule_import_notice_pending: false,

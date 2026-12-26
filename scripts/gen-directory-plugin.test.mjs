@@ -16,7 +16,7 @@ const script = join(repo, "scripts/gen-directory-plugin.mjs");
 
 function tempTree() {
   const root = mkdtempSync(join(tmpdir(), "gen-directory-plugin-"));
-  for (const f of ["plugin", "plugin-agents", "plugin-directory", "plugin-contract.json", "app/icons/128x128.png"]) {
+  for (const f of ["plugin", "tooling/plugin-agents", "tooling/plugin-directory", "plugin-contract.json", "app/icons/128x128.png"]) {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     cpSync(join(repo, f), join(root, f), { recursive: true });
   }
@@ -84,7 +84,7 @@ test("skill names and commands use the plugin form, and leftovers fail", () => {
 });
 
 test("setup distinguishes an absent MCP server from disabled or unreachable", () => {
-  const source = readFileSync(join(repo, "plugin-agents/skills/wenlan/references/setup.md"), "utf8");
+  const source = readFileSync(join(repo, "tooling/plugin-agents/skills/wenlan/references/setup.md"), "utf8");
   const out = transformFile("wenlan/references/setup.md", source);
   assert.match(out, /do not assume .*server is missing/i);
   assert.match(out, /If `wenlan` is absent,\s*ask the person once, then run/);
@@ -95,7 +95,7 @@ test("setup distinguishes an absent MCP server from disabled or unreachable", ()
 });
 
 test("wiki Space prose keeps WENLAN_SPACE ahead of the optional token", () => {
-  const source = readFileSync(join(repo, "plugin-agents/skills/wenlan/references/wiki.md"), "utf8");
+  const source = readFileSync(join(repo, "tooling/plugin-agents/skills/wenlan/references/wiki.md"), "utf8");
   const out = transformFile("wenlan/references/wiki.md", source);
   assert.match(out, /`WENLAN_SPACE` always takes priority/);
   assert.match(out, /keep this priority: `WENLAN_SPACE`, then the\s+`space:<name>` token, then `WENLAN_DEFAULT_SPACE`/);
@@ -108,18 +108,18 @@ test("--check fails on a forbidden file, a #! file, allowed-tools and a stale fi
   try {
     assert.equal(run(root, "--check").status, 0);
 
-    writeFileSync(join(root, "plugin-directory/run.sh"), "echo hi\n");
+    writeFileSync(join(root, "tooling/plugin-directory/run.sh"), "echo hi\n");
     let r = run(root, "--check");
     assert.equal(r.status, 1);
     assert.match(r.stderr, /run\.sh: file type not allowed/);
-    rmSync(join(root, "plugin-directory/run.sh"));
+    rmSync(join(root, "tooling/plugin-directory/run.sh"));
 
-    writeFileSync(join(root, "plugin-directory/notes.md"), "#!/bin/sh\n");
+    writeFileSync(join(root, "tooling/plugin-directory/notes.md"), "#!/bin/sh\n");
     r = run(root, "--check");
     assert.match(r.stderr, /notes\.md: starts with #!/);
-    rmSync(join(root, "plugin-directory/notes.md"));
+    rmSync(join(root, "tooling/plugin-directory/notes.md"));
 
-    const skill = join(root, "plugin-directory/skills/brief/SKILL.md");
+    const skill = join(root, "tooling/plugin-directory/skills/brief/SKILL.md");
     const original = readFileSync(skill, "utf8");
     writeFileSync(skill, original.replace("---\n", "---\nallowed-tools: Read, Bash\n"));
     r = run(root, "--check");
@@ -141,7 +141,7 @@ test("a Claude skill edit flows through to the directory edition", () => {
     writeFileSync(src, `${readFileSync(src, "utf8")}\nA new closing line for the test.\n`);
     assert.equal(run(root, "--check").status, 1);
     assert.equal(run(root).status, 0);
-    assert.ok(readFileSync(join(root, "plugin-directory/skills/recall/SKILL.md"), "utf8").includes("A new closing line for the test."));
+    assert.ok(readFileSync(join(root, "tooling/plugin-directory/skills/recall/SKILL.md"), "utf8").includes("A new closing line for the test."));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

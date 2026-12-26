@@ -8,9 +8,11 @@ The journeys themselves run against a real scratch daemon (scripts/product-check
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import product_check as pc  # noqa: E402
@@ -217,6 +219,126 @@ class PageTest(unittest.TestCase):
                 self.assertTrue(c.get("why"), c["catch"])
             if c.get("check"):
                 self.assertIn(c["check"], pc.JOURNEYS)
+
+    def test_promises_are_the_spec_ones_and_every_line_names_one(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "docs", "ux", "spec.md"), encoding="utf-8") as f:
+            spec = f.read().split("## Wenlan on one page", 1)[1].split("\n## ", 1)[0]
+        said = [(i, " ".join(t.split())) for i, t in re.findall(r"^\d+\. \[`([a-z-]+)`\]\(#[a-z-]+\) \*\*(.+?)\*\*", spec, re.M | re.S)]
+        self.assertEqual(said, [(p["promise"], p["text"]) for p in pc.PROMISES])
+        self.assertEqual({line["promise"] for line in pc.LINES}, {i for i, _ in said})
+        self.assertEqual(re.findall(r"^- `([a-z-]+)` ", spec, re.M), [x["story"] for x in pc.STORIES])
+        self.assertLessEqual({i for x in pc.STORIES for i in x["lines"]}, {line["id"] for line in pc.LINES})
+
+    def test_a_promise_is_kept_only_when_every_line_was_checked(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", keys=pc.TRUE, page_catches_up=pc.TRUE)
+            md, data = self.page(out, expect="fresh")
+            by_id = {p["promise"]: p["status"] for p in data["promises"]}
+            self.assertEqual(by_id["pages-current"], pc.TRUE)
+            self.assertEqual(by_id["your-library"], pc.PARTLY)  # "ways out" has no check
+            self.assertEqual(by_id["weak-marked"], pc.UNCHECKED)
+            self.assertIn("- **Not checked** Weak sources are marked.", md)
+
+    def test_a_line_tried_on_one_setup_only_counts_that_setup(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", keys=pc.TRUE, first_day=pc.TRUE)
+            _, data = self.page(out, expect="fresh,your-setup")
+            by_id = {r["id"]: r["status"] for r in data["lines"]}
+            self.assertEqual(by_id["first-day"], pc.TRUE)
+            self.assertEqual(by_id["real-answers"], pc.UNCHECKED)
+
+    def test_real_questions_are_counted_and_never_named(self):
+        class S(object):
+            model = True
+
+            def search_by_meaning(self):
+                return self.model
+
+            def holds(self, item):
+                return item != "gone"
+
+        class M(object):
+            def __init__(self, s, tool):
+                pass
+
+            def call(self, name, args):
+                memories, pages = {"where is it": (["a", "b", "c", "right"], ["d"]),
+                                   "who said so": (["x"], ["right"])}[args["query"]]
+                lists = [json.dumps([{"source_id": h} for h in hits], indent=2) for hits in (memories, pages)]
+                return lists[0] + "\n\nCompiled pages:\na note with [1] in it.\n" + lists[1], False
+
+            def close(self):
+                pass
+
+        self.assertEqual(pc.real_answers(S())[0], pc.UNCHECKED)
+        s = S()
+        with tempfile.TemporaryDirectory() as out:
+            s.questions = os.path.join(out, "q.json")
+            with open(s.questions, "w") as f:
+                json.dump([{"question": "where is it", "expect": ["right"]},
+                           {"question": "who said so", "expect": ["right"]}], f)
+            real, pc.Mcp = pc.Mcp, M
+            try:
+                status, summary, proof = pc.real_answers(s)
+            finally:
+                pc.Mcp = real
+        self.assertEqual((status, proof), (pc.PARTLY, ["missed: question 1"]))
+        self.assertIn("1 of 2 real questions", summary)
+        self.assertEqual(self.ask(s, M, [{"question": "where is it", "expect": ["gone"]}])[0], pc.UNCHECKED)
+        self.assertEqual(self.ask(s, M, [{"question": "who said so", "expect": "right"}])[0], pc.UNCHECKED)
+        s.model = False
+        self.assertEqual(self.ask(s, M, [{"question": "who said so", "expect": ["right"]}])[0], pc.UNCHECKED)
+
+    def ask(self, s, mcp, asked):
+        with tempfile.TemporaryDirectory() as out:
+            s.questions = os.path.join(out, "q.json")
+            with open(s.questions, "w") as f:
+                json.dump(asked, f)
+            with mock.patch.object(pc, "Mcp", mcp):
+                return pc.real_answers(s)
+
+    def test_a_new_install_is_judged_once_nothing_is_being_read(self):
+        one = [{"tool": "claude-code", "memories": 1}]
+
+        def first_day(*looks, offered=""):
+            looks = [{"found": one, "ready": x.pop("ready"), "reading": x.pop("reading", False), "import": x} for x in looks]
+            with tempfile.TemporaryDirectory() as home:
+                s = mock.Mock(home=home, guard=lambda p: p)
+                s.cli_json.side_effect = lambda *a: ((looks.pop(0) if len(looks) > 1 else looks[0]), "")
+                with mock.patch.object(pc, "wait_until", lambda look, _: look() or look()), \
+                        mock.patch.object(pc, "Mcp", lambda *a: mock.Mock(call=lambda *a: (offered, False))), \
+                        mock.patch.object(pc, "recalled", lambda *a: [("mem", "The Probe Orchard sign is blue.")]):
+                    return pc.first_day(s)[0]
+        self.assertEqual(first_day({"ready": False}), pc.NOT_YET)
+        self.assertEqual(first_day({"ready": False}, offered="Note: The Probe Orchard sign is blue."), pc.PARTLY)
+        self.assertEqual(first_day({"ready": True, "reading": True}, {"ready": True, "brought_in": one}), pc.TRUE)
+        self.assertEqual(first_day({"ready": True, "reading": True}), pc.UNCHECKED)
+
+    def test_a_page_that_comes_back_without_its_citation_is_not_true(self):
+        def page_back(restored_citations):
+            cited = [{"occurrence": 1, "locator": "mem_1", "status": "verified"}]
+            page = {"version": 1, "content": "Good. [1]", "citations": cited}
+            s, m, locked = mock.Mock(), mock.Mock(), []
+
+            def write(name, args):
+                if locked:
+                    return "gated: true", False
+                page.update(version=2, content="Spoiled.", citations=[])
+                return "saved", False
+
+            def cli(area, verb, *rest):
+                if verb == "restore":
+                    page.update(version=3, content="Good. [1]", citations=restored_citations(cited))
+                if verb == "lock":
+                    locked.append(True)
+                return {"page": dict(page), "history": [{"agent": "codex"}]}, ""
+            m.call.side_effect, s.cli_json.side_effect = write, cli
+            with mock.patch.object(pc, "Mcp", lambda *a: m), \
+                    mock.patch.object(pc, "cited_page", lambda *a: ("mem_1", "page_1")):
+                return pc.page_back(s)[0]
+        self.assertEqual(page_back(lambda c: c), pc.TRUE)
+        self.assertEqual(page_back(lambda c: []), pc.NOT_YET)
 
     def test_every_line_names_known_journeys(self):
         for line in pc.LINES:

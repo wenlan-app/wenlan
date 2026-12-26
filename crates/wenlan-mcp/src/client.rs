@@ -878,6 +878,9 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "repair_non_target_state_changed"
             | "repair_verification_state_changed"
             | "repair_verification_reports_stale"
+            | "repair_verification_report_mismatch"
+            | "repair_verification_catalog_mismatch"
+            | "repair_target_stale"
             | "repair_plan_entry_too_large"
             | "repair_source_reports_stale"
             | "page_revision_outdated"
@@ -1158,6 +1161,9 @@ mod tests {
             "repair_non_target_state_changed",
             "repair_verification_state_changed",
             "repair_verification_reports_stale",
+            "repair_verification_report_mismatch",
+            "repair_verification_catalog_mismatch",
+            "repair_target_stale",
             "repair_plan_entry_too_large",
             "repair_source_reports_stale",
             "page_revision_outdated",

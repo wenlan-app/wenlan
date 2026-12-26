@@ -2108,7 +2108,7 @@ async fn update_page_round_trip() {
 fn non_stale_page_write_uses_loaded_version_cas() {
     let source = include_str!("page_update.rs");
     let update_impl = source
-        .split("async fn update_page_impl")
+        .split("fn update_page_impl")
         .nth(1)
         .expect("update_page_impl source");
     assert!(

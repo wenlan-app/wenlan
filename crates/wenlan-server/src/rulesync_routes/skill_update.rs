@@ -463,10 +463,26 @@ impl Setup {
         &self,
         generated: &crate::skill_grow::ToolFileLines,
     ) -> super::PlainEditsSent {
-        let mut sent = self.send_tool_changes().unwrap_or_else(|error| {
-            tracing::debug!(%error, "Tool edits stay questions");
-            super::PlainEditsSent::default()
-        });
+        let session = RenderSession::new(&self.binary);
+        self.send_plain_edits_left_for(Duration::ZERO, generated, |target, skills| {
+            self.render_skills(&session, target, skills)
+        })
+    }
+
+    /// As [`Self::send_plain_edits`], but a command, subagent or skill
+    /// somebody wrote to in the last `quiet` waits.
+    pub(super) fn send_plain_edits_left_for(
+        &self,
+        quiet: Duration,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> super::PlainEditsSent {
+        let mut sent = self
+            .send_tool_changes_left_for(quiet)
+            .unwrap_or_else(|error| {
+                tracing::debug!(%error, "Tool edits stay questions");
+                super::PlainEditsSent::default()
+            });
         let lines = self
             .share_added_rule_lines(generated)
             .unwrap_or_else(|error| {
@@ -476,10 +492,11 @@ impl Setup {
         sent.answered |= lines.answered;
         sent.notes.extend(lines.notes);
         sent.merge_written(lines.written);
-        let skills = send_skill_edits(self).unwrap_or_else(|error| {
-            tracing::debug!(%error, "Skill edits stay questions");
-            super::PlainEditsSent::default()
-        });
+        let skills = rulesync_registry::send_tool_edits_left_for(self, quiet, render)
+            .unwrap_or_else(|error| {
+                tracing::debug!(%error, "Skill edits stay questions");
+                super::PlainEditsSent::default()
+            });
         sent.answered |= skills.answered;
         sent.merge_written(skills.written);
         sent

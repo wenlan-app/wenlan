@@ -952,6 +952,109 @@ async fn thirty_seven_lines_only_the_persons_own_pass_rest_one_removed_line() {
     );
 }
 
+/// Lines Wenlan moved before a rule had to be the person's own words are
+/// judged once more. What the person puts back stays.
+#[tokio::test]
+async fn ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    const SAID: &str = "I want one question at a time.";
+    const WORDED: &str = "Robin prefers tools without lock-in.";
+    const UNKNOWN: &str = "Every claim names its file and line.";
+    const REWORDED: &str = "Never push on a Friday afternoon.";
+    let scratch = Scratch::new(true).await;
+    for (id, text, typed) in [("mem_said", SAID, true), ("mem_ai", WORDED, false)] {
+        let mut metadata = std::collections::HashMap::new();
+        if typed {
+            metadata.insert("capture_source".to_string(), "manual".to_string());
+        }
+        let memory = wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            title: text.into(),
+            content: text.into(),
+            memory_type: Some("preference".into()),
+            confirmed: Some(true),
+            metadata,
+            ..Default::default()
+        };
+        scratch.db.upsert_documents(vec![memory]).await.unwrap();
+    }
+    // An AI's sentence on a page, and the Space rule taken from it.
+    scratch.db.create_space("Lines", None, false).await.unwrap();
+    memory(&scratch.db, "m_one", Some(("claude-code", "chat-one"))).await;
+    let page = ai_page(&scratch, 7, &["m_one"]).await;
+    let space = scratch.db.get_space("Lines").await.unwrap().unwrap();
+    let on_page = quote_for(7);
+    let state = serde_json::json!({
+        "space_id": space.id, "space_name": "Lines", "status": "accepted", "lines": [{
+            "id": "rule-7", "kind": "rule", "text": on_page, "source_page_id": page,
+            "source_page_title": "Page 7", "source_revision": 1, "source_revision_at": 1,
+            "source_quote": on_page, "person_edited": false, "general": true,
+        }, {
+            // The page says it differently now: nobody can tell who wrote it.
+            "id": "rule-8", "kind": "rule", "text": REWORDED, "source_page_id": page,
+            "source_page_title": "Page 7", "source_revision": 1, "source_revision_at": 1,
+            "source_quote": REWORDED, "person_edited": false, "general": true,
+        }],
+    });
+    let state = serde_json::from_value(state).unwrap();
+    scratch.db.set_space_rules_state(&state).await.unwrap();
+    let mut from_page = page_rule(&on_page, "rules-page", 1);
+    from_page.rule_id = "rule-7".into();
+    let mut reworded = page_rule(REWORDED, "rules-page", 2);
+    reworded.rule_id = "rule-8".into();
+    let f = page_rules_moved_fixture();
+    let rules = vec![
+        preference_rule(SAID, "mem_said", 1),
+        preference_rule(WORDED, "mem_ai", 2),
+        from_page,
+        reworded,
+        page_rule(UNKNOWN, "page-gone", 1),
+    ];
+    assert!(matches!(
+        add(&f, rules, None),
+        AutoOutcome::Applied { count: 5, .. }
+    ));
+
+    let lines = f.setup.lines_to_recheck().unwrap().unwrap();
+    assert_eq!(lines.len(), 5, "the person's own lines are not asked about");
+    let failing = applied::not_their_words(&scratch.db, lines).await.unwrap();
+    let mut texts: Vec<_> = failing.iter().map(|line| line.text.as_str()).collect();
+    texts.sort_unstable();
+    assert_eq!(texts, [&on_page, WORDED]);
+
+    let render = &fixture_rule_renderer;
+    let generated = crate::skill_grow::tfl(&["One rule.".to_string()]);
+    let request = AutoRequest {
+        caller: AutoCaller::Cleanup,
+        target: AutoTarget::Shared,
+        op: AutoOp::Remove,
+        lines: failing,
+        waiting_id: None,
+        snapshot: PageRuleSnapshot::default(),
+    };
+    let taken_out = f
+        .setup
+        .apply_by_wenlan_blocking(&generated, request, render)
+        .unwrap();
+    let AutoOutcome::Applied { id, count: 2 } = taken_out else {
+        panic!("{taken_out:?}");
+    };
+    f.setup.mark_rechecked().unwrap();
+    for kept in [SAID, UNKNOWN, REWORDED, "One rule."] {
+        assert!(shared(&f).contains(kept), "{kept}");
+    }
+    assert!(!shared(&f).contains(WORDED) && !shared(&f).contains(&on_page));
+    f.setup
+        .undo_applied_blocking(&id, &generated, render)
+        .unwrap();
+    assert!(shared(&f).contains(WORDED) && shared(&f).contains(&on_page));
+    assert!(f.setup.lines_to_recheck().unwrap().is_none(), "asked once");
+}
+
 /// UX-SKILL-19: a shared AI skill proposal waits on the Skills list; it does
 /// not mark every tool as needing review, and a tool that does need review
 /// says why.

@@ -21,6 +21,83 @@ documents: the spec doc (claude.ai artifact G5qFLYM31zsH8iKHXBQPHW) and the
 design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 2026-10-31.
 
+## Wenlan on one page
+
+Read this first. Everything below is detail. Before you start any work, name the
+story here that it makes true, and what done looks like. Upkeep, such as
+tests and builds, names what it protects. If it does neither, stop and ask why.
+
+**Who it is for.** People who do their thinking with AI tools, and their teams.
+You only chat, in the tools you already use. Wenlan keeps what you settled,
+turns it into pages with sources, and gives it to every agent you use. One
+person with several AI tools comes first, then their team.
+
+**What matters now** (Qi-Xuan, 2026-12-25), in this order:
+
+1. The foundation is right: pages, rules, skills and memories can be trusted.
+2. The brain stays right by itself: change a decision, and every page and tool
+   gives the new answer.
+3. One person and their agents, before the team.
+
+**Not now:** new page and editing features before those hold (work already
+started still lands), and a personal cloud.
+
+**What we promise**, and when it counts as kept. These are the goals; "Our
+promises in detail" says where today's product falls short.
+
+1. [`tell-one`](#tell-one) **Tell one agent, and the others know it.** Kept
+   when a decision saved from one tool is found, used and cited by another.
+2. [`remembers`](#remembers) **It remembers your decisions.** Kept when, asked
+   weeks later in other words, the tool gives the latest one and its source.
+3. [`pages-current`](#pages-current) **Pages stay current with their sources.**
+   Kept when, after a change, every page that cites it is updated, flagged or
+   waiting for your OK, and nothing else in it moved.
+4. [`weak-marked`](#weak-marked) **Weak sources are marked.** Kept when you can
+   open the source of a cited sentence, and one it does not support is marked.
+5. [`set-once`](#set-once) **Set a rule or skill once, and your other connected
+   tools have it.** A rule is how AI should work for you; a skill is saved steps
+   for a task. Kept when a change in one tool is in the others, and the newest
+   wins when two differ.
+6. [`go-back`](#go-back) **You decide what AI may change, and you can go back.**
+   Kept when a page you locked changes only after your yes, and any AI change to
+   a page, rule or skill can be seen and undone.
+7. [`your-library`](#your-library) **Your library lives on your computer, and
+   goes only where you choose to share it.** Kept when nothing leaves except in
+   the ways `docs/PRIVACY.md` lists.
+8. [`team-brain`](#team-brain) **Your team shares one brain, and what's private
+   stays private.** Kept when a teammate's agent finds what you shared, and
+   nothing you kept private.
+9. [`by-itself`](#by-itself) **It works by itself, and rarely asks you.** Kept
+   when saving, finding and syncing need no button, and you are asked only what
+   Wenlan cannot decide or only you may.
+
+**Seven stories.** Each names the promises it proves. The nightly check is
+to try every one, and a part with no check never counts as kept.
+
+- `first-day` Maya sets Wenlan up with one command and goes back to chatting.
+  What Claude Code and Codex already remembered, and the rules she gave them,
+  are now in both. One line tells her what came in, with Undo. She switched
+  nothing on. (`tell-one`, `by-itself`)
+- `two-tools` In Claude Code, Maya settles that the free trial is 30 days, and
+  why. A week later, on her other computer, where she turned on library sync
+  once, she asks Codex for a launch plan. It uses the decision and shows where
+  it came from. (`tell-one`, `remembers`)
+- `only-decided` Maya thinks out loud about a yearly plan, then drops it. A week
+  later no tool treats it as decided. When a tool did save something wrong, she
+  says so once, and no tool uses it again. (`remembers`, `go-back`)
+- `changed-decision` Maya tells Codex the launch moved to April. When she comes
+  back, every page that said March is updated or flagged, and a sentence its
+  source does not support is marked. (`pages-current`, `weak-marked`)
+- `rule-once` Maya tells Claude Code to keep answers short. Codex and Cursor are
+  given the same rule from then on. Wenlan delivers it; it cannot make an AI
+  obey. She is told once, with Undo. (`set-once`, `by-itself`)
+- `undo` Overnight an AI tool made a page worse. Maya sees which tool changed
+  what, puts the earlier version back, and locks the page, so the next change
+  asks her first. (`go-back`)
+- `team` Maya shares the launch plan with her team. Leo asks his own AI tool
+  and gets it. He finds none of Maya's private notes. (`team-brain`,
+  `your-library`)
+
 ## Product goal
 
 Qi-Xuan's words, 2026-12-09:
@@ -87,6 +164,135 @@ intent and spec"); every change is checked against these:
   the master copy; each tool's own notes are scratch Wenlan only reads.
 - Done means visible on the real setup and checked by an independent agent;
   a merged PR alone is not done.
+
+### Our promises in detail
+
+Qi-Xuan, 2026-12-25: "We should keep the promises somewhere in our product spec,
+so agents know the high-level goal to check against".
+
+The list is on the first page; this is what each one means. They speak to one
+person about their own library; "In a team" says what differs there. The README
+and website tell people the same things, except `by-itself`, which comes from
+the product goal above.
+
+Before proposing, building or reviewing something a person would notice, say
+which promise it serves and check it breaks none. The daily product review marks
+each one kept, partly kept or not kept, with proof from real use; one it could
+not try is "unchecked", never kept. A promise that is not kept is fixed, or
+Qi-Xuan changes the public words. The README, the website and the list change
+together. "Planned" rules below say what is not built yet. A memory on hold that
+says so (UX-MEM-7) breaks no promise.
+
+#### tell-one
+
+What a person told any of their AI tools is there in the next one. It comes from
+three places together: what Wenlan saved, Claude Code's and Codex's own
+memories, and the pages made from both. With automatic Steep off, the next
+Claude Code or Codex conversation reads those tools' own memories (UX-MEM-14).
+
+- Broken when: the person has to repeat it, the other tool can't find it or
+  gives the old answer, or it still sits only in one tool's notes after the
+  next conversations have had their turn (a secret, a tool the person stopped,
+  or reading turned off, stays out).
+- Rules: [Memories shared across your AI tools](#memories-shared-across-your-ai-tools).
+
+#### remembers
+
+A saved decision keeps its reason and where it came from, and comes back when it
+matters. Something the person only weighed is not given back as decided.
+
+- Broken when: it is saved but not found, or a replaced decision or a dropped
+  idea is given as the current one.
+- Not tried yet: a dropped idea a week later, and a decision reaching the
+  person's other computer through library sync.
+- Rules: [While you chat](#while-you-chat-in-your-own-ai-tool),
+  [Finding things](#finding-things).
+
+#### pages-current
+
+When a decision or a source changes, every page of theirs that cites it catches
+up. With automatic Steep Wenlan updates them; without it, Wenlan flags them and
+the person's AI tool can.
+
+- Broken when: a page that cites it shows the old answer and is neither flagged
+  nor waiting for an OK, or a sentence the change did not touch is different.
+- Rules: [A thing's page](#a-things-page-short-text-mind-map-any-shape-you-want),
+  [Working in the background](#working-in-the-background).
+
+#### weak-marked
+
+Each cited sentence is checked against its source, and a weak match says so.
+Today the check compares words, so a match is a hint, not proof.
+
+- Broken when: a sentence its source does not support, or one never checked,
+  looks checked.
+- Rules: [Who said each sentence](#who-said-each-sentence).
+
+#### set-once
+
+Nobody presses anything to make that happen. A project's own items stay in that
+project, and a tool the person set to keep its own version keeps it.
+
+- In a team: what the owner shares reaches every member's tools the same way. A
+  member's own line wins, except one an admin locked for safety or permissions.
+- Broken when: a tool is missing one, or has an old copy, and the person was not
+  told.
+- Rules: [AI tools follow how you work](#ai-tools-follow-how-you-work).
+
+#### go-back
+
+The person sees what changed and who changed it, and can undo it. AI changes to
+a locked page wait for their OK, and notes in a followed vault stay unedited
+unless they allow it. An earlier version of a page comes back with its sources,
+except any deleted or forgotten since. A memory saved wrong can be taken back,
+and then no tool is given it. A rule already made from it stays until the person
+removes that too.
+
+- In a team: only people allowed to can change a shared page, rule or skill;
+  others read it or offer a change, and the owner can stop sharing it.
+- Broken when: an AI tool or Wenlan changes a page's text, a rule or a skill
+  with no trace or no way back, or a locked page or followed vault by itself.
+- Rules: [History](#history), [Review](#review).
+
+#### your-library
+
+Pages are Markdown files and memories a database. The ways out are the person's
+choice: a team or shared folder (only what they share there), a folder that
+syncs their whole library to their own other computers, a code host such as
+GitHub (pages published to a repository), an AI tool or web app they connect, a cloud model
+they pick, automatic Steep, and usage counts, never content, if they turn those
+on. A cloud AI tool sends what it reads to its provider, and we say so.
+
+- In a team: what is shared lives on the team's server and with its members, not
+  only on this computer.
+- Broken when: something is sent without the person's choice, beyond the
+  exceptions `docs/PRIVACY.md` lists (a web image in a page loads from its
+  host), or a way out is missing there.
+- Rules: [Adding to Wenlan](#adding-to-wenlan), and `docs/threat-model.md`.
+
+#### team-brain
+
+Teammates' agents know the pages, rules and skills shared with them. Personal
+memories stay with the person unless they send one along with a page.
+
+- Broken when: a teammate cannot find what was shared with them, or something
+  private reaches a team.
+- Rules: [Sharing pages with a team](#sharing-pages-with-a-team),
+  [Team member view](#team-member-view).
+
+#### by-itself
+
+Saving, finding, syncing and flagging need no button. Wenlan goes ahead, tells
+the person once and offers Undo. It asks only when it truly cannot decide, or
+for a step that is the person's alone, such as sharing with a team, deleting for
+good or changing a locked page. The question appears in the AI tool they are
+using.
+
+- Broken when: the person must press something before the work starts, is asked
+  the same thing twice, or is asked what Wenlan could have settled and undone.
+- Not broken by: automatic Steep being off on a new install, because it sends
+  text to a model. That is the person's to turn on.
+- Rules: [Review](#review), [While you chat](#while-you-chat-in-your-own-ai-tool).
 
 ## The whole experience
 
@@ -254,7 +460,8 @@ and wait for evidence that people need them.
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
-  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited` and
+  `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
+  `ux_hand_7_a_long_page_is_checked_over_several_turns` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
   project-file test bounds the offline write to the one handoff file.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第二項「Any saved decision fixes just the sentences it contradicts」）
@@ -534,6 +741,21 @@ and wait for evidence that people need them.
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
+- **UX-WHO-13** `shipped` Codex saves a decision, a plan or a lasting fact you
+  settle or change, even when you mention it in passing while asking for
+  something else. It puts the new one in place of the earlier one, answers
+  your request in full, and says under the answer, in one line, what it saved
+  or that it waits for your yes, and that you can take it back. Something you
+  only weigh saves nothing. It is told this at the start of each chat once its
+  Wenlan hooks are set up; hooks set up before need `wenlan setup` again. Test
+  (that it is told) `plugin/hooks/test-brief-context.sh`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；Codex 這一項由協調者歸入這個目標）
+- **UX-WHO-14** `shipped` Claude Code and Codex look in Wenlan before they
+  answer about something you decided, planned or told an AI tool earlier, and
+  use the newest answer. They are told this at the start of each chat once their
+  Wenlan hooks are set up, in a folder with no Space too; Codex hooks set up
+  before need `wenlan setup` again. Test (that they are told) `plugin/hooks/test-brief-context.sh`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -652,8 +874,10 @@ and wait for evidence that people need them.
   that no longer holds is replaced by a newer one of the same kind in the
   same Space, never deleted for its age. A preference is the person's across
   everything, so each night is shown the ones already kept from every thing.
-  Where it goes. What the night keeps goes in the Space of its conversation,
-  except a Space shared with other people (a team's, or one shared by folder
+  Where it goes. What the night keeps goes in the Space of its conversation
+  (its label's, else the one its repository's conversation is recorded under,
+  else the one its folder points at when nobody else reads it, else that of
+  the thing's other conversations), except a Space shared with other people (a team's, or one shared by folder
   with someone else): it goes there only when something you set up ties the
   conversation to it (a repository tied to the Space, a folder mapped to it,
   a repository named like it, or a folder inside the Space's shared folder).
@@ -1267,6 +1491,25 @@ and wait for evidence that people need them.
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 
+## Activity
+
+Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問：Add six lines to the design rules saying how Activity works today?）；「Yes, correct both」（17:18Z，問：Correct two of the six Activity lines?）
+
+- **UX-ACT-1** `shipped` On your own side, the list is newest first, in two
+  parts: "New since you were last here" and "Earlier". What waits for you
+  stands above both.
+- **UX-ACT-2** `shipped` On your own side, a "Who" filter offers you, each AI
+  tool and Wenlan. Each row shows the same name the filter offers.
+- **UX-ACT-3** `shipped` A run of your own saves of one page shows as one row,
+  with See what changed.
+- **UX-ACT-4** `shipped` Steeping and suggestions stay folded at the bottom,
+  and open only when you open them or a link leads there.
+- **UX-ACT-5** `shipped` On a team's side, Activity shows only what
+  happened in that team's Spaces, changes and reads, grouped by person. A
+  teammate's AI tool reads "a teammate's AI tool", never its stored name.
+- **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
+  on Activity.
+
 ## What AI tools made (HTML, images)
 
 - **UX-ART-1** `shipped` Saved HTML opens in Wenlan looking exactly like the
@@ -1455,7 +1698,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   folder a Space covers as that Space, and Codex chats are one group. One no tool
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
-  project is remembered after its folder is deleted. Deleted work folders are grouped
+  project is remembered after its folder is deleted. A new note goes in the
+  Space named like its project, also when its folder is gone, but never in a
+  Space shared with other people and never by a guessed name. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
   in capitals ("Savoir", "savoir") are one project, spelled as its topics were
   sorted under, else as its Space is, else as most of its memories were noted.
@@ -4472,8 +4717,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
-  an edit when the review list is read or a sync is run (`wenlan rules
-  status --sync`), so the terminal alone is enough. A deleted command or
+  an edit by itself a few minutes after the last change to the file, and also
+  when the review list is read or a sync is run (`wenlan rules
+  status --sync`), so nobody has to open or run anything. A deleted command or
   subagent that no other tool holds or could take (its text does not suit
   them) is only reported: "Only <tool> had it. Keep it removed, or put it
   back.", with neither answer pushed as the main one, and never "your other
@@ -4500,7 +4746,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read or a sync is run. Each tool keeps its own
+  edit when UX-SKILL-44 says. Each tool keeps its own
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
@@ -4749,7 +4995,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
-  back or proposes that preference again; it changes no memory. Wenlan never
+  back or proposes that preference again; it changes no memory. Lines Wenlan moved
+  from pages before this bar are judged by it once. Wenlan never
   takes out or rewords a line the person wrote, confirmed or edited, and a line
   already said by one of theirs adds nothing. While a tool's rule file waits
   for the person's review, Wenlan writes nothing past it: the change waits and
@@ -4776,6 +5023,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
+  `ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more`,
   `repeat_covered_by_persons_line_adds_nothing`,
   `apply_waits_while_every_tool_needs_review_then_retries`,
   `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,

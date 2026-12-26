@@ -72,7 +72,6 @@ KNOWN_NONOWNER_FILES = frozenset(
         ".gitattributes",
         ".gitignore",
         "clippy.toml",
-        "Cross.toml",
         "install.sh",
         "LICENSE",
         "plugin-contract.json",
@@ -93,7 +92,7 @@ KNOWN_NONOWNER_PREFIXES = (
     "docs/",
     "homebrew/",
     "plugin/",
-    "plugin-agents/",
+    "tooling/plugin-agents/",
     "plugin-codex/",
     "scripts/",
 )

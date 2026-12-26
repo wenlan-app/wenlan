@@ -57,7 +57,7 @@ async fn propose(
     let (db, space_id) = scoped(&state, &request.space, header.as_deref()).await?;
     let coordinator = { state.read().await.maintenance_coordinator.clone() };
     let _guard = coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".into()))?;
     Ok(Json(db.propose_research_dispute(&space_id, request).await?))
 }
@@ -79,7 +79,7 @@ async fn decide(
     let (db, space_id) = scoped(&state, &request.space, header.as_deref()).await?;
     let coordinator = { state.read().await.maintenance_coordinator.clone() };
     let _guard = coordinator
-        .try_begin_background()
+        .try_begin_save()
         .ok_or_else(|| ServerError::Conflict("repair_write_fence_conflict".into()))?;
     // This route is the human Review surface, never an MCP decision tool.
     Ok(Json(

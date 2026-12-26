@@ -145,7 +145,8 @@ MANUAL_CORE_INTEGRATION = {"cached_scenario_db_check", "eval_harness"}
 PLUGIN_JOB_PREFIXES = (
     "plugin",
     "plugin-codex",
-    "plugin-agents",
+    "tooling/plugin-agents",
+    "tooling/plugin-directory",
     ".agents/plugins",
     ".claude-plugin",
 )
