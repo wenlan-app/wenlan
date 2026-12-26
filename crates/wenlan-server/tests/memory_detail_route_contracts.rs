@@ -683,6 +683,16 @@ async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
     marks.sort();
     assert_eq!(marks, [("mem_asked", true), ("mem_fact", false)]);
 
+    // Related memories come with a Brief only.
+    let brief = serde_json::json!({
+        "space": "work",
+        "caller_id": "test",
+        "operation_id": "create-work",
+        "mutations": [{"kind": "add", "text": "Plan the tram trip", "state": "active"}],
+    });
+    db.apply_brief_update(&serde_json::from_value(brief).unwrap())
+        .await
+        .unwrap();
     let context: serde_json::Value =
         serde_json::from_slice(&ask("/api/context", query).await).unwrap();
     let text = context["context"].as_str().unwrap();
