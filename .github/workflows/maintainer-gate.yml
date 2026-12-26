@@ -14,6 +14,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  statuses: read
 
 concurrency:
   group: maintainer-gate-${{ github.event.pull_request.number || github.ref }}
@@ -32,6 +33,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           python3 scripts/maintainer_gate.test.py
+          python3 scripts/release_stop.test.py
           bash scripts/dev-channel.test.sh
       - name: Decide
         if: github.event_name == 'pull_request'
@@ -58,3 +60,23 @@ jobs:
           git checkout --quiet "$BASE" -- scripts/maintainer_gate.py .github/maintainer-gate.txt
           python3 -I scripts/maintainer_gate.py --base "$BASE" --head "$HEAD" \
             --labels "$labels" --summary "$GITHUB_STEP_SUMMARY"
+      # A new version lands only when no promise got worse since the last one, or the
+      # maintainer signed for it at their Mac (docs/RELEASING.md, "The release stop").
+      # Only here: a mark posted later never reruns the pull request's own check.
+      - name: Stop a release that breaks a promise
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -o pipefail  # or `tee` would turn every stop into a pass
+          version="$(git show "$HEAD:version.txt")"
+          [ "$version" != "$(git show "$BASE:version.txt")" ] || { echo "Not a release."; exit 0; }
+          git show "$BASE:scripts/release_stop.py" >"$RUNNER_TEMP/release_stop.py"
+          key=()
+          if git show "$BASE:.github/release-exception.pem" >"$RUNNER_TEMP/key.pem" 2>/dev/null; then
+            key=(--key "$RUNNER_TEMP/key.pem")
+          fi
+          python3 -I "$RUNNER_TEMP/release_stop.py" --base "$BASE" --version "$version" "${key[@]}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

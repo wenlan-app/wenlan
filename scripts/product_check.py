@@ -29,6 +29,7 @@ Runs under the macOS system Python 3.9: standard library only.
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -184,9 +185,14 @@ class Setup(object):
         return path
 
     def cli_json(self, *args, **kw):
-        out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
-                             cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             universal_newlines=True, timeout=300)
+        for wait in (60, 0):
+            out = subprocess.run([self.cli] + list(args) + ["--format", "json"], env=self.env,
+                                 cwd=kw.get("cwd", self.home), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 universal_newlines=True, timeout=300)
+            # A loaded computer answers so; do once what a person is told to do.
+            if out.returncode == 0 or not wait or "Try again in a minute; nothing changed" not in out.stderr:
+                break
+            time.sleep(wait)
         if out.returncode != 0:
             raise RuntimeError("wenlan %s failed: %s" % (" ".join(args), out.stderr.strip()[-300:]))
         return json.loads(out.stdout or "null"), out.stderr
@@ -1704,10 +1710,13 @@ def weak_source(s):
         raise RuntimeError("the page shows %d of %d citations" % (len(marks), len(sentences)))
     proof = ["\"%s\": %s" % x for x in zip(sentences, marks)]
     gaps = []
-    if any(m != "verified" for m in marks[:1] + marks[3:]):
+    # "unevaluated" shows as "source not checked yet": no fault for a backed sentence,
+    # and for the opposite one honest, but not yet the mark.
+    if "unverified" in marks[:1] + marks[3:]:
         gaps.append("a sentence its source backs is marked weak")
     if marks[1] != "unverified":
-        gaps.append("a sentence that says the opposite of its source is not marked")
+        gaps.append("a sentence that says the opposite of its source is " + (
+            "shown as checked" if marks[1] == "verified" else "only shown as not checked yet"))
     if marks[2] != "unverified":
         gaps.append("a sentence about something else is not marked")
     if gaps:
@@ -2042,41 +2051,94 @@ def right(result):
     return result.get("score", 0) + result.get("asked", 0)
 
 
-def got_worse(runs, out):
-    """Checks that did better the last time a posted night tried them, that the night
-    before still ran, or that count more misses or leaks: the ids of their lines."""
+def past_nights(out, until=None):
+    """Per setup, each check's last real result on the posted nights before out (or before
+    the folder time `until`), and the checks the last of those nights still ran."""
     last, ran = {}, {}
     for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(out)), "*", "scorecard.json"))):
-        if os.path.dirname(p) >= os.path.abspath(out):
+        night = os.path.dirname(p)
+        if night >= os.path.abspath(out) or (until and os.path.basename(night) >= until):
             continue
         # A run by hand says nothing about main, and a night whose marks never went out
         # told nobody: what it found is still news.
-        if not os.path.exists(os.path.join(os.path.dirname(p), "posted")):
+        if not os.path.exists(os.path.join(night, "posted")):
             continue
         try:
             with open(p) as f:
-                night = json.load(f)
+                seen_by = json.load(f).get("journeys") or {}
         except (OSError, ValueError):
             continue  # one damaged file never stops the nights after it
-        for setup, seen in (night.get("journeys") or {}).items():
+        for setup, seen in seen_by.items():
             last.setdefault(setup, {}).update((c, x) for c, x in seen.items() if x["status"] != UNCHECKED)
             ran[setup] = {c for c, x in seen.items() if x["status"] in (TRUE, PARTLY)}
+    return last, ran
+
+
+def fell(before, now):
+    """Whether a real result is worse than an earlier one."""
     rank = [NOT_YET, PARTLY, TRUE]
+    lower = (rank.index(now["status"]) < rank.index(before["status"])
+             or now.get("score", 1) < before.get("score", now.get("score", 1)))
+    # New questions may miss more: that is not worse unless fewer were right.
+    if lower and now.get("asked") and before.get("asked"):
+        return right(now) < right(before)
+    return lower
+
+
+def got_worse(runs, out):
+    """Checks that did better the last time a posted night tried them, that the night
+    before still ran, or that count more misses or leaks: the ids of their lines."""
+    last, ran = past_nights(out)
     worse = set()
     for r in runs:
         for c, j in r["journeys"].items():
             before = last.get(r["setup"], {}).get(c)
-            if j["status"] == UNCHECKED:
-                fell = c in ran.get(r["setup"], ())
-            else:
-                fell = before and (rank.index(j["status"]) < rank.index(before["status"])
-                                   or j.get("score", 1) < before.get("score", j.get("score", 1)))
-                # New questions may miss more: that is not worse unless fewer were right.
-                if fell and j.get("asked") and before.get("asked"):
-                    fell = right(j) < right(before)
-            if fell:
+            if c in ran.get(r["setup"], ()) if j["status"] == UNCHECKED else before and fell(before, j):
                 worse.add(c)
     return lines_of(worse)
+
+
+def since_release(runs, expected, before, nights):
+    """What stops a release (docs/RELEASING.md, "The release stop"): the lines of a promise
+    that got worse than the last release, and those whose check has no result now or nothing
+    to compare a flawed one with. `before` holds the last release's own runs of these same
+    checks; a setup it could not run (an old build cannot open a newer library) goes by the
+    posted `nights` before it. A line with no check never stops one."""
+    now = {r["setup"]: r["journeys"] for r in runs}
+    then = {r["setup"]: r["journeys"] for r in before
+            if any(j["status"] != UNCHECKED for j in r["journeys"].values())}
+    worse, not_run = set(), set()
+    for setup in expected:
+        old = then.get(setup) or nights.get(setup, {})
+        for c in {c for x in LINES for c in x["checks"]}:
+            if ONE_SETUP.get(c, setup) != setup or (c in TEAM_ONLY and setup != "fresh"):
+                continue
+            j = now.get(setup, {}).get(c)
+            b = old.get(c)
+            if not j or j["status"] == UNCHECKED:
+                # A setup may lack what a check needs (two AI tools, say): then the last
+                # release has no result there either, and the other setup's one counts.
+                tried = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
+                if (b and b["status"] != UNCHECKED) or not tried:
+                    not_run.add(c)
+            elif b and b["status"] != UNCHECKED:
+                if fell(b, j):
+                    worse.add(c)
+            elif j["status"] != TRUE:
+                not_run.add(c)
+    return lines_of(worse), lines_of(not_run)
+
+
+def release_mark(worse, not_run, since):
+    """The `product-check/release` mark: (green, text). GitHub keeps 140 characters, so ids
+    that do not fit go by a fingerprint: a signature must cover all of them."""
+    parts = ["%d %s: %s" % (len(ids), word, ", ".join(ids))
+             for word, ids in (("worse", worse), ("not checked", not_run)) if ids]
+    text, tail = "; ".join(parts) or "nothing worse", " since " + since
+    if len(text + tail) > 140:
+        tail = "... %s%s" % (hashlib.sha256(text.encode()).hexdigest()[:12], tail)
+        text = text[:140 - len(tail)]
+    return not parts, text + tail
 
 
 def lines_of(journeys):
@@ -2100,12 +2162,17 @@ def line_status(line, runs, missing=()):
     return per
 
 
-def page(args):
+def runs_in(out):
     runs = []
-    for p in sorted(glob.glob(os.path.join(args.out, "*.json"))):
+    for p in sorted(glob.glob(os.path.join(out, "*.json"))):
         if os.path.basename(p) == "scorecard.json":
             continue
         runs.append(json.load(open(p)))
+    return runs
+
+
+def page(args):
+    runs = runs_in(args.out)
     expected = [x for x in (args.expect or "").split(",") if x]
     absent = [x for x in expected if x not in [r["setup"] for r in runs]]
     # A setup that ran but could try nothing (links out, daemon gone) did not run either.
@@ -2179,11 +2246,17 @@ def page(args):
         md.append("- No check yet: %s (%s)%s" % (c["catch"], c["date"], ". " + c["why"] if c.get("why") else ""))
     md.append("")
     md.append("How each was tried: %s" % ", ".join("%s at %s" % (r["setup"], r["at"]) for r in runs))
+    release = None
+    if args.since:
+        green, text = release_mark(*since_release(runs, expected, runs_in(args.before),
+                                                  past_nights(args.out, args.since_time)[0]), args.since)
+        release = {"green": green, "text": text}
+        md += ["", "Next release: %s." % text]
     with open(os.path.join(args.out, "scorecard.md"), "w") as f:
         f.write("\n".join(md) + "\n")
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
-                   "broken": broken, "worse": worse,
+                   "broken": broken, "worse": worse, "release": release,
                    "journeys": {r["setup"]: {c: {k: j[k] for k in ("status", "score", "asked") if k in j}
                                              for c, j in r["journeys"].items()} for r in runs},
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
@@ -2292,6 +2365,9 @@ def main(argv=None):
     p.add_argument("--catches")
     p.add_argument("--expect", help="comma-separated setup names that should have run")
     p.add_argument("--date")
+    p.add_argument("--since", help="the last release, e.g. v0.0.0: also says whether the next one may go out")
+    p.add_argument("--before", help="with --since: the results of this check on that release's own build")
+    p.add_argument("--since-time", help="with --since: when it was made, as results folders are named")
     j = sub.add_parser("judge")
     j.add_argument("--out", required=True)
     j.add_argument("--model", help="default: PRODUCT_CHECK_JUDGE_MODEL, else Codex's own default")

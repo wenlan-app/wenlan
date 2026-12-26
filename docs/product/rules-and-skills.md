@@ -44,7 +44,6 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
   both and you choose. The newest does not win there.
 - A new skill you put in one tool yourself goes to the others even if it holds a
   script.
-- Example 7: on 0.24.3 the others caught up only after a sync was asked for.
 - Example 11: the nightly check can show that a line has no mark of being yours,
   not that it is not yours. Older lines have no mark.
 - Wenlan delivers a rule. It cannot make an AI follow it, and no check measures
