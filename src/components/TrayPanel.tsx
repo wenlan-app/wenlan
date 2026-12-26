@@ -10,8 +10,10 @@ import {
   listNewMaterial,
   listNoteProposals,
   listPendingRevisions,
+  listSetAsideMaterial,
   restartDaemon,
   type Page,
+  type SetAsideList,
 } from "../lib/tauri";
 import { useAskAiCommand } from "./memory/askAi/AskAiHint";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
@@ -90,6 +92,12 @@ export function notesWithPendingEdits(proposals: { source_id: string; path: stri
   return new Set(proposals.map((item) => `${item.source_id}\n${item.path}`)).size;
 }
 
+/** Items Automatic set aside. It leaves them alone until they change, so they
+ *  are not work the user is waiting for. */
+export function setAsideCount(list: SetAsideList | undefined): number {
+  return new Set((list?.groups ?? []).flatMap((group) => group.items.map((item) => item.item_id))).size;
+}
+
 function PageIcon() {
   return (
     <svg className="tray-panel-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -126,6 +134,11 @@ export default function TrayPanel() {
   const noteProposals = useQuery({ queryKey: ["tray-panel", "note-proposals"], queryFn: () => listNoteProposals(), enabled: up });
   const automatic = useQuery({ queryKey: ["tray-panel", "steep-mode"], queryFn: () => getBackgroundAiEnabled(), enabled: up });
   const material = useQuery({ queryKey: ["tray-panel", "new-material"], queryFn: listNewMaterial, enabled: up });
+  const setAside = useQuery({
+    queryKey: ["tray-panel", "set-aside"],
+    queryFn: listSetAsideMaterial,
+    enabled: up && automatic.data === true,
+  });
 
   // The panel's webview lives on while hidden; reread everything each time
   // it opens, so it never shows what was true an hour ago.
@@ -170,7 +183,10 @@ export default function TrayPanel() {
   let steepLine: string | null = null;
   if (automatic.isSuccess && material.isSuccess) {
     if (automatic.data) {
-      steepLine = waiting > 0 ? t("trayPanel.steepAutoQueued", { count: waiting }) : t("trayPanel.steepAutoDone");
+      if (setAside.isSuccess) {
+        const open = Math.max(0, waiting - setAsideCount(setAside.data));
+        steepLine = open > 0 ? t("trayPanel.steepAutoWaiting", { count: open }) : t("trayPanel.steepAutoDone");
+      }
     } else {
       if (waiting === 0) steepLine = t("trayPanel.steepOnDemandDone");
       else if (steepCommand !== null) steepLine = t("trayPanel.steepOnDemandReady", { count: waiting, command: steepCommand });
