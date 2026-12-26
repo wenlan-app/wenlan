@@ -423,14 +423,12 @@
         {
           "from": [
             "```bash",
-            "wenlan setup --basic 2>/dev/null || true",
             "wenlan background on",
             "```"
           ],
           "to": [
             "```bash",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
-            "wenlan setup --basic 2>/dev/null || true",
             "wenlan background on",
             "```"
           ]
