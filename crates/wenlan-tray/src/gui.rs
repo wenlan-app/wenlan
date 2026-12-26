@@ -275,6 +275,7 @@ fn cli_target(target: Option<&panel::Target>) -> Option<String> {
         panel::Target::Page { .. } => None,
         panel::Target::Review => Some("review".into()),
         panel::Target::Search => Some("search".into()),
+        panel::Target::Memories => Some("memories".into()),
     }
 }
 

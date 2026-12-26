@@ -55,3 +55,36 @@ async fn count_decoder_rejects_non_integer_rows() {
     // Then
     assert!(result.is_err());
 }
+
+#[tokio::test]
+async fn saved_today_counts_only_memories_first_saved_since_then() {
+    let (db, _temp) = test_db().await;
+    let conn = db.conn.lock().await;
+    // id, created, modified, version, recap, pending, unit, mode, supersedes
+    for (id, created, modified, version, recap, pending, unit, mode, supersedes) in [
+        ("new", 200, 200, 1, 0, 0, "", "hide", ""),
+        ("new-then-edited", 200, 300, 2, 0, 0, "", "hide", ""),
+        ("old-edited-today", 50, 300, 2, 0, 0, "", "hide", ""),
+        ("old-saved-again", 300, 300, 2, 0, 0, "", "hide", ""),
+        ("recap", 200, 200, 1, 1, 0, "", "hide", ""),
+        ("suggestion", 200, 200, 1, 0, 1, "", "hide", ""),
+        ("chat-text", 200, 200, 1, 0, 0, "chat_turn", "hide", ""),
+        ("forgotten", 200, 200, 1, 0, 0, "", "evicted", ""),
+        ("replaced", 200, 200, 1, 0, 0, "", "hide", ""),
+        ("replacement", 210, 210, 1, 0, 0, "", "hide", "replaced"),
+    ] {
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, \
+             created_at, last_modified, version, is_recap, pending_revision, semantic_unit, \
+             supersede_mode, supersedes, chunk_type) \
+             VALUES (?1, 'x', 'memory', ?1, ?1, 0, ?2, ?3, ?4, ?5, ?6, NULLIF(?7, ''), ?8, \
+             NULLIF(?9, ''), 'text')",
+            libsql::params![id, created, modified, version, recap, pending, unit, mode, supersedes],
+        )
+        .await
+        .unwrap();
+    }
+
+    // "new", "new-then-edited" and "replacement".
+    assert_eq!(super::count_saved_since(&conn, 100).await.unwrap(), 3);
+}

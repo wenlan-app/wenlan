@@ -395,7 +395,7 @@ wenlan open [OPTIONS]
 
 Options:
 
-- `--target <TARGET>`: Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
+- `--target <TARGET>`: Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, memories, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
 - `--default <WHERE>`: Choose where the menu bar icon opens Wenlan: auto, app or web. Possible values: `app`, `web`, `auto`.
 
 ### `wenlan capture`

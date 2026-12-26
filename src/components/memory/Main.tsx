@@ -1450,6 +1450,7 @@ export default function Main({
   trayPanelNavigateRef.current = (target) => {
     if (target.kind === "page") navigateTo({ kind: "page", pageId: target.pageId });
     else if (target.kind === "review") openReviewList();
+    else if (target.kind === "memories") navigateTo({ kind: "settings", section: "memories" });
   };
   useEffect(() => {
     const unlisten = listen<TrayPanelTarget>("tray-panel-navigate", ({ payload }) => {
@@ -1897,6 +1898,7 @@ export default function Main({
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
       else if (target.kind === "activity") open({ kind: "activity" });
+      else if (target.kind === "memories") open({ kind: "settings", section: "memories" });
       else if (target.kind === "memory") {
         open({ kind: "memory", sourceId: target.sourceId }, `memory:${target.sourceId}`, [["memoryDetail", target.sourceId]]);
       } else if (target.kind === "skill" || target.kind === "rule") {

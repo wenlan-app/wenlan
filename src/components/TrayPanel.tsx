@@ -3,9 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { howIWorkPageTitle } from "./memory/skills/howIWorkModel";
+import { Brain } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  getMemoryStats,
   getOpenIn,
   globalShortcutStatus,
   listNoteProposals,
@@ -30,7 +32,8 @@ export type TrayPanelTarget =
   | { kind: "home" }
   | { kind: "page"; pageId: string }
   | { kind: "review" }
-  | { kind: "search" };
+  | { kind: "search" }
+  | { kind: "memories" };
 
 const TRAY_STATE_BY_CODE: Record<number, TrayDaemonState> = { 0: "starting", 1: "up", 2: "down" };
 
@@ -125,6 +128,7 @@ export default function TrayPanel() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const pages = useQuery({ queryKey: ["tray-panel", "pages"], queryFn: listAllActivePages, enabled: up });
+  const memories = useQuery({ queryKey: ["tray-panel", "memories"], queryFn: getMemoryStats, enabled: up });
   const revisions = useQuery({
     queryKey: ["tray-panel", "revisions"],
     queryFn: () => listPendingRevisions(REVISION_LIMIT),
@@ -175,6 +179,7 @@ export default function TrayPanel() {
   }, []);
 
   const recent = useMemo(() => recentPages(pages.data ?? []), [pages.data]);
+  const savedToday = memories.data?.saved_today ?? 0;
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
 
@@ -268,6 +273,12 @@ export default function TrayPanel() {
                     </span>
                   </button>
                 ))
+              )}
+              {savedToday > 0 && (
+                <button type="button" className="tray-panel-row" onClick={() => void openMain({ kind: "memories" })}>
+                  <Brain className="tray-panel-icon" aria-hidden="true" />
+                  <span className="tray-panel-row-title">{t("trayPanel.memoriesToday", { count: savedToday })}</span>
+                </button>
               )}
             </div>
           )}

@@ -6,7 +6,8 @@ type TrayTarget =
   | { kind: "home" }
   | { kind: "page"; pageId: string }
   | { kind: "review" }
-  | { kind: "search" };
+  | { kind: "search" }
+  | { kind: "memories" };
 
 type TrayHostCommand =
   | { cmd: "open"; target: TrayTarget }

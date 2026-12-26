@@ -46937,6 +46937,12 @@ impl MemoryDB {
             0
         };
 
+        drop(ep_rows);
+        let saved_today = match count::local_midnight() {
+            Some(midnight) => Some(count::count_saved_since(&conn, midnight).await?),
+            None => None,
+        };
+
         Ok(MemoryStats {
             total,
             new_today,
@@ -46945,6 +46951,7 @@ impl MemoryDB {
             by_type,
             entity_linked,
             enrichment_pending,
+            saved_today,
         })
     }
 

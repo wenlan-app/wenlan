@@ -3817,6 +3817,8 @@ export interface MemoryStats {
   by_type?: TypeBreakdown[];
   entity_linked?: number;
   enrichment_pending?: number;
+  /** Memories first saved today; absent from an older daemon. */
+  saved_today?: number;
 }
 
 // ── Pages ───────────────────────────────────────────────────────────

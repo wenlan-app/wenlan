@@ -185,6 +185,21 @@ describe("TrayPanel", () => {
     await waitFor(() => expect(search.querySelector("kbd")).not.toBeNull());
   });
 
+  it("opens Memories from the count of what was saved today, and has no row for none", async () => {
+    serve({ ...quietDay, get_memory_stats_cmd: { saved_today: 1, new_today: 9 } });
+    const { unmount } = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "1 memory saved today" }));
+    expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "memories" } });
+    unmount();
+
+    // An older daemon has no honest count, so the panel says nothing.
+    serve({ ...quietDay, get_memory_stats_cmd: { new_today: 9 } });
+    renderPanel();
+    await screen.findByText("Launch checklist");
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith("get_memory_stats_cmd"));
+    expect(screen.queryByText(/saved today/)).toBeNull();
+  });
+
   it("opens a recent page in the main window", async () => {
     serve(quietDay);
     renderPanel();
