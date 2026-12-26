@@ -767,6 +767,9 @@ and wait for evidence that people need them.
   confirmed" also needs a second reading that names what is wrong; without
   one the sentence stays "not checked yet". Test
   `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
+  The page's own "Not checked" goes away once every citation has a result, also
+  when Steep runs only on demand. Test
+  `leaves out Not checked once every citation has a result (UX-WHO-11)`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
