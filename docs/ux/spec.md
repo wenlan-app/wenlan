@@ -1533,13 +1533,13 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
   on Activity.
 - **UX-ACT-7** `shipped` The menu bar panel is read at a glance: the three
-  newest pages under "New in your brain", one line each with title and time,
-  and nothing about work Wenlan does by itself. Who changed a page is in the
+  newest pages under "New in your brain", one line each with title and when
+  it last changed ("5 min. ago", "Yesterday", a date), and nothing about work Wenlan does by itself. Who changed a page is in the
   page's own history.
   Search and Quick capture sit at the top, each with the keys that open it,
   and only the keys that work right now.
   Test `UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user`.
-  原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）
+  原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）
 
 ## What AI tools made (HTML, images)
 

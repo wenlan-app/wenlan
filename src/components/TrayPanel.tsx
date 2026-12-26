@@ -14,6 +14,7 @@ import {
   type Page,
 } from "../lib/tauri";
 import { acceleratorLabel } from "../lib/windowChrome";
+import { relativeMs } from "./memory/page/format";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
 import "./TrayPanel.css";
 
@@ -55,14 +56,13 @@ function useDaemonState(): TrayDaemonState {
   return state;
 }
 
-/** "10:42" today, "Yesterday", or a short date. */
+/** When a page last changed, said so it explains itself: "5 min. ago" for
+ *  today or the last hour, "Yesterday", or a short date. */
 function whenLabel(iso: string, now: Date, locale: string, yesterday: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (at.getTime() >= startOfToday) {
-    return at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
-  }
+  if (at.getTime() >= Math.min(startOfToday, now.getTime() - 3_600_000)) return relativeMs(at.getTime(), locale);
   if (at.getTime() >= startOfToday - 86_400_000) return yesterday;
   return at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }

@@ -46,7 +46,7 @@ function renderPanel() {
 }
 
 const now = new Date();
-const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 30).toISOString();
+const today = new Date(now.getTime() - 5 * 60_000 - 1_000).toISOString();
 const older = "2026-01-02T08:00:00Z";
 
 const quietDay: Replies = {
@@ -106,7 +106,7 @@ describe("TrayPanel", () => {
     expect(await screen.findByText("Launch checklist")).toBeTruthy();
     expect(screen.getByText("Old page")).toBeTruthy();
     expect(screen.queryByText("Shadow entity")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open Launch checklist" }).textContent).toBe("Launch checklist00:30");
+    expect(screen.getByRole("button", { name: "Open Launch checklist" }).textContent).toBe("Launch checklist5 min. ago");
     expect(screen.queryByTestId("tray-panel-needs-you")).toBeNull();
     expect(screen.getByTestId("tray-panel-status").textContent).toBe("Running");
   });
