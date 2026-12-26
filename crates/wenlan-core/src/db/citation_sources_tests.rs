@@ -1206,6 +1206,8 @@ async fn a_page_with_many_weak_sentences_can_be_corrected_one_at_a_time() {
     assert_eq!(write(Some(weak), &more).await, None);
     let nowhere = format!("{corrected}\n\nCats sleep [9].");
     assert_eq!(write(Some(weak), &nowhere).await, None);
+    // Nor one that takes off the only sentence that does match.
+    assert_eq!(write(Some(&corrected), removed).await, None);
     // A page above the bar has to stay above it, by its paragraphs too.
     let good = format!("{CLAIM}. That is a loose remark [1].");
     assert_eq!(write(Some(&good), "Bananas grow [1].").await, None);
