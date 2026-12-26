@@ -718,6 +718,8 @@ and wait for evidence that people need them.
 - **UX-WHO-4** `shipped` Info → This sentence shows the source-check reason for
   the sentence under the cursor and lets the person ask AI to recheck only that
   sentence. Ordinary page prose has no inline Source check interruption.
+  When the page can no longer use the source, the recheck says that and points
+  to Not right, instead of asking to try again.
   閱讀體驗修正：在 Info 的「這一句」看原因、只重查這一句；正文不插入來源檢查提示。
 - **UX-WHO-5** `shipped` An unverified source can't be hidden and can't look
   verified.
