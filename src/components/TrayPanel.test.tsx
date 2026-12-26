@@ -60,6 +60,7 @@ const quietDay: Replies = {
   list_note_proposals: [],
   get_background_ai_enabled: true,
   list_new_material: { items: [], total: 0 },
+  list_set_aside_material: { groups: [] },
   list_agents: [],
 };
 
@@ -111,7 +112,7 @@ describe("TrayPanel", () => {
     expect(screen.queryByTestId("tray-panel-needs-you")).toBeNull();
     expect(screen.getByTestId("tray-panel-status").textContent).toBe("Running");
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: Automatic, all caught up",
+      "All caught up",
     );
   });
 
@@ -156,7 +157,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type /wenlan write my pages",
+      "4 saved items to go through. To do it now, type /wenlan write my pages",
     );
   });
 
@@ -170,8 +171,46 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type $wenlan write my pages",
+      "4 saved items to go through. To do it now, type $wenlan write my pages",
     );
+  });
+
+  it("UX-QUIET-2 counts only what Automatic will still go through", async () => {
+    const group = (...ids: string[]) => ({
+      name: "Group", reason: "too_short", set_aside_at: 0,
+      items: ids.map((item_id) => ({ item_id, title: item_id, kind: "capture" })),
+    });
+    serve({
+      ...quietDay,
+      list_new_material: { items: [], total: 6, held: 1 },
+      list_set_aside_material: { groups: [group("a", "b"), group("b", "c")] },
+    });
+    renderPanel();
+
+    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
+      "Wenlan has 2 saved items left to go through",
+    );
+  });
+
+  it("says all caught up when everything left was set aside", async () => {
+    serve({
+      ...quietDay,
+      list_new_material: { items: [], total: 1 },
+      list_set_aside_material: {
+        groups: [{ name: "A", reason: "other", set_aside_at: 0, items: [{ item_id: "a", title: "A", kind: "capture" }] }],
+      },
+    });
+    renderPanel();
+
+    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe("All caught up");
+  });
+
+  it("names the main button Open, since the panel is already titled Wenlan", async () => {
+    serve(quietDay);
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+    expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "home" } });
   });
 
   it("opens a recent page in the main window", async () => {
