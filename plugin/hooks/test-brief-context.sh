@@ -175,7 +175,7 @@ if printf '%s' "$off" | grep -Fq 'note(s)'; then echo "asked to read notes after
 # Pages a changed decision may contradict are asked for the same way (UX-HAND-9).
 printf '{"state":"waiting","decisions":1,"pages":2}' >"$tmpbase/sentences"
 pages=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
-printf '%s' "$pages" | grep -Fq 'right after your first reply, call steep(action="check"); answer'
+printf '%s' "$pages" | grep -Fq 'when only your answer is left to write, call steep(action="check"); answer'
 if printf '%s' "$pages" | grep -Fq 'note(s)'; then echo "asked to read notes when only pages wait" >&2; exit 1; fi
 printf '{"state":"waiting","unread":7}' >"$tmpbase/notes"
 both=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")

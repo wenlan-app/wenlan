@@ -89,7 +89,7 @@ impl WenlanMcpServer {
         let waiting: SentenceCheck = client.get("/api/steep/sentences").await.ok()?;
         (waiting.state == AiMemorySessionState::Waiting && waiting.decisions + waiting.pages > 0)
             .then(|| {
-                format!("Some of the user's pages may still say what a newer decision changed, and no background AI checks them. Unless you were asked already or the user says not to: after their request, call {AGAIN}, answer the question it returns, and call it again with your answer; stop after ten questions, the next conversation carries on. The user may see only your last message: if you write one after this, give the full answer to their request again, with what changed in one short line under it, or nothing about it when nothing changed.")
+                format!("Some of the user's pages may still say what a newer decision changed, and no background AI checks them. Unless you were asked already or the user says not to: as the last step of their first request, when only your answer is left to write, call {AGAIN}, answer the question it returns, and call it again with your answer; stop after three questions, the next conversation carries on. Then answer their request in full, with what changed in one short line under it, or nothing about it when nothing changed.")
             })
     }
 
