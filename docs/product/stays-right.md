@@ -17,7 +17,7 @@ your mind once, in any AI tool. **Promises:** `pages-current`, `remembers`,
    said yes to. An idea changes nothing.
 6. Every change can be put back, and the same decision does not make it again.
 
-Rules in full: [UX-HAND-7, UX-WHO-2, UX-WHO-12 and UX-FIND-10](../ux/spec.md).
+Rules in full: [UX-HAND-7, UX-HAND-9, UX-WHO-2, UX-WHO-12 and UX-FIND-10](../ux/spec.md).
 
 ## Examples
 
@@ -37,6 +37,7 @@ banner says one brain for you."
 | 9 | The new decision still waits for your OK | No page changes until you give it | test `ux_hand_7_a_replacement_waiting_for_an_ok_changes_no_page_until_then` |
 | 10 | You put the old text back | It is back exactly, and the same decision does not change it again | test `ux_hand_7_a_change_that_was_undone_is_not_made_again` |
 | 11 | You settle a new banner on claude.ai, then take it back | It is saved without asking; after you take it back, the old one counts again | test `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back` |
+| 12 | Background AI is off, and you settle the new banner | After your next request in Claude Code or Codex, that conversation says which sentence is wrong; Wenlan changes only that one | test `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts` |
 
 ## Where it falls short today
 
@@ -49,12 +50,10 @@ banner says one brain for you."
   read it that day.
 - A team member's connection does not show that a page waits for an update.
 - Example 11 has not been tried on the live claude.ai connection.
-- Once a suggestion waits on your own sentence or a locked page, the page is no
-  longer marked as out of date, though its old sentence still stands.
 - A page that also builds on other pages, or whose other sources were edited, is
   refreshed whole instead of sentence by sentence.
-- With background AI off, a page that cites the old decision is marked but waits
-  until you ask an AI tool to update it.
+- With background AI off, a page waits, marked, for your next Claude Code or
+  Codex conversation. With neither tool, it waits until you ask an AI tool.
 
 ## Left out
 

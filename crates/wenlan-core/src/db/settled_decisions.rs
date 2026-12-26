@@ -105,6 +105,35 @@ impl MemoryDB {
         }))
     }
 
+    /// How many decisions [`Self::next_settled_decision`] and
+    /// [`Self::next_confirmed_decision`] would still give.
+    pub async fn count_unchecked_decisions(
+        &self,
+        cursor: &DecisionCursor,
+    ) -> Result<usize, WenlanError> {
+        let sql = format!(
+            "SELECT COUNT(*) FROM memories m
+              WHERE (m.last_modified > ?1 OR (m.last_modified = ?1 AND m.source_id > ?2)
+                     OR EXISTS (SELECT 1 FROM app_metadata WHERE key = ?3 || m.source_id))
+                AND {}",
+            settled()
+        );
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("unchecked decisions: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                &sql,
+                libsql::params![cursor.at, cursor.id.as_str(), CONFIRMED_KEY],
+            )
+            .await
+            .map_err(err)?;
+        let count: i64 = match rows.next().await.map_err(err)? {
+            Some(row) => row.get(0).map_err(err)?,
+            None => 0,
+        };
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     /// A decision the person said yes to that waits for its closest pages:
     /// confirming keeps a memory's date, so [`Self::next_settled_decision`]
     /// may have gone by it. One that no longer counts is dropped here.

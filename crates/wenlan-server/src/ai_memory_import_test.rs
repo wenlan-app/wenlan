@@ -4736,10 +4736,11 @@ async fn old_holds_refused_while_background_ai_was_briefly_off_keep_their_retry(
 /// that goes away leaves what it did not decide for the next.
 #[tokio::test]
 async fn ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai() {
-    use crate::ai_memory_session::{end, give, next, unread, SessionModel, RUNNING};
+    use crate::ai_memory_session::{unread, NOTES};
+    use crate::conversation_model::{ConversationModel, Next};
     use std::sync::atomic::Ordering;
     use std::time::Duration;
-    use wenlan_types::ai_memory_import::{AiMemoryAnswer, AiMemorySessionState};
+    use wenlan_types::ai_memory_import::AiMemoryAnswer;
 
     let _one = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
@@ -4756,7 +4757,7 @@ async fn ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai() {
     );
 
     // Nobody answers: nothing is decided on a guess.
-    let gone = SessionModel::new(Duration::from_millis(20));
+    let gone = ConversationModel::new(&NOTES, Duration::from_millis(20));
     let pass = follow(&db, Some(&gone), &keep, seen(found()))
         .await
         .unwrap();
@@ -4769,35 +4770,38 @@ async fn ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai() {
     );
 
     // Taken back while a question is open: it is withdrawn, and no other asked.
-    let stopped = SessionModel::new(Duration::from_secs(30));
+    let stopped = ConversationModel::new(&NOTES, Duration::from_secs(30));
     let (pass, ()) = tokio::join!(follow(&db, Some(&stopped), &keep, seen(found())), async {
-        while next(Duration::from_millis(1)).await.question.is_none() {
+        while NOTES.question().is_none() {
             tokio::task::yield_now().await;
         }
-        end();
-        assert!(next(Duration::ZERO).await.question.is_none());
+        NOTES.end();
+        assert_eq!(NOTES.question(), None);
     });
     assert_eq!(pass.unwrap().counts.added, 0);
 
     let judge = Judge::new(false);
-    let conversation = SessionModel::new(Duration::from_secs(30));
-    RUNNING.store(true, Ordering::SeqCst);
+    let conversation = ConversationModel::new(&NOTES, Duration::from_secs(30));
+    NOTES.running.store(true, Ordering::SeqCst);
     let pass = async {
         let pass = follow(&db, Some(&conversation), &keep, seen(found())).await;
-        RUNNING.store(false, Ordering::SeqCst);
+        NOTES.running.store(false, Ordering::SeqCst);
         pass.unwrap()
     };
     let answers = async {
         for label in ["ai_memory_keep", "ai_memory_match"] {
-            let open = next(Duration::from_secs(30)).await;
-            assert_eq!(open.state, AiMemorySessionState::Question);
-            let question = open.question.unwrap();
+            let Next::Question(question) = NOTES.next(Duration::from_secs(30)).await else {
+                panic!("no question");
+            };
             assert!(!question.text.contains("ghp_"), "a secret was shown");
             let stale = AiMemoryAnswer {
                 id: "another".into(),
                 text: "{}".into(),
             };
-            assert!(give(stale).is_err(), "only the open question is answered");
+            assert!(
+                NOTES.give(stale).is_err(),
+                "only the open question is answered"
+            );
             let text = judge
                 .generate(LlmRequest {
                     system_prompt: None,
@@ -4809,11 +4813,12 @@ async fn ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai() {
                 })
                 .await
                 .unwrap();
-            give(AiMemoryAnswer {
-                id: question.id,
-                text,
-            })
-            .unwrap();
+            NOTES
+                .give(AiMemoryAnswer {
+                    id: question.id,
+                    text,
+                })
+                .unwrap();
         }
     };
     let (pass, ()) = tokio::join!(pass, answers);

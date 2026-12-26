@@ -860,5 +860,26 @@ pub async fn global_routes_enforce_scope_contracts() {
         }
     }
     executed.push((Method::Post, "/api/import/ai-memory/session/next"));
+    for (space, status) in [
+        (None, StatusCode::OK),
+        (Some("work"), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let mut request = Request::builder()
+            .method(HttpMethod::POST)
+            .uri("/api/steep/sentences/next")
+            .header("x-agent-name", "claude-code")
+            .header("content-type", "application/json");
+        if let Some(space) = space {
+            request = request.header("x-wenlan-space", space);
+        }
+        let next = fixture
+            .router
+            .clone()
+            .oneshot(request.body(Body::from("{}")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(next.status(), status);
+    }
+    executed.push((Method::Post, "/api/steep/sentences/next"));
     assert_global_executed_keys(executed);
 }

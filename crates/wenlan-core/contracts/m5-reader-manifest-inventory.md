@@ -717,6 +717,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/pages/{id}/code-basis/lines` | main | no | not_applicable | `none` | — | the cited code lines then and now, from files the note already relies on: no note prose; require_page_visible before the read |
 | `GET` | `/api/steep/worklist` | main | yes | automatic | `none` | `handle_steep_worklist` | SteepWorkItem.title: visible_ids filter on the waiting notes before list and count |
 | `POST` | `/api/steep/claim` | main | yes | automatic | `none` | `handle_steep_claim` | SteepClaimResponse.current_content, SteepSource.text: visible_ids on the one note before the claim reads it |
+| `GET` | `/api/steep/sentences` | main | no | not_applicable | `none` | — | SentenceCheck: a state and two counts only, no memory or page text |
+| `POST` | `/api/steep/sentences/next` | main | yes | automatic | `none` | `handle_next` | AiMemoryQuestion.text: one page's sentences and CheckedPage.title; settle_page opens only a page page_write_permit grants (full to an unmarked reader) |
 | `POST` | `/api/steep/commit` | main | no | not_applicable | `none` | — | receipt only: outcome, card id and citation counts, no prose; the token was issued by a visibility-checked claim |
 | `GET` | `/api/steep/new` | main | no | not_applicable | `none` | — | SteepNewItem.title/snippet: memory rows no note cites, staged revisions left out (distillation_row_is_reviewed); page_titles: titles only, filtered to the caller's scope; no page prose |
 | `POST` | `/api/steep/new/claim` | main | no | not_applicable | `none` | — | SteepSource.text and SteepOrganizeTask.prompt: the same uncited, reviewed memory rows as /api/steep/new; link_targets and existing_page: titles only; no page prose |
@@ -1599,7 +1601,7 @@ carrying the authority of agreement.
 | `core/repair_plan/deterministic.rs::target_still_actionable` | `pub(super)` | no | no | — | `core/repair_plan/deterministic.rs::renamed_page_title_still_actionable`, `core/repair_plan/deterministic.rs::resolve_orphan_links`, `core/repair_plan/deterministic.rs::resolve_source_pages` |
 | `core/shared_space/mod.rs::export_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::export_tombstone` | `private` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
-| `core/shared_space/mod.rs::pass` | `private` | no | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
+| `core/shared_space/mod.rs::pass` | `private` | no | no | `server/conversation_model.rs::start` | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
 | `core/shared_space/mod.rs::rename_holder` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/mod.rs::sync_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::taken_titles` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
@@ -1674,8 +1676,8 @@ carrying the authority of agreement.
 | `core/citations.rs::record_annotate_failure` | `private` | no | no | — | `core/db.rs::set_page_citations_with_changelog_at_version` |
 | `core/citations.rs::run_citation_backfill_with_page_limit` | `private` | no | no | — | `core/db.rs::set_page_citations_with_changelog_at_version` |
 | `core/contradiction_fix.rs::decisions_close_to` | `private` | no | no | — | `core/db.rs::search_memory` |
-| `core/contradiction_fix.rs::settle_next_replaced_page` | `pub` | no | no | — | `core/db.rs::list_stale_pages` |
-| `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/db.rs::list_stale_pages` |
+| `core/contradiction_fix.rs::replaced_pages` | `private` | no | no | — | `core/db.rs::list_stale_pages` |
+| `core/contradiction_fix.rs::unfinished_pages` | `private` | no | no | — | `core/db.rs::list_stale_pages` |
 | `core/db.rs::add_observation` | `pub` | yes | no | — | `core/db.rs::add_observation_dedup` |
 | `core/db.rs::append_page_history` | `private` | no | no | — | `core/db.rs::append_page_history_with_minor` |
 | `core/db.rs::archive_page_on_conn` | `private` | no | no | — | `core/db.rs::reject_entity_shadow_page_on_conn` |
@@ -1857,6 +1859,7 @@ carrying the authority of agreement.
 | `server/activity_routes.rs::handle_activity` | `pub` | no | no | — | `server/activity_routes.rs::add_review_waiting` |
 | `server/ai_memory_import.rs::candidates` | `private` | yes | no | — | `core/db.rs::search_memory` |
 | `server/brief_routes.rs::handle_read_brief` | `pub` | no | **yes** | `server/routes.rs::handle_context` | `core/db.rs::search_memory` |
+| `server/conversation_model.rs::start` | `pub(crate)` | yes | no | — | `core/shared_space/mod.rs::pass` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |
 | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `pub` | no | no | — | `core/db/scoped_entities.rs::get_knowledge_graph_scoped`, `core/db/scoped_entities.rs::get_page_graph_scoped` |
 | `server/main.rs::run_daemon` | `private` | no | no | `server/main.rs::daemon_main` | `server/main/startup.rs::prepare_startup_state` |
@@ -1919,7 +1922,10 @@ carrying the authority of agreement.
 | `core/contradiction_fix.rs::change_in_place` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::check_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::fix_closest_pages` | `private` | no | no | — | `core/db/scoped_pages.rs::search_pages_scoped` |
+| `core/contradiction_fix.rs::settle_next_replaced_page` | `pub` | no | no | — | `core/contradiction_fix.rs::replaced_pages` |
+| `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
 | `core/contradiction_fix.rs::settle_page` | `pub` | no | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page` |
+| `core/contradiction_fix.rs::waiting` | `pub` | yes | no | — | `core/contradiction_fix.rs::replaced_pages`, `core/contradiction_fix.rs::unfinished_pages` |
 | `core/db.rs::archive_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_legacy_overview_placeholder` | `pub(crate)` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_page_recorded` | `pub` | no | no | — | `core/db.rs::archive_page_on_conn` |

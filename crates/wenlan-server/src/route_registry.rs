@@ -603,6 +603,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // A steep commit returns a receipt only (outcome, card id, citation
     // counts); the list and the claim are in the sensitive catalog instead.
     "/api/steep/commit",
+    // How much waits for a conversation to check: counts. The questions that
+    // carry page text are in the sensitive catalog.
+    "/api/steep/sentences",
     // A new-note commit returns a receipt only (outcome, note id and title,
     // citation counts); the list and the claim are in the sensitive catalog.
     "/api/steep/new/commit",

@@ -3595,6 +3595,7 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         everyday_source: None,
         synthesis_source: None,
         background_ai_enabled: None,
+        pages_in_chat: None,
         open_in: None,
         ui_language: None,
         page_map_auto_suggest: None,

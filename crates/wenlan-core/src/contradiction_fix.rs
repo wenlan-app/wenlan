@@ -4,7 +4,9 @@
 //!
 //! The callers: a night's points against the notes its conversations read
 //! (`wenlan-server`'s `things_read_pages`), and the ones below, which the
-//! automatic refresh runs:
+//! automatic refresh runs, or with that off the person's next Claude Code or
+//! Codex conversation (`wenlan-server`'s `sentence_check`), in the order of
+//! [`check_next`]:
 //!
 //! - [`settle_page`]: a page whose sources were replaced, instead of
 //!   rewriting it whole.
@@ -39,6 +41,7 @@ use crate::pages::Page;
 use crate::read_scope::ReadScope;
 use wenlan_types::authorship::{PageSentence, SentenceAuthor, SentenceProposeRequest};
 use wenlan_types::requests::UpdatePageRequest;
+use wenlan_types::steep::CheckedPage;
 
 /// Most sentences of one note shown to the model at a time. Also a cost
 /// guard, not a measured number.
@@ -146,6 +149,8 @@ pub struct FixReport {
     /// What no other try would settle either: a sentence or point too long
     /// for the model.
     pub too_long: usize,
+    /// The pages that changed or got a suggestion.
+    pub pages: Vec<CheckedPage>,
     /// Where to go on, when the model went away part way.
     so_far: Option<SoFar>,
 }
@@ -155,6 +160,47 @@ impl FixReport {
     pub fn did_something(&self) -> bool {
         self.changed + self.proposed + self.staged > 0
     }
+}
+
+/// What is waiting to be checked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// Settled decisions not checked against the pages closest to them.
+    pub decisions: usize,
+    /// Pages whose own sources were replaced, or that are to be tried again.
+    pub pages: usize,
+}
+
+/// How much [`check_next`] would check now.
+pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
+    let decisions = match decision_cursor(db).await? {
+        Some(cursor) => db.count_unchecked_decisions(&cursor).await?,
+        None => 0,
+    };
+    let mut pages: HashSet<String> = HashSet::new();
+    pages.extend(replaced_pages(db).await?.into_iter().map(|page| page.id));
+    pages.extend(unfinished_pages(db).await?);
+    Ok(Waiting {
+        decisions,
+        pages: pages.len(),
+    })
+}
+
+/// Check the next thing that waits: a settled decision against the pages
+/// closest to it, then a page whose sources were replaced, then one that is
+/// not finished. `None` when nothing is left.
+pub async fn check_next(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<Option<FixReport>, WenlanError> {
+    if let Some(report) = Box::pin(fix_pages_for_next_decision(db, model, knowledge_path)).await? {
+        return Ok(Some(report));
+    }
+    if let Some(report) = Box::pin(settle_next_replaced_page(db, model, knowledge_path)).await? {
+        return Ok(Some(report));
+    }
+    Box::pin(settle_next_unfinished_page(db, model, knowledge_path)).await
 }
 
 /// Bring a page up to date sentence by sentence instead of rewriting it
@@ -503,6 +549,20 @@ async fn finished(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
     set_unfinished(db, page_id, None).await
 }
 
+/// The outdated pages whose sources were only replaced.
+async fn replaced_pages(db: &MemoryDB) -> Result<Vec<Page>, WenlanError> {
+    let mut out = Vec::new();
+    for page in db.list_stale_pages("source_updated").await? {
+        if page.refresh_blocked_reason.is_none()
+            && changed_sources(db, &page).await?.only_replaced
+            && !db.page_has_basis(&page.id).await?
+        {
+            out.push(page);
+        }
+    }
+    Ok(out)
+}
+
 /// Bring the next page up to date whose sources were only replaced. `None`
 /// when there is none: each one checked is up to date after it, or held.
 pub async fn settle_next_replaced_page(
@@ -510,13 +570,7 @@ pub async fn settle_next_replaced_page(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
-    for page in db.list_stale_pages("source_updated").await? {
-        if page.refresh_blocked_reason.is_some()
-            || !changed_sources(db, &page).await?.only_replaced
-            || db.page_has_basis(&page.id).await?
-        {
-            continue;
-        }
+    for page in replaced_pages(db).await? {
         let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
             continue;
         };
@@ -538,25 +592,9 @@ pub async fn settle_next_unfinished_page(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
     let now = chrono::Utc::now().timestamp();
+    let waiting = unfinished_pages(db).await?;
     let all = all_unfinished(db).await?;
-    let mut stuck = db.list_stale_pages("source_updated").await?;
-    stuck.retain(|page| page.refresh_blocked_reason.is_some());
-    let stuck: Vec<String> = stuck.into_iter().map(|page| page.id).collect();
-    let mut waiting: Vec<&String> = Vec::new();
-    for (id, unfinished) in &all {
-        if unfinished.after.is_some_and(|after| after <= now) {
-            waiting.push(id);
-        } else if unfinished.after.is_none() && !stuck.contains(id) {
-            finished(db, id).await?;
-        }
-    }
-    for id in &stuck {
-        let revision = db.get_page_source_revision(id).await?;
-        if all.get(id).is_none_or(|u| u.revision != revision) {
-            waiting.push(id);
-        }
-    }
-    for id in waiting {
+    for id in &waiting {
         let Some(_hold) = crate::steep::hold_for_automatic(db, id) else {
             continue;
         };
@@ -575,6 +613,49 @@ pub async fn settle_next_unfinished_page(
     Ok(None)
 }
 
+/// The ids of the pages [`settle_next_unfinished_page`] tries now. One that
+/// waits for nothing any more is forgotten.
+async fn unfinished_pages(db: &MemoryDB) -> Result<Vec<String>, WenlanError> {
+    let now = chrono::Utc::now().timestamp();
+    let all = all_unfinished(db).await?;
+    let mut stuck = db.list_stale_pages("source_updated").await?;
+    stuck.retain(|page| page.refresh_blocked_reason.is_some());
+    let stuck: Vec<String> = stuck.into_iter().map(|page| page.id).collect();
+    let mut waiting: Vec<String> = Vec::new();
+    for (id, unfinished) in &all {
+        if unfinished.after.is_some_and(|after| after <= now) {
+            waiting.push(id.clone());
+        } else if unfinished.after.is_none() && !stuck.contains(id) {
+            finished(db, id).await?;
+        }
+    }
+    for id in stuck {
+        let revision = db.get_page_source_revision(&id).await?;
+        if all.get(&id).is_none_or(|u| u.revision != revision) {
+            waiting.push(id);
+        }
+    }
+    Ok(waiting)
+}
+
+/// Where the pass over settled decisions is. `None` the first time, which
+/// marks where it starts.
+async fn decision_cursor(db: &MemoryDB) -> Result<Option<DecisionCursor>, WenlanError> {
+    let cursor = db
+        .get_app_metadata(DECISION_CURSOR_KEY)
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    if cursor.is_none() {
+        let start = DecisionCursor {
+            at: chrono::Utc::now().timestamp(),
+            id: String::new(),
+        };
+        db.set_app_metadata(DECISION_CURSOR_KEY, &serde_json::to_string(&start)?)
+            .await?;
+    }
+    Ok(cursor)
+}
+
 /// Check the next settled decision against the pages closest to it in its own
 /// Space. `None` when no decision is waiting. The first call only marks where
 /// to start: decisions settled before this existed reach a page through
@@ -584,17 +665,7 @@ pub async fn fix_pages_for_next_decision(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
-    let cursor: Option<DecisionCursor> = db
-        .get_app_metadata(DECISION_CURSOR_KEY)
-        .await?
-        .and_then(|raw| serde_json::from_str(&raw).ok());
-    let Some(cursor) = cursor else {
-        let start = DecisionCursor {
-            at: chrono::Utc::now().timestamp(),
-            id: String::new(),
-        };
-        db.set_app_metadata(DECISION_CURSOR_KEY, &serde_json::to_string(&start)?)
-            .await?;
+    let Some(cursor) = decision_cursor(db).await? else {
         return Ok(None);
     };
     // One the person said yes to after the pass had gone by it comes first.
@@ -664,6 +735,7 @@ async fn fix_closest_pages(
             report.proposed += done.proposed;
             report.staged += done.staged;
             report.left += done.left;
+            report.pages.extend(done.pages);
         }
     }
     Ok(report)
@@ -999,6 +1071,16 @@ async fn check_page(
         report.so_far = Some(so_far);
     } else {
         report.left += so_far.left;
+    }
+    if report.did_something() {
+        report.pages.push(CheckedPage {
+            page_id: page.id.clone(),
+            title: page.title.clone(),
+            changed: report.changed,
+            suggested: report.proposed + report.staged,
+            before: sentences.version,
+            version,
+        });
     }
     if report.changed > 0 {
         // A sentence changed is not the page brought up to date: one that

@@ -10,6 +10,11 @@ current-project default or processing unrelated waiting pages. Process
 at most ten pages per run, newest first. Skip leased pages and report pages
 marked `needs_you` with their reason.
 
+First call `steep(action="check")`, answer the question it returns, and call it
+again with that `token` and your answer as `content`, until nothing is left.
+Wenlan then changes only the sentences you named. Report those pages with the
+way back it gives you, and list again: what is left needs the steps below.
+
 For each page, call `steep(action="claim", page_id=...)`. A refusal means
 another run took it or its state changed; skip it. The claim provides current
 sources, a token, and a plan. Never use `write_page` on a claimed page; only

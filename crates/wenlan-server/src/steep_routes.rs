@@ -30,6 +30,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/steep/worklist", get(handle_steep_worklist))
         .route("/api/steep/claim", post(handle_steep_claim))
         .route("/api/steep/commit", post(handle_steep_commit))
+        .route(
+            "/api/steep/sentences",
+            get(crate::sentence_check::handle_waiting),
+        )
+        .route(
+            "/api/steep/sentences/next",
+            post(crate::sentence_check::handle_next),
+        )
 }
 
 /// 404 for a note the caller cannot have, 409 for one it cannot have right

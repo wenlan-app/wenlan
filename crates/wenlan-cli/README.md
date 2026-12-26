@@ -267,7 +267,7 @@ wenlan stop
 wenlan restart
 ```
 
-**`wenlan steep <status|configure|disable|run>`**
+**`wenlan steep <status|configure|disable|in-chat|run>`**
 
 Models and provider keys are capability only; they do not authorize automatic
 model calls. Inspect the two job groups, confirm exact hard-pinned sources, or
@@ -277,8 +277,14 @@ turn model-backed background work off while keeping providers installed:
 wenlan steep status
 wenlan steep configure --everyday on-device --synthesis on-device
 wenlan steep disable
+wenlan steep in-chat off
 wenlan steep run
 ```
+
+With background work off, your next Claude Code or Codex conversation keeps your
+pages up to date, after your own request: it says which sentences a changed
+decision made wrong, and Wenlan changes only those. `in-chat off` stops that;
+`status` says how much waits.
 
 `run` does one full pass now instead of waiting for the background: it
 organizes what came in and writes new pages from it with the page model chosen
@@ -2581,6 +2587,18 @@ Turn off all model-backed background work without removing providers.
 ```text
 wenlan steep disable [OPTIONS]
 ```
+
+#### `wenlan steep in-chat`
+
+With background work off, whether your Claude Code and Codex conversations keep your pages up to date.
+
+```text
+wenlan steep in-chat [OPTIONS] <STATE>
+```
+
+Arguments:
+
+- `<STATE>` Possible values: `on`, `off`.
 
 #### `wenlan steep run`
 

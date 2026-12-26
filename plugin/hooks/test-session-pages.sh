@@ -91,6 +91,10 @@ printf '{"items": [], "total": 12}' >"$tmpbase/new.json"
 check "silent in Automatic, where Wenlan's own model writes pages" "" "$(run)"
 
 printf '{"background_ai_enabled": false}' >"$tmpbase/config.json"
+printf '{"background_ai_enabled": false, "pages_in_chat": false}' >"$tmpbase/config.json"
+check "silent once conversations may not work on pages" "" "$(run)"
+
+printf '{"background_ai_enabled": false}' >"$tmpbase/config.json"
 check "silent when the person turned it off" "" "$(WENLAN_SESSION_PAGES=0 WENLAN_HOST="$host" bash "$HOOK" </dev/null)"
 
 printf '{"session_id":"abc-123"}' |

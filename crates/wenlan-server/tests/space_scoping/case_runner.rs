@@ -483,12 +483,12 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // The odd pages lint names add one scoped reader.
     // Fix now on a selected stretch of a page adds one scoped writer.
     // A conversation reading the AI tools' notes adds one more Global route.
-    assert_eq!(rows.len(), 244);
+    assert_eq!(rows.len(), 245);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        110
+        111
     );
     assert_eq!(
         rows.iter()
@@ -532,7 +532,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 110, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 111, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

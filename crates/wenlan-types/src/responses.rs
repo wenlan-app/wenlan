@@ -1125,6 +1125,10 @@ pub struct ConfigResponse {
     /// Missing on an older daemon means legacy behavior.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_ai_enabled: Option<bool>,
+    /// Whether the person's Claude Code and Codex conversations work on their
+    /// pages when no background AI does. Missing on an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_in_chat: Option<bool>,
     /// The app's language as the app last told the daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_language: Option<String>,

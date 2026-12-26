@@ -1752,28 +1752,9 @@ pub async fn run_redistill_page_slice(
         });
     };
 
-    if let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
-        db,
-        provider.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        return Ok(contradiction_fix_slice(&report));
-    }
-    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
-        db,
-        provider.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        return Ok(contradiction_fix_slice(&report));
-    }
-
-    // Before the rewrites too: one of those that keeps failing would hold it
-    // up for good.
-    if let Some(report) = Box::pin(crate::contradiction_fix::settle_next_unfinished_page(
+    // All of it before the rewrites: one of those that keeps failing would
+    // hold it up for good.
+    if let Some(report) = Box::pin(crate::contradiction_fix::check_next(
         db,
         provider.as_ref(),
         knowledge_path,

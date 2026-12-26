@@ -99,7 +99,8 @@ if os.environ["WENLAN_BRIEF_SPACE"]:
     except Exception:
         pass
 unread = 0
-# The notes belong to no Space, so a conversation locked to one reads none.
+unchecked = 0
+# Both span the whole library to no Space, so a conversation locked to one reads none.
 if not os.environ.get("WENLAN_SPACE"):
     try:
         waiting = ask("/api/import/ai-memory/session", 0.8)
@@ -107,6 +108,12 @@ if not os.environ.get("WENLAN_SPACE"):
         unread = int(waiting.get("unread") or 0) if waiting.get("state") == "waiting" else 0
     except socket.timeout:
         up = True
+    except Exception:
+        pass
+    try:
+        waiting = ask("/api/steep/sentences", 0.5)
+        if waiting.get("state") == "waiting":
+            unchecked = int(waiting.get("decisions") or 0) + int(waiting.get("pages") or 0)
     except Exception:
         pass
 brief = body.get("brief") or {}
@@ -131,15 +138,28 @@ for item in items:
         label = " [filled in by Wenlan / Wenlan 補的; not confirmed]" if item.get("filled_by_wenlan") else ""
         lines.append(f"- {item_id}: {text}{label}")
 out = "\n".join(lines)[:8000]
+work = []
 if unread > 0:
+    work.append((
+        f"The user's AI tools (Claude Code, Codex) keep {unread} note(s) on this computer "
+        "that Wenlan has not read, and no background AI can read them, so this conversation reads them.",
+        'ai_memory(action="read_notes")', "how many notes you read"))
+if unchecked > 0:
+    work.append((
+        "Some of the user's pages may still say what a newer decision changed, and no background AI "
+        "checks them, so this conversation does.",
+        'steep(action="check")', "which page changed and why (nothing about pages when none did)"))
+if work:
     out = (
-        f"[wenlan] The user's AI tools (Claude Code, Codex) keep {unread} note(s) on this computer "
-        "that Wenlan has not read, and no background AI can read them, so this conversation reads them. "
-        "In a background agent if you can, otherwise right after your first reply, call "
-        'ai_memory(action="read_notes"), answer the question it returns, and call it again with your '
+        "[wenlan] " + " ".join(why for why, _, _ in work)
+        + " In a background agent if you can, otherwise right after your first reply, call "
+        + ", then ".join(call for _, call, _ in work)
+        + "; answer the question each returns, and call it again with your "
         "answer; stop after ten questions, the next conversation carries on. The user may see only your "
-        "last message: if you write one after this, give the full answer to their request again, with "
-        "how many notes you read in one short line under it. Skip it if the user asks you not to.\n" + out
+        "last message: if you write one after this, give the full answer to their request again, and "
+        "under it one short line that says "
+        + ", and ".join(tell for _, _, tell in work)
+        + ". Skip it if the user asks you not to.\n" + out
     ).rstrip()
 if settled:
     out = (

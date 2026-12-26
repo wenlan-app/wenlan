@@ -214,8 +214,9 @@ matters. Something the person only weighed is not given back as decided.
 #### pages-current
 
 When a decision or a source changes, every page of theirs that cites it catches
-up. With automatic Steep Wenlan updates them; without it, Wenlan flags them and
-the person's AI tool can.
+up. With automatic Steep Wenlan updates them; without it, the person's next
+Claude Code or Codex conversation corrects the sentences a changed decision made
+wrong, and Wenlan flags what is left.
 
 - Broken when: a page that cites it shows the old answer and is neither flagged
   nor waiting for an OK, or a sentence the change did not touch is different.
@@ -459,8 +460,8 @@ and wait for evidence that people need them.
   (a confirmed preference, tool problem or lesson, or any memory when the tool
   is not fully trusted) changes no page until they give it. A page shared on
   its own, and the closest pages of a Space shared with other people, are not
-  touched unless they cite it. With automatic organizing off, this waits for
-  the next time the person asks an AI tool to update pages. Tests
+  touched unless they cite it. With automatic organizing off, a conversation
+  does it (UX-HAND-9). Tests
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
@@ -477,6 +478,22 @@ and wait for evidence that people need them.
   `idle_fill_rechecks_when_space_becomes_shared_during_generation` and
   `idle_fill_shared_space_list_includes_folder_shared_spaces` cover the private
   transcript boundary.
+- **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
+  changed decision: the person's next Claude Code or Codex conversation does the
+  check of UX-HAND-7, after the person's own request, and says in one line what
+  changed, or nothing when nothing did. It gets one question at a time, with the
+  decision and the sentences of one page. Wenlan writes the change, so the
+  conversation can touch only a sentence it was shown, under the same rules for
+  the person's own sentences, locked pages, shared Spaces and undo. One that
+  stops halfway leaves the rest for the next; while one is at it no other is
+  asked, and only the first answer to a question counts. The conversation is asked when it starts by the Wenlan plugin or hooks,
+  or with the Brief when the tool is connected without them. One held to one
+  Space checks none. A switch of its own, on by default, turns this off
+  (`wenlan steep in-chat off`); `wenlan steep status` says how much waits. With
+  automatic Steep on nothing changes. Tests
+  `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts` and
+  `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
+  原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
 
 ## Home
 
