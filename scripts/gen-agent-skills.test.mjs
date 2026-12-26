@@ -524,7 +524,7 @@ test("real tree: steep keeps common rules brief and loads only relevant operatio
     assert.ok(steep.includes(`steep/${name}`), name);
   }
   assert.match(steep, /Do not\s+load every reference by default/);
-  assert.ok(steep.replace(/\s+/g, " ").includes("runs even when both counts are zero"));
+  assert.ok(steep.replace(/\s+/g, " ").includes("runs even when all counts are zero"));
   assert.match(newMaterial, /claim_new/);
   assert.match(refresh, /action="claim"/);
   assert.match(reshape, /source_memory_id/);
