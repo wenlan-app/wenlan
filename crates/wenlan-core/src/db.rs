@@ -54494,6 +54494,7 @@ impl MemoryDB {
                 changed_at_ms,
                 edited_by: None,
                 changed_sentences: None,
+                written_at_ms: None,
                 agent: None,
             });
             versions.push(version);
@@ -54531,6 +54532,9 @@ impl MemoryDB {
             let Ok(Some(current)) = self.get_page_history_at(&change.page_id, version).await else {
                 continue;
             };
+            if current.created_at > 0 {
+                change.written_at_ms = Some(change.changed_at_ms.min(current.created_at * 1000));
+            }
             if !current.edited_by.is_empty() {
                 change.edited_by = Some(current.edited_by.clone());
             }

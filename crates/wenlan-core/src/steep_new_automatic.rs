@@ -297,8 +297,8 @@ async fn remember_failed(
 }
 
 /// The groups Automatic set aside in `scope`, newest first. A group lists
-/// only its items still waiting uncited and unchanged; a group with none
-/// left is not listed.
+/// only its items still waiting uncited and unchanged, and not one an AI tool
+/// holds right now; a group with none left is not listed.
 pub async fn set_aside_groups(
     db: &MemoryDB,
     scope: &ReadScope,
@@ -315,7 +315,7 @@ pub async fn set_aside_groups(
             let items: Vec<SteepSetAsideItem> = entry
                 .items
                 .iter()
-                .filter_map(|key| material.iter().find(|m| key.matches(m)))
+                .filter_map(|key| material.iter().find(|m| key.matches(m) && !m.item.held))
                 .map(|m| SteepSetAsideItem {
                     item_id: m.item.item_id.clone(),
                     title: m.item.title.clone(),

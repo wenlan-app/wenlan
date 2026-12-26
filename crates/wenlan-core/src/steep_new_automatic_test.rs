@@ -393,6 +393,47 @@ async fn an_item_that_changes_leaves_the_set_aside_list_and_is_tried_again() {
     assert_eq!(again.outcome, NewPageOutcome::Failed);
 }
 
+/// The panel subtracts held items and set-aside items from what waits, so one
+/// item must not be both.
+#[tokio::test]
+async fn an_item_an_ai_tool_holds_is_not_listed_as_set_aside() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "hd_1", BREAD_1, "claude-code", now).await;
+    row(&db, "hd_2", BREAD_2, "claude-code", now).await;
+    let model = Scripted::new("TOPIC: Bread\nITEMS: hd_1, hd_2", "Bread is good.");
+    turn(&db, &model).await.expect("material waits");
+    assert_eq!(
+        set_aside_groups(&db, &ReadScope::Global)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let claim = crate::steep_new::claim_new(
+        &db,
+        &ReadScope::Global,
+        &["hd_1".to_string(), "hd_2".to_string()],
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(set_aside_groups(&db, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_empty());
+
+    crate::steep_new::release_new(&claim.token).unwrap();
+    assert_eq!(
+        set_aside_groups(&db, &ReadScope::Global)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
     let (db, _dir) = test_db().await;

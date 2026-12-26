@@ -62,6 +62,8 @@ const quietDay: Replies = {
   list_new_material: { items: [], total: 0 },
   list_set_aside_material: { groups: [] },
   list_agents: [],
+  list_recent_changes: [],
+  get_open_in: null,
 };
 
 beforeEach(() => {
@@ -71,7 +73,7 @@ beforeEach(() => {
 describe("recentPages", () => {
   it("leaves out entity pages and puts the newest first", () => {
     const pages = [page("a", "A", older), page("b", "B", today), page("e", "E", today, "entity")];
-    expect(recentPages(pages).map((p) => p.id)).toEqual(["b", "a"]);
+    expect(recentPages(pages).map((r) => r.page.id)).toEqual(["b", "a"]);
   });
 });
 
@@ -112,7 +114,7 @@ describe("TrayPanel", () => {
     expect(screen.queryByTestId("tray-panel-needs-you")).toBeNull();
     expect(screen.getByTestId("tray-panel-status").textContent).toBe("Running");
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: Automatic, all caught up",
+      "All caught up",
     );
   });
 
@@ -157,7 +159,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type /wenlan write my pages",
+      "4 saved items to go through. To do it now, type /wenlan write my pages",
     );
   });
 
@@ -171,11 +173,11 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type $wenlan write my pages",
+      "4 saved items to go through. To do it now, type $wenlan write my pages",
     );
   });
 
-  it("counts only what Automatic will still write, not what it set aside", async () => {
+  it("UX-QUIET-2 counts only what Automatic will still go through", async () => {
     const group = (...ids: string[]) => ({
       name: "Group", reason: "too_short", set_aside_at: 0,
       items: ids.map((item_id) => ({ item_id, title: item_id, kind: "capture" })),
@@ -188,7 +190,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "2 saved items to steep when your computer is idle",
+      "Wenlan has 2 saved items left to go through",
     );
   });
 
@@ -202,7 +204,7 @@ describe("TrayPanel", () => {
     });
     renderPanel();
 
-    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe("Steeping: Automatic, all caught up");
+    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe("All caught up");
   });
 
   it("names the main button Open, since the panel is already titled Wenlan", async () => {
@@ -232,7 +234,7 @@ describe("TrayPanel", () => {
     );
   });
 
-  it("says who changed each recent page, and leaves the line out when nobody was recorded", async () => {
+  it("UX-ACT-7 says who changed each recent page, and leaves the line out when nobody was recorded", async () => {
     const change = { change_kind: "revised", changed_at_ms: 0 };
     serve({
       ...quietDay,
@@ -246,6 +248,42 @@ describe("TrayPanel", () => {
     const row = await screen.findByRole("button", { name: "Open Launch checklist" });
     await waitFor(() => expect(row.textContent).toContain("Updated by ChatGPT / Codex · 1 sentence"));
     expect(screen.getByRole("button", { name: "Open Old page" }).querySelector(".tray-panel-row-change")).toBeNull();
+  });
+
+  it("says a page was restored, and nothing it can't know about a rule save", async () => {
+    serve({
+      ...quietDay,
+      list_recent_changes: [
+        { change_kind: "restored", changed_at_ms: 0, page_id: "p-new", title: "Launch checklist", edited_by: "human" },
+        { change_kind: "revised", changed_at_ms: 0, page_id: "p-old", title: "Old page", edited_by: "rule_save" },
+      ],
+    });
+    renderPanel();
+
+    const row = await screen.findByRole("button", { name: "Open Launch checklist" });
+    expect(row).toHaveAccessibleDescription("You · Restored");
+    expect(screen.getByRole("button", { name: "Open Old page" })).not.toHaveAccessibleDescription();
+  });
+
+  it("lists pages by when their text was written, not by later upkeep", () => {
+    const pages = [page("touched", "Touched", today), page("written", "Written", "2026-01-03T08:00:00Z")];
+    const change = { page_id: "touched", title: "Touched", change_kind: "revised" as const, changed_at_ms: Date.parse(today), written_at_ms: Date.parse(older) };
+    expect(recentPages(pages, [change]).map((r) => r.page.id)).toEqual(["written", "touched"]);
+  });
+
+  it("shows no search keys when Search opens the browser", async () => {
+    const shortcuts = { active: [{ id: "toggle-search", accelerator: "CmdOrCtrl+K" }, { id: "quick-capture", accelerator: "CmdOrCtrl+Shift+N" }], unavailable: [] };
+    serve({ ...quietDay, global_shortcut_status: shortcuts, get_open_in: "web" });
+    const { unmount } = renderPanel();
+    const capture = await screen.findByRole("button", { name: /Quick capture/ });
+    await waitFor(() => expect(capture.querySelector("kbd")).not.toBeNull());
+    expect(screen.getByRole("button", { name: "Search" }).querySelector("kbd")).toBeNull();
+    unmount();
+
+    serve({ ...quietDay, global_shortcut_status: shortcuts, get_open_in: null });
+    renderPanel();
+    const search = await screen.findByRole("button", { name: /Search/ });
+    await waitFor(() => expect(search.querySelector("kbd")).not.toBeNull());
   });
 
   it("opens a recent page in the main window", async () => {

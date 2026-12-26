@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   getBackgroundAiEnabled,
+  getOpenIn,
   globalShortcutStatus,
   listNewMaterial,
   listNoteProposals,
@@ -21,7 +22,7 @@ import {
 } from "../lib/tauri";
 import { acceleratorLabel } from "../lib/windowChrome";
 import { useAskAiCommand } from "./memory/askAi/AskAiHint";
-import { isTextChange } from "./memory/page/historyItems";
+import { isTextChange, lifecycleActorName } from "./memory/page/historyItems";
 import { revisionWriterLabel } from "./memory/page/format";
 import { sharedWriter } from "./memory/sharing/sharing";
 import { teamAiWriter } from "./memory/sharing/teamPeople";
@@ -71,8 +72,8 @@ function useDaemonState(): TrayDaemonState {
 }
 
 /** "10:42" today, "Yesterday", or a short date. */
-function whenLabel(iso: string, now: Date, locale: string, yesterday: string): string {
-  const at = new Date(iso);
+function whenLabel(ms: number, now: Date, locale: string, yesterday: string): string {
+  const at = new Date(ms);
   if (Number.isNaN(at.getTime())) return "";
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   if (at.getTime() >= startOfToday) {
@@ -82,18 +83,32 @@ function whenLabel(iso: string, now: Date, locale: string, yesterday: string): s
   return at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }
 
-/** The most recently changed pages a person or Wenlan wrote. */
-export function recentPages(pages: Page[], limit = RECENT_LIMIT): Page[] {
+/** When a page's text was last written, in ms. Upkeep such as a refreshed
+ *  summary moves `last_modified` too, and that is nothing new to read. */
+function writtenAt(page: Page, change: PageChange | undefined): number {
+  return change?.written_at_ms ?? Date.parse(page.last_modified);
+}
+
+/** The most recently written pages a person or Wenlan wrote. */
+export function recentPages(pages: Page[], changes: PageChange[] = [], limit = RECENT_LIMIT): { page: Page; change?: PageChange; at: number }[] {
+  const changeOf = new Map(changes.map((change) => [change.page_id, change]));
   return pages
     .filter(isKnowledgePage)
-    .sort((a, b) => Date.parse(b.last_modified) - Date.parse(a.last_modified))
+    .map((page) => ({ page, change: changeOf.get(page.id), at: writtenAt(page, changeOf.get(page.id)) }))
+    .sort((a, b) => b.at - a.at)
     .slice(0, limit);
 }
 
 /** Who changed a page and how much, in the words page history uses. Null when
  *  nobody was recorded, so the row never guesses. */
 export function changeLine(change: PageChange | undefined, t: TFunction): string | null {
-  if (!change?.edited_by) return null;
+  if (!change || change.change_kind === "archived") return null;
+  if (change.change_kind === "restored") {
+    const who = lifecycleActorName(t, change.edited_by);
+    return who ? `${who} · ${t("trayPanel.restored")}` : t("trayPanel.restored");
+  }
+  // A rule save doesn't say here whether the rule was added or removed.
+  if (!change.edited_by || change.edited_by === "rule_save") return null;
   const who = sharedWriter(change.edited_by, undefined, t)
     ?? teamAiWriter(t, change.edited_by, change.agent)
     ?? revisionWriterLabel(t, change.edited_by, change.agent);
@@ -115,8 +130,8 @@ export function notesWithPendingEdits(proposals: { source_id: string; path: stri
   return new Set(proposals.map((item) => `${item.source_id}\n${item.path}`)).size;
 }
 
-/** Items Automatic set aside. It leaves them alone until they change, so they
- *  are not work the user is waiting for. */
+/** Items Automatic tried and set aside. It leaves them alone until they change
+ *  or something new sits beside them, so nothing is due on them now. */
 export function setAsideCount(list: SetAsideList | undefined): number {
   return new Set((list?.groups ?? []).flatMap((group) => group.items.map((item) => item.item_id))).size;
 }
@@ -179,6 +194,7 @@ export default function TrayPanel() {
   // Only the app holds global shortcuts. Under the background helper's icon
   // this read fails, and the panel shows no keys.
   const shortcuts = useQuery({ queryKey: ["tray-panel", "shortcuts"], queryFn: globalShortcutStatus });
+  const openIn = useQuery({ queryKey: ["tray-panel", "open-in"], queryFn: getOpenIn, enabled: up });
   const keysFor = (id: string) => {
     const shortcut = shortcuts.data?.active?.find((item) => item.id === id);
     return shortcut ? <kbd className="tray-panel-keys">{acceleratorLabel(shortcut.accelerator)}</kbd> : null;
@@ -217,8 +233,7 @@ export default function TrayPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const recent = useMemo(() => recentPages(pages.data ?? []), [pages.data]);
-  const changeOf = new Map((changes.data ?? []).map((change) => [change.page_id, change]));
+  const recent = useMemo(() => recentPages(pages.data ?? [], changes.data), [pages.data, changes.data]);
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
   const waiting = Math.max(0, (material.data?.total ?? 0) - (material.data?.held ?? 0));
@@ -270,7 +285,8 @@ export default function TrayPanel() {
             <button type="button" className="tray-panel-action" onClick={() => void openMain({ kind: "search" })}>
               <SearchIcon />
               <span className="tray-panel-action-text">{t("trayPanel.search")}</span>
-              {keysFor("toggle-search")}
+              {/* The keys open the app's search; this row may open the browser. */}
+              {openIn.isSuccess && openIn.data !== "web" && keysFor("toggle-search")}
             </button>
             <button
               type="button"
@@ -306,19 +322,21 @@ export default function TrayPanel() {
             </div>
           )}
 
-          {up && pages.isSuccess && (
+          {up && pages.isSuccess && !changes.isPending && (
             <div className="tray-panel-group">
               <div className="tray-panel-label">{t("trayPanel.recent")}</div>
               {recent.length === 0 ? (
                 <p className="tray-panel-quiet">{t("trayPanel.noPages")}</p>
               ) : (
-                recent.map((page) => {
-                  const line = changeLine(changeOf.get(page.id), t);
+                recent.map(({ page, change, at }) => {
+                  const line = changeLine(change, t);
+                  const lineId = `tray-panel-change-${page.id}`;
                   return <button
                     key={page.id}
                     type="button"
                     className="tray-panel-row"
                     aria-label={t("trayPanel.openPage", { title: howIWorkPageTitle(page, t) })}
+                    aria-describedby={line ? lineId : undefined}
                     onClick={() => void openMain({ kind: "page", pageId: page.id })}
                   >
                     <PageIcon />
@@ -326,10 +344,10 @@ export default function TrayPanel() {
                       <span className="tray-panel-row-head">
                         <span className="tray-panel-row-title">{howIWorkPageTitle(page, t)}</span>
                         <span className="tray-panel-row-meta">
-                          {whenLabel(page.last_modified, now, i18n.language, t("trayPanel.yesterday"))}
+                          {whenLabel(at, now, i18n.language, t("trayPanel.yesterday"))}
                         </span>
                       </span>
-                      {line && <span className="tray-panel-row-change">{line}</span>}
+                      {line && <span id={lineId} className="tray-panel-row-change">{line}</span>}
                     </span>
                   </button>;
                 })

@@ -500,6 +500,12 @@ pub struct PageChange {
     /// or when either version is missing from history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_sentences: Option<u32>,
+    /// When that version was written, never later than `changed_at_ms`: later
+    /// upkeep, such as a refreshed summary, moves `changed_at_ms` without
+    /// writing a version. Absent when the version is missing from history,
+    /// and for an archive or a restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_at_ms: Option<i64>,
     /// The AI tool behind an `agent_refresh` change, as its changelog entry
     /// names it, or the one that made the page (`agent_create`). Absent for
     /// any other writer.
