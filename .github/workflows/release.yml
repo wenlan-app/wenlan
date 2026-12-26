@@ -1830,7 +1830,7 @@ jobs:
     name: Promote exact validated release assets
     needs: [resolve-promotion, bind-release-tag, prepare-release]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: write
@@ -1907,7 +1907,7 @@ jobs:
     # land stays a prerelease and never becomes `releases/latest`.
     needs: [resolve-promotion, bind-release-tag, prepare-release, app-bundle, app-bundle-windows, app-bundle-linux]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: write
