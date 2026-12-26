@@ -166,7 +166,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
       }
     }
     // Skills and Rules tiles say each thing once: no tile explains how Wenlan
-    // works, and no line on a tile repeats its own tag, logo or set-by line.
+    // works, and no line on a tile repeats its own tag or set-by line.
     out.tiles = [];
     for (const screen of ["Skills", "Rules"]) {
       try {
@@ -180,8 +180,8 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
           for (const t of tiles) {
             const title = ((t.querySelector(".skills-tile-title") || {}).innerText || "").trim();
             const tags = t.querySelector(".skills-tile-tags");
-            const marks = tags ? [tags.innerText, ...[...tags.querySelectorAll("[title],[aria-label]")]
-              .map((e) => e.getAttribute("aria-label") || e.getAttribute("title"))] : [];
+            // Only what shows: a logo's hover text ("Only in Codex") is not a line on the tile.
+            const marks = tags ? [tags.innerText] : [];
             const by = t.querySelector(".skills-tile-set-by");
             const byText = by ? by.innerText.trim() : "";
             // "<who> · <date>" on Rules: the who is what a line could repeat.

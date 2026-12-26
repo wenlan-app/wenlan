@@ -66,7 +66,7 @@ enum Commands {
         #[arg(long, default_value_t = 20, value_name = "N", conflicts_with = "code")]
         limit: usize,
     },
-    /// Ask your Claude Code to fix a few words on one of your pages, as Fix now does in the app.
+    /// Ask your Claude Code (or Codex, where Claude Code isn't used) to fix a few words on one of your pages, as Fix now does in the app.
     Fix {
         /// The page's title, part of it, or its id.
         page: String,

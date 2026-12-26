@@ -2385,7 +2385,7 @@ Arguments:
 
 ### `wenlan fix`
 
-Ask your Claude Code to fix a few words on one of your pages, as Fix now does in the app.
+Ask your Claude Code (or Codex, where Claude Code isn't used) to fix a few words on one of your pages, as Fix now does in the app.
 
 ```text
 wenlan fix [OPTIONS] --text <WORDS> --note <NOTE> <PAGE>

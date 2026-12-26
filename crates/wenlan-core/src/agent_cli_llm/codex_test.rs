@@ -136,3 +136,27 @@ async fn a_signed_in_codex_answers_from_the_prompt_only() {
     assert!(!answer.contains("quagga"), "{answer}");
     assert!(answer.contains("$FILE"), "{answer}");
 }
+
+#[test]
+fn a_failed_self_test_holds_codex_back_only_until_a_new_version_login_or_hour() {
+    let disk = Some((1, 2, None, None));
+    let refused = |at: Instant, on_disk| Verdict {
+        tried: Tried {
+            version: "codex 1.0.0".into(),
+            login: None,
+        },
+        outcome: Outcome::Refused,
+        at,
+        on_disk,
+    };
+    assert!(still_refused(&refused(Instant::now(), disk), disk));
+    let new_file = Some((3, 2, None, None));
+    assert!(!still_refused(&refused(Instant::now(), disk), new_file));
+    let hour_ago = Instant::now().checked_sub(RETRY_AFTER).unwrap();
+    assert!(!still_refused(&refused(hour_ago, disk), disk));
+    let no_answer = Verdict {
+        outcome: Outcome::NoAnswer,
+        ..refused(Instant::now(), disk)
+    };
+    assert!(!still_refused(&no_answer, disk));
+}
