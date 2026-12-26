@@ -36,8 +36,9 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 
 ## Where it falls short today
 
-- Example 4 does not hold: the check compares words, so a sentence that
-  contradicts its source in the same words is not marked.
+- Example 4 holds in part: such a sentence says "source not checked yet", and is
+  marked only once an AI model reads its source, which today is when you press
+  Recheck.
 - Examples 1 and 2 use a scripted stand-in for the AI in their tests. With a real
   AI, new pages were read by hand on a copy of a real library, not every night.
 - Odd pages are listed in the terminal and to AI tools, not in the app.

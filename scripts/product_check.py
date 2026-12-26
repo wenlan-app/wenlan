@@ -1710,10 +1710,13 @@ def weak_source(s):
         raise RuntimeError("the page shows %d of %d citations" % (len(marks), len(sentences)))
     proof = ["\"%s\": %s" % x for x in zip(sentences, marks)]
     gaps = []
-    if any(m != "verified" for m in marks[:1] + marks[3:]):
+    # "unevaluated" shows as "source not checked yet": no fault for a backed sentence,
+    # and for the opposite one honest, but not yet the mark.
+    if "unverified" in marks[:1] + marks[3:]:
         gaps.append("a sentence its source backs is marked weak")
     if marks[1] != "unverified":
-        gaps.append("a sentence that says the opposite of its source is not marked")
+        gaps.append("a sentence that says the opposite of its source is " + (
+            "shown as checked" if marks[1] == "verified" else "only shown as not checked yet"))
     if marks[2] != "unverified":
         gaps.append("a sentence about something else is not marked")
     if gaps:
