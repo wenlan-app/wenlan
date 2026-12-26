@@ -1539,9 +1539,9 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   newest pages under "New in your brain", one line each with title and when
   it last changed ("5 min. ago", "Yesterday", a date), then how many
   memories were first saved today, which opens Memories (no row for none), and
-  nothing about work Wenlan does by itself, unless it is stuck: with automatic
-  Steep on, no page changed for a day and items it has not tried waited as long,
-  one line says so and opens Activity, which says why. Who changed a page is in the
+  nothing about work Wenlan does by itself, unless it is stuck: no page changed
+  for a day, though automatic Steep was on with something to write from for eight
+  hours of it. Then one line says so and opens Activity, which says why. Who changed a page is in the
   page's own history.
   Search sits at the top with a Quick capture button beside it, not a second
   row, each with the keys that open it, and only the keys that work right now.

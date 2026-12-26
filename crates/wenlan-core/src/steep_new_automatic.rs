@@ -349,38 +349,104 @@ pub async fn set_aside_groups(
     Ok(groups)
 }
 
-/// How long pages may stand still with material waiting before the person is
-/// told. Background work waits for a quiet computer, so a busy day is normal.
+/// How long no page may change before the person is told, on the clock.
 const STALLED_SECS: i64 = 24 * 60 * 60;
+/// And how long Automatic must have been on, with the computer awake and
+/// material waiting, in that time. A weekend with the computer closed, an
+/// import or turning Automatic on starts this from nothing.
+const STALLED_RUNNING_SECS: i64 = 8 * 60 * 60;
+/// How often the scheduler looks ([`look_for_stall`]).
+pub const STALL_LOOK_SECS: i64 = 10 * 60;
+const STALL_CLOCK_KEY: &str = "steep_new_automatic_stall_clock_v1";
 
-/// Set when no page changed for [`STALLED_SECS`] while material Automatic has
-/// not tried waited at least as long. A library without pages is new, not
-/// stalled. Reads the material only when the pages did stand still.
+/// What the looks saw, kept so a restart does not start the wait over.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct StallClock {
+    /// The newest page change the wait is counted from.
+    since: i64,
+    /// How long Automatic ran with material waiting and no page changing.
+    running_secs: i64,
+    looked_at: i64,
+    waiting: u64,
+}
+
+async fn load_stall_clock(db: &MemoryDB) -> Result<StallClock, WenlanError> {
+    Ok(db
+        .get_app_metadata(STALL_CLOCK_KEY)
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default())
+}
+
+/// One look, every [`STALL_LOOK_SECS`]: adds the time since the last one while
+/// no page changed and material Automatic has not tried waits, else starts
+/// over. A longer gap was the computer asleep or Wenlan stopped, and does not
+/// count. A library without pages is new, not stalled.
+pub async fn look_for_stall(
+    db: &MemoryDB,
+    automatic_on: bool,
+    now: i64,
+) -> Result<(), WenlanError> {
+    let old = load_stall_clock(db).await?;
+    let mut next = StallClock::default();
+    if automatic_on {
+        if let Some(since) = db.newest_page_change().await? {
+            let waiting = untried_material(db).await?;
+            if waiting > 0 {
+                let gap = now - old.looked_at;
+                let counted = if old.since == since && (0..=2 * STALL_LOOK_SECS).contains(&gap) {
+                    gap
+                } else {
+                    0
+                };
+                let before = if old.since == since {
+                    old.running_secs
+                } else {
+                    0
+                };
+                next = StallClock {
+                    since,
+                    running_secs: before + counted,
+                    looked_at: now,
+                    waiting,
+                };
+            }
+        }
+    }
+    if next == old {
+        return Ok(());
+    }
+    let raw = serde_json::to_string(&next).map_err(WenlanError::from)?;
+    db.set_app_metadata(STALL_CLOCK_KEY, &raw).await
+}
+
+/// Waiting items nobody holds and Automatic did not set aside.
+async fn untried_material(db: &MemoryDB) -> Result<u64, WenlanError> {
+    let record = load_set_aside(db).await?;
+    Ok(new_material(db, &ReadScope::Global)
+        .await?
+        .iter()
+        .filter(|m| !m.item.held && !record.holds(m))
+        .count() as u64)
+}
+
+/// Set when no page changed for [`STALLED_SECS`] though Automatic ran long
+/// enough with material waiting. Reads what the looks kept, so it is cheap.
 pub async fn pages_stalled(
     db: &MemoryDB,
     now: i64,
 ) -> Result<Option<ActivityPagesStalled>, WenlanError> {
-    let cutoff = now - STALLED_SECS;
-    let Some(since) = db
-        .newest_page_change()
-        .await?
-        .filter(|since| *since <= cutoff)
-    else {
+    let clock = load_stall_clock(db).await?;
+    if clock.running_secs < STALLED_RUNNING_SECS || now - clock.since < STALLED_SECS {
         return Ok(None);
-    };
-    let record = load_set_aside(db).await?;
-    let waiting = new_material(db, &ReadScope::Global)
-        .await?
-        .iter()
-        .filter(|m| !m.item.held && m.item.last_modified <= cutoff)
-        .filter(|m| {
-            !record
-                .groups
-                .iter()
-                .any(|group| group.items.iter().any(|key| key.matches(m)))
-        })
-        .count() as u64;
-    Ok((waiting > 0).then_some(ActivityPagesStalled { since, waiting }))
+    }
+    // A page may have changed since the last look.
+    Ok(
+        (db.newest_page_change().await? == Some(clock.since)).then_some(ActivityPagesStalled {
+            since: clock.since,
+            waiting: clock.waiting,
+        }),
+    )
 }
 
 /// Give back the set-aside items `item_ids` names that wait in `scope`, so

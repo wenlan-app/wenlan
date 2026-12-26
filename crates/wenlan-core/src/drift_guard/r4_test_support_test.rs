@@ -3257,9 +3257,11 @@ fn repository_module_graph_matches_r4_25_group_6_census() {
     // fixtures. Both sessions and all three writes are pinned individually.
     // The recreated-page snapshot test adds two sessions and two writes: it
     // deletes a page and recreates it under the same id, Space and version.
+    // The stalled-pages tests set a page's change time with two more: a
+    // primary session and one execute.
     assert_eq!(
         analysis.support_calls.len(),
-        1282,
+        1284,
         "PR-D integration must expose the frozen 967 support calls, the 6 PR-D test identities, \
          the 5 M5 derivation-marker fixture calls, the 10 M6 shadow-promoter fixture calls, \
          the 7 G6 BindPageLink repair-test calls (G6 Stage 2 PR 2b, item 3: \

@@ -101,11 +101,10 @@ function stalledText(stalled: { since: number; waiting: number }, t: TFunction, 
 
 /** The same state in a few words, for a closed fold's line. */
 export function useActivityLine(): string | undefined {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { data, isError } = useActivity();
   if (isError) return t("activityStatus.nowError");
   if (data === undefined) return undefined;
-  if (data.pages_stalled) return stalledText(data.pages_stalled, t, i18n.language);
   const summary = activitySummary(data);
   // Like the section, running work is said to run: an import's first steps need no model.
   const noModel = summary === "running" ? "none" : noModelUsable(data);
@@ -172,6 +171,12 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
   const primaryCause = summary === "blocked" && !noModel ? causes[0] : undefined;
   // Blocked already says it in its main line; every other steep mode gets the quiet line.
   const quietNoModel = noModelUsable(activity);
+  // Why pages stand still, unless a line here says it already.
+  const writer = activity.synthesis;
+  const stalledWhy = !activity.pages_stalled || summary === "waiting" || summary === "running" || noModel || quietNoModel !== "none"
+    || causes.some((cause) => cause.key.endsWith(".synthesis")) ? undefined
+    : writer.available ? "activityStatus.nowStalledTrying"
+    : writer.mode === "pinned_unavailable" ? "activityStatus.blockedCauseUnavailable.synthesis" : "activityStatus.blockedCause.synthesis";
   const additionalCauses = noModel ? [] : primaryCause ? causes.slice(1) : causes;
   const shown = <S extends string>(state: S): S | "waiting" => (noModel && state === "blocked" ? "waiting" : state);
 
@@ -193,6 +198,7 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
         {activity.pages_stalled && (
           <p data-testid="activity-now-stalled">
             {stalledText(activity.pages_stalled, t, i18n.language)}
+            {stalledWhy && ` ${t(stalledWhy)}`}
           </p>
         )}
         {summary === "off" && onDemandPagesWaiting(activity) > 0 && (

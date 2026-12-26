@@ -37,6 +37,8 @@ export function useActivity(): UseQueryResult<ActivityResponse> {
       // Passages a big import is still preparing count down in every mode,
       // On demand included, and search shows that count.
       if (passagesBeingPrepared(data) > 0) return ACTIVITY_BUSY_POLL_MS;
+      // Pages that stood still for a day won't move within seconds.
+      if (data.pages_stalled) return ACTIVITY_IDLE_POLL_MS;
       return data.state === "up_to_date" || data.state === "off"
         ? ACTIVITY_IDLE_POLL_MS
         : ACTIVITY_BUSY_POLL_MS;

@@ -46,6 +46,22 @@ describe("ActivityNow", () => {
     expect(screen.getByTestId("activity-now-waiting")).toHaveTextContent("Waiting for your computer to be idle.");
   });
 
+  it("names why pages stand still when no other line does", async () => {
+    const since = new Date(2026, 11, 24, 12).getTime() / 1000;
+    const everyday = { job: "everyday", lane: "on_device", model: "m", mode: "pinned", available: true } as const;
+    const stalled = { everyday, pages_stalled: { since, waiting: 2 } };
+    const writer = (mode: string, available: boolean) => ({ ...everyday, job: "synthesis", mode, available }) as ActivityResponse["synthesis"];
+    for (const [synthesis, why] of [
+      [writer("pinned", true), "Wenlan can work now and keeps trying."],
+      [writer("pinned_unavailable", false), "Page updates are paused because their model is unavailable."],
+      [writer("unconfigured", false), "Pages update when your AI tools write them"],
+    ] as const) {
+      const { unmount } = renderNow(activity({ ...stalled, synthesis }));
+      expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent(why);
+      unmount();
+    }
+  });
+
   it("does not call an unconfigured blocked system idle", async () => {
     renderNow(activity({
       state: "blocked",

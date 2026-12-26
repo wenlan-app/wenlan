@@ -921,6 +921,14 @@ describe("Main published PageDetail navigation guards", () => {
     expect(screen.queryByRole("button", { name: "Review's Activity link" })).toBeNull();
   }));
 
+  it("the panel's See why opens the background work on Private", () => sideTest(async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    renderMain({});
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+    act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
+    await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+  }));
+
   it("Back leaves the review list at once when Private already showed it", () => sideTest(async () => {
     const { user } = renderMain({ initialView: { kind: "distill-review" } });
     await reviewShown();

@@ -1451,7 +1451,7 @@ export default function Main({
     if (target.kind === "page") navigateTo({ kind: "page", pageId: target.pageId });
     else if (target.kind === "review") openReviewList();
     else if (target.kind === "memories") navigateTo({ kind: "settings", section: "memories" });
-    else if (target.kind === "activity") navigateTo({ kind: "activity" });
+    else if (target.kind === "activity") openBackgroundWork();
   };
   useEffect(() => {
     const unlisten = listen<TrayPanelTarget>("tray-panel-navigate", ({ payload }) => {
@@ -1592,12 +1592,16 @@ export default function Main({
   // (the menu bar panel, a link) it opens on Private, the way the side switch
   // goes there; a save that refuses keeps the person where they are. Before
   // the sides are known it opens at once, and the start below moves it.
-  const openReviewList = () => {
-    const review: View = { kind: "distill-review" };
-    if (!scope.team || (newSidebarOn && (workspaceSide.current === null || movingNoteRef.current))) navigateTo(review);
-    else if (newSidebarOn) switchSide(SCOPE_PRIVATE, undefined, review);
-    else navigateTo(review, undefined, undefined, () => scope.setScope(SCOPE_PRIVATE));
+  const openOnPrivate = (target: View) => {
+    if (!scope.team || (newSidebarOn && (workspaceSide.current === null || movingNoteRef.current))) navigateTo(target);
+    else if (newSidebarOn) switchSide(SCOPE_PRIVATE, undefined, target);
+    else navigateTo(target, undefined, undefined, () => scope.setScope(SCOPE_PRIVATE));
   };
+  const openReviewList = () => openOnPrivate({ kind: "distill-review" });
+  // So does the background work, which a team's Activity leaves out.
+  const openBackgroundWork = () => openOnPrivate({ kind: "activity", openBackground: true });
+  const openBackgroundWorkRef = useRef(openBackgroundWork);
+  openBackgroundWorkRef.current = openBackgroundWork;
   const openReviewListRef = useRef(openReviewList);
   openReviewListRef.current = openReviewList;
   // The side can also change by itself: a team joined, left or no longer
@@ -1898,7 +1902,7 @@ export default function Main({
       else if (target.kind === "review") openReviewListRef.current();
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
-      else if (target.kind === "activity") open({ kind: "activity" });
+      else if (target.kind === "activity") openBackgroundWorkRef.current();
       else if (target.kind === "memories") open({ kind: "settings", section: "memories" });
       else if (target.kind === "memory") {
         open({ kind: "memory", sourceId: target.sourceId }, `memory:${target.sourceId}`, [["memoryDetail", target.sourceId]]);

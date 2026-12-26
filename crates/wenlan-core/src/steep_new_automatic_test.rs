@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::{
-    pages_stalled, release_set_aside, set_aside_groups, write_one_new_page, NewPageOutcome,
+    look_for_stall, pages_stalled, release_set_aside, set_aside_groups, write_one_new_page,
+    NewPageOutcome, STALL_LOOK_SECS,
 };
 use crate::db::code_basis_test::test_db;
 use crate::db::MemoryDB;
@@ -867,38 +868,70 @@ fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
     assert_eq!(parse("I would keep them all."), None);
 }
 
-/// The panel says pages stand still only after a day with none changed while
-/// material Automatic could write from waited as long.
+/// The scheduler's looks from `from`, for `hours` with the computer awake.
+async fn look_through(db: &MemoryDB, from: i64, hours: i64) -> i64 {
+    let looks = hours * 3600 / STALL_LOOK_SECS;
+    for look in 0..=looks {
+        look_for_stall(db, true, from + look * STALL_LOOK_SECS)
+            .await
+            .unwrap();
+    }
+    from + looks * STALL_LOOK_SECS
+}
+
+/// The panel says pages stand still only after a day with none changed, eight
+/// hours of it with Automatic running and material waiting.
 #[tokio::test]
 async fn pages_are_stalled_only_after_a_day_with_material_waiting() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
-    let day = 24 * 60 * 60;
     row(&db, "st_1", BREAD_1, "claude-code", now).await;
-    assert_eq!(pages_stalled(&db, now + 2 * day).await.unwrap(), None);
+    look_through(&db, now, 25).await;
+    let later = now + 25 * 3600;
+    // A new library has no page yet.
+    assert_eq!(pages_stalled(&db, later).await.unwrap(), None);
 
     page_changed_at(&db, now).await;
     // A busy day: nothing written yet, but not for a day.
-    assert_eq!(pages_stalled(&db, now + day - 60).await.unwrap(), None);
-    let stalled = pages_stalled(&db, now + day + 60).await.unwrap().unwrap();
+    let busy = look_through(&db, now, 23).await;
+    assert_eq!(pages_stalled(&db, busy).await.unwrap(), None);
+    let late = look_through(&db, busy, 2).await;
+    let stalled = pages_stalled(&db, late).await.unwrap().unwrap();
     assert_eq!((stalled.since, stalled.waiting), (now, 1));
-    // A page changed since: no longer stalled.
-    page_changed_at(&db, now + day).await;
-    assert_eq!(pages_stalled(&db, now + day + 60).await.unwrap(), None);
+    // A page changed since the last look: no longer stalled.
+    page_changed_at(&db, late).await;
+    assert_eq!(pages_stalled(&db, late + 60).await.unwrap(), None);
 }
 
-/// Old pages are fine while the only material is new or was set aside.
+/// Monday morning, a fresh import of old memories, or Automatic just turned
+/// on: Wenlan has not had its chance yet.
 #[tokio::test]
-async fn new_or_set_aside_material_is_not_a_stall() {
+async fn time_automatic_could_not_run_is_not_a_stall() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     let day = 24 * 60 * 60;
     page_changed_at(&db, now - 3 * day).await;
+    row(&db, "ti_1", BREAD_1, "claude-code", now - 400 * day).await;
+    look_for_stall(&db, true, now - 3 * day).await.unwrap();
+    let morning = look_through(&db, now, 7).await;
+    assert_eq!(pages_stalled(&db, morning).await.unwrap(), None);
+    let evening = look_through(&db, morning, 1).await;
+    assert!(pages_stalled(&db, evening).await.unwrap().is_some());
+
+    look_for_stall(&db, false, evening + 60).await.unwrap();
+    assert_eq!(pages_stalled(&db, evening + 60).await.unwrap(), None);
+}
+
+/// Old pages are fine when Automatic tried what waits and set it aside.
+#[tokio::test]
+async fn set_aside_material_is_not_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
     row(&db, "sn_1", BREAD_1, "claude-code", now).await;
     row(&db, "sn_2", BREAD_2, "claude-code", now).await;
-    assert_eq!(pages_stalled(&db, now + 60).await.unwrap(), None);
-
     let model = Scripted::new("TOPIC: Sourdough\nITEMS: sn_1, sn_2", "Bread is food.");
     turn(&db, &model).await.unwrap();
-    assert_eq!(pages_stalled(&db, now + 2 * day).await.unwrap(), None);
+    let late = look_through(&db, now, 10).await;
+    assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
 }

@@ -54,7 +54,12 @@ pub async fn handle_activity(
     add_review_waiting(&mut response, &db, &state).await?;
     if cfg.background_ai_enabled() {
         let now = chrono::Utc::now().timestamp();
-        response.pages_stalled = wenlan_core::steep_new::pages_stalled(&db, now).await?;
+        response.pages_stalled = wenlan_core::steep_new::pages_stalled(&db, now)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[activity] pages_stalled unreadable: {error}");
+                None
+            });
     }
     response.state = final_state(
         &response,
@@ -115,10 +120,11 @@ fn held_until_idle(
 }
 
 /// Whether any work the scheduler's gate holds is in flight: an unfinished
-/// import batch, material pages stand still on, or a running step other than Embed. Embed runs on the
+/// import batch, pages standing still with a writer to run, or a running step
+/// other than Embed. Embed runs on the
 /// built-in embedder under a maintenance lease, outside the gate.
 fn gated_work_in_flight(response: &ActivityResponse, batches: &[ImportBatchStatus]) -> bool {
-    response.pages_stalled.is_some()
+    (response.pages_stalled.is_some() && response.synthesis.available)
         || batches.iter().any(|batch| !batch.complete)
         || response.assets.iter().any(|asset| {
             asset.steps.iter().any(|step| {

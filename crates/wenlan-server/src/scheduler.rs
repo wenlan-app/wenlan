@@ -1572,6 +1572,7 @@ pub fn spawn_scheduler(
             .unwrap_or(ambient_started_at);
         let mut ambient_schedule = AmbientSchedule::new(ambient_started_at);
         let mut last_derived_receipt_sweep = None;
+        let mut next_stall_look = 0;
         let mut maintenance_pending = false;
         let mut maintenance_stage_ran_since_steep = false;
         let mut steep_batch: Option<AutomaticSteepBatch> = None;
@@ -2687,6 +2688,15 @@ pub fn spawn_scheduler(
             }
             if crate::lifecycle::shutdown_requested(&shutdown) {
                 break;
+            }
+
+            let look_at = chrono::Utc::now().timestamp();
+            if look_at >= next_stall_look {
+                next_stall_look = look_at + wenlan_core::steep_new::STALL_LOOK_SECS;
+                let on = wenlan_core::config::load_config().background_ai_enabled();
+                if let Err(error) = wenlan_core::steep_new::look_for_stall(&db, on, look_at).await {
+                    tracing::warn!("[scheduler] stall look error: {error}");
+                }
             }
 
             if let Err(error) =
