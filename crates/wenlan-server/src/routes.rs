@@ -560,7 +560,12 @@ pub async fn handle_context(
             section.push_str("_No related memories found._\n");
         } else {
             for result in &related.results {
-                section.push_str(&format!("[{}] {}\n\n", result.title, result.content));
+                let asked = if result.open_question {
+                    "(open question) "
+                } else {
+                    ""
+                };
+                section.push_str(&format!("[{}] {asked}{}\n\n", result.title, result.content));
             }
         }
         section

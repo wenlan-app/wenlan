@@ -66,12 +66,19 @@ pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult
                     .to_string()
             });
         push_day(&mut output, day.as_deref(), result.waiting_for_update);
-        if result.open_question {
-            output.push_str(" (open question)");
-        }
+        output.push_str(asked(result));
         output.push('\n');
     }
     output
+}
+
+/// What follows the title of one that only says what the person asked (UX-FIND-11).
+pub(crate) fn asked(result: &wenlan_types::memory::SearchResult) -> &'static str {
+    if result.open_question {
+        " (open question)"
+    } else {
+        ""
+    }
 }
 
 /// The day a result last changed and whether it waits, after its title.

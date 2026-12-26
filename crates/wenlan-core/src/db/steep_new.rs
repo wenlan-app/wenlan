@@ -43,7 +43,6 @@ fn unpaged_where(legacy_param: &str) -> String {
            AND {live} \
            AND {not_superseded} \
            AND {reviewed} \
-           AND m.is_open_question = 0 \
            AND m.source_id NOT IN (SELECT value FROM json_each({legacy_param})) \
            AND m.source_id NOT LIKE 'merged_%' \
            AND m.source_id NOT LIKE 'recap_%' \

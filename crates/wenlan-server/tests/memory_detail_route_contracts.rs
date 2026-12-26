@@ -641,12 +641,14 @@ async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
         content: content.into(),
         last_modified: 100,
         memory_type: Some("fact".into()),
+        space: Some("work".into()),
         metadata: asked
             .then(|| ("_wenlan_is_open_question".to_string(), "true".to_string()))
             .into_iter()
             .collect(),
         ..Default::default()
     };
+    db.create_space("work", None, false).await.unwrap();
     db.upsert_documents(vec![
         doc("mem_asked", "Why does tram 28 stop at midnight?", true),
         doc("mem_fact", "Tram 28 stops at the harbour.", false),
@@ -654,19 +656,25 @@ async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
     .await
     .unwrap();
 
-    let request = Request::builder()
-        .method(Method::POST)
-        .uri("/api/memory/search")
-        .header("content-type", "application/json")
-        .body(Body::from(r#"{"query": "tram 28", "limit": 10}"#))
-        .unwrap();
-    let response = router.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let ask = |uri: &str, body: serde_json::Value| {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+        }
+    };
+    let query = serde_json::json!({ "query": "tram 28", "limit": 10, "space": "work" });
     let found: wenlan_types::responses::SearchMemoryResponse =
-        serde_json::from_slice(&bytes).unwrap();
+        serde_json::from_slice(&ask("/api/memory/search", query.clone()).await).unwrap();
     let mut marks: Vec<(&str, bool)> = found
         .results
         .iter()
@@ -674,6 +682,12 @@ async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
         .collect();
     marks.sort();
     assert_eq!(marks, [("mem_asked", true), ("mem_fact", false)]);
+
+    let context: serde_json::Value =
+        serde_json::from_slice(&ask("/api/context", query).await).unwrap();
+    let text = context["context"].as_str().unwrap();
+    assert!(text.contains("(open question) Why does tram 28"), "{text}");
+    assert!(text.contains("] Tram 28 stops at the harbour."), "{text}");
 
     for (id, asked) in marks {
         let uri = format!("/api/memory/{id}/whole");

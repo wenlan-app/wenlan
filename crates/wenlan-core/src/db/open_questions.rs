@@ -45,9 +45,16 @@ impl MemoryDB {
             let ids = legacy_questions(&conn).await?;
             let mut marked = conn
                 .execute(
+                    // One changed since that no longer asks anything may be
+                    // the person's own statement, so it stays as it is.
                     "UPDATE memories SET is_open_question = 1
-                  WHERE source = 'memory' AND is_open_question = 0
-                    AND source_id IN (SELECT value FROM json_each(?1))",
+                      WHERE source = 'memory' AND is_open_question = 0
+                        AND source_id IN (
+                            SELECT m.source_id FROM memories m
+                              JOIN json_each(?1) night ON night.value = m.source_id
+                             WHERE m.source = 'memory' AND m.chunk_index = 0
+                               AND (COALESCE(m.version, 1) = 1
+                                    OR m.content LIKE '%?%' OR m.content LIKE '%？%'))",
                     libsql::params![ids],
                 )
                 .await

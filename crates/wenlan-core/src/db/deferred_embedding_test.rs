@@ -285,4 +285,11 @@ async fn shared_question_marker_survives_same_id_replacement_on_every_chunk() {
         .await
         .unwrap();
     assert_marked(db.export_memory_rows().await.unwrap());
+
+    // UX-FIND-11: once the person rewrote it on another computer, it is what
+    // they say here too.
+    let said = crate::store::format::memory::MemoryFile::new("shared-question", text);
+    db.apply_shared_memory(&said).await.unwrap();
+    let rows = db.export_memory_rows().await.unwrap();
+    assert!(rows.iter().all(|row| !row.is_open_question));
 }

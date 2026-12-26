@@ -2063,7 +2063,14 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
 async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
     let (db, _dir) = test_db().await;
     let (site, _notes) = two_things(&db, chrono::Utc::now().timestamp()).await;
-    for id in ["mem_ask", "mem_ask_2", "mem_both", "mem_mixed", "mem_done"] {
+    for id in [
+        "mem_ask",
+        "mem_ask_2",
+        "mem_both",
+        "mem_mixed",
+        "mem_done",
+        "mem_said",
+    ] {
         remember(
             &db,
             id,
@@ -2073,10 +2080,13 @@ async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
         )
         .await;
     }
+    // Rewritten since as a plain statement.
+    let said = "The night tram runs until two.";
+    db.update_memory("mem_said", said).await.unwrap();
     let tidy = |old: [&str; 2], new: &str| serde_json::json!({"kind": "tidy", "how": "merge", "old": old, "new": new, "wrote": true});
     let night = serde_json::json!({
         "decided": ["mem_done"],
-        "open": ["mem_ask", "mem_ask_2"],
+        "open": ["mem_ask", "mem_ask_2", "mem_said"],
         "changes": [tidy(["mem_ask", "mem_ask_2"], "mem_both"), tidy(["mem_ask", "mem_done"], "mem_mixed")],
     });
     {
@@ -2090,7 +2100,7 @@ async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
     }
     assert_eq!(db.mark_open_questions_once().await.unwrap(), 3);
     assert_eq!(db.mark_open_questions_once().await.unwrap(), 0);
-    let ids: Vec<String> = ["mem_ask", "mem_both", "mem_mixed", "mem_done"]
+    let ids: Vec<String> = ["mem_ask", "mem_both", "mem_mixed", "mem_done", "mem_said"]
         .map(String::from)
         .into();
     let mut open: Vec<String> = db
@@ -2101,4 +2111,21 @@ async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
         .collect();
     open.sort();
     assert_eq!(open, ["mem_ask", "mem_both"]);
+    // No page grows from one.
+    let mut grows = Vec::new();
+    while let Some(next) = db.get_page_growth_candidate(3, false).await.unwrap() {
+        db.record_enrichment_step_at_version(
+            &next.source_id,
+            "page_growth",
+            "ok",
+            None,
+            next.version,
+        )
+        .await
+        .unwrap();
+        grows.push(next.source_id);
+        assert!(grows.len() < 20, "{grows:?}");
+    }
+    assert!(grows.contains(&"mem_done".to_string()), "{grows:?}");
+    assert!(!grows.iter().any(|id| open.contains(id)), "{grows:?}");
 }

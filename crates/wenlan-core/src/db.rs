@@ -546,10 +546,11 @@ pub(crate) fn superseder_archives(scope: &ReadScope, alias: &str) -> String {
 /// cannot drift. `Global` scope matches search's unscoped read; the pool applies
 /// its own space filter separately.
 /// Also leaves out a point on hold: page writing hands its pool to AI tools
-/// (Steep, distill), which must not be given a held point (UX-MEM-7).
+/// (Steep, distill), which must not be given a held point (UX-MEM-7) or
+/// write what was only asked into a page (UX-FIND-11).
 fn distillation_not_superseded(alias: &str) -> String {
     format!(
-        "{} AND {}",
+        "{alias}.is_open_question = 0 AND {} AND {}",
         not_hidden_by_superseder(&ReadScope::Global, alias),
         not_held(alias)
     )
@@ -28932,6 +28933,8 @@ impl MemoryDB {
         }
 
         let mut authored_bodies: HashMap<String, String> = HashMap::new();
+        // Questions another computer says are no longer open.
+        let mut settled_questions: HashSet<String> = HashSet::new();
         let mut memory_rows: Vec<MemoryRow> = Vec::new();
         let mut chunk_texts: Vec<String> = Vec::new();
         let mut source_ids_to_delete: HashSet<(String, String)> = HashSet::new();
@@ -28948,8 +28951,10 @@ impl MemoryDB {
             let content = redact_pii(&doc.content);
             let mut metadata = doc.metadata.clone();
             let marker = metadata.remove("_wenlan_is_open_question");
-            let is_open_question =
-                doc.source == "memory" && marker.is_some_and(|value| value == "true");
+            let is_open_question = doc.source == "memory" && marker.as_deref() == Some("true");
+            if marker.as_deref() == Some("false") {
+                settled_questions.insert(doc.source_id.clone());
+            }
             if doc.source == "memory"
                 && metadata.get("capture_source").map(String::as_str) == Some("manual")
             {
@@ -29425,7 +29430,7 @@ impl MemoryDB {
                         .and_then(|row| row.get::<i64>(0).ok())
                         .unwrap_or(0)
                         != 0;
-                    if marked {
+                    if marked && !settled_questions.contains(source_id) {
                         replacement_open_questions.insert(source_id.clone());
                     }
                 }
@@ -48868,7 +48873,7 @@ impl MemoryDB {
                 Self::guard_pending_revision_body(&conn, id, &target_source_id, &edit.expected_content).await?;
                 conn.execute(
                     "UPDATE memories SET content=?1, embedding=vector32(?2), word_count=?3,
-                        authored_content=CASE WHEN authored_content IS NOT NULL
+                        is_open_question=0, authored_content=CASE WHEN authored_content IS NOT NULL
                             OR substr(source_id,1,7)='manual_' THEN ?1 ELSE authored_content END
                      WHERE source='memory' AND source_id=?4 AND chunk_index=0 AND pending_revision=1",
                     libsql::params![edit.content.as_str(), embedding.as_deref().unwrap(),
@@ -53018,6 +53023,7 @@ impl MemoryDB {
                          AND superseder.source='memory'
                    )
                    AND COALESCE(m.is_recap, 0)=0
+                   AND m.is_open_question=0
                    AND m.source_id NOT LIKE 'merged_%'
                    AND COALESCE(m.source_agent, '') <> 'folder'
                    AND (?2=0 OR entity_done.source_id IS NOT NULL)
