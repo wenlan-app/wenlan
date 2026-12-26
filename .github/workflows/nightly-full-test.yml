@@ -7,7 +7,7 @@ name: Nightly full test
 # 07:00 UTC: 14 to 20% of our macOS jobs got no machine then, against 50 to 70%
 # at 14:00 to 20:00 (2026-12-12 to 2026-12-25).
 # A red run opens an issue (main-red-alert.yml); a job that got no machine is
-# restarted (ci-runner-retry.yml).
+# restarted (ci-runner-retry.yml). It stays away while a release needs the Macs.
 on:
   schedule:
     - cron: '40 5 * * *'
@@ -33,6 +33,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # "Held until 2026-01-31T18:00Z for v0.0.0": a release is being finished.
+          hold="$(gh api "repos/$GITHUB_REPOSITORY/labels/merge-hold" --jq .description)"
+          if [[ "$hold" =~ ^Held\ until\ ([0-9TZ:-]+) ]] && [[ "${BASH_REMATCH[1]}" > "$(date -u +%Y-%m-%dT%H:%MZ)" ]]; then
+            echo "Not tonight: $hold"
+            exit 0
+          fi
+          publishing="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?per_page=5" \
+            --jq '[.workflow_runs[] | select(.status != "completed")][0].html_url // empty')"
+          if [[ -n "$publishing" ]]; then
+            echo "Not tonight: a release is being published ($publishing)"
+            exit 0
+          fi
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml"
           head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           tested="$(gh api "$runs/runs?event=workflow_dispatch&branch=main&head_sha=$head&per_page=20" \

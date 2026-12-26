@@ -78,10 +78,23 @@ jobs:
           failed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
             --jq '[.jobs[] | select((.conclusion | IN("success", "skipped", "neutral") | not) and .name != "conclusion") | .name] | sort | join(", ")')"
           if [ -z "$failed" ]; then failed="conclusion"; fi
+          # A job that never got a machine says nothing about the code, and
+          # ci-runner-retry restarts it: twice, or five times for a full run. Speak
+          # up only when that did not help.
+          ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select((.conclusion | IN("success", "skipped", "neutral") | not) and .name != "conclusion" and .runner_name != "" and .runner_name != null)] | length')"
+          retries=2
+          if [ "$RUN_EVENT" = "workflow_dispatch" ]; then retries=5; fi
+          if [ "$failed" != "conclusion" ] && [ "$ran" = 0 ] && [ "$RUN_ATTEMPT" -le "$retries" ]; then
+            echo "Only jobs without a machine failed ($failed); they are being restarted."
+            exit 0
+          fi
           subject="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.commit.message | split("\n")[0]')"
           marker="<!-- failing: $failed -->"
-          body="$(printf '%s\n\nFailing on main at %s (`%s`): %s\n\n%s\n\nFix forward or revert before more PRs land on top; a red main also blocks the Release PR from reusing main'"'"'s checks.' \
-            "$marker" "${HEAD_SHA:0:8}" "$subject" "$failed" "$RUN_URL")"
+          advice="Fix forward or revert before more PRs land on top; a red main also blocks the Release PR from reusing main's checks."
+          if [ "$RUN_EVENT" = "workflow_dispatch" ]; then advice="Fix this before the next release."; fi
+          body="$(printf '%s\n\nFailing on main at %s (`%s`): %s\n\n%s\n\n%s' \
+            "$marker" "${HEAD_SHA:0:8}" "$subject" "$failed" "$RUN_URL" "$advice")"
           if [ -z "$number" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq .html_url
             exit 0
