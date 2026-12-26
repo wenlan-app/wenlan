@@ -112,7 +112,7 @@ describe("TrayPanel", () => {
     expect(screen.queryByTestId("tray-panel-needs-you")).toBeNull();
     expect(screen.getByTestId("tray-panel-status").textContent).toBe("Running");
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: Automatic, all caught up",
+      "All caught up",
     );
   });
 
@@ -157,7 +157,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type /wenlan write my pages",
+      "4 saved items to go through. To do it now, type /wenlan write my pages",
     );
   });
 
@@ -171,7 +171,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type $wenlan write my pages",
+      "4 saved items to go through. To do it now, type $wenlan write my pages",
     );
   });
 
@@ -188,7 +188,7 @@ describe("TrayPanel", () => {
     renderPanel();
 
     expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "2 saved items to steep when your computer is idle",
+      "2 saved items to go through when your computer is idle",
     );
   });
 
@@ -202,7 +202,7 @@ describe("TrayPanel", () => {
     });
     renderPanel();
 
-    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe("Steeping: Automatic, all caught up");
+    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe("All caught up");
   });
 
   it("names the main button Open, since the panel is already titled Wenlan", async () => {

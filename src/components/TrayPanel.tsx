@@ -92,8 +92,8 @@ export function notesWithPendingEdits(proposals: { source_id: string; path: stri
   return new Set(proposals.map((item) => `${item.source_id}\n${item.path}`)).size;
 }
 
-/** Items Automatic set aside. It leaves them alone until they change, so they
- *  are not work the user is waiting for. */
+/** Items Automatic tried and set aside. It leaves them alone until they change
+ *  or something new sits beside them, so nothing is due on them now. */
 export function setAsideCount(list: SetAsideList | undefined): number {
   return new Set((list?.groups ?? []).flatMap((group) => group.items.map((item) => item.item_id))).size;
 }
