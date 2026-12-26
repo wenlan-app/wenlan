@@ -191,6 +191,17 @@ fn ux_thing_1_a_codex_conversation_reads_its_meta_and_messages() {
         ],
     );
     assert!(read_codex(&exec).unwrap().automated);
+
+    // `acpx` calls itself an editor, as the person's own conversations do.
+    let brief = dir.path().join("sessions/2026/11/01/rollout-acpx.jsonl");
+    write(
+        &brief,
+        &[
+            serde_json::json!({"type": "session_meta", "timestamp": "2026-11-01T09:00:00Z",
+        "payload": {"id": "ac", "originator": "acpx", "source": "vscode"}}),
+        ],
+    );
+    assert!(read_codex(&brief).unwrap().automated);
 }
 
 #[test]

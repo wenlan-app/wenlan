@@ -615,6 +615,8 @@ async fn dream_once(
         .map_err(|e| e.to_string())?;
     let found: HashMap<String, FoundConversation> = found
         .into_iter()
+        // One labelled before Wenlan could tell a program started it.
+        .filter(|c| !c.automated)
         .filter_map(|c| found_session_id(&c).map(|id| (id, c)))
         .collect();
     match dream_with(
