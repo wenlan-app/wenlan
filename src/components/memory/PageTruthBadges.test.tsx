@@ -71,8 +71,10 @@ describe("PageTruthBadges", () => {
     });
     const read = cite("verified", "cloud/source-quotes-v2");
     const { rerender } = render(<PageTruthBadges cutoverLive truth={truth} />);
-    // Not read yet, words that only failed to match, and a source nobody could settle.
-    for (const unread of [cite("unevaluated"), cite("unverified"), cite("unverified", "unread/source-quotes-v2")]) {
+    // Not read yet, a source since removed, words that only failed to match, and a source nobody
+    // could settle.
+    const removed = { ...cite("unevaluated"), historical: true };
+    for (const unread of [cite("unevaluated"), removed, cite("unverified"), cite("unverified", "unread/source-quotes-v2")]) {
       rerender(<PageTruthBadges cutoverLive truth={truth} citations={[read, unread]} />);
       expect(screen.getByTestId("page-truth-support")).toHaveTextContent("Not checked");
     }

@@ -28,8 +28,7 @@ export function PageTruthBadges({ cutoverLive, truth, citations, wrapperClassNam
   }
 
   const support = pageSupport(truth);
-  const live = (citations ?? []).filter((c) => !c.historical);
-  const everySourceRead = live.length > 0 && live.every((c) =>
+  const everySourceRead = !!citations?.length && citations.every((c) =>
     c.status !== "unevaluated" && !!c.checked_by && !c.checked_by.startsWith("unread/"));
   const showSupport = support !== "unevaluated" || !everySourceRead;
   const supportLabel = t(`pages.overview.truth.${support}`);
