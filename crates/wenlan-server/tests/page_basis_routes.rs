@@ -1072,6 +1072,42 @@ async fn list_and_recall_carry_only_the_bases_that_are_not_ok() {
     );
     assert!(row(&basis).get("basis").is_none());
 
+    // UX-FIND-10: a sentence of the quiet note waits for the person's answer.
+    let old = wenlan_core::sentences::page_sentences(&db, &quiet)
+        .await
+        .unwrap()
+        .sentences
+        .remove(0);
+    db.append_sentence_history(wenlan_core::db::sentence_history::NewHistoryEntry {
+        ts: 1,
+        tx: "tx_1",
+        actor: &wenlan_types::authorship::HistoryActor {
+            kind: wenlan_types::authorship::ActorKind::Ai,
+            name: "steep".into(),
+            agent: None,
+            session: None,
+        },
+        op: "sentence.propose",
+        target: &wenlan_types::authorship::HistoryTarget {
+            kind: "page".into(),
+            id: quiet.clone(),
+        },
+        version: Some(1),
+        why: None,
+        text: Some("Budget built on the new plan."),
+        digest_before: None,
+        digest_after: None,
+        data: &json!({
+            "proposal_id": "sp_1",
+            "sentence_hash": old.hash,
+            "reason": "stale",
+        }),
+    })
+    .await
+    .unwrap();
+    let read = read_note(&router, &quiet).await;
+    assert_eq!(read["sentences_waiting"], json!([old.text]));
+
     // Recall: a hit on the waiting note says so; a hit on the quiet one does not.
     let (status, recalled) = call(
         &router,
@@ -1097,6 +1133,9 @@ async fn list_and_recall_carry_only_the_bases_that_are_not_ok() {
             "only the waiting note carries a basis: {hit}"
         );
     }
+    assert!(hits
+        .iter()
+        .any(|h| h["source_id"] == quiet.as_str() && h["waiting_for_update"] == true));
 }
 
 // ---------------------------------------------------------------------------

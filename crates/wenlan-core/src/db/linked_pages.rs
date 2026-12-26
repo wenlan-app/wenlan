@@ -71,7 +71,8 @@ impl MemoryDB {
                 }
             }
         }
-        self.pages_within_source_tier(pages, caller_trust)
+        let mut linked: Vec<LinkedPage> = self
+            .pages_within_source_tier(pages, caller_trust)
             .await
             .into_iter()
             .take(cap)
@@ -91,7 +92,13 @@ impl MemoryDB {
                 title: page.title,
                 space: page.space,
             })
-            .collect()
+            .collect();
+        for page in &mut linked {
+            page.waiting_for_update |= !crate::sentences::sentences_waiting_if_read(self, &page.id)
+                .await
+                .is_empty();
+        }
+        linked
     }
 }
 
@@ -199,6 +206,26 @@ mod tests {
         assert_eq!(ids, vec!["tickets", "hotel"]);
         assert_eq!(linked[0].point, "Buy them in March.");
         assert_eq!(linked[0].linked_from, vec!["Trip plan", "Budget"]);
+        assert!(!linked[0].waiting_for_update);
+        // UX-FIND-10: a suggestion on it waits for the person.
+        let old = crate::sentences::page_sentences(&db, "tickets")
+            .await
+            .unwrap()
+            .sentences
+            .remove(0);
+        let data = serde_json::json!({
+            "proposal_id": "sp_1", "sentence_hash": old.hash, "reason": "stale",
+        });
+        db.execute_batch_for_test(&format!(
+            "INSERT INTO sentence_history (ts, tx, actor, op, target_type, target_id, version, text, data)
+             VALUES (1, 'tx_1', '{{\"kind\":\"ai\",\"name\":\"steep\"}}', 'sentence.propose', 'page',
+                     'tickets', 1, 'Buy them in May.', '{data}')"
+        ))
+        .await;
+        let linked = db
+            .linked_pages_for_hits(&hits, &ReadScope::Global, "full", 5)
+            .await;
+        assert!(linked[0].waiting_for_update && !linked[1].waiting_for_update);
 
         let one = db
             .linked_pages_for_hits(&hits, &ReadScope::Global, "full", 1)

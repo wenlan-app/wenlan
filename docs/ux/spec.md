@@ -878,8 +878,10 @@ and wait for evidence that people need them.
   that no longer holds is replaced by a newer one of the same kind in the
   same Space, never deleted for its age. A preference is the person's across
   everything, so each night is shown the ones already kept from every thing.
-  Where it goes. What the night keeps goes in the Space of its conversation,
-  except a Space shared with other people (a team's, or one shared by folder
+  Where it goes. What the night keeps goes in the Space of its conversation
+  (its label's, else the one its repository's conversation is recorded under,
+  else the one its folder points at when nobody else reads it, else that of
+  the thing's other conversations), except a Space shared with other people (a team's, or one shared by folder
   with someone else): it goes there only when something you set up ties the
   conversation to it (a repository tied to the Space, a folder mapped to it,
   a repository named like it, or a folder inside the Space's shared folder).
@@ -1484,12 +1486,15 @@ and wait for evidence that people need them.
 - **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
-  source it was written from changed or was removed. AI tools are told to trust
+  source it was written from changed or was removed, or because a
+  suggestion to correct an outdated sentence waits for your answer; an AI tool
+  that reads the page is told which sentence. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
-  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
+  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 
@@ -1700,7 +1705,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   folder a Space covers as that Space, and Codex chats are one group. One no tool
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
-  project is remembered after its folder is deleted. Deleted work folders are grouped
+  project is remembered after its folder is deleted. A new note goes in the
+  Space named like its project, also when its folder is gone, but never in a
+  Space shared with other people and never by a guessed name. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
   in capitals ("Savoir", "savoir") are one project, spelled as its topics were
   sorted under, else as its Space is, else as most of its memories were noted.
@@ -4995,7 +5002,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
-  back or proposes that preference again; it changes no memory. Wenlan never
+  back or proposes that preference again; it changes no memory. Lines Wenlan moved
+  from pages before this bar are judged by it once. Wenlan never
   takes out or rewords a line the person wrote, confirmed or edited, and a line
   already said by one of theirs adds nothing. While a tool's rule file waits
   for the person's review, Wenlan writes nothing past it: the change waits and
@@ -5022,6 +5030,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
+  `ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more`,
   `repeat_covered_by_persons_line_adds_nothing`,
   `apply_waits_while_every_tool_needs_review_then_retries`,
   `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,

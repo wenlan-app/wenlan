@@ -135,7 +135,7 @@ ships.
 ## Before you finish
 
 Put the changed screen next to the screens around it, in both themes, and answer
-the questions under "Before a person sees it" in [AGENTS.md](../AGENTS.md).
+the questions in [before a person sees it](before-a-person-sees-it.md).
 
 ## Not decided: ask first
 

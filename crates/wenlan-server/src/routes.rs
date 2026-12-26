@@ -375,12 +375,13 @@ async fn handle_search_inner(
             .into_iter()
             .map(wenlan_core::db::MemoryDB::search_result_from_page)
             .collect();
-        let surfaced =
+        let mut surfaced =
             wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, surfaced, |row| {
                 row.source_id.as_str()
             })
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+        wenlan_core::sentences::mark_hits_waiting(&db, &mut surfaced).await;
         (!surfaced.is_empty()).then_some(surfaced)
     };
 

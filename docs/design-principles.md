@@ -8,7 +8,7 @@ neither, ask the maintainer.
 
 ## Look and layout
 
-1. **A changed screen matches the screens and tabs around it, and shows only what the person needs there.** Why: layout, borders and contrast are judged side by side with the neighbours, not alone. Source: root `AGENTS.md`, "Before a person sees it", Look.
+1. **A changed screen matches the screens and tabs around it, and shows only what the person needs there.** Why: layout, borders and contrast are judged side by side with the neighbours, not alone. Source: [before a person sees it](before-a-person-sees-it.md), Look.
 2. **Components take their colors from the tokens in `src/index.css`.** Why: custom themes recolor the app through those tokens, so a literal color ignores the theme. Source: `src/cssTokenGuard.test.ts`, "component color literal guard".
 3. **Corners use the radius scale.** Why: themes change roundness through one scale, so a fixed pixel radius ignores it. Pills, circles and square corners stay literal. Source: `src/cssTokenGuard.test.ts`, "corner radius guard".
 4. **A page that has a designed view still has its text one click away.** Why: the view is a way to read the page, not a second copy of it. Source: `docs/ux/spec.md`, UX-LOOK-1 and UX-LOOK-2.
@@ -19,11 +19,11 @@ neither, ask the maintainer.
 
 7. **A page has one name in each language, and Chinese text says 空間/空间, not "Space".** Why: a person should recognise a page as the same thing on every screen. Source: `docs/ux/spec.md`, UX-WORDS-1 (test `src/i18n/pageNaming.test.ts`).
 8. **Visible copy is keyed in `src/i18n/resources.ts` and kept in step across the supported languages.** Why: the app ships in English, Traditional Chinese and Simplified Chinese. Source: `src/AGENTS.md`, "Where to look" and "Conventions".
-9. **English copy fits at the widths the spec names, and at 1280 and 2000 px.** Why: wording that fits at one width can wrap badly at another. Source: root `AGENTS.md`, "Before a person sees it", Words.
+9. **English copy fits at the widths the spec names, and at 1280 and 2000 px.** Why: wording that fits at one width can wrap badly at another. Source: [before a person sees it](before-a-person-sees-it.md), Words.
 
 ## How a person moves through it
 
-10. **Every changed screen answers the questions in root `AGENTS.md`, "Before a person sees it".** They cover removing and undoing, duplicates, counts, long lists, navigation, error wording, the next step, reviews, and behaving the same on the web, the CLI and an AI tool. Why: those questions are asked again by the independent reviewer before a person sees the change.
+10. **Every changed screen answers the questions in [before a person sees it](before-a-person-sees-it.md).** They cover removing and undoing, duplicates, counts, long lists, navigation, error wording, the next step, reviews, and behaving the same on the web, the CLI and an AI tool. Why: those questions are asked again by the independent reviewer before a person sees the change.
 
 ## Not decided yet: ask the maintainer
 

@@ -24,10 +24,10 @@ ALLOWED = {
     "a web tool reads it here": """
         index.html package.json playwright.config.ts pnpm-lock.yaml public tsconfig.json
         tsconfig.tools.json vite.config.ts vitest.config.ts""",
-    "people's AI tools install from it, or it is built from the one they do": """
-        plugin plugin-agents plugin-codex plugin-contract.json plugin-directory""",
+    "people's AI tools install from it, or it says what those folders hold": """
+        plugin plugin-codex plugin-contract.json""",
     "source folder": """
-        app crates docker docs e2e preview relay review scripts src tooling vendor""",
+        app crates docker docs e2e preview relay review scripts src tooling""",
 }
 ALLOWED_NAMES = frozenset(name for names in ALLOWED.values() for name in names.split())
 

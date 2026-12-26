@@ -44,3 +44,5 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 - Eval sweep results and receipts: `eval-sweep-results.md`
 - Code signing and notarization for the desktop app: `code-signing.md`
 - What Wenlan protects and from whom, for security review (draft): `threat-model.md`
+- What to walk, test and ask before a person sees a change: `before-a-person-sees-it.md`
+- How a lead hands work to a worker session and gets the answer back: `workers.md`

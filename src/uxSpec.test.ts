@@ -21,6 +21,7 @@ const ROOTS: ReadonlyArray<{ dir: string; isTest: (name: string) => boolean }> =
   { dir: "e2e", isTest: (name) => /\.spec\.ts$/.test(name) },
   { dir: "preview", isTest: (name) => /\.test\.ts$/.test(name) },
   { dir: "scripts", isTest: (name) => /\.test\.m?[jt]s$/.test(name) },
+  { dir: "plugin/hooks", isTest: (name) => /^test-.*\.sh$/.test(name) },
   { dir: "crates", isTest: (name) => name.endsWith(".rs") },
   { dir: "app/src", isTest: (name) => name.endsWith(".rs") },
 ];
