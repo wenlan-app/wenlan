@@ -77,7 +77,169 @@ pub(super) fn keep_waiting(update: &str) -> String {
         )
 }
 
+/// A memory another one replaced is no longer confirmed or held. Returns how
+/// many rows of it are in `space`.
+pub(super) async fn unconfirm_replaced(
+    conn: &libsql::Connection,
+    replaced: &str,
+    space: &str,
+) -> Result<u64, libsql::Error> {
+    conn.execute(
+        "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL
+          WHERE source_id = ?1 AND source = 'memory' AND space = ?2",
+        libsql::params![replaced, space],
+    )
+    .await
+}
+
 impl MemoryDB {
+    /// The standing decisions closest in meaning to a decision just saved,
+    /// closest first: the ones it may take the place of. Empty while no
+    /// embedding model is loaded.
+    pub async fn earlier_decisions(
+        &self,
+        saved: &str,
+        content: &str,
+        scope: &ReadScope,
+        limit: usize,
+    ) -> Result<Vec<wenlan_types::responses::EarlierDecision>, WenlanError> {
+        let Some(vector) = self.search_vector_sql(content)? else {
+            return Ok(Vec::new());
+        };
+        let mut conditions = vec![format!(
+            "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type = 'decision'
+             AND m.pending_revision = 0 AND m.embedding IS NOT NULL
+             AND COALESCE(m.is_recap, 0) = 0
+             AND {} AND {} AND {} AND NOT {} AND m.source_id <> ?",
+            super::not_self_archived("m"),
+            super::not_held("m"),
+            super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+            super::superseder_archives(&ReadScope::Global, "m"),
+        )];
+        let mut values = vec![libsql::Value::Text(saved.to_string())];
+        super::push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
+        values.push(libsql::Value::Text(vector));
+        values.push(libsql::Value::Integer(limit as i64));
+        let sql = format!(
+            "SELECT m.source_id, m.content, m.last_modified FROM memories m WHERE {}
+              ORDER BY vector_distance_cos(m.embedding, vector32(?)), m.source_id LIMIT ?",
+            conditions.join(" AND "),
+        );
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("earlier decisions: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, libsql::params_from_iter(values))
+            .await
+            .map_err(err)?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().await.map_err(err)? {
+            found.push(wenlan_types::responses::EarlierDecision {
+                source_id: row.get(0).map_err(err)?,
+                content: row.get(1).map_err(err)?,
+                saved_at: row.get(2).map_err(err)?,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Let the decision `saved` take the place of `replaced`, as if it had been
+    /// saved that way. Its date moves to now, so the pages that relied on the
+    /// earlier one are looked at, and so does the earlier one's, which tells
+    /// when it was replaced. `false` when either does not stand on its own, or
+    /// `saved` is itself one that `replaced` came after. Asked twice, it is
+    /// done once.
+    pub async fn replace_with_saved(
+        &self,
+        saved: &str,
+        replaced: &str,
+    ) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("replace with saved: {e}"));
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ()).await.map_err(err)?;
+        let done = async {
+            let mut rows = conn
+                .query(
+                    "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory'
+                        AND supersedes = ?2 LIMIT 1",
+                    libsql::params![saved, replaced],
+                )
+                .await
+                .map_err(err)?;
+            if rows.next().await.map_err(err)?.is_some() {
+                return Ok(true);
+            }
+            drop(rows);
+            let stands = format!(
+                "m.source = 'memory' AND m.pending_revision = 0 AND {} AND {} AND {} AND NOT {}",
+                super::not_self_archived("m"),
+                super::not_held("m"),
+                super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+                super::superseder_archives(&ReadScope::Global, "m"),
+            );
+            let now = chrono::Utc::now().timestamp();
+            let linked = conn
+                .execute(
+                    &format!(
+                        "WITH RECURSIVE earlier(id) AS (
+                             SELECT ?2 UNION
+                             SELECT o.supersedes FROM memories o JOIN earlier e
+                                 ON o.source_id = e.id WHERE o.supersedes IS NOT NULL)
+                         UPDATE memories SET supersedes = ?2, last_modified = ?3
+                          WHERE source_id = ?1 AND source = 'memory' AND supersedes IS NULL
+                            AND ?1 NOT IN (SELECT id FROM earlier)
+                            AND EXISTS (SELECT 1 FROM memories m
+                                         WHERE m.source_id = ?1 AND m.chunk_index = 0
+                                           AND m.memory_type = 'decision' AND {stands})
+                            AND EXISTS (SELECT 1 FROM memories m
+                                         WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands})"
+                    ),
+                    libsql::params![saved, replaced, now],
+                )
+                .await
+                .map_err(err)?;
+            if linked == 0 {
+                return Ok(false);
+            }
+            conn.execute(
+                "UPDATE memories SET last_modified = ?2 WHERE source_id = ?1 AND source = 'memory'",
+                libsql::params![replaced, now],
+            )
+            .await
+            .map_err(err)?;
+            let mut rows = conn
+                .query(
+                    "SELECT space FROM memories WHERE source_id = ?1 AND source = 'memory' LIMIT 1",
+                    libsql::params![saved],
+                )
+                .await
+                .map_err(err)?;
+            let space: Option<String> = match rows.next().await.map_err(err)? {
+                Some(row) => row.get(0).map_err(err)?,
+                None => None,
+            };
+            drop(rows);
+            let space = space.unwrap_or_else(|| super::UNFILED_SPACE_ID.to_string());
+            if unconfirm_replaced(&conn, replaced, &space)
+                .await
+                .map_err(err)?
+                > 0
+            {
+                Self::replace_memory_page_dependency_in_transaction(&conn, replaced, saved).await?;
+            }
+            Ok::<bool, WenlanError>(true)
+        }
+        .await;
+        match done {
+            Ok(true) => {
+                super::commit_or_rollback(&conn).await.map_err(err)?;
+            }
+            _ => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+            }
+        }
+        done
+    }
+
     /// The first decision settled after `cursor`, oldest first.
     pub async fn next_settled_decision(
         &self,

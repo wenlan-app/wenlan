@@ -1,0 +1,89 @@
+name: Merge Queue Watch
+
+# One watcher for the whole merge queue. `conclusion` is the only required
+# check and it waits for every job it needs, so without a watcher a queue entry
+# whose early job failed keeps its machines until its slowest job ends. Every
+# 30 seconds this looks at each unfinished CI merge_group run and cancels it
+# when a job failed, or when the queue deleted its branch (an entry ahead
+# failed, so this one was rebuilt on a new branch). `conclusion` still runs
+# after a cancel and reports the failure.
+#
+# Every queue entry starts this workflow, but the fixed concurrency group lets
+# one run at a time. A newer one waits without a machine and takes over when
+# the current one ends, so an entry added in that moment is still watched. This
+# workflow is not a required check: if it breaks, failed entries only leave the
+# queue later. Until 2026-12-26 every queue run had its own watcher job, which
+# used about a tenth of our machine time.
+#
+# Nothing is checked out: a waiting run can start after the queue has deleted
+# the branch it was made for. scripts/merge-queue-watch.test.py runs the step.
+
+on:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: merge-queue-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: merge-queue-watch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Cancel queue runs that failed or were rebuilt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # GitHub's bash runs with -e: an API error (a 502) must wait for the
+          # next look, not turn this job red. The end time stays under GitHub's
+          # six-hour job limit; a waiting watcher then takes over.
+          empty=0
+          while [ "$SECONDS" -lt 18000 ]; do
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&per_page=50" \
+              --jq '.workflow_runs[] | select(.status != "completed") | [.id, .head_branch] | @tsv')" \
+              || { sleep 30; continue; }
+            if [ -z "$runs" ]; then
+              # The run that started this watcher may not be listed yet.
+              empty=$((empty + 1))
+              if [ "$empty" -ge 4 ]; then exit 0; fi
+              sleep 30
+              continue
+            fi
+            empty=0
+            while IFS=$'\t' read -r run branch; do
+              rows="$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100&filter=latest" --paginate \
+                --jq '.jobs[] | [.name, (.conclusion // "")] | @tsv')" || continue
+              failed=""
+              conclusion_started=0
+              while IFS=$'\t' read -r name result; do
+                if [ "$name" = conclusion ]; then conclusion_started=1; fi
+                # A job killed by its own timeout-minutes reports `cancelled`.
+                case "$result" in failure|timed_out|cancelled) failed="$failed $name;" ;; esac
+              done <<<"$rows"
+              # `conclusion` only starts once every needed job is done;
+              # cancelling now would kill the job that reports the result.
+              if [ "$conclusion_started" = 1 ]; then continue; fi
+              reason=""
+              if [ -n "$failed" ]; then
+                reason="failed:$failed"
+              else
+                # Only a definite 404 counts as deleted; any other answer is
+                # "could not tell" and waits.
+                status="$(gh api --include "repos/$REPO/git/ref/heads/$branch" 2>/dev/null \
+                  | sed -n '1{s/^HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p;q;}')" || status=""
+                if [ "$status" = 404 ]; then reason="queue branch $branch is gone"; fi
+              fi
+              if [ -n "$reason" ]; then
+                echo "cancelling run $run: $reason"
+                gh api -X POST "repos/$REPO/actions/runs/$run/cancel" >/dev/null || echo "cancel refused; trying again on the next look"
+              fi
+            done <<<"$runs"
+            sleep 30
+          done

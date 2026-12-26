@@ -133,7 +133,11 @@ export function ThisSentence({ pageId, sentence, onFixMyself, disabled }: ThisSe
       {recheck.isSuccess && recheck.variables === sentence.hash && unread ? (
         <p className="this-sentence-line" role="status">{t("thisSentence.recheckLater")}</p>
       ) : null}
-      {recheck.isError ? <p className="this-sentence-error" role="alert">{t("thisSentence.recheckFailed")}</p> : null}
+      {recheck.isError ? (
+        <p className="this-sentence-error" role="alert">
+          {t(String(recheck.error).includes("source_requires_review") ? "thisSentence.recheckNoSource" : "thisSentence.recheckFailed")}
+        </p>
+      ) : null}
       {askedAi || sentence.flagged ? (
         <p className="this-sentence-line" role="status">
           {proposalCount > 0

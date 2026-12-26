@@ -84,8 +84,6 @@ pub struct Config {
     #[serde(default)]
     pub synthesis_model: Option<String>,
     #[serde(default)]
-    pub remote_access_enabled: bool,
-    #[serde(default)]
     pub screen_capture_enabled: bool,
     #[serde(default)]
     pub on_device_model: Option<String>,
@@ -911,7 +909,6 @@ mod tests {
             private_browsing_detection: false,
             setup_completed: false,
             anthropic_api_key: None,
-            remote_access_enabled: false,
             screen_capture_enabled: false,
             ..Config::default()
         };
@@ -988,27 +985,16 @@ mod tests {
     }
 
     #[test]
-    fn test_remote_access_enabled_defaults_to_false() {
-        let config = Config::default();
-        assert!(!config.remote_access_enabled);
-    }
-
-    #[test]
-    fn test_remote_access_enabled_roundtrip() {
-        let config = Config {
-            remote_access_enabled: true,
-            ..Config::default()
-        };
-        let json = serde_json::to_string(&config).unwrap();
-        let restored: Config = serde_json::from_str(&json).unwrap();
-        assert!(restored.remote_access_enabled);
-    }
-
-    #[test]
-    fn test_remote_access_enabled_missing_in_json_defaults_false() {
-        let json = r#"{"clipboard_enabled": true}"#;
-        let config: Config = serde_json::from_str(json).unwrap();
-        assert!(!config.remote_access_enabled);
+    fn legacy_config_preserves_other_settings() {
+        let config: Config = serde_json::from_str(
+            r#"{"remote_access_enabled":true,"clipboard_enabled":true,"skip_apps":["Example"]}"#,
+        )
+        .unwrap();
+        let saved = serde_json::to_value(&config).unwrap();
+        let expected: Config =
+            serde_json::from_str(r#"{"clipboard_enabled":true,"skip_apps":["Example"]}"#).unwrap();
+        assert_eq!(saved, serde_json::to_value(expected).unwrap());
+        assert!(saved.get("remote_access_enabled").is_none());
     }
 
     #[test]

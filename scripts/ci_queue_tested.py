@@ -18,7 +18,8 @@ A lane is named only when all of this holds; anything else names nothing:
   queue run planned the same diff as this push;
 - every job of the lane in that run (each matrix leg, the nextest archive
   with every slice) finished with conclusion `success`. A lane the queue
-  skipped keeps running on main.
+  skipped keeps running on main. The Linux Rust test lanes always do: the
+  queue does not run them (scripts/ci_test_plan.py, QUEUE_SKIPPED_GATES).
 
 Any API error, a missing run, or an unexpected shape writes
 `queue-tested=false` and `queue-passed-jobs=[]`: the push then runs every lane.

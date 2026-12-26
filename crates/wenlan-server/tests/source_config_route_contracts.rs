@@ -188,7 +188,6 @@ fn update_config_request(
         setup_completed: None,
         clipboard_enabled,
         screen_capture_enabled: None,
-        remote_access_enabled: None,
         routine_model: None,
         synthesis_model: None,
         external_llm_endpoint: None,
@@ -400,12 +399,20 @@ async fn moved_source_and_config_routes_preserve_typed_http_contracts() {
         request_typed(&router, Method::GET, "/api/config", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!config.clipboard_enabled);
+    assert!(!config.remote_access_enabled);
 
     let update = update_config_request(Some(true), None);
     let (status, config): (StatusCode, ConfigResponse) =
         request_typed(&router, Method::PUT, "/api/config", json_body(&update)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(config.clipboard_enabled);
+
+    let legacy = serde_json::json!({"remote_access_enabled": true, "clipboard_enabled": false});
+    let (status, config): (StatusCode, ConfigResponse) =
+        request_typed(&router, Method::PUT, "/api/config", json_body(&legacy)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!config.clipboard_enabled);
+    assert!(!config.remote_access_enabled);
 
     let invalid_update = update_config_request(None, Some("invalid"));
     let (status, error): (StatusCode, ErrorEnvelope) = request_typed(

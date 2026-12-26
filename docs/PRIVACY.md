@@ -72,7 +72,7 @@ This is on by default. Claude Code and Codex each keep notes about your work on 
 
 ## Pages your conversations keep up to date
 
-This is on by default, and only used while automatic Steep does not update your pages. After you save something that replaces an earlier memory, or settle a decision (one you confirmed or said yourself), your next Claude Code or Codex conversation checks up to three pages closest to it in the same Space, and every page written from what it replaced. It receives what you saved, what that replaced, and the sentences of those pages, whichever of your Spaces they are in, so that tool's provider (Anthropic or OpenAI) receives them. A conversation limited to one Space checks none. Turn it off with `wenlan steep in-chat off`.
+This is on by default, and only used while automatic Steep does not update your pages. After you save something that replaces an earlier memory, or settle a decision (one you confirmed or said yourself), your next Claude Code or Codex conversation checks up to three pages closest to it in the same Space, and every page written from what it replaced. It also goes back to pages an earlier update could not finish. It receives what you saved, what that replaced, and the sentences of those pages (for an unfinished page, also the memories behind it that changed since, and up to eight later decisions), whichever of your Spaces they are in, so that tool's provider (Anthropic or OpenAI) receives them. A conversation limited to one Space checks none. Turn it off with `wenlan steep in-chat off`.
 
 ## Sending your content somewhere
 

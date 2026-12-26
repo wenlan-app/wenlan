@@ -46,6 +46,8 @@ pub enum ModelCommand {
         #[arg(short = 'y', long)]
         yes: bool,
     },
+    /// Stop using the selected local model; its downloaded files stay.
+    Clear,
     /// Set the cross-encoder reranker mode (off/lite/full).
     #[command(hide = true)]
     Reranker {
@@ -164,6 +166,13 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     // helper it started to quit.
     super::icon::clear_leftover_icon(&wenlan_core::config::data_root(), true);
     if args.finish {
+        // Connecting the tools matters more than this note, so a refusal or an
+        // unreadable config leaves the note out and goes on.
+        if ensure_daemon_does_not_refuse().await.is_ok() {
+            if let Err(error) = mark_setup_completed() {
+                eprintln!("wenlan: could not record that setup is done: {error}");
+            }
+        }
         return finish(client, &args).await;
     }
     if let Some(note) = super::home_bin::refresh_for_setup() {
@@ -171,9 +180,6 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     }
     if args.basic {
         configure_basic_memory().await?;
-        println!("Wenlan is set up for local memory.");
-        println!("Storage, search, recall, and MCP memory work without a local model or API key.");
-        println!("Steep (background upkeep) is off.");
     } else if let Some(model_id) = args.model.as_deref() {
         install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
@@ -371,6 +377,7 @@ pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
             print_enrichment_opt_in("on-device");
             Ok(())
         }
+        ModelCommand::Clear => clear_model().await,
         ModelCommand::Reranker { mode } => run_reranker(mode).await,
     }
 }
@@ -602,11 +609,7 @@ async fn interactive_setup() -> anyhow::Result<()> {
 
     let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
     match choice.trim() {
-        "" | "1" => {
-            configure_basic_memory().await?;
-            println!("Wenlan is set up for local memory.");
-            Ok(())
-        }
+        "" | "1" => configure_basic_memory().await,
         "2" => {
             let default = on_device_models::get_default_model();
             print_model_list();
@@ -792,32 +795,79 @@ async fn clear_anthropic_key() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn mark_setup_completed() -> anyhow::Result<()> {
-    let mut cfg = config::load_config();
-    cfg.setup_completed = true;
-    config::save_config(&cfg)?;
+async fn clear_model() -> anyhow::Result<()> {
+    ensure_daemon_does_not_refuse().await?;
+    config::update_config(|cfg| {
+        cfg.on_device_model = None;
+        // Steep must not wait for a model that will not load.
+        let on_device = Some(EnrichmentSource::OnDevice.as_pin());
+        for source in [&mut cfg.everyday_source, &mut cfg.synthesis_source] {
+            if source.as_deref() == on_device {
+                *source = None;
+            }
+        }
+        Ok(())
+    })?;
+    println!("No local model is selected, and Steep no longer uses one.");
+    println!("Its downloaded files were kept.");
+    println!("If Wenlan is running, `wenlan restart` unloads it.");
     Ok(())
 }
 
-async fn configure_basic_memory() -> anyhow::Result<()> {
-    // The daemon is asked first: if it answers with a refusal, nothing is
-    // written.
-    if let Err(err) = get_json("/api/config").await {
-        if !daemon_unreachable(&err) {
-            return Err(err);
-        }
-    }
-    let mut cfg = config::load_config();
-    cfg.setup_completed = true;
-    cfg.on_device_model = None;
-    cfg.anthropic_api_key = None;
-    cfg.everyday_source = None;
-    cfg.synthesis_source = None;
-    config::save_config_with_background_ai(&cfg, false)?;
+fn mark_setup_completed() -> anyhow::Result<()> {
+    config::update_config(|cfg| {
+        cfg.setup_completed = true;
+        Ok(())
+    })?;
     Ok(())
+}
+
+/// The daemon is asked before a command writes the config itself: if it
+/// answers with a refusal, nothing is written.
+async fn ensure_daemon_does_not_refuse() -> anyhow::Result<()> {
+    match get_json("/api/config").await {
+        Err(err) if !daemon_unreachable(&err) => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// Setup runs again on a computer that already has Wenlan (an upgrade, a
+/// repair, a stopped daemon), so it only marks setup as done. A saved key,
+/// model or Steep choice goes only through the command that names it.
+async fn configure_basic_memory() -> anyhow::Result<()> {
+    ensure_daemon_does_not_refuse().await?;
+    let cfg = config::update_config(|cfg| {
+        cfg.setup_completed = true;
+        Ok(cfg.clone())
+    })?;
+    println!("Wenlan is set up for local memory.");
+    println!("Storage, search, recall, and MCP memory work without a local model or API key.");
+    let saved = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if saved(&cfg.anthropic_api_key) {
+        println!("Kept your Anthropic key. `wenlan keys clear anthropic` removes it.");
+    }
+    if saved(&cfg.on_device_model) {
+        println!("Kept your local model. `wenlan models clear` stops using it.");
+    }
+    if steep_is_set_up(&cfg) {
+        println!("Kept your Steep (background upkeep) choices. `wenlan steep status` shows them.");
+    } else {
+        println!("Steep (background upkeep) is off.");
+    }
+    Ok(())
+}
+
+/// Allowed, with a source chosen. Whether it can run now is the daemon's to
+/// say (`wenlan steep status`).
+fn steep_is_set_up(cfg: &config::Config) -> bool {
+    cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
 fn print_enrichment_opt_in(source: &str) {
+    if steep_is_set_up(&config::load_config()) {
+        println!("{source} is available. Your Steep choices were kept.");
+        return;
+    }
     println!("{source} is available, but Steep is still off.");
     println!("To review the task mapping and turn it on, run `wenlan steep configure --help`.");
 }
@@ -1062,6 +1112,21 @@ pub async fn print_enrichment_status() {
     }
 }
 
+fn steep_summary(modes: [&str; 2]) -> &'static str {
+    match modes {
+        ["pinned_unavailable", _] | [_, "pinned_unavailable"] => {
+            "paused (run `wenlan steep status`)"
+        }
+        ["unconfigured", "unconfigured"] => "off",
+        ["pinned", "pinned"] => "ready",
+        // `wenlan models clear` leaves the job that runs on another source.
+        ["pinned", "unconfigured"] | ["unconfigured", "pinned"] => {
+            "partly set up (run `wenlan steep status`)"
+        }
+        _ => "status unavailable (run `wenlan steep status`)",
+    }
+}
+
 /// One line for `wenlan status`: is Steep off, ready, or paused? The
 /// per-task breakdown stays in `wenlan steep status`.
 pub async fn print_steep_summary() {
@@ -1072,15 +1137,7 @@ pub async fn print_steep_summary() {
             Ok(routing) => {
                 let modes = [&routing["everyday"], &routing["synthesis"]]
                     .map(|route| route["mode"].as_str().unwrap_or("unsupported"));
-                if modes.contains(&"pinned_unavailable") {
-                    "paused (run `wenlan steep status`)".to_string()
-                } else if modes.iter().all(|mode| *mode == "unconfigured") {
-                    "off".to_string()
-                } else if modes.iter().all(|mode| *mode == "pinned") {
-                    "ready".to_string()
-                } else {
-                    "status unavailable (run `wenlan steep status`)".to_string()
-                }
+                steep_summary(modes).to_string()
             }
             Err(err) => format!("status unavailable ({err})"),
         },
@@ -1482,6 +1539,16 @@ fn prompt_secret(prompt: &str) -> anyhow::Result<String> {
 mod finish_tests {
     use super::{codex_hooks_summary, folder_answer, should_offer_setup_share};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn steep_summary_names_a_half_set_up_steep() {
+        use super::steep_summary;
+        assert_eq!(steep_summary(["pinned", "pinned"]), "ready");
+        assert_eq!(steep_summary(["unconfigured", "unconfigured"]), "off");
+        assert!(steep_summary(["pinned", "unconfigured"]).starts_with("partly set up"));
+        assert!(steep_summary(["pinned", "pinned_unavailable"]).starts_with("paused"));
+        assert!(steep_summary(["pinned", "unsupported"]).starts_with("status unavailable"));
+    }
 
     #[test]
     fn enter_skips_the_folder_and_a_typed_path_names_it() {

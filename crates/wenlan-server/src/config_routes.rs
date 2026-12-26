@@ -40,7 +40,7 @@ fn config_to_response(cfg: &config::Config) -> ConfigResponse {
         setup_completed: cfg.setup_completed,
         clipboard_enabled: cfg.clipboard_enabled,
         screen_capture_enabled: cfg.screen_capture_enabled,
-        remote_access_enabled: cfg.remote_access_enabled,
+        remote_access_enabled: false,
         open_in: cfg.open_in().map(|choice| choice.as_str().to_string()),
         routine_model: cfg.routine_model.clone(),
         synthesis_model: cfg.synthesis_model.clone(),
@@ -112,9 +112,6 @@ pub async fn handle_update_config(
         }
         if let Some(v) = req.screen_capture_enabled {
             cfg.screen_capture_enabled = v;
-        }
-        if let Some(v) = req.remote_access_enabled {
-            cfg.remote_access_enabled = v;
         }
         if let Some(value) = open_in {
             cfg.open_in = value;

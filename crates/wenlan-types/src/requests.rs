@@ -838,8 +838,6 @@ pub struct UpdateConfigRequest {
     pub clipboard_enabled: Option<bool>,
     #[serde(default)]
     pub screen_capture_enabled: Option<bool>,
-    #[serde(default)]
-    pub remote_access_enabled: Option<bool>,
     /// Surface for opening links: `app` or `web`. Omitted preserves; `""` clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_in: Option<String>,

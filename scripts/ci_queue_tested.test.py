@@ -46,7 +46,7 @@ def job(name: str, conclusion: str = "success", status: str = "completed") -> di
 
 def full_queue_jobs() -> list[dict]:
     names = [
-        "detect-changes", "merge-group-fail-fast", "fmt", "lint", "linux-nextest archive",
+        "detect-changes", "fmt", "lint", "linux-nextest archive",
         "linux integration tests", "contract integration", "docs provenance",
         "canonical-acceptance (ubuntu)", "app-frontend", "relay-check", "rulesync real renderer",
         "plugin Rust contracts", "runtime image smoke", "plugin", "npm",
@@ -261,8 +261,8 @@ class WorkflowWiringTests(unittest.TestCase):
     # main: skipping them would leave the cache stale and PRs would build cold.
     MAIN_CACHE_WRITERS = {"lint", "linux-nextest-build", "app-linux-compile"}
     # Linux jobs that never repeat queue work: the routing job itself, the
-    # release-candidate proof, the queue-only watcher and the aggregate.
-    LINUX_KEPT = {"detect-changes", "release-base-proof", "merge-group-fail-fast", "conclusion"} | MAIN_CACHE_WRITERS
+    # release-candidate proof and the aggregate.
+    LINUX_KEPT = {"detect-changes", "release-base-proof", "conclusion"} | MAIN_CACHE_WRITERS
 
     def gated(self) -> dict[str, str]:
         gated = {}
