@@ -955,6 +955,11 @@ pub struct PageReadResponse {
     /// modified. Computed on read, never stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_changed: Vec<crate::page_basis::LinkedChanged>,
+    /// Sentences on this page that a newer decision contradicts, or their
+    /// source no longer backs, each with a suggestion the person has not
+    /// answered yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sentences_waiting: Vec<String>,
     /// The body in its three layers (short, the part for people, the details
     /// for AI), so a reader need not parse `page.content`. Older daemons omit
     /// it.

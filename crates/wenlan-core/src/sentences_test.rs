@@ -203,6 +203,11 @@ async fn a_version_checked_agent_write_lands_only_on_the_ais_sentences() {
         Some(WeakReason::Unsupported),
         "the facts changed: its source does not back it"
     );
+    // UX-FIND-10: a lookup says that the page waits for the answer.
+    assert_eq!(
+        super::sentences_waiting(&db, "p").await.unwrap(),
+        ["I prefer the current-thread runtime.[1]"]
+    );
     assert_eq!(
         proposal.after,
         "The multi-thread runtime is better for everyone."

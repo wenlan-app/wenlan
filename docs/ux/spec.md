@@ -1482,12 +1482,15 @@ and wait for evidence that people need them.
 - **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
-  source it was written from changed or was removed. AI tools are told to trust
+  source it was written from changed or was removed, or because a
+  suggestion to correct an outdated sentence waits for your answer; an AI tool
+  that reads the page is told which sentence. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
-  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
+  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 

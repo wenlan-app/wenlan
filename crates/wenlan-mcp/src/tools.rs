@@ -3620,7 +3620,8 @@ struct RecallHit<'a> {
     /// The day of the last change, as YYYY-MM-DD.
     #[serde(skip_serializing_if = "Option::is_none")]
     updated: Option<String>,
-    /// For a page hit: its sources changed since it was written.
+    /// For a page hit: its sources changed since it was written, or one of its
+    /// sentences waits for the person's answer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     waiting_for_update: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4815,7 +4816,8 @@ impl WenlanMcpServer {
                  not confirmed or edited. `content` is the part of the page that matched, cut \
                  short when `shortened` is true; read_page with the page's source_id reads all of \
                  it. `waiting_for_update: true` marks a page whose sources changed since it was \
-                 written, so it may be out of date: trust a memory that disagrees with it, \
+                 written, or with a sentence that waits for the user's answer, so it may be out \
+                 of date: trust a memory that disagrees with it, \
                  whichever day is later. A page can also \
                  come along because a memory above is one of its sources.\n{}",
                 pages_json
@@ -7338,6 +7340,19 @@ impl WenlanMcpServer {
                     serde_json::to_value(&page.code_basis).map_err(|error| {
                         McpError::internal_error(format!("read_page encode: {error}"), None)
                     })?,
+                );
+            }
+            // The page still says these until the person answers.
+            if !page.sentences_waiting.is_empty() {
+                object.insert(
+                    "sentences_waiting".into(),
+                    serde_json::json!({
+                        "sentences": &page.sentences_waiting,
+                        "note": "These may be out of date: a newer decision contradicts them, or \
+                                 their source no longer backs them. The user has a suggestion to \
+                                 answer for each on this page. Until then use recall and trust \
+                                 the newer memory.",
+                    }),
                 );
             }
             if !page.linked_changed.is_empty() {
@@ -10319,7 +10334,7 @@ const BRIEF_GETTING_STARTED: &str = "While the library is new, brief also return
 fn query_surface_description(name: &str, allows_writes: bool) -> String {
     let text: &str = match name {
                     "brief" => "Read an existing Space Brief to catch up on project work. Omit topic for the Brief alone, or provide a topic for separately labeled related context from the same Space. Returns the resolution state, Space, optional Brief summary and active/backlog items, and optional related context. This tool does not create or update a Brief; report missing or unresolved context without inventing it.",
-                    "recall" => "Use this when the user asks to retrieve a saved fact, decision, lesson, or reference within the authorized Space. Do not use for general knowledge unrelated to the library, saving or changing memories, installing software, starting a daemon, or configuring a connection. Searching for setup instructions is not a substitute for performing a requested installation. Provide a natural-language query and omit memory_type by default; do not infer its stored tag from words in the title or query, and use that filter only when the user explicitly requests it or the stored classification is known. You may set a result limit or request reranking. If an inferred optional filter returns no results, retry without that inferred filter in the same authorized Space; never remove an explicit user filter or broaden Space. Returns matching memories and supplemental pages with source IDs, titles, content, the day each was last changed, and archive and pending-review status. `waiting_for_update` marks a page whose sources changed since it was written: trust a memory that disagrees with it, whichever day is later, and say so if you rely on the page. When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. Search records the query and accessed memory IDs in local activity history; it does not rewrite stored knowledge.",
+                    "recall" => "Use this when the user asks to retrieve a saved fact, decision, lesson, or reference within the authorized Space. Do not use for general knowledge unrelated to the library, saving or changing memories, installing software, starting a daemon, or configuring a connection. Searching for setup instructions is not a substitute for performing a requested installation. Provide a natural-language query and omit memory_type by default; do not infer its stored tag from words in the title or query, and use that filter only when the user explicitly requests it or the stored classification is known. You may set a result limit or request reranking. If an inferred optional filter returns no results, retry without that inferred filter in the same authorized Space; never remove an explicit user filter or broaden Space. Returns matching memories and supplemental pages with source IDs, titles, content, the day each was last changed, and archive and pending-review status. `waiting_for_update` marks a page whose sources changed since it was written, or with a sentence that waits for the user's answer: trust a memory that disagrees with it, whichever day is later, and say so if you rely on the page. When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. Search records the query and accessed memory IDs in local activity history; it does not rewrite stored knowledge.",
                     "get_page_sources" => "Look up the supporting sources for an existing knowledge page using its opaque page_id. Returns the page ID and available linked sources with source IDs, titles, content, and archive and pending-review status. Sources whose memory is unavailable are omitted, including their identifiers; do not invent missing evidence or infer why it is unavailable. When citing a source, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls. This tool does not create, refresh, edit, or delete pages or sources.",
                     "read_space_rules" => "Read approved rules for the resolved Space, with source page titles and rule ids. Empty means disabled or not accepted.",
         _ => unreachable!("query surface allowlist must have a matching description"),
@@ -17840,7 +17855,8 @@ mod tests {
                     basis_ref_json("page_a", "pending", 7, 8),
                     basis_ref_json("page_c", "ok", 2, 2),
                 ],
-                "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}]
+                "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}],
+                "sentences_waiting": ["The launch is in March."]
             })))
             .mount(&mock)
             .await;
@@ -17860,6 +17876,10 @@ mod tests {
         assert_eq!(value["basis"][0]["to_version"], 8);
         assert_eq!(value["basis"][1]["state"], "ok");
         assert_eq!(value["linked_changed"][0]["page_id"], "page_d");
+        assert_eq!(
+            value["sentences_waiting"]["sentences"],
+            serde_json::json!(["The launch is in March."])
+        );
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

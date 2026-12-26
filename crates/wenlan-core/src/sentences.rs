@@ -929,6 +929,55 @@ pub fn body_with_replaced_sentence(
     ))
 }
 
+/// The sentences a newer decision contradicts, or their own source no longer
+/// backs, while the person has not answered the suggestion for them. Until
+/// then the page still says them.
+pub async fn sentences_waiting(db: &MemoryDB, page_id: &str) -> Result<Vec<String>, WenlanError> {
+    let entries = db.list_sentence_history("page", page_id).await?;
+    // Also once that decision was replaced: the one after it adds no second
+    // suggestion for a sentence that has one.
+    let contradicted: HashSet<&str> = entries
+        .iter()
+        .filter(|entry| str_field(entry, "contradicted_by").is_some())
+        .filter_map(|entry| str_field(entry, "proposal_id"))
+        .collect();
+    let waiting: HashSet<String> = proposals_from(&entries, page_id)
+        .into_iter()
+        .filter(|p| p.status == SentenceProposalStatus::Pending)
+        .filter(|p| p.reason.is_some() || contradicted.contains(p.id.as_str()))
+        .map(|p| p.sentence_hash)
+        .collect();
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let page = load_page(db, page_id).await?;
+    Ok(authorship::sentence_units(&page.content)
+        .into_iter()
+        .filter(|unit| waiting.contains(&unit.hash))
+        .map(|unit| unit.text)
+        .collect())
+}
+
+/// [`sentences_waiting`] for a reader that only shows them: a page whose
+/// suggestions can't be read is shown without.
+pub async fn sentences_waiting_if_read(db: &MemoryDB, page_id: &str) -> Vec<String> {
+    sentences_waiting(db, page_id)
+        .await
+        .unwrap_or_else(|error| {
+            log::warn!("[sentences] the suggestions of page {page_id} can't be read: {error}");
+            Vec::new()
+        })
+}
+
+/// Mark each page hit with such a sentence as waiting (UX-FIND-10).
+pub async fn mark_hits_waiting(db: &MemoryDB, hits: &mut [crate::db::SearchResult]) {
+    for hit in hits.iter_mut().filter(|hit| hit.source == "page") {
+        hit.waiting_for_update |= !sentences_waiting_if_read(db, &hit.source_id)
+            .await
+            .is_empty();
+    }
+}
+
 async fn find_proposal(
     db: &MemoryDB,
     page_id: &str,
