@@ -12,6 +12,7 @@ on:
   merge_group:
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
   statuses: read
@@ -34,6 +35,7 @@ jobs:
         run: |
           python3 scripts/maintainer_gate.test.py
           python3 scripts/release_stop.test.py
+          python3 scripts/mac_tests_proof.test.py
           bash scripts/dev-channel.test.sh
       - name: Decide
         if: github.event_name == 'pull_request'
@@ -80,3 +82,17 @@ jobs:
           fi
           python3 -I "$RUNNER_TEMP/release_stop.py" --base "$BASE" --version "$version" "${key[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # The macOS tests run at night, not in the Release PR (docs/RELEASING.md, "The
+      # macOS tests"), so a new version needs a recent night where they all passed.
+      - name: Stop a release without recent macOS tests
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -o pipefail  # or `tee` would turn every stop into a pass
+          version="$(git show "$HEAD:version.txt")"
+          [ "$version" != "$(git show "$BASE:version.txt")" ] || { echo "Not a release."; exit 0; }
+          git show "$BASE:scripts/mac_tests_proof.py" >"$RUNNER_TEMP/mac_tests_proof.py"
+          python3 -I "$RUNNER_TEMP/mac_tests_proof.py" --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
