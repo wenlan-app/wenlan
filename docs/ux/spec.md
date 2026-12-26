@@ -701,9 +701,12 @@ and wait for evidence that people need them.
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
-  sources. A changed sentence citing an unreadable source is still refused,
-  and so is a page citing a source too long to read in full. One case is let
-  through: the page already has that source, it is saved in another Space, the
+  sources. A page most of whose citations don't match their source can be
+  corrected too, as long as the change leaves no more of them unmatched than
+  before and every source the page cites can be read; those stay marked. A
+  changed sentence citing an unreadable source is
+  still refused, and so is a page citing a source too long to read in full. One
+  case is let through: the page already has that source, it is saved in another Space, the
   tool reaches your whole library, and nobody else reads the page. Then the
   sentence must match it like any other; the page shows it as not checked.
   A page also keeps the link to a source its Space cannot read when an AI
@@ -713,6 +716,7 @@ and wait for evidence that people need them.
   was deleted or forgotten. Tests:
   `an_ai_write_keeps_the_links_it_could_not_read_and_a_person_asked_one_takes_them_off`,
   `a_page_links_again_only_a_source_it_once_had`,
+  `a_page_with_many_weak_sentences_can_be_corrected_one_at_a_time`,
   `an_ai_write_corrects_a_sentence_whose_source_is_in_another_space`,
   `a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links`.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
@@ -5789,3 +5793,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and Linux, 3 on Windows and Linux) the others still apply, and the gap is
   named, never treated as fine.
   原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）
+- **UX-QUIET-2** `shipped` With Automatic on, the menu bar panel's last line
+  says how much is really left: saved items Wenlan has not gone through yet,
+  never the ones it tried and set aside (Activity lists those). On demand, it
+  counts everything the command can take. With nothing left it says "All
+  caught up".
+  The panel is titled Wenlan, so its main button says only "Open".
+  Test `UX-QUIET-2 counts only what Automatic will still go through`,
+  `an_item_an_ai_tool_holds_is_not_listed_as_set_aside`.
+  原文：「Open only, Wenlan's move away in the button」（2026-12-26 06:37Z）；「Part of
+  the same fix thread」（06:38Z，回覆 583 queued 那則）.

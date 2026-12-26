@@ -2001,6 +2001,46 @@ fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
     })
 }
 
+/// Whether a write corrects a page that already has too few matching
+/// citations: it may leave no more of them unmatched than there were. Without
+/// this, not even a wrong sentence could be taken off such a page. A page above
+/// the bar has to stay above it.
+fn corrects_a_weak_page(
+    content: &str,
+    numbered: &[NumberedSource],
+    chunks: &MemoryChunks,
+    current: &PageAsItStands<'_>,
+) -> bool {
+    let old_body = normalize_markers(current.body);
+    if !citations_line_up(&old_body, current.citations) {
+        return false;
+    }
+    // Each old number means the source its own record names. With one of them
+    // unread or left out, how the page stood can't be told.
+    let last = current.citations.iter().map(|c| c.marker).max();
+    let mut old = Vec::new();
+    for index in 1..=last.unwrap_or(0) {
+        let named = current.citations.iter().find(|c| c.marker == index);
+        let known = match named {
+            Some(cite) => numbered
+                .iter()
+                .find(|s| s.locator == cite.locator && !s.text.is_empty()),
+            // No sentence uses this number.
+            None => numbered.first(),
+        };
+        let Some(source) = known else {
+            return false;
+        };
+        old.push(NumberedSource {
+            index,
+            ..source.clone()
+        });
+    }
+    let (_, _, had) = process_with_chunks(&old_body, &old, chunks);
+    let (_, _, has) = process_with_chunks(content, numbered, chunks);
+    had.insufficient_support() && has.stripped == 0 && has.unverified <= had.unverified
+}
+
 /// Which cited paragraphs of a write are carried over unchanged from the
 /// page as it stands.
 struct CarriedCitations {
@@ -2151,11 +2191,11 @@ pub async fn check_write_citations_keeping(
         .map(|(index, _)| index + 1)
         .collect();
     if let Some(refusal) = refusal_for_positions(&unread, scope) {
-        let Some(current) = current else {
+        let Some(current) = &current else {
             return Err(WenlanError::Validation(refusal));
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
-        let carry = carry_unchanged_citations(&clean, &current, source_ids);
+        let carry = carry_unchanged_citations(&clean, current, source_ids);
         let mut blocked = Vec::new();
         for position in unread {
             let id = &source_ids[position - 1];
@@ -2219,9 +2259,15 @@ pub async fn check_write_citations_keeping(
             text: source.as_ref().map(|s| s.text.clone()).unwrap_or_default(),
         })
         .collect();
+    // A source in another Space is judged by the normal rule.
+    let accept_weak = restoring
+        || current
+            .as_ref()
+            .filter(|_| elsewhere.is_empty())
+            .is_some_and(|page| corrects_a_weak_page(content, &numbered, &chunks, page));
     let mut checked = match &carried {
-        None => check_numbered_citations(content, &numbered, &chunks, restoring)?,
-        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, restoring)?,
+        None => check_numbered_citations(content, &numbered, &chunks, accept_weak)?,
+        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, accept_weak)?,
     };
     if let Ok(WriteCitations::Checked {
         citations_json,
@@ -2549,10 +2595,10 @@ fn check_carried_citations(
     numbered: &[NumberedSource],
     carry: &CarriedCitations,
     chunks: &MemoryChunks,
-    restoring: bool,
+    accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
-    if !restoring && RE_MARKER.is_match(&carry.changed) {
+    if !accept_weak && RE_MARKER.is_match(&carry.changed) {
         let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
@@ -2579,15 +2625,16 @@ fn check_carried_citations(
 }
 
 /// The gate itself, on sources already numbered: refused when no cited
-/// sentence matches its source or more fail than match.
+/// sentence matches its source or more fail than match, unless `accept_weak`:
+/// a restored version, or a write that [`corrects_a_weak_page`].
 fn check_numbered_citations(
     content: &str,
     numbered: &[NumberedSource],
     chunks: &MemoryChunks,
-    restoring: bool,
+    accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
-    if !restoring && stats.insufficient_support() {
+    if !accept_weak && stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {
