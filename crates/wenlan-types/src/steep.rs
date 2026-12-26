@@ -191,7 +191,8 @@ pub struct SteepCodeCheck {
     pub prompt: String,
 }
 
-/// The small model's reply to one [`SteepCodeCheck`], passed back as-is.
+/// The small model's reply to one [`SteepCodeCheck`], passed back as-is. A
+/// source check can have a second one with the same `n`, to the second question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SteepCodeAnswer {
     pub n: u32,

@@ -294,12 +294,15 @@ async fn read_sentence(
         log::warn!("[source-check] {by} gave an unreadable answer");
         return Ok(false);
     };
-    let wrong = if verdict.backed {
-        false
-    } else {
+    let mut wrong = false;
+    if !verdict.backed {
         let raw = ask(judge, SECOND_PROMPT, sentence, &shown).await;
-        problem(&raw.map_err(failed)?).unwrap_or(false)
-    };
+        let Some(named) = problem(&raw.map_err(failed)?) else {
+            log::warn!("[source-check] {by} gave an unreadable answer");
+            return Ok(false);
+        };
+        wrong = named;
+    }
     let snapshots: Vec<_> = read.iter().map(|source| &source.snapshot).collect();
     settle(citations, targets, &snapshots, &verdict, wrong, &by);
     Ok(true)
@@ -307,8 +310,8 @@ async fn read_sentence(
 
 /// Write what the model said on the citations `targets`; `read` are the
 /// sources in the order the model saw them. `wrong`: a second reader named
-/// what is wrong. A source nobody found the facts in, and nobody named
-/// anything wrong with, is "not checked yet" again, but not asked again.
+/// what is wrong. A sentence nobody found in its sources, and a second reader
+/// found nothing wrong with, is "not checked yet", but not asked again.
 fn settle(
     citations: &mut [PageCitation],
     targets: &[usize],
@@ -323,13 +326,15 @@ fn settle(
             continue;
         };
         let yes = verdict.confirms(at);
-        let (status, by) = match (yes, wrong) {
-            (true, _) => ("verified", by),
-            (false, true) => ("unverified", by),
-            (false, false) => ("unevaluated", UNSETTLED),
+        let (status, by) = if yes {
+            ("verified", by)
+        } else if wrong || verdict.backed {
+            ("unverified", by)
+        } else {
+            ("unevaluated", UNSETTLED)
         };
         citation.status = status.into();
-        citation.disproven &= wrong;
+        citation.disproven &= status == "unverified";
         citation.checked_by = Some(by.to_string());
         // It was judged alone, so it stands while its own text does.
         citation.scope = "sentence".into();
@@ -568,8 +573,9 @@ pub(crate) async fn claim(
 }
 
 /// Store the answers of an AI tool's model to [`claim`]'s questions, in their
-/// order: all replies given for each, a second reader's among them. `by` names the tool. Returns what they settled, in plain words; `Err`
-/// with `Conflict` when the page or a source changed meanwhile.
+/// order: all replies given for each, a second reader's among them. `by`
+/// names the tool. Returns what they settled, in plain words; `Err` with
+/// `Conflict` when the page or a source changed meanwhile.
 pub(crate) async fn land(
     db: &MemoryDB,
     page_id: &str,
@@ -592,8 +598,8 @@ pub(crate) async fn land(
         ));
     }
     let mut citations = load_page(db, page_id).await?.citations;
-    // Kept as "not checked yet", but not asked again on every Steep. A person
-    // can still ask for the sentence.
+    // Kept as it was, but not asked again on every Steep. A person can still
+    // ask for the sentence.
     let give_up = |citation: &mut PageCitation| {
         citation.checked_by = Some(UNSETTLED.into());
     };
@@ -611,12 +617,16 @@ pub(crate) async fn land(
         if asked.targets.iter().any(|&index| index >= citations.len()) {
             return Err(moved(page_id));
         }
-        match verdict(raw, &asked.shown) {
-            Some(verdict) => {
+        // A "no" counts only with a second reading.
+        let read_twice = verdict(raw, &asked.shown).and_then(|verdict| {
+            let second = replies(PROBES.len() + at).find_map(problem);
+            let wrong = if verdict.backed { false } else { second? };
+            Some((verdict, wrong))
+        });
+        match read_twice {
+            Some((verdict, wrong)) => {
                 let sources: Vec<_> = asked.read.iter().collect();
                 let by = format!("{by}/{PROMPT_VERSION}");
-                let wrong =
-                    !verdict.backed && replies(PROBES.len() + at).find_map(problem) == Some(true);
                 settle(
                     &mut citations,
                     &asked.targets,
@@ -661,7 +671,7 @@ pub(crate) async fn land(
     }
     Ok(format!(
         "{backed} confirmed by their source, {not} not confirmed, {unsettled} left as not checked, \
-         {unusable} could not be read, {unanswered} unanswered"
+         {unusable} without a usable answer or source, {unanswered} unanswered"
     ))
 }
 

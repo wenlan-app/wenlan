@@ -365,7 +365,8 @@ async fn an_answer_that_cannot_be_read_is_not_asked_again_on_every_steep() {
         .iter()
         .map(|(_, source, backed)| quote(source, *backed))
         .collect();
-    answers.push("I would say yes".into());
+    // A "no" without a second reading, and nothing for the last sentence.
+    answers.push(quote("The alarm is armed every night.", false));
     let answers: Vec<Vec<&str>> = answers.iter().map(|text| vec![text.as_str()]).collect();
     land(&db, "p", &asked, &answers, "codex").await.unwrap();
     assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
