@@ -4,7 +4,7 @@
 #
 #   RELEASE_TAG=v0.0.0 RELEASE_SHA=<commit> upload-release-asset.sh FILE...
 #
-# Each upload has a time limit and is tried again. An upload normally takes under
+# Each upload has a time limit, longer on each try, and is tried again. An upload normally takes under
 # 40 seconds; on 0.24.3 one hung for 12 minutes and the whole release waited for it.
 # A cut upload can leave an unfinished asset (state "starter") that blocks its name;
 # only such a leftover is removed. A finished asset with the same name must hold the
@@ -17,7 +17,7 @@ tries=3
 for asset in "$@"; do
   name="$(basename "$asset")"
   done=0
-  for ((try = 1; try <= tries; try++)); do
+  for ((try = 1; try <= tries + 1; try++)); do
     tag_sha="$(gh api --method GET \
       -H 'Accept: application/vnd.github+json' \
       -H 'X-GitHub-Api-Version: 2026-03-10' \
@@ -44,11 +44,13 @@ for asset in "$@"; do
       done=1
       break
     fi
-    if timeout "$limit" gh release upload "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY"; then
+    # The last round only looks whether a cut upload arrived after all.
+    ((try <= tries)) || break
+    if timeout "$((limit * try))" gh release upload "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY"; then
       done=1
       break
     fi
-    echo "Upload of $name failed or took over ${limit}s (try $try of $tries)."
+    echo "Upload of $name failed or took over $((limit * try))s (try $try of $tries)."
   done
   if ((!done)); then
     echo "ERROR: could not upload $name." >&2
