@@ -2259,7 +2259,7 @@ pub async fn check_write_citations_keeping(
             text: source.as_ref().map(|s| s.text.clone()).unwrap_or_default(),
         })
         .collect();
-    // A sentence whose source is in another Space has to match it.
+    // A source in another Space is judged by the normal rule.
     let accept_weak = restoring
         || current
             .as_ref()

@@ -684,7 +684,8 @@ and wait for evidence that people need them.
   citations as they were, and only what it changed is checked against its
   sources. A page most of whose citations don't match their source can be
   corrected too, as long as the change leaves no more of them unmatched than
-  before; those stay marked. A changed sentence citing an unreadable source is
+  before and every source the page cites can be read; those stay marked. A
+  changed sentence citing an unreadable source is
   still refused, and so is a page citing a source too long to read in full. One
   case is let through: the page already has that source, it is saved in another Space, the
   tool reaches your whole library, and nobody else reads the page. Then the
