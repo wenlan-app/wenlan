@@ -100,7 +100,7 @@ if os.environ["WENLAN_BRIEF_SPACE"]:
         pass
 unread = 0
 unchecked = 0
-# Both span the whole library to no Space, so a conversation locked to one reads none.
+# Both cover the whole library, so a conversation held to one Space is asked neither.
 if not os.environ.get("WENLAN_SPACE"):
     try:
         waiting = ask("/api/import/ai-memory/session", 0.8)

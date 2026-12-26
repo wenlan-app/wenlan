@@ -24,9 +24,14 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
     let mut out = String::from(
         "Changed so far. Under the full answer to the user's own request, tell them in one short line per page: how many sentences, on which page, because of which decision, and that they can say undo.",
     );
-    for page in pages {
+    for (at, page) in pages.iter().enumerate() {
         let mut did = Vec::new();
-        if page.changed > 0 {
+        if page.changed > 0 && pages[at + 1..].iter().any(|p| p.page_id == page.page_id) {
+            did.push(format!(
+                "{} changed; the page was edited after that, so undo it by editing the page",
+                count(page.changed, "sentence", "sentences")
+            ));
+        } else if page.changed > 0 {
             did.push(format!(
                 "{} changed; undo with restore_page_version(page_id=\"{}\", version={}, expected_version={})",
                 count(page.changed, "sentence", "sentences"),
@@ -156,6 +161,15 @@ mod tests {
             text.contains("\"My notes\": 1 suggestion waits for the user"),
             "{text}"
         );
+        let mut edited = check.clone();
+        edited.checked.push(CheckedPage {
+            before: 6,
+            version: 7,
+            ..edited.checked[0].clone()
+        });
+        let text = check_text(&edited);
+        assert_eq!(text.matches("restore_page_version").count(), 1, "{text}");
+        assert!(text.contains("version=6, expected_version=7"), "{text}");
         let nothing = check_text(&SentenceCheck {
             checked: Vec::new(),
             ..check

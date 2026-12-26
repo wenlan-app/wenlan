@@ -253,8 +253,9 @@ pub struct CheckedPage {
 /// the person's pages against what changed (UX-HAND-9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SentenceCheck {
+    /// Asked how much waits, `Question` means a conversation is at it now.
     pub state: AiMemorySessionState,
-    /// Changed decisions, and pages, that nobody has checked yet.
+    /// Settled decisions, and pages, that nobody has checked yet.
     #[serde(default)]
     pub decisions: usize,
     #[serde(default)]

@@ -487,11 +487,13 @@ and wait for evidence that people need them.
   the person's own sentences, locked pages, shared Spaces and undo. One that
   stops halfway leaves the rest for the next; while one is at it no other is
   asked, and only the first answer to a question counts. The conversation is asked when it starts by the Wenlan plugin or hooks,
-  or with the Brief when the tool is connected without them. One held to one
+  or with the Brief when the tool is connected without them. Each reply names
+  the pages changed so far, and one page has one way back. One held to one
   Space checks none. A switch of its own, on by default, turns this off
   (`wenlan steep in-chat off`); `wenlan steep status` says how much waits. With
   automatic Steep on nothing changes. Tests
-  `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts` and
+  `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts`,
+  `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
 

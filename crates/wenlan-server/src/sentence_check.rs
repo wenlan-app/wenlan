@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use wenlan_core::contradiction_fix::{check_next, waiting};
+use wenlan_core::contradiction_fix::{check_next_telling, waiting};
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
 use wenlan_types::ai_memory_import::{AiMemorySessionRequest, AiMemorySessionState};
@@ -26,9 +26,53 @@ use crate::state::SharedState;
 static SENTENCES: Desk = Desk::new();
 
 /// What the running pass, or the last one, changed.
-static CHECKED: Mutex<Vec<CheckedPage>> = Mutex::new(Vec::new());
+struct Checked {
+    pages: Vec<CheckedPage>,
+    /// A conversation has heard of all of them.
+    told: bool,
+}
 
-fn checked() -> MutexGuard<'static, Vec<CheckedPage>> {
+static CHECKED: Mutex<Checked> = Mutex::new(Checked {
+    pages: Vec::new(),
+    told: true,
+});
+
+impl Checked {
+    fn add(&mut self, page: CheckedPage) {
+        self.told = false;
+        // One way back for a page changed twice. Not when someone else wrote
+        // it in between: that would take their change back too.
+        let before = self
+            .pages
+            .iter_mut()
+            .rev()
+            .find(|p| p.page_id == page.page_id);
+        match before {
+            Some(known) if known.version == page.before => {
+                known.changed += page.changed;
+                known.suggested += page.suggested;
+                known.version = page.version;
+            }
+            _ => self.pages.push(page),
+        }
+    }
+
+    fn tell(&mut self) -> Vec<CheckedPage> {
+        self.told = true;
+        self.pages.clone()
+    }
+
+    /// What no conversation heard of yet.
+    fn untold(&mut self) -> Vec<CheckedPage> {
+        if self.told {
+            Vec::new()
+        } else {
+            self.tell()
+        }
+    }
+}
+
+fn checked() -> MutexGuard<'static, Checked> {
     CHECKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -82,8 +126,8 @@ async fn open_db(state: &SharedState) -> Result<(Arc<MemoryDB>, Option<PathBuf>)
 
 /// GET /api/steep/sentences
 ///
-/// How much waits for a conversation to check. Counts only. A conversation
-/// that is at it already leaves nothing for another. The person may ask too;
+/// How much waits for a conversation to check. Counts only. The state says
+/// whether one is at it already, so no other is asked. The person may ask too;
 /// an AI tool only when it may check.
 pub async fn handle_waiting(
     axum::extract::State(state): axum::extract::State<SharedState>,
@@ -95,11 +139,13 @@ pub async fn handle_waiting(
     if let Some(why) = not_now() {
         return Ok(axum::Json(nothing(why)));
     }
-    if SENTENCES.running.load(Ordering::SeqCst) {
-        return Ok(axum::Json(nothing(AiMemorySessionState::Waiting)));
-    }
+    let now = if SENTENCES.running.load(Ordering::SeqCst) {
+        AiMemorySessionState::Question
+    } else {
+        AiMemorySessionState::Waiting
+    };
     let (db, _) = open_db(&state).await?;
-    Ok(axum::Json(left(&db, AiMemorySessionState::Waiting).await?))
+    Ok(axum::Json(left(&db, now).await?))
 }
 
 /// POST /api/steep/sentences/next
@@ -115,7 +161,10 @@ pub async fn handle_next(
     refuse_other_tools(&state, &headers, SENTENCE_CHECK_OTHER_READER).await?;
     if let Some(why) = not_now() {
         SENTENCES.end();
-        return Ok(axum::Json(nothing(why)));
+        return Ok(axum::Json(SentenceCheck {
+            checked: checked().untold(),
+            ..nothing(why)
+        }));
     }
     let (db, page_root) = open_db(&state).await?;
     let answered = request.answer.is_some();
@@ -124,11 +173,17 @@ pub async fn handle_next(
     }
     // The answer to the last question ends the pass; it starts no other.
     if !answered && !SENTENCES.running.load(Ordering::SeqCst) {
-        let now = left(&db, AiMemorySessionState::Waiting).await?;
-        if now.state == AiMemorySessionState::Done {
-            return Ok(axum::Json(now));
+        // A pass that ended after its conversation's last call: what it
+        // changed is told before anything new is asked.
+        let untold = checked().untold();
+        let now = left(&db, AiMemorySessionState::Unfinished).await?;
+        if now.state == AiMemorySessionState::Done || !untold.is_empty() {
+            return Ok(axum::Json(SentenceCheck {
+                checked: untold,
+                ..now
+            }));
         }
-        checked().clear();
+        checked().pages.clear();
         let db = db.clone();
         SENTENCES.start(|model| async move { check_all(&db, &model, page_root).await });
     }
@@ -148,15 +203,16 @@ pub async fn handle_next(
         // Say what it left rather than call it done.
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
-    reply.checked = checked().clone();
+    reply.checked = checked().tell();
     Ok(axum::Json(reply))
 }
 
 /// Everything that waits, one after the other, until the conversation is gone.
 async fn check_all(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<PathBuf>) {
     while model.is_available() {
-        match check_next(db, model, page_root.as_deref()).await {
-            Ok(Some(report)) => checked().extend(report.pages),
+        let tell = |page| checked().add(page);
+        match check_next_telling(db, model, page_root.as_deref(), tell).await {
+            Ok(Some(_)) => {}
             Ok(None) => return,
             Err(error) => {
                 tracing::warn!("[sentence-check] a conversation's pass stopped: {error}");

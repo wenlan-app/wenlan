@@ -149,8 +149,6 @@ pub struct FixReport {
     /// What no other try would settle either: a sentence or point too long
     /// for the model.
     pub too_long: usize,
-    /// The pages that changed or got a suggestion.
-    pub pages: Vec<CheckedPage>,
     /// Where to go on, when the model went away part way.
     so_far: Option<SoFar>,
 }
@@ -178,12 +176,37 @@ pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
         None => 0,
     };
     let mut pages: HashSet<String> = HashSet::new();
-    pages.extend(replaced_pages(db).await?.into_iter().map(|page| page.id));
+    for page in db.list_stale_pages("source_updated").await? {
+        if only_replaced(db, &page).await? {
+            pages.insert(page.id);
+        }
+    }
     pages.extend(unfinished_pages(db).await?);
     Ok(Waiting {
         decisions,
         pages: pages.len(),
     })
+}
+
+tokio::task_local! {
+    /// Who hears of each page as soon as it is written: one decision can
+    /// change several, and its check may end before the last of them.
+    static TELL: Box<dyn Fn(CheckedPage) + Send + Sync>;
+}
+
+/// [`check_next`], telling `tell` of every page that changed or got a
+/// suggestion as soon as it did.
+pub async fn check_next_telling(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&std::path::Path>,
+    tell: impl Fn(CheckedPage) + Send + Sync + 'static,
+) -> Result<Option<FixReport>, WenlanError> {
+    TELL.scope(
+        Box::new(tell),
+        Box::pin(check_next(db, model, knowledge_path)),
+    )
+    .await
 }
 
 /// Check the next thing that waits: a settled decision against the pages
@@ -549,18 +572,12 @@ async fn finished(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
     set_unfinished(db, page_id, None).await
 }
 
-/// The outdated pages whose sources were only replaced.
-async fn replaced_pages(db: &MemoryDB) -> Result<Vec<Page>, WenlanError> {
-    let mut out = Vec::new();
-    for page in db.list_stale_pages("source_updated").await? {
-        if page.refresh_blocked_reason.is_none()
-            && changed_sources(db, &page).await?.only_replaced
-            && !db.page_has_basis(&page.id).await?
-        {
-            out.push(page);
-        }
-    }
-    Ok(out)
+/// Whether [`settle_next_replaced_page`] settles this outdated page: its
+/// sources were only replaced.
+async fn only_replaced(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
+    Ok(page.refresh_blocked_reason.is_none()
+        && changed_sources(db, page).await?.only_replaced
+        && !db.page_has_basis(&page.id).await?)
 }
 
 /// Bring the next page up to date whose sources were only replaced. `None`
@@ -570,7 +587,10 @@ pub async fn settle_next_replaced_page(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
-    for page in replaced_pages(db).await? {
+    for page in db.list_stale_pages("source_updated").await? {
+        if !only_replaced(db, &page).await? {
+            continue;
+        }
         let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
             continue;
         };
@@ -735,7 +755,6 @@ async fn fix_closest_pages(
             report.proposed += done.proposed;
             report.staged += done.staged;
             report.left += done.left;
-            report.pages.extend(done.pages);
         }
     }
     Ok(report)
@@ -1073,13 +1092,16 @@ async fn check_page(
         report.left += so_far.left;
     }
     if report.did_something() {
-        report.pages.push(CheckedPage {
-            page_id: page.id.clone(),
-            title: page.title.clone(),
-            changed: report.changed,
-            suggested: report.proposed + report.staged,
-            before: sentences.version,
-            version,
+        // Nobody listens to the automatic refresh.
+        let _ = TELL.try_with(|tell| {
+            tell(CheckedPage {
+                page_id: page.id.clone(),
+                title: page.title.clone(),
+                changed: report.changed,
+                suggested: report.proposed + report.staged,
+                before: sentences.version,
+                version,
+            })
         });
     }
     if report.changed > 0 {

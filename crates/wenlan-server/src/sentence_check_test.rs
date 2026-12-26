@@ -41,6 +41,27 @@ async fn save(db: &MemoryDB, id: &str, text: &str, replaces: Option<&str>) {
     .unwrap();
 }
 
+async fn write(db: &MemoryDB, title: &str, body: &str, source: &str) -> String {
+    wenlan_core::post_write::create_page(
+        db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: title.into(),
+            content: body.into(),
+            summary: None,
+            entity_id: None,
+            space: Some("wenlan".to_string()).into(),
+            source_memory_ids: vec![source.into()],
+            creation_kind: Some("authored".into()),
+            workspace: None,
+        },
+        "claude-code",
+        None,
+    )
+    .await
+    .unwrap()
+    .id
+}
+
 fn switch(change: impl FnOnce(&mut wenlan_core::config::Config)) {
     wenlan_core::config::update_config(|config| {
         change(config);
@@ -62,24 +83,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         .unwrap();
     db.create_space("wenlan", None, false).await.unwrap();
     save(&db, "old", "The launch is in March.", None).await;
-    let page_id = wenlan_core::post_write::create_page(
-        &db,
-        wenlan_types::requests::CreateConceptRequest {
-            title: "Launch plan".into(),
-            content: BODY.into(),
-            summary: None,
-            entity_id: None,
-            space: Some("wenlan".to_string()).into(),
-            source_memory_ids: vec!["old".into()],
-            creation_kind: Some("authored".into()),
-            workspace: None,
-        },
-        "claude-code",
-        None,
-    )
-    .await
-    .unwrap()
-    .id;
+    let page_id = write(&db, "Launch plan", BODY, "old").await;
     let state: SharedState = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
         db: Some(Arc::new(db)),
         ..Default::default()
@@ -121,8 +125,8 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     assert!(question.text.contains("replaces: The launch is in March."));
     let elsewhere = waits("claude-code").await.unwrap().0;
     assert_eq!(
-        elsewhere.decisions + elsewhere.pages,
-        0,
+        elsewhere.state,
+        AiMemorySessionState::Question,
         "one is at it already"
     );
     let answer = |text: &str| AiMemoryAnswer {
@@ -157,23 +161,53 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         "a question is answered once"
     );
 
-    // Turned off while a question is open: it is withdrawn, nothing changes.
+    // Two pages say it now. What changed is told with the next question, not
+    // only at the end, which a conversation may never reach.
+    save(&db, "size", "The banner is blue.", None).await;
+    let other = write(&db, "Budget", NOW, "size").await;
     save(&db, "newer", "The launch is in May.", Some("new")).await;
-    let open = call("claude-code", None).await.unwrap().0.question.unwrap();
-    switch(|config| config.pages_in_chat = Some(false));
-    let late = AiMemoryAnswer {
-        id: open.id,
+    let may = |question: wenlan_types::ai_memory_import::AiMemoryQuestion| AiMemoryAnswer {
+        id: question.id,
         text: r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The launch is in May."}]}"#
             .into(),
     };
+    let mut reply = call("claude-code", None).await.unwrap().0;
+    // The decision that only says what the banner is contradicts nothing.
+    while !reply
+        .question
+        .as_ref()
+        .unwrap()
+        .text
+        .contains("P0: The launch is in May.")
+    {
+        let none = AiMemoryAnswer {
+            id: reply.question.unwrap().id,
+            text: r#"{"contradicted": []}"#.into(),
+        };
+        reply = call("claude-code", Some(none)).await.unwrap().0;
+    }
+    let reply = call("claude-code", Some(may(reply.question.unwrap())))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(reply.checked.len(), 1);
+
+    // Turned off while a question is open: it is withdrawn, nothing changes.
+    let open = reply.question.expect("the other page");
+    switch(|config| config.pages_in_chat = Some(false));
+    let late = may(open);
     let off = call("claude-code", Some(late)).await.unwrap().0;
     assert_eq!(off.state, AiMemorySessionState::Off);
     assert_eq!(
         waits("codex").await.unwrap().0.state,
         AiMemorySessionState::Off
     );
-    let page = db.get_page(&page_id).await.unwrap().unwrap();
-    assert_eq!(page.content, NOW);
+    let mut changed = 0;
+    for id in [&page_id, &other] {
+        let page = db.get_page(id).await.unwrap().unwrap();
+        changed += usize::from(page.content != NOW);
+    }
+    assert_eq!(changed, 1);
 
     // With a model of its own for pages, Wenlan asks no conversation.
     switch(|config| {
@@ -182,4 +216,32 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     });
     let automatic = call("codex", None).await.unwrap().0;
     assert_eq!(automatic.state, AiMemorySessionState::Automatic);
+}
+
+#[test]
+fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
+    let page = |before: i64| CheckedPage {
+        page_id: "page_1".into(),
+        title: "Launch plan".into(),
+        changed: 1,
+        suggested: 0,
+        before,
+        version: before + 1,
+    };
+    let mut checked = Checked {
+        pages: Vec::new(),
+        told: true,
+    };
+    checked.add(page(1));
+    checked.add(page(2));
+    let told = checked.untold();
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (told[0].before, told[0].version, told[0].changed),
+        (1, 3, 2)
+    );
+    assert!(checked.untold().is_empty(), "told once");
+    // The person wrote version 4: taking back all of it would take that too.
+    checked.add(page(4));
+    assert_eq!(checked.untold().len(), 2);
 }
