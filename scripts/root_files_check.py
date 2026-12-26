@@ -13,7 +13,7 @@ import sys
 ALLOWED = {
     "GitHub and git read it here": """
         .gitattributes .githooks .github .gitignore LICENSE THIRD_PARTY_NOTICES
-        README.md README.es-ES.md README.zh-Hans.md README.zh-Hant.md""",
+        README.md""",
     "contributors and AI tools read it here": """
         .agents .claude .claude-plugin AGENTS.md ARCHITECTURE.md CLAUDE.md glama.json""",
     "the release reads it here": """
@@ -23,11 +23,11 @@ ALLOWED = {
         .cargo .config Cargo.lock Cargo.toml clippy.toml rust-toolchain.toml""",
     "a web tool reads it here": """
         index.html package.json playwright.config.ts pnpm-lock.yaml public tsconfig.json
-        tsconfig.tools.json vite.config.ts vitest.config.ts""",
+        vite.config.ts vitest.config.ts""",
     "people's AI tools install from it, or it says what those folders hold": """
         plugin plugin-codex plugin-contract.json""",
     "source folder": """
-        app crates docker docs e2e preview relay review scripts src tooling""",
+        app crates docker docs e2e relay scripts src tooling""",
 }
 ALLOWED_NAMES = frozenset(name for names in ALLOWED.values() for name in names.split())
 

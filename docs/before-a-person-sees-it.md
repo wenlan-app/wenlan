@@ -15,7 +15,11 @@ lists. The root `AGENTS.md` holds the short version. Each big rule about a scree
   screens in the web build, and when asking the maintainer to try something, send him
   a web link: after merge, http://127.0.0.1:7878/ (his dev build, which his browser
   opened with `wenlan open`, so it is connected as him); before merge, the PR's preview
-  address (next rule). No
+  address (next rule). The
+  dev build takes main once a day, after midnight, because every swap restarts Wenlan
+  and stops page writing until the Mac is quiet. To show a merged change the same day,
+  run `~/.wenlan-dev/dev-channel.sh swap` once, with everything you wait for merged, and
+  check with `status` that it is live before sending the link. No
   shortcut apps. Use the desktop app only when the change is native (window, tray,
   menus, installer, updater, file pickers) or the web build cannot show it, and say why.
   Agents walk screens in their own browser (headless, on a copy), never in the

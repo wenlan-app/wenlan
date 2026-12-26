@@ -16,7 +16,7 @@ test("Zotero disconnect reviews scoped impact and sends its fence", async ({page
       throw new Error(`Unexpected command ${command}`);
     }}});
   });
-  await page.goto("/preview/zotero-disconnect.html");
+  await page.goto("/tooling/preview/zotero-disconnect.html");
   await page.getByRole("button",{name:"More"}).click(); await page.getByRole("menuitem",{name:"Remove source"}).click();
   await expect(page.getByText("Evidence synthesis")).toBeVisible(); await expect(page.getByText("Page unavailable")).toBeVisible();
   const dialog=page.getByRole("dialog"); await expect(dialog).toContainText("Retained papers: 1"); await expect(dialog).toContainText("Affected research pages: 2"); await expect(dialog).not.toContainText(/private-locator|foreign-id|Foreign private title/);
@@ -39,7 +39,7 @@ test("interrupted disconnect can be finished from the recovered source row", asy
       throw new Error(`Unexpected command ${command}`);
     }}});
   });
-  await page.goto("/preview/zotero-disconnect.html");
+  await page.goto("/tooling/preview/zotero-disconnect.html");
   await expect(page.getByText("Zotero · Research")).toBeVisible();
   await expect(page.getByText(/0 files|0 memories/)).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Sync",exact:true})).toHaveCount(0);

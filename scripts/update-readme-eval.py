@@ -30,7 +30,8 @@ JsonObject: TypeAlias = dict[str, JsonValue]
 
 
 def translated_readmes(root: Path) -> tuple[str, ...]:
-    return tuple(path.name for path in sorted(root.glob("README.*.md")) if path.is_file())
+    folder = root / "docs" / "readme"
+    return tuple(f"docs/readme/{path.name}" for path in sorted(folder.glob("README.*.md")) if path.is_file())
 
 
 def pct(v: float | None) -> str:

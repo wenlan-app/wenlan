@@ -29,7 +29,7 @@ test("source status and dispute decision stay within existing surfaces", async (
       throw new Error(`Unexpected command ${command}`);
     } } });
   });
-  await page.goto("/preview/research-review.html?mode=source");
+  await page.goto("/tooling/preview/research-review.html?mode=source");
   await expect(page.getByText("Retained source text.")).toBeVisible();
   await expect(page.getByText(/Marked retracted:/)).toHaveCount(0);
   await page.getByRole("button", { name: "Source options" }).click();
@@ -44,7 +44,7 @@ test("source status and dispute decision stay within existing surfaces", async (
   await page.getByRole("button", { name: "Close", exact: true }).last().click();
   await expect(page.getByText("Marked retracted: Publisher retracted the paper")).toBeVisible();
   await expect(page.getByText("Retained source text.")).toBeVisible();
-  await page.goto("/preview/research-review.html?mode=review");
+  await page.goto("/tooling/preview/research-review.html?mode=review");
   await expect(page.getByText("BERT: Pre-training of Deep Bidirectional Transformers for")).toBeVisible();
   await expect(page.getByText("Second source excerpt for comparison.")).toBeVisible();
   await expect(page.getByText(/BERT paper — Unchanged/)).toBeVisible();

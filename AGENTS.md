@@ -17,7 +17,7 @@ of these rules: read it when you reach the moment it is named for.
 |Security review|`docs/threat-model.md`|
 |React frontend (Tauri UI)|`src/AGENTS.md`|
 |Browser e2e tests|`e2e/AGENTS.md`|
-|Browser-only preview harness|`preview/AGENTS.md`|
+|Browser-only preview harness|`tooling/preview/AGENTS.md`|
 |Release, sidecar, and repo-inventory scripts|`scripts/AGENTS.md`|
 |Eval fixtures and artifacts|`app/eval/AGENTS.md`|
 |Rust eval runners and experiment design|`crates/wenlan-core/src/eval/AGENTS.md`|

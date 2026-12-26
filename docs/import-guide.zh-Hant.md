@@ -1,6 +1,6 @@
 # 把既有資料帶進 Wenlan
 
-[English](import-guide.md) · [繁體中文](import-guide.zh-Hant.md) · [回到 README](../README.zh-Hant.md#開始使用)
+[English](import-guide.md) · [繁體中文](import-guide.zh-Hant.md) · [回到 README](readme/README.zh-Hant.md#開始使用)
 
 開啟「設定 → 來源」，依手上的資料選擇匯入方式。
 

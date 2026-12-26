@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
-import type { RulesSetupState } from "../preview/rulesSetupFixture";
+import type { RulesSetupState } from "../tooling/preview/rulesSetupFixture";
 import { openSection, sectionList } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 

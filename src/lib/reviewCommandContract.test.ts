@@ -2,14 +2,14 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { REVIEW_COMMAND_CAPABILITIES } from "../../review/commandCapabilities";
+import { REVIEW_COMMAND_CAPABILITIES } from "../../tooling/review/commandCapabilities";
 
 /**
  * Every `invoke("...")` literal in the production frontend has to be a
  * decision: either the Review fixture surface answers it, or somebody said out
  * loud that it does not.
  *
- * The failure this exists to stop is silent. `review/tauri-core.ts` throws
+ * The failure this exists to stop is silent. `tooling/review/tauri-core.ts` throws
  * `UnknownTauriCommandError` for anything outside the contract, so a new
  * command that nobody registered does not break a type check or a unit test —
  * it breaks the Review build at runtime, on whichever screen happens to call
@@ -26,7 +26,7 @@ const INVOKE_LITERAL = /invoke[A-Za-z]*(?:<[^>]*>)?\(\s*"([a-z0-9_]+)"/g;
  * They share one reason, which is why it is stated once here rather than
  * copied a hundred times: Review is a fixture-only product surface for QA and
  * design, not a mirror of every production IPC command
- * (`review/commandCapabilities.ts` says as much). Setup wizards, sidecar and
+ * (`tooling/review/commandCapabilities.ts` says as much). Setup wizards, sidecar and
  * daemon lifecycle, remote access, OS integration, and the capture window all
  * sit outside what a fixture can meaningfully stand in for.
  *
@@ -347,7 +347,7 @@ describe("review command contract", () => {
 
     expect(
       unaccounted,
-      "Add each command to REVIEW_COMMAND_CAPABILITIES in review/commandCapabilities.ts "
+      "Add each command to REVIEW_COMMAND_CAPABILITIES in tooling/review/commandCapabilities.ts "
         + "and give it an answer in e2e/tauriMock/runtime.ts, or list it in "
         + "OUTSIDE_THE_REVIEW_SURFACE if the Review fixture surface should not answer it.",
     ).toEqual([]);

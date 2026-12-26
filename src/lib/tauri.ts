@@ -974,7 +974,7 @@ type ActivityWire = Omit<ActivityResponse, "refinement"> & {
 
 export async function getActivity(): Promise<ActivityResponse> {
   // A flat generic keeps `get_activity` visible to the command scanners in
-  // reviewCommandContract.test.ts and preview/mocks/live-invoke.test.ts.
+  // reviewCommandContract.test.ts and tooling/preview/mocks/live-invoke.test.ts.
   const response = await invoke<ActivityWire>("get_activity");
   // The browser preview proxies the daemon's raw JSON, so a daemon from
   // before `refinement` existed sends none. The app's Rust client already

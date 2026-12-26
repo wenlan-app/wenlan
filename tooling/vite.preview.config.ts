@@ -3,7 +3,7 @@ import { pdfAssets } from "./vite.pdf";
 // Browser rendering of the app with Tauri APIs shimmed.
 // Run: pnpm exec vite --config tooling/vite.preview.config.ts
 //   http://localhost:1421/          — live app (invoke → daemon on :7878)
-//   http://localhost:1421/preview/  — fixture harness (citation states)
+//   http://localhost:1421/tooling/preview/  — fixture harness (citation states)
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -81,7 +81,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@tauri-apps/api/core": mock("../preview/mocks/core.ts"),
+      "@tauri-apps/api/core": mock("./preview/mocks/core.ts"),
       "@tauri-apps/plugin-shell": mock("../src/web/shell.ts"),
       "@tauri-apps/api/event": stubs,
       "@tauri-apps/api/app": stubs,

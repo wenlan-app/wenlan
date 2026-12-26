@@ -6,8 +6,11 @@
 #
 #   scripts/dev-channel.sh install      one time: save how stable is set up,
 #                                       add the watcher, run the first update
-#   scripts/dev-channel.sh update       build main if it moved, back up, swap
-#                                       in, health check, roll back on failure
+#   scripts/dev-channel.sh update       once a day: build main if it moved, back
+#                                       up, swap in, health check, roll back
+#                                       on failure
+#   scripts/dev-channel.sh swap         don't wait for tomorrow: put main in on
+#                                       the watcher's next round (minutes)
 #   scripts/dev-channel.sh status       which build is live, and what changed
 #   scripts/dev-channel.sh stable       go back to the installed app's build
 #                                       and remove the watcher
@@ -38,6 +41,12 @@
 # same version and neither restarts the daemon nor relinks ~/.wenlan/bin. When
 # the app updates to a newer release before main's next build, the app wins
 # for a few minutes and the next `update` takes the service back.
+#
+# Once a day: every swap restarts Wenlan and drops its on-device model, which only
+# loads again once the Mac is quiet, so swapping on every merge kept page writing
+# from ever running. The first round after midnight swaps; later merges wait for
+# the next day or for `swap`. `touch ~/.wenlan-dev/swap-every-merge` brings back a
+# swap per merge.
 #
 # Healthy means: /api/health answers AND the process listening on the port is
 # this build's own wenlan-server. The version string alone cannot tell a
@@ -588,12 +597,29 @@ start_live_again() {
   if [[ -n $live && -d $BUILDS/$live ]]; then start_from "$BUILDS/$live"; else stable_restore_files; fi
 }
 
+# Today's swap was already made (or tried and rolled back) and nobody asked for another.
+swapped_today() {
+  [[ ! -e $DEV_ROOT/swap-every-merge && ! -e $DEV_ROOT/swap-now && ! -e $DEV_ROOT/swap-taken ]] \
+    && [[ $(tail -1 "$DEV_ROOT/changes.log" 2>/dev/null) == "$(date +%Y-%m-%d) "* ]]
+}
+
+# Leaves a note for the watcher instead of swapping here: its rounds take minutes, and
+# a caller may run where ps or launchctl cannot.
+cmd_swap() {
+  [[ -d $STABLE ]] || die "run 'install' first"
+  [[ -f $HOME/Library/LaunchAgents/$WATCH_LABEL.plist ]] || die "the watcher is off; run 'install' first"
+  touch "$DEV_ROOT/swap-now"
+  say "main goes live on the watcher's next round (every 5 minutes, plus the build); see 'status'"
+}
+
 cmd_update() {
   require_macos
   require_tools
   lock
   [[ -d $STABLE ]] || die "run 'install' first"
   ensure_src
+  # Claimed before main is read: one asked for during this run waits for the next round.
+  [[ ! -e $DEV_ROOT/swap-now ]] || mv -f "$DEV_ROOT/swap-now" "$DEV_ROOT/swap-taken"
   git -C "$SRC" fetch --quiet origin main
   local sha short live previous force=${1:-} rc=0
   sha=$(git -C "$SRC" rev-parse origin/main)
@@ -603,11 +629,16 @@ cmd_update() {
   if [[ -f $DEV_ROOT/failed-$short && $force != --force ]]; then
     # Main's head failed before: do not try it again, but keep the live build
     # serving (the app or a reboot may have replaced it).
+    rm -f "$DEV_ROOT/swap-taken"
     [[ -n $live ]] || exit 0
+    short=$live
+    sha=$live
+  elif [[ -n $live && $live != "$short" && $force != --force ]] && swapped_today; then
     short=$live
     sha=$live
   fi
   if [[ $live == "$short" && $force != --force ]]; then
+    rm -f "$DEV_ROOT/swap-taken"
     # Main has not moved. Take the service back if something replaced it.
     local got
     got=$(listener_exe) || rc=$?
@@ -665,13 +696,14 @@ cmd_update() {
   if wait_served_by "$BUILDS/$short/wenlan-server"; then
     if [[ -n $live && $live != "$short" ]]; then ln -sfn "$BUILDS/$live" "$BUILDS/previous"; fi
     ln -sfn "$BUILDS/$short" "$BUILDS/current"
-    rm -f "$DEV_ROOT/failed-$short"
+    rm -f "$DEV_ROOT/failed-$short" "$DEV_ROOT/swap-taken"
     local what
     what=$(git -C "$SRC" log -1 --format=%s "$sha")
     if [[ -n $live && $live != "$short" ]] && git -C "$SRC" cat-file -e "$live" 2>/dev/null; then
       what=$(git -C "$SRC" log --format='%s' "$live..$sha" | sed -n 1,3p | paste -sd ';' -)
     fi
-    echo "$(date '+%Y-%m-%d %H:%M') $short $what" >>"$DEV_ROOT/changes.log"
+    # Taking the service back is not a new build and doesn't use up today's swap.
+    [[ $live == "$short" ]] || echo "$(date '+%Y-%m-%d %H:%M') $short $what" >>"$DEV_ROOT/changes.log"
     say "live on main $short"
     notify "Now on main: $what"
     prune_builds "$short" "$(link_name previous)"
@@ -700,6 +732,8 @@ cmd_update() {
     die "port $PORT was taken by $other during the swap; will retry"
   fi
   touch "$DEV_ROOT/failed-$short"
+  rm -f "$DEV_ROOT/swap-taken"
+  [[ $live == "$short" ]] || echo "$(date '+%Y-%m-%d %H:%M') $short did not start; went back" >>"$DEV_ROOT/changes.log"
   say "main $short did not come up healthy; rolling back"
   rc=0; stop_service "$BUILDS/$short/wenlan" || rc=$?
   [[ $rc -eq 0 ]] || die "main $short failed and will not stop; data left as is and Wenlan may be off. Run 'stable' or look at $LOG"
@@ -840,7 +874,7 @@ cmd_install() {
 PLIST
   launchctl bootout "gui/$(uid)/$WATCH_LABEL" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$(uid)" "$plist"
-  say "watcher on: checks main every 5 minutes"
+  say "watcher on: checks every 5 minutes, puts main in once a day"
 }
 
 cmd_stable() {
@@ -879,6 +913,11 @@ cmd_status() {
     echo "watcher: on"
   else
     echo "watcher: off"
+  fi
+  if [[ -e $DEV_ROOT/swap-now || -e $DEV_ROOT/swap-taken ]]; then
+    echo "next build: asked for, on the watcher's next round"
+  elif swapped_today; then
+    echo "next build: after midnight, or now with 'swap'"
   fi
   ls "$DEV_ROOT" 2>/dev/null | sed -n 's/^failed-/not retried until main moves: /p'
   if [[ -s $DEV_ROOT/low-disk ]]; then echo "builds paused: $(cat "$DEV_ROOT/low-disk")"; fi
@@ -1325,7 +1364,7 @@ cmd_release_check() {
     || die "cannot tell which commit main's build is; run update first"
   git -C "$SRC" fetch --quiet --tags origin main
   (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$sha") \
-    || die "this Mac's build (${sha:0:8}) is behind main; wait for the next update"
+    || die "this Mac's build (${sha:0:8}) is behind main; run 'swap' and wait until 'status' shows main live"
   last="v$(git -C "$SRC" show origin/main:version.txt)"
   out=$(mktemp -d "$DEV_ROOT/product-check/release-$last.XXXXXX")
   check_scripts "$sha" "$out/check/scripts" || die "main's build has no $missing"
@@ -1424,6 +1463,7 @@ case "${1:-}" in
     fi
     exit "$rc"
     ;;
+  swap) cmd_swap ;;
   status) cmd_status ;;
   stable) cmd_stable ;;
   try) shift; cmd_try "$@" ;;
@@ -1433,5 +1473,5 @@ case "${1:-}" in
   cleanup) cmd_cleanup ;;
   nightly) cmd_nightly ;;
   release-check) cmd_release_check ;;
-  *) sed -n '4,27p' "$0"; exit 2 ;;
+  *) sed -n '4,30p' "$0"; exit 2 ;;
 esac

@@ -1,6 +1,6 @@
 # Steep（沉澱）：讓知識持續可用
 
-[English](steep.md) · [繁體中文](steep.zh-Hant.md) · [回到 README](../README.zh-Hant.md#持續更新知識並保留歷史)
+[English](steep.md) · [繁體中文](steep.zh-Hant.md) · [回到 README](readme/README.zh-Hant.md#持續更新知識並保留歷史)
 
 沉澱（Steep）是文瀾讓知識持續可用的整套流程。新素材、來源變更或你提出的整理目標，都可能需要更新相關記憶、頁面、資料夾、主題與關係；實際更新哪些，依據需求而定。來源、審核保護與歷史紀錄都會一併保留，讓後續工作能延續先前累積的理解。
 

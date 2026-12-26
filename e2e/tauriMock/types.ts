@@ -78,7 +78,7 @@ export type InstallTauriMockOptions = {
   readonly localStorage?: Readonly<Record<string, string>>;
   readonly pageScenario?: TauriMockPageScenario;
   readonly skillDirectory?: Pick<HeldSkillList, "pluginSkills" | "connectors"> & { skills: HeldSkill[] };
-  readonly rulesSetup?: import("../../preview/rulesSetupFixture").RulesSetupState;
+  readonly rulesSetup?: import("../../tooling/preview/rulesSetupFixture").RulesSetupState;
 };
 
 export type BrowserErrorCapture = {
