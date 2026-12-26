@@ -113,6 +113,32 @@ impl MemoryDB {
         .await
     }
 
+    /// The other Spaces that hold any part of one of `ids`, by id.
+    pub(crate) async fn other_spaces_of_sources(
+        &self,
+        ids: &[String],
+        page_scope: &ReadScope,
+    ) -> Result<Vec<(String, Option<String>)>, WenlanError> {
+        let Some(space) = page_scope.stored_space() else {
+            return Ok(Vec::new());
+        };
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT DISTINCT value, m.space FROM json_each(?1)
+                 JOIN memories m ON m.source_id = value OR m.id = value
+                 WHERE COALESCE(m.space, ?3) <> ?2",
+                libsql::params![serde_json::to_string(ids)?, space, UNFILED_SPACE_ID],
+            )
+            .await
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(sql)? {
+            out.push((row.get(0).map_err(sql)?, row.get(1).map_err(sql)?));
+        }
+        Ok(out)
+    }
+
     /// Those of `ids` that an earlier version of the page linked and that are
     /// still saved, in any Space. A deleted or forgotten source is not one.
     pub async fn earlier_page_sources(

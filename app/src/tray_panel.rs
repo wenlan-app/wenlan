@@ -67,6 +67,7 @@ pub enum TrayPanelTarget {
     },
     Review,
     Search,
+    Memories,
 }
 
 /// The daemon as the tray icon sees it.
@@ -244,6 +245,7 @@ fn browser_target(
         TrayPanelTarget::Page { page_id } => format!("page/{page_id}").parse().map(Some),
         TrayPanelTarget::Review => Ok(Some(OpenTarget::Review)),
         TrayPanelTarget::Search => Ok(Some(OpenTarget::Search)),
+        TrayPanelTarget::Memories => Ok(Some(OpenTarget::Memories)),
     }
 }
 

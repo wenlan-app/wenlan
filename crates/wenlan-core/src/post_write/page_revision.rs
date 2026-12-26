@@ -203,8 +203,37 @@ async fn check_steep_card_citations(
     body: &str,
     source_ids: &[String],
     scope: &crate::read_scope::ReadScope,
+    page: &crate::pages::Page,
 ) -> Result<(Option<String>, Vec<crate::db::CitationSourceSnapshot>), WenlanError> {
-    match crate::citations::check_write_citations(db, body, source_ids, scope).await? {
+    // Every source it was written from counts, cited or not.
+    let outside = crate::citations::SourcesOutside::read(db, page, source_ids).await?;
+    if !outside.allowed {
+        return Err(WenlanError::Conflict(
+            crate::citations::OTHERS_READ_THE_PAGE.into(),
+        ));
+    }
+    // A rewrite keeps no sentence as it stood: each one is checked. Its source
+    // may be in another Space, as it may when the rewrite is written.
+    let page = crate::citations::PageAsItStands {
+        body: "",
+        citations: &[],
+        source_ids: &page.source_memory_ids,
+        earlier: &[],
+        other_spaces: Some(crate::citations::OtherSpaces {
+            page: &page.id,
+            space: page.space.as_deref(),
+        }),
+    };
+    let checked = crate::citations::check_write_citations_keeping(
+        db,
+        body,
+        source_ids,
+        scope,
+        Some(page),
+        false,
+    )
+    .await?;
+    match checked {
         Ok(crate::citations::WriteCitations::Checked {
             body: checked_body,
             citations_json,
@@ -330,7 +359,8 @@ pub(super) async fn accept_page_revision_card_with_edit(
         }
         let numbered = &source_memory_ids[..steep_sources.numbered];
         let (original_json, original_snapshots) =
-            check_steep_card_citations(db, staged_content, numbered, &citation_scope).await?;
+            check_steep_card_citations(db, staged_content, numbered, &citation_scope, &current)
+                .await?;
         let original: Vec<wenlan_types::pages::PageCitation> = original_json
             .as_deref()
             .map(serde_json::from_str)
@@ -350,7 +380,8 @@ pub(super) async fn accept_page_revision_card_with_edit(
         }
         if edit.is_some() {
             let (json, snapshots) =
-                check_steep_card_citations(db, &card.content, numbered, &citation_scope).await?;
+                check_steep_card_citations(db, &card.content, numbered, &citation_scope, &current)
+                    .await?;
             citation_snapshots = snapshots;
             json
         } else {

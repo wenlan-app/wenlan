@@ -2050,6 +2050,8 @@ export const DEFAULTS: Record<string, unknown> = {
   get_telemetry_status: { enabled: false, available: false, pending_operations: 0 },
   set_telemetry_enabled: { enabled: false, available: false, pending_operations: 0 },
   get_open_in: null,
+  // Only the desktop app holds global shortcuts.
+  global_shortcut_status: { active: [], unavailable: [] },
   set_open_in: null,
   // Shapes below mirror src/lib/tauri.ts exactly. A stub that returns null or the
   // wrong keys where the Rust command returns a struct doesn't just render empty —
