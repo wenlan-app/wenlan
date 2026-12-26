@@ -276,7 +276,6 @@ jobs:
               - '.github/workflows/ci.yml'
             app:
               - 'app/**'
-              - 'vendor/tauri-plugin-updater/**'
               - 'src/**'
               - 'e2e/**'
               - 'preview/**'
@@ -354,12 +353,11 @@ jobs:
             # breaks the app fails the PR, not the macOS main push after it.
             app-rust:
               - 'app/**'
-              - 'vendor/tauri-plugin-updater/**'
               - 'crates/wenlan-types/**'
               - 'crates/wenlan-core/**'
               - 'crates/wenlan-remote-link/**'
               # app/src/agent_skills_bundle.rs include_str!s these skill files.
-              - 'plugin-agents/skills/**'
+              - 'tooling/plugin-agents/skills/**'
               - 'scripts/setup-linux-app-deps.sh'
               - 'scripts/ci-apt-prepare.sh'
               - 'Cargo.toml'
@@ -423,11 +421,11 @@ jobs:
               - 'plugin-codex/**'
               # Host-neutral Agent Skills for other AI tools, generated from
               # plugin/skills; the Rust bundle embeds them for the app.
-              - 'plugin-agents/**'
+              - 'tooling/plugin-agents/**'
               - 'app/src/agent_skills_bundle.rs'
               # Text-only edition for the Claude plugin directory, generated
               # from the Agent Skills set.
-              - 'plugin-directory/**'
+              - 'tooling/plugin-directory/**'
               - 'app/icons/128x128.png'
               - '.agents/plugins/**'
               # The Claude marketplace is contract-checked too; without this
@@ -1102,7 +1100,7 @@ jobs:
               - 'crates/wenlan-types/Cargo.toml'
               - 'crates/wenlan-types/build.rs'
               # The vendored updater's native launch tests run on Windows here.
-              - 'vendor/tauri-plugin-updater/**'
+              - 'app/vendor/tauri-plugin-updater/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'

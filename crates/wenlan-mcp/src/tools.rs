@@ -11174,7 +11174,7 @@ mod tests {
         let mut stack: Vec<std::path::PathBuf> = [
             "plugin/skills",
             "plugin-codex/skills",
-            "plugin-agents/skills",
+            "tooling/plugin-agents/skills",
         ]
         .iter()
         .map(|dir| root.join(dir))
