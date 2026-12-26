@@ -195,10 +195,14 @@ def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--attempt", type=int, help="judge this attempt, not the newest one")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    run = json.loads(_gh("api", f"repos/{args.repo}/actions/runs/{args.run_id}"))
+    path = f"repos/{args.repo}/actions/runs/{args.run_id}"
+    if args.attempt:
+        path += f"/attempts/{args.attempt}"
+    run = json.loads(_gh("api", path))
     event, attempt = run["event"], int(run["run_attempt"])
     if run.get("conclusion") not in ("failure", "cancelled"):
         print(f"run {args.run_id} concluded {run.get('conclusion')}; nothing to retry")

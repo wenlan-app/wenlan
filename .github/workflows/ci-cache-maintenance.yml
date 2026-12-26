@@ -55,7 +55,8 @@ jobs:
           kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-test-Windows_NT-&per_page=1" --jq .total_count)
           # A manual run still going, or one started in the last 24 hours
           # (it failed to save, or someone is on it), means wait: no loop of
-          # full CI runs every 6 hours.
+          # full CI runs every 6 hours. nightly-full-test.yml usually counts as
+          # that run and saves the cache too, so this only steps in without it.
           since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           recent=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
             --jq "[.workflow_runs[] | select(.status != \"completed\" or .created_at >= \"$since\")] | length")

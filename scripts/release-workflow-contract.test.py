@@ -1911,7 +1911,7 @@ def trusted_candidate_gate_violations(
         not in matrix_body[
             matrix_body.find(trusted_branch) : matrix_body.find(lookalike_branch)
         ]
-        or "include=\"${macos},${windows}\""
+        or "include=\"$windows\""
         not in matrix_body[matrix_body.find(lookalike_branch) :]
     ):
         violations.append("trusted candidate matrix is not fail-closed against lookalike branches")

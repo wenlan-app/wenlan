@@ -303,8 +303,8 @@ def _source_run(
 
 BASE_PROOF_JOB = "release base main CI proof"
 # A lane only the complete matrix runs on a Release PR: present and green means
-# the candidate ran its own platform tests instead of omitting them.
-FULL_MATRIX_EVIDENCE_JOB = "macos-nextest archive"
+# the candidate ran its own tests instead of omitting them.
+FULL_MATRIX_EVIDENCE_JOB = "linux-nextest archive"
 MAX_JOB_PAGES = 5
 
 

@@ -1,4 +1,6 @@
 name: CI
+# nightly-full-test.yml reads this name.
+run-name: ${{ github.event_name == 'workflow_dispatch' && !inputs.macos && 'CI without Macs' || '' }}
 
 on:
   push:
@@ -14,6 +16,12 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Run the macOS jobs too (off = every Linux and Windows job only)
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   actions: read
@@ -21,8 +29,9 @@ permissions:
 
 concurrency:
   # A manual run on main (cache maintenance rebuilding the Windows cache) has
-  # its own group, so it never cancels a pending main push run.
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
+  # its own group, so it never cancels a pending main push run. One without the
+  # macOS tests has another, so it never waits for the nightly one or replaces it.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.macos && '-dispatch' || '-dispatch-no-macos') || '' }}
   # PRs: cancel superseded pushes to save runner time. main: never cancel
   # a started run. GitHub still drops a waiting one when the next PR lands, so
   # each main run tests the whole tree on Linux (scripts/ci_test_plan.py). The L6 eval canary has its
@@ -98,12 +107,13 @@ jobs:
       # only for platform-owned macOS and Windows behavior.
       test-matrix: ${{ steps.matrix.outputs.json }}
       # Hosted macOS runs at most five jobs at once and its arm64 pool is
-      # often short. Ordinary PR pushes and the merge queue never run macOS:
-      # the main push after merge runs every macOS job, and a break found
-      # there is fixed forward before the release. PR pushes and the queue run
+      # often short. Only a manual run has macOS tests: the one started each
+      # night on main (nightly-full-test.yml), which a release then needs
+      # (scripts/mac_tests_proof.py). A Release PR only builds the macOS
+      # download and checks that it starts. PR pushes and the queue run
       # Windows only when a file that woke its filters is native code
       # (scripts/ci_native_lane.py). `conclusion` requires every lane that is
-      # allowed. Release-please, main push and manual runs keep both.
+      # allowed. Release-please, main push and manual runs keep Windows.
       macos-allowed: ${{ steps.macos-lane.outputs.allowed }}
       windows-allowed: ${{ steps.windows-lane.outputs.allowed }}
       mcp-platform-os: ${{ steps.native-os.outputs.mcp-platform-os }}
@@ -349,7 +359,7 @@ jobs:
             # The desktop app's Rust and every workspace crate it compiles
             # against. app-linux-compile builds the app and its tests on
             # Linux from these, so a change to a shared type or to core that
-            # breaks the app fails the PR, not the macOS main push after it.
+            # breaks the app fails the PR, not a run after the merge.
             app-rust:
               - 'app/**'
               - 'crates/wenlan-types/**'
@@ -1223,6 +1233,7 @@ jobs:
       # requires its own filter.
       - id: macos-lane
         env:
+          MACOS_INPUT: ${{ inputs.macos }}
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
           FILES_MACOS: ${{ steps.filter.outputs.macos_files }}
@@ -1239,7 +1250,7 @@ jobs:
           FILES_MACOS_ARCHIVE_CONTRACT: ${{ steps.filter.outputs['macos-archive-contract_files'] }}
         run: |
           python3 scripts/ci_native_lane.py --platform macos \
-            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" \
+            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" --macos-input "$MACOS_INPUT" \
             --files-json "$FILES_MACOS" --files-json "$FILES_WINDOWS" --files-json "$FILES_APP" --files-json "$FILES_NATIVE_CONTRACTS" --files-json "$FILES_MACOS_M4" --files-json "$FILES_M5_PLATFORM" --files-json "$FILES_NEXTEST_CONFIG" --files-json "$FILES_RELEASE_PREFLIGHT" --files-json "$FILES_RELEASE_CONTRACT" --files-json "$FILES_MCP_PLATFORM" --files-json "$FILES_WORKSPACE_PLATFORM" --files-json "$FILES_MACOS_ARCHIVE_CONTRACT" \
             --github-output "$GITHUB_OUTPUT"
       - id: windows-lane
@@ -1265,6 +1276,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
       - id: darwin-preflight-lane
         env:
+          MACOS_INPUT: ${{ inputs.macos }}
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
           FILES_MACOS: ${{ steps.filter.outputs.macos_files }}
@@ -1281,7 +1293,7 @@ jobs:
           FILES_MACOS_ARCHIVE_CONTRACT: ${{ steps.filter.outputs['macos-archive-contract_files'] }}
         run: |
           python3 scripts/ci_native_lane.py --platform darwin-preflight \
-            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" \
+            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" --macos-input "$MACOS_INPUT" \
             --files-json "$FILES_MACOS" --files-json "$FILES_WINDOWS" --files-json "$FILES_APP" --files-json "$FILES_NATIVE_CONTRACTS" --files-json "$FILES_MACOS_M4" --files-json "$FILES_M5_PLATFORM" --files-json "$FILES_NEXTEST_CONFIG" --files-json "$FILES_RELEASE_PREFLIGHT" --files-json "$FILES_RELEASE_CONTRACT" --files-json "$FILES_MCP_PLATFORM" --files-json "$FILES_WORKSPACE_PLATFORM" --files-json "$FILES_MACOS_ARCHIVE_CONTRACT" \
             --github-output "$GITHUB_OUTPUT"
       - id: native-os
@@ -1303,10 +1315,10 @@ jobs:
           echo "native-contracts-os=$contracts" >> "$GITHUB_OUTPUT"
       - id: matrix
         run: |
-          macos='{"os":"macos-15","label":"macos-15"}'
+          # No macOS leg: its own jobs run the macOS tests (macos-allowed).
           windows='{"os":"windows-2022","label":"windows-2022"}'
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            include="${macos},${windows}"
+            include="$windows"
           elif [ "${{ steps.release-candidate-trust.outputs.trusted-release-candidate }}" = "true" ]; then
             # Exact-base main CI plus the four shipped-target release preflights
             # retain the product proof. Release-managed plugin/npm/docs checks
@@ -1315,34 +1327,15 @@ jobs:
           elif [ "${{ startsWith(github.head_ref, 'release-please--branches--') }}" = "true" ]; then
             # A same-looking but untrusted branch must get more work, never a
             # security-sensitive skip.
-            include="${macos},${windows}"
-          elif [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ steps.filter.outputs.macos }}" = "true" ] && [ "${{ steps.filter.outputs.windows }}" = "true" ]; then
-            # Main keeps the historical native backstop for raw platform
-            # owners. PRs below use only direct macOS owners so an archive-
-            # owned change cannot allocate an otherwise empty macOS runner.
-            include="${macos},${windows}"
-          elif [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ steps.filter.outputs.macos }}" = "true" ]; then
-            include="$macos"
-          elif [ "${{ steps.filter.outputs.m5-platform }}" = "true" ] || [ "${{ steps.filter.outputs.nextest-config }}" = "true" ]; then
-            if [ "${{ steps.filter.outputs.windows }}" = "true" ]; then
-              include="${macos},${windows}"
-            else
-              include="$macos"
-            fi
+            include="$windows"
           elif [ "${{ steps.filter.outputs.windows }}" = "true" ]; then
             include="$windows"
           else
             include=""
           fi
-          if [ "${{ steps.macos-lane.outputs.allowed }}" != "true" ]; then
-            # PR pushes and the merge queue: the main push owns macOS (see macos-allowed).
-            include="${include//${macos},/}"
-            include="${include//${macos}/}"
-          fi
           if [ "${{ steps.windows-lane.outputs.allowed }}" != "true" ]; then
             # PR pushes and queue entries without native code (see windows-allowed).
-            include="${include//,${windows}/}"
-            include="${include//${windows}/}"
+            include=""
           fi
           echo "json={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
           if [ -n "$include" ]; then
@@ -1883,7 +1876,8 @@ jobs:
     # every test passed.
     timeout-minutes: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--branches--') && 35 || 60 }}
     strategy:
-      fail-fast: true
+      # A manual run goes on when one job got no machine (scripts/mac_tests_proof.py).
+      fail-fast: ${{ github.event_name != 'workflow_dispatch' }}
       matrix:
         partition: [slice:1/3, slice:2/3, slice:3/3]
     env:
@@ -1943,9 +1937,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Pull requests keep a hard wall-clock budget. Windows needs the full
     # backstop because its Vulkan/native bootstrap plus integration suite can
-    # exceed 30 minutes on a cold hosted runner. macOS's broad no-feature
-    # suite moved to the build-once archive fanout, leaving only bounded direct
-    # feature/compile controls here. Windows on main gets 90 minutes so a
+    # exceed 30 minutes on a cold hosted runner. Windows on main gets 90 minutes so a
     # build with no cache still finishes and saves one for PRs and the queue.
     timeout-minutes: ${{ matrix.os == 'windows-2022' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 90 || (matrix.os == 'windows-2022' || github.event_name != 'pull_request') && 60 || 30 }}
     strategy:
@@ -1991,12 +1983,6 @@ jobs:
             Out-File -FilePath $env:GITHUB_ENV -Append
           "RUSTFLAGS=-C linker=$lld -C linker-flavor=lld-link" |
             Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Select compatible macOS OpenSSL
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          bash scripts/setup-macos-openssl.test.sh
-          bash scripts/setup-macos-openssl.sh
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         id: rust-cache
         with:
@@ -2113,15 +2099,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/download-run-artifact.sh "$GITHUB_RUN_ID" "fastembed-bge-base-en-v1.5-q-v3-portable-${GITHUB_RUN_ID}" .fastembed_cache
-      # Workspace lib tests skipped on Windows — Linux + macOS catch the
+      # Workspace lib tests skipped on Windows — Linux catches the
       # same cross-platform unit logic in ~5-15min vs 25min on Windows.
       # Windows-specific behavior (paths, mcp_add, schtasks) is covered
       # by the Windows CLI/server integration step + the schtasks install
       # round-trip E2E further down.
       - name: M5 bench platform controls
-        if: "(matrix.os == 'macos-15' || matrix.os == 'windows-2022') && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.m5-platform == 'true')"
-        # The cfg(unix) retarget control executes on macOS and compiles out on
-        # Windows; eval-harness is required for the target's exporter tests.
+        if: "matrix.os == 'windows-2022' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.m5-platform == 'true')"
+        # eval-harness is required for the target's exporter tests.
         run: cargo nextest run -p wenlan-core --features eval-harness --test m5_bench
       - name: Page lint scale gate (Windows functional)
         if: matrix.os == 'windows-2022' && (github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.windows-lint == 'true')
@@ -2341,9 +2326,10 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       # Exact mirror of whether this OS appears in the behavioral test matrix.
       # When true, that job owns the Cargo proof and reuses its target directory.
-      TEST_OWNS_PLATFORM: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (matrix.os == 'macos-15' && (needs.detect-changes.outputs.macos == 'true' || needs.detect-changes.outputs.workspace-platform == 'true')) || (matrix.os == 'windows-2022' && needs.detect-changes.outputs.windows == 'true') }}
+      TEST_OWNS_PLATFORM: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (matrix.os == 'windows-2022' && needs.detect-changes.outputs.windows == 'true') }}
     strategy:
-      fail-fast: true
+      # A manual run goes on when one job got no machine (scripts/mac_tests_proof.py).
+      fail-fast: ${{ github.event_name != 'workflow_dispatch' }}
       matrix:
         # Native lanes follow macos-allowed and windows-allowed.
         os: ${{ fromJSON(needs.detect-changes.outputs.mcp-platform-os) }}
@@ -3795,11 +3781,11 @@ jobs:
       - name: Build + verify fixture-only Review app
         run: pnpm review:build && pnpm review:verify
 
-  # The macOS app-check runs only on the main push, so until 2026-12-10 a
+  # The macOS app-check never runs before a merge, so until 2026-12-10 a
   # change to a crate the app compiles against could pass the PR and the
   # merge queue and break main for a day (#1563 -> #1597). This compiles the
   # app and its tests on Linux in every run (Linux code paths only; macOS and
-  # Windows cfg code still compiles only in app-check after merge). On main it also keeps the cache
+  # Windows cfg code still compiles only in the nightly app-check). On main it also keeps the cache
   # warm that PR and queue runs restore.
   app-linux-compile:
     name: app-linux-compile
