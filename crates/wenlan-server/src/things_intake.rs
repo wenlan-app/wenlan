@@ -1401,7 +1401,15 @@ pub async fn tidy_thing(
             retrieval_cue: None,
             said: None,
         };
-        let id = match writer.write(request, false).await {
+        let ids: Vec<String> = old.iter().map(|item| item.id.clone()).collect();
+        let still_open = match db.all_open_questions(&ids).await {
+            Ok(open) => open,
+            Err(error) => {
+                tracing::warn!("[things] a tidy of {thing_id} was not written: {error}");
+                continue;
+            }
+        };
+        let id = match writer.write(request, still_open).await {
             Ok(id) => id,
             Err(error) => {
                 tracing::warn!("[things] a tidy of {thing_id} was not written: {error}");
@@ -1756,7 +1764,14 @@ pub async fn run_old_memory_pass(
                 retrieval_cue: None,
                 said: None,
             };
-            let id = match writer.write(request, false).await {
+            let still_open = match db.all_open_questions(std::slice::from_ref(&old.id)).await {
+                Ok(open) => open,
+                Err(error) => {
+                    tracing::warn!("[things] an old memory was not said again: {error}");
+                    continue;
+                }
+            };
+            let id = match writer.write(request, still_open).await {
                 Ok(id) => id,
                 Err(error) => {
                     tracing::warn!("[things] an old memory was not said again: {error}");

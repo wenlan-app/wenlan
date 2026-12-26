@@ -565,6 +565,21 @@ async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forg
     assert!(facts[0].fact.contains("Windows SDK"));
     assert_eq!(facts[0].source.link, "wenlan://memory/mem_sidecar");
 
+    // One that only says what the person asked is not remembered as so.
+    {
+        let conn = db.test_primary_session().await;
+        let mark = "UPDATE memories SET is_open_question = 1 WHERE source_id = 'mem_sidecar'";
+        conn.execute(mark, ()).await.unwrap();
+    }
+    let none = HashSet::new();
+    let facts = fact_context(&db, prompt, &work, &none, PLUMBING, FACTS_PER_PROMPT).await;
+    assert!(facts.unwrap().is_empty());
+    // An edit makes it what the person says.
+    let said = "The sidecar build fails on Windows runners without the Windows SDK.";
+    db.update_memory("mem_sidecar", said).await.unwrap();
+    let facts = fact_context(&db, prompt, &work, &none, PLUMBING, FACTS_PER_PROMPT).await;
+    assert_eq!(facts.unwrap().len(), 1);
+
     // A memory already handed out in the same answer is not given twice.
     let shown: HashSet<String> = ["mem_sidecar".to_string()].into();
     assert!(

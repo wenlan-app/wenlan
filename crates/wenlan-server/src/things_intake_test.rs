@@ -4139,6 +4139,46 @@ async fn a_night_question_stays_recallable_but_out_of_automatic_new_page_input()
     assert!(!ids.contains(&follow_up.as_str()));
 }
 
+/// Two open questions a night merges are still a question (UX-FIND-11).
+#[tokio::test]
+async fn ux_find_11_a_merge_of_two_open_questions_stays_open() {
+    let (db, writer, _dir) = daemon_db().await;
+    let (thing, found) = thing_for_links(&db, &["does tram 28 run at night?"]).await;
+    let night = Scripted::new(&[
+        r#"{"points": [
+        {"text": "Does tram 28 run at night?", "settled": false, "from": "C0"},
+        {"text": "Does tram 28 run all night?", "settled": false, "from": "C0"}
+    ]}"#,
+        r#"{"changes": [
+        {"do": "merge", "memories": ["M0", "M1"], "text": "Does tram 28 run at night?"}
+    ]}"#,
+    ]);
+    let due = db
+        .things_to_dream(chrono::Utc::now().timestamp(), 10)
+        .await
+        .unwrap();
+    let facts = no_teams();
+    dream_with(
+        &db,
+        &due,
+        &found,
+        night.as_ref(),
+        "English",
+        &writer,
+        None,
+        &facts,
+        12345,
+    )
+    .await
+    .unwrap();
+    let points = db.dream_points(&thing).await.unwrap();
+    assert_eq!(points.len(), 1, "{points:?}");
+    assert!(db
+        .all_open_questions(&[points[0].id.clone()])
+        .await
+        .unwrap());
+}
+
 /// Open answers from a real night stay visible on the thing and out of
 /// automatic page input; Undo removes the night and restores its prior status.
 #[tokio::test]

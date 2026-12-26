@@ -66,6 +66,9 @@ pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult
                     .to_string()
             });
         push_day(&mut output, day.as_deref(), result.waiting_for_update);
+        if result.open_question {
+            output.push_str(" (open question)");
+        }
         output.push('\n');
     }
     output
@@ -89,6 +92,7 @@ mod tests {
     pub(super) fn page(title: &str, source_id: &str) -> SearchResult {
         SearchResult {
             waiting_for_update: false,
+            open_question: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -147,6 +151,17 @@ mod tests {
         assert_eq!(
             format_search_titles(&[old, waiting]),
             "Positioning (2025-11-16)\nPositioning (2025-11-16, waiting for an update)\n"
+        );
+    }
+
+    #[test]
+    fn ux_find_11_a_title_says_it_is_only_a_question() {
+        let mut asked = page("Tram 28 at night", "mem_1");
+        asked.last_modified = 1_763_294_400;
+        asked.open_question = true;
+        assert_eq!(
+            format_search_titles(&[asked]),
+            "Tram 28 at night (2025-11-16) (open question)\n"
         );
     }
 

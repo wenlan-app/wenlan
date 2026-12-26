@@ -96,6 +96,7 @@ pub async fn handle_get_memory_whole(
             return Ok(Json(MemoryWholeResponse {
                 memory: None,
                 on_hold: Some(reason.clone()),
+                open_question: false,
                 note: None,
             }));
         }
@@ -110,9 +111,15 @@ pub async fn handle_get_memory_whole(
         Some(row) => tool_note(row).await?,
         None => None,
     };
+    let open_question = !db
+        .open_questions_among(std::slice::from_ref(&id))
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .is_empty();
     Ok(Json(MemoryWholeResponse {
         memory: Some(memory),
         on_hold: None,
+        open_question,
         note,
     }))
 }

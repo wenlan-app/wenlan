@@ -62,7 +62,7 @@ fn unpaged_where(legacy_param: &str) -> String {
 
 // History is read once per selection batch, including records for memories
 // that have since been superseded or forgotten. Undo affects only its night.
-async fn legacy_questions(conn: &libsql::Connection) -> Result<String, WenlanError> {
+pub(super) async fn legacy_questions(conn: &libsql::Connection) -> Result<String, WenlanError> {
     let mut rows = conn
         .query(
             "SELECT seq, \

@@ -68,6 +68,7 @@ mod migrations_v004_v009;
 mod okf_concepts;
 mod old_search_words;
 mod onboarding_milestones;
+mod open_questions;
 pub mod originals;
 mod page_basis;
 pub mod page_chunks;
@@ -28512,6 +28513,7 @@ impl MemoryDB {
         };
         Ok(SearchResult {
             waiting_for_update: false,
+            open_question: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -33650,6 +33652,7 @@ impl MemoryDB {
 
             results.push(SearchResult {
                 waiting_for_update: false,
+                open_question: false,
                 on_hold: None,
                 matched_section: None,
                 basis: Vec::new(),
@@ -34209,6 +34212,7 @@ impl MemoryDB {
     fn search_result_from_summary(node: SummaryNode) -> SearchResult {
         SearchResult {
             waiting_for_update: false,
+            open_question: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -37386,6 +37390,7 @@ impl MemoryDB {
                     .execute(
                         "UPDATE memories
                          SET content = ?1, embedding = vector32(?2), word_count = ?3,
+                             is_open_question = 0,
                              authored_content = CASE
                                WHEN authored_content IS NOT NULL
                                  OR (source = 'memory' AND substr(source_id, 1, 7) = 'manual_')

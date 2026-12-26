@@ -629,3 +629,56 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     seen.sort();
     assert_eq!(seen, ["Pumps", "Tills"]);
 }
+
+/// UX-FIND-11: a search and a full read both say what was only asked.
+#[tokio::test]
+async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let doc = |id: &str, content: &str, asked: bool| wenlan_types::RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: content.into(),
+        content: content.into(),
+        last_modified: 100,
+        memory_type: Some("fact".into()),
+        metadata: asked
+            .then(|| ("_wenlan_is_open_question".to_string(), "true".to_string()))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    db.upsert_documents(vec![
+        doc("mem_asked", "Why does tram 28 stop at midnight?", true),
+        doc("mem_fact", "Tram 28 stops at the harbour.", false),
+    ])
+    .await
+    .unwrap();
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/memory/search")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"query": "tram 28", "limit": 10}"#))
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let found: wenlan_types::responses::SearchMemoryResponse =
+        serde_json::from_slice(&bytes).unwrap();
+    let mut marks: Vec<(&str, bool)> = found
+        .results
+        .iter()
+        .map(|hit| (hit.source_id.as_str(), hit.open_question))
+        .collect();
+    marks.sort();
+    assert_eq!(marks, [("mem_asked", true), ("mem_fact", false)]);
+
+    for (id, asked) in marks {
+        let uri = format!("/api/memory/{id}/whole");
+        let (status, whole): (StatusCode, wenlan_types::responses::MemoryWholeResponse) =
+            request_typed(&router, Method::GET, &uri, None).await;
+        assert_eq!((status, whole.open_question), (StatusCode::OK, asked));
+    }
+}

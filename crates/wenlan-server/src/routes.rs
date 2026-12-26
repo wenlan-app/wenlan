@@ -323,7 +323,10 @@ async fn handle_search_inner(
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     };
-    let results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
+    let mut results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
+    db.mark_open_questions(&mut results)
+        .await
+        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
 
     // Mark the caller seen (throttled, off the response path, never writes
     // trust or memory counts), so the Connections list shows a tool that only
