@@ -3,11 +3,16 @@ import { fileURLToPath } from "node:url";
 import { normalizePath } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 
-/** PDF.js loads these by filename. Bundle them so local PDFs work offline. */
+const pdfjs = (path: string) =>
+  normalizePath(fileURLToPath(new URL(`../node_modules/pdfjs-dist/${path}`, import.meta.url)));
+
+/** PDF.js loads these by filename. Bundle them so local PDFs work offline.
+ *  The QuickJS files are left out: only PDF.js's script sandbox loads them, and
+ *  the reader never runs a PDF's scripts. */
 export function pdfAssets() {
   return viteStaticCopy({
     targets: ["cmaps", "standard_fonts", "wasm"].map((name) => ({
-      src: normalizePath(fileURLToPath(new URL(`../node_modules/pdfjs-dist/${name}`, import.meta.url))),
+      src: [pdfjs(name), `!${pdfjs("wasm/quickjs-eval.*")}`],
       dest: "pdfjs",
     })),
   });
