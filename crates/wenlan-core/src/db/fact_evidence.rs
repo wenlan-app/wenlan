@@ -63,7 +63,10 @@ impl MemoryDB {
                 values.push(stem.to_string().into());
             }
             Some(stem) => {
-                from = "memories m JOIN memories_fts ON memories_fts.rowid = m.rowid";
+                // CROSS JOIN: the word index is read first. Left to choose, the
+                // database can go through every memory of a large Space instead,
+                // which took 50 times as long (2026-12-26, 2,434 memories).
+                from = "memories_fts CROSS JOIN memories m ON m.rowid = memories_fts.rowid";
                 conditions.push("memories_fts MATCH ?".to_string());
                 let forms: Vec<String> = word_forms(stem)
                     .iter()

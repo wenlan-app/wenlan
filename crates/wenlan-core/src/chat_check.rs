@@ -592,12 +592,20 @@ fn stems(text: &str) -> HashSet<String> {
     tokens(text).iter().map(|word| stem(word)).collect()
 }
 
-/// The words a hit shares with the prompt, without their endings.
+/// The words a hit shares with the prompt, without their endings. Longest
+/// first: those are the rarer ones, so the fewest have to be counted.
 fn shared_stems(prompt: &HashSet<String>, hit: &SearchResult) -> Vec<String> {
     let mut words = stems(&hit.content);
     words.extend(stems(&hit.title));
-    words.intersection(prompt).cloned().collect()
+    let mut shared: Vec<String> = words.intersection(prompt).cloned().collect();
+    shared.sort_by_key(|word| (std::cmp::Reverse(word.chars().count()), word.clone()));
+    shared
 }
+
+/// How long the words of one prompt may be counted. A long prompt can share
+/// hundreds with a memory; one not counted in time weighs nothing, so a fact
+/// may stay out, and those already picked still come.
+const WORD_COUNT_TIME: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The hits that pass [`NEAR_BAR`], in recall's order, one per memory, at most
 /// `max`. `None` when it can't be used: a small Space, or no search model.
@@ -624,6 +632,7 @@ async fn pick_near_facts<'a>(
         return Ok(None);
     };
     let prompt_stems = stems(prompt);
+    let started = std::time::Instant::now();
     let mut rarity: HashMap<String, f64> = HashMap::new();
     let mut picked = Vec::new();
     for hit in hits {
@@ -640,6 +649,9 @@ async fn pick_near_facts<'a>(
                 break;
             }
             if !rarity.contains_key(&word) {
+                if started.elapsed() >= WORD_COUNT_TIME {
+                    continue;
+                }
                 let holding = db.memories_holding(scope, Some(&word)).await?;
                 rarity.insert(word.clone(), word_rarity(memories, holding));
             }
