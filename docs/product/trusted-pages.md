@@ -39,7 +39,7 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 - Example 4 holds once Steep has run: until an AI tool has read the source, such
   a sentence says "source not checked yet". The nightly check answers as a
   careful reader would, so it does not show how well a real AI reads. Pages
-  written before this reading existed wait until you press Recheck.
+  last written before this reading existed wait until you press Recheck.
 - Examples 1 and 2 use a scripted stand-in for the AI in their tests. With a real
   AI, new pages were read by hand on a copy of a real library, not every night.
 - Odd pages are listed in the terminal and to AI tools, not in the app.

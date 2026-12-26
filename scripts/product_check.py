@@ -1693,19 +1693,54 @@ def cited_page(s, name, sentences):
     return mem.group(1), page_id.group(0)
 
 
-def read_answers(claim, backed):
+def read_answers(claim, backed, decision=""):
     """What a careful reader answers to a Steep claim's source checks: its own test
-    questions by their words, ours by `backed` (sentence -> does its source say it)."""
+    questions by their words, ours by `backed` (sentence -> does its source say it),
+    quoting the decision we saved, so a wrong source shown confirms nothing."""
     answers = []
     for check in claim.get("code_checks") or []:
         sentence, source = check["prompt"].split("SENTENCE:\n", 1)[1].split("\n\nSOURCE:\n", 1)
         source = re.sub(r"^\[saved [0-9-]+\]\n", "", source).strip()
-        yes = backed.get(re.sub(r"\s*\[\d+\]", "", sentence).strip(), sentence.strip() == source)
-        fact = {"fact": sentence, "quote": source if yes else "NONE"}
+        ours = re.sub(r"\s*\[\d+\]", "", sentence).strip()
+        yes = backed.get(ours, sentence.strip() == source)
+        fact = {"fact": sentence, "quote": (decision if ours in backed else source) if yes else "NONE"}
         answers.append({"n": check["n"], "answer": json.dumps({"facts": [fact], "backed": yes})})
         if not yes:
             answers.append({"n": check["n"], "answer": json.dumps({"problem": "different"})})
     return answers
+
+
+def steep_reads(s, page_id, backed, decision):
+    """Finds the page in Steep's list and answers its source checks: (what Steep
+    said, whether it could be tried). Another run holding the page, or the page
+    changing meanwhile, gets a second try."""
+    m = Mcp(s, "claude-code")
+    try:
+        for _ in range(2):
+            cursor, found = None, False
+            while not found:
+                args = {"action": "list", "limit": 100}
+                text, err = m.call("steep", dict(args, cursor=cursor) if cursor else args)
+                if err or not text:
+                    return text or "no reply", False
+                work = json.loads(text)
+                found = any(x["page_id"] == page_id for x in work["items"])
+                cursor = work.get("next_cursor")
+                if not cursor:
+                    break
+            if not found:
+                return "the page is not on Steep's list", True
+            text, err = m.call("steep", {"action": "claim", "page_id": page_id})
+            if not err and text:
+                claim = json.loads(text)
+                text, err = m.call("steep", {"action": "judge", "token": claim["token"],
+                                             "answers": read_answers(claim, backed, decision)})
+            if not err and text:
+                return " ".join(text.split())[:200], True
+            time.sleep(5)
+        return text or "no reply", False
+    finally:
+        m.close()
 
 
 def weak_source(s):
@@ -1733,21 +1768,18 @@ def weak_source(s):
     proof = ["when saved, \"%s\": %s" % x for x in zip(sentences, before)]
     # "unevaluated" shows as "source not checked yet": honest until Steep has read it.
     if "unevaluated" in before:
-        m = Mcp(s, "claude-code")
-        try:
-            text, err = m.call("steep", {"action": "claim", "page_id": page_id})
-            if not err and '"source_check"' in (text or ""):
-                claim = json.loads(text)
-                answers = read_answers(claim, {x: i not in (1, 2) for i, x in enumerate(sentences)})
-                text, err = m.call("steep", {"action": "judge", "token": claim["token"], "answers": answers})
-        finally:
-            m.close()
+        backed = {x: i not in (1, 2) for i, x in enumerate(sentences)}
+        said, tried = steep_reads(s, page_id, backed, "%s opens on March 3, chosen after the harvest review." % name)
+        if not tried:
+            return UNCHECKED, "Not tried: Steep could not read the page's sources.", proof + ["Steep: %s" % said]
         after = marks()
-        proof += ["Steep: %s" % " ".join((text or "no reply").split())[:200]]
+        proof += ["Steep: %s" % said]
         proof += ["after Steep, \"%s\": %s" % x for x in zip(sentences, after)]
     gaps = []
     if "unverified" in after[:1] + after[3:]:
         gaps.append("a sentence its source backs is marked weak")
+    elif "unevaluated" in after[:1] + after[3:]:
+        gaps.append("a sentence its source backs is still not checked after Steep")
     if after[1] != "unverified":
         gaps.append("a sentence that says the opposite of its source is " + (
             "shown as checked" if after[1] == "verified" else "only shown as not checked yet"))
