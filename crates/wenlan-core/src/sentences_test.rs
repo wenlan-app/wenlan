@@ -118,7 +118,8 @@ async fn page_with_my_unsupported_line(db: &MemoryDB, id: &str) -> Page {
             id,
             &citation("mem-tokio", "unverified"),
             page.version,
-            &[]
+            &[],
+            None
         )
         .await
         .unwrap());
@@ -244,7 +245,8 @@ async fn a_machine_rewrite_keeps_the_citations_on_the_persons_sentence() {
             "p",
             &citation("mem-x", "unverified"),
             before.version,
-            &[]
+            &[],
+            None
         )
         .await
         .unwrap());
@@ -878,7 +880,7 @@ async fn ux_chat_7_write_page_reports_the_edits_that_touch_the_persons_sentences
 fn citation(locator: &str, status: &str) -> String {
     serde_json::json!([{
         "occurrence": 1, "marker": 1, "source_kind": "memory", "locator": locator,
-        "score": 0.9, "status": status
+        "score": 0.9, "status": status, "checked_by": "model"
     }])
     .to_string()
 }
@@ -944,7 +946,7 @@ async fn citations_record_the_cited_version_and_go_stale_only_when_the_text_chan
     // Rechecking that one sentence against the new text disproves it.
     let hash = view.sentences[0].hash.clone();
     let other_before = page.citations.clone();
-    let rechecked = recheck_sentence(&db, "c", &hash).await.unwrap();
+    let rechecked = recheck_sentence(&db, "c", &hash, None).await.unwrap();
     assert_eq!(rechecked.sentence.weak, [WeakReason::Disproven]);
     assert_eq!(rechecked.sentence.evidence, EvidenceState::Unverified);
     let stored = db.get_page("c").await.unwrap().unwrap();
@@ -962,7 +964,13 @@ async fn citations_record_the_cited_version_and_go_stale_only_when_the_text_chan
 
     // Once the source says it again, a recheck restores support.
     set_memory(&db, "mem-port", "The daemon binds port 7878 by default", 4).await;
-    let restored = recheck_sentence(&db, "c", &hash).await.unwrap();
+    let restored = recheck_sentence(&db, "c", &hash, None).await.unwrap();
+    assert_eq!(restored.sentence.evidence, EvidenceState::Unevaluated);
+    assert_eq!(restored.sentence.weak, []);
+    let judge = crate::source_check::tests::Reader::new("recheck");
+    let restored = recheck_sentence(&db, "c", &hash, Some(&judge))
+        .await
+        .unwrap();
     assert_eq!(restored.sentence.evidence, EvidenceState::Verified);
     assert_eq!(restored.sentence.weak, []);
 }
@@ -1035,9 +1043,9 @@ async fn ux_who_5_one_unsupported_source_beside_a_supporting_one_is_weak_not_fai
     .await;
     let citations = serde_json::json!([
         {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "mem-port",
-         "score": 0.9, "status": "verified"},
+         "score": 0.9, "status": "verified", "checked_by": "model"},
         {"occurrence": 2, "marker": 2, "source_kind": "memory", "locator": "mem-garden",
-         "score": 0.0, "status": "unverified"}
+         "score": 0.0, "status": "unverified", "checked_by": "model"}
     ])
     .to_string();
     db.insert_page_with_kind(

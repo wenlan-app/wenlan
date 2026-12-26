@@ -433,6 +433,8 @@ pub(crate) fn restore_unchanged_member_sentence_markers(
                 citation.pdf_target = None;
                 if citation.scope != "sentence" {
                     citation.status = "unevaluated".into();
+                    citation.checked_by = None;
+                    citation.words = None;
                     citation.score = 0.0;
                     citation.disproven = false;
                 }
@@ -515,6 +517,8 @@ pub(crate) fn retain_unchanged_sentence_references(
                 // An unchanged sentence can still be in a changed paragraph.
                 if citation.scope != "sentence" {
                     citation.status = "unevaluated".into();
+                    citation.checked_by = None;
+                    citation.words = None;
                     citation.score = 0.0;
                     citation.disproven = false;
                 }
@@ -636,9 +640,12 @@ pub(crate) fn citation_claim_groups(
         let span = ascii.iter().rposition(|span| span.0 <= at).unwrap_or(0);
         let entry = across.entry(span).or_default();
         entry.0.insert(owner);
-        entry.1 |= citations
-            .iter()
-            .any(|c| c.occurrence as usize == index + 1 && c.status == "verified" && c.score < 0.5);
+        entry.1 |= citations.iter().any(|c| {
+            c.occurrence as usize == index + 1
+                && c.checked_by.is_none()
+                && c.shares_words()
+                && c.score < 0.5
+        });
     }
     if across
         .values()
@@ -746,6 +753,8 @@ pub(crate) fn retain_unchanged_manual_references(
             }
             citation.occurrence = u32::try_from(retained.len() + 1).ok()?;
             citation.status = "unevaluated".into();
+            citation.checked_by = None;
+            citation.words = None;
             citation.score = 0.0;
             citation.disproven = false;
             retained.push(citation);
@@ -897,7 +906,11 @@ fn record_support(
 
 /// Select one contiguous, overlapping evidence window. The final window is
 /// filled backwards to avoid a tiny tail inflating reverse lexical overlap.
-fn evidence_window<'a>(claim: &str, parts: impl IntoIterator<Item = &'a str>) -> String {
+pub(crate) fn evidence_window<'a>(
+    claim: &str,
+    parts: impl IntoIterator<Item = &'a str>,
+    cap: usize,
+) -> String {
     // Same matching as overlap_fraction (whole words, CJK pieces anywhere),
     // compiled once per claim instead of once per token per candidate window.
     let matchers = crate::faithfulness::content_tokens(claim)
@@ -917,12 +930,9 @@ fn evidence_window<'a>(claim: &str, parts: impl IntoIterator<Item = &'a str>) ->
     // separate rows, even when both rows would fit in one small window.
     for part in parts {
         let chars: Vec<char> = part.chars().collect();
-        let last = chars.len().saturating_sub(SOURCE_TEXT_CAP);
-        for start in (0..last)
-            .step_by(SOURCE_TEXT_CAP / 2)
-            .chain(std::iter::once(last))
-        {
-            let window: String = chars[start..(start + SOURCE_TEXT_CAP).min(chars.len())]
+        let last = chars.len().saturating_sub(cap);
+        for start in (0..last).step_by(cap / 2).chain(std::iter::once(last)) {
+            let window: String = chars[start..(start + cap).min(chars.len())]
                 .iter()
                 .collect();
             let lowered = window.to_ascii_lowercase();
@@ -965,7 +975,11 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
         ) && source.text.chars().nth(SOURCE_TEXT_CAP).is_some()
         {
             long_document = true;
-            windows.push(evidence_window(claim, [source.text.as_str()]));
+            windows.push(evidence_window(
+                claim,
+                [source.text.as_str()],
+                SOURCE_TEXT_CAP,
+            ));
         } else {
             windows.push(source.text.clone());
         }
@@ -992,7 +1006,7 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
             }
         }
         for rows in memories.into_values() {
-            windows.push(evidence_window(claim, rows));
+            windows.push(evidence_window(claim, rows, SOURCE_TEXT_CAP));
         }
     }
     short_support.max(crate::faithfulness::overlap_fraction(
@@ -1171,6 +1185,8 @@ fn process_with_chunks(
                     cited_version: None,
                     cited_digest: None,
                     disproven: false,
+                    checked_by: None,
+                    words: None,
                     historical: false,
                     pdf_target: None,
                 });
@@ -2213,12 +2229,7 @@ pub async fn check_write_citations_keeping(
             .await?;
         if *citations_json != original {
             let current: Vec<PageCitation> = serde_json::from_str(citations_json)?;
-            *summary = plain_citation_summary(
-                current.iter().filter(|c| c.status == "verified").count(),
-                current.iter().filter(|c| c.status == "unverified").count(),
-                current.iter().filter(|c| c.status == "unevaluated").count(),
-                SOURCE_CHANGED_NOTE,
-            );
+            *summary = summarize_citations(&current, SOURCE_CHANGED_NOTE);
         }
     }
     Ok(checked)
@@ -2229,7 +2240,7 @@ pub(crate) const SOURCE_CHANGED_NOTE: &str =
     "A source this page cites was archived or changed. Open the page and review those lines.";
 
 /// The citation line a person reads on a page's history: how many citations
-/// match their source, do not match, or are not checked yet, then one note.
+/// share words with their source, are not confirmed by it, or wait to be checked, then one note.
 pub(crate) fn plain_citation_summary(
     verified: usize,
     unverified: usize,
@@ -2237,7 +2248,22 @@ pub(crate) fn plain_citation_summary(
     note: &str,
 ) -> String {
     format!(
-        "{verified} match their source, {unverified} do not, {unchecked} not checked yet. {note}"
+        "{verified} share words with their source, {unverified} not confirmed by it, {unchecked} not checked yet. {note}"
+    )
+}
+
+/// [`plain_citation_summary`] of a page's records.
+pub(crate) fn summarize_citations(records: &[PageCitation], note: &str) -> String {
+    let unverified = records.iter().filter(|c| c.status == "unverified").count();
+    let shared = records
+        .iter()
+        .filter(|c| c.status != "unverified" && c.shares_words())
+        .count();
+    plain_citation_summary(
+        shared,
+        unverified,
+        records.len() - shared - unverified,
+        note,
     )
 }
 
@@ -2279,6 +2305,8 @@ pub(crate) fn restored_citations(
                     cited_version: None,
                     cited_digest: None,
                     disproven: false,
+                    checked_by: None,
+                    words: None,
                     pdf_target: None,
                     historical: false,
                 })
@@ -2287,6 +2315,8 @@ pub(crate) fn restored_citations(
     };
     for record in &mut records {
         record.status = "unevaluated".into();
+        record.checked_by = None;
+        record.words = None;
         record.score = 0.0;
         record.disproven = false;
         if source_ids.contains(&record.locator) {
@@ -2395,6 +2425,8 @@ pub fn carry_citations_over_one_change(
         };
         if changed(&before) || changed(&after) {
             record.status = "unevaluated".into();
+            record.checked_by = None;
+            record.words = None;
             record.score = 0.0;
             record.disproven = false;
             // The passage was picked for the words that changed.
@@ -2447,13 +2479,7 @@ fn changed_records(body: &str, from: usize, to: usize) -> Vec<(bool, bool)> {
 /// The citation line for a version written by
 /// [`carry_citations_over_one_change`].
 pub fn carried_citation_summary(records: &[PageCitation]) -> String {
-    let count = |status: &str| records.iter().filter(|c| c.status == status).count();
-    plain_citation_summary(
-        count("verified"),
-        count("unverified"),
-        count("unevaluated"),
-        CARRIED_NOTE,
-    )
+    summarize_citations(records, CARRIED_NOTE)
 }
 
 /// The gate for a person-asked write that keeps unchanged cited paragraphs:
@@ -2478,11 +2504,8 @@ fn check_carried_citations(
             *citation = kept.clone();
         }
     }
-    let count = |status: &str| cites.iter().filter(|c| c.status == status).count();
-    let summary = plain_citation_summary(
-        count("verified"),
-        count("unverified"),
-        count("unevaluated"),
+    let summary = summarize_citations(
+        &cites,
         &format!(
             "{} unchanged citations were kept as they were.",
             carry.kept.len()
@@ -2543,6 +2566,8 @@ mod tests {
             cited_version: Some(4),
             cited_digest: Some("source-generation-digest".into()),
             disproven: false,
+            checked_by: None,
+            words: None,
             pdf_target: Some(wenlan_types::pages::PdfCitationTarget {
                 attachment_key: "attachment".into(),
                 pdf_digest: "pdf-digest".into(),
@@ -2759,6 +2784,8 @@ mod tests {
                 cited_version: Some(7),
                 cited_digest: Some(format!("historical-digest-{marker}")),
                 disproven: false,
+                checked_by: None,
+                words: None,
                 historical: false,
                 pdf_target: None,
             })
@@ -2793,6 +2820,8 @@ mod tests {
                 cited_version: Some(7),
                 cited_digest: Some(format!("digest-{marker}")),
                 disproven: false,
+                checked_by: None,
+                words: None,
                 historical: false,
                 pdf_target: Some(wenlan_types::pages::PdfCitationTarget {
                     attachment_key: "ATTACH01".into(),
@@ -3320,7 +3349,7 @@ mod tests {
         let page = db.get_page("p_happy").await.unwrap().unwrap();
         assert_eq!(page.content, annotated, "annotated body should be saved");
         assert_eq!(page.citations.len(), 1, "citations: {:?}", page.citations);
-        assert_eq!(page.citations[0].status, "verified");
+        assert!(page.citations[0].shares_words());
         assert!(
             !db.get_pages_missing_citations(10)
                 .await
@@ -5141,7 +5170,7 @@ mod tests {
             "prose stays byte-identical modulo the inserted marker"
         );
         assert_eq!(page.citations.len(), 1, "citations: {:?}", page.citations);
-        assert_eq!(page.citations[0].status, "verified");
+        assert!(page.citations[0].shares_words());
         assert!(
             !db.get_pages_missing_citations(10)
                 .await

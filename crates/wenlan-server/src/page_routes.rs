@@ -5203,7 +5203,7 @@ pub(crate) mod create_page_endpoint_tests {
             assert_eq!(status, StatusCode::OK, "{result}");
             let page_id = result["id"].as_str().unwrap();
             let page = db.get_page(page_id).await.unwrap().unwrap();
-            assert_eq!(page.citations[0].status, "verified");
+            assert!(page.citations[0].shares_words());
             assert_eq!(page.citations[0].locator, id);
             assert_eq!(page.citations[0].source_kind, "memory");
             let response = app
@@ -5303,7 +5303,7 @@ pub(crate) mod create_page_endpoint_tests {
         assert!(
             body["citations"]
                 .as_str()
-                .is_some_and(|c| c.starts_with("1 verified")),
+                .is_some_and(|c| c.starts_with("1 share words")),
             "{body}"
         );
         let after = db.get_page(&page_id).await.unwrap().unwrap();

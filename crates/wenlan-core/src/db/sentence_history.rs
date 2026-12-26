@@ -52,6 +52,14 @@ fn db_error(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
 }
 
+/// What a slow citation check started from, so its late answer never lands on
+/// citations stored, or sources changed, in the meantime.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CitationFence {
+    citations: String,
+    source_revision: i64,
+}
+
 impl MemoryDB {
     /// Migration 145: the sentence history table. `CREATE TABLE IF NOT
     /// EXISTS`, so a replay after a crash before the version bump is a no-op.
@@ -252,9 +260,35 @@ impl MemoryDB {
         Ok(changed > 0)
     }
 
+    /// The page's stored citations and source revision, or `None` when it has
+    /// no citations or is not active.
+    pub(crate) async fn citation_fence(
+        &self,
+        page_id: &str,
+    ) -> Result<Option<CitationFence>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let failed = db_error("citation_fence");
+        let mut rows = conn
+            .query(
+                "SELECT citations, COALESCE(source_revision, 0) FROM pages
+                  WHERE id = ?1 AND status = 'active' AND citations IS NOT NULL",
+                libsql::params![page_id],
+            )
+            .await
+            .map_err(&failed)?;
+        let Some(row) = rows.next().await.map_err(&failed)? else {
+            return Ok(None);
+        };
+        Ok(Some(CitationFence {
+            citations: row.get(0).map_err(&failed)?,
+            source_revision: row.get(1).map_err(&failed)?,
+        }))
+    }
+
     /// Store a page's citation records only while the page is still at
     /// `expected_version`, so a recheck computed against one body never lands
-    /// on another. Metadata only: no version bump. Returns `false` when the
+    /// on another. With a `fence`, also only while nobody else stored citations
+    /// and no source changed since it was taken. Metadata only: no version bump. Returns `false` when the
     /// page moved on or is not active.
     pub(crate) async fn set_page_citations_at_page_version(
         &self,
@@ -262,6 +296,7 @@ impl MemoryDB {
         citations_json: &str,
         expected_version: i64,
         snapshots: &[super::CitationSourceSnapshot],
+        fence: Option<&CitationFence>,
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
@@ -277,13 +312,17 @@ impl MemoryDB {
                     let mut rows = conn
                     .query(
                         "SELECT 1 FROM pages WHERE id = ?1 AND version = ?2 AND status = 'active'
-                         AND (?3=0 OR NULLIF(space,?4) IS ?5)",
+                         AND (?3=0 OR NULLIF(space,?4) IS ?5)
+                         AND (?6 IS NULL
+                              OR (citations = ?6 AND COALESCE(source_revision, 0) = ?7))",
                         libsql::params![
                             page_id,
                             expected_version,
                             i64::from(!snapshots.is_empty()),
                             super::UNFILED_SPACE_ID,
-                            snapshots.first().and_then(|snapshot| snapshot.space.as_deref())
+                            snapshots.first().and_then(|snapshot| snapshot.space.as_deref()),
+                            fence.map(|fence| fence.citations.as_str()),
+                            fence.map(|fence| fence.source_revision)
                         ],
                     )
                     .await?;
@@ -404,6 +443,67 @@ pub fn cited_text_digest(text: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A sentence that only shares words with its source is not checked: store it
+/// as waiting for a model to read the source (`crate::source_check`). Whether
+/// that changed the record.
+pub(super) fn wait_for_a_reader(citation: &mut wenlan_types::pages::PageCitation) -> bool {
+    if citation.checked_by.is_some() || citation.status != "verified" {
+        return false;
+    }
+    citation.words = Some(true);
+    citation.status = "unevaluated".into();
+    true
+}
+
+impl MemoryDB {
+    /// Put back to "not checked yet" every citation an earlier version called
+    /// checked because its words matched. Returns how many pages changed.
+    pub async fn uncheck_word_matches(&self) -> Result<usize, WenlanError> {
+        let conn = self.conn.lock().await;
+        let failed = db_error("uncheck_word_matches");
+        let mut rows = conn
+            .query(
+                "SELECT id, citations FROM pages
+                  WHERE citations LIKE '%\"verified\"%'",
+                (),
+            )
+            .await
+            .map_err(&failed)?;
+        let mut old = Vec::new();
+        while let Some(row) = rows.next().await.map_err(&failed)? {
+            let id: String = row.get(0).map_err(&failed)?;
+            let json: String = row.get(1).map_err(&failed)?;
+            let Ok(mut citations) =
+                serde_json::from_str::<Vec<wenlan_types::pages::PageCitation>>(&json)
+            else {
+                continue;
+            };
+            let changed = citations
+                .iter_mut()
+                .map(wait_for_a_reader)
+                .filter(|changed| *changed)
+                .count()
+                > 0;
+            if changed {
+                old.push((id, json, serde_json::to_string(&citations)?));
+            }
+        }
+        drop(rows);
+        drop(conn);
+        for (id, before, after) in &old {
+            // Taken per page, so other work gets its turn on a large library.
+            let conn = self.conn.lock().await;
+            conn.execute(
+                "UPDATE pages SET citations = ?3 WHERE id = ?1 AND citations = ?2",
+                libsql::params![id.as_str(), before.as_str(), after.as_str()],
+            )
+            .await
+            .map_err(&failed)?;
+        }
+        Ok(old.len())
+    }
+}
+
 /// Stamp every citation in `citations_json` that has no `cited_version` with
 /// its source's current version and text digest. Runs inside the transaction
 /// that stores the citations, which is the transaction of the body they were
@@ -433,7 +533,13 @@ pub(super) async fn stamp_cited_versions(
     else {
         return Ok(Some(json.to_string()));
     };
-    if citations.iter().all(|c| c.cited_version.is_some()) {
+    let uncheck = citations
+        .iter_mut()
+        .map(wait_for_a_reader)
+        .filter(|changed| *changed)
+        .count()
+        > 0;
+    if !uncheck && citations.iter().all(|c| c.cited_version.is_some()) {
         return Ok(Some(json.to_string()));
     }
     let mut states: std::collections::HashMap<String, Option<(i64, String)>> =

@@ -126,6 +126,8 @@ fn pdf_citations(dispute: &ResearchDispute) -> Vec<PageCitation> {
             cited_version: None,
             cited_digest: None,
             disproven: false,
+            checked_by: None,
+            words: None,
             historical: false,
             pdf_target: e.pdf_target.clone(),
         })
