@@ -111,6 +111,11 @@ describe("IntelligenceSection", () => {
     await userEvent.click(toggle);
     expect(mocks.setPagesInChat).toHaveBeenCalledWith(false);
     await waitFor(() => expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false"));
+
+    mocks.setPagesInChat.mockRejectedValue(new Error("offline"));
+    await userEvent.click(screen.getByRole("button", { name }));
+    expect(await screen.findByText("Could not save this setting. Try again.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("ux_hand_9: no such switch in Automatic, or with an older Wenlan", async () => {
