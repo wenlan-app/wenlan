@@ -46,6 +46,7 @@ mod eval_pipeline_reads;
 mod eval_substrate_guard;
 mod eval_temporal_seed;
 pub(crate) mod export_reads;
+mod fact_evidence;
 pub use export_reads::{copy_database_file, database_file_is_sound, keep_settings};
 mod kg_quality_diagnostics;
 mod kg_quality_duplicate_candidates;
