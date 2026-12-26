@@ -744,6 +744,16 @@ export async function setBackgroundAiEnabled(enabled: boolean): Promise<void> {
   return invoke("set_background_ai_enabled", { enabled });
 }
 
+/** Whether Claude Code and Codex conversations keep the pages up to date while
+ * no background AI does (UX-HAND-9). Null from a daemon older than that. */
+export async function getPagesInChat(): Promise<boolean | null> {
+  return invoke("get_pages_in_chat");
+}
+
+export async function setPagesInChat(on: boolean): Promise<void> {
+  return invoke("set_pages_in_chat", { on });
+}
+
 /** Each Space's pages in a folder of its own. `null` = not asked yet. */
 export async function getSpaceFolders(): Promise<boolean | null> {
   return invoke("get_space_folders");
@@ -3817,6 +3827,8 @@ export interface MemoryStats {
   by_type?: TypeBreakdown[];
   entity_linked?: number;
   enrichment_pending?: number;
+  /** Memories first saved today; absent from an older daemon. */
+  saved_today?: number;
 }
 
 // ── Pages ───────────────────────────────────────────────────────────
@@ -4835,6 +4847,17 @@ export interface SetAsideItem {
   title: string;
   kind: "capture" | "note" | "chat" | "file" | string;
   space?: string | null;
+}
+
+/** The global shortcuts the OS granted this session, and the ones it refused.
+ *  Mirrors `global_shortcuts::GlobalShortcutStatus`. */
+export interface GlobalShortcutStatus {
+  active: { id: string; accelerator: string }[];
+  unavailable: { id: string; accelerator: string; error: string }[];
+}
+
+export async function globalShortcutStatus(): Promise<GlobalShortcutStatus> {
+  return invoke("global_shortcut_status");
 }
 
 /** A group of waiting material Automatic tried to write a page from and set

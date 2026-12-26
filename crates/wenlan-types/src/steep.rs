@@ -11,6 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ai_memory_import::{AiMemoryQuestion, AiMemorySessionState};
+
 /// `plan` of a claim: rewrite the note from the numbered sources.
 pub const STEEP_PLAN_REWRITE: &str = "rewrite";
 /// `plan` of a claim: the note is the user's own writing, so the rewrite is
@@ -242,6 +244,42 @@ pub struct SteepCommitResponse {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub next_step: String,
 }
+
+/// A page the sentence check changed, or left a suggestion on (UX-HAND-9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedPage {
+    pub page_id: String,
+    pub title: String,
+    /// Sentences changed in place.
+    pub changed: usize,
+    /// Suggestions that wait for the person.
+    pub suggested: usize,
+    /// The page's version before the check, which restoring takes back, and
+    /// after it.
+    pub before: i64,
+    pub version: i64,
+}
+
+/// `GET /api/steep/sentences` and the `next` under it: a conversation checks
+/// the person's pages against what changed (UX-HAND-9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentenceCheck {
+    /// Asked how much waits, `Question` means a conversation is at it now.
+    pub state: AiMemorySessionState,
+    /// Settled decisions, and pages, that nobody has checked yet.
+    #[serde(default)]
+    pub decisions: usize,
+    #[serde(default)]
+    pub pages: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<AiMemoryQuestion>,
+    /// What this check changed so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<CheckedPage>,
+}
+
+/// Why a conversation gets no sentence to check, in fixed words.
+pub const SENTENCE_CHECK_OTHER_READER: &str = "Only a Claude Code or Codex conversation on this computer checks the person's pages. Nothing was changed.";
 
 #[cfg(test)]
 mod tests {

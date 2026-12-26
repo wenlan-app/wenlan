@@ -65,7 +65,14 @@
   white-space: nowrap;
 }
 
-.tray-panel .tray-panel-search {
+.tray-panel-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.tray-panel .tray-panel-action {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -74,7 +81,36 @@
   background: var(--tray-control);
   color: var(--mem-text-tertiary);
 }
-.tray-panel .tray-panel-search:hover { background: var(--tray-control-hover); }
+.tray-panel .tray-panel-action:hover { background: var(--tray-control-hover); }
+
+/* A button beside the search field, so it must not read as a second field. */
+.tray-panel .tray-panel-capture {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-8);
+  color: var(--mem-text);
+  white-space: nowrap;
+}
+.tray-panel .tray-panel-capture:hover { background: var(--tray-control-hover); }
+
+.tray-panel-action-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tray-panel-keys {
+  flex: none;
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
 
 .tray-panel-group {
   display: flex;
@@ -152,11 +188,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.tray-panel-steep {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .tray-panel-foot {

@@ -1657,6 +1657,9 @@ pub enum PageCodeBasisAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SteepAction {
+    /// Say which sentences something settled since contradicts; Wenlan
+    /// changes only those.
+    Check,
     /// The pages waiting for steep.
     List,
     /// Take one page: its numbered sources and a token.
@@ -1696,7 +1699,7 @@ pub struct SteepAnswer {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SteepParams {
     #[schemars(
-        description = "new | claim_new (item_ids, title) | organize_tasks (token) | organize (token, answers) | links (token) | write (token, title, content) | attach (token) | list | claim (page_id) | commit (token, content) | still_accurate (token) | judge (token, answers) | release (token)."
+        description = "check (token, content) | new | claim_new (item_ids, title) | organize_tasks (token) | organize (token, answers) | links (token) | write (token, title, content) | attach (token) | list | claim (page_id) | commit (token, content) | still_accurate (token) | judge (token, answers) | release (token)."
     )]
     pub action: SteepAction,
     #[schemars(description = "claim_new: the item_ids of one topic, from new.")]
@@ -1708,11 +1711,13 @@ pub struct SteepParams {
     #[schemars(description = "claim: the page to take, from list.")]
     #[serde(default)]
     pub page_id: Option<String>,
-    #[schemars(description = "commit, still_accurate, release: the token claim returned.")]
+    #[schemars(
+        description = "commit, still_accurate, release: the token claim returned. check: the token of the question you answer; none on the first call."
+    )]
     #[serde(default)]
     pub token: Option<String>,
     #[schemars(
-        description = "commit: the new body, citing the claim's sources as [n]. Same title and language. write: the new page's body, citing claim_new's sources as [n]."
+        description = "check: your answer, in the form the question asks for. commit: the new body, citing the claim's sources as [n]. Same title and language. write: the new page's body, citing claim_new's sources as [n]."
     )]
     #[serde(default)]
     pub content: Option<String>,
@@ -3258,7 +3263,8 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
     Some(match transport {
         TransportMode::Stdio => format!(
             "Steep: {count} waiting because what {it} written from changed. \
-             Bring {them} up to date with the `steep` tool (list, claim, commit), or tell \
+             Bring {them} up to date with the `steep` tool (check first: it changes only \
+             sentences that are no longer true; then list, claim, commit for the rest), or tell \
              the user that /wenlan steep (Codex: $wenlan steep) does it."
         ),
         TransportMode::Http => format!(
@@ -5066,6 +5072,11 @@ impl WenlanMcpServer {
         {
             output.push_str(&format!("\n\n{line}\n"));
         }
+        if let Ok(Some(line)) =
+            tokio::time::timeout(OPTIONAL_LINE_DEADLINE, self.sentences_waiting_line(&client)).await
+        {
+            output.push_str(&format!("\n\n{line}\n"));
+        }
 
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
@@ -6377,6 +6388,11 @@ impl WenlanMcpServer {
 
     pub async fn steep_impl(&self, params: SteepParams) -> Result<CallToolResult, McpError> {
         let action = params.action;
+        if action == SteepAction::Check {
+            return Ok(self
+                .check_sentences_impl(params.token, params.content, params.session.as_deref())
+                .await);
+        }
         let session_arg = params.session.clone();
         // A strict Space pin wins over the call's own argument.
         let space = crate::lock_state::locked_space().or_else(|| params.space.clone());
@@ -6602,7 +6618,8 @@ impl WenlanMcpServer {
             SteepAction::Commit
             | SteepAction::StillAccurate
             | SteepAction::Judge
-            | SteepAction::Release => {
+            | SteepAction::Release
+            | SteepAction::Check => {
                 let Some(token) = params.token else {
                     return missing("token");
                 };
@@ -8507,6 +8524,8 @@ pub use personal_rule_tools::{
 };
 #[path = "ai_memory_tool.rs"]
 mod ai_memory_tool;
+#[path = "sentence_check_tool.rs"]
+mod sentence_check_tool;
 use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
 
 #[path = "rule_answer_tool.rs"]
@@ -9169,7 +9188,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token) when the claim has existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one only groups and judges. Remote: `new` and `list` only.",
+        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first: asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token) when the claim has existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one only groups and judges. Remote: `new` and `list` only.",
         annotations(
             title = "Steep",
             read_only_hint = false,

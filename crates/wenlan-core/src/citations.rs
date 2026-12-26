@@ -2001,6 +2001,46 @@ fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
     })
 }
 
+/// Whether a write corrects a page that already has too few matching
+/// citations: it may leave no more of them unmatched than there were. Without
+/// this, not even a wrong sentence could be taken off such a page. A page above
+/// the bar has to stay above it.
+fn corrects_a_weak_page(
+    content: &str,
+    numbered: &[NumberedSource],
+    chunks: &MemoryChunks,
+    current: &PageAsItStands<'_>,
+) -> bool {
+    let old_body = normalize_markers(current.body);
+    if !citations_line_up(&old_body, current.citations) {
+        return false;
+    }
+    // Each old number means the source its own record names. With one of them
+    // unread or left out, how the page stood can't be told.
+    let last = current.citations.iter().map(|c| c.marker).max();
+    let mut old = Vec::new();
+    for index in 1..=last.unwrap_or(0) {
+        let named = current.citations.iter().find(|c| c.marker == index);
+        let known = match named {
+            Some(cite) => numbered
+                .iter()
+                .find(|s| s.locator == cite.locator && !s.text.is_empty()),
+            // No sentence uses this number.
+            None => numbered.first(),
+        };
+        let Some(source) = known else {
+            return false;
+        };
+        old.push(NumberedSource {
+            index,
+            ..source.clone()
+        });
+    }
+    let (_, _, had) = process_with_chunks(&old_body, &old, chunks);
+    let (_, _, has) = process_with_chunks(content, numbered, chunks);
+    had.insufficient_support() && has.stripped == 0 && has.unverified <= had.unverified
+}
+
 /// Which cited paragraphs of a write are carried over unchanged from the
 /// page as it stands.
 struct CarriedCitations {
@@ -2151,11 +2191,11 @@ pub async fn check_write_citations_keeping(
         .map(|(index, _)| index + 1)
         .collect();
     if let Some(refusal) = refusal_for_positions(&unread, scope) {
-        let Some(current) = current else {
+        let Some(current) = &current else {
             return Err(WenlanError::Validation(refusal));
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
-        let carry = carry_unchanged_citations(&clean, &current, source_ids);
+        let carry = carry_unchanged_citations(&clean, current, source_ids);
         let mut blocked = Vec::new();
         for position in unread {
             let id = &source_ids[position - 1];
@@ -2219,9 +2259,15 @@ pub async fn check_write_citations_keeping(
             text: source.as_ref().map(|s| s.text.clone()).unwrap_or_default(),
         })
         .collect();
+    // A source in another Space is judged by the normal rule.
+    let accept_weak = restoring
+        || current
+            .as_ref()
+            .filter(|_| elsewhere.is_empty())
+            .is_some_and(|page| corrects_a_weak_page(content, &numbered, &chunks, page));
     let mut checked = match &carried {
-        None => check_numbered_citations(content, &numbered, &chunks, restoring)?,
-        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, restoring)?,
+        None => check_numbered_citations(content, &numbered, &chunks, accept_weak)?,
+        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks, accept_weak)?,
     };
     if let Ok(WriteCitations::Checked {
         citations_json,
@@ -2291,6 +2337,102 @@ async fn source_in_another_space(
     Ok(facts
         .may_mix(Some(page.page), page.space, from)
         .then_some(source))
+}
+
+/// Said when a page can't be rewritten from its sources (see
+/// [`SourcesOutside::allowed`]).
+pub(crate) const OTHERS_READ_THE_PAGE: &str =
+    "This page draws on memories saved in another Space, and other people read this page or \
+     may come to. Update it yourself, so nothing from those memories is shared by mistake.";
+
+/// The sources a rewrite reads that are saved outside the page's own Space.
+pub(crate) struct SourcesOutside {
+    ids: std::collections::BTreeSet<String>,
+    /// Whether the AI may write from them into the page: only when nobody else
+    /// reads it ([`crate::db::derived_space::SpaceFacts::may_mix`]).
+    pub(crate) allowed: bool,
+    /// The Space that answer was given for, which the write must still find
+    /// the page in. `None` when every source is in the page's own Space.
+    pub(crate) space_guard: Option<crate::read_scope::ReadScope>,
+}
+
+impl SourcesOutside {
+    pub(crate) async fn read(
+        db: &MemoryDB,
+        page: &crate::pages::Page,
+        ids: &[String],
+    ) -> Result<Self, WenlanError> {
+        let space = crate::space_context::normalize_unfiled_space(page.space.clone());
+        let own = match &space {
+            Some(space) => crate::read_scope::ReadScope::Space(space.clone()),
+            None => crate::read_scope::ReadScope::Uncategorized,
+        };
+        let outside = db.other_spaces_of_sources(ids, &own).await?;
+        if outside.is_empty() {
+            return Ok(Self {
+                ids: Default::default(),
+                allowed: true,
+                space_guard: None,
+            });
+        }
+        // Reads the sharing settings: not on the async thread.
+        let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+            .await
+            .unwrap_or_default();
+        let allowed = outside
+            .iter()
+            .all(|(_, from)| facts.may_mix(Some(&page.id), space.as_deref(), from.as_deref()));
+        Ok(Self {
+            ids: outside.into_iter().map(|(id, _)| id).collect(),
+            allowed,
+            space_guard: Some(own),
+        })
+    }
+
+    /// The citations of a rewrite as the page will show them, and their count.
+    /// One to a source outside its Space reads as not checked, which lets the
+    /// write through; without this the whole rewrite is refused. Only for an
+    /// `allowed` rewrite. A source that was replaced or can't be read is not
+    /// marked, so it is still refused.
+    pub(crate) async fn mark(
+        &self,
+        db: &MemoryDB,
+        body: &str,
+        citations_json: String,
+        summary: String,
+    ) -> Result<(String, String), WenlanError> {
+        let citations: Vec<PageCitation> = serde_json::from_str(&citations_json)?;
+        let mut marked = std::collections::BTreeSet::new();
+        for id in &self.ids {
+            if !citations.iter().any(|cite| cite.locator == *id) {
+                continue;
+            }
+            let read = db
+                .citation_sources(
+                    std::slice::from_ref(id),
+                    &crate::read_scope::ReadScope::Global,
+                )
+                .await;
+            match read {
+                Ok(found) if found.iter().any(Option::is_some) => {
+                    marked.insert(id.clone());
+                }
+                Ok(_) | Err(WenlanError::Validation(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if marked.is_empty() {
+            return Ok((citations_json, summary));
+        }
+        let json = db
+            .downgrade_inactive_citations(body, &citations_json, &[], marked)
+            .await?;
+        let summary = summarize_citations(
+            &serde_json::from_str::<Vec<PageCitation>>(&json)?,
+            SOURCE_CHANGED_NOTE,
+        );
+        Ok((json, summary))
+    }
 }
 
 /// Said when the page's readers can't count on every source it cites.
@@ -2549,10 +2691,10 @@ fn check_carried_citations(
     numbered: &[NumberedSource],
     carry: &CarriedCitations,
     chunks: &MemoryChunks,
-    restoring: bool,
+    accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
-    if !restoring && RE_MARKER.is_match(&carry.changed) {
+    if !accept_weak && RE_MARKER.is_match(&carry.changed) {
         let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
         if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
@@ -2579,15 +2721,16 @@ fn check_carried_citations(
 }
 
 /// The gate itself, on sources already numbered: refused when no cited
-/// sentence matches its source or more fail than match.
+/// sentence matches its source or more fail than match, unless `accept_weak`:
+/// a restored version, or a write that [`corrects_a_weak_page`].
 fn check_numbered_citations(
     content: &str,
     numbered: &[NumberedSource],
     chunks: &MemoryChunks,
-    restoring: bool,
+    accept_weak: bool,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
     let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
-    if !restoring && stats.insufficient_support() {
+    if !accept_weak && stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {

@@ -1991,6 +1991,15 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     if (typeof value !== "boolean") throw new Error("Invalid background AI setting");
     return value;
   },
+  get_pages_in_chat: async () => {
+    const value = (await get("/api/config")).pages_in_chat;
+    return typeof value === "boolean" ? value : null;
+  },
+  set_pages_in_chat: async (a) => {
+    if (typeof a?.on !== "boolean") throw new Error("Invalid pages in chat setting");
+    const updated = await put("/api/config", { pages_in_chat: a.on });
+    if (updated?.pages_in_chat !== a.on) throw new Error("The daemon does not support this setting yet");
+  },
   get_space_folders: async () => {
     const value = (await get("/api/config")).space_folders;
     return typeof value === "boolean" ? value : null;
@@ -2041,6 +2050,8 @@ export const DEFAULTS: Record<string, unknown> = {
   get_telemetry_status: { enabled: false, available: false, pending_operations: 0 },
   set_telemetry_enabled: { enabled: false, available: false, pending_operations: 0 },
   get_open_in: null,
+  // Only the desktop app holds global shortcuts.
+  global_shortcut_status: { active: [], unavailable: [] },
   set_open_in: null,
   // Shapes below mirror src/lib/tauri.ts exactly. A stub that returns null or the
   // wrong keys where the Rust command returns a struct doesn't just render empty —

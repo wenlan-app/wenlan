@@ -46,7 +46,7 @@ function renderPanel() {
 }
 
 const now = new Date();
-const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 30).toISOString();
+const today = new Date(now.getTime() - 5 * 60_000 - 1_000).toISOString();
 const older = "2026-01-02T08:00:00Z";
 
 const quietDay: Replies = {
@@ -58,9 +58,7 @@ const quietDay: Replies = {
   ],
   list_pending_revisions: [],
   list_note_proposals: [],
-  get_background_ai_enabled: true,
-  list_new_material: { items: [], total: 0 },
-  list_agents: [],
+  get_open_in: null,
 };
 
 beforeEach(() => {
@@ -101,18 +99,16 @@ describe("notesWithPendingEdits", () => {
 });
 
 describe("TrayPanel", () => {
-  it("shows recent pages and stays quiet when nothing needs the user", async () => {
+  it("UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user", async () => {
     serve(quietDay);
     renderPanel();
 
     expect(await screen.findByText("Launch checklist")).toBeTruthy();
     expect(screen.getByText("Old page")).toBeTruthy();
     expect(screen.queryByText("Shadow entity")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open Launch checklist" }).textContent).toBe("Launch checklist5 min. ago");
     expect(screen.queryByTestId("tray-panel-needs-you")).toBeNull();
     expect(screen.getByTestId("tray-panel-status").textContent).toBe("Running");
-    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: Automatic, all caught up",
-    );
   });
 
   it("asks for the user only when an AI edit waits on one of their pages", async () => {
@@ -147,31 +143,61 @@ describe("TrayPanel", () => {
     expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "home" } });
   });
 
-  it("tells an On demand user what to type when material is waiting", async () => {
+  it("UX-QUIET-2 names the main button Open, since the panel is already titled Wenlan", async () => {
+    serve(quietDay);
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+    expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "home" } });
+  });
+
+  it("shows the keys the OS granted beside Search and Quick capture", async () => {
     serve({
       ...quietDay,
-      get_background_ai_enabled: false,
-      list_new_material: { items: [], total: 5, held: 1 },
+      global_shortcut_status: {
+        active: [{ id: "quick-capture", accelerator: "CmdOrCtrl+Shift+N" }],
+        unavailable: [{ id: "toggle-search", accelerator: "CmdOrCtrl+K", error: "taken" }],
+      },
     });
     renderPanel();
 
-    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type /wenlan write my pages",
+    const capture = await screen.findByRole("button", { name: /Quick capture/ });
+    await waitFor(() => expect(capture.querySelector("kbd")?.textContent).toMatch(/N$/));
+    expect(screen.getByRole("button", { name: "Search" }).querySelector("kbd")).toBeNull();
+    fireEvent.click(capture);
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith("open_quick_capture", { placement: "bottom-right" }),
     );
   });
 
-  it("words the On demand command for Codex when Codex is the tool in use", async () => {
-    serve({
-      ...quietDay,
-      get_background_ai_enabled: false,
-      list_new_material: { items: [], total: 5, held: 1 },
-      list_agents: [{ name: "codex", agent_type: "codex", created_at: 1, last_seen_at: 2 }],
-    });
-    renderPanel();
+  it("shows no search keys when Search opens the browser", async () => {
+    const shortcuts = { active: [{ id: "toggle-search", accelerator: "CmdOrCtrl+K" }, { id: "quick-capture", accelerator: "CmdOrCtrl+Shift+N" }], unavailable: [] };
+    serve({ ...quietDay, global_shortcut_status: shortcuts, get_open_in: "web" });
+    const { unmount } = renderPanel();
+    const capture = await screen.findByRole("button", { name: /Quick capture/ });
+    await waitFor(() => expect(capture.querySelector("kbd")).not.toBeNull());
+    expect(screen.getByRole("button", { name: "Search" }).querySelector("kbd")).toBeNull();
+    unmount();
 
-    expect((await screen.findByTestId("tray-panel-steep")).textContent).toBe(
-      "Steeping: On demand, 4 ready. To finish now, type $wenlan write my pages",
-    );
+    serve({ ...quietDay, global_shortcut_status: shortcuts, get_open_in: null });
+    renderPanel();
+    const search = await screen.findByRole("button", { name: /Search/ });
+    await waitFor(() => expect(search.querySelector("kbd")).not.toBeNull());
+  });
+
+  it("opens Memories from the count of what was saved today, and has no row for none", async () => {
+    serve({ ...quietDay, get_memory_stats_cmd: { saved_today: 1, new_today: 9 } });
+    const { unmount } = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "1 memory saved today" }));
+    expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "memories" } });
+    unmount();
+
+    // An older daemon has no honest count, so the panel says nothing.
+    serve({ ...quietDay, get_memory_stats_cmd: { new_today: 9 } });
+    renderPanel();
+    await screen.findByText("Launch checklist");
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith("get_memory_stats_cmd"));
+    expect(screen.queryByText(/saved today/)).toBeNull();
   });
 
   it("opens a recent page in the main window", async () => {

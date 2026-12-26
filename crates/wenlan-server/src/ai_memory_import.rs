@@ -320,7 +320,8 @@ async fn follow_with_facts(
     // holds stay as they are and wait for a pass in which it does.
     // A conversation answering (UX-MEM-14) is not probed: those holds wait
     // for a background model.
-    let by_session = model.is_some_and(|m| m.name() == crate::ai_memory_session::SESSION_MODEL);
+    let by_session =
+        model.is_some_and(|m| m.name() == crate::conversation_model::CONVERSATION_MODEL);
     let mut model_up: Option<bool> = by_session.then_some(false);
     let result = async {
     let mut released = 0;
@@ -760,7 +761,7 @@ async fn match_and_write(
         };
         // A conversation is handed no page text here: what a page says may be
         // out of date, and the points it was written from are compared anyway.
-        let pages = if model.name() == crate::ai_memory_session::SESSION_MODEL {
+        let pages = if model.name() == crate::conversation_model::CONVERSATION_MODEL {
             0
         } else {
             CANDIDATE_PAGES

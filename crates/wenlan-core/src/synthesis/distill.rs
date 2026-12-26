@@ -5,6 +5,7 @@
 //! merging/splitting clusters via LLM, and recompiling pages from
 //! source memories. Re-exported from `crate::refinery` for API stability.
 
+use crate::citations::{SourcesOutside, OTHERS_READ_THE_PAGE};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
@@ -2145,6 +2146,13 @@ async fn refresh_page_with_prompt(
         }
         log::warn!("[refresh] page '{}' has no sources, skipping", page.id);
         return Ok(RefreshOutcome::default());
+    }
+
+    // What another Space's memories say stays out of a page others read: not
+    // even the model that writes it is given their text.
+    if !SourcesOutside::read(db, &page, &source_ids).await?.allowed {
+        let reason = OTHERS_READ_THE_PAGE.to_string();
+        return record_refresh_discard(db, page_id, &page_fence, reason).await;
     }
 
     // Shared synthesis/verification core (same gate as first-time creation):
@@ -4620,6 +4628,30 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             blocked.refresh_blocked_reason.as_deref(),
             Some(why.as_str())
         );
+
+        // Once others read the page too, the model isn't even asked.
+        let root = tempfile::tempdir().unwrap();
+        crate::shared_space::join_at(
+            &root.path().join("shared-spaces.json"),
+            &crate::shared_space::Scope::Page("page_c".into()),
+            &root.path().join("team"),
+            "me",
+        )
+        .unwrap();
+        let shared = temp_env::async_with_vars(
+            [("WENLAN_DATA_DIR", Some(root.path()))],
+            refresh_page(
+                &db,
+                &faithful,
+                &prompts,
+                "page_c",
+                RefreshReason::SourceChanged,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(shared.discard_reason.as_deref(), Some(OTHERS_READ_THE_PAGE));
 
         db.set_page_workspace("page_c", Some("test")).await.unwrap();
         let outcome = refresh_page(

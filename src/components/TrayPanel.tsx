@@ -3,17 +3,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { howIWorkPageTitle } from "./memory/skills/howIWorkModel";
+import { Brain } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  getBackgroundAiEnabled,
-  listNewMaterial,
+  getMemoryStats,
+  getOpenIn,
+  globalShortcutStatus,
   listNoteProposals,
   listPendingRevisions,
   restartDaemon,
   type Page,
 } from "../lib/tauri";
-import { useAskAiCommand } from "./memory/askAi/AskAiHint";
+import { acceleratorLabel } from "../lib/windowChrome";
+import { relativeMs } from "./memory/page/format";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
 import "./TrayPanel.css";
 
@@ -22,7 +25,6 @@ export const TRAY_PANEL_OPENED_EVENT = "tray-panel-opened";
 const TRAY_STATE_EVENT = "tray-state-changed";
 const RECENT_LIMIT = 3;
 const REVISION_LIMIT = 50;
-
 export type TrayDaemonState = "starting" | "up" | "down";
 
 /** Where the main window goes; mirrors `tray_panel::TrayPanelTarget`. */
@@ -30,7 +32,8 @@ export type TrayPanelTarget =
   | { kind: "home" }
   | { kind: "page"; pageId: string }
   | { kind: "review" }
-  | { kind: "search" };
+  | { kind: "search" }
+  | { kind: "memories" };
 
 const TRAY_STATE_BY_CODE: Record<number, TrayDaemonState> = { 0: "starting", 1: "up", 2: "down" };
 
@@ -56,14 +59,13 @@ function useDaemonState(): TrayDaemonState {
   return state;
 }
 
-/** "10:42" today, "Yesterday", or a short date. */
+/** When a page last changed, said so it explains itself: "5 min. ago" for
+ *  today or the last hour, "Yesterday", or a short date. */
 function whenLabel(iso: string, now: Date, locale: string, yesterday: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (at.getTime() >= startOfToday) {
-    return at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
-  }
+  if (at.getTime() >= Math.min(startOfToday, now.getTime() - 3_600_000)) return relativeMs(at.getTime(), locale);
   if (at.getTime() >= startOfToday - 86_400_000) return yesterday;
   return at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }
@@ -108,6 +110,14 @@ function SearchIcon() {
   );
 }
 
+function CaptureIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 13l.7-3L10.8 2.9a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L6 12.3z" />
+    </svg>
+  );
+}
+
 export default function TrayPanel() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -118,14 +128,25 @@ export default function TrayPanel() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const pages = useQuery({ queryKey: ["tray-panel", "pages"], queryFn: listAllActivePages, enabled: up });
+  const memories = useQuery({ queryKey: ["tray-panel", "memories"], queryFn: getMemoryStats, enabled: up });
   const revisions = useQuery({
     queryKey: ["tray-panel", "revisions"],
     queryFn: () => listPendingRevisions(REVISION_LIMIT),
     enabled: up,
   });
   const noteProposals = useQuery({ queryKey: ["tray-panel", "note-proposals"], queryFn: () => listNoteProposals(), enabled: up });
-  const automatic = useQuery({ queryKey: ["tray-panel", "steep-mode"], queryFn: () => getBackgroundAiEnabled(), enabled: up });
-  const material = useQuery({ queryKey: ["tray-panel", "new-material"], queryFn: listNewMaterial, enabled: up });
+
+  // Only the app holds global shortcuts, so under the background helper's
+  // icon the panel shows no keys.
+  const shortcuts = useQuery({ queryKey: ["tray-panel", "shortcuts"], queryFn: globalShortcutStatus });
+  const openIn = useQuery({ queryKey: ["tray-panel", "open-in"], queryFn: getOpenIn, enabled: up });
+  const keysFor = (id: string) => {
+    const shortcut = shortcuts.data?.active?.find((item) => item.id === id);
+    return shortcut ? acceleratorLabel(shortcut.accelerator) : null;
+  };
+  // The search keys open the app's search; the row may open the browser.
+  const searchKeys = openIn.isSuccess && openIn.data !== "web" ? keysFor("toggle-search") : null;
+  const captureKeys = keysFor("quick-capture");
 
   // The panel's webview lives on while hidden; reread everything each time
   // it opens, so it never shows what was true an hour ago.
@@ -161,21 +182,9 @@ export default function TrayPanel() {
   }, []);
 
   const recent = useMemo(() => recentPages(pages.data ?? []), [pages.data]);
+  const savedToday = memories.data?.saved_today ?? 0;
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
-  const waiting = Math.max(0, (material.data?.total ?? 0) - (material.data?.held ?? 0));
-
-  // Worded for the AI tool the user last used; null until the tools are read.
-  const steepCommand = useAskAiCommand("steep");
-  let steepLine: string | null = null;
-  if (automatic.isSuccess && material.isSuccess) {
-    if (automatic.data) {
-      steepLine = waiting > 0 ? t("trayPanel.steepAutoQueued", { count: waiting }) : t("trayPanel.steepAutoDone");
-    } else {
-      if (waiting === 0) steepLine = t("trayPanel.steepOnDemandDone");
-      else if (steepCommand !== null) steepLine = t("trayPanel.steepOnDemandReady", { count: waiting, command: steepCommand });
-    }
-  }
 
   const statusLabel = daemon === "up"
     ? t("trayPanel.running")
@@ -205,10 +214,28 @@ export default function TrayPanel() {
         </div>
       ) : (
         <>
-          <button type="button" className="tray-panel-search" onClick={() => void openMain({ kind: "search" })}>
-            <SearchIcon />
-            <span>{t("trayPanel.search")}</span>
-          </button>
+          <div className="tray-panel-actions">
+            <button type="button" className="tray-panel-action" onClick={() => void openMain({ kind: "search" })}>
+              <SearchIcon />
+              <span className="tray-panel-action-text">{t("trayPanel.search")}</span>
+              {searchKeys && <kbd className="tray-panel-keys">{searchKeys}</kbd>}
+            </button>
+            <button
+              type="button"
+              className="tray-panel-capture"
+              title={t("trayPanel.quickCapture")}
+              aria-label={[t("trayPanel.quickCapture"), captureKeys].filter(Boolean).join(" ")}
+              onClick={() => {
+                void invoke("tray_panel_hide")
+                  .then(() => invoke("open_quick_capture", { placement: "bottom-right" }))
+                  .catch(() => {});
+              }}
+            >
+              <CaptureIcon />
+              {/* Without its keys the pencil alone would not say what it does. */}
+              {captureKeys ? <kbd className="tray-panel-keys">{captureKeys}</kbd> : t("trayPanel.quickCapture")}
+            </button>
+          </div>
 
           {(pendingEdits > 0 || noteEdits > 0) && (
             <div className="tray-panel-group">
@@ -251,10 +278,14 @@ export default function TrayPanel() {
                   </button>
                 ))
               )}
+              {savedToday > 0 && (
+                <button type="button" className="tray-panel-row" onClick={() => void openMain({ kind: "memories" })}>
+                  <Brain className="tray-panel-icon" aria-hidden="true" />
+                  <span className="tray-panel-row-title">{t("trayPanel.memoriesToday", { count: savedToday })}</span>
+                </button>
+              )}
             </div>
           )}
-
-          {steepLine && <p className="tray-panel-quiet tray-panel-steep" data-testid="tray-panel-steep">{steepLine}</p>}
         </>
       )}
 
@@ -262,19 +293,6 @@ export default function TrayPanel() {
         <button type="button" className="tray-panel-btn tray-panel-btn--main" onClick={() => void openMain({ kind: "home" })}>
           {t("trayPanel.open")}
         </button>
-        {daemon !== "down" && (
-          <button
-            type="button"
-            className="tray-panel-btn"
-            onClick={() => {
-              void invoke("tray_panel_hide")
-                .then(() => invoke("open_quick_capture", { placement: "bottom-right" }))
-                .catch(() => {});
-            }}
-          >
-            {t("trayPanel.quickCapture")}
-          </button>
-        )}
         <button type="button" className="tray-panel-btn tray-panel-btn--small" onClick={() => void invoke("tray_panel_quit")}>
           {t("trayPanel.quit")}
         </button>
