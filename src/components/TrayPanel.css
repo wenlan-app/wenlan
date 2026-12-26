@@ -129,6 +129,27 @@
   color: var(--mem-page-icon, var(--mem-accent-indigo));
 }
 
+.tray-panel-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tray-panel-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.tray-panel-row-change {
+  color: var(--mem-text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tray-panel-row-title {
   flex: 1;
   min-width: 0;

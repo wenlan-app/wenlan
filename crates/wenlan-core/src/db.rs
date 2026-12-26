@@ -54536,6 +54536,8 @@ impl MemoryDB {
             }
             if current.edited_by == "agent_refresh" {
                 change.agent = self.changelog_agent_at(&change.page_id, version).await;
+            } else if current.edited_by == "agent_create" {
+                change.agent = self.page_birth_agent(&change.page_id).await.ok().flatten();
             }
             if version <= 1 {
                 continue;

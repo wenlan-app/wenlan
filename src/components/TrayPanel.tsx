@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { howIWorkPageTitle } from "./memory/skills/howIWorkModel";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -11,13 +12,19 @@ import {
   listNewMaterial,
   listNoteProposals,
   listPendingRevisions,
+  listRecentChanges,
   listSetAsideMaterial,
   restartDaemon,
   type Page,
+  type PageChange,
   type SetAsideList,
 } from "../lib/tauri";
 import { acceleratorLabel } from "../lib/windowChrome";
 import { useAskAiCommand } from "./memory/askAi/AskAiHint";
+import { isTextChange } from "./memory/page/historyItems";
+import { revisionWriterLabel } from "./memory/page/format";
+import { sharedWriter } from "./memory/sharing/sharing";
+import { teamAiWriter } from "./memory/sharing/teamPeople";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
 import "./TrayPanel.css";
 
@@ -26,6 +33,9 @@ export const TRAY_PANEL_OPENED_EVENT = "tray-panel-opened";
 const TRAY_STATE_EVENT = "tray-state-changed";
 const RECENT_LIMIT = 3;
 const REVISION_LIMIT = 50;
+/** Enough of the newest changes to cover the recent pages: archived and
+ *  entity pages are in that list too. */
+const CHANGE_LIMIT = 30;
 
 export type TrayDaemonState = "starting" | "up" | "down";
 
@@ -78,6 +88,17 @@ export function recentPages(pages: Page[], limit = RECENT_LIMIT): Page[] {
     .filter(isKnowledgePage)
     .sort((a, b) => Date.parse(b.last_modified) - Date.parse(a.last_modified))
     .slice(0, limit);
+}
+
+/** Who changed a page and how much, in the words page history uses. Null when
+ *  nobody was recorded, so the row never guesses. */
+export function changeLine(change: PageChange | undefined, t: TFunction): string | null {
+  if (!change?.edited_by) return null;
+  const who = sharedWriter(change.edited_by, undefined, t)
+    ?? teamAiWriter(t, change.edited_by, change.agent)
+    ?? revisionWriterLabel(t, change.edited_by, change.agent);
+  if (who === t("revisionLabel.writer.other")) return null;
+  return isTextChange(change) ? `${who} · ${t("trayPanel.sentences", { count: change.changed_sentences ?? 0 })}` : who;
 }
 
 /** Pages with an AI edit waiting for the user's yes or no. */
@@ -136,6 +157,11 @@ export default function TrayPanel() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const pages = useQuery({ queryKey: ["tray-panel", "pages"], queryFn: listAllActivePages, enabled: up });
+  const changes = useQuery({
+    queryKey: ["tray-panel", "changes"],
+    queryFn: () => listRecentChanges(CHANGE_LIMIT),
+    enabled: up,
+  });
   const revisions = useQuery({
     queryKey: ["tray-panel", "revisions"],
     queryFn: () => listPendingRevisions(REVISION_LIMIT),
@@ -192,6 +218,7 @@ export default function TrayPanel() {
   }, []);
 
   const recent = useMemo(() => recentPages(pages.data ?? []), [pages.data]);
+  const changeOf = new Map((changes.data ?? []).map((change) => [change.page_id, change]));
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
   const waiting = Math.max(0, (material.data?.total ?? 0) - (material.data?.held ?? 0));
@@ -285,8 +312,9 @@ export default function TrayPanel() {
               {recent.length === 0 ? (
                 <p className="tray-panel-quiet">{t("trayPanel.noPages")}</p>
               ) : (
-                recent.map((page) => (
-                  <button
+                recent.map((page) => {
+                  const line = changeLine(changeOf.get(page.id), t);
+                  return <button
                     key={page.id}
                     type="button"
                     className="tray-panel-row"
@@ -294,12 +322,17 @@ export default function TrayPanel() {
                     onClick={() => void openMain({ kind: "page", pageId: page.id })}
                   >
                     <PageIcon />
-                    <span className="tray-panel-row-title">{howIWorkPageTitle(page, t)}</span>
-                    <span className="tray-panel-row-meta">
-                      {whenLabel(page.last_modified, now, i18n.language, t("trayPanel.yesterday"))}
+                    <span className="tray-panel-row-text">
+                      <span className="tray-panel-row-head">
+                        <span className="tray-panel-row-title">{howIWorkPageTitle(page, t)}</span>
+                        <span className="tray-panel-row-meta">
+                          {whenLabel(page.last_modified, now, i18n.language, t("trayPanel.yesterday"))}
+                        </span>
+                      </span>
+                      {line && <span className="tray-panel-row-change">{line}</span>}
                     </span>
-                  </button>
-                ))
+                  </button>;
+                })
               )}
             </div>
           )}

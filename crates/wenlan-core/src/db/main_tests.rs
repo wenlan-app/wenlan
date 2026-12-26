@@ -61255,6 +61255,29 @@ async fn recent_changes_name_the_writer_and_count_changed_sentences() {
 }
 
 #[tokio::test]
+async fn recent_changes_name_the_ai_tool_that_made_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page("page_born", "Plan", None, "Alpha.", None, None, &[], &now)
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET edited_by = 'agent_create', actor = 'claude-code' \
+             WHERE page_id = 'page_born' AND version = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let changes = db.list_recent_changes(10).await.unwrap();
+    let change = changes.iter().find(|c| c.page_id == "page_born").unwrap();
+    assert_eq!(change.edited_by.as_deref(), Some("agent_create"));
+    assert_eq!(change.agent.as_deref(), Some("claude-code"));
+}
+
+#[tokio::test]
 async fn an_unreadable_document_is_finished_with_its_reason_and_listed() {
     let (db, _dir) = test_db().await;
     db.enqueue_document("folder-notes", "/notes/scan.pdf", Some("scan-hash"))

@@ -236,6 +236,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "open_search_result",
   "page_attachments_dir",
   "open_tool_with_prompt",
+  "global_shortcut_status",
   "open_quick_capture",
   "position_quick_capture",
   "problem_report",

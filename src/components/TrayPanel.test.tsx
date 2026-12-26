@@ -225,11 +225,27 @@ describe("TrayPanel", () => {
 
     const capture = await screen.findByRole("button", { name: /Quick capture/ });
     await waitFor(() => expect(capture.querySelector("kbd")?.textContent).toMatch(/N$/));
-    expect(screen.getByRole("button", { name: /Search pages/ }).querySelector("kbd")).toBeNull();
+    expect(screen.getByRole("button", { name: "Search" }).querySelector("kbd")).toBeNull();
     fireEvent.click(capture);
     await waitFor(() =>
       expect(mockedInvoke).toHaveBeenCalledWith("open_quick_capture", { placement: "bottom-right" }),
     );
+  });
+
+  it("says who changed each recent page, and leaves the line out when nobody was recorded", async () => {
+    const change = { change_kind: "revised", changed_at_ms: 0 };
+    serve({
+      ...quietDay,
+      list_recent_changes: [
+        { ...change, page_id: "p-new", title: "Launch checklist", edited_by: "agent_refresh", agent: "codex", changed_sentences: 1 },
+        { ...change, page_id: "p-old", title: "Old page" },
+      ],
+    });
+    renderPanel();
+
+    const row = await screen.findByRole("button", { name: "Open Launch checklist" });
+    await waitFor(() => expect(row.textContent).toContain("Updated by ChatGPT / Codex · 1 sentence"));
+    expect(screen.getByRole("button", { name: "Open Old page" }).querySelector(".tray-panel-row-change")).toBeNull();
   });
 
   it("opens a recent page in the main window", async () => {
