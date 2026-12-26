@@ -9,6 +9,9 @@ export function pdfAssets() {
     targets: ["cmaps", "standard_fonts", "wasm"].map((name) => ({
       src: normalizePath(fileURLToPath(new URL(`../node_modules/pdfjs-dist/${name}`, import.meta.url))),
       dest: "pdfjs",
+      // Without this the plugin keeps the source folders and the files land in
+      // pdfjs/node_modules/pdfjs-dist/, where the reader does not look.
+      rename: { stripBase: 2 },
     })),
   });
 }
