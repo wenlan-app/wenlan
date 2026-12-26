@@ -39,6 +39,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # github.sha is the trusted default-branch commit, not the observed run's.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
       - name: Update the issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,15 +84,13 @@ jobs:
           failed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
             --jq '[.jobs[] | select((.conclusion | IN("success", "skipped", "neutral") | not) and .name != "conclusion") | .name] | sort | join(", ")')"
           if [ -z "$failed" ]; then failed="conclusion"; fi
-          # A job that never got a machine says nothing about the code, and
-          # ci-runner-retry restarts it: twice, or five times for a full run. Speak
-          # up only when that did not help.
-          ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '[.jobs[] | select((.conclusion | IN("success", "skipped", "neutral") | not) and .name != "conclusion" and .runner_name != "" and .runner_name != null)] | length')"
-          retries=2
-          if [ "$RUN_EVENT" = "workflow_dispatch" ]; then retries=5; fi
-          if [ "$failed" != "conclusion" ] && [ "$ran" = 0 ] && [ "$RUN_ATTEMPT" -le "$retries" ]; then
-            echo "Only jobs without a machine failed ($failed); they are being restarted."
+          # When GitHub had no machine, ci-runner-retry starts the jobs again, and the
+          # failure says nothing about the code. Ask the same script, so that this
+          # stays quiet only while a restart is really coming.
+          retry="$(python3 scripts/ci_runner_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" \
+            --attempt "$RUN_ATTEMPT" --dry-run)" || retry=""
+          if [[ "$retry" == *"would re-run the failed jobs"* ]]; then
+            printf '%s\n' "$retry"
             exit 0
           fi
           subject="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.commit.message | split("\n")[0]')"
