@@ -1522,6 +1522,9 @@ pub struct MemoryWholeResponse {
     /// Why the memory is on hold, when it is kept from this caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_hold: Option<String>,
+    /// The memory only says what the person asked or left open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_question: bool,
     pub note: Option<ToolNote>,
 }
 

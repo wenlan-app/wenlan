@@ -230,7 +230,11 @@ pub async fn handle_read_brief(
                 )
                 .await
                 .map_err(|error| ServerError::SearchFailed(error.to_string()))?;
-            let results = crate::memory_routes::current_only(results);
+            let mut results = crate::memory_routes::current_only(results);
+            recall_db
+                .mark_open_questions(&mut results)
+                .await
+                .map_err(|error| ServerError::SearchFailed(error.to_string()))?;
             // Only the page-channel rows are page-bearing. Handing the whole
             // batch to the adapter would key memory rows by a memory id, which
             // no page grant covers, and drop legitimate results.
@@ -256,7 +260,6 @@ pub async fn handle_read_brief(
             // Retain rather than partition-and-append: `search_memory` has
             // already merged the page rows into RRF order, and a surviving page
             // belongs where that merge put it.
-            let mut results = results;
             results.retain(|row| row.source != "page" || visible.contains(&row.source_id));
             wenlan_core::sentences::mark_hits_waiting(&recall_db, &mut results).await;
             Ok(results)

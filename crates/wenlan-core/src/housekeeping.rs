@@ -174,6 +174,9 @@ pub async fn run_one_time_cleanups(db: &MemoryDB) -> OneTimeCleanupReport {
         Ok(count) => report.entity_types_folded = count,
         Err(error) => report.errors.push(format!("topic types: {error}")),
     }
+    if let Err(error) = db.mark_open_questions_once().await {
+        report.errors.push(format!("open questions: {error}"));
+    }
     report
 }
 

@@ -804,6 +804,7 @@ impl MemoryDB {
             let entity_name: String = row.get(2).unwrap_or_default();
             results.push(SearchResult {
                 waiting_for_update: false,
+                open_question: false,
                 on_hold: None,
                 matched_section: None,
                 basis: Vec::new(),

@@ -1542,6 +1542,17 @@ and wait for evidence that people need them.
   `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
+- **UX-FIND-11** `shipped` What you only asked or left open is not a fact or a
+  decision. A lookup marks it as an open question, in your AI tools and in the
+  terminal, and so does reading that memory whole; the reminder with your
+  prompt leaves it out, and Wenlan writes no page from it. Two open questions Wenlan merges
+  are still one, those kept before the mark existed get it too, and one you
+  rewrite yourself is what you say, no longer a question. Tests
+  `ux_find_11_a_question_the_person_asked_comes_back_as_one`,
+  `ux_find_11_recall_says_which_memory_is_only_a_question`,
+  `ux_find_11_a_merge_of_two_open_questions_stays_open`,
+  `ux_find_11_open_points_from_older_versions_are_marked_once` and
+  `ux_find_11_a_title_says_it_is_only_a_question`.
 
 ## Activity
 

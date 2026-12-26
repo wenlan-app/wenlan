@@ -276,6 +276,7 @@ mod tests {
     fn search_result_serializes() {
         let sr = SearchResult {
             waiting_for_update: false,
+            open_question: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),

@@ -343,7 +343,11 @@ fn format_ready_brief_body(
                 } else {
                     &result.title
                 };
-                output.push_str(&format!("  [{:.3}] {}\n", result.score, title));
+                output.push_str(&format!(
+                    "  [{:.3}] {title}{}\n",
+                    result.score,
+                    super::asked(result)
+                ));
             }
         }
     }

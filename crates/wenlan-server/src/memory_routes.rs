@@ -1693,7 +1693,10 @@ async fn handle_search_memory_inner(
     }
 
     let took_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let (results, supplemental_pages) = partition_search_pages(results);
+    let (mut results, supplemental_pages) = partition_search_pages(results);
+    db.mark_open_questions(&mut results)
+        .await
+        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
 
     // Additive page path: when the held RRF page-channel supplied nothing
     // (`supplemental_pages.is_none()` — the dedup guard that prevents
@@ -6166,6 +6169,7 @@ mod partition_pages_tests {
     fn make_result(source: &str, id: &str) -> SearchResult {
         SearchResult {
             waiting_for_update: false,
+            open_question: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),

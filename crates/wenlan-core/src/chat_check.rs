@@ -780,9 +780,12 @@ pub async fn fact_context(
             Some(&reminder_scoring()),
         )
         .await?;
+    let ids: Vec<String> = hits.iter().map(|hit| hit.source_id.clone()).collect();
+    // What the person only asked is nothing Wenlan remembers as so (UX-FIND-11).
+    let open = db.open_questions_among(&ids).await?;
     let hits: Vec<SearchResult> = hits
         .into_iter()
-        .filter(|hit| !leave_out.contains(&hit.source_id))
+        .filter(|hit| !leave_out.contains(&hit.source_id) && !open.contains(&hit.source_id))
         .collect();
     let picked = match pick_near_facts(db, prompt, scope, &hits, max).await {
         Ok(Some(picked)) => picked,

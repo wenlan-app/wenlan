@@ -629,3 +629,80 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     seen.sort();
     assert_eq!(seen, ["Pumps", "Tills"]);
 }
+
+/// UX-FIND-11: a search and a full read both say what was only asked.
+#[tokio::test]
+async fn ux_find_11_a_question_the_person_asked_comes_back_as_one() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let doc = |id: &str, content: &str, asked: bool| wenlan_types::RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: content.into(),
+        content: content.into(),
+        last_modified: 100,
+        memory_type: Some("fact".into()),
+        space: Some("work".into()),
+        metadata: asked
+            .then(|| ("_wenlan_is_open_question".to_string(), "true".to_string()))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    db.create_space("work", None, false).await.unwrap();
+    db.upsert_documents(vec![
+        doc("mem_asked", "Why does tram 28 stop at midnight?", true),
+        doc("mem_fact", "Tram 28 stops at the harbour.", false),
+    ])
+    .await
+    .unwrap();
+
+    let ask = |uri: &str, body: serde_json::Value| {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+        }
+    };
+    let query = serde_json::json!({ "query": "tram 28", "limit": 10, "space": "work" });
+    let found: wenlan_types::responses::SearchMemoryResponse =
+        serde_json::from_slice(&ask("/api/memory/search", query.clone()).await).unwrap();
+    let mut marks: Vec<(&str, bool)> = found
+        .results
+        .iter()
+        .map(|hit| (hit.source_id.as_str(), hit.open_question))
+        .collect();
+    marks.sort();
+    assert_eq!(marks, [("mem_asked", true), ("mem_fact", false)]);
+
+    // Related memories come with a Brief only.
+    let brief = serde_json::json!({
+        "space": "work",
+        "caller_id": "test",
+        "operation_id": "create-work",
+        "mutations": [{"kind": "add", "text": "Plan the tram trip", "state": "active"}],
+    });
+    db.apply_brief_update(&serde_json::from_value(brief).unwrap())
+        .await
+        .unwrap();
+    let context: serde_json::Value =
+        serde_json::from_slice(&ask("/api/context", query).await).unwrap();
+    let text = context["context"].as_str().unwrap();
+    assert!(text.contains("(open question) Why does tram 28"), "{text}");
+    assert!(text.contains("] Tram 28 stops at the harbour."), "{text}");
+
+    for (id, asked) in marks {
+        let uri = format!("/api/memory/{id}/whole");
+        let (status, whole): (StatusCode, wenlan_types::responses::MemoryWholeResponse) =
+            request_typed(&router, Method::GET, &uri, None).await;
+        assert_eq!((status, whole.open_question), (StatusCode::OK, asked));
+    }
+}

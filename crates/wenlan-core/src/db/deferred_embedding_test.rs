@@ -285,4 +285,26 @@ async fn shared_question_marker_survives_same_id_replacement_on_every_chunk() {
         .await
         .unwrap();
     assert_marked(db.export_memory_rows().await.unwrap());
+
+    // UX-FIND-11: once the person rewrote it on another computer, it is what
+    // they say here too. The same words from one that never marked it change
+    // nothing.
+    let new = crate::store::format::memory::MemoryFile::new;
+    let mut asked = new("short-question", "Which bank is higher?");
+    asked.other.insert("is_open_question".into(), true.into());
+    db.apply_shared_memory(&asked).await.unwrap();
+    for (words, open) in [
+        ("Which bank is higher?", true),
+        ("The left bank is.", false),
+    ] {
+        db.apply_shared_memory(&new("short-question", words))
+            .await
+            .unwrap();
+        let rows = db.export_memory_rows().await.unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row.source_id == "short-question")
+            .unwrap();
+        assert_eq!(row.is_open_question, open);
+    }
 }
