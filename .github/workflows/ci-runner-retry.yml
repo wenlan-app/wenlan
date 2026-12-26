@@ -4,7 +4,8 @@ name: CI Runner Retry
 # picks up is cancelled after about 15 minutes ("not acquired by Runner") and
 # the run fails although no code ran. When that is the ONLY reason a PR,
 # main, manual or Release run failed, re-run its failed jobs: at most twice, or
-# five times for the runs a release waits for. A real failure is never retried.
+# five times for the runs a release waits for. A real failure is not retried,
+# except once for a desktop app job of a Release run that failed while building.
 # Merge-queue runs are not either: a PR this workflow puts back in the queue
 # gets no CI run (scripts/ci_runner_retry.py).
 # Rules and evidence: scripts/ci_runner_retry.py, docs/test-layers.md.

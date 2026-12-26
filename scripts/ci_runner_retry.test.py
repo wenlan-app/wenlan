@@ -172,6 +172,77 @@ class ClassifyTests(unittest.TestCase):
         self.assertTrue(classify(jobs, {9: ["was not acquired by Runner of type hosted"]})[0])
 
 
+def app_build(job_id, system, failed_step):
+    """A desktop app job of the Release run that failed at FAILED_STEP."""
+
+    built = job(job_id, f"Build {system} desktop app bundle", "failure")
+    names = ["Set up job", "Checkout", built["name"], "Notarize and staple the DMG", "Upload the artifact"]
+    at = names.index(failed_step)
+    built["steps"] = [
+        {"name": name, "conclusion": "success" if i < at else "failure" if i == at else "skipped"}
+        for i, name in enumerate(names)
+    ]
+    return built
+
+
+class ReleaseBuildTests(unittest.TestCase):
+    linux = "Build Linux desktop app bundle"
+
+    def test_the_first_try_of_0_24_4_is_retried(self):
+        # Run 52016290462: two jobs got no Mac, and the Linux packages failed on a 503.
+        jobs = [
+            starved(1, "Build macOS desktop app bundle"),
+            starved(2, "Update Homebrew tap"),
+            app_build(3, "Linux", self.linux),
+            job(4, "Publish to npm", "success"),
+            job(5, "Promote the prerelease", "skipped", runner=None, steps=0),
+        ]
+        self.assertTrue(classify(jobs, {}, retry_builds=True)[0])
+        self.assertFalse(classify(jobs, {})[0])
+
+    def test_a_build_failure_alone_is_retried(self):
+        self.assertTrue(classify([app_build(1, "Linux", self.linux)], {}, retry_builds=True)[0])
+        self.assertTrue(classify([app_build(1, "macOS", "Checkout")], {}, retry_builds=True)[0])
+
+    def test_nothing_after_the_build_is_retried(self):
+        # A second submission would queue behind the first one at Apple.
+        jobs = [app_build(1, "macOS", "Notarize and staple the DMG")]
+        self.assertFalse(classify(jobs, {}, retry_builds=True)[0])
+
+    def test_a_failed_publishing_job_blocks_it(self):
+        jobs = [app_build(1, "Linux", self.linux), job(2, "Publish to npm", "failure")]
+        self.assertFalse(classify(jobs, {}, retry_builds=True)[0])
+        self.assertFalse(classify(jobs[1:], {}, retry_builds=True)[0])
+
+    def test_the_build_step_has_the_name_of_its_job(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for name in ci_runner_retry.BUILD_JOBS:
+            self.assertEqual(release.count(f"\n    name: {name}\n"), 1, name)
+            self.assertEqual(release.count(f"\n      - name: {name}\n"), 1, name)
+
+    def test_only_the_first_try_of_a_release_run(self):
+        for path, attempt, retried in [
+            (".github/workflows/release.yml", 1, True),
+            (".github/workflows/release.yml", 2, False),
+            (".github/workflows/ci.yml", 1, False),
+        ]:
+            run = {"event": "push", "head_branch": "v0.24.4", "conclusion": "failure",
+                   "run_attempt": attempt, "path": path}
+            calls = []
+
+            def gh(*args):
+                calls.append(args)
+                return json.dumps(run)
+
+            with (
+                mock.patch.object(ci_runner_retry, "_gh", gh),
+                mock.patch.object(ci_runner_retry, "_run_jobs", return_value=[app_build(1, "Linux", self.linux)]),
+                mock.patch.object(ci_runner_retry, "_annotations", return_value=[]),
+            ):
+                ci_runner_retry._main(["--repo", "o/r", "--run-id", "5"])
+            self.assertEqual(any("POST" in call for call in calls), retried, (path, attempt))
+
+
 class RetryLimitTests(unittest.TestCase):
     def test_runs_a_release_waits_for_are_retried_more(self):
         release_pr = {"event": "pull_request", "head_branch": "release-please--branches--main"}

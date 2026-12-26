@@ -26,7 +26,11 @@ A job whose runner died mid-step counts the same: GitHub says "The hosted
 runner lost communication with the server" and no step of the job reported a
 failure of its own, or a step was killed (exit 143) and the job log ends with
 the runner's "received a shutdown signal" line.
-Any job that ran and failed, or hit its own time limit, blocks the retry. A cancelled job that never got
+Any job that ran and failed, or hit its own time limit, blocks the retry, with one
+exception: the first try of a Release run is also retried when a desktop app job
+failed while it fetched or compiled (0.24.4: the Linux packages, on a server error).
+Up to there the job has published nothing and asked nobody to sign or notarize.
+What fails later in it, or in any job that publishes, waits for a person. A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (matrix fail-fast), not a failure of its own.
 A main run is left alone while a newer one waits to start: main keeps one
@@ -57,6 +61,8 @@ UNREADABLE = "annotations could not be read"
 KILLED = re.compile(r"exit code 143\b")
 # An aggregate fails because another job did.
 AGGREGATE_JOBS = frozenset({"conclusion"})
+# Release jobs that only build files. The step that compiles has the job's own name.
+BUILD_JOBS = frozenset(f"Build {system} desktop app bundle" for system in ("macOS", "Windows", "Linux"))
 OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
 
 
@@ -106,17 +112,36 @@ def is_starved(job: dict, annotations: list[str]) -> bool:
     return started is not None and completed is not None and completed - started >= STARVED_MIN_WAIT
 
 
-def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool, str]:
-    """Return (retry, reason) for one run attempt's jobs."""
+def failed_while_building(job: dict) -> bool:
+    """A desktop app job whose failed step is its compile step or an earlier one."""
+
+    if job.get("name") not in BUILD_JOBS or job.get("conclusion") != "failure":
+        return False
+    for step in job.get("steps") or []:
+        if step.get("conclusion") == "failure":
+            return True
+        if step.get("name") == job["name"]:
+            return False
+    return False
+
+
+def classify(
+    jobs: list[dict], annotations: dict[int, list[str]], *, retry_builds: bool = False
+) -> tuple[bool, str]:
+    """Return (retry, reason) for one run attempt's jobs.
+
+    With `retry_builds`, a desktop app job that failed while building is retried too.
+    """
 
     starved = [job for job in jobs if is_starved(job, annotations.get(job.get("id"), []))]
-    if not starved:
+    builds = [job for job in jobs if retry_builds and job not in starved and failed_while_building(job)]
+    if not starved and not builds:
         return False, "no job was starved of a runner"
-    first_starved = min(_time(job["completed_at"]) for job in starved)
-    starved_ids = {job.get("id") for job in starved}
+    first_starved = min((_time(job["completed_at"]) for job in starved), default=None)
+    retried_ids = {job.get("id") for job in starved + builds}
     real = []
     for job in jobs:
-        if job.get("id") in starved_ids or job.get("name") in AGGREGATE_JOBS:
+        if job.get("id") in retried_ids or job.get("name") in AGGREGATE_JOBS:
             continue
         conclusion = job.get("conclusion")
         if conclusion in OK_CONCLUSIONS:
@@ -124,7 +149,7 @@ def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool,
         # Unread annotations could hide a timeout, so they block as one does.
         messages = annotations.get(job.get("id"), [])
         timed_out = any(m == UNREADABLE or TIMED_OUT.search(m) for m in messages)
-        if conclusion == "cancelled" and not timed_out:
+        if conclusion == "cancelled" and not timed_out and first_starved:
             completed = _time(job.get("completed_at"))
             never_ran = not job.get("runner_name") and not job.get("steps")
             if never_ran or (completed is not None and completed >= first_starved):
@@ -132,8 +157,11 @@ def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool,
         real.append(job.get("name", "?"))
     if real:
         return False, "jobs failed on their own: " + ", ".join(sorted(real))
-    names = ", ".join(sorted(job.get("name", "?") for job in starved))
-    return True, f"no runner picked up, or the runner died under: {names}"
+    reasons = []
+    for why, which in (("no runner picked up, or the runner died under", starved), ("failed while building", builds)):
+        if which:
+            reasons.append(f"{why}: " + ", ".join(sorted(job.get("name", "?") for job in which)))
+    return True, "; ".join(reasons)
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +251,8 @@ def _main(argv: list[str]) -> int:
 
     jobs = _run_jobs(args.repo, args.run_id, attempt)
     annotations = {job["id"]: _annotations(args.repo, job) for job in jobs}
-    retry, reason = classify(jobs, annotations)
+    first_release_try = run.get("path") == RELEASE_WORKFLOW and attempt == 1
+    retry, reason = classify(jobs, annotations, retry_builds=first_release_try)
     print(f"{event} run {args.run_id} attempt {attempt}: {reason}")
     if not retry:
         return 0

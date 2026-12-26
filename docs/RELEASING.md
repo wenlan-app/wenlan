@@ -88,7 +88,7 @@ For a hotfix, first release, or version correction, use the version script on a 
 bash scripts/bump-version.sh 0.2.0
 ```
 
-This updates workspace Cargo versions, npm package manifests, plugin metadata, and pinned plugin URLs. Review the diff and send it through the normal Release PR CI, observer, merge, and promotion path. Do not manually push a release tag: a tag without the exact main-promotion receipt has no validated archive identity and `release.yml` fails closed. For a normal transient publication failure, rerun only its failed jobs; do not select an artifact named "latest". When the only failure is a job GitHub gave no machine, or whose machine died, `ci-runner-retry` does that by itself, up to five times.
+This updates workspace Cargo versions, npm package manifests, plugin metadata, and pinned plugin URLs. Review the diff and send it through the normal Release PR CI, observer, merge, and promotion path. Do not manually push a release tag: a tag without the exact main-promotion receipt has no validated archive identity and `release.yml` fails closed. For a normal transient publication failure, rerun only its failed jobs; do not select an artifact named "latest". When the only failure is a job GitHub gave no machine, or whose machine died, `ci-runner-retry` does that by itself, up to five times. It also does it once, after the first try, when a desktop app job failed while it fetched or compiled. A failed signing, notarization or publishing step always waits for a person.
 
 ## Recovering an unavailable tag-trigger release
 
