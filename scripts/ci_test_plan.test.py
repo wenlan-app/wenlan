@@ -2399,7 +2399,8 @@ class CommandGenerationTests(unittest.TestCase):
             include_m4=True,
         )
 
-        self.assertEqual(len(commands), 3)
+        self.assertEqual(len(commands), 2)
+        selection = ["--workspace", "--exclude", "wenlan-app"]
         self.assertEqual(
             commands[0],
             [
@@ -2408,9 +2409,7 @@ class CommandGenerationTests(unittest.TestCase):
                 "archive",
                 "--archive-file",
                 str(Path("/tmp/macos-nextest/workspace-lib.tar.zst")),
-                "--workspace",
-                "--exclude",
-                "wenlan-app",
+                *selection,
                 "--lib",
                 "--bin",
                 "wenlan-server",
@@ -2418,37 +2417,50 @@ class CommandGenerationTests(unittest.TestCase):
                 "wenlan",
             ],
         )
+        # The same package selection, or Cargo compiles the dependencies again.
+        integration = commands[1]
         self.assertEqual(
-            commands[1],
+            integration[3:8],
             [
-                "cargo",
-                "nextest",
-                "archive",
                 "--archive-file",
                 str(Path("/tmp/macos-nextest/cli-server-integration-1.tar.zst")),
-                "-p",
-                "wenlan",
-                "-p",
-                "wenlan-server",
-                "-E",
-                "kind(test)",
+                *selection,
             ],
         )
+        names = {
+            integration[index + 1]
+            for index, argument in enumerate(integration)
+            if argument == "--test"
+        }
+        targets = {
+            package["name"]: {
+                target["name"] for target in package["targets"] if "test" in target["kind"]
+            }
+            for package in macos_metadata()["packages"]
+        }
         self.assertEqual(
-            commands[2],
+            names, targets["wenlan"] | targets["wenlan-server"] | {"m4_community_gates"}
+        )
+        self.assertEqual(
+            integration[-2:],
             [
-                "cargo",
-                "nextest",
-                "archive",
-                "--archive-file",
-                str(Path("/tmp/macos-nextest/m4-community-gates.tar.zst")),
-                "-p",
-                "wenlan-core",
-                "--test",
-                "m4_community_gates",
+                "-E",
+                "package(=wenlan) | package(=wenlan-server) | "
+                "(package(=wenlan-core) & binary(=m4_community_gates))",
             ],
         )
         self.assertNotIn("--features", [argument for command in commands for argument in command])
+
+    def test_macos_archive_keeps_narrow_plans_narrow(self) -> None:
+        commands = macos_archive_commands_for(
+            plan_for("crates/wenlan-server/src/routes.rs"),
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            include_m4=True,
+        )
+
+        self.assertTrue(all("--workspace" not in command for command in commands))
+        self.assertEqual(commands[-1][-4:], ["-p", "wenlan-core", "--test", "m4_community_gates"])
 
     def test_macos_archive_runs_every_owner_over_the_same_three_slices(self) -> None:
         plan = plan_for("Cargo.lock")
@@ -2474,8 +2486,13 @@ class CommandGenerationTests(unittest.TestCase):
             [
                 "workspace-lib.tar.zst",
                 "cli-server-integration-1.tar.zst",
-                "m4-community-gates.tar.zst",
+                "cli-server-integration-1.tar.zst",
             ],
+        )
+        m4 = "package(=wenlan-core) & binary(=m4_community_gates)"
+        self.assertEqual(
+            [command[command.index("-E") + 1] for command in commands[1:]],
+            [f"not ({m4})", m4],
         )
         self.assertTrue(all("--workspace-remap" in command for command in commands))
 
