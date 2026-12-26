@@ -16,7 +16,7 @@ This directory contains user guides and project documentation for contributors a
 
 ## Where a new file goes
 
-A new document goes here, not in the repository root. A page on what must be true for one big feature goes in `product/` (the first one creates the folder); the rules for each screen stay in `ux/spec.md`. The root holds only what GitHub, a build tool, a release or an AI tool looks for there, and top-level source folders. `scripts/root_files_check.py` lists what is allowed, and CI refuses anything else. If a tool really needs a new root file, add it to that list with the reason.
+A new document goes here, not in the repository root. A page on what must be true for one big feature goes in `product/` (the first one creates the folder); the rules for each screen stay in `ux/spec.md`. A translated README goes in `readme/`. Web tool configs, the preview pages and the review build's fixtures go in `tooling/`. The root holds only what GitHub, a build tool, a release or an AI tool looks for there, and top-level source folders. `scripts/root_files_check.py` lists what is allowed, and CI refuses anything else. If a tool really needs a new root file, add it to that list with the reason.
 
 ## Reading a local plan file safely
 

@@ -9,6 +9,7 @@
   "homepage": "https://github.com/wenlan-app/wenlan",
   "repository": "https://github.com/wenlan-app/wenlan",
   "license": "Apache-2.0",
+  "privacyPolicyUrl": "https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY.md",
   "keywords": [
     "claude-code",
     "wiki",

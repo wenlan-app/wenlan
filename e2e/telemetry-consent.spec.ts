@@ -6,7 +6,7 @@ for (const locale of ["en", "zh-Hant", "zh-Hans"]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.setViewportSize({width: 1000, height: 850});
-    await page.goto(`/preview/telemetry.html?locale=${locale}`);
+    await page.goto(`/tooling/preview/telemetry.html?locale=${locale}`);
     // The General section includes a separate help button whose accessible
     // name also contains the setting label. The persisted consent control is
     // distinguished from its help entry by the toggle state.
@@ -25,7 +25,7 @@ for (const locale of ["en", "zh-Hant", "zh-Hans"]) {
   });
 }
 test("known consent can be revoked even when collection is unavailable", async ({page}) => {
-  await page.goto("/preview/telemetry.html?state=unavailable-on");
+  await page.goto("/tooling/preview/telemetry.html?state=unavailable-on");
   const toggle = page.getByRole('button', { name: /usage stats|使用統計|使用统计/i }).and(page.locator('[aria-pressed]'));
   await expect(toggle).toHaveCount(1);
   await expect(toggle).toBeEnabled();
