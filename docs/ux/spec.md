@@ -471,6 +471,7 @@ and wait for evidence that people need them.
   `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed`,
   `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence`,
   `ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_again`,
+  `ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it`,
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,

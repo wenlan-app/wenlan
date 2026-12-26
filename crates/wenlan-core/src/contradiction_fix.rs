@@ -255,7 +255,7 @@ pub async fn settle_page(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
     if !model.corrects_sentences() {
-        return leave_for_an_ai_tool(db, page_id).await;
+        return leave_for_an_ai_tool(db, page_id, model).await;
     }
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
@@ -406,15 +406,29 @@ pub async fn settle_page(
 async fn leave_for_an_ai_tool(
     db: &MemoryDB,
     page_id: &str,
+    model: &dyn LlmProvider,
 ) -> Result<Option<FixReport>, WenlanError> {
     let Some(page) = db.get_page(page_id).await? else {
         return Ok(None);
     };
-    if page.stale_reason.as_deref() != Some("source_updated") || !only_replaced(db, &page).await? {
+    if !waits_for_an_ai_tool(db, &page, model).await? {
         return Ok(None);
     }
     db.set_page_refresh_blocked_reason(page_id, HELD).await?;
     Ok(Some(FixReport::default()))
+}
+
+/// Whether this model has to leave the page as it is, because only sentences a
+/// replaced memory contradicts are outdated and it may not correct those.
+pub(crate) async fn waits_for_an_ai_tool(
+    db: &MemoryDB,
+    page: &Page,
+    model: &dyn LlmProvider,
+) -> Result<bool, WenlanError> {
+    Ok(!model.corrects_sentences()
+        && page.stale_reason.as_deref() == Some("source_updated")
+        && (page.refresh_blocked_reason.as_deref() == Some(HELD)
+            || only_replaced(db, page).await?))
 }
 
 /// The page's sources that changed since it was compiled.

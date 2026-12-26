@@ -245,6 +245,40 @@ async fn ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_
     assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
 }
 
+#[tokio::test]
+async fn ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let able: Arc<dyn LlmProvider> = Arc::new(Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    });
+    let untried: Arc<dyn LlmProvider> = Arc::new(Untried(able.clone()));
+    let prompts = PromptRegistry::default();
+    let grow = async |id: &str, model: &Arc<dyn LlmProvider>| {
+        db.record_enrichment_step_at_version(id, "entity_extract", "ok", None, 1)
+            .await
+            .unwrap();
+        let report = crate::post_ingest::run_page_growth_slice(&db, model, &prompts, -1.0, None)
+            .await
+            .unwrap();
+        assert!(report.selected, "{id}");
+        report.llm_calls
+    };
+    // Before a refresh has marked it, and after.
+    assert_eq!(grow("new", &untried).await, 0);
+    refresh_as(&db, ANSWER, |model| Arc::new(Untried(model))).await;
+    save(&db, "near", "The banner is blue.", "fact", None).await;
+    assert_eq!(grow("near", &untried).await, 0);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+
+    save(&db, "more", "The banner has a border.", "fact", None).await;
+    assert_eq!(grow("more", &able).await, 1);
+}
+
 /// 2026-12-26, on a real library: a small on-device model named sentences the
 /// decision does not contradict, and Wenlan deleted them. A sentence stays
 /// unless the answer quotes what is wrong from the sentence, what is true from
