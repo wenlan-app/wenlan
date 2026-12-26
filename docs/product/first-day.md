@@ -33,7 +33,7 @@ Rules in full: [UX-MEM-9 and 14, UX-SKILL-56, UX-CLI-22](../ux/spec.md).
 ## Where it falls short today
 
 - Example 2: on a new install the notes wait for the next Claude Code or Codex
-  conversation, which reads at most ten questions' worth. The nightly check sees
+  conversation, which reads at most three questions' worth. The nightly check sees
   that the note is offered. No real conversation is tried.
 - The nightly check starts with Wenlan already downloaded. The download is tried
   only when someone starts that check after a release.

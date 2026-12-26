@@ -152,12 +152,11 @@ if unchecked > 0:
 if work:
     out = (
         "[wenlan] " + " ".join(why for why, _, _ in work)
-        + " In a background agent if you can, otherwise right after your first reply, call "
+        + " Once, as the last step of the user's first request, when only your answer is left to write, call "
         + ", then ".join(call for _, call, _ in work)
         + "; answer the question each returns, and call it again with your "
-        "answer; stop after ten questions, the next conversation carries on. The user may see only your "
-        "last message: if you write one after this, give the full answer to their request again, and "
-        "under it one short line that says "
+        "answer; stop after three questions, the next conversation carries on. Write nothing to the user "
+        "about it meanwhile. Then answer their request in full, with under it one short line that says "
         + ", and ".join(tell for _, _, tell in work)
         + ". Skip it if the user asks you not to.\n" + out
     ).rstrip()
