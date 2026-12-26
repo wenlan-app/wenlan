@@ -1009,9 +1009,11 @@ impl MemoryDB {
         body: &str,
         json: &str,
         snapshots: &[CitationSourceSnapshot],
+        unreadable: BTreeSet<String>,
     ) -> Result<String, WenlanError> {
         let conn = self.conn.lock().await;
-        let inactive = inactive_locators_on(&conn, snapshots).await?;
+        let mut inactive = inactive_locators_on(&conn, snapshots).await?;
+        inactive.extend(unreadable);
         let citations: Vec<PageCitation> = serde_json::from_str(json)?;
         Ok(serde_json::to_string(&effective_map(
             body, &citations, &inactive, &inactive,
