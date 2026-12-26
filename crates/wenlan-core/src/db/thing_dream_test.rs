@@ -1446,6 +1446,41 @@ async fn the_old_memory_pass_files_a_point_into_a_shared_space_only_with_a_fact(
     }
 }
 
+/// A conversation with no label goes to the Space the person tied its folder
+/// to, and a label still comes first.
+#[tokio::test]
+async fn a_nights_point_goes_to_the_space_its_folder_is_tied_to() {
+    let (db, dir) = test_db().await;
+    db.create_space("garden", None, false).await.unwrap();
+    db.create_space("shop", None, false).await.unwrap();
+    let spaces_file = dir.path().join("spaces.toml");
+    std::fs::write(
+        &spaces_file,
+        "[[mapping]]\nprefix = \"/w/garden\"\nspace = \"garden\"\n",
+    )
+    .unwrap();
+    let facts = SpaceFacts::read(
+        &dir.path().join("none.json"),
+        &dir.path().join("repos.json"),
+        Some(&spaces_file),
+        None,
+    );
+    for (label, cwd, space) in [
+        ("", "/w/garden", Some("garden")),
+        ("", "/w/elsewhere", None),
+        ("shop", "/w/garden", Some("shop")),
+    ] {
+        let place = crate::db::derived_space::Place {
+            thing_id: "thing",
+            session_id: "session",
+            label,
+            cwd: Some(cwd),
+        };
+        let (_, found) = db.derived_conversation_space(&facts, &place).await;
+        assert_eq!(found.as_deref(), space, "{label:?} in {cwd}");
+    }
+}
+
 /// A night that kept only a preference, a tool problem or a lesson is not
 /// "the night" of the thing: it has no morning line, no conclusion and no
 /// Undo of its own. What it kept is not confirmed and still stands.

@@ -197,6 +197,22 @@ pub async fn skill_line_ai_wrote(
     Ok(!all_human || (line.general && !evidence.own_words))
 }
 
+/// Whether a sentence the line quotes is on the page now, written by an AI
+/// and never accepted by the person. False when that can't be told: the page
+/// was reworded since, or the writer is unknown.
+pub async fn quotes_an_ai_sentence(
+    db: &MemoryDB,
+    reads: &mut SentenceReads,
+    line: &SkillLine,
+) -> Result<bool, WenlanError> {
+    let sentences = &reads.of(db, &line.source_page_id).await?.sentences;
+    let texts: Vec<&str> = sentences.iter().map(|s| s.text.as_str()).collect();
+    Ok(!person_made(line)
+        && sentences_quoted(&line.source_quote, &texts)
+            .into_iter()
+            .any(|i| sentences[i].author == SentenceAuthor::Ai && !sentences[i].accepted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

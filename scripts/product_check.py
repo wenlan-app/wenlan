@@ -18,8 +18,10 @@ A row is `true`, `partly`, `not yet`, or `unchecked`. Unchecked is never a
 pass: it names what could not be tried and why. Pass or fail comes only from
 files, the CLI's JSON and its exit codes; nothing here asks a model.
 
-The intent itself lives in one place, the Wenlan page "Wenlan product intent
-and spec". LINES below only names which of its lines each check covers.
+What the product promises lives in one place, "Wenlan on one page" in
+docs/ux/spec.md. PROMISES and STORIES repeat its ids, because the nightly runs
+from a copy of the scripts alone; product_check.test.py fails when they differ.
+Each line below names the promise it proves.
 
 Runs under the macOS system Python 3.9: standard library only.
 """
@@ -34,37 +36,108 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.request
 
 TRUE, PARTLY, NOT_YET, UNCHECKED = "true", "partly", "not yet", "unchecked"
 ORDER = [NOT_YET, PARTLY, UNCHECKED, TRUE]
 
-# Intent lines, in the page's order. `checks` are the journeys below that try
+PROMISES = [
+    {"promise": "tell-one", "text": "Tell one agent, and the others know it."},
+    {"promise": "remembers", "text": "It remembers your decisions."},
+    {"promise": "pages-current", "text": "Pages stay current with their sources."},
+    {"promise": "weak-marked", "text": "Weak sources are marked."},
+    {"promise": "set-once", "text": "Set a rule or skill once, and your other connected tools have it."},
+    {"promise": "go-back", "text": "You decide what AI may change, and you can go back."},
+    {"promise": "your-library",
+     "text": "Your library lives on your computer, and goes only where you choose to share it."},
+    {"promise": "team-brain", "text": "Your team shares one brain, and what's private stays private."},
+    {"promise": "by-itself", "text": "It works by itself, and rarely asks you."},
+]
+
+# The page's user stories, and the lines below that try each one.
+STORIES = [
+    {"story": "first-day", "text": "A new user goes back to chatting, and both tools know what they knew.",
+     "lines": ["first-day", "every-tool"]},
+    {"story": "two-tools", "text": "A decision told to one tool is used by the other.",
+     "lines": ["memory-private", "real-answers", "other-computer"]},
+    {"story": "only-decided", "text": "An idea that was dropped is never treated as decided.",
+     "lines": ["idea-stays"]},
+    {"story": "changed-decision", "text": "A decision changes, and the pages catch up.",
+     "lines": ["page-catches-up", "weak-source"]},
+    {"story": "rule-once", "text": "A rule told to one tool is followed by the others.",
+     "lines": ["every-tool", "spreads", "asks-rarely"]},
+    {"story": "undo", "text": "A bad change is seen, undone and kept from happening again.",
+     "lines": ["layer-who", "page-back"]},
+    {"story": "team", "text": "A teammate's AI tool finds what was shared, and nothing private.",
+     "lines": ["team-reach", "team-page", "memory-private"]},
+]
+
+# Intent lines, in the page's order. `promise` is the one it proves. `checks` are the journeys below that try
 # the line; a line with none is reported unchecked with `why`.
 LINES = [
-    {"id": "every-tool", "text": "Every rule and skill works in every tool, and nobody presses anything.",
+    {"id": "every-tool", "promise": "set-once",
+     "text": "Every rule and skill works in every tool, and nobody presses anything.",
      "checks": ["every_tool"]},
-    {"id": "spreads", "text": "Add or change one in any tool and it shows up everywhere.",
+    {"id": "spreads", "promise": "set-once",
+     "text": "Add or change one in any tool and it shows up everywhere.",
      "checks": ["add_rule", "add_skill", "edit_rule"]},
-    {"id": "newest-wins", "text": "If two copies differ, the newest wins, and you are told once with Undo.",
+    {"id": "newest-wins", "promise": "set-once",
+     "text": "If two copies differ, the newest wins, and you are told once with Undo.",
      "checks": ["differ_skill"]},
-    {"id": "asks-rarely", "text": "Wenlan asks only when it truly can't decide (almost never).",
+    {"id": "asks-rarely", "promise": "by-itself",
+     "text": "Wenlan asks only when it truly can't decide (almost never).",
      "checks": ["asks", "need_you", "one_card_per_skill", "skill_two_names"]},
-    {"id": "layer-who", "text": "Each item shows its layer and who set it.",
+    {"id": "layer-who", "promise": "go-back",
+     "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
-    {"id": "your-words", "text": "Rules come only from your own words; what Wenlan notices becomes memories, not rules.",
+    {"id": "your-words", "promise": "go-back",
+     "text": "Rules come only from your own words; what Wenlan notices becomes memories, not rules.",
      "checks": ["rules_from_you"]},
-    {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
+    {"id": "project", "promise": "set-once",
+     "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
      "checks": ["project"]},
-    {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
+    {"id": "team-reach", "promise": "team-brain",
+     "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
      "checks": ["team_reach"]},
-    {"id": "team-lock", "text": "Only admins lock, and only for safety or permissions; members offer, the owner accepts.",
+    {"id": "team-lock", "promise": "team-brain",
+     "text": "Only admins lock, and only for safety or permissions; members offer, the owner accepts.",
      "checks": ["team_lock"]},
-    {"id": "keys", "text": "MCP keys stay in one place; tools point to them by name; keys are never copied.",
+    {"id": "keys", "promise": "your-library",
+     "text": "MCP keys stay in one place; tools point to them by name; keys are never copied.",
      "checks": ["keys"]},
-    {"id": "memory-private", "text": "What one tool learns every tool can use, privately; never shared with a team unless you say so.",
+    {"id": "memory-private", "promise": "tell-one",
+     "text": "What one tool learns every tool can use, privately; never shared with a team unless you say so.",
      "checks": ["memory_private"]},
-    {"id": "confirm-in-tool", "text": "Person-only confirms appear inside the AI tool; nothing needs the app or the terminal.",
+    {"id": "confirm-in-tool", "promise": "by-itself",
+     "text": "Person-only confirms appear inside the AI tool; nothing needs the app or the terminal.",
      "checks": ["confirm_in_tool"]},
+    {"id": "first-day", "promise": "tell-one",
+     "text": "On a new install, Codex knows what Claude Code already remembered, with nothing switched on.",
+     "checks": ["first_day"]},
+    {"id": "real-answers", "promise": "remembers",
+     "text": "Real questions in plain words bring back the right saved item.",
+     "checks": ["real_answers"]},
+    {"id": "idea-stays", "promise": "remembers",
+     "text": "A dropped idea is not given back as decided, and a memory saved wrong can be taken back.",
+     "checks": [], "why": "No check yet."},
+    {"id": "other-computer", "promise": "tell-one",
+     "text": "With library sync on, a decision reaches your other computer.",
+     "checks": [], "why": "No check yet."},
+    {"id": "page-catches-up", "promise": "pages-current",
+     "text": "When a decision changes, a page that cites it is updated or flagged.",
+     "checks": ["page_catches_up"]},
+    {"id": "weak-source", "promise": "weak-marked",
+     "text": "A sentence its source does not support is marked.",
+     "checks": ["weak_source"]},
+    {"id": "page-back", "promise": "go-back",
+     "text": "An earlier version of a page comes back, and a locked page waits for your OK.",
+     "checks": ["page_back"]},
+    {"id": "team-page", "promise": "team-brain",
+     "text": "A teammate's AI tool finds a page you shared.",
+     "checks": [], "why": "No check yet."},
+    {"id": "ways-out", "promise": "your-library",
+     "text": "Nothing leaves the computer except in the ways the privacy page lists.",
+     "checks": [], "why": "No check yet."},
 ]
 
 PROBE = "pc-probe"
@@ -123,6 +196,22 @@ class Setup(object):
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              universal_newlines=True, timeout=120)
         return out.stdout
+
+    def search_by_meaning(self):
+        """False when the search model did not load: search is by exact words then."""
+        with urllib.request.urlopen(self.env["WENLAN_HOST"] + "/api/status", timeout=30) as got:
+            return json.load(got)["embedding_model"]["state"] == "ready"
+
+    def holds(self, item):
+        """Whether this library has the memory or page with that id."""
+        show = ["pages", "read"] if item.startswith("page_") else ["memories", "show"]
+        try:
+            self.cli_json(*(show + [item]))
+        except RuntimeError as e:
+            if "with that id" in str(e):
+                return False
+            raise RuntimeError("an expected answer could not be looked up")
+        return True
 
     def status(self, sync=False):
         args = ["rules", "status"] + (["--sync"] if sync else [])
@@ -1367,7 +1456,7 @@ def memory_private(s):
     proof = []
     m = Mcp(s, "claude-code")
     try:
-        text, err = m.call("capture", {"content": first, "memory_type": "fact"})
+        text, err = m.call("capture", {"content": first, "memory_type": "decision"})
     finally:
         m.close()
     found = re.search(r"source_memory_id: (\S+)", text or "")
@@ -1382,7 +1471,7 @@ def memory_private(s):
         gaps.append("Codex could not recall what Claude Code saved")
     m = Mcp(s, "codex")
     try:
-        text, err = m.call("capture", {"content": fixed, "memory_type": "fact", "supersedes": old_id})
+        text, err = m.call("capture", {"content": fixed, "memory_type": "decision", "supersedes": old_id})
     finally:
         m.close()
     if err or "source_memory_id" not in (text or ""):
@@ -1422,6 +1511,245 @@ def memory_private(s):
                         "and a teammate found neither; a folder tied to a team Space is not tried yet."), proof
     return TRUE, ("A fact saved in Claude Code reached Codex, and Codex's correction replaced it for both; "
                   "team privacy is tried on the fresh setup."), proof
+
+
+def recall_lists(m, query):
+    """What one AI tool gets back for a question: recall answers with one list of
+    memories and one of pages."""
+    text, err = m.call("recall", {"query": query})
+    found = []
+    # Each list starts on a line of its own; a "[" inside a sentence does not.
+    for start in re.finditer(r"^\[", text or "", re.M):
+        try:
+            found.append(json.JSONDecoder().raw_decode(text[start.start():])[0])
+        except ValueError:
+            continue
+    if err or not found:
+        raise RuntimeError("recall gave no list")  # never the question: it is private
+    return [[h for h in hits if isinstance(h, dict)] for hits in found]
+
+
+def answers(m, query, limit):
+    """The ids of the first `limit` memories and the first `limit` pages."""
+    return [h.get("source_id") for hits in recall_lists(m, query) for h in hits[:limit]]
+
+
+def real_answers(s):
+    """The person's own questions, with the item each should bring back. They are
+    kept outside the repository and never named on the page, only by number."""
+    path = getattr(s, "questions", None)
+    if not path or not os.path.isfile(path):
+        return UNCHECKED, "No file of real questions was found, so none was asked.", []
+    with open(path, encoding="utf-8") as f:
+        asked = json.load(f)
+    if not asked or not all(q.get("question") and q.get("expect") and isinstance(q["expect"], list) for q in asked):
+        return UNCHECKED, "The file of real questions is empty or has one without a list of answers.", []
+    if not s.search_by_meaning():
+        return UNCHECKED, "Not tried: this setup has no search model, so it searches by exact words only.", []
+    # An answer deleted or merged since the file was written is the file's gap, not a miss.
+    here = [(n, q) for n, q in enumerate(asked, 1) if any(s.holds(i) for i in q["expect"])]
+    if not here:
+        return UNCHECKED, "None of the answers in the file of real questions is in this library any more.", []
+    m = Mcp(s, "codex")
+    try:
+        missed = [n for n, q in here if not set(q["expect"]) & set(answers(m, q["question"], 3))]
+    finally:
+        m.close()
+    right = len(here) - len(missed)
+    s.score = right / len(here)
+    proof = ["missed: " + ", ".join("question %d" % n for n in missed)] if missed else []
+    status = TRUE if not missed else NOT_YET if not right else PARTLY
+    summary = "%d of %d real questions had the right item among the first 3 memories or pages." % (right, len(here))
+    if len(here) < len(asked):
+        summary += " %d more were not asked: their answer is no longer in the library." % (len(asked) - len(here))
+    return status, summary, proof
+
+
+def first_day(s):
+    """What Claude Code already remembers, on an install with nothing switched on."""
+    folder = os.path.join(s.home, ".claude", "projects", PROBE, "memory")
+    path = s.guard(os.path.join(folder, "orchard.md"))
+    os.makedirs(folder, exist_ok=True)
+    with open(path, "w") as f:
+        f.write("---\nname: orchard\ndescription: Orchard sign\nmetadata:\n  type: project\n---\n"
+                "The Probe Orchard sign is blue.\n")
+
+    def ours(counts):
+        return any(t.get("tool") == "claude-code" and t.get("memories") for t in counts or [])
+
+    def look():
+        """The tools are read in the background: settled once nothing is being read."""
+        data = s.cli_json("sources", "ai-memory")[0]
+        read = data.get("import") or {}
+        if ours(read.get("brought_in")) or (ours(data.get("found")) and not data.get("reading")
+                                            and not (data.get("ready") and ours(read.get("waiting_by_tool")))):
+            return data
+        return None
+
+    data = wait_until(look, 60)
+    if not data:
+        if not ours(s.cli_json("sources", "ai-memory")[0].get("found")):
+            return NOT_YET, "On a new install, Wenlan did not see a memory Claude Code keeps.", []
+        return UNCHECKED, "Not settled: Wenlan was still reading what Claude Code remembers after a minute.", []
+    read = data.get("import") or {}
+    if ours(read.get("brought_in")):
+        if any("Probe Orchard sign" in c for _, c in recalled(s, "codex", "Probe Orchard sign")):
+            return TRUE, "On a new install, Codex found what Claude Code already remembered.", []
+        return PARTLY, "On a new install, Claude Code's own memories came in, but Codex did not find one.", []
+    # With no background AI, the next conversation reads them (UX-MEM-14): is it offered this one?
+    m = Mcp(s, "codex")
+    try:
+        text, _ = m.call("ai_memory", {"action": "read_notes"})
+    finally:
+        m.close()
+    if "Probe Orchard sign" in (text or ""):
+        return PARTLY, ("On a new install, the next Codex conversation is given what Claude Code remembers to read; "
+                        "no conversation was tried."), []
+    why = "" if data.get("ready") else " until background AI is switched on"
+    return NOT_YET, "On a new install, what Claude Code already remembers is not shared%s." % why, []
+
+
+GATED = re.compile(r'^gated: true$|"gated": ?true', re.M)
+
+
+def cited_page(s, name, sentences):
+    """Saves a decision and a page whose sentences all cite it: (memory id, page id)."""
+    m = Mcp(s, "claude-code")
+    try:
+        text, err = m.call("capture", {"content": "%s opens on March 3, chosen after the harvest review." % name,
+                                       "memory_type": "decision"})
+        mem = re.search(r"source_memory_id: (\S+)", text or "")
+        if err or not mem:
+            raise RuntimeError("the decision was not saved: %s" % (text or "no reply")[:200])
+        text, err = m.call("write_page", {"title": "%s opening" % name, "source_memory_ids": [mem.group(1)],
+                                          "content": "\n\n".join("%s [1]" % x for x in sentences)})
+        page_id = re.search(r"page_[0-9a-f-]+", text or "")
+        if err or not page_id:
+            raise RuntimeError("the page was not saved: %s" % (text or "no reply")[:200])
+    finally:
+        m.close()
+    return mem.group(1), page_id.group(0)
+
+
+def weak_source(s):
+    """A page with one sentence its source backs, one it contradicts in the same
+    words, and one about something else: the last two should be marked. More are
+    backed than not, or Wenlan rightly refuses to save the page."""
+    name = "%s vineyard" % PROBE
+    sentences = ["The %s opens on March 3." % name,
+                 "The %s never opens on March 3 after the harvest review." % name,
+                 "Zebras prefer quiet violin lessons.",
+                 "The %s opening on March 3 was chosen after the harvest review." % name,
+                 "The harvest review came before the %s opening was chosen." % name]
+    _, page_id = cited_page(s, name, sentences)
+    page = s.cli_json("pages", "read", page_id)[0]["page"]
+    marks = [c.get("status") for c in sorted(page.get("citations") or [], key=lambda c: c.get("occurrence", 0))]
+    if len(marks) != len(sentences):
+        raise RuntimeError("the page shows %d of %d citations" % (len(marks), len(sentences)))
+    proof = ["\"%s\": %s" % x for x in zip(sentences, marks)]
+    gaps = []
+    if any(m != "verified" for m in marks[:1] + marks[3:]):
+        gaps.append("a sentence its source backs is marked weak")
+    if marks[1] != "unverified":
+        gaps.append("a sentence that says the opposite of its source is not marked")
+    if marks[2] != "unverified":
+        gaps.append("a sentence about something else is not marked")
+    if gaps:
+        return NOT_YET if len(gaps) > 1 else PARTLY, "Source check: " + "; ".join(gaps) + ".", proof
+    return TRUE, "Two sentences their source does not support were marked, and the three it backs were not.", proof
+
+
+def page_catches_up(s):
+    """Another tool replaces a decision; the page that cites it must not go on
+    showing the old answer unflagged."""
+    name = "%s mill" % PROBE
+    mem, page_id = cited_page(s, name, ["The %s opens on March 3." % name])
+
+    def look():
+        page = s.cli_json("pages", "read", page_id)[0]["page"]
+        if "April 9" in page["content"] and "March 3" not in page["content"]:
+            return "updated"
+        return "flagged" if page.get("stale_reason") or page.get("pending_rebuild") else None
+
+    if look():
+        return UNCHECKED, "Not tried: the page was flagged before its decision changed.", []
+    m = Mcp(s, "codex")
+    try:
+        text, err = m.call("capture", {"content": "%s opens on April 9, moved because of rain." % name,
+                                       "memory_type": "decision", "supersedes": mem})
+    finally:
+        m.close()
+    if err or "source_memory_id" not in (text or ""):
+        raise RuntimeError("the new decision was not saved: %s" % (text or "no reply")[:200])
+    if GATED.search(text):
+        return UNCHECKED, "Not tried: the new decision waits for a review on this setup.", []
+    got = wait_until(look, 20)
+    proof = ["Claude Code's page cited a decision; Codex replaced the decision; the page is %s" % (got or "unchanged")]
+    if got == "flagged":
+        m = Mcp(s, "codex")
+        try:
+            hit = [h for hits in recall_lists(m, "%s opening" % name) for h in hits if h.get("source_id") == page_id]
+        finally:
+            m.close()
+        if not hit:
+            return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not bring it back.", proof
+        if not (hit[0].get("waiting_for_update") and hit[0].get("updated")) and look() == "flagged":
+            return PARTLY, "A page whose decision was replaced was flagged, but another tool's lookup did not say so with its day.", proof
+        proof.append("Codex's lookup gives the page's day and says it waits for an update")
+    if got:
+        return TRUE, "A page whose decision was replaced from another tool was %s." % got, proof
+    return NOT_YET, "A page kept the old answer, unflagged, after its decision was replaced.", proof
+
+
+def page_back(s):
+    """An AI tool spoils a page: the change is named, the earlier version comes back
+    with its source, and once locked the page keeps its text."""
+    name = "%s bakery" % PROBE
+    good = "The %s opens on March 3." % name
+    mem, page_id = cited_page(s, name, [good])
+
+    def read():
+        return s.cli_json("pages", "read", page_id)[0]["page"]
+
+    def spoil(m):
+        text, err = m.call("write_page", {"page_id": page_id, "title": "%s opening" % name, "content": "Spoiled.",
+                                          "source_memory_ids": [mem], "expected_version": read()["version"]})
+        if err or text is None:
+            raise RuntimeError("the page write failed: %s" % (text or "no reply")[:200])
+        return text
+
+    def text_and_citations(page):
+        return page["content"], [(c.get("occurrence"), c.get("locator"), c.get("status")) for c in page["citations"]]
+
+    first = read()
+    if not first["citations"]:
+        raise RuntimeError("the page was saved without its citation")
+    gaps, proof = [], []
+    m = Mcp(s, "codex")
+    try:
+        if GATED.search(spoil(m)) or "Spoiled." not in read()["content"]:
+            return UNCHECKED, "Not tried: an AI tool's change to an unlocked page did not land on this setup.", []
+        latest = s.cli_json("pages", "history", page_id)[0]["history"][0]
+        proof.append("history names %s" % latest.get("agent"))
+        if latest.get("agent") != "codex":
+            gaps.append("the history does not say which tool changed the page")
+        s.cli_json("pages", "restore", page_id, str(first["version"]))
+        back = read()
+        if text_and_citations(back) != text_and_citations(first):
+            gaps.append("the earlier version did not come back with its source")
+        s.cli_json("pages", "lock", page_id)
+        kept = back["content"]
+        waits = GATED.search(spoil(m))
+        if read()["content"] != kept:
+            gaps.append("an AI tool changed a locked page")
+        elif not waits:
+            gaps.append("a change to a locked page was dropped instead of waiting for you")
+    finally:
+        m.close()
+    if gaps:
+        return NOT_YET, "Going back: " + "; ".join(gaps) + ".", proof
+    return TRUE, ("An AI tool's change to a page was named and undone, and once the page was locked "
+                  "the next change waited for your OK."), proof
 
 
 def asked_line(m):
@@ -1554,9 +1882,13 @@ JOURNEYS = {
     "web_counts_once": web_counts_once, "web_skills_loading": web_skills_loading,
     "memory_private": memory_private, "confirm_in_tool": confirm_in_tool,
     "team_reach": team_reach, "team_lock": team_lock,
+    "first_day": first_day, "real_answers": real_answers, "weak_source": weak_source, "page_catches_up": page_catches_up,
+    "page_back": page_back,
 }
 # Only on a fresh setup with a scratch teammate: a copy of a real setup never gets a team.
 TEAM_ONLY = ("team_reach", "team_lock")
+# Tried on one setup only: a new install, or the copy the questions belong to.
+ONE_SETUP = {"first_day": "fresh", "real_answers": "your-setup"}
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
@@ -1573,15 +1905,16 @@ def links_outside(home, root):
 
 
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
-RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
+RUN_ORDER = ["need_you", "first_day", "real_answers", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading", "confirm_in_tool", "memory_private", "team_reach", "team_lock"]
+             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "team_reach", "team_lock"]
 
 
 def run(args):
     s = Setup(args.env)
     s.web_from = args.web_from
+    s.questions = args.questions
     s.setup_name = args.setup
     s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     # A second scratch setup on a scratch team this setup hosts (fresh runs only).
@@ -1596,6 +1929,8 @@ def run(args):
     outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
         if name in TEAM_ONLY and not s.member_expected:
+            continue
+        if ONE_SETUP.get(name, args.setup) != args.setup:
             continue
         if outside:
             results[name] = {"status": UNCHECKED, "proof": [os.path.relpath(l, s.root) for l, _ in outside[:10]],
@@ -1636,10 +1971,11 @@ def line_status(line, runs, missing=()):
     for r in runs:
         got = [r["journeys"].get(c, {}).get("status") for c in line["checks"]]
         # A setup that ran none of them on purpose (team checks need a scratch team) does not count.
-        skipped = not any(got) and all(c in TEAM_ONLY for c in line["checks"])
+        skipped = not any(got) and all(c in TEAM_ONLY or c in ONE_SETUP for c in line["checks"])
         per.append(worst(got) if line["checks"] and not skipped else None)
     # A setup that should have run and did not leaves every line unchecked there.
-    per += [UNCHECKED if line["checks"] else None for _ in missing]
+    # (one that never tries the line does not count there either).
+    per += [UNCHECKED if any(ONE_SETUP.get(c, x) == x for c in line["checks"]) else None for x in missing]
     return per
 
 
@@ -1670,23 +2006,36 @@ def page(args):
         if not line["checks"]:
             notes.append(line.get("why", ""))
         elif runs and per and all(x is None for x in per):
-            notes.append("No setup tonight ran its checks (team checks need a fresh setup with a scratch teammate).")
-        rows.append({"id": line["id"], "text": line["text"], "status": overall,
+            notes.append("No setup tonight ran its checks (team checks need a scratch teammate, a new user's check a fresh setup, "
+                         "real questions the copy of your setup).")
+        rows.append({"id": line["id"], "promise": line["promise"], "text": line["text"], "status": overall,
                      "per_setup": dict(zip([r["setup"] for r in runs] + absent, per)), "notes": notes})
     counts = dict((k, sum(1 for r in rows if r["status"] == k)) for k in ORDER)
+    promises = []
+    for p in PROMISES:
+        mine = [r["status"] for r in rows if r["promise"] == p["promise"]]
+        promises.append(dict(p, status=worst(mine), unchecked=mine.count(UNCHECKED), checks=len(mine)))
+    by_id = dict((r["id"], r["status"]) for r in rows)
+    stories = [{"story": x["story"], "text": x["text"], "status": worst([by_id[i] for i in x["lines"]])}
+               for x in STORIES]
     unmapped = [c for c in catches if not c.get("check")]
     md = ["# Nightly product check, %s" % today, ""]
-    md.append("%d of %d intent lines true, %d partly, %d not yet, %d unchecked."
-              % (counts[TRUE], len(rows), counts[PARTLY], counts[NOT_YET], counts[UNCHECKED]))
+    md.append("%d of %d promises kept as far as checked, %d partly, %d not yet, %d not checked."
+              % tuple([sum(1 for p in promises if p["status"] == TRUE), len(promises)]
+                      + [sum(1 for p in promises if p["status"] == k) for k in (PARTLY, NOT_YET, UNCHECKED)]))
     if missing:
         md.append("")
         md.append("**Could not run on: %s.** Those lines are not checked tonight." % ", ".join(missing))
     md.append("")
-    for r in sorted(rows, key=lambda r: ORDER.index(r["status"])):
-        md.append("- **%s** %s" % (r["status"].capitalize(), r["text"]))
-        for n in r["notes"]:
-            if n:
-                md.append("  - %s" % n)
+    names = {TRUE: "Kept", PARTLY: "Partly", NOT_YET: "Not yet", UNCHECKED: "Not checked"}
+    for p in sorted(promises, key=lambda p: ORDER.index(p["status"])):
+        md.append("- **%s** %s" % (names[p["status"]], p["text"]))
+        for r in sorted((r for r in rows if r["promise"] == p["promise"]), key=lambda r: ORDER.index(r["status"])):
+            md.append("  - %s: %s" % ("True" if r["status"] == TRUE else names[r["status"]], r["text"]))
+            md += ["    - %s" % n for n in r["notes"] if n]
+    md.append("")
+    md.append("Your stories:")
+    md += ["- %s: %s" % ("True" if x["status"] == TRUE else names[x["status"]], x["text"]) for x in stories]
     md.append("")
     md.append("Your catches with a permanent check: %d of %d." % (len(catches) - len(unmapped), len(catches)))
     for c in catches:
@@ -1703,7 +2052,7 @@ def page(args):
     with open(os.path.join(args.out, "scorecard.md"), "w") as f:
         f.write("\n".join(md) + "\n")
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
-        json.dump({"date": today, "counts": counts, "lines": rows, "missing_setups": missing,
+        json.dump({"date": today, "counts": counts, "promises": promises, "stories": stories, "lines": rows, "missing_setups": missing,
                    "catches_total": len(catches), "catches_unchecked": len(unmapped)}, f, indent=1)
     print("\n".join(md))
 
@@ -1803,6 +2152,7 @@ def main(argv=None):
     r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
     r.add_argument("--out", required=True)
     r.add_argument("--member-env", help="a second scratch setup's scratch.env: it joins a scratch team this setup starts")
+    r.add_argument("--questions", help="a private JSON list of {question, expect: [ids]} for real_answers")
     r.add_argument("--web-from", help="a checkout whose node_modules holds Playwright, for the web_* journeys")
     p = sub.add_parser("page")
     p.add_argument("--out", required=True)
