@@ -5,8 +5,9 @@
 //!
 //! Those tools keep plain-text memory files: Claude Code under
 //! `<claude dir>/projects/<project>/memory/*.md`, Codex under
-//! `<codex dir>/memories/*.md`. This module only reads them; nothing is ever
-//! written back to either tool. Each memory's owner is the tool's file:
+//! `<codex dir>/memories/*.md` or, in a newer setup, `<codex dir>/memories_v2`
+//! ([`codex_folders`]). This module only reads them; nothing is ever written
+//! back to either tool. Each memory's owner is the tool's file:
 //! Wenlan adds a point when one appears, follows an edit, and removes its
 //! own point when the memory goes (the follow pass in `wenlan-server`).
 //!
@@ -138,10 +139,9 @@ pub fn scan(roots: &TranscriptRoots) -> Vec<FoundMemory> {
             }
         }
     }
-    if let Some(dir) = &roots.codex_dir {
-        let memory = dir.join("memories");
-        if memory.is_dir() {
-            read_folder(MemoryTool::Codex, None, &memory, &mut found);
+    for folder in codex_folders(roots) {
+        if folder.is_dir() {
+            read_folder(MemoryTool::Codex, None, &folder, &mut found);
         }
     }
     let mut seen: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
@@ -162,6 +162,23 @@ pub fn scan(roots: &TranscriptRoots) -> Vec<FoundMemory> {
     }
     unique.truncate(MAX_MEMORIES);
     unique
+}
+
+/// The newer Codex memory folder (Codex 0.177.3 uses it for a fresh setup).
+const CODEX_V2: &str = "memories_v2";
+/// Its folder of one summary per conversation.
+const CODEX_CHATS: &str = "rollout_summaries";
+
+/// The folders Codex keeps memories in; a setup can have both kinds. The newer
+/// one has no `MEMORY.md`: `memory_summary.md` holds what is about the person
+/// and an index, and the facts of each conversation are in its own summary.
+/// Its `extensions` are inputs Codex has yet to work through, and not read.
+fn codex_folders(roots: &TranscriptRoots) -> Vec<PathBuf> {
+    roots.codex_dir.iter().fold(Vec::new(), |mut all, dir| {
+        let v2 = dir.join(CODEX_V2);
+        all.extend([dir.join("memories"), v2.join(CODEX_CHATS), v2]);
+        all
+    })
 }
 
 fn sorted_dirs(root: &Path, limit: usize) -> Vec<PathBuf> {
@@ -248,6 +265,10 @@ fn memory_files(folder: &Path) -> Option<Vec<PathBuf>> {
         })
         .collect();
     files.sort();
+    if folder.ends_with(CODEX_CHATS) {
+        // Named by date: past the cap, the newest conversations are read.
+        files.drain(..files.len().saturating_sub(MAX_FILES_PER_DIR));
+    }
     files.truncate(MAX_FILES_PER_DIR);
     Some(files)
 }
@@ -259,7 +280,31 @@ fn file_items(
     names: &HashSet<String>,
 ) -> Vec<(String, Option<PathBuf>)> {
     if tool == MemoryTool::Codex {
-        return codex_items(raw, names);
+        return if path.ends_with(Path::new(CODEX_V2).join("memory_summary.md")) {
+            let mut items = codex_items(before_index(raw), names);
+            items.retain(|(text, _)| !read_in_wenlan(text));
+            items
+        } else if path.parent().is_some_and(|d| d.ends_with(CODEX_CHATS)) {
+            // Whole, so it is left out whole: a split could cut a secret in
+            // two. The lines before the first blank one only name the chat.
+            let body = match raw.split_once("\n\n") {
+                Some((header, body)) if only_metadata(header) => body,
+                _ => raw,
+            };
+            if looks_sensitive(body) {
+                return vec![(body.to_string(), None)];
+            }
+            codex_items(raw, names)
+                .into_iter()
+                .flat_map(|(chat, cwd)| {
+                    chat_facts(&chat)
+                        .into_iter()
+                        .map(move |fact| (fact, cwd.clone()))
+                })
+                .collect()
+        } else {
+            codex_items(raw, names)
+        };
     }
     let index = path
         .file_name()
@@ -270,6 +315,60 @@ fn file_items(
         topic_memories(raw)
     };
     items.into_iter().map(|text| (text, None)).collect()
+}
+
+/// A newer Codex `memory_summary.md` without its last section, which only
+/// points at the conversation summaries [`scan`] reads themselves.
+fn before_index(raw: &str) -> &str {
+    let index = raw
+        .match_indices("## What")
+        .find(|(at, _)| {
+            let line = raw[*at..].lines().next().unwrap_or_default();
+            (*at == 0 || raw[..*at].ends_with('\n')) && line.trim_end().ends_with("in Memory")
+        })
+        .map_or(raw.len(), |(at, _)| at);
+    &raw[..index]
+}
+
+/// The sentences of one conversation's summary, each on its own: a paragraph
+/// of them mixes what was done with what the person said. The first says what
+/// the conversation was about, so it travels with every other one, after it,
+/// as in [`topic_memories`].
+fn chat_facts(chat: &str) -> Vec<String> {
+    let mut sentences: Vec<&str> = Vec::new();
+    for span in crate::rulesync_adopt::sentences(chat, 0) {
+        let mut rest = &chat[span];
+        // Back to front, so each start still fits what is left.
+        let at = sentences.len();
+        for start in crate::faithfulness::cjk_sentence_starts(rest)
+            .into_iter()
+            .rev()
+        {
+            sentences.insert(at, rest[start..].trim());
+            rest = &rest[..start];
+        }
+        sentences.insert(at, rest.trim());
+    }
+    let about = sentences.first().copied().unwrap_or_default();
+    sentences
+        .iter()
+        .enumerate()
+        .filter(|(_, sentence)| !read_in_wenlan(sentence))
+        .map(|(i, sentence)| match i {
+            0 => sentence.to_string(),
+            _ if read_in_wenlan(about) => sentence.to_string(),
+            _ => format!("{sentence}\n({about})"),
+        })
+        .collect()
+}
+
+/// Codex names the page or memory when it notes what it read in Wenlan or
+/// saved there: not a new fact (UX-MEM-5).
+fn read_in_wenlan(text: &str) -> bool {
+    static FROM_WENLAN: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"wenlan://|mem_[0-9a-f]{8,}").expect("the pattern is valid")
+    });
+    FROM_WENLAN.is_match(text)
 }
 
 /// What a memory's tool note holds now ([`original_note`]).
@@ -299,21 +398,24 @@ pub fn original_note(roots: &TranscriptRoots, key: &str, file: &Path) -> Origina
     let (Ok(path), Some(dir)) = (file.canonicalize(), file.parent()) else {
         return OriginalNote::Refused;
     };
-    let root = match tool {
-        MemoryTool::Codex => roots.codex_dir.as_ref().map(|d| d.join("memories")),
-        MemoryTool::ClaudeCode => roots.claude_dir.as_ref().map(|d| d.join("projects")),
-    };
-    let Some(root) = root.and_then(|r| r.canonicalize().ok()) else {
-        return OriginalNote::Refused;
-    };
     let parent = path.parent();
+    let is = |folder: PathBuf, found: Option<&Path>| {
+        folder
+            .canonicalize()
+            .is_ok_and(|f| Some(f.as_path()) == found)
+    };
     let inside = match tool {
-        MemoryTool::Codex => parent == Some(root.as_path()),
+        MemoryTool::Codex => codex_folders(roots).into_iter().any(|f| is(f, parent)),
         MemoryTool::ClaudeCode => {
             parent
                 .and_then(Path::file_name)
                 .is_some_and(|n| n == "memory")
-                && parent.and_then(Path::parent).and_then(Path::parent) == Some(root.as_path())
+                && roots.claude_dir.as_ref().is_some_and(|d| {
+                    is(
+                        d.join("projects"),
+                        parent.and_then(Path::parent).and_then(Path::parent),
+                    )
+                })
         }
     };
     let is_md = path
@@ -331,7 +433,7 @@ pub fn original_note(roots: &TranscriptRoots, key: &str, file: &Path) -> Origina
         .iter()
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
-    let item = file_items(tool, &path, &raw, &names)
+    let item = file_items(tool, file, &raw, &names)
         .into_iter()
         .map(|(item, _)| item.trim().to_string())
         .find(|item| text_hash(&cut(item, MAX_MEMORY_CHARS)) == hash);
@@ -766,11 +868,7 @@ pub fn tools_present(roots: &TranscriptRoots) -> Vec<MemoryTool> {
     {
         out.push(MemoryTool::ClaudeCode);
     }
-    if roots
-        .codex_dir
-        .as_ref()
-        .is_some_and(|d| d.join("memories").is_dir())
-    {
+    if codex_folders(roots).iter().any(|folder| folder.is_dir()) {
         out.push(MemoryTool::Codex);
     }
     out

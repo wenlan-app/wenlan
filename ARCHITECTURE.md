@@ -152,7 +152,7 @@ A hosted version for one person is in a closed trial:
 
 The full rules for contributors and agents are in [AGENTS.md](AGENTS.md). What a
 person should see is in the [UX spec](docs/ux/spec.md), how the app looks is in
-[DESIGN.md](DESIGN.md), and why the big choices were made is in
+[DESIGN.md](docs/DESIGN.md), and why the big choices were made is in
 [decisions](docs/decisions.md).
 
 ## Keeping this page true
