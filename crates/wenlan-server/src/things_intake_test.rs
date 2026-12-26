@@ -4151,7 +4151,7 @@ async fn ux_find_11_a_merge_of_two_open_questions_stays_open() {
         {"text": "Does tram 28 still run at night?", "settled": false, "from": "C0"}
     ]}"#,
         r#"{"changes": [
-        {"do": "merge", "memories": ["M0", "M1"], "text": "Does tram 28 run at night?"}
+        {"do": "merge", "memories": ["M0", "M1"], "text": "Whether tram 28 runs at night?"}
     ]}"#,
     ]);
     let due = db
