@@ -390,6 +390,12 @@ require_tools() {
   for tool in git pnpm node cargo curl lsof pgrep; do
     command -v "$tool" >/dev/null || die "$tool is not on the watcher's PATH; run 'install' again"
   done
+  require_ps
+}
+
+# Without ps no server can be told from another, and a running one looks gone.
+require_ps() {
+  ps -p $$ >/dev/null 2>&1 || die "ps cannot run here (an AI tool's sandbox?); run this outside it"
 }
 
 # Builds the checked-out tree in $1 and copies the three binaries to $2.
@@ -914,6 +920,8 @@ try_start() {
   port=$(pr_port "$n")
   [[ -x $base/bin/wenlan-server && -d $data ]] || die "PR #$n has no build or copy to start"
   try_stop_quiet "$n"
+  # An old server left on the port would answer for the new build.
+  [[ -z $(preview_pids "$n") ]] || die "PR #$n's old server did not stop; not starting the new one"
   (
     export HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_PORT="$port" WENLAN_NO_AUTOSTART=1
     # In a session of its own: launchd ends a job's whole process group
@@ -1066,18 +1074,17 @@ preview_pids() {
     done || true
 }
 
-# Asked first. One that does not end in ten seconds is ended: it runs on a throwaway
-# copy, and left alone it would hold its port and its folder for good.
+# The pid file goes only once the server is really gone, so a later round can try again.
 try_stop_quiet() {
-  local signal pids
-  for signal in TERM KILL; do
-    pids=$(preview_pids "$1")
-    [[ -n $pids ]] || break
+  local pids
+  require_ps
+  pids=$(preview_pids "$1")
+  if [[ -n $pids ]]; then
     # shellcheck disable=SC2086
-    kill -s "$signal" $pids 2>/dev/null || true
+    kill $pids 2>/dev/null || true
     for _ in $(seq 1 20); do [[ -n $(preview_pids "$1") ]] || break; sleep 0.5; done
-  done
-  rm -f "$DEV_ROOT/pr/$1/server.pid"
+  fi
+  [[ -n $(preview_pids "$1") ]] || rm -f "$DEV_ROOT/pr/$1/server.pid"
 }
 
 cmd_try_stop() {

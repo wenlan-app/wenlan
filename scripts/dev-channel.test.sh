@@ -646,22 +646,23 @@ mkdir -p "$p81/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 
-# A preview server that ignores a polite stop, and whose pid file an earlier stop
-# removed, is still found by its port and ended. Its program decides, not its number.
+# A preview server whose pid file is gone is still found by its port and stopped. Its
+# program decides, not its number. Where ps cannot run, nothing is touched.
 base="$(dev "$root")/pr/77"; mkdir -p "$base/bin"
-python3 -c 'import os, signal, sys
-signal.signal(signal.SIGTERM, signal.SIG_IGN)
-os.execv("/bin/sleep", ["sleep", "300"])' & stuck=$!
+/bin/sleep 300 & lost=$!
 /bin/sleep 300 & other=$!
-port=$((7900 + 77)); echo 0.0.9 >"$root/state/$port"; echo "$stuck" >"$root/state/$port.pid"
-echo "$base/bin/wenlan-server" >"$root/state/$stuck.exe"
+port=$((7900 + 77)); echo 0.0.9 >"$root/state/$port"; echo "$lost" >"$root/state/$port.pid"
+echo "$base/bin/wenlan-server" >"$root/state/$lost.exe"
 echo "$other" >"$base/server.pid"; echo /somewhere/else >"$root/state/$other.exe"
-/bin/sleep 0.5
+mv "$root/fake-bin/ps" "$root/state/ps"; printf '#!/bin/sh\nexit 126\n' >"$root/fake-bin/ps"; chmod +x "$root/fake-bin/ps"
+check "without ps a preview is not stopped, and its pid file stays" \
+  '! run "$root" try-stop 77 >/dev/null 2>&1 && [ -s "$base/server.pid" ] && /bin/kill -0 "$lost"'
+mv "$root/state/ps" "$root/fake-bin/ps"
 run "$root" try-stop 77 >/dev/null 2>&1 || true
 /bin/sleep 0.5
-check "a preview that will not stop is ended, by its program" '! /bin/kill -0 "$stuck" 2>/dev/null && /bin/kill -0 "$other"'
+check "a preview without a pid file is found by its port and stopped" '! /bin/kill -0 "$lost" 2>/dev/null && /bin/kill -0 "$other"'
 /bin/kill "$other" 2>/dev/null || true
-rm -rf "$base" "$root/state/$port"* "$root/state/$stuck.exe" "$root/state/$other.exe"
+rm -rf "$base" "$root/state/$port"* "$root/state/$lost.exe" "$root/state/$other.exe"
 
 # 19b. The nightly product check: only between 2 and 5 AM, once a day, from
 # main's own copy of the script, on main's build, in the background.
