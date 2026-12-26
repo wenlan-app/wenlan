@@ -27,7 +27,7 @@
 #                                       build, in the background
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
 #                                       with the last release (about an hour;
-#                                       not while the nightly one runs, from 2 AM)
+#                                       not from midnight until the nightly one ends)
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
