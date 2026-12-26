@@ -1,0 +1,44 @@
+# Wenlan
+
+Wenlan is a free, open-source library that you and your AI tools share. Claude
+can look up what you decided, save what is worth keeping, and keep pages
+current with links to their sources. Pages are Markdown files on your computer.
+
+## What you can type
+
+- `/wenlan`: check the connection, set up, or say in plain words what you want
+- `/wenlan:brief`: catch up on a project
+- `/wenlan:recall`: find something you saved or decided
+- `/wenlan:capture`: save something
+- `/wenlan:handoff`: save where you left off
+
+## Set up
+
+1. Install the free Wenlan app on your computer from
+   [wenlan.app](https://wenlan.app).
+2. In Claude Code on that computer, type `/wenlan`. It connects Claude Code to
+   Wenlan on the same computer after you agree.
+3. For Claude on the web or phone, open Settings, Connections, Web access in the
+   Wenlan app and turn it on. Then connect Wenlan on this plugin's Connectors tab and
+   approve it in the Wenlan window. Choose Search and write if Claude should also
+   save. Keep that computer on.
+
+## What runs and where your data goes
+
+- The plugin contains instructions, one icon and one connector address. It has
+  no hooks and no scripts of its own. The instructions ask Claude to run the
+  `wenlan` command, to check Wenlan at `127.0.0.1`, and to run `git` to see
+  which project you are in.
+- Setup starts Wenlan in the background. The first start downloads a search model
+  of about 210 MB. If you agree, setup also connects the AI tools it finds on your
+  computer, brings in their rules and skills, and keeps them in sync.
+- If you ask for docs about a code repository, Claude reads its files. It pushes a
+  branch and opens a GitHub pull request only after you say yes.
+- In Claude Code, Wenlan's local connection stays on your computer. Claude reads
+  what it looks up, as with anything in a conversation.
+- The connector address is `https://relay.wenlan.app/mcp`. Claude may contact it to
+  see whether you are signed in. It reaches your library only after you turn on
+  Web access and click Allow. Then what Claude looks up or saves passes through
+  that service to your computer and back.
+- Web access is off by default, and you can turn it off or remove an app at any
+  time. Details: [privacy](https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY.md).
