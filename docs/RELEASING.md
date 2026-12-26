@@ -24,13 +24,25 @@ Config files:
 - `.github/workflows/release-please.yml` — revalidates successful main CI and creates a tag only for a receipt-validated Release PR merge; it never touches the Release PR branch
 - `.github/workflows/release.yml` — publishes the exact validated standalone archives on the receipt-derived `v*` tag; desktop app bundles still compile before signing and packaging
 
+## Before the Release PR
+
+A release takes what is on `main`. Merging stays open while it is prepared; the time to a release is spent waiting, so do these side by side:
+
+- **Name the list and a cutoff** when preparation starts, and send both to the other leads. A PR that is not merged by the cutoff goes in the next release; the release does not wait for it. Only a fault that must not ship moves the cutoff.
+- **Write everything that needs no final build now**: the release notes, the website change, the install checks.
+- **Start from what last night already tested.** Read the last green full run (step 2 below) and the last nightly product check, and fix what they found before the cutoff, not after it.
+- **Check the machines**: the maintainer's Mac needs 40 GB free to build `main`, and nothing heavy should run on it during the release stop's check.
+
+Once the last change on the list is in, start these together: the hold, the full macOS and Windows run on `main` unless one already covers it (step 2; 2.5 to 4.5 hours, the longest part), the release stop's check on the Mac, the real chats on that build, and the Release PR's sync and tests as soon as `main` is green (step 2). Ask the maintainer for the OK when the check and the chats have passed, without waiting for the full run and the Release PR's tests: say they are still running, and that the release goes out only if they pass. Queue the Release PR when all of them are there.
+
 ## Merging the Release PR
 
-Hold other merges as soon as release preparation starts, without being asked, and keep the hold until the release is out, so sessions that never see your messages wait too. The hold is the description of the `merge-hold` label, which every session reads before it enqueues (`AGENTS.md`, "Git and release"). The label is never put on a PR.
+Hold other merges for the last part of a release only, without being asked: from when the last change on its list is in until the Release PR has landed and its `v*` tag exists. The release is built from the tag, so later merges cannot change it. The hold is the description of the `merge-hold` label, which every session, also one that never sees your messages, reads before it enqueues (`AGENTS.md`, "Git and release"). The label is never put on a PR.
 
-- **Set** it when release preparation starts, with an end time in UTC at most 12 hours ahead: `gh api -X PATCH repos/wenlan-app/wenlan/labels/merge-hold -f description="Held until 2026-01-31T18:00Z for v0.0.0"`. If the release runs longer, set a later time before that one passes.
-- **Clear** it once the release is stable and `releases/latest`, or as soon as it is called off: the same command with `description="Merging is open"`.
-- During a hold, only the Release PR and the PRs the release thread names are enqueued. When the hold starts, the release thread lists those PRs and sends the list to the other leads.
+- **Set** it when the last change on the list has merged, with an end time in UTC after the release should be locked, usually 5 hours ahead (the full run alone takes 2.5 to 4.5): `gh api -X PATCH repos/wenlan-app/wenlan/labels/merge-hold -f description="Held until 2026-01-31T18:00Z for v0.0.0"`. If the release runs longer, set a later time before that one passes.
+- **Clear** it once `git ls-remote --tags origin v<version>` shows the tag, or as soon as the release is called off: the same command with `description="Merging is open"`. If publishing then fails because of the product's code, the fix ships as the next patch version, with whatever merged since; first move the failed Release PR's label from `autorelease: pending` to `autorelease: tagged`, or no new Release PR opens. A fix to the release workflow alone finishes the same version ([recovery](#recovering-an-unavailable-tag-trigger-release)).
+- During a hold, only the Release PR and the PRs the release thread names are enqueued. When the hold starts, the release thread tells the other leads, and asks them to start no test runs until it ends: GitHub runs 20 of our jobs at once, and the release's tests need most of them. Publishing needs macOS runners too, so start no manual full run until it is done.
+- **A run you stop on purpose must not look like a failure.** The maintainer's list shows a stopped run as "Checks failed", but not on a draft. Turn that PR into a draft in the same step (`gh pr ready <number> --undo`; in a cloud session, `gh api -X POST repos/wenlan-app/wenlan/pulls/<number>/ccr/convert_to_draft`), and tell its thread if the PR is not yours. After the hold, start its run again and mark it ready once the run is green. Neither switch starts the tests by itself.
 - A hold nobody clears ends by itself at its time. It asks sessions to wait; it does not block the queue, so in step 1 still check that the queue is empty and that no other open PR has auto-merge on.
 
 `main` merges through GitHub's merge queue (see [Multiple merge-ready PRs](ci-flake-policy.md#multiple-merge-ready-prs)). The Release PR goes through it too, but by itself and last:
