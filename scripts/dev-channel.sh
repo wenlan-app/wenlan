@@ -1424,10 +1424,10 @@ cmd_nightly_check() {
   grep -q -- '--judge)' "$check" && web+=(--judge)
   limited 60 git -C "$SRC" fetch --quiet --tags origin main || true
   if last_release "$out/last"; then
-    # An hour at most (it takes about 25 minutes), so that a hang can't cost main its
+    # An hour and a half at most (it takes about 25 minutes, 45 with #2061), so that a hang can't cost main its
     # check. A check that did not finish is no comparison: its missing lines would
     # hide the ones that got worse.
-    if limited 3600 /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" >"$out/last.log" 2>&1; then
+    if limited 5400 /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" >"$out/last.log" 2>&1; then
       before=$(sed -n 's/^results: //p' "$out/last.log")
     fi
   fi
