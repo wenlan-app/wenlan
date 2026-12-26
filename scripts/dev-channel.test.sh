@@ -208,6 +208,9 @@ printf '{"status":"ok","version":"%s","data_root":"%s"}\n' "\$v" "\$(cat "$st/\$
 EOF
   chmod +x "$fb"/*
   PATH="$fb:$PATH" serve 7878 "$VERSION" "$STABLE_EXE"
+  # Most tests swap several times in a row; 6b tests the daily limit.
+  mkdir -p "$root/home/.wenlan-dev"
+  touch "$root/home/.wenlan-dev/swap-every-merge"
   echo "$root"
 }
 
@@ -292,6 +295,55 @@ echo bbbbbbbb >"$root/state/broken"
 run "$root" update >/dev/null 2>&1 || true
 check "taking back a failing live build falls back to the previous one" \
   '[ "$(served_by "$root")" = "$(dev "$root")/builds/aaaaaaaa/wenlan-server" ]'
+
+# 6b. By itself a new main goes in once a day; `swap` asks for one more, once.
+root=$(make_fixture once_a_day)
+echo aaaaaaaa11 >"$root/state/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+rm "$(dev "$root")/swap-every-merge"
+a_day_later() { sed -i.bak 's/^20[0-9-]* /2001-01-01 /' "$(dev "$root")/changes.log"; }
+live_is() { [ "$(served_by "$root")" = "$(dev "$root")/builds/$1/wenlan-server" ]; }
+echo bbbbbbbb22 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+check "a second merge the same day waits" 'live_is aaaaaaaa && [ ! -e "$(dev "$root")/builds/bbbbbbbb" ]'
+out=$(run "$root" status 2>/dev/null || true)
+check "status says when the next build goes in" '[[ $out == *"next build: after midnight"* ]]'
+PATH="$root/fake-bin:$PATH" serve 7878 "$VERSION" "$STABLE_EXE"   # the app took the service
+a_day_later; echo aaaaaaaa11 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+echo bbbbbbbb22 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+check "taking the service back does not use up the day's swap" 'live_is bbbbbbbb'
+echo cccccccc33 >"$root/state/main_sha"
+run "$root" swap >/dev/null 2>&1 || true
+check "asking for a swap restarts nothing by itself" 'live_is bbbbbbbb'
+run "$root" update >/dev/null 2>&1 || true
+check "an asked-for swap goes in on the next round" 'live_is cccccccc && ! ls "$(dev "$root")"/swap-* >/dev/null 2>&1'
+a_day_later; echo dddddddd44 >"$root/state/main_sha"; echo dddddddd >"$root/state/broken"
+run "$root" update >/dev/null 2>&1 || true
+echo eeeeeeee55 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+check "a swap that was rolled back counts for the day" 'live_is cccccccc'
+rm -f "$root/state/broken"
+a_day_later
+run "$root" update >/dev/null 2>&1 || true
+check "the next day main goes in by itself" 'live_is eeeeeeee'
+# A merge and its `swap` during an update that has already read main.
+cat >"$root/fake-bin/cp" <<EOF
+#!/usr/bin/env bash
+if [ -f "$root/state/ask" ]; then
+  rm "$root/state/ask"; echo aaaaaaaa11 >"$root/state/main_sha"; touch "$(dev "$root")/swap-now"
+fi
+exec /bin/cp "\$@"
+EOF
+chmod +x "$root/fake-bin/cp"
+echo bbbbbbbb22 >"$root/state/main_sha"
+touch "$root/state/ask"
+run "$root" swap >/dev/null 2>&1 || true
+run "$root" update >/dev/null 2>&1 || true
+check "a swap asked for during an update is kept" 'live_is bbbbbbbb && [ -e "$(dev "$root")/swap-now" ]'
+run "$root" update >/dev/null 2>&1 || true
+check "and goes in on the next round" 'live_is aaaaaaaa'
 
 # 7. Another daemon takes the port during the swap: data is not touched.
 root=$(make_fixture port_taken)
