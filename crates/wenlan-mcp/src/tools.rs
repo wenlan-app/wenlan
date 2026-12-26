@@ -1689,7 +1689,7 @@ pub enum SteepAction {
 pub struct SteepAnswer {
     #[schemars(description = "The check's n.")]
     pub n: u32,
-    #[schemars(description = "The small model's reply, unchanged.")]
+    #[schemars(description = "The reply, unchanged.")]
     pub answer: String,
 }
 
@@ -1717,7 +1717,7 @@ pub struct SteepParams {
     #[serde(default)]
     pub content: Option<String>,
     #[schemars(
-        description = "judge: one answer per code check of the claim. organize: one answer per organize task of the claim_new."
+        description = "judge: the answers to the claim's checks, two for one its note says to read twice. organize: one answer per organize task of the claim_new."
     )]
     #[serde(default)]
     pub answers: Option<Vec<SteepAnswer>>,

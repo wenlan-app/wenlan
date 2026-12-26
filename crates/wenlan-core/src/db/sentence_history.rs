@@ -52,6 +52,10 @@ fn db_error(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
 }
 
+/// When this library first ran a version whose "source checked" needs a model
+/// that read the source.
+pub(super) const SOURCE_CHECKS_SINCE: &str = "source_checks_since";
+
 /// What a slow citation check started from, so its late answer never lands on
 /// citations stored, or sources changed, in the meantime.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -459,6 +463,10 @@ impl MemoryDB {
     /// Put back to "not checked yet" every citation an earlier version called
     /// checked because its words matched. Returns how many pages changed.
     pub async fn uncheck_word_matches(&self) -> Result<usize, WenlanError> {
+        if self.get_app_metadata(SOURCE_CHECKS_SINCE).await?.is_none() {
+            let now = chrono::Utc::now().to_rfc3339();
+            self.set_app_metadata(SOURCE_CHECKS_SINCE, &now).await?;
+        }
         let conn = self.conn.lock().await;
         let failed = db_error("uncheck_word_matches");
         let mut rows = conn
