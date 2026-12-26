@@ -115,6 +115,10 @@ pub struct Config {
     /// its previous routing behavior; a new config is initialized to Off.
     #[serde(default)]
     pub background_ai_enabled: Option<bool>,
+    /// With no background AI, the person's next Claude Code or Codex
+    /// conversation works on their pages (UX-HAND-9). On unless turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_in_chat: Option<bool>,
     /// The app's language (`en`, `zh-Hans`, `zh-Hant`…), as the app last
     /// said. Titles Wenlan writes about conversations follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +202,10 @@ impl Config {
     /// Parse the stored link-opening preference, ignoring unknown legacy values.
     pub fn open_in(&self) -> Option<OpenIn> {
         self.open_in.as_deref().and_then(OpenIn::parse)
+    }
+
+    pub fn pages_in_chat(&self) -> bool {
+        self.pages_in_chat.unwrap_or(true)
     }
 
     pub fn background_ai_enabled(&self) -> bool {

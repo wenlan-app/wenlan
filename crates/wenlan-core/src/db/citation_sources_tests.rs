@@ -1146,3 +1146,86 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
     .unwrap()
     .is_err());
 }
+
+/// UX-WHO-2: a page most of whose sentences don't match their sources can be
+/// corrected one sentence at a time, as long as no more of them are left so.
+#[tokio::test]
+async fn a_page_with_many_weak_sentences_can_be_corrected_one_at_a_time() {
+    use crate::citations::{check_write_citations_keeping, PageAsItStands};
+    let (db, _dir) = fixture().await;
+    let scope = ReadScope::Space("Research".into());
+    let (paper_json, _) = checked(&db).await;
+    let paper: Vec<wenlan_types::pages::PageCitation> = serde_json::from_str(&paper_json).unwrap();
+    let source_ids: Vec<String> = vec!["zotero::paper".into()];
+    // `Some(old)`: the writer read the page first. Returns how many citations
+    // the page is left with that don't match, or `None` when refused.
+    let write = |old: Option<&str>, text: &str| {
+        let old = old.map(str::to_owned);
+        let text = text.to_owned();
+        let (db, ids, scope, paper) = (&db, &source_ids, &scope, &paper);
+        async move {
+            let count = old.as_ref().map_or(0, |old| old.matches("[1]").count());
+            let records: Vec<_> = (1..=count)
+                .map(|occurrence| wenlan_types::pages::PageCitation {
+                    occurrence: occurrence as u32,
+                    ..paper[0].clone()
+                })
+                .collect();
+            let current = old.as_ref().map(|body| PageAsItStands {
+                body,
+                citations: &records,
+                source_ids: ids,
+                earlier: &[],
+                other_spaces: None,
+            });
+            let result = check_write_citations_keeping(db, &text, ids, scope, current, false)
+                .await
+                .unwrap();
+            match result {
+                Ok(WriteCitations::Checked { citations_json, .. }) => {
+                    let landed: Vec<wenlan_types::pages::PageCitation> =
+                        serde_json::from_str(&citations_json).unwrap();
+                    Some(landed.iter().filter(|c| !c.shares_words()).count())
+                }
+                Ok(_) => panic!("expected checked citations"),
+                Err(_) => None,
+            }
+        }
+    };
+    let weak = "Bananas grow fastest on the moon [1].\n\nViolins need rosin in winter [1].\n\n\
+                Trams run all night in Porto [1].";
+    let (_, removed) = weak.split_once("\n\n").unwrap();
+    let corrected = weak.replace("Bananas grow fastest on the moon", CLAIM);
+    assert_eq!(write(Some(weak), removed).await, Some(2));
+    assert_eq!(write(Some(weak), &corrected).await, Some(2));
+
+    // Not for a writer that never read the page, nor with one more sentence
+    // that doesn't match, nor with a number that points nowhere.
+    assert_eq!(write(None, &corrected).await, None);
+    let more = format!("{weak}\n\nCats sleep all day in Rome [1].");
+    assert_eq!(write(Some(weak), &more).await, None);
+    let nowhere = format!("{corrected}\n\nCats sleep [9].");
+    assert_eq!(write(Some(weak), &nowhere).await, None);
+    // A page above the bar has to stay above it, by its paragraphs too.
+    let good = format!("{CLAIM}. That is a loose remark [1].");
+    assert_eq!(write(Some(&good), "Bananas grow [1].").await, None);
+    // Nor when a source the page cites is left out: how it stood is unknown.
+    let other = "Bananas grow fastest on the moon [1].\n\nTrams run all night [2].";
+    let records = [1, 2].map(|n| wenlan_types::pages::PageCitation {
+        occurrence: n,
+        marker: n,
+        locator: ["zotero::paper", "gone"][n as usize - 1].into(),
+        ..paper[0].clone()
+    });
+    let current = PageAsItStands {
+        body: other,
+        citations: &records,
+        source_ids: &source_ids,
+        earlier: &[],
+        other_spaces: None,
+    };
+    let left_out = "Bananas grow fastest on the moon [1].";
+    let result =
+        check_write_citations_keeping(&db, left_out, &source_ids, &scope, Some(current), false);
+    assert!(result.await.unwrap().is_err());
+}

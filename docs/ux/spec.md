@@ -214,8 +214,9 @@ matters. Something the person only weighed is not given back as decided.
 #### pages-current
 
 When a decision or a source changes, every page of theirs that cites it catches
-up. With automatic Steep Wenlan updates them; without it, Wenlan flags them and
-the person's AI tool can.
+up. With automatic Steep Wenlan updates them; without it, the person's next
+Claude Code or Codex conversation corrects the sentences a changed decision made
+wrong, and Wenlan flags what is left.
 
 - Broken when: a page that cites it shows the old answer and is neither flagged
   nor waiting for an OK, or a sentence the change did not touch is different.
@@ -459,8 +460,8 @@ and wait for evidence that people need them.
   (a confirmed preference, tool problem or lesson, or any memory when the tool
   is not fully trusted) changes no page until they give it. A page shared on
   its own, and the closest pages of a Space shared with other people, are not
-  touched unless they cite it. With automatic organizing off, this waits for
-  the next time the person asks an AI tool to update pages. Tests
+  touched unless they cite it. With automatic organizing off, a conversation
+  does it (UX-HAND-9). Tests
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
@@ -477,6 +478,24 @@ and wait for evidence that people need them.
   `idle_fill_rechecks_when_space_becomes_shared_during_generation` and
   `idle_fill_shared_space_list_includes_folder_shared_spaces` cover the private
   transcript boundary.
+- **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
+  changed decision: the person's next Claude Code or Codex conversation does the
+  check of UX-HAND-7, after the person's own request, and says in one line what
+  changed, or nothing when nothing did. It gets one question at a time, with the
+  decision and the sentences of one page. Wenlan writes the change, so the
+  conversation can touch only a sentence it was shown, under the same rules for
+  the person's own sentences, locked pages, shared Spaces and undo. One that
+  stops halfway leaves the rest for the next; while one is at it no other is
+  asked, and only the first answer to a question counts. The conversation is asked when it starts by the Wenlan plugin or hooks,
+  or with the Brief when the tool is connected without them. Each reply names
+  the pages changed so far, and one page has one way back. One held to one
+  Space checks none. A switch of its own, on by default, turns this off
+  (`wenlan steep in-chat off`); `wenlan steep status` says how much waits. With
+  automatic Steep on nothing changes. Tests
+  `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts`,
+  `ux_hand_9_a_page_changed_twice_has_one_way_back` and
+  `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
+  原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
 
 ## Home
 
@@ -682,11 +701,16 @@ and wait for evidence that people need them.
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
-  sources. A changed sentence citing an unreadable source is still refused,
-  and so is a page citing a source too long to read in full. One case is let
-  through: the page already has that source, it is saved in another Space, the
+  sources. A page most of whose citations don't match their source can be
+  corrected too, as long as the change leaves no more of them unmatched than
+  before and every source the page cites can be read; those stay marked. A
+  changed sentence citing an unreadable source is
+  still refused, and so is a page citing a source too long to read in full. One
+  case is let through: the page already has that source, it is saved in another Space, the
   tool reaches your whole library, and nobody else reads the page. Then the
   sentence must match it like any other; the page shows it as not checked.
+  The same holds when an AI tool updates the page from its sources with Steep.
+  On a page others read, or may come to, that update is left to the person.
   A page also keeps the link to a source its Space cannot read when an AI
   tool's write leaves it out; the tool is told how many stayed, never which or
   what they say. Only a change you asked for takes such a link off. A page may
@@ -694,7 +718,9 @@ and wait for evidence that people need them.
   was deleted or forgotten. Tests:
   `an_ai_write_keeps_the_links_it_could_not_read_and_a_person_asked_one_takes_them_off`,
   `a_page_links_again_only_a_source_it_once_had`,
+  `a_page_with_many_weak_sentences_can_be_corrected_one_at_a_time`,
   `an_ai_write_corrects_a_sentence_whose_source_is_in_another_space`,
+  `a_page_with_a_source_in_another_space_is_rewritten_unless_others_read_it`,
   `a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links`.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
   sentences: it adds one new line to the "Rules I saved" page, or takes one

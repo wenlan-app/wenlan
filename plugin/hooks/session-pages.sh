@@ -8,7 +8,8 @@
 # they are already using. Wenlan never runs Claude Code itself.
 #
 # Prints one context line, or nothing. Silent (exit 0) when:
-#   - WENLAN_SESSION_PAGES=0 (the person turned it off),
+#   - the person turned it off (`wenlan steep in-chat off`, or
+#     WENLAN_SESSION_PAGES=0),
 #   - steeping is Automatic (Wenlan's own model writes the pages),
 #   - nothing is waiting, or every waiting item is already being written,
 #   - the daemon does not answer within two seconds, or python3 is missing.
@@ -51,7 +52,7 @@ def get(path):
 
 try:
     config = get("/api/config")
-    if config.get("background_ai_enabled") is True:
+    if config.get("background_ai_enabled") is True or config.get("pages_in_chat") is False:
         sys.exit(0)
     listing = get("/api/steep/new?limit=1")
     waiting = int(listing.get("total") or 0) - int(listing.get("held") or 0)

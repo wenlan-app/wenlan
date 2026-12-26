@@ -164,7 +164,7 @@ fn held_schema(tool: Option<&str>, has_newer: bool) -> ElicitationSchema {
     schema.required = Some(vec!["choice".into()]);
     schema
 }
-fn trusted(server: &WenlanMcpServer) -> bool {
+pub(super) fn trusted(server: &WenlanMcpServer) -> bool {
     server.transport == TransportMode::Stdio
         && !crate::lock_state::is_locked()
         && !crate::serve::is_connector_profile(server.tool_profile)

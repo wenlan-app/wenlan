@@ -93,8 +93,19 @@ pub enum EnrichmentCommand {
     },
     /// Turn off all model-backed background work without removing providers.
     Disable,
+    /// Whether your Claude Code and Codex conversations keep your pages up to date while automatic Steep does not.
+    InChat {
+        #[arg(value_enum)]
+        state: OnOff,
+    },
     /// Steep once now: organize what came in, write new pages from it, and add recaps.
     Run,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -413,6 +424,7 @@ pub async fn run_enrichment(
             yes,
         } => configure_enrichment(everyday, synthesis, yes).await,
         EnrichmentCommand::Disable => disable_enrichment().await,
+        EnrichmentCommand::InChat { state } => set_pages_in_chat(state == OnOff::On).await,
     }
 }
 
@@ -935,6 +947,52 @@ async fn configure_enrichment(
     Ok(())
 }
 
+/// `wenlan steep in-chat on|off` (UX-HAND-9).
+async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
+    let saved = put_json("/api/config", &serde_json::json!({"pages_in_chat": on})).await?;
+    anyhow::ensure!(
+        saved["pages_in_chat"].as_bool() == Some(on),
+        "the running Wenlan is older than this command and cannot change that; update Wenlan, then try again"
+    );
+    println!(
+        "{}",
+        if !on {
+            "Off. Your Claude Code and Codex conversations no longer work on your pages by themselves."
+        } else {
+            "On. While automatic Steep does not update your pages, your next Claude Code or Codex conversation does, after your own request."
+        }
+    );
+    Ok(())
+}
+
+/// Who keeps the pages true while nothing steeps in the background, and how
+/// much waits for it.
+fn in_chat_line(cfg: &serde_json::Value, waiting: Option<serde_json::Value>) -> String {
+    if cfg["pages_in_chat"].as_bool() == Some(false) {
+        return "Your conversations do not work on your pages by themselves; turn that on with `wenlan steep in-chat on`.".into();
+    }
+    let count = |key: &str, one: &str| {
+        let n = waiting.as_ref().map_or(0, |w| w[key].as_u64().unwrap_or(0));
+        (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }))
+    };
+    let waits: Vec<String> = [count("decisions", "decision"), count("pages", "page")]
+        .into_iter()
+        .flatten()
+        .collect();
+    let waits = match &waiting {
+        None => "how much waits could not be counted".into(),
+        Some(_) if waits.is_empty() => "nothing waits now".into(),
+        Some(reply) if reply["state"] == "question" => {
+            format!(
+                "{} left, and a conversation is at it now",
+                waits.join(" and ")
+            )
+        }
+        Some(_) => format!("{} to check", waits.join(" and ")),
+    };
+    format!("Your next Claude Code or Codex conversation corrects sentences that a newer decision made wrong ({waits}). Turn that off with `wenlan steep in-chat off`.")
+}
+
 async fn disable_enrichment() -> anyhow::Result<()> {
     match get_json("/api/config").await {
         Ok(current) => {
@@ -1026,6 +1084,10 @@ pub async fn print_enrichment_status() {
             println!(
                 "  Nothing steeps in the background; run /wenlan steep in Claude Code or $wenlan steep in Codex. Saved model choices are kept."
             );
+            println!(
+                "  {}",
+                in_chat_line(&cfg, get_json("/api/steep/sentences").await.ok())
+            );
         }
         Ok(cfg) if supports_background_consent(&cfg) => {
             match get_json("/api/config/routing").await {
@@ -1033,6 +1095,12 @@ pub async fn print_enrichment_status() {
                     println!("Steep:");
                     print_job_route("Everyday organization", &routing["everyday"]);
                     print_job_route("Page synthesis", &routing["synthesis"]);
+                    // With no model chosen for pages, conversations do it here too.
+                    if let Ok(waiting) = get_json("/api/steep/sentences").await {
+                        if waiting["state"] != "automatic" {
+                            println!("  {}", in_chat_line(&cfg, Some(waiting)));
+                        }
+                    }
                 }
                 Err(err) => println!("Steep: status unavailable ({err})"),
             }
@@ -1705,5 +1773,27 @@ mod following_tests {
             following_line(3).unwrap(),
             "3 pages need to catch up with pages they follow. The next steep updates them."
         );
+    }
+}
+
+#[cfg(test)]
+mod in_chat_tests {
+    use super::in_chat_line;
+
+    #[test]
+    fn ux_hand_9_status_says_what_waits_and_how_to_turn_it_off() {
+        let on = serde_json::json!({"pages_in_chat": true});
+        let waiting = serde_json::json!({"state": "waiting", "decisions": 1, "pages": 2});
+        let line = in_chat_line(&on, Some(waiting));
+        assert!(line.contains("(1 decision and 2 pages to check)"), "{line}");
+        assert!(line.contains("`wenlan steep in-chat off`"), "{line}");
+        let busy = serde_json::json!({"state": "question", "decisions": 0, "pages": 2});
+        assert!(in_chat_line(&on, Some(busy))
+            .contains("(2 pages left, and a conversation is at it now)"));
+        let done = serde_json::json!({"state": "done", "decisions": 0, "pages": 0});
+        assert!(in_chat_line(&on, Some(done)).contains("(nothing waits now)"));
+        assert!(in_chat_line(&on, None).contains("(how much waits could not be counted)"));
+        let off = serde_json::json!({"pages_in_chat": false});
+        assert!(in_chat_line(&off, None).contains("`wenlan steep in-chat on`"));
     }
 }

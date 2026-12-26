@@ -252,16 +252,66 @@ async fn accepted_refresh_refuses_retyping_after_staging() {
 
 #[tokio::test]
 async fn accepted_refresh_cannot_verify_outside_the_current_space() {
-    let (db, _dir) = crate::db::tests::test_db().await;
-    let card = pending_refresh(&db).await;
-    db.test_primary_session()
-        .await
-        .execute("UPDATE memories SET space = 'other' WHERE id = 'mem_a'", ())
-        .await
-        .unwrap();
-    let result = crate::post_write::accept_pending_revision(&db, &card, "user").await;
-    assert!(result.is_err());
-    assert_eq!(page(&db, "page_t").await.content, "my own words");
+    for shared in [false, true] {
+        in_a_library(async |root: &std::path::Path| {
+            let (db, _dir) = crate::db::tests::test_db().await;
+            let card = pending_refresh(&db).await;
+            db.test_primary_session()
+                .await
+                .execute("UPDATE memories SET space = 'other' WHERE id = 'mem_a'", ())
+                .await
+                .unwrap();
+            if shared {
+                share_page_t(root);
+                let staged = db
+                    .pending_memory_revision_payload(&card)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let edit = wenlan_types::requests::RevisionAcceptEditRequest {
+                    expected_content: staged.full_body.unwrap_or(staged.content),
+                    content: "Invoices sit in one file.".into(),
+                };
+                let edited = crate::post_write::accept_pending_revision_edited_with_knowledge_path(
+                    &db, &card, "user", None, &edit,
+                )
+                .await;
+                assert!(edited.is_err());
+            }
+            let result = crate::post_write::accept_pending_revision(&db, &card, "user").await;
+            let after = page(&db, "page_t").await;
+            if shared {
+                assert!(result.is_err());
+                assert_eq!(after.content, "my own words");
+                return;
+            }
+            result.unwrap();
+            assert_eq!(cited(&after), [("mem_a", true), ("mem_b", false)]);
+        })
+        .await;
+    }
+}
+
+/// `(source, whether it reads as not checked)` of each citation.
+fn cited(page: &crate::pages::Page) -> Vec<(&str, bool)> {
+    let cites = page.citations.iter();
+    cites.map(|c| (c.locator.as_str(), c.historical)).collect()
+}
+
+/// Runs `test` with sharing settings of its own, in the folder it is given.
+async fn in_a_library(test: impl AsyncFnOnce(&std::path::Path)) {
+    let root = tempfile::tempdir().unwrap();
+    temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], test(root.path())).await;
+}
+
+fn share_page_t(root: &std::path::Path) {
+    crate::shared_space::join_at(
+        &root.join("shared-spaces.json"),
+        &crate::shared_space::Scope::Page("page_t".into()),
+        &root.join("team"),
+        "me",
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -372,40 +422,62 @@ async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
 }
 
 #[tokio::test]
-async fn a_rewrite_refuses_citations_that_would_be_historical_on_arrival() {
-    let (db, _dir) = test_db().await;
-    memory(&db, "mem_a", SRC_A).await;
-    memory(&db, "mem_b", SRC_B).await;
-    db.update_memory_space("mem_b", "other").await.unwrap();
-    stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
-    let before = page(&db, "page_t").await;
-    let held = claim(&db, "page_t", &ReadScope::Global, None)
-        .await
-        .unwrap();
-    assert_eq!(held.sources.len(), 2);
-    let err = rewrite(&db, held.token.as_deref().unwrap(), BODY_AB)
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("source_read_refused"), "{err:?}");
-    let after = page(&db, "page_t").await;
-    assert_eq!(after.version, before.version);
-    assert_eq!(after.content, before.content);
-    assert_eq!(after.source_memory_ids, before.source_memory_ids);
-    assert_eq!(after.stale_reason, before.stale_reason);
-
-    // An uncited reference stays linked without certifying a new sentence.
-    let held = claim(&db, "page_t", &ReadScope::Global, None)
-        .await
-        .unwrap();
-    let done = rewrite(&db, held.token.as_deref().unwrap(), BODY_A)
-        .await
-        .unwrap();
-    assert_eq!(done.outcome, "written");
-    let after = page(&db, "page_t").await;
-    assert_eq!(after.source_memory_ids, before.source_memory_ids);
-    assert_eq!(after.citations.len(), 1);
-    assert!(after.citations[0].shares_words());
-    assert_eq!(after.citations[0].locator, "mem_a");
+async fn a_page_with_a_source_in_another_space_is_rewritten_unless_others_read_it() {
+    // Before the claim, between the claim and the commit, never.
+    for shared in [Some("before"), Some("after"), None] {
+        in_a_library(async |root: &std::path::Path| {
+            let (db, _dir) = test_db().await;
+            memory(&db, "mem_a", SRC_A).await;
+            memory(&db, "mem_b", SRC_B).await;
+            db.update_memory_space("mem_b", "other").await.unwrap();
+            stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+            let before = page(&db, "page_t").await;
+            if shared == Some("before") {
+                share_page_t(root);
+                // Not even one that can't be read whole is let through.
+                db.test_primary_session()
+                    .await
+                    .execute("UPDATE memories SET chunk_index=1 WHERE id='mem_b'", ())
+                    .await
+                    .unwrap();
+                let work = list_work(&db, &ReadScope::Global, |_| true, 10, None, false).await;
+                assert!(work.unwrap().items[0].needs_you);
+            }
+            let held = claim(&db, "page_t", &ReadScope::Global, None)
+                .await
+                .unwrap();
+            if shared == Some("before") {
+                assert_eq!(held.plan, STEEP_PLAN_NEEDS_YOU);
+                assert!(held.sources.is_empty());
+                return;
+            }
+            assert_eq!(held.sources.len(), 2);
+            if shared == Some("after") {
+                share_page_t(root);
+            }
+            // On a page others read, it need not cite the source to be refused.
+            let body = if shared.is_some() { BODY_A } else { BODY_AB };
+            let result = rewrite(&db, held.token.as_deref().unwrap(), body).await;
+            let after = page(&db, "page_t").await;
+            assert_eq!(after.source_memory_ids, before.source_memory_ids);
+            if shared.is_some() {
+                assert!(matches!(result, Err(SteepError::Changed(_))));
+                assert_eq!(after.version, before.version);
+                assert_eq!(after.content, before.content);
+                return;
+            }
+            // The page can't read it, so that sentence reads as not checked.
+            let done = result.unwrap();
+            assert_eq!(done.outcome, "written");
+            assert!(done
+                .citations
+                .unwrap()
+                .starts_with("1 share words with their source"));
+            assert_eq!(after.stale_reason, None);
+            assert_eq!(cited(&after), [("mem_a", false), ("mem_b", true)]);
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

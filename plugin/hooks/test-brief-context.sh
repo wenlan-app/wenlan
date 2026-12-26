@@ -31,13 +31,15 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/import/ai-memory/session":
             if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
             if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
-        body = open(os.path.join(base, "notes"), "rb").read() if self.path == "/api/import/ai-memory/session" else b"{}"
+        name = {"/api/import/ai-memory/session": "notes", "/api/steep/sentences": "sentences"}.get(self.path)
+        body = open(os.path.join(base, name), "rb").read() if name else b"{}"
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *args): pass
 s=http.server.ThreadingHTTPServer(("127.0.0.1",0),H)
 open(os.path.join(base,"port"),"w").write(str(s.server_address[1])); s.serve_forever()
 PY
 printf '{"state":"done","unread":0}' >"$tmpbase/notes"
+printf '{"state":"done","decisions":0,"pages":0}' >"$tmpbase/sentences"
 cat >"$tmpbase/response" <<'JSON'
 {"state":"ready","space":"work","brief":{"space_id":"s","space":"work","last_session_summary":"","version":3,"active":[{"id":"item-1","text":"Ship S2","details":"SECRET DETAIL","state":"active","added_at":1,"version":2}],"backlog":[{"id":"item-2","text":"Later work","state":"backlog","added_at":1,"version":1}]}}
 JSON
@@ -170,6 +172,17 @@ if printf '%s' "$locked" | grep -Fq 'note(s)'; then echo "a locked conversation 
 printf '{"state":"off","unread":7}' >"$tmpbase/notes"
 off=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
 if printf '%s' "$off" | grep -Fq 'note(s)'; then echo "asked to read notes after they were turned off" >&2; exit 1; fi
+# Pages a changed decision may contradict are asked for the same way (UX-HAND-9).
+printf '{"state":"waiting","decisions":1,"pages":2}' >"$tmpbase/sentences"
+pages=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$pages" | grep -Fq 'right after your first reply, call steep(action="check"); answer'
+if printf '%s' "$pages" | grep -Fq 'note(s)'; then echo "asked to read notes when only pages wait" >&2; exit 1; fi
+printf '{"state":"waiting","unread":7}' >"$tmpbase/notes"
+both=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+printf '%s' "$both" | grep -Fq 'ai_memory(action="read_notes"), then steep(action="check")'
+locked_pages=$(printf '{"cwd":"%s"}' "$nowhere" | WENLAN_SPACE=work HOME="$nowhere" WENLAN_HOST="$host" bash "$HOOK")
+if printf '%s' "$locked_pages" | grep -Fq 'action="check"'; then echo "a locked conversation was asked to check pages" >&2; exit 1; fi
+printf '{"state":"off","decisions":0,"pages":0}' >"$tmpbase/sentences"
 # UX-WHO-14: every conversation is told to look in Wenlan first, in a folder with no Space too.
 for said in "$off" "$notes" "$locked" "$named"; do
     printf '%s' "$said" | grep -Fq 'call recall for it' ||
@@ -184,4 +197,4 @@ printf '%s' "$slow" | grep -Fq 'call recall for it'
 : >"$tmpbase/refuse"
 refused=$(printf '{"cwd":"%s"}' "$nowhere" | env -u WENLAN_SPACE HOME="$nowhere" WENLAN_HOOK_HOST=codex WENLAN_HOST="$host" bash "$HOOK")
 [ -z "$refused" ] || { echo "a tool the person turned off was told something" >&2; exit 1; }
-printf '14 passed, 0 failed\n'
+printf '15 passed, 0 failed\n'
