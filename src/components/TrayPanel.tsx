@@ -136,8 +136,8 @@ export default function TrayPanel() {
   });
   const noteProposals = useQuery({ queryKey: ["tray-panel", "note-proposals"], queryFn: () => listNoteProposals(), enabled: up });
 
-  // Only the app holds global shortcuts. Under the background helper's icon
-  // this read fails, and the panel shows no keys.
+  // Only the app holds global shortcuts, so under the background helper's
+  // icon the panel shows no keys.
   const shortcuts = useQuery({ queryKey: ["tray-panel", "shortcuts"], queryFn: globalShortcutStatus });
   const openIn = useQuery({ queryKey: ["tray-panel", "open-in"], queryFn: getOpenIn, enabled: up });
   const keysFor = (id: string) => {
