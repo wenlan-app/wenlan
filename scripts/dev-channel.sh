@@ -23,7 +23,8 @@
 #   scripts/dev-channel.sh cleanup      remove old backups and leftover PR
 #                                       build folders now
 #   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
-#                                       check on main's build, in the background
+#                                       check on the last release and on main's
+#                                       build, in the background
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
 #                                       with the last release (about an hour;
 #                                       not between 1 and 5 AM)
@@ -1354,6 +1355,15 @@ check_scripts() {
     || rm -f "$2/product_check_web.cjs"
 }
 
+# The last release's published build, into folder $1. Sets `last` (its version) and
+# `made` (when, in local time, as the results folders are named).
+last_release() {
+  last="v$(git -C "$SRC" show origin/main:version.txt)" && mkdir -p "$1" || return 1
+  gh release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
+    | tar -xzf - -C "$1" || return 1
+  made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
+}
+
 # The release stop's check (docs/RELEASING.md): the same check, today, on the last
 # release's published build and then on main's build, which gets the result.
 cmd_release_check() {
@@ -1365,15 +1375,10 @@ cmd_release_check() {
   git -C "$SRC" fetch --quiet --tags origin main
   (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$sha") \
     || die "this Mac's build (${sha:0:8}) is behind main; run 'swap' and wait until 'status' shows main live"
-  last="v$(git -C "$SRC" show origin/main:version.txt)"
-  out=$(mktemp -d "$DEV_ROOT/product-check/release-$last.XXXXXX")
+  out=$(mktemp -d "$DEV_ROOT/product-check/release.XXXXXX")
   check_scripts "$sha" "$out/check/scripts" || die "main's build has no $missing"
-  mkdir "$out/last"
-  gh release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
-    | tar -xzf - -C "$out/last" || die "could not get the published build of $last"
+  last_release "$out/last" || die "could not get the published build of $last"
   embed="$DATA_ROOT/memorydb/fastembed_cache"
-  # In local time, as the results folders are named.
-  made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
   say "release check: first $last, then main's build ${sha:0:8} ($out)"
   /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" 2>&1 \
     | tee "$out/last.log"
@@ -1390,7 +1395,7 @@ cmd_release_check() {
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out bin embed build sha tries _ web missing
+  local hour day out bin embed build sha tries _ web missing last="" made=""
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1421,6 +1426,14 @@ cmd_nightly() {
   [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
   # Look-and-wording notes by Astra through Codex, when this build's check has them.
   grep -q -- '--judge)' "$out/check/scripts/product-check.sh" && web+=(--judge)
+  # The last release first, so that tonight's result also says whether a promise got
+  # worse since (the release stop, docs/RELEASING.md). A release of this commit then
+  # needs no check of its own. Without that build, tonight's check runs as before.
+  git -C "$SRC" fetch --quiet --tags origin main || true
+  if ! last_release "$out/last"; then
+    say "nightly: could not get the last release's build; not comparing tonight"
+    last=""
+  fi
   say "nightly: product check started ($out)"
   # In a session of its own, so it outlives the watcher's run; launchd ends the
   # run's whole process group when it exits. The child writes `started` only
@@ -1432,7 +1445,16 @@ try:
 except OSError:
     pass
 open(sys.argv[1], "w").close()
-os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
+os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash -c '
+out=$1 last=$2 made=$3; shift 3
+check="$out/check/scripts/product-check.sh"
+since=()
+if [[ -n $last ]]; then
+  /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$4" >"$out/last.log" 2>&1
+  before=$(sed -n "s/^results: //p" "$out/last.log")
+  [[ -d $before ]] && since=(--since "$last" "$before" "$made")
+fi
+exec /bin/bash "$check" --fresh --your-setup "$@" ${since[@]+"${since[@]}"}' nightly "$out" "$last" "$made" \
     --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     [[ -e $out/started ]] && break

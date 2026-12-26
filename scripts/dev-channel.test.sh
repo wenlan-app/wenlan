@@ -801,6 +801,13 @@ check "the release check tries the last release, then main's build against it" \
    && ! head -1 "$log" | grep -q -- --publish \
    && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
    && grep -q "nothing worse since v0.0.9" <<<"$got"'
+# The nightly check does the same, so a release of last night's build needs no check of its own.
+rm -rf "$log" "$(dev "$root")/product-check"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /bin/sleep 0.5; done
+check "the nightly check compares main's build with the last release" \
+  'head -1 "$log" | grep -q -- "--bin .*/last --embed-cache .*fastembed_cache$" \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/current .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ "'
 touch "$root/state/no-post"
 check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
 rm "$log"; touch "$src/behind"
