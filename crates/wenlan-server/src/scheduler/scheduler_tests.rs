@@ -4910,6 +4910,9 @@ fn automatic_writes_new_pages_one_page_per_turn() {
 
 #[test]
 fn automatic_budget_lets_an_emergence_turn_save_a_new_page() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .blocking_lock();
     let config = tempfile::tempdir().unwrap();
     temp_env::with_var("WENLAN_DATA_DIR", Some(config.path()), || {
         tokio::runtime::Runtime::new()
