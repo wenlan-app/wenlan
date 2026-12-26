@@ -323,7 +323,10 @@ async fn handle_search_inner(
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     };
-    let results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
+    let mut results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
+    db.mark_open_questions(&mut results)
+        .await
+        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
 
     // Mark the caller seen (throttled, off the response path, never writes
     // trust or memory counts), so the Connections list shows a tool that only
@@ -557,7 +560,12 @@ pub async fn handle_context(
             section.push_str("_No related memories found._\n");
         } else {
             for result in &related.results {
-                section.push_str(&format!("[{}] {}\n\n", result.title, result.content));
+                let asked = if result.open_question {
+                    "(open question) "
+                } else {
+                    ""
+                };
+                section.push_str(&format!("[{}] {asked}{}\n\n", result.title, result.content));
             }
         }
         section

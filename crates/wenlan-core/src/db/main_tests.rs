@@ -19126,6 +19126,7 @@ async fn test_augment_with_graph_merges_observations() {
 fn mk_result(source_id: &str, content: &str, score: f32) -> SearchResult {
     SearchResult {
         waiting_for_update: false,
+        open_question: false,
         on_hold: None,
         matched_section: None,
         basis: Vec::new(),
