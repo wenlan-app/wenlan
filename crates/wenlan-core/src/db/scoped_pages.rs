@@ -526,7 +526,7 @@ impl MemoryDB {
             };
         }
 
-        let embedding = self.get_or_compute_embedding(query)?;
+        let embedding = self.search_embedding(query)?;
         let vec_str = Self::vec_to_sql(&embedding);
         let fetch_limit = (limit * 3) as i64;
         let conn = self.conn.lock().await;

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use wenlan_core::rulesync_adopt::MAX_ADOPTED_SKILL_BYTES;
 use wenlan_core::rulesync_personal::case_alias_in;
 #[cfg(windows)]
@@ -602,6 +602,22 @@ impl FileRoot {
             ));
         }
         Ok(Some((metadata.modified()?.into_std(), metadata.len())))
+    }
+
+    /// Whether nobody wrote to any of these files in the last `quiet`. One
+    /// that is gone or has a time in the future is not waited for.
+    pub(crate) fn left_alone_for<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+        quiet: Duration,
+    ) -> bool {
+        quiet.is_zero()
+            || paths.into_iter().all(|path| {
+                let Ok(Some((modified, _))) = self.file_stamp(path) else {
+                    return true;
+                };
+                modified.elapsed().map_or(true, |since| since >= quiet)
+            })
     }
 
     pub(crate) fn case_alias(&self, path: &Path, known: &Path) -> io::Result<bool> {
