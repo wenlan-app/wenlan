@@ -31,7 +31,9 @@ fn failed(e: libsql::Error) -> WenlanError {
 
 impl MemoryDB {
     /// Mark, once per library, the open points a night kept before the mark
-    /// existed. Returns how many memories were marked.
+    /// existed. Nothing recorded then whether the person reworded one since, so
+    /// such a one is marked too until they edit it again. Returns how many
+    /// memories were marked.
     pub async fn mark_open_questions_once(&self) -> Result<u64, WenlanError> {
         if self
             .get_app_metadata(OLDER_QUESTIONS_MARKED)
@@ -45,16 +47,9 @@ impl MemoryDB {
             let ids = legacy_questions(&conn).await?;
             let mut marked = conn
                 .execute(
-                    // One changed since that no longer asks anything may be
-                    // the person's own statement, so it stays as it is.
                     "UPDATE memories SET is_open_question = 1
                       WHERE source = 'memory' AND is_open_question = 0
-                        AND source_id IN (
-                            SELECT m.source_id FROM memories m
-                              JOIN json_each(?1) night ON night.value = m.source_id
-                             WHERE m.source = 'memory' AND m.chunk_index = 0
-                               AND (COALESCE(m.version, 1) = 1
-                                    OR m.content LIKE '%?%' OR m.content LIKE '%？%'))",
+                        AND source_id IN (SELECT value FROM json_each(?1))",
                     libsql::params![ids],
                 )
                 .await
@@ -101,6 +96,20 @@ impl MemoryDB {
             open.insert(row.get::<String>(0).map_err(failed)?);
         }
         Ok(open)
+    }
+
+    /// Whether this memory is kept in exactly these words.
+    pub(super) async fn is_worded(&self, id: &str, text: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories
+                  WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0 AND content = ?2",
+                libsql::params![id, text],
+            )
+            .await
+            .map_err(failed)?;
+        Ok(rows.next().await.map_err(failed)?.is_some())
     }
 
     /// Whether what a night writes in the place of `memory_ids` is still only

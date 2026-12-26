@@ -2063,14 +2063,7 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
 async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
     let (db, _dir) = test_db().await;
     let (site, _notes) = two_things(&db, chrono::Utc::now().timestamp()).await;
-    for id in [
-        "mem_ask",
-        "mem_ask_2",
-        "mem_both",
-        "mem_mixed",
-        "mem_done",
-        "mem_said",
-    ] {
+    for id in ["mem_ask", "mem_ask_2", "mem_both", "mem_mixed", "mem_done"] {
         remember(
             &db,
             id,
@@ -2080,13 +2073,10 @@ async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
         )
         .await;
     }
-    // Rewritten since as a plain statement.
-    let said = "The night tram runs until two.";
-    db.update_memory("mem_said", said).await.unwrap();
     let tidy = |old: [&str; 2], new: &str| serde_json::json!({"kind": "tidy", "how": "merge", "old": old, "new": new, "wrote": true});
     let night = serde_json::json!({
         "decided": ["mem_done"],
-        "open": ["mem_ask", "mem_ask_2", "mem_said"],
+        "open": ["mem_ask", "mem_ask_2"],
         "changes": [tidy(["mem_ask", "mem_ask_2"], "mem_both"), tidy(["mem_ask", "mem_done"], "mem_mixed")],
     });
     {
@@ -2100,7 +2090,7 @@ async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
     }
     assert_eq!(db.mark_open_questions_once().await.unwrap(), 3);
     assert_eq!(db.mark_open_questions_once().await.unwrap(), 0);
-    let ids: Vec<String> = ["mem_ask", "mem_both", "mem_mixed", "mem_done", "mem_said"]
+    let ids: Vec<String> = ["mem_ask", "mem_both", "mem_mixed", "mem_done"]
         .map(String::from)
         .into();
     let mut open: Vec<String> = db
