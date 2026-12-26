@@ -75,30 +75,32 @@ type Item = Partial<PageHistoryItem>;
 const edit = (at: string, item: Item): PageHistoryItem => ({ kind: "ai_edit", at: secs(at), version: 2, ...item });
 
 describe("recentPages", () => {
-  const ids = async (pages: Page[], history: Record<string, PageHistoryItem[]> = {}) =>
-    (await recentPages(pages, async (id) => history[id] ?? [])).map((r) => r.page.id);
+  const read = (pages: Page[], history: Record<string, PageHistoryItem[]> = {}, current_version = 2) =>
+    recentPages(pages, async (id) => ({ current_version, history: history[id] ?? [] }));
 
   it("leaves out entity pages and puts the newest first", async () => {
-    expect(await ids([page("a", "A", older), page("b", "B", today), page("e", "E", today, "entity")])).toEqual(["b", "a"]);
+    const rows = await read([page("a", "A", older), page("b", "B", today), page("e", "E", today, "entity")]);
+    expect(rows.map((r) => r.page.id)).toEqual(["b", "a"]);
   });
 
-  it("goes by when the text was written, not by upkeep, link rewrites or moves", async () => {
-    const touched = ["t1", "t2", "t3"].map((id) => page(id, id, today));
-    const written = page("w", "Written", "2026-01-03T08:00:00Z");
-    const history = {
-      t1: [edit(older, { edited_by: "agent_refresh", changed_sentences: 2 })],
-      t2: [edit(older, { edited_by: "agent_refresh", changed_sentences: 2 }), edit(today, { version: 3, edited_by: "link_rename", changed_sentences: 1 })],
-      t3: [edit(older, { version: 1, edited_by: "agent_create" }), edit(today, { edited_by: "space_move", changed_sentences: 0 })],
-      w: [edit("2026-01-03T08:00:00Z", { edited_by: "manual_edit", changed_sentences: 1 })],
-    };
-    expect((await ids([...touched, written], history))[0]).toBe("w");
+  it("does not move a page up for a refreshed summary", async () => {
+    const pages = ["t1", "t2", "t3"].map((id) => page(id, id, today));
+    pages.push(page("w", "Written", "2026-01-03T08:00:00Z"));
+    const old = [edit(older, { edited_by: "agent_refresh", changed_sentences: 2 })];
+    const rows = await read(pages, { t1: old, t2: old, t3: old, w: [edit("2026-01-03T08:00:00Z", { edited_by: "manual_edit" })] });
+    expect(rows[0].page.id).toBe("w");
   });
 
-  it("reads no more histories than it needs", async () => {
-    const pages = ["a", "b", "c", "d", "e"].map((id) => page(id, id, id < "d" ? today : older));
-    const read = vi.fn(async () => [edit(today, { edited_by: "agent_refresh", changed_sentences: 1 })]);
-    await recentPages(pages, read);
-    expect(read).toHaveBeenCalledTimes(3);
+  it("never credits an older change when history is missing the newest one", async () => {
+    const mine = [edit(older, { edited_by: "manual_edit", changed_sentences: 3 })];
+    const [row] = await read([page("a", "A", today)], { a: mine }, 5);
+    expect(row.change).toBeUndefined();
+    expect(row.at).toBe(Date.parse(today));
+  });
+
+  it("still lists a page whose history can't be read", async () => {
+    const [row] = await recentPages([page("a", "A", today)], () => Promise.reject(new Error("down")));
+    expect(row).toMatchObject({ at: Date.parse(today), change: undefined });
   });
 });
 
@@ -264,14 +266,14 @@ describe("TrayPanel", () => {
     const all: Replies = { ...quietDay, ...replies };
     mockedInvoke.mockImplementation(async (command: string, args?: unknown) =>
       command === "get_page_revisions"
-        ? { entries: [], history: history[(args as { pageId: string }).pageId] ?? [] }
+        ? { entries: [], current_version: 2, history: history[(args as { pageId: string }).pageId] ?? [] }
         : all[command]);
   }
 
   it("UX-ACT-7 says who changed each recent page, and leaves the line out when nobody was recorded", async () => {
     serveHistory({
       "p-new": [edit(today, { edited_by: "agent_refresh", agent: "codex", changed_sentences: 1 })],
-      "p-old": [edit(older, { edited_by: "migration_87", version: 1 })],
+      "p-old": [edit(older, { edited_by: "migration_87" })],
     });
     renderPanel();
 

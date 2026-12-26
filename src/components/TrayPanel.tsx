@@ -18,6 +18,7 @@ import {
   listSetAsideMaterial,
   restartDaemon,
   type Page,
+  type ListPageRevisionsResponse,
   type PageHistoryItem,
   type SetAsideList,
   type SharedStatus,
@@ -34,8 +35,9 @@ export const TRAY_PANEL_OPENED_EVENT = "tray-panel-opened";
 const TRAY_STATE_EVENT = "tray-state-changed";
 const RECENT_LIMIT = 3;
 const REVISION_LIMIT = 50;
-/** How many pages' histories are read, at most, to find the recent ones. */
-const HISTORY_READS = 24;
+/** Upkeep can touch a few pages after the last real edit, so a few more than
+ *  are shown are looked at. */
+const RECENT_READS = 12;
 
 export type TrayDaemonState = "starting" | "up" | "down";
 
@@ -84,46 +86,39 @@ function whenLabel(ms: number, now: Date, locale: string, yesterday: string): st
 
 export interface RecentPage {
   page: Page;
-  /** The change that last wrote the text; absent when history has none. */
+  /** The change that made the page's current version, when history has it. */
   change?: PageHistoryItem;
   /** When, in ms. */
   at: number;
 }
 
-/** The newest history entry that wrote the page's text: not a link rewrite,
- *  a move, or a new version of a source. The first version always counts. */
-export function lastWritten(history: readonly PageHistoryItem[]): PageHistoryItem | undefined {
-  const own = history
-    .filter((item) => item.kind !== "source_update")
-    .sort((a, b) => b.at - a.at || (b.version ?? 0) - (a.version ?? 0));
-  return own.find((item) => item.kind === "restored" || item.restored_from != null || isTextChange(item)) ?? own[own.length - 1];
+type PageRevisions = Pick<ListPageRevisionsResponse, "current_version" | "history">;
+
+/** The change that made the page what it is now. History leaves some writes
+ *  out, so an older entry never stands in for a missing newest one. */
+export function currentChange(revisions: PageRevisions | null): PageHistoryItem | undefined {
+  return revisions?.history?.find((item) =>
+    item.version === revisions.current_version && item.kind !== "source_update" && item.kind !== "archived");
 }
 
-/** The pages whose text a person, an AI tool or Wenlan wrote last. Upkeep,
- *  such as a refreshed summary, moves `last_modified` too, so each page's own
- *  history says when it was written. It is never later than `last_modified`,
- *  so reading stops once no unread page could still be newer. */
+/** The newest of the pages touched last. A refreshed summary moves
+ *  `last_modified` without a new version, so a page goes by the time of its
+ *  current version where history has it. */
 export async function recentPages(
   pages: Page[],
-  historyOf: (pageId: string) => Promise<readonly PageHistoryItem[]>,
+  revisionsOf: (pageId: string) => Promise<PageRevisions>,
   limit = RECENT_LIMIT,
 ): Promise<RecentPage[]> {
-  const candidates = pages
+  const touched = pages
     .filter(isKnowledgePage)
     .sort((a, b) => Date.parse(b.last_modified) - Date.parse(a.last_modified))
-    .slice(0, HISTORY_READS);
-  let found: RecentPage[] = [];
-  for (let next = 0; next < candidates.length; next += limit) {
-    const oldestShown = found[limit - 1]?.at ?? -Infinity;
-    if (oldestShown >= Date.parse(candidates[next].last_modified)) break;
-    const read = await Promise.all(candidates.slice(next, next + limit).map(async (page) => {
-      const touched = Date.parse(page.last_modified);
-      const change = lastWritten(await historyOf(page.id).catch(() => []));
-      return { page, change, at: change ? Math.min(change.at * 1000, touched) : touched };
-    }));
-    found = [...found, ...read].sort((a, b) => b.at - a.at).slice(0, limit);
-  }
-  return found;
+    .slice(0, RECENT_READS);
+  const read = await Promise.all(touched.map(async (page) => {
+    const change = currentChange(await revisionsOf(page.id).catch(() => null));
+    const modified = Date.parse(page.last_modified);
+    return { page, change, at: change ? Math.min(change.at * 1000, modified) : modified };
+  }));
+  return read.sort((a, b) => b.at - a.at).slice(0, limit);
 }
 
 /** Who changed a page and how much, in the words page history uses. Null when
@@ -194,7 +189,7 @@ export default function TrayPanel() {
 
   const recent = useQuery({
     queryKey: ["tray-panel", "recent"],
-    queryFn: async () => recentPages(await listAllActivePages(), async (id) => (await getPageRevisions(id)).history ?? []),
+    queryFn: async () => recentPages(await listAllActivePages(), (id) => getPageRevisions(id)),
     enabled: up,
   });
   const shares = useQuery({ queryKey: ["tray-panel", "shares"], queryFn: listShares, enabled: up });

@@ -1532,15 +1532,16 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
   on Activity.
-- **UX-ACT-7** `shipped` The menu bar panel lists the pages whose text was
-  written last under "New in your brain". Each says who changed it and how
-  much, or that it was restored, in the words of the page's own history; when
-  Wenlan can't know, it says nothing. A refreshed summary, a rewritten link or
-  a move to another Space is not new text.
+- **UX-ACT-7** `shipped` The menu bar panel lists the three newest pages under
+  "New in your brain", in the words of each page's own history: who made the
+  page what it is now, and how many sentences changed. When history doesn't
+  have that change, the row shows only the title and time. A refreshed
+  summary doesn't move a page up.
   Search and Quick capture sit at the top, each with the keys that open it,
   and only the keys that work right now.
   Test `UX-ACT-7 says who changed each recent page`,
-  `goes by when the text was written, not by upkeep, link rewrites or moves`.
+  `never credits an older change when history is missing the newest one`,
+  `does not move a page up for a refreshed summary`.
   原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）
 
 ## What AI tools made (HTML, images)
