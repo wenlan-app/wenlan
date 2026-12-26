@@ -4143,7 +4143,8 @@ async fn a_night_question_stays_recallable_but_out_of_automatic_new_page_input()
 #[tokio::test]
 async fn ux_find_11_a_merge_of_two_open_questions_stays_open() {
     let (db, writer, _dir) = daemon_db().await;
-    let (thing, found) = thing_for_links(&db, &["does tram 28 run at night?"]).await;
+    let (thing, found) =
+        thing_for_links(&db, &["does tram 28 run at night?", "or all night?"]).await;
     let night = Scripted::new(&[
         r#"{"points": [
         {"text": "Does tram 28 run at night?", "settled": false, "from": "C0"},
