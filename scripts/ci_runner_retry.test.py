@@ -183,10 +183,10 @@ class RetryLimitTests(unittest.TestCase):
         for event, branch in (("pull_request", "claude/fix"), ("push", "main"), ("workflow_dispatch", "claude/fix")):
             self.assertEqual(max_retries({"event": event, "head_branch": branch}), 2)
 
-    def test_a_retry_never_pushes_out_a_waiting_main_run(self):
+    def test_a_retry_never_pushes_out_a_newer_waiting_main_run(self):
         # 2026-12-25 09:51Z: the retry of run 51753759420 dropped 51765654897.
         run = {"event": "push", "head_branch": "main", "conclusion": "failure", "run_attempt": 1}
-        for waiting in ([], [{"id": 2}]):
+        for waiting, retried in (([], True), ([{"id": 4}], True), ([{"id": 6}], False)):
             calls = []
 
             def gh(*args):
@@ -198,8 +198,8 @@ class RetryLimitTests(unittest.TestCase):
                 mock.patch.object(ci_runner_retry, "_run_jobs", return_value=[starved(1, "macos-nextest")]),
                 mock.patch.object(ci_runner_retry, "_annotations", return_value=["not acquired by Runner"]),
             ):
-                ci_runner_retry._main(["--repo", "o/r", "--run-id", "1"])
-            self.assertEqual(any("POST" in call for call in calls), not waiting)
+                ci_runner_retry._main(["--repo", "o/r", "--run-id", "5"])
+            self.assertEqual(any("POST" in call for call in calls), retried)
 
 
 if __name__ == "__main__":
