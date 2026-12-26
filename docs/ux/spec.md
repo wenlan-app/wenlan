@@ -144,7 +144,10 @@ intent and spec"); every change is checked against these:
 - Every rule and skill works in every tool, and nobody presses anything to
   make that happen.
 - Add or change one in any tool and it shows up everywhere. If two copies
-  differ, the newest wins, and the person is told once with Undo.
+  differ, the newest wins, and the person is told once with Undo. One
+  exception: changing or deleting a shared rule line by hand in one tool's file
+  asks once whether to use it in all tools or only there, and the AI tool can
+  show that question (Qi-Xuan, 2026-12-15; UX-SKILL-10).
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
@@ -231,7 +234,8 @@ Today the check compares words, so a match is a hint, not proof.
 #### set-once
 
 Nobody presses anything to make that happen. A project's own items stay in that
-project, and a tool the person set to keep its own version keeps it.
+project, and a tool the person set to keep its own version keeps it. Changing or
+deleting a shared rule line by hand asks once first.
 
 - In a team: what the owner shares reaches every member's tools the same way. A
   member's own line wins, except one an admin locked for safety or permissions.
@@ -725,10 +729,13 @@ and wait for evidence that people need them.
 
 - **UX-WHO-11** `shipped` A citation whose source does not clearly support its
   sentence is still saved, and the page shows it with a visible amber "?"
-  beside its number ([2?]), in reading and editing, and says in words "source
-  doesn't clearly say this" on the sentence (short form "not confirmed by its
-  source" in the popover, Info and the screen-reader name). Not-yet-checked
-  and historical citations get no "?".
+  beside its number ([2?]), in reading and editing, and says in words "not
+  confirmed by its source" everywhere. Not-yet-checked and historical citations
+  get no "?".
+  "source checked" is said only after a model read the source and Wenlan found
+  the quoted words in it; sharing words with the source is "not checked yet",
+  because the opposite sentence shares them too. Test
+  `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
@@ -1486,12 +1493,15 @@ and wait for evidence that people need them.
 - **UX-FIND-10** `shipped` A lookup answer, in your own AI tools and in the
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
-  source it was written from changed or was removed. AI tools are told to trust
+  source it was written from changed or was removed, or because a
+  suggestion to correct an outdated sentence waits for your answer; an AI tool
+  that reads the page is told which sentence. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
-  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits` and
+  `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 

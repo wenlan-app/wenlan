@@ -87,7 +87,7 @@ async fn citation_snapshot_late_body_and_exact_file_kind_are_supported() {
     let citations: Vec<wenlan_types::pages::PageCitation> = serde_json::from_str(&json).unwrap();
     assert_eq!(citations[0].source_kind, "memory");
     assert_eq!(citations[0].locator, "zotero::paper");
-    assert_eq!(citations[0].status, "verified");
+    assert!(citations[0].shares_words());
     assert_eq!(snapshots[0].chunk_count, 2);
     assert_eq!(
         citations[0].cited_digest.as_deref(),
@@ -149,7 +149,7 @@ async fn citation_snapshot_saved_memory_checks_later_chunks_without_borrowing_ro
         let citations: Vec<wenlan_types::pages::PageCitation> =
             serde_json::from_str(&citations_json).unwrap();
         assert_eq!(citations.len(), 1);
-        assert_eq!(citations[0].status, "verified");
+        assert!(citations[0].shares_words());
         assert_eq!(citations[0].source_kind, "memory");
         assert_eq!(citations[0].locator, locator);
         assert_eq!(snapshots.len(), 1);
@@ -192,7 +192,7 @@ async fn citation_snapshot_saved_memory_checks_later_chunks_without_borrowing_ro
             .await
             .unwrap()
             .is_err());
-        crate::sentences::recheck_sentence(&db, page_id, &hash)
+        crate::sentences::recheck_sentence(&db, page_id, &hash, None)
             .await
             .unwrap();
         let page = db.get_page(page_id).await.unwrap().unwrap();
@@ -482,7 +482,7 @@ async fn citation_snapshot_accept_rechecks_and_stores_verified_late_body() {
     .unwrap();
     let accepted = db.get_page("existing").await.unwrap().unwrap();
     assert_eq!(accepted.citations.len(), 1);
-    assert_eq!(accepted.citations[0].status, "verified");
+    assert!(accepted.citations[0].shares_words());
     assert_eq!(accepted.citations[0].source_kind, "memory");
 }
 
@@ -611,7 +611,7 @@ async fn citation_snapshot_human_changes_stage_whole_card_and_source_change_bloc
             let adopted = db.get_page("protected").await.unwrap().unwrap();
             assert_eq!(adopted.content, format!("{CLAIM} [1]."));
             assert_eq!(adopted.citations.len(), 1);
-            assert_eq!(adopted.citations[0].status, "verified");
+            assert!(adopted.citations[0].shares_words());
             assert!(db
                 .pending_memory_revision_payload(result.revision_card_id.as_deref().unwrap())
                 .await
@@ -672,9 +672,7 @@ async fn citation_snapshot_twenty_long_sources_record_bounded_window_timing() {
     let citations: Vec<wenlan_types::pages::PageCitation> =
         serde_json::from_str(&citations_json).unwrap();
     assert_eq!(citations.len(), 22);
-    assert!(citations
-        .iter()
-        .all(|citation| citation.status == "verified"));
+    assert!(citations.iter().all(|citation| citation.shares_words()));
     for (i, citation) in citations.iter().take(20).enumerate() {
         assert_eq!(citation.locator, ids[i]);
     }
@@ -814,13 +812,10 @@ async fn citation_snapshot_recheck_preserves_legacy_folder_and_page_sources() {
             .await
             .unwrap();
         let hash = crate::authorship::sentence_units(&body)[0].hash.clone();
-        crate::sentences::recheck_sentence(&db, "rechecked", &hash)
+        crate::sentences::recheck_sentence(&db, "rechecked", &hash, None)
             .await
             .unwrap();
-        assert_eq!(
-            db.get_page("rechecked").await.unwrap().unwrap().citations[0].status,
-            "verified"
-        );
+        assert!(db.get_page("rechecked").await.unwrap().unwrap().citations[0].shares_words());
     }
 }
 
@@ -849,7 +844,7 @@ async fn citation_snapshot_recheck_uses_actual_document_mode_and_page_space_fenc
         .await
         .unwrap();
     let hash = crate::authorship::sentence_units(&body)[0].hash.clone();
-    crate::sentences::recheck_sentence(&db, "rechecked", &hash)
+    crate::sentences::recheck_sentence(&db, "rechecked", &hash, None)
         .await
         .unwrap();
     let page = db.get_page("rechecked").await.unwrap().unwrap();
@@ -871,7 +866,7 @@ async fn citation_snapshot_recheck_uses_actual_document_mode_and_page_space_fenc
         .await
         .unwrap();
     assert!(!db
-        .set_page_citations_at_page_version("rechecked", &json, page.version, &snapshots)
+        .set_page_citations_at_page_version("rechecked", &json, page.version, &snapshots, None)
         .await
         .unwrap());
     assert_eq!(
@@ -926,7 +921,7 @@ async fn manual_reference_retention_page_write_preserves_three_targets_unevaluat
         assert!(before
             .citations
             .iter()
-            .all(|citation| citation.status == "verified"));
+            .all(|citation| citation.shares_words()));
         let edited = match variant {
             "append" => format!("{body}\n\nA new interview question."),
             "rewrite" => body.replace("My interview plan.", "My revised interview plan."),
@@ -1106,7 +1101,7 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
         serde_json::from_str(&citations_json).unwrap();
     assert_eq!(citations.len(), 2);
     assert_eq!(citations[0].locator, "zotero::paper");
-    assert_eq!(citations[0].status, "verified");
+    assert!(citations[0].shares_words());
     assert_eq!(
         serde_json::to_value(&citations[1]).unwrap(),
         serde_json::to_value(&moved).unwrap()

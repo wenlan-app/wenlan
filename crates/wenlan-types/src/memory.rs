@@ -85,7 +85,8 @@ pub struct SearchResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_basis: Vec<crate::code_basis::CodeBasisRef>,
     /// For a page hit: something the page relies on changed and the page has
-    /// not been brought up to date yet, so it may say what is no longer true.
+    /// not been brought up to date yet, or one of its sentences waits for the
+    /// person's answer, so it may say what is no longer true.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_update: bool,
     /// For a page hit: the section of the page that matched best.

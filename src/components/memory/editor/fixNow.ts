@@ -7,10 +7,10 @@ import { findTables, tablesField, typedInCell } from "./tableModel";
 
 /**
  * Fix now: select a stretch of the page, say what is wrong, and the person's
- * own Claude Code rewrites only that stretch. The bar over selected text
+ * own AI tool (Claude Code, or Codex where Claude Code is not used) rewrites only that stretch. The bar over selected text
  * (selectionMenu.ts) offers it first; its button opens the box under the
  * selected line, or under the table the text is in.
- * While Claude Code answers the page takes no typing, so the fix cannot be
+ * While the AI tool answers the page takes no typing, so the fix cannot be
  * lost to a change of its own. After a fix the old text shows struck
  * through above the new one, with Undo.
  */
@@ -21,7 +21,7 @@ export interface FixNowLabels {
   readonly working: string;
   readonly undo: string;
   readonly fixed: string;
-  /** Said under the box while Claude Code answers and the page takes no typing. */
+  /** Said under the box while the AI tool answers and the page takes no typing. */
   readonly waiting: string;
   /** The small close on the "Fixed" strip. */
   readonly close: string;
@@ -58,6 +58,8 @@ export interface FixNowSettings {
   readonly onUndo: () => void;
   /** The box was closed with Escape, or the "Fixed" strip was put away. */
   readonly onClose: () => void;
+  /** The box was opened: the page may look again for a tool to ask. */
+  readonly onOpen?: () => void;
 }
 
 export const setFixNow = StateEffect.define<FixNowSettings | null>();
@@ -165,6 +167,7 @@ function swallowHeldKey(doc: Document, key: string) {
 function openBox(view: EditorView, range: { from: number; to: number }) {
   const settings = view.state.field(fixNowField);
   view.dispatch({ effects: setOpen.of(range) });
+  settings?.onOpen?.();
   // The box is drawn by now: give it the keys at once, so nothing typed
   // right after opening lands on the selected text.
   view.dom.querySelector<HTMLElement>(".cm-fix-now-note, .cm-fix-now--unavailable")?.focus();
@@ -178,6 +181,9 @@ function closeBox(view: EditorView, settings: FixNowSettings) {
   view.focus();
 }
 
+/** The box each drawn Fix now element shows now. */
+const askShown = new WeakMap<HTMLElement, AskWidget>();
+
 class AskWidget extends WidgetType {
   constructor(
     readonly from: number,
@@ -189,10 +195,39 @@ class AskWidget extends WidgetType {
     super();
   }
 
-  eq(other: AskWidget) {
+  /** Same box, drawn the same way: only its words or send action may differ. */
+  private sameShape(other: AskWidget) {
     return other.from === this.from && other.to === this.to
       && other.settings.phase === this.settings.phase && other.error === this.error
       && other.settings.unavailable === this.settings.unavailable;
+  }
+
+  eq(other: AskWidget) {
+    // A changed tool changes the words and what Fix sends.
+    return this.sameShape(other) && other.settings.labels === this.settings.labels
+      && other.settings.onFix === this.settings.onFix;
+  }
+
+  /** A new tool name or send action, in the box already open: the note the
+   * person is typing, and the keys, stay where they are. */
+  updateDOM(dom: HTMLElement) {
+    const shown = askShown.get(dom);
+    if (!shown || !this.sameShape(shown)) return false;
+    const { labels, phase } = this.settings;
+    askShown.set(dom, this);
+    dom.querySelector(".cm-fix-now")?.setAttribute("aria-label", labels.fix);
+    const note = dom.querySelector<HTMLInputElement>(".cm-fix-now-note");
+    if (note) {
+      note.placeholder = labels.note;
+      note.setAttribute("aria-label", labels.note);
+    }
+    const target = dom.querySelector(".cm-fix-now-to");
+    if (target) target.textContent = labels.to;
+    const button = dom.querySelector(".cm-fix-now-button");
+    if (button) button.textContent = phase === "working" ? labels.working : labels.fix;
+    const waiting = dom.querySelector(".cm-fix-now-reason");
+    if (waiting) waiting.textContent = labels.waiting;
+    return true;
   }
 
   toDOM(view: EditorView) {
@@ -230,6 +265,9 @@ class AskWidget extends WidgetType {
     root.setAttribute("aria-label", settings.labels.fix);
     root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
     wrap.append(root);
+    askShown.set(wrap, this);
+    // What the box shows now, after any update in place.
+    const shown = () => askShown.get(wrap)?.settings ?? settings;
 
     const note = document.createElement("input");
     note.type = "text";
@@ -254,14 +292,14 @@ class AskWidget extends WidgetType {
     const ready = () => !working && note.value.trim() !== "";
     button.disabled = !ready();
     note.addEventListener("input", () => { button.disabled = !ready(); });
-    const go = () => { if (ready()) settings.onFix(from, to, note.value.trim()); };
+    const go = () => { if (ready()) shown().onFix(from, to, note.value.trim()); };
     note.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         go();
       } else if (event.key === "Escape" && !working) {
         event.preventDefault();
-        closeBox(view, settings);
+        closeBox(view, shown());
       }
     });
     button.addEventListener("mousedown", (event) => event.preventDefault());
@@ -453,7 +491,11 @@ const focusKeeper = ViewPlugin.fromClass(class {
     // draws the box again: focus follows it for a moment.
     if (refused) this.refocusUntil = Date.now() + 1000;
     const redrawn = update.docChanged && Date.now() < this.refocusUntil;
-    if (opened || ((refused || redrawn) && focusIsFree(this.view))) this.focusBox();
+    // The open box found a tool to ask after it opened: its note field is
+    // new, and takes the keys unless they are somewhere else now.
+    const nowAvailable = Boolean(update.startState.field(viewField).open && update.state.field(viewField).open
+      && before?.unavailable && !after?.unavailable);
+    if (opened || ((refused || redrawn || nowAvailable) && focusIsFree(this.view))) this.focusBox();
     // Fixed, or dropped: the box is gone, so the page takes the keys again.
     if (before?.pinned && !after?.pinned) {
       // A landed fix gives the keys to Undo instead (see landed).
@@ -505,7 +547,7 @@ export function fixNow(initial: FixNowSettings | null): Extension {
     viewField,
     focusKeeper,
     tablesField,
-    // While Claude Code answers, the person's typing waits: a change of their
+    // While the AI tool answers, the person's typing waits: a change of their
     // own would make the fix come back as "page changed". Undo and redo skip
     // the filter, so their keys are taken here too.
     Prec.highest(keymap.of([

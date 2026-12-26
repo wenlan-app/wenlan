@@ -275,7 +275,7 @@ async fn seed_citations(db: &super::MemoryDB, id: &str, count: u32) -> serde_jso
                     "source_kind": "memory",
                     "locator": "memory-a",
                     "score": 1.0,
-                    "status": "verified",
+                    "status": "verified", "checked_by": "model",
                     "scope": "sentence",
                     "cited_version": 2,
                     "cited_digest": "digest-a"

@@ -7,7 +7,7 @@ fn scope() -> ReadScope {
     ReadScope::Space("Research".into())
 }
 fn citation() -> PageCitation {
-    serde_json::from_value(serde_json::json!({"occurrence":1,"marker":1,"source_kind":"memory","locator":"paper","score":1.0,"status":"verified","scope":"sentence"})).unwrap()
+    serde_json::from_value(serde_json::json!({"occurrence":1,"marker":1,"source_kind":"memory","locator":"paper","score":1.0,"status":"verified","checked_by":"model","scope":"sentence"})).unwrap()
 }
 async fn seed(db: &MemoryDB) -> String {
     let space = db.create_space("Research", None, false).await.unwrap();
@@ -121,9 +121,8 @@ async fn export_actual_review_adoption_clears_only_acknowledged_membership_guard
         .filter(|b| b.kind == PageExportKind::Saved && b.version == 2)
         .max_by_key(|b| b.export_revision)
         .unwrap();
-    assert_eq!(
-        saved.citations.as_ref().unwrap()[0].status,
-        "verified",
+    assert!(
+        saved.citations.as_ref().unwrap()[0].shares_words(),
         "final history/export capture must follow guard acknowledgement"
     );
 }

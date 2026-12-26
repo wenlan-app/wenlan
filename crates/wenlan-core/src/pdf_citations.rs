@@ -146,6 +146,8 @@ mod tests {
             cited_version: None,
             cited_digest: None,
             disproven: false,
+            checked_by: None,
+            words: None,
             historical: false,
             pdf_target: Some(PdfCitationTarget {
                 attachment_key: "ATTACH01".into(),

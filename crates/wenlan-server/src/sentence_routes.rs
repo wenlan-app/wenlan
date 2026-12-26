@@ -351,7 +351,20 @@ pub async fn handle_recheck_sentence(
 ) -> Result<Json<SentenceRecheckResponse>, ServerError> {
     let db = open_db(&state).await?;
     require_visible_page(&db, &view.grant, header_space.as_deref(), &id).await?;
+    // The same model as the AI fix, by the same consent.
+    let judge = {
+        let state = state.read().await;
+        let config = wenlan_core::config::load_config();
+        wenlan_core::sentences::fix_provider(
+            wenlan_core::refinery::EverydaySource::parse(config.everyday_source.as_deref()),
+            state.api_llm.as_ref(),
+            state.external_llm.as_ref(),
+            state.llm.as_ref(),
+        )
+        .cloned()
+    };
     Ok(Json(
-        wenlan_core::sentences::recheck_sentence(&db, &id, &req.sentence_hash).await?,
+        wenlan_core::sentences::recheck_sentence(&db, &id, &req.sentence_hash, judge.as_deref())
+            .await?,
     ))
 }

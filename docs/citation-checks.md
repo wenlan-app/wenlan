@@ -2,15 +2,21 @@
 
 [English](citation-checks.md) · [繁體中文](citation-checks.zh-Hant.md) · [Steep guide](steep.md)
 
-Wenlan tracks page dependencies and checks numbered citations in generated drafts. These are separate mechanisms: dependencies identify pages affected by changed evidence; citation checks assess how cited text overlaps with the support supplied for that draft.
+Wenlan tracks page dependencies and checks numbered citations in generated drafts. These are separate mechanisms: dependencies identify pages affected by changed evidence; citation checks look at whether a cited source says what the sentence says.
 
 ## What is recorded
 
-A page retains its supporting source and memory references. Each processed citation occurrence records its marker, source kind and locator, score, `verified` or `unverified` status, and `sentence` or `paragraph` scope. A marker reused in two places can have different results.
+A page retains its supporting source and memory references. Each processed citation occurrence records its marker, source kind and locator, word score, status (`verified`, `unverified` or `unevaluated`), and `sentence` or `paragraph` scope. A marker reused in two places can have different results.
 
 A tracked source change marks dependent pages stale, advances their source revision, and clears old citation results. Refresh and annotation writes use version/revision checks to avoid applying results computed for an outdated page or evidence state. This page-level revision tracking is not a separately versioned evidence ledger for every factual claim.
 
-## What the citation check does
+## The two checks
+
+**When a page is written**, a quick word comparison (below) decides whether the draft is kept. It cannot tell a sentence from its opposite, so passing it never shows a sentence as checked: the sentence says "source not checked yet". A sentence that does not even share its source's words says "not confirmed by its source".
+
+**When a model reads the source.** "Ask AI to recheck" under Info has your chosen AI model read the source, split the sentence into facts, and copy the source's own words for each. Wenlan then looks those words up in the source. Only when every fact has words that are really there does the sentence say "source checked" (`verified`); otherwise it says "not confirmed by its source" (`unverified`). A model that gets a set of test sentences wrong, such as a sentence and its opposite, checks nothing. Neither does the on-device model: in our tests it accepted too many wrong sentences.
+
+## What the word comparison does
 
 1. Normalize numbered markers and remove markers outside the supplied source list.
 2. Compare each cited sentence with its sources. The threshold is **0.5**. For short notes, Wenlan checks word overlap in both directions. For a long passage, it checks how much of the claim the passage covers.
@@ -23,12 +29,14 @@ A passing refresh still follows the [page ownership and review rules](steep.md#a
 
 ## What it does not prove
 
-- `verified` means the text passed this overlap check. It does not prove that the source is true, the conclusion follows logically, or multiple sources agree.
+- `verified` means a model found the words in the source that state each fact. It does not prove that the source is true or that several sources agree, and a model can still be wrong.
+- `unverified` means the check did not find such words. The sentence may still be right: the check is strict on purpose.
+- For a long source the model reads the part closest to the sentence, up to 6,000 characters shared by the sources it cites.
 - Statements without citation markers are outside this check. Paragraph-level support is broader than support for the individual sentence.
-- Sentence splitting uses `.`, `!`, or `?` followed by whitespace; token filtering uses English stopwords. This is not a language-aware semantic verifier, and its scope and scores need not behave equally across languages.
-- The refresh synthesis path currently supplies up to **800 characters per source**. The check uses those supplied snippets, not the complete original document or an independent web search.
+- Sentence splitting uses `.`, `!`, or `?` followed by whitespace; token filtering uses English stopwords. The word comparison's scope and scores need not behave equally across languages.
+- The refresh synthesis path currently supplies up to **800 characters per source**. The word comparison uses those supplied snippets, not the complete original document or an independent web search.
 - External changes must first be read into Wenlan. A recent page timestamp alone does not establish that its evidence is current.
 
 Use citations to inspect the original support and history to inspect changes. Treat automated check status as an inspection aid, not a guarantee of correctness.
 
-Implementation: [citation records and scoring](../crates/wenlan-core/src/citations.rs), [synthesis gate](../crates/wenlan-core/src/synthesis/distill.rs), [page growth checks](../crates/wenlan-core/src/post_ingest.rs), [dependency invalidation](../crates/wenlan-core/src/db.rs), [canonical page updates](../crates/wenlan-core/src/post_write/page_update.rs).
+Implementation: [reading the source](../crates/wenlan-core/src/source_check.rs), [citation records and scoring](../crates/wenlan-core/src/citations.rs), [synthesis gate](../crates/wenlan-core/src/synthesis/distill.rs), [page growth checks](../crates/wenlan-core/src/post_ingest.rs), [dependency invalidation](../crates/wenlan-core/src/db.rs), [canonical page updates](../crates/wenlan-core/src/post_write/page_update.rs).

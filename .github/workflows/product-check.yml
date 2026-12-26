@@ -17,6 +17,8 @@ on:
       - "scripts/product-check.sh"
       - ".github/workflows/product-check.yml"
       - "docs/ux/spec.md" # its first page lists the promises the check reports on
+      - "crates/**/*.rs" # an example names a test, which must still exist
+      - "docs/product/**" # each example names the check that tries it
 
 permissions:
   contents: read
@@ -47,6 +49,7 @@ jobs:
     permissions:
       contents: read
       statuses: read
+      actions: read # when this alarm last ran
       issues: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -62,7 +65,7 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
-          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi
+          case "$status" in 0|1|3) ;; *) exit "$status" ;; esac
       - name: Report a missed night
         if: steps.look.outputs.status == '1'
         env:
@@ -81,7 +84,7 @@ jobs:
           fi
           exit 1
       - name: Close the issue once a night ran again
-        if: steps.look.outputs.status == '0'
+        if: steps.look.outputs.status == '0' || steps.look.outputs.status == '3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -93,3 +96,8 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/report.md" >/dev/null
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed --jq .html_url
           fi
+      - name: Fail when something got worse
+        if: steps.look.outputs.status == '3'
+        run: |
+          cat "$RUNNER_TEMP/report.md"
+          exit 1

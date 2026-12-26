@@ -284,8 +284,12 @@ pub(super) fn effective_map(
         .iter()
         .cloned()
         .map(|mut citation| {
+            // A saved map can be older than the source check.
+            super::sentence_history::wait_for_a_reader(&mut citation);
             if affected_occurrences.contains(&citation.occurrence) {
                 citation.status = "unevaluated".into();
+                citation.checked_by = None;
+                citation.words = None;
                 citation.score = 0.0;
             }
             if historical.contains(&citation.locator) {
@@ -592,16 +596,8 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
     }
     latest.insert(
         "citations_summary".into(),
-        serde_json::Value::String(crate::citations::plain_citation_summary(
-            citations.iter().filter(|c| c.status == "verified").count(),
-            citations
-                .iter()
-                .filter(|c| c.status == "unverified")
-                .count(),
-            citations
-                .iter()
-                .filter(|c| c.status == "unevaluated")
-                .count(),
+        serde_json::Value::String(crate::citations::summarize_citations(
+            &citations,
             crate::citations::SOURCE_CHANGED_NOTE,
         )),
     );
