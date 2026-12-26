@@ -682,9 +682,11 @@ and wait for evidence that people need them.
   Space can no longer read, whether you asked for the change or the AI tool
   read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
-  sources. A changed sentence citing an unreadable source is still refused,
-  and so is a page citing a source too long to read in full. One case is let
-  through: the page already has that source, it is saved in another Space, the
+  sources. A page most of whose citations don't match their source can be
+  corrected too, as long as the change leaves no more of them unmatched than
+  before; those stay marked. A changed sentence citing an unreadable source is
+  still refused, and so is a page citing a source too long to read in full. One
+  case is let through: the page already has that source, it is saved in another Space, the
   tool reaches your whole library, and nobody else reads the page. Then the
   sentence must match it like any other; the page shows it as not checked.
   A page also keeps the link to a source its Space cannot read when an AI
@@ -694,6 +696,7 @@ and wait for evidence that people need them.
   was deleted or forgotten. Tests:
   `an_ai_write_keeps_the_links_it_could_not_read_and_a_person_asked_one_takes_them_off`,
   `a_page_links_again_only_a_source_it_once_had`,
+  `a_page_with_many_weak_sentences_can_be_corrected_one_at_a_time`,
   `an_ai_write_corrects_a_sentence_whose_source_is_in_another_space`,
   `a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links`.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
