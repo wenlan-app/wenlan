@@ -28215,56 +28215,63 @@ impl MemoryDB {
     /// superseder hides does not count; forgotten and pending ones do.
     pub async fn has_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
         let counts = not_hidden_by_superseder(&ReadScope::Global, "m");
-        self.has_whole_text(content, &ReadScope::Global, &counts)
-            .await
+        Ok(self
+            .whole_text(content, &ReadScope::Global, &counts)
+            .await?
+            .is_some())
     }
 
-    /// Whether `scope` holds a memory with this whole text that has not been
-    /// forgotten or replaced, so a decision can be changed back and a
-    /// forgotten memory saved again. A pending one still counts.
-    pub async fn has_standing_memory_content(
+    /// The memory in `scope` with this whole text that has not been forgotten
+    /// or replaced, so a decision can be changed back and a forgotten memory
+    /// saved again. A pending one still counts.
+    pub async fn standing_memory_with_content(
         &self,
         content: &str,
         scope: &ReadScope,
-    ) -> Result<bool, WenlanError> {
+    ) -> Result<Option<String>, WenlanError> {
         let counts = format!(
             "{} AND {} AND NOT {}",
             not_self_archived("m"),
             not_hidden_by_superseder(&ReadScope::Global, "m"),
             superseder_archives(&ReadScope::Global, "m"),
         );
-        self.has_whole_text(content, scope, &counts).await
+        self.whole_text(content, scope, &counts).await
     }
 
     /// Whether a memory with this whole text was forgotten, in any Space.
     pub async fn has_forgotten_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
-        self.has_whole_text(content, &ReadScope::Global, "m.supersede_mode = 'evicted'")
-            .await
+        Ok(self
+            .whole_text(content, &ReadScope::Global, "m.supersede_mode = 'evicted'")
+            .await?
+            .is_some())
     }
 
     /// Looks for `content` as given and as a save keeps it (redacted).
-    async fn has_whole_text(
+    async fn whole_text(
         &self,
         content: &str,
         scope: &ReadScope,
         counts: &str,
-    ) -> Result<bool, WenlanError> {
+    ) -> Result<Option<String>, WenlanError> {
         let content = content.trim();
-        if self.has_exact_text(content, scope, counts).await? {
-            return Ok(true);
+        if let Some(id) = self.exact_text(content, scope, counts).await? {
+            return Ok(Some(id));
         }
         let redacted = redact_pii(content);
-        Ok(redacted != content && self.has_exact_text(&redacted, scope, counts).await?)
+        if redacted == content {
+            return Ok(None);
+        }
+        self.exact_text(&redacted, scope, counts).await
     }
 
     /// Compares trimmed `content` with every chunk of each memory in `scope`
     /// that `counts` (SQL over `m`) lets through and that begins the same way.
-    async fn has_exact_text(
+    async fn exact_text(
         &self,
         content: &str,
         scope: &ReadScope,
         counts: &str,
-    ) -> Result<bool, WenlanError> {
+    ) -> Result<Option<String>, WenlanError> {
         let mut conditions = vec!["m.source = 'memory' AND m.chunk_index = 0 AND (\
              substr(?, 1, length(trim(m.content, char(9,10,13,32)))) \
                  = trim(m.content, char(9,10,13,32)) \
@@ -28295,11 +28302,11 @@ impl MemoryDB {
             let chunk: String = row.get(1).map_err(db_err)?;
             let original: Option<String> = row.get(2).map_err(db_err)?;
             if original.is_some_and(|text| text.trim() == content) {
-                return Ok(true);
+                return Ok(Some(source_id));
             }
             if source_id != current {
                 if rest == Some("") {
-                    return Ok(true);
+                    return Ok(Some(current));
                 }
                 current = source_id;
                 rest = Some(content);
@@ -28308,7 +28315,7 @@ impl MemoryDB {
                 .and_then(|text| text.strip_prefix(chunk.trim()))
                 .map(str::trim_start);
         }
-        Ok(rest == Some(""))
+        Ok((rest == Some("")).then_some(current))
     }
 
     /// The Space the saved copy of a link is in (`Some(None)`: no Space), or
@@ -29765,14 +29772,13 @@ impl MemoryDB {
                             .cloned()
                             .or_else(|| doc.space.clone())
                             .unwrap_or_else(|| UNFILED_SPACE_ID.to_string());
-                        let hidden = conn
-                            .execute(
-                                "UPDATE memories SET confirmed = 0, held_reason = NULL, held_at = NULL
-                                  WHERE source_id = ?1 AND source = 'memory' AND space = ?2",
-                                libsql::params![superseded_id.to_string(), superseder_space],
-                            )
-                            .await
-                            .unwrap_or(0); // Best effort
+                        let hidden = settled_decisions::unconfirm_replaced(
+                            &conn,
+                            superseded_id,
+                            &superseder_space,
+                        )
+                        .await
+                        .unwrap_or(0); // Best effort
                         // A page that cited the replaced memory now cites the
                         // one that replaces it and is marked to be rewritten,
                         // the same as when a person accepts a revision. Without
