@@ -101,6 +101,7 @@ EOF
   cat >"$fb/ps" <<EOF
 #!/usr/bin/env bash
 if [ "\$1" = -p ] && [ -s "$st/\$2.exe" ]; then
+  [ ! -f "$st/\$2.real" ] || /bin/kill -0 "\$2" 2>/dev/null || exit 1
   [ "\${3:-}" = -o ] && cat "$st/\$2.exe"
   exit 0
 fi
@@ -653,6 +654,7 @@ base="$(dev "$root")/pr/77"; mkdir -p "$base/bin"
 /bin/sleep 300 & other=$!
 port=$((7900 + 77)); echo 0.0.9 >"$root/state/$port"; echo "$lost" >"$root/state/$port.pid"
 echo "$base/bin/wenlan-server" >"$root/state/$lost.exe"
+touch "$root/state/$lost.real"
 echo "$other" >"$base/server.pid"; echo /somewhere/else >"$root/state/$other.exe"
 mv "$root/fake-bin/ps" "$root/state/ps"; printf '#!/bin/sh\nexit 126\n' >"$root/fake-bin/ps"; chmod +x "$root/fake-bin/ps"
 check "without ps a preview is not stopped, and its pid file stays" \
@@ -660,9 +662,9 @@ check "without ps a preview is not stopped, and its pid file stays" \
 mv "$root/state/ps" "$root/fake-bin/ps"
 run "$root" try-stop 77 >/dev/null 2>&1 || true
 /bin/sleep 0.5
-check "a preview without a pid file is found by its port and stopped" '! /bin/kill -0 "$lost" 2>/dev/null && /bin/kill -0 "$other"'
+check "a preview without a pid file is found by its port and stopped" '! /bin/kill -0 "$lost" 2>/dev/null && /bin/kill -0 "$other" && [ ! -e "$base/server.pid" ]'
 /bin/kill "$other" 2>/dev/null || true
-rm -rf "$base" "$root/state/$port"* "$root/state/$lost.exe" "$root/state/$other.exe"
+rm -rf "$base" "$root/state/$port"* "$root/state/$lost."* "$root/state/$other.exe"
 
 # 19b. The nightly product check: only between 2 and 5 AM, once a day, from
 # main's own copy of the script, on main's build, in the background.

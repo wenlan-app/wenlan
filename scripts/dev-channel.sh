@@ -919,9 +919,7 @@ try_start() {
   data=$(pr_data "$n")
   port=$(pr_port "$n")
   [[ -x $base/bin/wenlan-server && -d $data ]] || die "PR #$n has no build or copy to start"
-  try_stop_quiet "$n"
-  # An old server left on the port would answer for the new build.
-  [[ -z $(preview_pids "$n") ]] || die "PR #$n's old server did not stop; not starting the new one"
+  try_stop "$n"
   (
     export HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_PORT="$port" WENLAN_NO_AUTOSTART=1
     # In a session of its own: launchd ends a job's whole process group
@@ -978,7 +976,7 @@ try_run() {
   trim_target incremental
   [[ $rc -eq 0 ]] || die "PR #$n did not build (log: $LOG)"
 
-  try_stop_quiet "$n"
+  try_stop "$n"
   rm -f "$base/live-sha"
   # A fresh copy of the real library each time, in a sandbox home.
   local sandbox="$base/home" data pages
@@ -1087,9 +1085,15 @@ try_stop_quiet() {
   [[ -n $(preview_pids "$1") ]] || rm -f "$DEV_ROOT/pr/$1/server.pid"
 }
 
+# For what must not go on beside it: an old server would answer for a new build.
+try_stop() {
+  try_stop_quiet "$1"
+  [[ -z $(preview_pids "$1") ]] || die "PR #$1's server did not stop"
+}
+
 cmd_try_stop() {
   local n=${1:?usage: try-stop <PR number>}
-  try_stop_quiet "$n"
+  try_stop "$n"
   say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
 }
 
@@ -1158,7 +1162,7 @@ preview_remove() {
     return 0
   fi
   try_stop_quiet "$n"
-  if preview_alive "$n"; then
+  if [[ -n $(preview_pids "$n") ]]; then
     say "PR #$n $why but its server would not stop; left its copy in place"
     return 0
   fi
