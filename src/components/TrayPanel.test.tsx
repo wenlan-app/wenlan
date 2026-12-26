@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import TrayPanel, { notesWithPendingEdits, pagesWithPendingEdits, recentPages } from "./TrayPanel";
-import type { Page } from "../lib/tauri";
+import type { Page, PageHistoryItem } from "../lib/tauri";
 
 const mockedInvoke = vi.mocked(invoke);
 
@@ -62,7 +62,7 @@ const quietDay: Replies = {
   list_new_material: { items: [], total: 0 },
   list_set_aside_material: { groups: [] },
   list_agents: [],
-  list_recent_changes: [],
+  list_shares: { shares: [] },
   get_open_in: null,
 };
 
@@ -70,10 +70,35 @@ beforeEach(() => {
   mockedInvoke.mockReset();
 });
 
+const secs = (iso: string) => Date.parse(iso) / 1000;
+type Item = Partial<PageHistoryItem>;
+const edit = (at: string, item: Item): PageHistoryItem => ({ kind: "ai_edit", at: secs(at), version: 2, ...item });
+
 describe("recentPages", () => {
-  it("leaves out entity pages and puts the newest first", () => {
-    const pages = [page("a", "A", older), page("b", "B", today), page("e", "E", today, "entity")];
-    expect(recentPages(pages).map((r) => r.page.id)).toEqual(["b", "a"]);
+  const ids = async (pages: Page[], history: Record<string, PageHistoryItem[]> = {}) =>
+    (await recentPages(pages, async (id) => history[id] ?? [])).map((r) => r.page.id);
+
+  it("leaves out entity pages and puts the newest first", async () => {
+    expect(await ids([page("a", "A", older), page("b", "B", today), page("e", "E", today, "entity")])).toEqual(["b", "a"]);
+  });
+
+  it("goes by when the text was written, not by upkeep, link rewrites or moves", async () => {
+    const touched = ["t1", "t2", "t3"].map((id) => page(id, id, today));
+    const written = page("w", "Written", "2026-01-03T08:00:00Z");
+    const history = {
+      t1: [edit(older, { edited_by: "agent_refresh", changed_sentences: 2 })],
+      t2: [edit(older, { edited_by: "agent_refresh", changed_sentences: 2 }), edit(today, { version: 3, edited_by: "link_rename", changed_sentences: 1 })],
+      t3: [edit(older, { version: 1, edited_by: "agent_create" }), edit(today, { edited_by: "space_move", changed_sentences: 0 })],
+      w: [edit("2026-01-03T08:00:00Z", { edited_by: "manual_edit", changed_sentences: 1 })],
+    };
+    expect((await ids([...touched, written], history))[0]).toBe("w");
+  });
+
+  it("reads no more histories than it needs", async () => {
+    const pages = ["a", "b", "c", "d", "e"].map((id) => page(id, id, id < "d" ? today : older));
+    const read = vi.fn(async () => [edit(today, { edited_by: "agent_refresh", changed_sentences: 1 })]);
+    await recentPages(pages, read);
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -234,41 +259,44 @@ describe("TrayPanel", () => {
     );
   });
 
+  /** Serves `quietDay` with each page's own history. */
+  function serveHistory(history: Record<string, PageHistoryItem[]>, replies: Replies = {}) {
+    const all: Replies = { ...quietDay, ...replies };
+    mockedInvoke.mockImplementation(async (command: string, args?: unknown) =>
+      command === "get_page_revisions"
+        ? { entries: [], history: history[(args as { pageId: string }).pageId] ?? [] }
+        : all[command]);
+  }
+
   it("UX-ACT-7 says who changed each recent page, and leaves the line out when nobody was recorded", async () => {
-    const change = { change_kind: "revised", changed_at_ms: 0 };
-    serve({
-      ...quietDay,
-      list_recent_changes: [
-        { ...change, page_id: "p-new", title: "Launch checklist", edited_by: "agent_refresh", agent: "codex", changed_sentences: 1 },
-        { ...change, page_id: "p-old", title: "Old page" },
-      ],
+    serveHistory({
+      "p-new": [edit(today, { edited_by: "agent_refresh", agent: "codex", changed_sentences: 1 })],
+      "p-old": [edit(older, { edited_by: "migration_87", version: 1 })],
     });
     renderPanel();
 
     const row = await screen.findByRole("button", { name: "Open Launch checklist" });
-    await waitFor(() => expect(row.textContent).toContain("Updated by ChatGPT / Codex · 1 sentence"));
-    expect(screen.getByRole("button", { name: "Open Old page" }).querySelector(".tray-panel-row-change")).toBeNull();
-  });
-
-  it("says a page was restored, and nothing it can't know about a rule save", async () => {
-    serve({
-      ...quietDay,
-      list_recent_changes: [
-        { change_kind: "restored", changed_at_ms: 0, page_id: "p-new", title: "Launch checklist", edited_by: "human" },
-        { change_kind: "revised", changed_at_ms: 0, page_id: "p-old", title: "Old page", edited_by: "rule_save" },
-      ],
-    });
-    renderPanel();
-
-    const row = await screen.findByRole("button", { name: "Open Launch checklist" });
-    expect(row).toHaveAccessibleDescription("You · Restored");
+    expect(row).toHaveAccessibleDescription("Updated by ChatGPT / Codex · 1 sentence");
     expect(screen.getByRole("button", { name: "Open Old page" })).not.toHaveAccessibleDescription();
   });
 
-  it("lists pages by when their text was written, not by later upkeep", () => {
-    const pages = [page("touched", "Touched", today), page("written", "Written", "2026-01-03T08:00:00Z")];
-    const change = { page_id: "touched", title: "Touched", change_kind: "revised" as const, changed_at_ms: Date.parse(today), written_at_ms: Date.parse(older) };
-    expect(recentPages(pages, [change]).map((r) => r.page.id)).toEqual(["written", "touched"]);
+  it("names who restored a page, and never calls a teammate you", async () => {
+    serveHistory({
+      "p-new": [edit(today, { kind: "restored", edited_by: "human" })],
+      "p-old": [edit(older, { kind: "restored", edited_by: "shared_person:amy" })],
+    }, { list_shares: { shares: [] } });
+    const { unmount } = renderPanel();
+    expect(await screen.findByRole("button", { name: "Open Launch checklist" })).toHaveAccessibleDescription("You restored this page");
+    expect(screen.getByRole("button", { name: "Open Old page" })).toHaveAccessibleDescription("This page was restored");
+    unmount();
+
+    serveHistory(
+      { "p-old": [edit(older, { kind: "restored", edited_by: "shared_person:amy" })] },
+      { list_shares: { shares: [{ members: [{ id: "amy", name: "Amy" }] }] } },
+    );
+    renderPanel();
+    const row = await screen.findByRole("button", { name: "Open Old page" });
+    await waitFor(() => expect(row).toHaveAccessibleDescription("Amy restored this page"));
   });
 
   it("shows no search keys when Search opens the browser", async () => {

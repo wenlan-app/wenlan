@@ -1534,11 +1534,13 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   on Activity.
 - **UX-ACT-7** `shipped` The menu bar panel lists the pages whose text was
   written last under "New in your brain". Each says who changed it and how
-  much, or that it was restored; when Wenlan can't know, it says nothing.
+  much, or that it was restored, in the words of the page's own history; when
+  Wenlan can't know, it says nothing. A refreshed summary, a rewritten link or
+  a move to another Space is not new text.
   Search and Quick capture sit at the top, each with the keys that open it,
   and only the keys that work right now.
   Test `UX-ACT-7 says who changed each recent page`,
-  `recent_changes_say_when_the_text_was_written_not_when_upkeep_touched_it`.
+  `goes by when the text was written, not by upkeep, link rewrites or moves`.
   原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）
 
 ## What AI tools made (HTML, images)

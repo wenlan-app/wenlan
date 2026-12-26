@@ -948,7 +948,6 @@ impl MemoryDB {
                     .unwrap_or(0),
                 edited_by: None,
                 changed_sentences: None,
-                written_at_ms: None,
                 agent: None,
             });
             versions.push(version);

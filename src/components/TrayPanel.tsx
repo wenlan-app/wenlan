@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -9,23 +9,23 @@ import { listen } from "@tauri-apps/api/event";
 import {
   getBackgroundAiEnabled,
   getOpenIn,
+  getPageRevisions,
   globalShortcutStatus,
   listNewMaterial,
   listNoteProposals,
   listPendingRevisions,
-  listRecentChanges,
+  listShares,
   listSetAsideMaterial,
   restartDaemon,
   type Page,
-  type PageChange,
+  type PageHistoryItem,
   type SetAsideList,
+  type SharedStatus,
 } from "../lib/tauri";
 import { acceleratorLabel } from "../lib/windowChrome";
 import { useAskAiCommand } from "./memory/askAi/AskAiHint";
-import { isTextChange, lifecycleActorName } from "./memory/page/historyItems";
-import { revisionWriterLabel } from "./memory/page/format";
+import { historyItemLabel, isTextChange } from "./memory/page/historyItems";
 import { sharedWriter } from "./memory/sharing/sharing";
-import { teamAiWriter } from "./memory/sharing/teamPeople";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
 import "./TrayPanel.css";
 
@@ -34,9 +34,8 @@ export const TRAY_PANEL_OPENED_EVENT = "tray-panel-opened";
 const TRAY_STATE_EVENT = "tray-state-changed";
 const RECENT_LIMIT = 3;
 const REVISION_LIMIT = 50;
-/** Enough of the newest changes to cover the recent pages: archived and
- *  entity pages are in that list too. */
-const CHANGE_LIMIT = 30;
+/** How many pages' histories are read, at most, to find the recent ones. */
+const HISTORY_READS = 24;
 
 export type TrayDaemonState = "starting" | "up" | "down";
 
@@ -83,35 +82,57 @@ function whenLabel(ms: number, now: Date, locale: string, yesterday: string): st
   return at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }
 
-/** When a page's text was last written, in ms. Upkeep such as a refreshed
- *  summary moves `last_modified` too, and that is nothing new to read. */
-function writtenAt(page: Page, change: PageChange | undefined): number {
-  return change?.written_at_ms ?? Date.parse(page.last_modified);
+export interface RecentPage {
+  page: Page;
+  /** The change that last wrote the text; absent when history has none. */
+  change?: PageHistoryItem;
+  /** When, in ms. */
+  at: number;
 }
 
-/** The most recently written pages a person or Wenlan wrote. */
-export function recentPages(pages: Page[], changes: PageChange[] = [], limit = RECENT_LIMIT): { page: Page; change?: PageChange; at: number }[] {
-  const changeOf = new Map(changes.map((change) => [change.page_id, change]));
-  return pages
+/** The newest history entry that wrote the page's text: not a link rewrite,
+ *  a move, or a new version of a source. The first version always counts. */
+export function lastWritten(history: readonly PageHistoryItem[]): PageHistoryItem | undefined {
+  const own = history
+    .filter((item) => item.kind !== "source_update")
+    .sort((a, b) => b.at - a.at || (b.version ?? 0) - (a.version ?? 0));
+  return own.find((item) => item.kind === "restored" || item.restored_from != null || isTextChange(item)) ?? own[own.length - 1];
+}
+
+/** The pages whose text a person, an AI tool or Wenlan wrote last. Upkeep,
+ *  such as a refreshed summary, moves `last_modified` too, so each page's own
+ *  history says when it was written. It is never later than `last_modified`,
+ *  so reading stops once no unread page could still be newer. */
+export async function recentPages(
+  pages: Page[],
+  historyOf: (pageId: string) => Promise<readonly PageHistoryItem[]>,
+  limit = RECENT_LIMIT,
+): Promise<RecentPage[]> {
+  const candidates = pages
     .filter(isKnowledgePage)
-    .map((page) => ({ page, change: changeOf.get(page.id), at: writtenAt(page, changeOf.get(page.id)) }))
-    .sort((a, b) => b.at - a.at)
-    .slice(0, limit);
+    .sort((a, b) => Date.parse(b.last_modified) - Date.parse(a.last_modified))
+    .slice(0, HISTORY_READS);
+  let found: RecentPage[] = [];
+  for (let next = 0; next < candidates.length; next += limit) {
+    const oldestShown = found[limit - 1]?.at ?? -Infinity;
+    if (oldestShown >= Date.parse(candidates[next].last_modified)) break;
+    const read = await Promise.all(candidates.slice(next, next + limit).map(async (page) => {
+      const touched = Date.parse(page.last_modified);
+      const change = lastWritten(await historyOf(page.id).catch(() => []));
+      return { page, change, at: change ? Math.min(change.at * 1000, touched) : touched };
+    }));
+    found = [...found, ...read].sort((a, b) => b.at - a.at).slice(0, limit);
+  }
+  return found;
 }
 
 /** Who changed a page and how much, in the words page history uses. Null when
  *  nobody was recorded, so the row never guesses. */
-export function changeLine(change: PageChange | undefined, t: TFunction): string | null {
-  if (!change || change.change_kind === "archived") return null;
-  if (change.change_kind === "restored") {
-    const who = lifecycleActorName(t, change.edited_by);
-    return who ? `${who} · ${t("trayPanel.restored")}` : t("trayPanel.restored");
-  }
-  // A rule save doesn't say here whether the rule was added or removed.
-  if (!change.edited_by || change.edited_by === "rule_save") return null;
-  const who = sharedWriter(change.edited_by, undefined, t)
-    ?? teamAiWriter(t, change.edited_by, change.agent)
-    ?? revisionWriterLabel(t, change.edited_by, change.agent);
+export function changeLine(change: PageHistoryItem | undefined, t: TFunction, shares?: readonly SharedStatus[]): string | null {
+  if (!change) return null;
+  const unnamedMember = /^shared_(person|ai):/.test(change.edited_by ?? "") && !sharedWriter(change.edited_by, shares, t);
+  if (change.kind === "restored" && unnamedMember) return t("pageHistory.restoredUnnamed");
+  const who = historyItemLabel(t, change, shares);
   if (who === t("revisionLabel.writer.other")) return null;
   return isTextChange(change) ? `${who} · ${t("trayPanel.sentences", { count: change.changed_sentences ?? 0 })}` : who;
 }
@@ -171,12 +192,12 @@ export default function TrayPanel() {
   const [now, setNow] = useState(() => new Date());
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const pages = useQuery({ queryKey: ["tray-panel", "pages"], queryFn: listAllActivePages, enabled: up });
-  const changes = useQuery({
-    queryKey: ["tray-panel", "changes"],
-    queryFn: () => listRecentChanges(CHANGE_LIMIT),
+  const recent = useQuery({
+    queryKey: ["tray-panel", "recent"],
+    queryFn: async () => recentPages(await listAllActivePages(), async (id) => (await getPageRevisions(id)).history ?? []),
     enabled: up,
   });
+  const shares = useQuery({ queryKey: ["tray-panel", "shares"], queryFn: listShares, enabled: up });
   const revisions = useQuery({
     queryKey: ["tray-panel", "revisions"],
     queryFn: () => listPendingRevisions(REVISION_LIMIT),
@@ -233,7 +254,6 @@ export default function TrayPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const recent = useMemo(() => recentPages(pages.data ?? [], changes.data), [pages.data, changes.data]);
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
   const waiting = Math.max(0, (material.data?.total ?? 0) - (material.data?.held ?? 0));
@@ -322,14 +342,14 @@ export default function TrayPanel() {
             </div>
           )}
 
-          {up && pages.isSuccess && !changes.isPending && (
+          {up && recent.isSuccess && (
             <div className="tray-panel-group">
               <div className="tray-panel-label">{t("trayPanel.recent")}</div>
-              {recent.length === 0 ? (
+              {recent.data.length === 0 ? (
                 <p className="tray-panel-quiet">{t("trayPanel.noPages")}</p>
               ) : (
-                recent.map(({ page, change, at }) => {
-                  const line = changeLine(change, t);
+                recent.data.map(({ page, change, at }) => {
+                  const line = changeLine(change, t, shares.data);
                   const lineId = `tray-panel-change-${page.id}`;
                   return <button
                     key={page.id}
