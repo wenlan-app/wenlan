@@ -726,7 +726,10 @@ and wait for evidence that people need them.
   get no "?".
   "source checked" is said only after a model read the source and Wenlan found
   the quoted words in it; sharing words with the source is "not checked yet",
-  because the opposite sentence shares them too. Test
+  because the opposite sentence shares them too. A model that does not find a
+  sentence in its source is often only put off by other words, so "not
+  confirmed" also needs a second reading that names what is wrong; without
+  one the sentence stays "not checked yet". Test
   `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.

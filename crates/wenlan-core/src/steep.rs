@@ -1378,12 +1378,17 @@ async fn claim_source_check(
         judge_instructions: Some(crate::source_check::SYSTEM_PROMPT.to_string()),
         code_checks,
         bases: Vec::new(),
-        note: "Nobody has checked this page's new sentences against their sources yet. Put each \
-               check to a small model, one at a time: judge_instructions as the system prompt, \
-               the check's prompt as the user message. Pass each reply back unchanged with \
-               action judge, as answers [{n, answer}]. Do not rewrite the page. A long page is \
-               listed again with the rest of its sentences."
-            .into(),
+        note: format!(
+            "Nobody has checked this page's new sentences against their sources yet. Put each \
+             check to a small model, one at a time: judge_instructions as the system prompt, the \
+             check's prompt as the user message. Where a reply after the first 3 (test questions) \
+             says backed false, read that check's prompt yourself and answer the second question \
+             below. Pass every reply back unchanged with action judge, as answers [{{n, answer}}], \
+             your second answer as one more entry with the same n. Without it that sentence stays \
+             \"not checked yet\". Do not rewrite the page. A long page is listed again with the \
+             rest of its sentences.\n\nSecond question: {}",
+            crate::source_check::SECOND_PROMPT
+        ),
     }))
 }
 
@@ -1696,10 +1701,10 @@ pub async fn commit(
     if judging {
         let judged = match &snapshot.source_check {
             Some(asked) => {
-                let said: Vec<Option<&str>> = (1..=asked.questions())
+                let said: Vec<Vec<&str>> = (1..=asked.questions())
                     .map(|n| {
-                        let answer = answers.iter().find(|answer| answer.n as usize == n);
-                        answer.map(|answer| answer.answer.as_str())
+                        let given = answers.iter().filter(|answer| answer.n as usize == n);
+                        given.map(|answer| answer.answer.as_str()).collect()
                     })
                     .collect();
                 let by = agent.unwrap_or(STEEP_CONFIRMED_BY);

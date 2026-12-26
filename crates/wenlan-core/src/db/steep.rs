@@ -56,8 +56,9 @@ impl MemoryDB {
                  FROM pages
                  WHERE status = 'active' AND COALESCE(kind, 'concept') != 'entity'
                    AND last_compiled >= (SELECT value FROM app_metadata WHERE key = ?1)
-                   AND citations LIKE '%\"status\":\"unevaluated\"%'
-                   AND citations LIKE '%\"words\":true%'
+                   AND (citations LIKE '%\"status\":\"unverified\"%'
+                        OR (citations LIKE '%\"status\":\"unevaluated\"%'
+                            AND citations LIKE '%\"words\":true%'))
                    AND NOT EXISTS (SELECT 1 FROM memories card
                          WHERE card.supersedes = pages.id AND card.pending_revision = 1
                            AND card.source = 'memory')",
@@ -65,11 +66,23 @@ impl MemoryDB {
             )
             .await
             .map_err(failed)?;
-        let mut pages = Vec::new();
+        let mut ids = Vec::new();
         while let Some(row) = rows.next().await.map_err(failed)? {
             let page = Self::row_to_page(&row)?;
             if page.citations.iter().any(crate::source_check::waits) {
-                pages.push(page);
+                ids.push(page.id);
+            }
+        }
+        drop(rows);
+        drop(conn);
+        // Read again the way a claim reads it: a source that left the page's
+        // Space no longer counts there, and such a page would stay listed.
+        let mut pages = Vec::new();
+        for id in ids {
+            if let Some(page) = self.get_page(&id).await? {
+                if page.citations.iter().any(crate::source_check::waits) {
+                    pages.push(page);
+                }
             }
         }
         Ok(pages)

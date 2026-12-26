@@ -11,6 +11,8 @@ pub(crate) struct Reader<'a> {
     backend: LlmBackend,
     /// Says yes to everything, quoting the source it was shown.
     agrees: bool,
+    /// What it says is wrong with a sentence it did not find in its source.
+    problem: &'static str,
     /// A source of the page changes while the reader is reading.
     meanwhile: Option<&'a MemoryDB>,
 }
@@ -21,6 +23,7 @@ impl Reader<'_> {
             name,
             backend: LlmBackend::Api,
             agrees: false,
+            problem: "different",
             meanwhile: None,
         }
     }
@@ -34,6 +37,9 @@ impl LlmProvider for Reader<'_> {
                 "UPDATE pages SET source_revision = COALESCE(source_revision, 0) + 1",
             )
             .await;
+        }
+        if request.system_prompt.as_deref() == Some(SECOND_PROMPT) {
+            return Ok(serde_json::json!({"problem": self.problem}).to_string());
         }
         let (sentence, source) = request
             .user_prompt
@@ -186,11 +192,19 @@ async fn a_sentence_that_says_the_opposite_of_its_source_is_never_checked() {
             .await;
     assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
 
+    // A "no" nobody can give a reason for marks nothing.
+    let unsure = Reader {
+        problem: "none",
+        ..Reader::new("unsure")
+    };
+    check(&db, &unsure).await;
+    assert_eq!(statuses(&db).await, ["verified", "unevaluated"]);
+
     check(&db, &Reader::new("honest")).await;
     assert_eq!(statuses(&db).await, ["verified", "unverified"]);
     let stored = db.get_page("p").await.unwrap().unwrap().citations;
     let by = stored[0].checked_by.as_deref();
-    assert_eq!(by, Some("honest/source-quotes-v1"));
+    assert_eq!(by, Some("honest/source-quotes-v2"));
     assert!(!stored[1].disproven, "not confirmed is not wrong");
     assert_eq!(stored[0].scope, "sentence", "it was judged alone");
 }
@@ -262,19 +276,26 @@ async fn steep(db: &MemoryDB, judge: &Reader<'_>) -> String {
         .await
         .unwrap();
     let mut answers = Vec::new();
+    let first = claim.judge_instructions.clone().unwrap();
     for check in &claim.code_checks {
-        let answer = judge
-            .generate(LlmRequest {
-                system_prompt: claim.judge_instructions.clone(),
-                user_prompt: check.prompt.clone(),
-                max_tokens: MAX_ANSWER_TOKENS,
-                temperature: 0.0,
-                label: None,
-                timeout_secs: None,
-            })
-            .await
-            .unwrap();
-        answers.push(wenlan_types::steep::SteepCodeAnswer { n: check.n, answer });
+        for system in [first.as_str(), SECOND_PROMPT] {
+            let answer = judge
+                .generate(LlmRequest {
+                    system_prompt: Some(system.into()),
+                    user_prompt: check.prompt.clone(),
+                    max_tokens: MAX_ANSWER_TOKENS,
+                    temperature: 0.0,
+                    label: None,
+                    timeout_secs: None,
+                })
+                .await
+                .unwrap();
+            let found = answer.contains("\"backed\":true");
+            answers.push(wenlan_types::steep::SteepCodeAnswer { n: check.n, answer });
+            if found {
+                break;
+            }
+        }
     }
     let token = claim.token.unwrap();
     crate::steep::commit(db, &token, "judge", None, &answers, None, Some("codex"))
@@ -320,9 +341,14 @@ async fn steep_has_the_ai_tool_read_the_sources_of_new_pages() {
     let stored = db.get_page("p").await.unwrap().unwrap().citations;
     assert_eq!(
         stored[0].checked_by.as_deref(),
-        Some("codex/source-quotes-v1")
+        Some("codex/source-quotes-v2")
     );
     assert_eq!(waiting(&db).await, (0, 0));
+
+    // Not sharing its source's words is no reading either.
+    let words = "UPDATE pages SET citations = replace(citations, '\"checked_by\"', '\"was\"')";
+    db.execute_batch_for_test(words).await;
+    assert_eq!(waiting(&db).await, (0, 1));
 }
 
 #[tokio::test]
@@ -340,7 +366,7 @@ async fn an_answer_that_cannot_be_read_is_not_asked_again_on_every_steep() {
         .map(|(_, source, backed)| quote(source, *backed))
         .collect();
     answers.push("I would say yes".into());
-    let answers: Vec<Option<&str>> = answers.iter().map(|text| Some(text.as_str())).collect();
+    let answers: Vec<Vec<&str>> = answers.iter().map(|text| vec![text.as_str()]).collect();
     land(&db, "p", &asked, &answers, "codex").await.unwrap();
     assert_eq!(statuses(&db).await, ["unevaluated", "unevaluated"]);
     // The unanswered one is asked again, the unreadable one is not.

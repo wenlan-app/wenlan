@@ -23,8 +23,10 @@ the token-based `steep` actions may commit or release it.
   If the result remains stale, claim the page again for refresh.
 - `stale_reason="source_check"` (also `plan="judge"`): the page is not out of
   date; nobody has checked its new sentences against their sources yet. Give
-  each check to a smaller helper the same way and submit the replies. The
-  first ones are test questions. Don't rewrite the page.
+  each check to a smaller helper the same way. The first ones are test
+  questions. Where a later reply says `backed` false, read that check yourself
+  and answer the second question in the claim's note; submit it as one more
+  answer with the same `n`. Don't rewrite the page.
 - `stale_reason="source_updated"`: compare the page with its numbered
   surviving sources. A smaller helper may judge whether every sentence still
   matches; if none is available, judge it yourself. If the page still matches,
