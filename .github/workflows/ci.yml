@@ -48,6 +48,7 @@ jobs:
     outputs:
       rust:    ${{ steps.filter.outputs.rust }}
       docs:    ${{ steps.filter.outputs.docs }}
+      ux-spec: ${{ steps.filter.outputs.ux-spec }}
       plugin:  ${{ steps.filter.outputs.plugin }}
       plugin-rust-contract: ${{ steps.filter.outputs.plugin-rust-contract }}
       plugin-version-contract: ${{ steps.filter.outputs.plugin-version-contract }}
@@ -490,8 +491,15 @@ jobs:
               # Without this entry a change to the truth table alone would be
               # measured only on the host that cannot measure that row.
               - 'scripts/release-workflow-contract.test.py'
+              # Named by the UX spec check below.
+              - 'plugin/hooks/test-*.sh'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
+            # Files src/uxSpec.test.ts reads that skip app-frontend. #2008 edited
+            # only these, so no job ran that test and it went red on main.
+            ux-spec:
+              - 'docs/ux/spec.md'
+              - 'plugin/hooks/test-*.sh'
             # The release workflow's shipped contracts. `docs` already routes
             # release.yml and ci.yml to the Ubuntu provenance lane, which runs
             # this suite -- but the Authenticode half of it needs a host that
@@ -3373,6 +3381,17 @@ jobs:
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
         run: python3 scripts/root_files_check.test.py
+      # app-frontend runs this test when the app filter matches.
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+      - name: UX spec rules have tests
+        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        run: pnpm install && pnpm vitest run src/uxSpec.test.ts
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
