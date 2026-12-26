@@ -1,7 +1,7 @@
 {
   "name": "wenlan",
   "version": "0.24.3",
-  "description": "Wenlan CLI and daemon: docs, skills and rules your AI tools keep current and work from.",
+  "description": "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents.",
   "keywords": [
     "ai-memory",
     "llm-wiki",

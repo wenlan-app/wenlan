@@ -2542,7 +2542,7 @@ jobs:
 
           cat > tap/Formula/wenlan-mcp.rb << 'FORMULA'
           class WenlanMcp < Formula
-            desc "MCP server for Wenlan: docs, skills and rules your AI tools keep current"
+            desc "MCP server for Wenlan: tell one agent, and the others know it"
             homepage "https://github.com/wenlan-app/wenlan"
             version "VERSION_PLACEHOLDER"
             url "https://github.com/wenlan-app/wenlan/releases/download/vVERSION_PLACEHOLDER/wenlan-mcp-darwin-arm64.tar.gz"
@@ -2582,7 +2582,7 @@ jobs:
           # exposing the daemon through bin without a formula name collision.
           cat > tap/Formula/wenlan.rb << 'FORMULA'
           class Wenlan < Formula
-            desc "Wenlan CLI and daemon: docs, skills and rules your AI tools keep current"
+            desc "Wenlan CLI and daemon: tell one agent, and the others know it"
             homepage "https://github.com/wenlan-app/wenlan"
             version "VERSION_PLACEHOLDER"
             url "https://github.com/wenlan-app/wenlan/releases/download/vVERSION_PLACEHOLDER/wenlan-darwin-arm64.tar.gz"
