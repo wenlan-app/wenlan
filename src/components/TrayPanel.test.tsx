@@ -175,7 +175,7 @@ describe("TrayPanel", () => {
     );
   });
 
-  it("counts only what Automatic will still write, not what it set aside", async () => {
+  it("UX-QUIET-2 counts only what Automatic will still go through", async () => {
     const group = (...ids: string[]) => ({
       name: "Group", reason: "too_short", set_aside_at: 0,
       items: ids.map((item_id) => ({ item_id, title: item_id, kind: "capture" })),
