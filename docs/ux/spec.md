@@ -452,8 +452,14 @@ and wait for evidence that people need them.
   something only considered changes nothing. Wenlan checks it against the pages
   that cited what it replaced and the few closest pages in the same Space, and
   changes only a sentence it contradicts; every other sentence stays letter for
-  letter. A change someone undid is not made again for the same decision. Wenlan
-  does this check before it rewrites other outdated pages. A page whose
+  letter. Wenlan never deletes a sentence by itself, nor suggests deleting it: a
+  change needs a new sentence, and must quote the words it corrects and the words
+  of the decision that say otherwise. Only Claude, or the person's own Claude Code
+  or Codex, makes these changes. A model on this computer or behind an address of
+  the person's own changes none: a page outdated only because a decision it cites
+  was replaced then stays as it is, marked, until the person runs Steep in an AI
+  tool. A change someone undid is not made again for
+  the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which
   only get a proposal: UX-WHO-2. A replacement that waits for the person's OK
@@ -462,6 +468,10 @@ and wait for evidence that people need them.
   its own, and the closest pages of a Space shared with other people, are not
   touched unless they cite it. With automatic organizing off, a conversation
   does it (UX-HAND-9). Tests
+  `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed`,
+  `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence`,
+  `ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_again`,
+  `ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it`,
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,

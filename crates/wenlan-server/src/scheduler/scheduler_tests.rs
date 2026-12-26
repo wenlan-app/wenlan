@@ -1619,6 +1619,19 @@ fn selected_inference_or_panic_consumes_an_automatic_thermal_turn() {
     assert!(automatic_work_consumes_thermal_turn(false, 0, true));
 }
 
+/// Or no background turn would correct a sentence (UX-HAND-7).
+#[test]
+fn ambient_provider_keeps_whether_its_model_corrects_sentences() {
+    use wenlan_core::llm_provider::{ApiProvider, LlmProvider};
+
+    let claude = Arc::new(ApiProvider::new("key".into(), "claude".into()));
+    assert!(AmbientBudgetProvider::new(claude).corrects_sentences());
+    let other = Arc::new(MaintenanceTestProvider {
+        body: String::new(),
+    });
+    assert!(!AmbientBudgetProvider::new(other).corrects_sentences());
+}
+
 #[tokio::test]
 async fn ambient_provider_hard_caps_forwarded_inference_calls() {
     use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
