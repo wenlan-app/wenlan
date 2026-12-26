@@ -1546,8 +1546,9 @@ export default function Main({
       // Settings belongs to no side: starting or joining a team there stays there,
       // and each side keeps the screen behind Settings, which Back then opens.
       const inSettings = sourceView.kind === "settings";
-      // A screen already open that is to arrive on the other side leaves this side's trail.
-      const trail = [...viewHistoryRef.current, ...(arrive && sameDestination(sourceView, arrive) ? [] : [sourceView])].filter(entry => entry.kind !== "settings")
+      // The review list, open here and to arrive on Private, leaves this side's
+      // trail: it is never this side's screen. Activity is.
+      const trail = [...viewHistoryRef.current, ...(arrive?.kind === "distill-review" && sameDestination(sourceView, arrive) ? [] : [sourceView])].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {

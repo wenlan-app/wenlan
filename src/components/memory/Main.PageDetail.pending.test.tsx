@@ -933,10 +933,14 @@ describe("Main published PageDetail navigation guards", () => {
 
   it("the panel's See why opens the background work on Private", () => sideTest(async () => {
     localStorage.setItem("wenlan-scope", "team:t1");
-    renderMain({});
+    const { user } = renderMain({ initialView: { kind: "activity" } });
     await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
     act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
     await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+    // The team still shows the Activity it was on.
+    await pickSide(user, "Acme");
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+    expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "false", openBackground: "false" });
   }));
 
   it("Back leaves the review list at once when Private already showed it", () => sideTest(async () => {
