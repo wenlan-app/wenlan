@@ -12,7 +12,7 @@ use wenlan_mcp::{serve, token};
 #[derive(Parser)]
 #[command(
     name = "wenlan-mcp",
-    about = "MCP server for Wenlan: docs, skills and rules your AI tools keep current and work from",
+    about = "MCP server for Wenlan: tell one agent, and the others know it",
     version
 )]
 struct Cli {
