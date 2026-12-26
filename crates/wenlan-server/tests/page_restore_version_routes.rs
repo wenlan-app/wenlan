@@ -969,14 +969,13 @@ async fn an_ai_write_corrects_a_sentence_whose_source_is_in_another_space() {
     let (status, body) = page.write(&both, &ids, None, Caller::Agent).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let statuses = page.now().await.citations;
-    let checked = statuses.iter().filter(|c| c.status == "verified").count();
+    let shared = statuses.iter().filter(|c| c.shares_words()).count();
     let summary = body["citations"].as_str().unwrap();
     assert!(
-        summary.starts_with(&format!("{checked} match their source")),
+        summary.starts_with(&format!("{shared} share words with their source")),
         "{summary}"
     );
-    assert_ne!(statuses[0].status, "verified");
-    assert_ne!(statuses[1].status, "verified");
+    assert!(!statuses[0].shares_words() && !statuses[1].shares_words());
     // Nor can a tool held to the page's Space.
     let locked = Caller::AgentInSpace("work");
     refused(page.write(&page.full, &ids, None, locked).await, unread);
