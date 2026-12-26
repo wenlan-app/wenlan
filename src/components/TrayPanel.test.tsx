@@ -213,6 +213,25 @@ describe("TrayPanel", () => {
     expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "home" } });
   });
 
+  it("shows the keys the OS granted beside Search and Quick capture", async () => {
+    serve({
+      ...quietDay,
+      global_shortcut_status: {
+        active: [{ id: "quick-capture", accelerator: "CmdOrCtrl+Shift+N" }],
+        unavailable: [{ id: "toggle-search", accelerator: "CmdOrCtrl+K", error: "taken" }],
+      },
+    });
+    renderPanel();
+
+    const capture = await screen.findByRole("button", { name: /Quick capture/ });
+    await waitFor(() => expect(capture.querySelector("kbd")?.textContent).toMatch(/N$/));
+    expect(screen.getByRole("button", { name: /Search pages/ }).querySelector("kbd")).toBeNull();
+    fireEvent.click(capture);
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith("open_quick_capture", { placement: "bottom-right" }),
+    );
+  });
+
   it("opens a recent page in the main window", async () => {
     serve(quietDay);
     renderPanel();

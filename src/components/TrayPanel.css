@@ -65,7 +65,13 @@
   white-space: nowrap;
 }
 
-.tray-panel .tray-panel-search {
+.tray-panel-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tray-panel .tray-panel-action {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -74,7 +80,22 @@
   background: var(--tray-control);
   color: var(--mem-text-tertiary);
 }
-.tray-panel .tray-panel-search:hover { background: var(--tray-control-hover); }
+.tray-panel .tray-panel-action:hover { background: var(--tray-control-hover); }
+
+.tray-panel-action-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tray-panel-keys {
+  flex: none;
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
 
 .tray-panel-group {
   display: flex;

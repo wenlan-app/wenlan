@@ -4837,6 +4837,17 @@ export interface SetAsideItem {
   space?: string | null;
 }
 
+/** The global shortcuts the OS granted this session, and the ones it refused.
+ *  Mirrors `global_shortcuts::GlobalShortcutStatus`. */
+export interface GlobalShortcutStatus {
+  active: { id: string; accelerator: string }[];
+  unavailable: { id: string; accelerator: string; error: string }[];
+}
+
+export async function globalShortcutStatus(): Promise<GlobalShortcutStatus> {
+  return invoke("global_shortcut_status");
+}
+
 /** A group of waiting material Automatic tried to write a page from and set
  *  aside. Mirrors `wenlan_types::SteepSetAsideGroup`. */
 export interface SetAsideGroup {

@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   getBackgroundAiEnabled,
+  globalShortcutStatus,
   listNewMaterial,
   listNoteProposals,
   listPendingRevisions,
@@ -15,6 +16,7 @@ import {
   type Page,
   type SetAsideList,
 } from "../lib/tauri";
+import { acceleratorLabel } from "../lib/windowChrome";
 import { useAskAiCommand } from "./memory/askAi/AskAiHint";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
 import "./TrayPanel.css";
@@ -116,6 +118,14 @@ function SearchIcon() {
   );
 }
 
+function CaptureIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 13l.7-3L10.8 2.9a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L6 12.3z" />
+    </svg>
+  );
+}
+
 export default function TrayPanel() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -139,6 +149,14 @@ export default function TrayPanel() {
     queryFn: listSetAsideMaterial,
     enabled: up && automatic.data === true,
   });
+
+  // Only the app holds global shortcuts. Under the background helper's icon
+  // this read fails, and the panel shows no keys.
+  const shortcuts = useQuery({ queryKey: ["tray-panel", "shortcuts"], queryFn: globalShortcutStatus });
+  const keysFor = (id: string) => {
+    const shortcut = shortcuts.data?.active?.find((item) => item.id === id);
+    return shortcut ? <kbd className="tray-panel-keys">{acceleratorLabel(shortcut.accelerator)}</kbd> : null;
+  };
 
   // The panel's webview lives on while hidden; reread everything each time
   // it opens, so it never shows what was true an hour ago.
@@ -221,10 +239,26 @@ export default function TrayPanel() {
         </div>
       ) : (
         <>
-          <button type="button" className="tray-panel-search" onClick={() => void openMain({ kind: "search" })}>
-            <SearchIcon />
-            <span>{t("trayPanel.search")}</span>
-          </button>
+          <div className="tray-panel-actions">
+            <button type="button" className="tray-panel-action" onClick={() => void openMain({ kind: "search" })}>
+              <SearchIcon />
+              <span className="tray-panel-action-text">{t("trayPanel.search")}</span>
+              {keysFor("toggle-search")}
+            </button>
+            <button
+              type="button"
+              className="tray-panel-action"
+              onClick={() => {
+                void invoke("tray_panel_hide")
+                  .then(() => invoke("open_quick_capture", { placement: "bottom-right" }))
+                  .catch(() => {});
+              }}
+            >
+              <CaptureIcon />
+              <span className="tray-panel-action-text">{t("trayPanel.quickCapture")}</span>
+              {keysFor("quick-capture")}
+            </button>
+          </div>
 
           {(pendingEdits > 0 || noteEdits > 0) && (
             <div className="tray-panel-group">
@@ -278,19 +312,6 @@ export default function TrayPanel() {
         <button type="button" className="tray-panel-btn tray-panel-btn--main" onClick={() => void openMain({ kind: "home" })}>
           {t("trayPanel.open")}
         </button>
-        {daemon !== "down" && (
-          <button
-            type="button"
-            className="tray-panel-btn"
-            onClick={() => {
-              void invoke("tray_panel_hide")
-                .then(() => invoke("open_quick_capture", { placement: "bottom-right" }))
-                .catch(() => {});
-            }}
-          >
-            {t("trayPanel.quickCapture")}
-          </button>
-        )}
         <button type="button" className="tray-panel-btn tray-panel-btn--small" onClick={() => void invoke("tray_panel_quit")}>
           {t("trayPanel.quit")}
         </button>
