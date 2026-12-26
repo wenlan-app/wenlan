@@ -5,8 +5,8 @@ without guessing. It covers the desktop app and the browser build, which share
 the same code. The website has [its own](https://github.com/7xuanlu/wenlan-site/blob/main/DESIGN.md).
 
 This page describes what is there; it does not decide anything new. Exact values
-live in [`src/index.css`](src/index.css) and win over this page. What a screen
-shows and how it behaves is set by the [UX spec](docs/ux/spec.md).
+live in [`src/index.css`](../src/index.css) and win over this page. What a screen
+shows and how it behaves is set by the [UX spec](ux/spec.md).
 
 ## The feel
 
@@ -135,7 +135,7 @@ ships.
 ## Before you finish
 
 Put the changed screen next to the screens around it, in both themes, and answer
-the questions under "Before a person sees it" in [AGENTS.md](AGENTS.md).
+the questions under "Before a person sees it" in [AGENTS.md](../AGENTS.md).
 
 ## Not decided: ask first
 

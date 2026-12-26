@@ -741,6 +741,21 @@ and wait for evidence that people need them.
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
+- **UX-WHO-13** `shipped` Codex saves a decision, a plan or a lasting fact you
+  settle or change, even when you mention it in passing while asking for
+  something else. It puts the new one in place of the earlier one, answers
+  your request in full, and says under the answer, in one line, what it saved
+  or that it waits for your yes, and that you can take it back. Something you
+  only weigh saves nothing. It is told this at the start of each chat once its
+  Wenlan hooks are set up; hooks set up before need `wenlan setup` again. Test
+  (that it is told) `plugin/hooks/test-brief-context.sh`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；Codex 這一項由協調者歸入這個目標）
+- **UX-WHO-14** `shipped` Claude Code and Codex look in Wenlan before they
+  answer about something you decided, planned or told an AI tool earlier, and
+  use the newest answer. They are told this at the start of each chat once their
+  Wenlan hooks are set up, in a folder with no Space too; Codex hooks set up
+  before need `wenlan setup` again. Test (that they are told) `plugin/hooks/test-brief-context.sh`.
+  原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -4698,8 +4713,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
-  an edit when the review list is read or a sync is run (`wenlan rules
-  status --sync`), so the terminal alone is enough. A deleted command or
+  an edit by itself a few minutes after the last change to the file, and also
+  when the review list is read or a sync is run (`wenlan rules
+  status --sync`), so nobody has to open or run anything. A deleted command or
   subagent that no other tool holds or could take (its text does not suit
   them) is only reported: "Only <tool> had it. Keep it removed, or put it
   back.", with neither answer pushed as the main one, and never "your other
@@ -4726,7 +4742,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read or a sync is run. Each tool keeps its own
+  edit when UX-SKILL-44 says. Each tool keeps its own
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.

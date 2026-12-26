@@ -58,7 +58,8 @@ mod twin;
 #[cfg(test)]
 pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
-    flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
+    flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
+    sent_edit_lines, undo_sent_edit,
 };
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
