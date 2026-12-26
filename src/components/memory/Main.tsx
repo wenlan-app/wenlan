@@ -1613,8 +1613,9 @@ export default function Main({
       // After a refresh this window shows its own side again, with its tabs,
       // also when another window chose another side since (UX-HOME-8).
       const shown = startSides.shown;
-      // The review list showing when the sides become known opens on Private.
-      if (view.kind === "distill-review" && (shown ?? side) !== SCOPE_PRIVATE) {
+      // The review list, or the background work, showing when the sides become
+      // known opens on Private.
+      if ((view.kind === "distill-review" || (view.kind === "activity" && view.openBackground)) && (shown ?? side) !== SCOPE_PRIVATE) {
         workspaceSide.current = shown ?? side;
         keepParkedSides();
         switchSide(SCOPE_PRIVATE, undefined, view);

@@ -204,19 +204,20 @@ pub struct ActivityResponse {
     /// build still reads a daemon from before the field existed.
     #[serde(default)]
     pub refinement: ActivityRefinement,
-    /// Automatic has had material for a day and no page changed in that
-    /// time. Absent when pages keep up, on demand, and on older daemons.
+    /// No page changed for a day, though Automatic ran for eight hours of it
+    /// with material waiting. Absent when pages keep up, on demand, on a
+    /// computer that does not write pages, and on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages_stalled: Option<ActivityPagesStalled>,
 }
 
-/// Saved items wait for a page and no page has changed for a day or more.
+/// Saved items wait for a page and none has changed for a day or more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityPagesStalled {
     /// Unix seconds of the newest page change.
     pub since: i64,
-    /// Items that have waited a day or more, without those Automatic tried
-    /// and set aside or an AI tool holds.
+    /// Every waiting item, new ones too, without those Automatic tried and
+    /// set aside or an AI tool holds.
     pub waiting: u64,
 }
 

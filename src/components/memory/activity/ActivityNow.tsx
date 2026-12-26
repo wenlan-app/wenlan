@@ -173,9 +173,9 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
   const quietNoModel = noModelUsable(activity);
   // Why pages stand still, unless a line here says it already.
   const writer = activity.synthesis;
-  const stalledWhy = !activity.pages_stalled || summary === "waiting" || summary === "running" || noModel || quietNoModel !== "none"
+  const stalledWhy = !activity.pages_stalled || noModel || quietNoModel !== "none"
     || causes.some((cause) => cause.key.endsWith(".synthesis")) ? undefined
-    : writer.available ? "activityStatus.nowStalledTrying"
+    : writer.available ? (summary === "idle" ? "activityStatus.nowStalledTrying" : undefined)
     : writer.mode === "pinned_unavailable" ? "activityStatus.blockedCauseUnavailable.synthesis" : "activityStatus.blockedCause.synthesis";
   const additionalCauses = noModel ? [] : primaryCause ? causes.slice(1) : causes;
   const shown = <S extends string>(state: S): S | "waiting" => (noModel && state === "blocked" ? "waiting" : state);

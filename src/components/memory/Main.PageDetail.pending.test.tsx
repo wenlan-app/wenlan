@@ -921,6 +921,16 @@ describe("Main published PageDetail navigation guards", () => {
     expect(screen.queryByRole("button", { name: "Review's Activity link" })).toBeNull();
   }));
 
+  it("See why opens Private also when the teams arrive after it", () => sideTest(async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    const teamsArrive = teamsLater();
+    renderMain({});
+    await waitFor(() => expect(eventListeners.has("tray-panel-navigate")).toBe(true));
+    act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
+    await teamsArrive();
+    await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+  }));
+
   it("the panel's See why opens the background work on Private", () => sideTest(async () => {
     localStorage.setItem("wenlan-scope", "team:t1");
     renderMain({});

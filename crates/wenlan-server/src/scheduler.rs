@@ -2693,7 +2693,9 @@ pub fn spawn_scheduler(
             let look_at = chrono::Utc::now().timestamp();
             if look_at >= next_stall_look {
                 next_stall_look = look_at + wenlan_core::steep_new::STALL_LOOK_SECS;
-                let on = wenlan_core::config::load_config().background_ai_enabled();
+                // A computer that is not the library's main one never writes pages.
+                let on = page_writing_allowed
+                    && wenlan_core::config::load_config().background_ai_enabled();
                 if let Err(error) = wenlan_core::steep_new::look_for_stall(&db, on, look_at).await {
                     tracing::warn!("[scheduler] stall look error: {error}");
                 }

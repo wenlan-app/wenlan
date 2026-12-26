@@ -60,6 +60,13 @@ describe("ActivityNow", () => {
       expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent(why);
       unmount();
     }
+    // Waiting for idle would never help without a writer.
+    const waiting = renderNow(activity({ ...stalled, state: "waiting_for_idle", synthesis: writer("pinned_unavailable", false) }));
+    expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent("Page updates are paused");
+    waiting.unmount();
+    // Blocked says why itself, and Wenlan may not be able to work now.
+    renderNow(activity({ ...stalled, state: "blocked", everyday: { ...everyday, mode: "pinned_unavailable", available: false }, synthesis: writer("pinned", true) }));
+    expect(await screen.findByTestId("activity-now-stalled")).not.toHaveTextContent("can work now");
   });
 
   it("does not call an unconfigured blocked system idle", async () => {
