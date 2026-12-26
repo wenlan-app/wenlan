@@ -1860,32 +1860,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          existing="$RUNNER_TEMP/existing-release-assets"
-          mkdir -p "$existing"
-          for asset in "$RUNNER_TEMP"/promoted-assets/*; do
-            tag_sha="$(gh api --method GET \
-              -H 'Accept: application/vnd.github+json' \
-              -H 'X-GitHub-Api-Version: 2026-03-10' \
-              "/repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')"
-            if [[ "$tag_sha" != "$RELEASE_SHA" ]]; then
-              echo "ERROR: $RELEASE_TAG moved from release SHA $RELEASE_SHA to $tag_sha."
-              exit 1
-            fi
-            name="$(basename "$asset")"
-            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
-              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-                --pattern "$name" --dir "$existing"
-              cmp "$asset" "$existing/$name" || {
-                echo "Existing release asset $name differs; refusing to clobber."
-                exit 1
-              }
-              echo "$name already exists with identical bytes."
-            else
-              gh release upload "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY"
-            fi
-          done
+          bash scripts/upload-release-asset.sh "$RUNNER_TEMP"/promoted-assets/*
       - name: Publish exact Homebrew inputs for this run
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -1937,6 +1912,14 @@ jobs:
       actions: read
       contents: write
     steps:
+      - name: Check out release control scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: .release-control
+          fetch-depth: 1
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: Download macOS app bundle artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -1985,43 +1968,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          existing="$RUNNER_TEMP/existing-app-release-assets"
-          mkdir -p "$existing"
-
-          upload_without_clobber() {
-            local asset="$1" name tag_sha
-            name="$(basename "$asset")"
-            tag_sha="$(gh api --method GET \
-              -H 'Accept: application/vnd.github+json' \
-              -H 'X-GitHub-Api-Version: 2026-03-10' \
-              "/repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')"
-            if [[ "$tag_sha" != "$RELEASE_SHA" ]]; then
-              echo "ERROR: $RELEASE_TAG moved from release SHA $RELEASE_SHA to $tag_sha."
-              exit 1
-            fi
-            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
-              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-                --pattern "$name" --dir "$existing"
-              cmp "$asset" "$existing/$name" || {
-                echo "Existing release asset $name differs; refusing to clobber."
-                exit 1
-              }
-              echo "$name already exists with identical bytes."
-            else
-              gh release upload "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY"
-            fi
-          }
-
-          upload_without_clobber "$RUNNER_TEMP/app-bundle/${{ needs.app-bundle.outputs.dmg_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle/${{ needs.app-bundle.outputs.tarball_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle/${{ needs.app-bundle.outputs.sig_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle-windows/${{ needs.app-bundle-windows.outputs.setup_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle-windows/${{ needs.app-bundle-windows.outputs.sig_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.appimage_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.appimage_sig_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.deb_filename }}"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.deb_sig_filename }}"
+          bash .release-control/scripts/upload-release-asset.sh \
+            "$RUNNER_TEMP/app-bundle/${{ needs.app-bundle.outputs.dmg_filename }}" \
+            "$RUNNER_TEMP/app-bundle/${{ needs.app-bundle.outputs.tarball_filename }}" \
+            "$RUNNER_TEMP/app-bundle/${{ needs.app-bundle.outputs.sig_filename }}" \
+            "$RUNNER_TEMP/app-bundle-windows/${{ needs.app-bundle-windows.outputs.setup_filename }}" \
+            "$RUNNER_TEMP/app-bundle-windows/${{ needs.app-bundle-windows.outputs.sig_filename }}" \
+            "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.appimage_filename }}" \
+            "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.appimage_sig_filename }}" \
+            "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.deb_filename }}" \
+            "$RUNNER_TEMP/app-bundle-linux/${{ needs.app-bundle-linux.outputs.deb_sig_filename }}"
 
           # Installed clients still read the OLD repo endpoint until the phase-5 cutover;
           # this file must exist on the unified release BEFORE that cutover.
@@ -2071,7 +2027,7 @@ jobs:
                 "linux-x86_64-deb": {signature: $deb_signature, url: $deb_url}
               }
             }' > "$RUNNER_TEMP/app-bundle/latest.json"
-          upload_without_clobber "$RUNNER_TEMP/app-bundle/latest.json"
+          bash .release-control/scripts/upload-release-asset.sh "$RUNNER_TEMP/app-bundle/latest.json"
 
   docker:
     name: Verify & Push Runtime Image (${{ matrix.platform }})
