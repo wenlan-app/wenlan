@@ -26,11 +26,13 @@ A job whose runner died mid-step counts the same: GitHub says "The hosted
 runner lost communication with the server" and no step of the job reported a
 failure of its own, or a step was killed (exit 143) and the job log ends with
 the runner's "received a shutdown signal" line.
-Any job that ran and failed, or hit its own time limit, blocks the retry, with one
-exception: the first try of a Release run is also retried when a desktop app job
-failed while it fetched or compiled (0.24.4: the Linux packages, on a server error).
-Up to there the job has published nothing and asked nobody to sign or notarize.
-What fails later in it, or in any job that publishes, waits for a person. A cancelled job that never got
+Any job that ran and failed, or hit its own time limit, blocks the retry. A Release
+run differs in two ways, because a second try must not submit to Apple or publish again:
+- A job whose runner died is retried only when it is a desktop app job that was still
+  fetching or compiling. Up to there it has published and submitted nothing.
+- The first try is also retried when such a job failed by itself in that part (0.24.4:
+  the Linux packages, on a server error).
+A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (matrix fail-fast), not a failure of its own.
 A main run is left alone while a newer one waits to start: main keeps one
@@ -112,29 +114,28 @@ def is_starved(job: dict, annotations: list[str]) -> bool:
     return started is not None and completed is not None and completed - started >= STARVED_MIN_WAIT
 
 
-def failed_while_building(job: dict) -> bool:
-    """A desktop app job whose failed step is its compile step or an earlier one."""
+def stopped_while_building(job: dict) -> bool:
+    """A desktop app job that ended before its compile step was done."""
 
     if job.get("name") not in BUILD_JOBS or job.get("conclusion") != "failure":
         return False
-    for step in job.get("steps") or []:
-        if step.get("conclusion") == "failure":
-            return True
-        if step.get("name") == job["name"]:
-            return False
-    return False
+    compiled = [step.get("conclusion") for step in job.get("steps") or [] if step.get("name") == job["name"]]
+    return bool(compiled) and compiled[0] != "success"
 
 
 def classify(
-    jobs: list[dict], annotations: dict[int, list[str]], *, retry_builds: bool = False
+    jobs: list[dict], annotations: dict[int, list[str]], *, release_try: int = 0
 ) -> tuple[bool, str]:
     """Return (retry, reason) for one run attempt's jobs.
 
-    With `retry_builds`, a desktop app job that failed while building is retried too.
+    `release_try` is the attempt number of a Release run, and 0 for any other run.
     """
 
     starved = [job for job in jobs if is_starved(job, annotations.get(job.get("id"), []))]
-    builds = [job for job in jobs if retry_builds and job not in starved and failed_while_building(job)]
+    if release_try:
+        never_ran = [job for job in starved if not job.get("runner_name") and not job.get("steps")]
+        starved = [job for job in starved if job in never_ran or stopped_while_building(job)]
+    builds = [job for job in jobs if release_try == 1 and job not in starved and stopped_while_building(job)]
     if not starved and not builds:
         return False, "no job was starved of a runner"
     first_starved = min((_time(job["completed_at"]) for job in starved), default=None)
@@ -251,8 +252,8 @@ def _main(argv: list[str]) -> int:
 
     jobs = _run_jobs(args.repo, args.run_id, attempt)
     annotations = {job["id"]: _annotations(args.repo, job) for job in jobs}
-    first_release_try = run.get("path") == RELEASE_WORKFLOW and attempt == 1
-    retry, reason = classify(jobs, annotations, retry_builds=first_release_try)
+    release_try = attempt if run.get("path") == RELEASE_WORKFLOW else 0
+    retry, reason = classify(jobs, annotations, release_try=release_try)
     print(f"{event} run {args.run_id} attempt {attempt}: {reason}")
     if not retry:
         return 0

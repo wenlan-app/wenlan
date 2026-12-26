@@ -197,22 +197,36 @@ class ReleaseBuildTests(unittest.TestCase):
             job(4, "Publish to npm", "success"),
             job(5, "Promote the prerelease", "skipped", runner=None, steps=0),
         ]
-        self.assertTrue(classify(jobs, {}, retry_builds=True)[0])
+        self.assertTrue(classify(jobs, {}, release_try=1)[0])
         self.assertFalse(classify(jobs, {})[0])
 
     def test_a_build_failure_alone_is_retried(self):
-        self.assertTrue(classify([app_build(1, "Linux", self.linux)], {}, retry_builds=True)[0])
-        self.assertTrue(classify([app_build(1, "macOS", "Checkout")], {}, retry_builds=True)[0])
+        self.assertTrue(classify([app_build(1, "Linux", self.linux)], {}, release_try=1)[0])
+        self.assertTrue(classify([app_build(1, "macOS", "Checkout")], {}, release_try=1)[0])
 
     def test_nothing_after_the_build_is_retried(self):
         # A second submission would queue behind the first one at Apple.
         jobs = [app_build(1, "macOS", "Notarize and staple the DMG")]
-        self.assertFalse(classify(jobs, {}, retry_builds=True)[0])
+        self.assertFalse(classify(jobs, {}, release_try=1)[0])
 
     def test_a_failed_publishing_job_blocks_it(self):
         jobs = [app_build(1, "Linux", self.linux), job(2, "Publish to npm", "failure")]
-        self.assertFalse(classify(jobs, {}, retry_builds=True)[0])
-        self.assertFalse(classify(jobs[1:], {}, retry_builds=True)[0])
+        self.assertFalse(classify(jobs, {}, release_try=1)[0])
+        self.assertFalse(classify(jobs[1:], {}, release_try=1)[0])
+
+    def test_a_machine_that_died_is_retried_only_while_building(self):
+        for name, step, retried in [
+            ("Build macOS desktop app bundle", "Build macOS desktop app bundle", True),
+            ("Build macOS desktop app bundle", "Notarize and staple the DMG", False),
+            ("Promote the prerelease", "Promote", False),
+        ]:
+            dead = job(1, name, "failure")
+            before = [] if step == name else [{"name": name, "conclusion": "success"}]
+            dead["steps"] = [*before, {"name": step, "status": "in_progress", "conclusion": None}]
+            for attempt in (1, 3):
+                self.assertEqual(classify([dead], {1: [LOST]}, release_try=attempt)[0], retried, (step, attempt))
+            other = [dead, app_build(2, "Linux", self.linux), starved(3, "Update Homebrew tap")]
+            self.assertEqual(classify(other, {1: [LOST]}, release_try=1)[0], retried, step)
 
     def test_the_build_step_has_the_name_of_its_job(self):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
