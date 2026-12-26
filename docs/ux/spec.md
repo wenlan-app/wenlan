@@ -490,7 +490,7 @@ and wait for evidence that people need them.
   or with the Brief when the tool is connected without them. Each reply names
   the pages changed so far, and one page has one way back. One held to one
   Space checks none. A switch of its own, on by default, turns this off
-  (`wenlan steep in-chat off`); `wenlan steep status` says how much waits. With
+  (`wenlan steep in-chat off`, or Settings under the On demand choice); `wenlan steep status` says how much waits. With
   automatic Steep on nothing changes. Tests
   `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts`,
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and

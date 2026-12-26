@@ -6,7 +6,9 @@ import {
   getBackgroundAiEnabled,
   getExternalLlm,
   getOnDeviceModel,
+  getPagesInChat,
   getResolvedRouting,
+  setPagesInChat,
   setSourcePin,
 } from "../../../../lib/tauri";
 import AnyProviderCard from "../../../intelligence/AnyProviderCard";
@@ -20,7 +22,7 @@ import {
 import { presetForEndpoint, type PresetGroup } from "../../../intelligence/providerPresets";
 import { chooseSteepMode } from "../../../../lib/steepMode";
 import { useAskAiCommand } from "../../askAi/AskAiHint";
-import { Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
+import { Button, Card, Select, SectionHeader, SegmentedControl, SettingRow } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { SettingsHelp } from "../SettingsHelp";
@@ -202,6 +204,38 @@ function SteepModeRow({ automatic, loading, saving, readiness, error, onChoose }
   );
 }
 
+/** On demand, whether the person's conversations keep the pages up to date by
+ * themselves (UX-HAND-9). Nothing to show for a daemon older than that. */
+function PagesInChatRow() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const pagesInChat = useQuery({ queryKey: ["pagesInChat"], queryFn: () => getPagesInChat() });
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const on = pagesInChat.data;
+  if (typeof on !== "boolean") return null;
+  return (
+    <SettingRow
+      title={t("intelligence.pagesInChatTitle")}
+      description={t("intelligence.pagesInChatDescription")}
+      controlLayout="inline"
+      enabled={on}
+      valueUnknown={saving}
+      unknownState="saving"
+      error={failed ? t("intelligence.backgroundAiSaveError") : null}
+      onToggle={() => {
+        if (saving) return;
+        setSaving(true);
+        setFailed(false);
+        setPagesInChat(!on)
+          .catch(() => setFailed(true))
+          .then(() => queryClient.invalidateQueries({ queryKey: ["pagesInChat"] }))
+          .finally(() => setSaving(false));
+      }}
+    />
+  );
+}
+
 export default function IntelligenceSection({ delay }: { delay: number }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -357,6 +391,7 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
               }
             }}
           />
+          {backgroundAiValue === false && <PagesInChatRow />}
           {backgroundAiValue === true && (
             <>
               <TaskRow
