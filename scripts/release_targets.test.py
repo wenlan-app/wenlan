@@ -69,7 +69,6 @@ class ReleaseTargetTests(unittest.TestCase):
         )
 
     def test_ordinary_pr_preflight_excludes_windows_and_macos(self) -> None:
-        # macOS is re-proved by the merge queue (see the next test).
         self.assertEqual(
             release_preflight_matrix(
                 event_name="pull_request",
@@ -79,14 +78,14 @@ class ReleaseTargetTests(unittest.TestCase):
             {"include": EXPECTED[1:-1]},
         )
 
-    def test_release_sensitive_main_preflight_runs_darwin_and_warms_windows(self) -> None:
+    def test_release_sensitive_main_preflight_only_warms_windows(self) -> None:
         self.assertEqual(
             release_preflight_matrix(
                 event_name="push",
                 ref="refs/heads/main",
                 head_ref="",
             ),
-            {"include": [EXPECTED[0], EXPECTED[-1]]},
+            {"include": [EXPECTED[-1]]},
         )
 
     def test_merge_queue_preflight_never_waits_for_macos(self) -> None:
@@ -99,7 +98,7 @@ class ReleaseTargetTests(unittest.TestCase):
             {"include": EXPECTED[1:-1]},
         )
 
-    def test_merge_queue_without_macos_changes_leaves_darwin_to_main(self) -> None:
+    def test_only_the_release_pr_must_build_darwin(self) -> None:
         self.assertEqual(
             release_preflight_matrix(
                 event_name="merge_group",
@@ -109,11 +108,20 @@ class ReleaseTargetTests(unittest.TestCase):
             ),
             {"include": EXPECTED[1:-1]},
         )
-        with self.assertRaisesRegex(TargetError, "only a merge queue entry"):
+        self.assertEqual(
             release_preflight_matrix(
                 event_name="workflow_dispatch",
                 ref="refs/heads/main",
                 head_ref="",
+                macos_allowed=False,
+            ),
+            {"include": EXPECTED[1:]},
+        )
+        with self.assertRaisesRegex(TargetError, "a Release PR always builds"):
+            release_preflight_matrix(
+                event_name="pull_request",
+                ref="refs/pull/1/merge",
+                head_ref="release-please--branches--main",
                 macos_allowed=False,
             )
 

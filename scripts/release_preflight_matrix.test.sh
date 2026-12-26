@@ -19,14 +19,14 @@ assert_targets() {
 
 non_windows="aarch64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu"
 all_targets="$non_windows,x86_64-pc-windows-msvc"
-# PR pushes and the merge queue leave the darwin target to the main push.
+# PR pushes, the merge queue and main leave darwin to the nightly run and the Release PR.
 linux_only="aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu"
 
 assert_targets ordinary-pr "$linux_only" \
   --event-name pull_request \
   --ref refs/pull/431/merge \
   --head-ref codex/promote-release-artifacts
-assert_targets release-sensitive-main "aarch64-apple-darwin,x86_64-pc-windows-msvc" \
+assert_targets release-sensitive-main "x86_64-pc-windows-msvc" \
   --event-name push \
   --ref refs/heads/main
 assert_targets release-please "$all_targets" \
@@ -43,7 +43,7 @@ assert_targets merge-queue-no-macos "$linux_only" \
   --ref refs/heads/gh-readonly-queue/main/pr-847-a8108f257f70016a74ede72a829bb6e9dcc5035f \
   --head-ref "" \
   --macos-allowed false
-# Other events ignore the flag: ordinary PRs pass false and keep their matrix.
+# Ordinary PRs pass false and keep their matrix.
 assert_targets ordinary-pr-flag "$linux_only" \
   --event-name pull_request \
   --ref refs/pull/431/merge \
@@ -52,5 +52,14 @@ assert_targets ordinary-pr-flag "$linux_only" \
 assert_targets workflow-dispatch "$all_targets" \
   --event-name workflow_dispatch \
   --ref refs/heads/main
+assert_targets workflow-dispatch-no-macos "$linux_only,x86_64-pc-windows-msvc" \
+  --event-name workflow_dispatch \
+  --ref refs/heads/main \
+  --macos-allowed false
+if targets --event-name pull_request --ref refs/pull/430/merge \
+  --head-ref release-please--branches--main --macos-allowed false 2>/dev/null; then
+  echo "a Release PR dropped the darwin build" >&2
+  exit 1
+fi
 
 echo "release preflight event matrices: PASS"

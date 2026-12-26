@@ -63,18 +63,19 @@ jobs:
             echo "Not tonight: a release is being published ($publishing)"
             exit 0
           fi
+          # A manual run with macOS off is titled "CI without Macs" (ci.yml, run-name).
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml"
           head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           tested="$(gh api "$runs/runs?event=workflow_dispatch&branch=main&head_sha=$head&per_page=20" \
-            --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")][0].html_url // empty')"
+            --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success") | select(.display_title != "CI without Macs")][0].html_url // empty')"
           if [[ -n "$tested" ]]; then
             echo "Main (${head:0:8}) already has a full run: $tested"
             exit 0
           fi
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             since="$(date -u -d '8 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-            tonight="$(gh api "$runs/runs?event=workflow_dispatch&branch=main&created=%3E$since&per_page=1" \
-              --jq '.workflow_runs[0].html_url // empty')"
+            tonight="$(gh api "$runs/runs?event=workflow_dispatch&branch=main&created=%3E$since&per_page=20" \
+              --jq '[.workflow_runs[] | select(.display_title != "CI without Macs")][0].html_url // empty')"
             if [[ -n "$tonight" ]]; then
               echo "Tonight's full run was already started: $tonight"
               exit 0
