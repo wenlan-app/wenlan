@@ -148,7 +148,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     let done = call(
         "codex",
         Some(answer(
-            r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The launch is in April."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "March", "now": "April", "text": "The launch is in April."}]}"#,
         )),
     )
     .await
@@ -190,10 +190,12 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         Some("new"),
     )
     .await;
-    let may = |question: wenlan_types::ai_memory_import::AiMemoryQuestion| AiMemoryAnswer {
+    let may = |question: wenlan_types::ai_memory_import::AiMemoryQuestion| {
+        AiMemoryAnswer {
         id: question.id,
-        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The launch is in May."}]}"#
+        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "April", "now": "May", "text": "The launch is in May."}]}"#
             .into(),
+    }
     };
     let mut reply = call("claude-code", None).await.unwrap().0;
     // The decision that the launch has a month contradicts nothing.
@@ -245,7 +247,8 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     }
     assert_eq!(changed, 1);
 
-    // With a model of its own for pages, Wenlan asks no conversation.
+    // With a model of its own for pages, Wenlan asks no conversation: with one
+    // on this computer, the person may not want their text to leave it.
     switch(|config| {
         config.background_ai_enabled = Some(true);
         config.synthesis_source = Some("on_device".into());

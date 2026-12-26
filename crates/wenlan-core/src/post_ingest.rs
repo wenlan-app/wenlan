@@ -279,6 +279,11 @@ pub async fn run_page_growth_slice(
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
+    // Growing it would rewrite the whole page.
+    if crate::contradiction_fix::waits_for_an_ai_tool(db, &page, llm.as_ref()).await? {
+        return terminal_no_match(db, &input.source_id, input.version).await;
+    }
+
     if crate::truth_adapter::page_write_permit(db, &page.id)
         .await?
         .is_none()
