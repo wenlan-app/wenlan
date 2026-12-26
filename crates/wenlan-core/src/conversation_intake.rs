@@ -610,9 +610,10 @@ pub fn read_codex(path: &Path) -> Option<FoundConversation> {
                 branch = text_of(&p["git"]["branch"]);
                 let origin = text_of(&p["originator"]);
                 let source = text_of(&p["source"]);
-                // Run by a program (`codex exec`) or a sub-agent another
-                // conversation started: its prompt is not the person's.
-                if origin.as_deref() == Some("codex_exec")
+                // Run by a program (`codex exec`, or `acpx`, which one agent
+                // uses to brief another) or a sub-agent another conversation
+                // started: its prompt is not the person's.
+                if matches!(origin.as_deref(), Some("codex_exec" | "acpx"))
                     || source.as_deref() == Some("exec")
                     || p["source"].get("subagent").is_some()
                 {
