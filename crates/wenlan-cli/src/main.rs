@@ -66,7 +66,7 @@ enum Commands {
         #[arg(long, default_value_t = 20, value_name = "N", conflicts_with = "code")]
         limit: usize,
     },
-    /// Ask your Claude Code to fix a few words on one of your pages, as Fix now does in the app.
+    /// Ask your Claude Code (or Codex, where Claude Code isn't used) to fix a few words on one of your pages, as Fix now does in the app.
     Fix {
         /// The page's title, part of it, or its id.
         page: String,
@@ -97,7 +97,7 @@ enum Commands {
     },
     /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
-        /// Set up without a model or API key.
+        /// Set up without asking for a model or API key; saved ones are kept.
         #[arg(long)]
         basic: bool,
         /// Download and select a local model, for example qwen3.5-4b.

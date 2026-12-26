@@ -1,0 +1,78 @@
+# How we check our work
+
+What we promise is on one page: [Wenlan on one page](ux/spec.md#wenlan-on-one-page).
+Everything below exists to find a broken promise before a person does.
+
+| When | What runs | What it proves | Where the result is |
+|---|---|---|---|
+| Before the work | Name the story and what done looks like. A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
+| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)) | The change does what it says | The PR |
+| Every night | `scripts/product-check.sh` uses Wenlan as a person would, on a new setup and on a private copy of the maintainer's | Each promise and story: kept, partly, not yet, or not checked | The Wenlan page "Nightly product check" |
+| Every morning | A review of what merged against the promises, and of decisions nobody saved | Nothing drifted, nothing settled was lost | The project's notes |
+| Before a release | The same work on the last release and the new one ([below](#before-a-release)) | No large drop in saving, finding or answering | The release thread |
+| Every week | A review of the checks themselves | They still catch things | The project's notes |
+
+## A miss becomes a check the same day
+
+When a person finds a problem, or a check should have found one:
+
+1. Find the cause and fix it there.
+2. Add a line to `scripts/product_check_catches.json` that names the check
+   which would have caught it, and write that check if there is none. If a
+   check is not possible, say why in the same line.
+3. See the check fail on the problem: run it on the release that had it
+   (`scripts/product-check.sh --fresh --bin <that release>`), or put the
+   problem back on a scratch copy. Record the release, or "put back by hand", as
+   `seen_red`. A check nobody has seen fail is a guess.
+
+## Rules for a check
+
+- It looks at the finished thing where a person would meet it, not at a count
+  or a status that stands for it.
+- It does not help the product. If a change should spread by itself, the check
+  waits and starts nothing.
+- "Could not run" is reported as not checked, never as fine.
+- Whether the night ran (`product-check/nightly`) and what it found
+  (`product-check/found`) are two marks. Something broken on one setup is
+  broken. A private item that got out is never averaged with good results.
+- The maintainer's own questions, pages and scores stay out of this public
+  repository.
+
+## Settled decisions
+
+A decision the maintainer settles is saved in Wenlan the same day by the
+session that heard it, in their words. The morning review compares the day's
+settled decisions with what Wenlan returns for them, and saves any that never
+got there.
+
+## Before a release
+
+Compare the last release with the new one on the same past chats. Run only what
+the release could have changed:
+
+| Run | When | Price |
+|---|---|---|
+| Replay past chats without an AI: is the needed memory or page in the reminder or the first results? | Every release | Free |
+| 20 chats in Codex: does it save what it is told, and only that? | Every release | On the ChatGPT plan |
+| 20 chats in Claude Code: does the last message still answer? | What a chat is told at its start, or about pages, changed | About $5 for both |
+| The full run: 26 questions after days of chats | Saving, finding or reminders changed | About $25 for both |
+
+- Look at each answer that got worse, and at each save nobody asked for. The
+  total alone says little: the same release scores differently twice, and one
+  full run notices only a drop of about 7 in 26.
+- A paid run waits for the maintainer's yes, each time.
+- The replay runs on the maintainer's Mac, because its chats are private: ask the
+  benchmark thread, or run `./bench replay OLD NEW` in `~/Repos/wenlan-bench-trial`.
+  It takes a minute or two. When it says something is worse, look at each item
+  before holding a release: a tie can fall either way.
+- The replay cannot see whether an AI saves, or uses what it is given. The 20
+  chats are for that.
+- Not ready yet: the 20-chat runs have no command, and the full run's command
+  has not been proven in a paid run. Until a run exists,
+  the release thread says it was not checked.
+
+## Every week
+
+For each check: what did it catch, and what did a person find that it missed? A
+check that caught nothing is tried on a release that had its problem. If it
+still fails there, it stays. If not, it is fixed or removed.

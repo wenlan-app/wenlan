@@ -2189,6 +2189,7 @@ pub fn run() {
             search::list_pages_explicit_browse,
             search::get_page_explicit_browse,
             search::get_truth_status,
+            search::get_fix_tool,
             telemetry::get_telemetry_status,
             telemetry::set_telemetry_enabled,
             themes::list_themes,

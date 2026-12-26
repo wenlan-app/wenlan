@@ -60,7 +60,8 @@ Add each ready PR with **Merge when ready**, or `gh pr merge <number>`. The
 queue rebuilds the PR on top of `main` plus every PR ahead of it, runs `ci.yml`
 on that exact commit (a `merge_group` event, planned like a PR from the files
 that differ between the queue base and that commit, which can include PRs
-queued ahead of it), and lands it only when the required `conclusion` check
+queued ahead of it, without the Linux Rust tests:
+[`test-layers.md`](test-layers.md)), and lands it only when the required `conclusion` check
 passes. Each PR still lands as its own commit with its own `main` push run. A PR
 that fails leaves the queue, and the PRs behind it are rebuilt without it, so no
 PR needs a manual update and rerun after another one lands. Use stacked PR bases

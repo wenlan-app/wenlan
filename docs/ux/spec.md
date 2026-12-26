@@ -144,7 +144,10 @@ intent and spec"); every change is checked against these:
 - Every rule and skill works in every tool, and nobody presses anything to
   make that happen.
 - Add or change one in any tool and it shows up everywhere. If two copies
-  differ, the newest wins, and the person is told once with Undo.
+  differ, the newest wins, and the person is told once with Undo. One
+  exception: changing or deleting a shared rule line by hand in one tool's file
+  asks once whether to use it in all tools or only there, and the AI tool can
+  show that question (Qi-Xuan, 2026-12-15; UX-SKILL-10).
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
@@ -231,7 +234,8 @@ Today the check compares words, so a match is a hint, not proof.
 #### set-once
 
 Nobody presses anything to make that happen. A project's own items stay in that
-project, and a tool the person set to keep its own version keeps it.
+project, and a tool the person set to keep its own version keeps it. Changing or
+deleting a shared rule line by hand asks once first.
 
 - In a team: what the owner shares reaches every member's tools the same way. A
   member's own line wins, except one an admin locked for safety or permissions.
@@ -762,6 +766,13 @@ and wait for evidence that people need them.
   Wenlan hooks are set up, in a folder with no Space too; Codex hooks set up
   before need `wenlan setup` again. Test (that they are told) `plugin/hooks/test-brief-context.sh`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
+- **UX-WHO-15** `shipped` An AI tool that saves a decision without naming the
+  one it replaces is shown the three closest standing decisions it may read.
+  When it says the new one takes the place of one of them, the copy already
+  saved is linked to it and nothing is stored twice; the earlier one is marked
+  as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
+  this from similar words by itself. Tests
+  `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -1673,7 +1684,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   work: Claude Code and Codex get them with each request, without being
   asked. Other tools get a pointer in the rule file Wenlan already delivers
   and look the facts up through their Wenlan connection; the pointer holds no
-  facts.
+  facts. At most two come with a request, each about what it names, and a long
+  memory comes from the part that fits; the measured bar is in
+  `crates/wenlan-core/src/chat_check.rs`.
   原文：brief v3 steps 4（2026-12-10）。
 - **UX-MEM-9** `planned` Following is on by default: once background AI is
   on and ready and an AI tool keeps notes on this computer, Wenlan reads them
@@ -5327,7 +5340,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   this computer without asking, asks once whether to bring a folder in (Enter
   skips), and says what to try; the one thing left by hand is restarting the
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
-  run, is left as it is. It works the same outside a repository; inside one
+  run, is left as it is. Running it again keeps a saved key, local model and
+  Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
+  `ux_cli_6_running_setup_again_keeps_saved_settings`. It works the same
+  outside a repository; inside one
   it names `wenlan init` and ties nothing. `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
   or as script updates when already installed; `--details` shows the full

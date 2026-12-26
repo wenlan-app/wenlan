@@ -78,7 +78,8 @@ import { pageLayerOffsets } from "./page/pageLayers";
 import type { PageLayersSettings } from "./editor/pageLayersEditing";
 import type { SentenceProposalSettings } from "./editor/sentenceProposals";
 import type { FixNowSettings } from "./editor/fixNow";
-import { fixNowErrorKey } from "./editor/fixNowMessages";
+import { fixNowErrorKey, fixNowMissingKey } from "./editor/fixNowMessages";
+import { getFixTool, type FixTool } from "../../lib/fixTool";
 import { fixNowEntry, fixNowKeysFree, setFixNowEntry, useFixNowEntry } from "./page/fixNowStore";
 import type { AiChangeMarkSettings } from "./editor/aiChangeMarks";
 import type { SentenceAuthorshipSettings } from "./editor/sentenceAuthorship";
@@ -1369,14 +1370,37 @@ export default function PageDetail({
     onAccept: (id) => void decideProposal(id, true),
     onReject: (id) => void decideProposal(id, false),
   }), [pendingProposals, proposalBusyId, decideProposal, t]);
-  // Fix now (UX: select, say what is wrong, the person's Claude Code rewrites
+  // Fix now (UX: select, say what is wrong, the person's AI tool rewrites
   // that stretch). Kept outside the editor and this view: the editor is
   // rebuilt for the fixed version, and leaving for another section unmounts
   // the page, yet the struck-through old text and Undo must stay.
   const fixNowLive = useFixNowEntry(pageId ?? null);
   const setFixNowFor = setFixNowEntry;
-  const fixNowMessage = useCallback((error: FixPageRangeError) =>
-    t(`pageDetail.fixNow.errors.${fixNowErrorKey(error.code)}`), [t]);
+  // The tool the box names before the person presses Fix, and the only one
+  // the daemon may ask. Not known: neutral words, and Claude Code alone.
+  const fixTool = useQuery({ queryKey: ["fix-tool"], queryFn: getFixTool, enabled: Boolean(pageId), staleTime: 60_000 });
+  const refetchFixTool = fixTool.refetch;
+  const fixToolHeldBack = fixTool.data === "held-back";
+  const fixToolNone = fixTool.data === "none" || fixToolHeldBack;
+  const fixToolShown = fixTool.data === "codex" || fixTool.data === "claude-code" ? fixTool.data : null;
+  const fixToolWords = useCallback((tool: FixTool | null | undefined) => {
+    const name = tool === "codex" ? "Codex" : tool === "claude-code" ? "Claude Code" : null;
+    return name
+      ? { tool: name, toolMid: name }
+      : { tool: t("pageDetail.fixNow.someTool"), toolMid: t("pageDetail.fixNow.someToolMid") };
+  }, [t]);
+  const fixWords = useMemo(() => fixToolWords(fixToolShown), [fixToolShown, fixToolWords]);
+  const fixNowMessage = useCallback((error: FixPageRangeError) => {
+    // Named for the tool that was asked; a daemon that doesn't say leaves
+    // the one the box named.
+    const tool = error.tool === undefined ? fixToolShown : error.tool;
+    const key = error.code === "fix_tool_missing" && error.tool !== undefined
+      ? fixNowMissingKey(error.tool)
+      // A Codex tried but silent: signed out, or not answering.
+      : error.code === "fix_tool_signed_out" && tool === "codex" ? "fix_tool_signed_out_codex"
+      : fixNowErrorKey(error.code);
+    return t(`pageDetail.fixNow.errors.${key}`, fixToolWords(tool));
+  }, [fixToolShown, fixToolWords, t]);
   const refreshFixedPage = useCallback(async (id: string) => {
     await queryClient.invalidateQueries({ queryKey: ["page", id] });
     queryClient.invalidateQueries({ queryKey: ["page-revisions", id] });
@@ -1418,7 +1442,7 @@ export default function PageDetail({
       setFixNowFor(originPageId, { phase: "idle", pinned, error: message, draft: note, done: null });
     };
     try {
-      if (!await flushEditor()) return fail(t("pageDetail.fixNow.errors.save"));
+      if (!await flushEditor()) return fail(t("pageDetail.fixNow.errors.save", fixWords));
       // Left before anything was sent: nothing was asked, so nothing waits.
       if (activePageIdRef.current !== originPageId) return setFixNowFor(originPageId, null);
       const latest = await refetchPage();
@@ -1432,7 +1456,7 @@ export default function PageDetail({
       }
       const range = storedRangeForEditorRange(current.content, from, to);
       if (!range || range.text.trim() === "") return fail(t("pageDetail.fixNow.errors.other"));
-      const result = await fixPageRange(originPageId, { expectedVersion: current.version, ...range, note });
+      const result = await fixPageRange(originPageId, { tool: fixToolShown, expectedVersion: current.version, ...range, note });
       // Where the keys are now: the page drawn again for the fix loses them.
       const takeKeys = fixNowKeysFree(document);
       const inText = Boolean(document.activeElement?.closest(".cm-content"));
@@ -1451,13 +1475,15 @@ export default function PageDetail({
         done: { from, to: from + after.length, before, takeKeys, inText, content: current.content, fromVersion: current.version, version: result.version },
       });
     } catch (error) {
+      // Another tool would answer now: the box names it before the next try.
+      if (error instanceof FixPageRangeError && error.code === "fix_tool_changed") void queryClient.invalidateQueries({ queryKey: ["fix-tool"] });
       if (error instanceof FixPageRangeError && error.code !== "fix_page_changed") return fail(fixNowMessage(error));
       // The page moved on, or the answer never came back so it is not known
       // whether the fix was saved.
       dropFixNow(originPageId, error instanceof FixPageRangeError ? "changed" : "lost", note, from);
       void refreshFixedPage(originPageId);
     }
-  }, [dropFixNow, fixNowMessage, flushEditor, onSelectionChange, pageId, refetchPage, refreshFixedPage, setFixNowFor, t]);
+  }, [dropFixNow, fixNowMessage, fixToolShown, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
   const undoFixNow = useCallback(async () => {
     const id = pageId;
     const state = fixNowLive;
@@ -1466,7 +1492,7 @@ export default function PageDetail({
     setFixNowFor(id, { ...state, phase: "undoing", error: null });
     // Typing after the fix lands first, and is never written over.
     if (!await flushEditor()) {
-      return setFixNowFor(id, { ...state, phase: "idle", error: t("pageDetail.fixNow.errors.save") });
+      return setFixNowFor(id, { ...state, phase: "idle", error: t("pageDetail.fixNow.errors.save", fixWords) });
     }
     const latest = await refetchPage().catch(() => null);
     if (activePageIdRef.current !== id) return setFixNowFor(id, null);
@@ -1496,7 +1522,7 @@ export default function PageDetail({
     // Only from the page itself or the strip, never from another field.
     const free = () => fixNowKeysFree(document);
     if (activePageIdRef.current === id && free()) requestAnimationFrame(() => { if (free()) editorRef.current?.focus(); });
-  }, [dropFixNow, fixNowLive, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
+  }, [dropFixNow, fixNowLive, fixWords, flushEditor, onSelectionChange, pageId, queryClient, refetchPage, refreshFixedPage, setFixNowFor, t]);
   // A later save moves the page on; the old text and Undo no longer apply.
   const fixNowDone = fixNowLive?.done && page?.version === fixNowLive.done.version ? fixNowLive.done : null;
   // Pages Fix now does not change yet say so at once, as a locked one does.
@@ -1504,12 +1530,12 @@ export default function PageDetail({
   const editorFixNow = useMemo<FixNowSettings>(() => ({
     labels: {
       note: t("pageDetail.fixNow.note"),
-      to: t("pageDetail.fixNow.to"),
+      to: t("pageDetail.fixNow.to", fixWords),
       fix: t("pageDetail.fixNow.fix"),
       working: t("pageDetail.fixNow.working"),
       undo: t("pageDetail.fixNow.undo"),
       fixed: t("pageDetail.fixNow.fixed"),
-      waiting: t("pageDetail.fixNow.waiting"),
+      waiting: t("pageDetail.fixNow.waiting", fixWords),
       close: t("pageDetail.fixNow.close"),
       tooLong: t("pageDetail.fixNow.errors.fix_selection_invalid"),
     },
@@ -1518,15 +1544,19 @@ export default function PageDetail({
     error: fixNowLive?.error ?? null,
     unavailable: page?.review_required
       ? t("pageDetail.fixNow.errors.fix_page_locked")
-      : fixNowShared ? t("pageDetail.fixNow.errors.fix_shared_page") : null,
+      : fixNowShared ? t("pageDetail.fixNow.errors.fix_shared_page")
+      : fixToolHeldBack ? t("pageDetail.fixNow.errors.fix_tool_missing_codex")
+      : fixToolNone ? t("pageDetail.fixNow.errors.fix_tool_missing_none") : null,
     draft: fixNowDone ? "" : fixNowLive?.draft ?? "",
     done: fixNowDone,
     onFix: (from, to, note) => void runFixNow(from, to, note),
     onUndo: () => void undoFixNow(),
+    // No tool last time: one may have been installed or signed in since.
+    onOpen: fixToolNone ? () => void refetchFixTool() : undefined,
     // Escape, or the strip's close: a refused fix's message or the "Fixed"
     // strip goes with it.
     onClose: () => { if (pageId) setFixNowFor(pageId, (entry) => (entry && entry.phase !== "idle" ? entry : null)); },
-  }), [fixNowDone, fixNowLive, fixNowShared, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
+  }), [fixNowDone, fixNowLive, fixNowShared, fixToolHeldBack, fixToolNone, fixWords, refetchFixTool, page?.review_required, pageId, runFixNow, setFixNowFor, t, undoFixNow]);
   useEffect(() => {
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);

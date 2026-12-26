@@ -754,6 +754,36 @@ fn receipt_state(root: &FileRoot, manifest: &Manifest) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// Drop a share's Undo receipt but keep the tool the skill was added in: a
+/// receipt goes when the skill changes, where it came from does not. A skill
+/// in a folder that share did not make was in several tools before it, so
+/// which one is not known. Returns whether there was a receipt.
+fn drop_share_undo(manifest: &mut Manifest, name: &str) -> bool {
+    let Some(undo) = manifest.skill_share_undo.remove(name) else {
+        return false;
+    };
+    let shared: BTreeSet<&PathBuf> = undo
+        .added
+        .values()
+        .flatten()
+        .chain(&undo.source_folder)
+        .collect();
+    let mut held = manifest
+        .master
+        .skills
+        .iter()
+        .filter(|skill| skill.name == name)
+        .flat_map(|skill| skill.locations.values().flatten())
+        .peekable();
+    if held.peek().is_some() && held.all(|folder| shared.contains(folder)) {
+        manifest
+            .skill_found_in
+            .entry(name.to_owned())
+            .or_insert_with(|| [undo.source_tool].into());
+    }
+    true
+}
+
 /// The kept Undo receipts that no longer match what is on disk: the skill
 /// changed, its original folder changed, or a copy Wenlan made was edited.
 fn stale_receipts(
@@ -1367,7 +1397,7 @@ impl Setup {
         }
         if !stale.is_empty() {
             for name in &stale {
-                manifest.skill_share_undo.remove(name);
+                drop_share_undo(&mut manifest, name);
             }
             self.save(&manifest)?;
         }
@@ -1380,7 +1410,7 @@ impl Setup {
         let mut manifest = self
             .adoptable_manifest()?
             .context("the tool setup is not available")?;
-        let removed = manifest.skill_share_undo.remove(name).is_some();
+        let removed = drop_share_undo(&mut manifest, name);
         if removed {
             self.save(&manifest)?;
         }
@@ -1480,7 +1510,7 @@ impl Setup {
                         .as_str(),
                 )
         }) {
-            manifest.skill_share_undo.remove(name);
+            drop_share_undo(&mut manifest, name);
             self.save(&manifest)?;
             bail!("This share can no longer be undone: the skill changed. Review it in Skills.");
         }
@@ -1492,7 +1522,7 @@ impl Setup {
             None => None,
         };
         if source.is_none() || source.as_ref().map(skill_tree_version) != undo.source_tree_version {
-            manifest.skill_share_undo.remove(name);
+            drop_share_undo(&mut manifest, name);
             self.save(&manifest)?;
             bail!(
                 "This share can no longer be undone: the original skill changed. Review it in Skills."
@@ -1513,7 +1543,7 @@ impl Setup {
             for folder in folders {
                 let current = disk_tree(&root, folder)?;
                 if current.as_ref() != Some(&expected) {
-                    manifest.skill_share_undo.remove(name);
+                    drop_share_undo(&mut manifest, name);
                     self.save(&manifest)?;
                     bail!(
                         "This share can no longer be undone: {name} changed in {} since sharing; it was left in place. Review it in Skills.",

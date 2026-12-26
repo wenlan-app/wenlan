@@ -342,3 +342,88 @@ test("after a short fix, Fix now waits for a new selection, which sends exactly 
   await expect(page.getByTestId("fix-now-before")).toBeVisible();
   expect(fixRequests(mock)).toEqual([LINE, "Bring a laptop and the notes from last time."]);
 });
+
+test("a tool named late updates the open box, keeps the note and its keys, and is the one sent", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()], { fixTool: "codex" }, { get_fix_tool: 4_000 });
+  await openBox(page);
+  await expect(page.getByTestId("fix-now-box")).toContainText("To your AI tool");
+  await page.keyboard.type("Bring snacks");
+  await expect(page.getByTestId("fix-now-box")).toContainText("To Codex", { timeout: 8_000 });
+  await expect(page.getByTestId("fix-now-note")).toHaveValue("Bring snacks");
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-late-codex.png` });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("fix-now-before")).toBeVisible();
+  const sent = mock.calls().find((call) => call.command === "fix_page_range");
+  expect(sent?.args).toMatchObject({ tool: "codex" });
+});
+
+for (const [tool, said] of [
+  ["held-back", "Codex is installed, but Wenlan couldn't make sure it stays out of your files, so it isn't used. Install or sign in to Claude Code to use Fix now."],
+  ["none", "Neither Claude Code nor Codex can be used on this computer. Install or sign in to Claude Code, then try again."],
+] as const) {
+  test(`with no tool to ask the box says why and what to do (${tool})`, async ({ page }) => {
+    const mock = await openFixturePage(page, [fixture()], { fixTool: tool });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      await selectLine(page);
+      await page.getByTestId("fix-now-open").click();
+      await expect(page.getByTestId("fix-now-box")).toHaveText(said);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-${tool}-${width}.png` });
+      await page.keyboard.press("Escape");
+    }
+    expect(mock.calls().filter((call) => call.command === "fix_page_range")).toEqual([]);
+  });
+}
+
+test("a box with no tool to ask looks again when it is opened, and names the tool found", async ({ page }) => {
+  await openFixturePage(page, [fixture()], { fixToolAnswers: ["none", "none", "claude-code"] });
+  await selectLine(page);
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("Neither Claude Code nor Codex");
+  await page.keyboard.press("Escape");
+  // Claude Code is signed in meanwhile.
+  await selectLine(page);
+  await page.getByTestId("fix-now-open").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("To Claude Code");
+  // The new note field has the keys: typing lands there, and Escape closes
+  // only the box.
+  await expect(page.getByTestId("fix-now-note")).toBeFocused();
+  await page.keyboard.type("Bring snacks");
+  await expect(page.getByTestId("fix-now-note")).toHaveValue("Bring snacks");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-none-then-claude-code.png` });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("fix-now-box")).toHaveCount(0);
+  await expect(page.locator(".cm-line", { hasText: LINE })).toBeVisible();
+});
+
+test("a Codex that is signed out or doesn't answer is said so, not called unsafe", async ({ page }) => {
+  const mock = await openFixturePage(page, [fixture()], { fixTool: "codex" });
+  mock.failNext("fix_page_range", JSON.stringify({ code: "fix_tool_signed_out", error: "daemon sentence", tool: "codex" }));
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("x");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByRole("alert")).toHaveText("Codex isn't signed in or didn't answer. Open Codex and check, then try again.");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-codex-signed-out.png` });
+});
+
+for (const [tool, name] of [["codex", "Codex"], ["claude-code", "Claude Code"], [null, "your AI tool"]] as const) {
+  test(`the box names the tool that will be asked, and so does a refusal (${tool ?? "unknown"})`, async ({ page }) => {
+    const mock = await openFixturePage(page, [fixture()], { fixTool: tool });
+    mock.failNext("fix_page_range", JSON.stringify({ code: "fix_note_unclear", error: "unclear", ...(tool ? { tool } : {}) }));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+      await openBox(page);
+      await expect(page.getByTestId("fix-now-box")).toContainText(`To ${name}`);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-${tool ?? "unknown"}-${width}.png` });
+      await page.keyboard.press("Escape");
+    }
+    await openBox(page);
+    await page.getByTestId("fix-now-note").fill("x");
+    await page.getByTestId("fix-now-button").click();
+    await expect(page.getByRole("alert")).toContainText(`${name === "your AI tool" ? "Your AI tool" : name} needs to know what should change`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/tool-${tool ?? "unknown"}-error.png` });
+    const sent = mock.calls().find((call) => call.command === "fix_page_range");
+    expect(sent?.args).toMatchObject({ tool });
+  });
+}
