@@ -64,6 +64,7 @@ crates/*/.fastembed_cache
 !.claude/skills/run-wenlan-app/
 !.claude/skills/verify/
 .mcp.json
+!tooling/plugin-directory/.mcp.json
 
 # Coverage reports
 coverage/
