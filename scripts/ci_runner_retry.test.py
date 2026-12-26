@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 
+import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from ci_runner_retry import RETRIED_EVENTS, UNREADABLE, classify, is_starved, max_retries, would_push_out  # noqa: E402
+import ci_runner_retry  # noqa: E402
+from ci_runner_retry import RETRIED_EVENTS, UNREADABLE, classify, is_starved, max_retries  # noqa: E402
 
 
 def job(job_id, name, conclusion, *, runner="GitHub Actions 1", steps=3, start="T19:07:00Z", end="T19:10:00Z"):
@@ -180,13 +183,23 @@ class RetryLimitTests(unittest.TestCase):
         for event, branch in (("pull_request", "claude/fix"), ("push", "main"), ("workflow_dispatch", "claude/fix")):
             self.assertEqual(max_retries({"event": event, "head_branch": branch}), 2)
 
-    def test_a_retry_never_pushes_out_a_newer_waiting_main_run(self):
+    def test_a_retry_never_pushes_out_a_waiting_main_run(self):
         # 2026-12-25 09:51Z: the retry of run 51753759420 dropped 51765654897.
-        run = {"id": 1, "status": "completed"}
-        self.assertTrue(would_push_out(run, {"id": 2, "status": "pending"}))
-        self.assertTrue(would_push_out(run, {"id": 2, "status": "queued"}))
-        self.assertFalse(would_push_out(run, {"id": 2, "status": "in_progress"}))
-        self.assertFalse(would_push_out(run, run))
+        run = {"event": "push", "head_branch": "main", "conclusion": "failure", "run_attempt": 1}
+        for waiting in ([], [{"id": 2}]):
+            calls = []
+
+            def gh(*args):
+                calls.append(args)
+                return json.dumps({"workflow_runs": waiting} if "status=pending" in args[-1] else run)
+
+            with (
+                mock.patch.object(ci_runner_retry, "_gh", gh),
+                mock.patch.object(ci_runner_retry, "_run_jobs", return_value=[starved(1, "macos-nextest")]),
+                mock.patch.object(ci_runner_retry, "_annotations", return_value=["not acquired by Runner"]),
+            ):
+                ci_runner_retry._main(["--repo", "o/r", "--run-id", "1"])
+            self.assertEqual(any("POST" in call for call in calls), not waiting)
 
 
 if __name__ == "__main__":

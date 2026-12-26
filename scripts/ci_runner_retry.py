@@ -144,15 +144,11 @@ def _gh_lines(*args: str) -> list[dict]:
     return [json.loads(line) for line in _gh(*args).splitlines() if line.strip()]
 
 
-def would_push_out(run: dict, newest: dict) -> bool:
-    """Whether retrying this main run would drop `newest`, a waiting main run."""
+def waiting_main_runs(repo: str) -> list[int]:
+    """Main runs held back until the current one ends (`pending`, not `queued`)."""
 
-    return newest["id"] != run["id"] and newest["status"] not in ("in_progress", "completed")
-
-
-def _newest_main_run(repo: str) -> dict:
-    path = f"repos/{repo}/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=1"
-    return json.loads(_gh("api", path))["workflow_runs"][0]
+    path = f"repos/{repo}/actions/workflows/ci.yml/runs?event=push&branch=main&status=pending"
+    return [run["id"] for run in json.loads(_gh("api", path))["workflow_runs"]]
 
 
 def _run_jobs(repo: str, run_id: int, attempt: int) -> list[dict]:
@@ -226,7 +222,7 @@ def _main(argv: list[str]) -> int:
     if attempt > max_retries(run):
         print(f"already retried {attempt - 1} times; leaving it red")
         return 0
-    if event == "push" and would_push_out(run, _newest_main_run(args.repo)):
+    if event == "push" and waiting_main_runs(args.repo):
         print("a newer main run is waiting to start; not retried")
         return 0
     if args.dry_run:
