@@ -1561,6 +1561,17 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   teammate's AI tool reads "a teammate's AI tool", never its stored name.
 - **UX-ACT-6** `shipped` The first time you open a team in a window, it opens
   on Activity.
+- **UX-ACT-7** `shipped` The menu bar panel is read at a glance: the three
+  newest pages under "New in your brain", one line each with title and when
+  it last changed ("5 min. ago", "Yesterday", a date), then how many
+  memories were first saved today, which opens Memories (no row for none), and
+  nothing about work Wenlan does by itself. Who changed a page is in the
+  page's own history.
+  Search sits at the top with a Quick capture button beside it, not a second
+  row, each with the keys that open it, and only the keys that work right now.
+  Test `UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user`,
+  `saved_today_counts_only_memories_first_saved_since_then`.
+  原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）；「sth still added for each page? Or sth like memories missing?」（07:55Z）；「Quick capture need extra row」（08:02Z），選「Yes, one line」（08:15Z）
 
 ## What AI tools made (HTML, images)
 
@@ -5796,13 +5807,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and Linux, 3 on Windows and Linux) the others still apply, and the gap is
   named, never treated as fine.
   原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）
-- **UX-QUIET-2** `shipped` With Automatic on, the menu bar panel's last line
-  says how much is really left: saved items Wenlan has not gone through yet,
-  never the ones it tried and set aside (Activity lists those). On demand, it
-  counts everything the command can take. With nothing left it says "All
-  caught up".
-  The panel is titled Wenlan, so its main button says only "Open".
-  Test `UX-QUIET-2 counts only what Automatic will still go through`,
-  `an_item_an_ai_tool_holds_is_not_listed_as_set_aside`.
+- **UX-QUIET-2** `shipped` An item an AI tool is working on is not listed as
+  set aside, so nothing is counted twice. The menu bar panel is titled Wenlan,
+  so its main button says only "Open".
+  Test `an_item_an_ai_tool_holds_is_not_listed_as_set_aside`,
+  `UX-QUIET-2 names the main button Open`.
   原文：「Open only, Wenlan's move away in the button」（2026-12-26 06:37Z）；「Part of
   the same fix thread」（06:38Z，回覆 583 queued 那則）.

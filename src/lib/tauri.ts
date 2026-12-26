@@ -3817,6 +3817,8 @@ export interface MemoryStats {
   by_type?: TypeBreakdown[];
   entity_linked?: number;
   enrichment_pending?: number;
+  /** Memories first saved today; absent from an older daemon. */
+  saved_today?: number;
 }
 
 // ── Pages ───────────────────────────────────────────────────────────
@@ -4835,6 +4837,17 @@ export interface SetAsideItem {
   title: string;
   kind: "capture" | "note" | "chat" | "file" | string;
   space?: string | null;
+}
+
+/** The global shortcuts the OS granted this session, and the ones it refused.
+ *  Mirrors `global_shortcuts::GlobalShortcutStatus`. */
+export interface GlobalShortcutStatus {
+  active: { id: string; accelerator: string }[];
+  unavailable: { id: string; accelerator: string; error: string }[];
+}
+
+export async function globalShortcutStatus(): Promise<GlobalShortcutStatus> {
+  return invoke("global_shortcut_status");
 }
 
 /** A group of waiting material Automatic tried to write a page from and set
