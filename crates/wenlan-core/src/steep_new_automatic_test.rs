@@ -974,7 +974,13 @@ async fn a_model_that_never_answers_is_a_stall_and_its_items_come_back() {
     let now = chrono::Utc::now().timestamp();
     page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
     for n in 0..3 {
-        row(&db, &format!("na_{n}"), BREAD_1, "claude-code", now + n).await;
+        // The last one is long enough to stand alone, so writing it is tried.
+        let text = if n == 2 {
+            BREAD_1.to_string() + &" It also slows down in a cold kitchen.".repeat(30)
+        } else {
+            BREAD_1.to_string()
+        };
+        row(&db, &format!("na_{n}"), &text, "claude-code", now + n).await;
     }
     while turn(&db, &Scripted::new("", "")).await.is_some() {}
     let late = look_through(&db, now, 9).await;
@@ -1023,5 +1029,26 @@ async fn a_writer_that_fails_every_time_is_a_stall() {
         at = look_through(&db, at, 9).await;
         let seen = pages_stalled(&db, at).await.unwrap();
         assert_eq!(seen.map(|s| (s.waiting, s.failed)), stalled);
+    }
+}
+
+/// A text refused for its sources was written, so the writer works.
+#[tokio::test]
+async fn a_written_text_ends_a_run_of_failures() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    let mut at = now;
+    for (n, body) in ["", "", "", "Bread is food."].into_iter().enumerate() {
+        let (a, b) = (format!("wt_{n}_a"), format!("wt_{n}_b"));
+        row(&db, &a, BREAD_1, "claude-code", now).await;
+        row(&db, &b, BREAD_2, "claude-code", now).await;
+        let group = format!("TOPIC: Bread {n}\nITEMS: {a}, {b}");
+        turn(&db, &Scripted::new(&group, body)).await;
+        if n >= 2 {
+            at = look_through(&db, at, 9).await;
+            let stalled = pages_stalled(&db, at).await.unwrap().is_some();
+            assert_eq!(stalled, n == 2, "after {} turns", n + 1);
+        }
     }
 }

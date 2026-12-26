@@ -282,6 +282,9 @@ async fn store_set_aside(db: &MemoryDB, record: &SetAsideRecord) -> Result<(), W
     db.set_app_metadata(SET_ASIDE_KEY, &raw).await
 }
 
+/// Set `items` aside. `unread`: the writer never answered which of them belong
+/// together, so unless it wrote a text later in the turn, nothing is known about
+/// them and they are not called too short.
 async fn remember_failed(
     db: &MemoryDB,
     name: &str,
@@ -289,6 +292,12 @@ async fn remember_failed(
     unread: bool,
     items: &[&NewMaterial],
 ) -> Result<(), WenlanError> {
+    let unread = unread && reason != SteepSetAsideReason::SourcesDidNotMatch;
+    let reason = if unread {
+        SteepSetAsideReason::Other
+    } else {
+        reason
+    };
     let _guard = SET_ASIDE_LOCK.lock().await;
     let mut record = load_set_aside(db).await?;
     let keys: Vec<SetAsideKey> = items
@@ -479,6 +488,7 @@ async fn stuck_material(db: &MemoryDB, since: i64) -> Result<(u64, u64), WenlanE
                 if items > 0 && !(reads && group.unread) {
                     failed.push(items);
                 }
+                reads |= !group.unread;
             }
         }
     }
@@ -627,11 +637,7 @@ pub async fn write_one_new_page(
                 remember_failed(
                     db,
                     &newest.item.title,
-                    if unread {
-                        SteepSetAsideReason::Other
-                    } else {
-                        SteepSetAsideReason::TooShort
-                    },
+                    SteepSetAsideReason::TooShort,
                     unread,
                     &[newest],
                 )
@@ -661,7 +667,7 @@ pub async fn write_one_new_page(
                 SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
                 _ => SteepSetAsideReason::Other,
             };
-            remember_failed(db, &topic, reason, false, &group).await?;
+            remember_failed(db, &topic, reason, unread, &group).await?;
             return Ok(Some(NewPageTurn {
                 outcome: NewPageOutcome::Failed,
                 more: more_than(&group),
@@ -683,7 +689,7 @@ pub async fn write_one_new_page(
                     _ => SteepSetAsideReason::Other,
                 };
                 let aside = to_set_aside(&set_aside, belongs, &whole);
-                remember_failed(db, &topic, reason, false, &aside).await?;
+                remember_failed(db, &topic, reason, unread, &aside).await?;
                 return Ok(Some(NewPageTurn {
                     outcome: NewPageOutcome::Failed,
                     more: more_than(&aside),
@@ -709,7 +715,7 @@ pub async fn write_one_new_page(
     };
     let group = if outcome == NewPageOutcome::Failed {
         let aside = to_set_aside(&set_aside, group, &whole);
-        remember_failed(db, &topic, reason, false, &aside).await?;
+        remember_failed(db, &topic, reason, unread, &aside).await?;
         aside
     } else {
         group
