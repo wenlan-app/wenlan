@@ -219,6 +219,9 @@ pub struct ActivityPagesStalled {
     /// Every waiting item, new ones too, without those Automatic tried and
     /// set aside or an AI tool holds.
     pub waiting: u64,
+    /// Items set aside because the writer itself failed, again and again.
+    #[serde(default)]
+    pub failed: u64,
 }
 
 #[cfg(test)]

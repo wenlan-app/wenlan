@@ -60,6 +60,11 @@ describe("ActivityNow", () => {
       expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent(why);
       unmount();
     }
+    // A writer that failed on everything has nothing left to try.
+    const failed = renderNow(activity({ ...stalled, pages_stalled: { since, waiting: 0, failed: 9 }, synthesis: writer("pinned", true) }));
+    expect(await screen.findByTestId("activity-now-stalled"))
+      .toHaveTextContent("9 saved items are waiting for one. Wenlan tried to write pages, but it failed each time.");
+    failed.unmount();
     // Waiting for idle would never help without a writer.
     const waiting = renderNow(activity({ ...stalled, state: "waiting_for_idle", synthesis: writer("pinned_unavailable", false) }));
     expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent("Page updates are paused");

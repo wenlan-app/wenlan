@@ -92,9 +92,9 @@ const STATE_WORDS = {
   idle: "activityStatus.state.up_to_date",
 } as const;
 
-function stalledText(stalled: { since: number; waiting: number }, t: TFunction, locale: string): string {
+function stalledText(stalled: NonNullable<ActivityResponse["pages_stalled"]>, t: TFunction, locale: string): string {
   return t("activityStatus.nowStalled", {
-    count: stalled.waiting,
+    count: stalled.waiting + (stalled.failed ?? 0),
     date: new Date(stalled.since * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" }),
   });
 }
@@ -175,6 +175,7 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
   const writer = activity.synthesis;
   const stalledWhy = !activity.pages_stalled || noModel || quietNoModel !== "none"
     || causes.some((cause) => cause.key.endsWith(".synthesis")) ? undefined
+    : writer.available && activity.pages_stalled.failed ? "activityStatus.nowStalledFailed"
     : writer.available ? (summary === "idle" ? "activityStatus.nowStalledTrying" : undefined)
     : writer.mode === "pinned_unavailable" ? "activityStatus.blockedCauseUnavailable.synthesis" : "activityStatus.blockedCause.synthesis";
   const additionalCauses = noModel ? [] : primaryCause ? causes.slice(1) : causes;

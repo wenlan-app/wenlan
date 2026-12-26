@@ -120,11 +120,14 @@ fn held_until_idle(
 }
 
 /// Whether any work the scheduler's gate holds is in flight: an unfinished
-/// import batch, pages standing still with a writer to run, or a running step
+/// import batch, untried material for pages with a writer to run, or a running step
 /// other than Embed. Embed runs on the
 /// built-in embedder under a maintenance lease, outside the gate.
 fn gated_work_in_flight(response: &ActivityResponse, batches: &[ImportBatchStatus]) -> bool {
-    (response.pages_stalled.is_some() && response.synthesis.available)
+    (response
+        .pages_stalled
+        .is_some_and(|stalled| stalled.waiting > 0)
+        && response.synthesis.available)
         || batches.iter().any(|batch| !batch.complete)
         || response.assets.iter().any(|asset| {
             asset.steps.iter().any(|step| {

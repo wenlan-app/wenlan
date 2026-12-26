@@ -825,11 +825,11 @@ fn automatic_synthesis_pin(
 }
 
 /// Model calls one automatic phase turn may make. An Emergence turn writes
-/// one new page through steep's new-page path: one call groups the waiting
-/// items, one writes the page. Every other phase keeps the single call.
+/// one new page through steep's new-page path, which says how many it needs.
+/// Every other phase keeps the single call.
 fn automatic_phase_call_budget(phase: wenlan_core::refinery::Phase) -> usize {
     match phase {
-        wenlan_core::refinery::Phase::Emergence => 2,
+        wenlan_core::refinery::Phase::Emergence => wenlan_core::steep_new::NEW_PAGE_MODEL_CALLS,
         _ => 1,
     }
 }
@@ -1572,7 +1572,7 @@ pub fn spawn_scheduler(
             .unwrap_or(ambient_started_at);
         let mut ambient_schedule = AmbientSchedule::new(ambient_started_at);
         let mut last_derived_receipt_sweep = None;
-        let mut next_stall_look = 0;
+        let mut last_stall_look: Option<Instant> = None;
         let mut maintenance_pending = false;
         let mut maintenance_stage_ran_since_steep = false;
         let mut steep_batch: Option<AutomaticSteepBatch> = None;
@@ -2690,9 +2690,10 @@ pub fn spawn_scheduler(
                 break;
             }
 
-            let look_at = chrono::Utc::now().timestamp();
-            if look_at >= next_stall_look {
-                next_stall_look = look_at + wenlan_core::steep_new::STALL_LOOK_SECS;
+            let look_every = Duration::from_secs(wenlan_core::steep_new::STALL_LOOK_SECS as u64);
+            if last_stall_look.is_none_or(|last| now.duration_since(last) >= look_every) {
+                last_stall_look = Some(now);
+                let look_at = chrono::Utc::now().timestamp();
                 // A computer that is not the library's main one never writes pages.
                 let on = page_writing_allowed
                     && wenlan_core::config::load_config().background_ai_enabled();

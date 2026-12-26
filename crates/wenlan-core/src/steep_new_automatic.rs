@@ -25,6 +25,7 @@
 //! claim ([`new_material`], [`claim_new_on`]) never read it, so a caller's AI
 //! tool sees set-aside items like any other waiting item.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,6 +84,11 @@ You get its planned title and the numbered sources it would be written from.\n\
 Which sources are about what the title names? A source belongs only if it says something about that subject itself; sharing a project, a tool or a date with the others is not enough. Judge every source, the last ones as carefully as the first.\n\
 Answer with exactly one line and nothing else:\n\
 SOURCES: <the numbers of the sources that belong, separated by commas, or none>";
+
+/// Model calls one [`write_one_new_page`] turn may make: group the items, settle
+/// the subject, write, and write once more after a refusal. A caller that allows
+/// fewer stops short of the page, and its notes are set aside.
+pub const NEW_PAGE_MODEL_CALLS: usize = 4;
 
 /// New pages a paid page writer (the Anthropic or external API route) may
 /// write per local calendar day, across every automatic round and import
@@ -189,6 +195,10 @@ struct SetAsideEntry {
     /// [`SetAsideEntry::is_from_before`] reads that too.
     #[serde(default)]
     from_before: bool,
+    /// The writer's call failed before it said anything about the item, so the
+    /// next new item brings it back, like one that was too short alone.
+    #[serde(default)]
+    unread: bool,
 }
 
 impl SetAsideEntry {
@@ -212,9 +222,9 @@ impl SetAsideRecord {
             .any(|group| group.items.iter().any(|key| key.matches(material)))
     }
 
-    fn holds_as_too_short(&self, material: &NewMaterial) -> bool {
+    fn offers_again(&self, material: &NewMaterial) -> bool {
         self.groups.iter().any(|group| {
-            group.reason == SteepSetAsideReason::TooShort
+            (group.unread || group.reason == SteepSetAsideReason::TooShort)
                 && group.items.iter().any(|key| key.matches(material))
         })
     }
@@ -245,6 +255,7 @@ fn migrate_legacy(raw: &str, now: i64) -> SetAsideRecord {
                 }],
                 set_aside_at: now,
                 from_before: true,
+                unread: false,
             })
         })
         .filter(|entry| !entry.items[0].item_id.is_empty())
@@ -275,6 +286,7 @@ async fn remember_failed(
     db: &MemoryDB,
     name: &str,
     reason: SteepSetAsideReason,
+    unread: bool,
     items: &[&NewMaterial],
 ) -> Result<(), WenlanError> {
     let _guard = SET_ASIDE_LOCK.lock().await;
@@ -293,6 +305,7 @@ async fn remember_failed(
         items: keys,
         set_aside_at: chrono::Utc::now().timestamp(),
         from_before: false,
+        unread,
     });
     store_set_aside(db, &record).await
 }
@@ -357,6 +370,9 @@ const STALLED_SECS: i64 = 24 * 60 * 60;
 const STALLED_RUNNING_SECS: i64 = 8 * 60 * 60;
 /// How often the scheduler looks ([`look_for_stall`]).
 pub const STALL_LOOK_SECS: i64 = 10 * 60;
+/// Groups in a row the writer must have failed on, with no page changing, before
+/// what it set aside counts as stuck. One failure is a slow model, not a fault.
+const STALLED_FAILED_GROUPS: usize = 3;
 const STALL_CLOCK_KEY: &str = "steep_new_automatic_stall_clock_v1";
 
 /// What the looks saw, kept so a restart does not start the wait over.
@@ -368,6 +384,7 @@ struct StallClock {
     running_secs: i64,
     looked_at: i64,
     waiting: u64,
+    failed: u64,
 }
 
 async fn load_stall_clock(db: &MemoryDB) -> Result<StallClock, WenlanError> {
@@ -379,8 +396,8 @@ async fn load_stall_clock(db: &MemoryDB) -> Result<StallClock, WenlanError> {
 }
 
 /// One look, every [`STALL_LOOK_SECS`]: adds the time since the last one while
-/// no page changed and material Automatic has not tried waits, else starts
-/// over. A longer gap was the computer asleep or Wenlan stopped, and does not
+/// no page changed and material waits that Automatic has not tried or keeps
+/// failing on, else starts over. A longer gap was the computer asleep or Wenlan stopped, and does not
 /// count. A library without pages is new, not stalled.
 pub async fn look_for_stall(
     db: &MemoryDB,
@@ -389,10 +406,12 @@ pub async fn look_for_stall(
 ) -> Result<(), WenlanError> {
     let old = load_stall_clock(db).await?;
     let mut next = StallClock::default();
-    if automatic_on {
+    // A paid writer that did its share for the day waits on purpose.
+    let day_done = paid_new_pages_on(db, &local_day()).await? >= PAID_NEW_PAGES_PER_DAY;
+    if automatic_on && !day_done {
         if let Some(since) = db.newest_page_change().await? {
-            let waiting = untried_material(db).await?;
-            if waiting > 0 {
+            let (waiting, failed) = stuck_material(db, since).await?;
+            if waiting + failed > 0 {
                 let gap = now - old.looked_at;
                 let counted = if old.since == since && (0..=2 * STALL_LOOK_SECS).contains(&gap) {
                     gap
@@ -409,6 +428,7 @@ pub async fn look_for_stall(
                     running_secs: before + counted,
                     looked_at: now,
                     waiting,
+                    failed,
                 };
             }
         }
@@ -420,14 +440,47 @@ pub async fn look_for_stall(
     db.set_app_metadata(STALL_CLOCK_KEY, &raw).await
 }
 
-/// Waiting items nobody holds and Automatic did not set aside.
-async fn untried_material(db: &MemoryDB) -> Result<u64, WenlanError> {
+/// Waiting items nobody holds: those Automatic has not tried, and those the
+/// writer failed on since the last page change (`since`), once that is
+/// [`STALLED_FAILED_GROUPS`] groups. Items set aside for what they say (too
+/// short, sources that did not match) are neither.
+async fn stuck_material(db: &MemoryDB, since: i64) -> Result<(u64, u64), WenlanError> {
     let record = load_set_aside(db).await?;
-    Ok(new_material(db, &ReadScope::Global)
-        .await?
+    let mut material = new_material(db, &ReadScope::Global).await?;
+    material.retain(|m| !m.item.held);
+    let set_aside: HashSet<(&str, i64)> = record
+        .groups
         .iter()
-        .filter(|m| !m.item.held && !record.holds(m))
-        .count() as u64)
+        .flat_map(|group| &group.items)
+        .map(|key| (key.item_id.as_str(), key.last_modified))
+        .collect();
+    let as_is = |m: &NewMaterial| (m.item.item_id.clone(), m.item.last_modified);
+    let waiting: HashSet<(String, i64)> = material.iter().map(as_is).collect();
+    let untried = waiting
+        .iter()
+        .filter(|(id, at)| !set_aside.contains(&(id.as_str(), *at)))
+        .count();
+    let failed: Vec<usize> = record
+        .groups
+        .iter()
+        .filter(|group| {
+            group.reason == SteepSetAsideReason::Other
+                && !group.is_from_before()
+                && group.set_aside_at >= since
+        })
+        .map(|group| {
+            let still =
+                |key: &&SetAsideKey| waiting.contains(&(key.item_id.clone(), key.last_modified));
+            group.items.iter().filter(still).count()
+        })
+        .filter(|items| *items > 0)
+        .collect();
+    let failed = if failed.len() < STALLED_FAILED_GROUPS {
+        0
+    } else {
+        failed.iter().sum()
+    };
+    Ok((untried as u64, failed as u64))
 }
 
 /// Set when no page changed for [`STALLED_SECS`] though Automatic ran long
@@ -445,6 +498,7 @@ pub async fn pages_stalled(
         (db.newest_page_change().await? == Some(clock.since)).then_some(ActivityPagesStalled {
             since: clock.since,
             waiting: clock.waiting,
+            failed: clock.failed,
         }),
     )
 }
@@ -523,31 +577,34 @@ pub async fn write_one_new_page(
         .map(ReadScope::Space)
         .unwrap_or(ReadScope::Uncategorized);
     // An item set aside for having too little beside it is offered again next
-    // to new ones: the note that arrives today may be what it waited for.
+    // to new ones: the note that arrives today may be what it waited for. So is
+    // one the writer never got to read.
     let offered: Vec<_> = open
         .iter()
         .copied()
         .chain(
             material
                 .iter()
-                .filter(|m| !m.item.held && set_aside.holds_as_too_short(m)),
+                .filter(|m| !m.item.held && set_aside.offers_again(m)),
         )
         .filter(|m| scope.matches(m.item.space.as_deref()))
         .take(GROUP_ITEMS)
         .collect();
     let offered = offered.as_slice();
     let page_titles = recent_titles(db, &scope).await;
-    let (topic, group) = match ask(
+    let reply = ask(
         llm,
         Some(GROUP_SYSTEM),
         &group_prompt(offered, &page_titles),
         256,
         "steep_new_group",
     )
-    .await
-    .and_then(|reply| parse_group(&reply, offered))
-    // Each turn must move a new item on.
-    .filter(|(_, group)| group.iter().any(|m| !set_aside.holds(m)))
+    .await;
+    let unread = reply.is_none();
+    let (topic, group) = match reply
+        .and_then(|reply| parse_group(&reply, offered))
+        // Each turn must move a new item on.
+        .filter(|(_, group)| group.iter().any(|m| !set_aside.holds(m)))
     {
         Some(group) => group,
         // A reply that names no usable group still moves the run on: the
@@ -563,7 +620,12 @@ pub async fn write_one_new_page(
                 remember_failed(
                     db,
                     &newest.item.title,
-                    SteepSetAsideReason::TooShort,
+                    if unread {
+                        SteepSetAsideReason::Other
+                    } else {
+                        SteepSetAsideReason::TooShort
+                    },
+                    unread,
                     &[newest],
                 )
                 .await?;
@@ -592,7 +654,7 @@ pub async fn write_one_new_page(
                 SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
                 _ => SteepSetAsideReason::Other,
             };
-            remember_failed(db, &topic, reason, &group).await?;
+            remember_failed(db, &topic, reason, false, &group).await?;
             return Ok(Some(NewPageTurn {
                 outcome: NewPageOutcome::Failed,
                 more: more_than(&group),
@@ -614,7 +676,7 @@ pub async fn write_one_new_page(
                     _ => SteepSetAsideReason::Other,
                 };
                 let aside = to_set_aside(&set_aside, belongs, &whole);
-                remember_failed(db, &topic, reason, &aside).await?;
+                remember_failed(db, &topic, reason, false, &aside).await?;
                 return Ok(Some(NewPageTurn {
                     outcome: NewPageOutcome::Failed,
                     more: more_than(&aside),
@@ -640,7 +702,7 @@ pub async fn write_one_new_page(
     };
     let group = if outcome == NewPageOutcome::Failed {
         let aside = to_set_aside(&set_aside, group, &whole);
-        remember_failed(db, &topic, reason, &aside).await?;
+        remember_failed(db, &topic, reason, false, &aside).await?;
         aside
     } else {
         group

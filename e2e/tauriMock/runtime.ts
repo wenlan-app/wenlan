@@ -166,6 +166,7 @@ export class TauriMockRuntime {
   private firstWriteRemoteMutationPending: boolean;
   private pageSequence: number;
   private backgroundAiEnabled = false;
+  private pagesInChat = true;
   private projectionFailureIssued = false;
 
   constructor(
@@ -226,6 +227,11 @@ export class TauriMockRuntime {
       return this.agents.map((agent) => ({ ...agent }));
     }
     if (command === "get_background_ai_enabled") return this.backgroundAiEnabled;
+    if (command === "get_pages_in_chat") return this.pagesInChat;
+    if (command === "set_pages_in_chat") {
+      this.pagesInChat = requiredBoolean(command, args, "on");
+      return null;
+    }
     if (command === "set_background_ai_enabled") {
       this.backgroundAiEnabled = requiredBoolean(command, args, "enabled");
       return null;

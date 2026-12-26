@@ -922,16 +922,91 @@ async fn time_automatic_could_not_run_is_not_a_stall() {
     assert_eq!(pages_stalled(&db, evening + 60).await.unwrap(), None);
 }
 
-/// Old pages are fine when Automatic tried what waits and set it aside.
+/// Old pages are fine when Automatic tried what waits and set it aside for what
+/// it says, however often.
 #[tokio::test]
 async fn set_aside_material_is_not_a_stall() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
-    row(&db, "sn_1", BREAD_1, "claude-code", now).await;
-    row(&db, "sn_2", BREAD_2, "claude-code", now).await;
-    let model = Scripted::new("TOPIC: Sourdough\nITEMS: sn_1, sn_2", "Bread is food.");
-    turn(&db, &model).await.unwrap();
+    for n in 0..3 {
+        let (a, b) = (format!("sn_{n}_a"), format!("sn_{n}_b"));
+        row(&db, &a, BREAD_1, "claude-code", now).await;
+        row(&db, &b, BREAD_2, "claude-code", now).await;
+        let group = format!("TOPIC: Sourdough {n}\nITEMS: {a}, {b}");
+        turn(&db, &Scripted::new(&group, "Bread is food.")).await;
+    }
+    for n in 0..3 {
+        row(&db, &format!("ts_{n}"), "A short line.", "claude-code", now).await;
+        turn(&db, &Scripted::new("I am not sure.", BODY)).await;
+    }
+    let reasons: Vec<_> = set_aside_groups(&db, &ReadScope::Global)
+        .await
+        .unwrap()
+        .iter()
+        .map(|group| group.reason)
+        .collect();
+    let count = |reason| reasons.iter().filter(|r| **r == reason).count();
+    assert_eq!(count(SteepSetAsideReason::SourcesDidNotMatch), 3);
+    assert_eq!(count(SteepSetAsideReason::TooShort), 3);
     let late = look_through(&db, now, 10).await;
     assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
+}
+
+/// A paid writer that wrote its pages for the day is waiting on purpose.
+#[tokio::test]
+async fn the_daily_limit_of_a_paid_writer_is_not_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    row(&db, "dl_1", BREAD_1, "claude-code", now).await;
+    super::note_paid_new_pages(&db, &super::local_day(), super::PAID_NEW_PAGES_PER_DAY)
+        .await
+        .unwrap();
+    let late = look_through(&db, now, 10).await;
+    assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
+}
+
+/// With every call failing, short items are not "too short": nobody read them.
+#[tokio::test]
+async fn a_model_that_never_answers_is_a_stall_and_its_items_come_back() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    for n in 0..3 {
+        row(&db, &format!("na_{n}"), BREAD_1, "claude-code", now + n).await;
+    }
+    while turn(&db, &Scripted::new("", "")).await.is_some() {}
+    let late = look_through(&db, now, 9).await;
+    let seen = pages_stalled(&db, late).await.unwrap().unwrap();
+    assert_eq!((seen.waiting, seen.failed), (0, 3));
+    // It answers again, and a new item brings the others back.
+    row(&db, "na_new", BREAD_2, "claude-code", now + 9).await;
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: na_0, na_new", BODY);
+    let done = turn(&db, &model).await.unwrap();
+    assert!(matches!(done.outcome, NewPageOutcome::Written { .. }));
+}
+
+/// A broken writer sets everything aside, so nothing is left untried. That is
+/// the stall the person most needs to hear about; one failure is not.
+#[tokio::test]
+async fn a_writer_that_fails_every_time_is_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    let mut at = now;
+    for (tries, stalled) in [(1, None), (2, Some((0, 6)))] {
+        for n in 0..tries {
+            let (a, b) = (format!("fw_{tries}{n}_a"), format!("fw_{tries}{n}_b"));
+            row(&db, &a, BREAD_1, "claude-code", now).await;
+            row(&db, &b, BREAD_2, "claude-code", now).await;
+            // An empty page text is what a refused or timed out call leaves.
+            let model = Scripted::new(&format!("TOPIC: Bread {n}\nITEMS: {a}, {b}"), "");
+            let done = turn(&db, &model).await.unwrap();
+            assert_eq!(done.outcome, NewPageOutcome::Failed);
+        }
+        at = look_through(&db, at, 9).await;
+        let seen = pages_stalled(&db, at).await.unwrap();
+        assert_eq!(seen.map(|s| (s.waiting, s.failed)), stalled);
+    }
 }

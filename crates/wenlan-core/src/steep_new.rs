@@ -2218,7 +2218,7 @@ mod automatic;
 pub use automatic::{
     local_day, look_for_stall, note_paid_new_pages, pages_stalled, paid_new_pages_on,
     release_set_aside, set_aside_groups, write_one_new_page, NewPageOutcome, NewPageTurn,
-    PAID_NEW_PAGES_PER_DAY, STALL_LOOK_SECS,
+    NEW_PAGE_MODEL_CALLS, PAID_NEW_PAGES_PER_DAY, STALL_LOOK_SECS,
 };
 
 #[cfg(test)]

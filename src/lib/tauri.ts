@@ -744,6 +744,16 @@ export async function setBackgroundAiEnabled(enabled: boolean): Promise<void> {
   return invoke("set_background_ai_enabled", { enabled });
 }
 
+/** Whether Claude Code and Codex conversations keep the pages up to date while
+ * no background AI does (UX-HAND-9). Null from a daemon older than that. */
+export async function getPagesInChat(): Promise<boolean | null> {
+  return invoke("get_pages_in_chat");
+}
+
+export async function setPagesInChat(on: boolean): Promise<void> {
+  return invoke("set_pages_in_chat", { on });
+}
+
 /** Each Space's pages in a folder of its own. `null` = not asked yet. */
 export async function getSpaceFolders(): Promise<boolean | null> {
   return invoke("get_space_folders");
@@ -966,7 +976,7 @@ export interface ActivityResponse {
   synthesis: ActivityRoute;
   refinement: ActivityRefinement;
   /** No page changed for a day while saved items wait. `since` in Unix seconds. */
-  pages_stalled?: { since: number; waiting: number } | null;
+  pages_stalled?: { since: number; waiting: number; failed?: number } | null;
 }
 
 /** `/api/activity` as sent: a daemon from before `refinement` omits it. */

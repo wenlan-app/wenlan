@@ -4,7 +4,8 @@ Reached through `/wenlan`: bare `/wenlan` starts this when Wenlan is not
 ready, and so does asking to set up or fix it.
 
 Self-healing setup. Goal: the user only types `/wenlan`.
-Default backend is local memory: no local model, no API key, no prompts.
+The library is stored on this computer, and there is no key to enter or AI model
+to choose. What an AI tool reads from it can go to that tool's provider.
 
 ## Claude on the web or phone
 
@@ -54,9 +55,12 @@ Otherwise, push through automatically.
 
 ### 1. Health probe
 
+If the person runs Wenlan at another address, skip to Doctor
+and report that address at the end.
+
 ```bash
 for i in 1 2 3; do
-  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
+  curl -fsS -m 3 http://127.0.0.1:7878/api/health && break
   sleep 1
 done
 ```
@@ -84,8 +88,7 @@ wenlan background on
 ```
 
 This starts Wenlan in the background and keeps its settings as they are. Do not
-run `wenlan setup --basic` here: older versions erase a saved API key, local
-model and Steep choice.
+run `wenlan setup --basic` here: older versions reset those settings.
 
 Once the daemon answers, tell the person that `wenlan setup --finish` connects
 the AI tools found on this computer to Wenlan, turns tool sync on and brings
@@ -104,7 +107,7 @@ downloads the embedding model (about 210 MB) before it answers:
 healthy=
 deadline=$((SECONDS + 240))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
+  if curl -fsS -m 3 http://127.0.0.1:7878/api/health >/dev/null 2>&1; then
     healthy=1
     break
   fi

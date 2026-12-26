@@ -113,7 +113,7 @@ In Settings, under **Steeping**, choose a mode:
 - **On demand** (new installs start here) needs no background model. Your AI tool handles a requested organization goal and can work through new or stale material. Run `/wenlan steep` (`$wenlan steep` in Codex) to catch up on eligible new material and pages awaiting refresh. By itself, your next Claude Code or Codex conversation also corrects sentences that a newer decision made wrong, after your own request, and says in one line what changed. Your own sentences and locked pages only get a suggestion. Turn that off with `wenlan steep in-chat off`.
 - **Automatic** processes eligible background enrichment, synthesis, and page refresh while the computer is idle. Configure an AI service and assign it to background organization and/or page synthesis. It does not perform an unrequested goal-driven reorganization.
 
-The model check of each sentence against its source runs only in Automatic for now; in On demand, pages show “Not checked”.
+In On demand, your AI tool checks each new sentence against its source when it runs Steep; until then, the sentence says “source not checked yet”. The “Not checked” mark on a whole page changes only in Automatic.
 
 For Automatic, choose on-device Qwen through llama.cpp, an OpenAI-compatible local server such as Ollama or LM Studio, or a supported cloud provider. A remote provider receives the material needed for its tasks. [Model choices and privacy](setup-and-data.md#models).
 

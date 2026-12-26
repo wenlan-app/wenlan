@@ -490,7 +490,7 @@ and wait for evidence that people need them.
   or with the Brief when the tool is connected without them. Each reply names
   the pages changed so far, and one page has one way back. One held to one
   Space checks none. A switch of its own, on by default, turns this off
-  (`wenlan steep in-chat off`); `wenlan steep status` says how much waits. With
+  (`wenlan steep in-chat off`, or Settings under the On demand choice); `wenlan steep status` says how much waits. With
   automatic Steep on nothing changes. Tests
   `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts`,
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
@@ -1566,14 +1566,16 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   it last changed ("5 min. ago", "Yesterday", a date), then how many
   memories were first saved today, which opens Memories (no row for none), and
   nothing about work Wenlan does by itself, unless it is stuck: no page changed
-  for a day, though automatic Steep was on with something to write from for eight
-  hours of it. Then one line says so and opens Activity, which says why. Who changed a page is in the
+  for a day, though automatic Steep was on with something to write from, or with every
+  try failing, for eight hours of it. Then one line says so and opens Activity, which says why. Who changed a page is in the
   page's own history.
   Search sits at the top with a Quick capture button beside it, not a second
   row, each with the keys that open it, and only the keys that work right now.
   Test `UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user`,
   `saved_today_counts_only_memories_first_saved_since_then`,
-  `pages_are_stalled_only_after_a_day_with_material_waiting`.
+  `pages_are_stalled_only_after_a_day_with_material_waiting`,
+  `a_writer_that_fails_every_time_is_a_stall`,
+  `a_model_that_never_answers_is_a_stall_and_its_items_come_back`.
   原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）；「sth still added for each page? Or sth like memories missing?」（07:55Z）；「Quick capture need extra row」（08:02Z），選「Yes, one line」（08:15Z）
 
 ## What AI tools made (HTML, images)
