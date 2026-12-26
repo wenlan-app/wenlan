@@ -1360,3 +1360,82 @@ async fn a_page_shared_alone_does_not_take_the_new_name_of_another_page() {
     })
     .await;
 }
+
+/// Every link `page` makes, as `(label, target id)`.
+async fn link_targets(db: &super::MemoryDB, page: &str) -> Vec<(String, Option<String>)> {
+    let mut links: Vec<_> = db
+        .get_page_outbound_links_scoped(page, &ReadScope::Global)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|link| (link.label, link.target_page_id))
+        .collect();
+    links.sort();
+    links
+}
+
+#[tokio::test]
+async fn saving_a_page_keeps_its_link_to_a_page_elsewhere_whose_title_changed() {
+    let page = |id, title, space, body| (id, title, space, body, 0, 0, "distilled");
+    let linker_body = "From home: [[Harbor plan]].";
+    let fixture = fixture(&[
+        page("page-a", "Harbor plan", "work", "The plan."),
+        page("page-c", "Linker", "home", linker_body),
+    ])
+    .await;
+    let db = &fixture.db;
+    let kept = vec![("Harbor plan".to_string(), Some("page-a".to_string()))];
+    assert_eq!(link_targets(db, "page-c").await, kept);
+
+    db.conn
+        .lock()
+        .await
+        .execute("UPDATE pages SET title='Harbor map' WHERE id='page-a'", ())
+        .await
+        .unwrap();
+    db.refresh_page_wikilinks("page-c", &format!("{linker_body} More."))
+        .await
+        .unwrap();
+    assert_eq!(link_targets(db, "page-c").await, kept);
+
+    // Two pages that share the title now leave the link where it was.
+    db.conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO pages
+                 (id,title,content,space,source_memory_ids,version,status,
+                  created_at,last_compiled,last_modified)
+             VALUES ('page-d','Harbor plan','x','home','[]',1,'active',
+                     '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+                    ('page-e','Harbor plan','x','home','[]',1,'active',
+                     '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');",
+        )
+        .await
+        .unwrap();
+    db.refresh_page_wikilinks("page-c", linker_body)
+        .await
+        .unwrap();
+    assert_eq!(link_targets(db, "page-c").await, kept);
+
+    // One page that has the title now is what the words say, so it wins.
+    db.conn
+        .lock()
+        .await
+        .execute("UPDATE pages SET status='archived' WHERE id='page-e'", ())
+        .await
+        .unwrap();
+    db.refresh_page_wikilinks("page-c", linker_body)
+        .await
+        .unwrap();
+    assert_eq!(
+        link_targets(db, "page-c").await,
+        vec![("Harbor plan".to_string(), Some("page-d".to_string()))]
+    );
+
+    // A link taken out of the text is not kept.
+    db.refresh_page_wikilinks("page-c", "No link now.")
+        .await
+        .unwrap();
+    assert!(link_targets(db, "page-c").await.is_empty());
+}

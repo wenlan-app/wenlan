@@ -60934,11 +60934,15 @@ impl MemoryDB {
         // Keep the identity of a resolved backlink when this body is
         // saved again after its target was renamed. Its old display label
         // may no longer resolve by title, and a newly created page may
-        // later reuse that label. Only retain an active, same-space,
-        // ordinary target already linked from this exact source page.
+        // later reuse that label. Only retain an active, ordinary target
+        // already linked from this exact source page. One in the page's own
+        // Space wins over what the title says now; one elsewhere is kept
+        // only when the title no longer names a single page, and never by a
+        // team member's write, which must not tie a team page to one outside.
         // Imported concept links are resolved by their concept registry;
         // preserving them here would resurrect removed concept targets.
         let mut stable_targets: HashMap<String, Option<String>> = HashMap::new();
+        let mut targets_elsewhere: HashMap<String, Option<String>> = HashMap::new();
         let member_filter = if member {
             format!(" AND {}", scoped_pages::shared_page_predicate("target."))
         } else {
@@ -60947,7 +60951,9 @@ impl MemoryDB {
         let mut existing_edges = conn
             .query(
                 &format!(
-                    "SELECT e.dst_id,e.payload
+                    "SELECT e.dst_id,e.payload,
+                        target.space IS source.space
+                          AND target.workspace IS source.workspace
                    FROM edges e
                    JOIN pages source ON source.id=e.src_id
                    JOIN pages target ON target.id=e.dst_id
@@ -60955,8 +60961,6 @@ impl MemoryDB {
                     AND e.edge_type='links' AND e.valid_until IS NULL
                     AND source.status='active' AND target.status='active'
                     AND COALESCE(target.kind,'concept')!='entity'
-                    AND target.space IS source.space
-                    AND target.workspace IS source.workspace
                     AND NOT EXISTS (
                         SELECT 1 FROM okf_concept_links concept_link
                         WHERE concept_link.page_id=e.src_id
@@ -60982,10 +60986,22 @@ impl MemoryDB {
                 continue;
             };
             let key = Self::page_title_key(&label);
-            stable_targets
+            let same_space = row.get::<i64>(2)? != 0;
+            let targets = if same_space {
+                &mut stable_targets
+            } else if member {
+                continue;
+            } else {
+                &mut targets_elsewhere
+            };
+            targets
                 .entry(key)
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(target_id));
+                .and_modify(|existing| {
+                    if existing.as_deref() != Some(target_id.as_str()) {
+                        *existing = None;
+                    }
+                })
+                .or_insert(Some(target_id.clone()));
         }
         drop(existing_edges);
 
@@ -61012,7 +61028,9 @@ impl MemoryDB {
         for link in links {
             let label_key = Self::page_title_key(&link.label);
             let stable_target = stable_targets.get(&label_key).and_then(Option::as_deref);
-            let target_page_id = stable_target.or(link.target_page_id.as_deref());
+            let target_page_id = stable_target
+                .or(link.target_page_id.as_deref())
+                .or_else(|| targets_elsewhere.get(&label_key)?.as_deref());
 
             let Some(target_page_id) = target_page_id else {
                 // G6 Stage 2 PR 2b: orphan-only narrowing (item 3) --
