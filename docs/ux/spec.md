@@ -725,10 +725,13 @@ and wait for evidence that people need them.
 
 - **UX-WHO-11** `shipped` A citation whose source does not clearly support its
   sentence is still saved, and the page shows it with a visible amber "?"
-  beside its number ([2?]), in reading and editing, and says in words "source
-  doesn't clearly say this" on the sentence (short form "not confirmed by its
-  source" in the popover, Info and the screen-reader name). Not-yet-checked
-  and historical citations get no "?".
+  beside its number ([2?]), in reading and editing, and says in words "not
+  confirmed by its source" everywhere. Not-yet-checked and historical citations
+  get no "?".
+  "source checked" is said only after a model read the source and Wenlan found
+  the quoted words in it; sharing words with the source is "not checked yet",
+  because the opposite sentence shares them too. Test
+  `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。

@@ -17,6 +17,8 @@ fn citation(occurrence: u32, locator: &str) -> PageCitation {
         cited_version: Some(1),
         cited_digest: Some(format!("old-{locator}")),
         disproven: false,
+        checked_by: Some("model".into()),
+        words: None,
         pdf_target: (occurrence == 1).then(|| wenlan_types::pages::PdfCitationTarget {
             attachment_key: "ATTACH01".into(),
             pdf_digest: "a".repeat(64),
@@ -337,9 +339,11 @@ async fn lifecycle_is_exact_scoped_and_retracted_text_cannot_reverify() {
         1
     );
     let sentence = crate::authorship::sentence_units(BODY)[0].hash.clone();
-    assert!(crate::sentences::recheck_sentence(&db, "review", &sentence)
-        .await
-        .is_err());
+    assert!(
+        crate::sentences::recheck_sentence(&db, "review", &sentence, None)
+            .await
+            .is_err()
+    );
     assert!(db
         .resolve_source_reference(&other.id, "paper-a")
         .await
@@ -719,7 +723,10 @@ async fn canonical_insert_and_setters_cannot_store_verified_inactive_union_claim
         "unevaluated"
     );
     let history = db.get_page_changelog("review").await.unwrap();
-    assert!(history.contains("1 match their source"), "{history}");
+    assert!(
+        history.contains("1 share words with their source"),
+        "{history}"
+    );
     assert!(history.contains("archived or changed"), "{history}");
     db.set_page_citations("review", None).await.unwrap();
     assert!(
@@ -767,7 +774,7 @@ async fn canonical_content_update_groups_the_incoming_body_and_keeps_manual_pros
         .get_page_changelog("review")
         .await
         .unwrap()
-        .contains("2 match their source"));
+        .contains("2 share words with their source"));
 }
 
 #[tokio::test]

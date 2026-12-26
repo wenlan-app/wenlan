@@ -211,6 +211,8 @@ pub(super) async fn apply_on(
     for c in &mut page.citations {
         if occurrences.contains(&c.occurrence) {
             c.status = "unevaluated".into();
+            c.checked_by = None;
+            c.words = None;
             c.score = 0.0;
         }
     }

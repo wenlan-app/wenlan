@@ -86,7 +86,7 @@ async fn claim_then_rewrite_lands_body_citations_and_clears_staleness() {
     assert!(after
         .citations
         .iter()
-        .all(|c| c.status == "verified" && !c.historical));
+        .all(|c| c.shares_words() && !c.historical));
     assert_eq!(db.steep_leases().holder_of("page_t"), None);
 
     // The same token again replays the first result instead of writing twice.
@@ -197,7 +197,7 @@ async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources(
     assert_eq!(after.citations.len(), 2);
     for (citation, locator) in after.citations.iter().zip(["mem_a", "mem_b"]) {
         assert_eq!(citation.locator, locator);
-        assert_eq!(citation.status, "verified");
+        assert!(citation.shares_words());
         assert!(citation.cited_version.is_some());
     }
 }
@@ -224,7 +224,7 @@ async fn adjusted_refresh_rechecks_only_the_edited_sentence() {
     assert_eq!(after.content, edit.content);
     assert_eq!(after.citations.len(), 1);
     assert_eq!(after.citations[0].locator, "mem_b");
-    assert_eq!(after.citations[0].status, "verified");
+    assert!(after.citations[0].shares_words());
 }
 
 #[tokio::test]
@@ -404,7 +404,7 @@ async fn a_rewrite_refuses_citations_that_would_be_historical_on_arrival() {
     let after = page(&db, "page_t").await;
     assert_eq!(after.source_memory_ids, before.source_memory_ids);
     assert_eq!(after.citations.len(), 1);
-    assert_eq!(after.citations[0].status, "verified");
+    assert!(after.citations[0].shares_words());
     assert_eq!(after.citations[0].locator, "mem_a");
 }
 

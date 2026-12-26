@@ -596,6 +596,14 @@ pub(super) async fn register_optional_runtime_workers(
                 return;
             }
 
+            // Before a page can show it: "checked" used to mean shared words.
+            {
+                let _maintenance_guard = maintenance_for_reconcile.begin_background().await;
+                if let Err(error) = db_for_reconcile.uncheck_word_matches().await {
+                    tracing::warn!("[source-check] could not put old citations back: {error}");
+                }
+            }
+
             let mut backlog_complete = false;
             let mut completion_logged = false;
             let mut last_error = None;

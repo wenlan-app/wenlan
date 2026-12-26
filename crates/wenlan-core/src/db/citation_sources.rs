@@ -26,6 +26,8 @@ pub struct CitationSource {
     pub source_kind: String,
     pub text: String,
     pub full_text: String,
+    /// When the source was last saved, in Unix seconds; 0 when unknown.
+    pub(crate) saved_at: i64,
     /// Eligible rows for bounded passage selection in a long saved memory.
     pub(crate) memory_chunks: Vec<String>,
 }
@@ -197,6 +199,11 @@ pub(super) async fn read_on(
     };
     super::citation_provenance::stamp_snapshot_on(conn, &mut snapshot).await?;
     Ok(Some(CitationSource {
+        saved_at: chunks
+            .iter()
+            .map(|row| row.last_modified)
+            .max()
+            .unwrap_or(0),
         title: Some(first.title.clone()),
         source_kind: crate::citations::resolve_page_evidence_source_kind(
             &first.source,
@@ -556,6 +563,7 @@ async fn read_page_on(
         },
         source_kind: "memory".into(),
         full_text: text.clone(),
+        saved_at: 0,
         memory_chunks: Vec::new(),
         text,
     }))

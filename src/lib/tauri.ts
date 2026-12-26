@@ -3,6 +3,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { daemonStartupWait } from "./daemonStartup";
 import { exampleWikiActive } from "./exampleWiki/mode";
 import { exampleInvoke } from "./exampleWiki/invoke";
+import type { FixTool } from "./fixTool";
 import { KNOWN_CLIENT_DISPLAY_NAMES, resolveAgentDisplayName } from "./agents";
 import type {
   ApplyRepairRequest, PrepareRepairRequest, PrepareCurrentRepairRequest, RepairApplyReceipt, RepairLintQuery,
@@ -3835,6 +3836,7 @@ export interface PageCitation {
   source_kind: "memory" | "external_url" | "external_file" | "authored";
   locator: string;
   score: number;
+  /** "verified" only after a model read the source and found the words that back the sentence. */
   status: "verified" | "unverified" | "unevaluated";
   scope: "sentence" | "paragraph";
 }
@@ -5825,6 +5827,8 @@ export async function updatePage(
 }
 
 export interface FixPageRangeInput {
+  /** The tool the box named; the daemon asks no other. */
+  tool?: FixTool | null;
   expectedVersion: number;
   /** UTF-8 byte offsets into the page's stored Markdown. */
   start: number;
@@ -5836,6 +5840,8 @@ export interface FixPageRangeInput {
 export interface FixPageRangeResult {
   version: number;
   replacement: string;
+  /** The tool that made the fix, from a daemon that says. */
+  tool?: string | null;
 }
 
 /** Why a fix was refused: the daemon's code and plain sentence. */
@@ -5844,12 +5850,14 @@ export class FixPageRangeError extends Error {
     message: string,
     readonly code: string,
     readonly currentVersion?: number,
+    /** The tool that was asked, when the daemon says. */
+    readonly tool?: FixTool | null,
   ) {
     super(message);
   }
 }
 
-/** Fix now: the person's Claude Code rewrites one selected stretch. A
+/** Fix now: the person's AI tool rewrites one selected stretch. A
  * refusal rejects with a {@link FixPageRangeError}. */
 export async function fixPageRange(
   id: string,
@@ -5858,6 +5866,7 @@ export async function fixPageRange(
   try {
     return await invoke<FixPageRangeResult>("fix_page_range", {
       id,
+      tool: input.tool ?? null,
       request: {
         expected_version: input.expectedVersion,
         start: input.start,
@@ -5876,10 +5885,13 @@ export async function fixPageRange(
         if (typeof code === "string" && code.startsWith("fix_")) {
           const message = Reflect.get(payload as object, "error");
           const current = Reflect.get(payload as object, "current_version");
+          const tool = Reflect.get(payload as object, "tool");
           throw new FixPageRangeError(
             typeof message === "string" ? message : text,
             code,
             typeof current === "number" ? current : undefined,
+            // Absent from a Wenlan before it: not known which tool.
+            tool === "claude-code" || tool === "codex" ? tool : tool === null ? null : undefined,
           );
         }
       } catch (parsed) {
