@@ -2293,6 +2293,102 @@ async fn source_in_another_space(
         .then_some(source))
 }
 
+/// Said when a page can't be rewritten from its sources (see
+/// [`SourcesOutside::allowed`]).
+pub(crate) const OTHERS_READ_THE_PAGE: &str =
+    "This page draws on memories saved in another Space, and other people read this page or \
+     may come to. Update it yourself, so nothing from those memories is shared by mistake.";
+
+/// The sources a rewrite reads that are saved outside the page's own Space.
+pub(crate) struct SourcesOutside {
+    ids: std::collections::BTreeSet<String>,
+    /// Whether the AI may write from them into the page: only when nobody else
+    /// reads it ([`crate::db::derived_space::SpaceFacts::may_mix`]).
+    pub(crate) allowed: bool,
+    /// The Space that answer was given for, which the write must still find
+    /// the page in. `None` when every source is in the page's own Space.
+    pub(crate) space_guard: Option<crate::read_scope::ReadScope>,
+}
+
+impl SourcesOutside {
+    pub(crate) async fn read(
+        db: &MemoryDB,
+        page: &crate::pages::Page,
+        ids: &[String],
+    ) -> Result<Self, WenlanError> {
+        let space = crate::space_context::normalize_unfiled_space(page.space.clone());
+        let own = match &space {
+            Some(space) => crate::read_scope::ReadScope::Space(space.clone()),
+            None => crate::read_scope::ReadScope::Uncategorized,
+        };
+        let outside = db.other_spaces_of_sources(ids, &own).await?;
+        if outside.is_empty() {
+            return Ok(Self {
+                ids: Default::default(),
+                allowed: true,
+                space_guard: None,
+            });
+        }
+        // Reads the sharing settings: not on the async thread.
+        let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+            .await
+            .unwrap_or_default();
+        let allowed = outside
+            .iter()
+            .all(|(_, from)| facts.may_mix(Some(&page.id), space.as_deref(), from.as_deref()));
+        Ok(Self {
+            ids: outside.into_iter().map(|(id, _)| id).collect(),
+            allowed,
+            space_guard: Some(own),
+        })
+    }
+
+    /// The citations of a rewrite as the page will show them, and their count.
+    /// One to a source outside its Space reads as not checked, which lets the
+    /// write through; without this the whole rewrite is refused. Only for an
+    /// `allowed` rewrite. A source that was replaced or can't be read is not
+    /// marked, so it is still refused.
+    pub(crate) async fn mark(
+        &self,
+        db: &MemoryDB,
+        body: &str,
+        citations_json: String,
+        summary: String,
+    ) -> Result<(String, String), WenlanError> {
+        let citations: Vec<PageCitation> = serde_json::from_str(&citations_json)?;
+        let mut marked = std::collections::BTreeSet::new();
+        for id in &self.ids {
+            if !citations.iter().any(|cite| cite.locator == *id) {
+                continue;
+            }
+            let read = db
+                .citation_sources(
+                    std::slice::from_ref(id),
+                    &crate::read_scope::ReadScope::Global,
+                )
+                .await;
+            match read {
+                Ok(found) if found.iter().any(Option::is_some) => {
+                    marked.insert(id.clone());
+                }
+                Ok(_) | Err(WenlanError::Validation(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if marked.is_empty() {
+            return Ok((citations_json, summary));
+        }
+        let json = db
+            .downgrade_inactive_citations(body, &citations_json, &[], marked)
+            .await?;
+        let summary = summarize_citations(
+            &serde_json::from_str::<Vec<PageCitation>>(&json)?,
+            SOURCE_CHANGED_NOTE,
+        );
+        Ok((json, summary))
+    }
+}
+
 /// Said when the page's readers can't count on every source it cites.
 pub(crate) const SOURCE_CHANGED_NOTE: &str =
     "A source this page cites was archived or changed, or is in another Space. \
