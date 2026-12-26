@@ -25,7 +25,9 @@ failure of its own, or a step was killed (exit 143) and the job log ends with
 the runner's "received a shutdown signal" line.
 Any job that ran and failed, or hit its own time limit, blocks the retry. A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
-cascade (`merge-group-fail-fast`, matrix fail-fast), not a failure of its own.
+cascade (matrix fail-fast), not a failure of its own.
+A main run is left alone while a newer one waits to start: main keeps one
+waiting run, so the retry would push the newer one out and test the older tree.
 A retry re-runs the jobs for real, so it can never turn a failure green.
 """
 
@@ -49,8 +51,8 @@ RUNNER_SHUT_DOWN = re.compile(r"##\[error\]The runner has received a shutdown si
 TIMED_OUT = re.compile(r"exceeded the maximum execution time", re.IGNORECASE)
 UNREADABLE = "annotations could not be read"
 KILLED = re.compile(r"exit code 143\b")
-# Aggregates and watchers fail or cancel because another job did.
-AGGREGATE_JOBS = frozenset({"conclusion", "merge-group-fail-fast"})
+# An aggregate fails because another job did.
+AGGREGATE_JOBS = frozenset({"conclusion"})
 OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
 
 
@@ -142,6 +144,17 @@ def _gh_lines(*args: str) -> list[dict]:
     return [json.loads(line) for line in _gh(*args).splitlines() if line.strip()]
 
 
+def would_push_out(run: dict, newest: dict) -> bool:
+    """Whether retrying this main run would drop `newest`, a waiting main run."""
+
+    return newest["id"] != run["id"] and newest["status"] not in ("in_progress", "completed")
+
+
+def _newest_main_run(repo: str) -> dict:
+    path = f"repos/{repo}/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=1"
+    return json.loads(_gh("api", path))["workflow_runs"][0]
+
+
 def _run_jobs(repo: str, run_id: int, attempt: int) -> list[dict]:
     return _gh_lines(
         "api",
@@ -212,6 +225,9 @@ def _main(argv: list[str]) -> int:
 
     if attempt > max_retries(run):
         print(f"already retried {attempt - 1} times; leaving it red")
+        return 0
+    if event == "push" and would_push_out(run, _newest_main_run(args.repo)):
+        print("a newer main run is waiting to start; not retried")
         return 0
     if args.dry_run:
         print("dry run: would re-run the failed jobs")

@@ -23,8 +23,9 @@ concurrency:
   # A manual run on main (cache maintenance rebuilding the Windows cache) has
   # its own group, so it never cancels a pending main push run.
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
-  # PRs: cancel superseded pushes to save runner time. main: never cancel, so
-  # every fail-closed differential verification runs to completion. The L6 eval canary has its
+  # PRs: cancel superseded pushes to save runner time. main: never cancel
+  # a started run. GitHub still drops a waiting one when the next PR lands, so
+  # each main run tests the whole tree on Linux (scripts/ci_test_plan.py). The L6 eval canary has its
   # own non-cancelling workflow and never extends this required critical path.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -1536,8 +1537,8 @@ jobs:
           --sha "${{ github.event.pull_request.base.sha }}"
           --wait-seconds 5400
 
-  # On PRs and main pushes, Rust fmt + lint run only when their exact source
-  # classes changed. Non-Rust changes still get the required aggregate
+  # On PRs and queue entries, Rust fmt + lint run only when their exact source
+  # classes changed; a main push plans both. Non-Rust changes still get the required aggregate
   # `conclusion` without spending runners on Cargo jobs; manual dispatch keeps
   # the full backstop. The fail-open surface is closed by `conclusion`, which
   # explicitly fails if `detect-changes` itself fails.
@@ -2670,16 +2671,13 @@ jobs:
       - name: E2E folder ingest over HTTP (Linux)
         if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: bash scripts/smoke-folder-ingest.sh
-      # Surface smokes ride the non-PR backstop only: each boots its own
-      # daemon (~3-4 min like folder-ingest above), and the ordinary PR lane
-      # holds the sub-20-minute budget from #393. /prove runs them locally
-      # when a PR actually touches the CLI/MCP surface. The Release PR runs
-      # them too, so its canonical-acceptance can stand in for a red main's.
+      # Surface smokes run on PRs because the merge queue skips this job: they
+      # add about three minutes and stay below the longest PR job.
       - name: E2E CLI surface smoke (Linux)
-        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))
+        if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: bash scripts/smoke-cli.sh
       - name: E2E MCP stdio surface smoke (Linux)
-        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))
+        if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: bash scripts/smoke-mcp.sh
 
   linux-integration:
