@@ -29,8 +29,9 @@ permissions:
 
 concurrency:
   # A manual run on main (cache maintenance rebuilding the Windows cache) has
-  # its own group, so it never cancels a pending main push run.
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
+  # its own group, so it never cancels a pending main push run. One without the
+  # macOS tests has another, so it never waits for the nightly one or replaces it.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.macos && '-dispatch' || '-dispatch-no-macos') || '' }}
   # PRs: cancel superseded pushes to save runner time. main: never cancel
   # a started run. GitHub still drops a waiting one when the next PR lands, so
   # each main run tests the whole tree on Linux (scripts/ci_test_plan.py). The L6 eval canary has its

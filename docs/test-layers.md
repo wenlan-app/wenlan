@@ -234,8 +234,9 @@ root `AGENTS.md` "CI time budget". Limits live in
 once a day against real runs.
 
 - PR and merge-queue checks cover the core, the CLI, the MCP server and the web UI,
-  on Linux. Desktop app, Windows and macOS checks run only when native code changes
-  (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR.
+  on Linux. Windows checks run only when native code changes
+  (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR;
+  desktop app and other macOS checks once a night.
   Exception: `app-linux-compile` (above).
 - A new CI job needs a line in the budget file, and that file waits for the
   maintainer's yes. When a PR goes over a limit, make the check faster,

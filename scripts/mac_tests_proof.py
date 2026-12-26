@@ -46,7 +46,8 @@ MAC_JOBS = (
 # Code that differs on macOS: by path, or by a marker on or near a changed line.
 MAC_PATH = re.compile(
     r"macos|darwin|\.(swift|plist|mm?|entitlements)$"
-    r"|^crates/wenlan-cli/src/commands/(service|service_binding|icon)\.rs$", re.I)
+    r"|^crates/wenlan-cli/src/commands/(service|service_binding|icon)\.rs$"
+    r"|^app/src/(handover|native_edit_history)\.rs$", re.I)
 MAC_LINE = re.compile(r"""target_os\s*=\s*"macos"|target_vendor\s*=\s*"apple"|launchctl|launchd""", re.I)
 
 
@@ -131,7 +132,7 @@ def main(argv=None):
 
     def changed_since(sha):
         return mac_changes(subprocess.run(
-            ["git", "diff", "--no-ext-diff", "--no-renames", "-U3", sha, args.base, "--", "crates", "app"],
+            ["git", "diff", "--no-ext-diff", "--no-renames", "-U3", sha, args.base, "--", "crates", "app", "scripts"],
             check=True, capture_output=True, text=True, errors="replace").stdout)
 
     ok, why = decide(runs, jobs_of, in_release, changed_since, datetime.now(timezone.utc))

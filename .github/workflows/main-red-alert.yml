@@ -53,12 +53,19 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           RUN_CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
           set -euo pipefail
           title="Main is red"
           if [ "$RUN_EVENT" = "workflow_dispatch" ]; then title="The full test of main is red"; fi
+          # A manual run without the macOS tests (ci.yml, run-name) can open the full
+          # test's issue but says nothing about macOS, so it never closes it.
+          if [ "$RUN_TITLE" = "CI without Macs" ] && [ "$CONCLUSION" = "success" ]; then
+            echo "Green, but the macOS tests did not run; nothing to do."
+            exit 0
+          fi
           bot="github-actions[bot]"
           # Only this workflow's own issue counts; a same-titled issue anyone
           # else opens is ignored.
@@ -68,7 +75,7 @@ jobs:
           # a rerun of one) finishing late must not reopen or close the issue.
           newer="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
             -f branch=main -f event="$RUN_EVENT" -f status=completed -f per_page=50 \
-            --jq "[.workflow_runs[] | select((.conclusion == \"success\" or .conclusion == \"failure\") and .created_at > \"$RUN_CREATED\")] | max_by(.created_at) | .id // empty")"
+            --jq "[.workflow_runs[] | select((.conclusion == \"success\" or .conclusion == \"failure\") and .display_title != \"CI without Macs\" and .created_at > \"$RUN_CREATED\")] | max_by(.created_at) | .id // empty")"
           if [ -n "$newer" ]; then
             echo "A newer finished main run ($newer) already speaks for main; nothing to do."
             exit 0

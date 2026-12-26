@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from mac_tests_proof import MAC_JOBS, decide, mac_changes, verdict  # noqa: E402
+from mac_tests_proof import MAC_JOBS, MAC_PATH, decide, mac_changes, verdict  # noqa: E402
 
 NOW = datetime(2027, 1, 10, 18, 0, tzinfo=timezone.utc)
 
@@ -82,6 +82,18 @@ class MacTestsProof(unittest.TestCase):
                 + diff("crates/wenlan-cli/src/commands/service.rs", "let x = 1;")
                 + diff("app/icons/x.md", "macos"))
         self.assertEqual(mac_changes(text), ["crates/a/src/b.rs", "crates/wenlan-cli/src/commands/service.rs"])
+
+    def test_files_compiled_only_on_macos_are_known_by_path(self):
+        gate = re.compile(r'#\[cfg\((?:all\()?target_os = "macos"[^\n]*\]\n(?:pub(?:\([a-z]+\))? )?mod (\w+);')
+        found = []
+        for source in [*ROOT.glob("crates/*/src/**/*.rs"), *ROOT.glob("app/src/**/*.rs")]:
+            home = source.parent if source.name in ("lib.rs", "main.rs", "mod.rs") else source.with_suffix("")
+            for name in gate.findall(source.read_text()):
+                for file in (home / (name + ".rs"), home / name / "mod.rs"):
+                    if file.exists():
+                        found.append(file.relative_to(ROOT).as_posix())
+        self.assertIn("app/src/handover.rs", found)
+        self.assertEqual([path for path in found if not MAC_PATH.search(path)], [])
 
     def test_the_names_are_the_macos_jobs_of_ci(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
