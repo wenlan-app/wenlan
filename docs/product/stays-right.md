@@ -1,0 +1,61 @@
+# Stays right by itself
+
+**Story:** [`changed-decision`](../ux/spec.md#wenlan-on-one-page). You change
+your mind once, in any AI tool. **Promises:** `pages-current`, `remembers`,
+`go-back`.
+
+## What must be true
+
+1. Every tool gives the new answer, and none gives the old one as current.
+2. Pages that state the old answer change by themselves. When a newer decision
+   replaces an old one, only the sentences it contradicts change; the rest
+   stays letter for letter.
+3. Until a page that cites the old decision has caught up, it says it is out of
+   date.
+4. Your own sentences and locked pages never change without your yes.
+5. Only a settled decision counts: one that replaced an earlier one, or one you
+   said yes to. An idea changes nothing.
+6. Every change can be put back, and the same decision does not make it again.
+
+Rules in full: [UX-HAND-7, UX-WHO-2, UX-WHO-12 and UX-FIND-10](../ux/spec.md).
+
+## Examples
+
+The old decision is "The banner says the living library." The new one is "The
+banner says one brain for you."
+
+| # | When | Then | Checked by |
+|---|---|---|---|
+| 1 | Codex replaces a decision Claude Code saved | Both tools find the new one, neither finds the old one | nightly `memory-private` |
+| 2 | An AI-written page cites the old decision | Its banner sentence gives the new answer, and nothing else moves | test `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts` |
+| 3 | The same page, before it has caught up | The page is marked as out of date, or already updated | nightly `page-catches-up` |
+| 4 | An AI tool looks up that page meanwhile | The answer gives the page's day and says it waits for an update | nightly `page-catches-up` |
+| 5 | You say yes to a decision that replaces nothing, and a close page states the old answer | That page is fixed too | test `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it` |
+| 6 | "Maybe the banner says one brain" is saved, and you did not say yes | No page changes | test `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it` |
+| 7 | You wrote the banner sentence yourself | It stays, with one suggestion under it | test `an_accepted_suggestion_that_was_undone_is_not_made_again` |
+| 8 | The page is locked | It stays, with one suggestion under it | test `ux_hand_7_a_locked_page_only_gets_a_suggestion` |
+| 9 | The new decision still waits for your OK | No page changes until you give it | test `ux_hand_7_a_replacement_waiting_for_an_ok_changes_no_page_until_then` |
+| 10 | You put the old text back | It is back exactly, and the same decision does not change it again | test `ux_hand_7_a_change_that_was_undone_is_not_made_again` |
+| 11 | You settle a new banner on claude.ai, then take it back | It is saved without asking; after you take it back, the old one counts again | test `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back` |
+
+## Where it falls short today
+
+- The old answer goes away only when the AI tool says which decision the new one
+  replaces. If it does not, both can come back. The nightly check always says it.
+- Example 2 has a scripted stand-in for the AI in its test. With a real AI it
+  was tried by hand on a copy of a real library, not every night.
+- A page that never cited the old decision is not marked while it waits. It is
+  found when it is among the three closest in the same Space, or when a session
+  read it that day.
+- A team member's connection does not show that a page waits for an update.
+- Example 11 has not been tried on the live claude.ai connection.
+- Once a suggestion waits on your own sentence or a locked page, the page is no
+  longer marked as out of date, though its old sentence still stands.
+- A page that also builds on other pages, or whose other sources were edited, is
+  refreshed whole instead of sentence by sentence.
+- With background AI off, a page that cites the old decision is marked but waits
+  until you ask an AI tool to update it.
+
+## Left out
+
+Rewriting whole pages, a new screen, a review queue, and pages a team shares.

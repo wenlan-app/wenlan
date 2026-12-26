@@ -144,7 +144,10 @@ intent and spec"); every change is checked against these:
 - Every rule and skill works in every tool, and nobody presses anything to
   make that happen.
 - Add or change one in any tool and it shows up everywhere. If two copies
-  differ, the newest wins, and the person is told once with Undo.
+  differ, the newest wins, and the person is told once with Undo. One
+  exception: changing or deleting a shared rule line by hand in one tool's file
+  asks once whether to use it in all tools or only there, and the AI tool can
+  show that question (Qi-Xuan, 2026-12-15; UX-SKILL-10).
 - Wenlan asks only when it truly cannot decide, which should almost never
   happen.
 - Each item shows its layer and who set it, with nothing to manage.
@@ -231,7 +234,8 @@ Today the check compares words, so a match is a hint, not proof.
 #### set-once
 
 Nobody presses anything to make that happen. A project's own items stay in that
-project, and a tool the person set to keep its own version keeps it.
+project, and a tool the person set to keep its own version keeps it. Changing or
+deleting a shared rule line by hand asks once first.
 
 - In a team: what the owner shares reaches every member's tools the same way. A
   member's own line wins, except one an admin locked for safety or permissions.

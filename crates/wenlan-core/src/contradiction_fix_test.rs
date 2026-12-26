@@ -931,6 +931,56 @@ async fn ux_hand_7_a_change_that_was_undone_is_not_made_again() {
     assert!(super::all_unfinished(&db).await.unwrap().is_empty());
 }
 
+/// A locked page keeps every word: the person gets one suggestion to decide.
+#[tokio::test]
+async fn ux_hand_7_a_locked_page_only_gets_a_suggestion() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.set_page_review_required("page_a", true).await.unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+
+    refresh(&db, ANSWER).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(proposals(&db).await.len(), 1);
+}
+
+/// A replacement that still waits for the person's OK changes no page, and
+/// their OK does.
+#[tokio::test]
+async fn ux_hand_7_a_replacement_waiting_for_an_ok_changes_no_page_until_then() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "new".into(),
+        title: "new".into(),
+        content: "The banner says one brain for you.".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("decision".into()),
+        space: Some("wenlan".into()),
+        supersedes: Some("old".into()),
+        pending_revision: true,
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+
+    let asked = refresh(&db, NOTHING).await;
+    assert!(!asked.iter().any(|check| check.contains("one brain")));
+    let waiting = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(waiting.content, BODY);
+
+    crate::post_write::accept_pending_revision(&db, "new", "person")
+        .await
+        .unwrap();
+    refresh(&db, ANSWER).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, FIXED);
+}
+
 /// The same for a sentence of the person's own, changed with their yes.
 #[tokio::test]
 async fn an_accepted_suggestion_that_was_undone_is_not_made_again() {
@@ -943,6 +993,8 @@ async fn an_accepted_suggestion_that_was_undone_is_not_made_again() {
     check_again(&db).await;
     let waiting = proposals(&db).await;
     assert_eq!(waiting.len(), 1);
+    let untouched = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(untouched.content, mine);
     crate::sentences::accept_sentence_proposal(&db, "page_a", &waiting[0].id, None, None)
         .await
         .unwrap();
