@@ -82,7 +82,13 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         .await
         .unwrap();
     db.create_space("wenlan", None, false).await.unwrap();
-    save(&db, "old", "The launch is in March.", None).await;
+    save(
+        &db,
+        "old",
+        "The launch is in March. Pages are Markdown files.",
+        None,
+    )
+    .await;
     let page_id = write(&db, "Launch plan", BODY, "old").await;
     let state: SharedState = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
         db: Some(Arc::new(db)),
@@ -108,7 +114,13 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         waits("codex").await.unwrap().0.state,
         AiMemorySessionState::Done
     );
-    save(&db, "new", "The launch is in April.", Some("old")).await;
+    save(
+        &db,
+        "new",
+        "The launch is in April. Pages are Markdown files.",
+        Some("old"),
+    )
+    .await;
     let waiting = waits("codex").await.unwrap().0;
     assert_eq!(
         (waiting.state, waiting.decisions, waiting.pages),
@@ -163,16 +175,28 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
 
     // Two pages say it now. What changed is told with the next question, not
     // only at the end, which a conversation may never reach.
-    save(&db, "size", "The banner is blue.", None).await;
+    save(
+        &db,
+        "size",
+        "The launch has a month. Pages are Markdown files. They sync oddly.",
+        None,
+    )
+    .await;
     let other = write(&db, "Budget", NOW, "size").await;
-    save(&db, "newer", "The launch is in May.", Some("new")).await;
+    save(
+        &db,
+        "newer",
+        "The launch is in May. Pages are Markdown files.",
+        Some("new"),
+    )
+    .await;
     let may = |question: wenlan_types::ai_memory_import::AiMemoryQuestion| AiMemoryAnswer {
         id: question.id,
         text: r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "The launch is in May."}]}"#
             .into(),
     };
     let mut reply = call("claude-code", None).await.unwrap().0;
-    // The decision that only says what the banner is contradicts nothing.
+    // The decision that the launch has a month contradicts nothing.
     while !reply
         .question
         .as_ref()
