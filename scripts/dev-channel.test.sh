@@ -808,6 +808,14 @@ for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /
 check "the nightly check compares main's build with the last release" \
   'head -1 "$log" | grep -q -- "--bin .*/last --embed-cache .*fastembed_cache$" \
    && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ "'
+# A check of the last release that did not finish is no comparison; main is still checked.
+rm -rf "$log" "$(dev "$root")/product-check"
+echo 'case "$*" in *"--publish"*) ;; *) exit 1 ;; esac' >>"$src/scripts/product-check.sh"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /bin/sleep 0.5; done
+check "a failed check of the last release is not compared with" \
+  'tail -1 "$log" | grep -q -- "--publish --sha" && ! grep -q -- --since "$log"'
+sed -i.bak '$d' "$src/scripts/product-check.sh"
 touch "$root/state/no-post"
 check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
 rm "$log"; touch "$src/behind"

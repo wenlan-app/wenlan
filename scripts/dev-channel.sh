@@ -1140,6 +1140,18 @@ cmd_try_stop() {
   say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
 }
 
+# Runs a command for at most SECONDS: then TERM, and a minute later KILL for it and
+# everything it started. A bare `alarm` does not stop gh, which ignores that signal.
+limited() {
+  /usr/bin/perl -e '
+    my $most = shift; my $pid = fork; defined $pid or exit 125;
+    if (!$pid) { setpgrp; exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill "TERM", $pid; $SIG{ALRM} = sub { kill "KILL", -$pid }; alarm 60 };
+    alarm $most;
+    1 while waitpid($pid, 0) != $pid;
+    exit($? & 127 ? 124 : $? >> 8)' "$@"
+}
+
 # Where gh is: the watcher's own PATH may not have it. Empty when it is nowhere.
 find_gh() {
   local dir
@@ -1163,7 +1175,7 @@ open_prs() {
   if [[ -n $gh ]]; then
     # Twenty seconds at most, like curl below: a call that hangs would hold
     # the lock and stop main's own updates.
-    json=$(/usr/bin/perl -e 'alarm 20; exec @ARGV' "$gh" api "$query" 2>/dev/null) || json=""
+    json=$(limited 20 "$gh" api "$query" 2>/dev/null) || json=""
   fi
   if [[ -z $json ]]; then
     json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
@@ -1366,7 +1378,7 @@ last_release() {
   last="v$(git -C "$SRC" show origin/main:version.txt)" && mkdir -p "$1" || return 1
   gh=$(find_gh)
   # Ten minutes at most: a download can hang.
-  /usr/bin/perl -e 'alarm 600; exec @ARGV' "${gh:-gh}" release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
+  limited 600 "${gh:-gh}" release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
     | tar -xzf - -C "$1" || return 1
   made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
 }
@@ -1404,25 +1416,23 @@ cmd_release_check() {
 # docs/RELEASING.md) and a release of this commit needs no check of its own. When that
 # comparison can't be made, main's build is checked without it.
 cmd_nightly_check() {
-  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" run stop web=() since=()
+  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" web=() since=()
   check="$out/check/scripts/product-check.sh"
   embed="$DATA_ROOT/memorydb/fastembed_cache"
   [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
   # Look-and-wording notes by Astra through Codex, when this build's check has them.
   grep -q -- '--judge)' "$check" && web+=(--judge)
-  /usr/bin/perl -e 'alarm 60; exec @ARGV' git -C "$SRC" fetch --quiet --tags origin main || true
+  limited 60 git -C "$SRC" fetch --quiet --tags origin main || true
   if last_release "$out/last"; then
-    /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" >"$out/last.log" 2>&1 &
-    run=$!
-    # An hour at most (it takes about 25 minutes), so that a hang can't cost main its check.
-    (/bin/sleep 3600; kill -TERM "$run") 2>/dev/null &
-    stop=$!
-    wait "$run" || true
-    kill "$stop" 2>/dev/null || true
-    before=$(sed -n 's/^results: //p' "$out/last.log")
+    # An hour at most (it takes about 25 minutes), so that a hang can't cost main its
+    # check. A check that did not finish is no comparison: its missing lines would
+    # hide the ones that got worse.
+    if limited 3600 /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" >"$out/last.log" 2>&1; then
+      before=$(sed -n 's/^results: //p' "$out/last.log")
+    fi
   fi
   rm -rf "$out/last"
-  if [[ -d $before ]]; then
+  if [[ -n $before && -d $before ]]; then
     since=(--since "$last" "$before" "$made")
   else
     say "nightly: no result for the last release; not comparing tonight"
