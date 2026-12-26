@@ -121,3 +121,36 @@ test("citation quote uses unique real text geometry and otherwise stays page-onl
   await expect(page.locator(".wenlan-pdf-quote")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+/** One line of Chinese in a font the file names but does not hold, as many
+ * Chinese PDFs do: PDF.js can read it only with a bundled character map. */
+function chinesePdf(): Buffer {
+  const text = Buffer.from("中文資料", "utf16le").swap16().toString("hex");
+  const draw = `BT /F1 48 Tf 72 700 Td <${text}> Tj ET`;
+  const objects = [
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 4 0 R>>>>/Contents 7 0 R>>",
+    "<</Type/Font/Subtype/Type0/BaseFont/MSung-Light/Encoding/UniCNS-UCS2-H/DescendantFonts[5 0 R]>>",
+    "<</Type/Font/Subtype/CIDFontType0/BaseFont/MSung-Light/CIDSystemInfo<</Registry(Adobe)/Ordering(CNS1)/Supplement 0>>/FontDescriptor 6 0 R/DW 1000>>",
+    "<</Type/FontDescriptor/FontName/MSung-Light/Flags 4/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 880/Descent -120/CapHeight 700/StemV 80>>",
+    `<</Length ${draw.length}>>stream\n${draw}\nendstream`,
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((object, i) => {
+    const at = body.length;
+    body += `${i + 1} 0 obj${object}endobj\n`;
+    return at;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  body += offsets.map(at => `${String(at).padStart(10, "0")} 00000 n \n`).join("");
+  return Buffer.from(`${body}trailer<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
+}
+
+test("a Chinese PDF without its own font is readable", async ({ page }) => {
+  await page.route("**/pdf-fixture.pdf", route => route.fulfill({ contentType: "application/pdf", body: chinesePdf() }));
+  await page.goto("/tooling/preview/pdf-reader.html?page=1");
+  await expect(page.locator(".textLayer").first()).toContainText("中文資料");
+  if (process.env.PDF_UI_EVIDENCE_DIR) await page.screenshot({ path: resolve(process.env.PDF_UI_EVIDENCE_DIR, "chinese.png") });
+});
