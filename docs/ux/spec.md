@@ -702,7 +702,10 @@ and wait for evidence that people need them.
   read the page and updates it: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
   sources. A changed sentence citing an unreadable source is still refused,
-  and so is a page citing a source too long to read in full.
+  and so is a page citing a source too long to read in full. One case is let
+  through: the page already has that source, it is saved in another Space, the
+  tool reaches your whole library, and nobody else reads the page. Then the
+  sentence must match it like any other; the page shows it as not checked.
   A page also keeps the link to a source its Space cannot read when an AI
   tool's write leaves it out; the tool is told how many stayed, never which or
   what they say. Only a change you asked for takes such a link off. A page may
@@ -710,6 +713,7 @@ and wait for evidence that people need them.
   was deleted or forgotten. Tests:
   `an_ai_write_keeps_the_links_it_could_not_read_and_a_person_asked_one_takes_them_off`,
   `a_page_links_again_only_a_source_it_once_had`,
+  `an_ai_write_corrects_a_sentence_whose_source_is_in_another_space`,
   `a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links`.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
   sentences: it adds one new line to the "Rules I saved" page, or takes one
@@ -751,7 +755,10 @@ and wait for evidence that people need them.
   get no "?".
   "source checked" is said only after a model read the source and Wenlan found
   the quoted words in it; sharing words with the source is "not checked yet",
-  because the opposite sentence shares them too. Test
+  because the opposite sentence shares them too. A model that does not find a
+  sentence in its source is often only put off by other words, so "not
+  confirmed" also needs a second reading that names what is wrong; without
+  one the sentence stays "not checked yet". Test
   `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.

@@ -1072,6 +1072,7 @@ async fn a_rewrite_keeps_unchanged_sentences_citing_an_unreadable_source() {
         citations: &current_citations,
         source_ids: &source_ids,
         earlier: &[],
+        other_spaces: None,
     };
     let asked = body.replace("Status: draft.", "Status: replaced by the new page.");
 

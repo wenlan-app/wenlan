@@ -46,13 +46,13 @@ accessible Spaces, as described in its reference.
 
 For catch-up or an explicit reorganization goal, first call
 `steep(action="list", limit=100, space=...)` once in the requested scope.
-Use its `new_total` and `total` to choose the references below: load
-`new-material.md` only when `new_total > 0`, and `refresh-pages.md` only when
-`total > 0`. For a goal, apply the reshape reference's relevance filter before
+Use its `new_total`, `total` and `to_check` to choose the references below:
+load `new-material.md` only when `new_total > 0`, and `refresh-pages.md` only
+when `total > 0` or `to_check > 0`. For a goal, apply the reshape reference's relevance filter before
 loading either maintenance reference; counts alone do not authorize unrelated
-work. If both are zero, report no queued work. An explicit
+work. If all are zero, report no queued work. An explicit
 reorganization goal still loads `reshape-knowledge.md` and runs even when
-both counts are zero. An explicit one-page rebuild loads `rebuild-pages.md`;
+all counts are zero. An explicit one-page rebuild loads `rebuild-pages.md`;
 don't substitute a global pass. Pass the worklist into the chosen references
 instead of listing it again.
 

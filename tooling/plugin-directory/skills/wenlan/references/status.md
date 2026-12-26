@@ -20,7 +20,11 @@ the three checks in order; only a failed connection check stops early.
    Then `space` is the name.
 
 2. Connection: call `brief` with `space` when non-empty. Success means Wenlan
-   is running and this AI tool reaches it; there is nothing else to check.
+   is running and this AI tool reaches it.
+   - In Claude Code on the person's computer, when only this plugin's own
+     server (`plugin:wenlan:wenlan`) is there, the call went through
+     `relay.wenlan.app`. Say so, and follow step 5 of the **setup** workflow
+     to add the local server.
    - It says the Space is not resolved: the connection works, and this folder
      is not linked to a project yet. Do not guess one.
    - Any other answer from Wenlan, including an error about the Space or the

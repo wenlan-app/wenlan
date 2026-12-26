@@ -38,6 +38,11 @@ pub const STEEP_REASON_CODE_CHECK: &str = "code_check";
 /// other page says now.
 pub const STEEP_REASON_BASIS_CHANGED: &str = "basis_changed";
 
+/// `stale_reason` of a work item written since "source checked" needs a model
+/// that read the source: the caller's small model reads the sources of the
+/// sentences nobody has checked yet. Nothing about the note is rewritten.
+pub const STEEP_REASON_SOURCE_CHECK: &str = "source_check";
+
 /// `action` of a commit: write (or stage) the rewritten body.
 pub const STEEP_ACTION_REWRITE: &str = "rewrite";
 /// `action` of a commit: the sources changed but the note still says the same
@@ -76,8 +81,8 @@ pub struct SteepWorkItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SteepWorklistResponse {
     pub items: Vec<SteepWorkItem>,
-    /// Every note waiting for steep in the caller's scope, not just this page
-    /// of items.
+    /// Every out-of-date note in the caller's scope, not just this page of
+    /// items.
     pub total: u32,
     /// Pass back as `cursor` for the next page; `None` on the last page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +92,11 @@ pub struct SteepWorklistResponse {
     /// the notes above up to date.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub new_total: u32,
+    /// Notes whose new sentences wait for a model to read their sources
+    /// (`source_check`). Listed after the others and not part of `total`: the
+    /// notes are not out of date.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub to_check: u32,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -183,7 +193,8 @@ pub struct SteepCodeCheck {
     pub prompt: String,
 }
 
-/// The small model's reply to one [`SteepCodeCheck`], passed back as-is.
+/// The small model's reply to one [`SteepCodeCheck`], passed back as-is. A
+/// source check can have a second one with the same `n`, to the second question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SteepCodeAnswer {
     pub n: u32,

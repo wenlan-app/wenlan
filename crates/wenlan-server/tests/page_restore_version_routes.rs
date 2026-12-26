@@ -493,17 +493,17 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
 
     let asked = cited.replace("Status: draft.", "Status: replaced by the new page.");
     let uri = format!("/api/pages/{id}");
-    let write = |content: String| {
+    let write = |content: String, caller: Caller| {
         let request = json!({
             "content": content,
             "source_memory_ids": sources,
             "expected_version": before.version,
         });
-        call(&router, Method::PUT, &uri, Some(request), Caller::Agent)
+        call(&router, Method::PUT, &uri, Some(request), caller)
     };
 
     let reworded = asked.replace("forget the tags", "never use the tags");
-    let (status, body) = write(reworded).await;
+    let (status, body) = write(reworded, Caller::AgentInSpace("work")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(body.to_string().contains("positions=1 "), "{body}");
     assert_eq!(
@@ -511,7 +511,7 @@ async fn a_change_lands_when_an_untouched_sentence_cites_an_unreadable_source() 
         before.version
     );
 
-    let (status, body) = write(asked.clone()).await;
+    let (status, body) = write(asked.clone(), Caller::Agent).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let landed = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(landed.content, asked);
@@ -894,6 +894,92 @@ async fn a_page_links_again_only_a_source_it_once_had() {
     assert_eq!(now.source_memory_ids, again);
     assert_eq!(now.content, SHORTER);
     assert_eq!(numbers(&now), [(1, "mem_a"), (2, "mem_d")]);
+}
+
+/// UX-WHO-2: a wrong sentence can be put right though its source sits in
+/// another Space, by a tool that reaches the whole library.
+#[tokio::test]
+async fn an_ai_write_corrects_a_sentence_whose_source_is_in_another_space() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    let ids = NOTES.map(|(id, _)| id);
+    let corrected = page.full.replace("people forget", "that people forget");
+    assert_ne!(corrected, page.full);
+    let (status, body) = page.write(&corrected, &ids, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(now.content, corrected);
+    assert_eq!(now.source_memory_ids, ids);
+    assert_eq!(
+        numbers(&now),
+        [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")]
+    );
+
+    assert!(now.citations[0].historical && now.citations[0].status == "unevaluated");
+    let summary = body["citations"].as_str().unwrap();
+    assert!(
+        summary.starts_with(
+            "2 share words with their source, 0 not confirmed by it, 2 not checked yet"
+        ),
+        "{summary}"
+    );
+
+    let refused = |(status, body): (StatusCode, Value), why: &str| {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body["error"].as_str().unwrap().starts_with(why), "{body}");
+    };
+    // What that source does not say, one the page never had, and any
+    // correction once someone else may read the page.
+    let invented = page.full.replace(
+        "Interview notes say people forget the tags they invent",
+        "Violins need rosin so the bow grips each string",
+    );
+    refused(
+        page.write(&invented, &ids, None, Caller::Agent).await,
+        "citations_unsupported",
+    );
+    let mut more = ids.to_vec();
+    more.push("mem_stranger");
+    let added = format!("{corrected}\n\nViolins need rosin so the bow grips each string [5].");
+    let unread = "source_read_refused: positions=";
+    refused(page.write(&added, &more, None, Caller::Agent).await, unread);
+    let settings = wenlan_core::shared_space::settings_path();
+    let share = json!({ "member_id": "me", "member_name": "Me", "folder": "/nowhere" });
+    page.sql(
+        "UPDATE pages SET space = ?2, workspace = ?2 WHERE id = ?1",
+        &page.id,
+        "work",
+    )
+    .await;
+    for shared in [
+        json!({ "spaces": {}, "pages": { &page.id: share } }),
+        json!({ "spaces": { "work": share } }),
+    ] {
+        std::fs::write(&settings, shared.to_string()).unwrap();
+        refused(
+            page.write(&page.full, &ids, None, Caller::Agent).await,
+            unread,
+        );
+        std::fs::remove_file(&settings).unwrap();
+    }
+    // Two sources for one sentence, one of them the page's own: still shown
+    // as not checked, in the reply as on the page.
+    let both = corrected.replace("invent [1]", "invent [1][3]");
+    let (status, body) = page.write(&both, &ids, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let statuses = page.now().await.citations;
+    let shared = statuses.iter().filter(|c| c.shares_words()).count();
+    let summary = body["citations"].as_str().unwrap();
+    assert!(
+        summary.starts_with(&format!("{shared} share words with their source")),
+        "{summary}"
+    );
+    assert!(!statuses[0].shares_words() && !statuses[1].shares_words());
+    // Nor can a tool held to the page's Space.
+    let locked = Caller::AgentInSpace("work");
+    refused(page.write(&page.full, &ids, None, locked).await, unread);
+    assert_eq!(page.now().await.content, both);
 }
 
 #[tokio::test]

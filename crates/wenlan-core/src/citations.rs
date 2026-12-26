@@ -642,7 +642,7 @@ pub(crate) fn citation_claim_groups(
         entry.0.insert(owner);
         entry.1 |= citations.iter().any(|c| {
             c.occurrence as usize == index + 1
-                && c.checked_by.is_none()
+                && !(c.status == "verified" && c.checked_by.is_some())
                 && c.shares_words()
                 && c.score < 0.5
         });
@@ -1951,6 +1951,18 @@ pub struct PageAsItStands<'a> {
     /// Sources an earlier version of this page linked, which may be linked
     /// again though the page's Space cannot read them.
     pub earlier: &'a [String],
+    /// Set for a writer that reaches the person's whole library: a changed
+    /// sentence may then cite a source the page already has in another Space.
+    pub other_spaces: Option<OtherSpaces<'a>>,
+}
+
+/// The page a writer reaching the whole library changes. Whether it may take
+/// text from another Space is
+/// [`crate::db::derived_space::SpaceFacts::may_mix`]'s to say.
+#[derive(Clone, Copy)]
+pub struct OtherSpaces<'a> {
+    pub page: &'a str,
+    pub space: Option<&'a str>,
 }
 
 /// The page's own source order, when a write sends its source list back as
@@ -2095,7 +2107,9 @@ pub async fn check_write_citations(
 /// still accepted if each of those sources is or was on the page and no
 /// sentence the write changed cites one: the unchanged cited paragraphs keep
 /// their recorded citations, and only the changed ones are checked. A changed
-/// sentence citing an unreadable source is refused exactly as before.
+/// sentence citing an unreadable source is refused, unless the page already
+/// has that source, the writer reaches the whole library and nobody else
+/// reads the page ([`OtherSpaces`]): then it is checked against its source.
 ///
 /// `restoring`: the page puts back text it had before, so too few matches
 /// refuse nothing; the ones that don't match are marked as weak. Nor does a
@@ -2123,6 +2137,8 @@ pub async fn check_write_citations_keeping(
     let source_ids = own_order.as_deref().unwrap_or(sent);
     let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
+    // Sources read from another Space than the page's.
+    let mut elsewhere = std::collections::BTreeSet::new();
     let replaced = if restoring {
         db.replaced_sources(source_ids, scope).await?
     } else {
@@ -2140,14 +2156,29 @@ pub async fn check_write_citations_keeping(
         };
         let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, &current, source_ids);
-        let mut blocking: Vec<usize> = unread
+        let mut blocked = Vec::new();
+        for position in unread {
+            let id = &source_ids[position - 1];
+            let linked = current.source_ids.contains(id);
+            let changed =
+                u32::try_from(position).is_ok_and(|marker| carry.changed_markers.contains(&marker));
+            if !changed && (linked || current.earlier.contains(id)) {
+                continue;
+            }
+            let found = match current.other_spaces.filter(|_| linked) {
+                Some(page) => source_in_another_space(db, id, page).await?,
+                None => None,
+            };
+            match found {
+                Some(source) => {
+                    resolved[position - 1] = Some(source);
+                    elsewhere.insert(id.clone());
+                }
+                None => blocked.push(position),
+            }
+        }
+        let mut blocking: Vec<usize> = blocked
             .into_iter()
-            .filter(|&position| {
-                let id = &source_ids[position - 1];
-                !(current.source_ids.contains(id) || current.earlier.contains(id))
-                    || u32::try_from(position)
-                        .is_ok_and(|marker| carry.changed_markers.contains(&marker))
-            })
             // The writer knows the sources by their place in its own list.
             .filter_map(|position| sent.iter().position(|id| *id == source_ids[position - 1]))
             .map(|index| index + 1)
@@ -2224,8 +2255,10 @@ pub async fn check_write_citations_keeping(
             .map(|source| source.snapshot)
             .collect();
         let original = citations_json.clone();
+        // The page can't read `elsewhere` either: it shows those sentences as
+        // not checked, though the write was let through on them.
         *citations_json = db
-            .downgrade_inactive_citations(body, citations_json, snapshots)
+            .downgrade_inactive_citations(body, citations_json, snapshots, elsewhere)
             .await?;
         if *citations_json != original {
             let current: Vec<PageCitation> = serde_json::from_str(citations_json)?;
@@ -2235,9 +2268,35 @@ pub async fn check_write_citations_keeping(
     Ok(checked)
 }
 
-/// Said when a cited source was archived or changed after the page was written.
+/// A source the page cites from another Space, when nobody else reads the page.
+async fn source_in_another_space(
+    db: &MemoryDB,
+    id: &String,
+    page: OtherSpaces<'_>,
+) -> Result<Option<crate::db::CitationSource>, WenlanError> {
+    let scope = crate::read_scope::ReadScope::Global;
+    let Some(source) = db
+        .citation_sources(std::slice::from_ref(id), &scope)
+        .await?
+        .pop()
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    // Reads the sharing settings: not on the async thread.
+    let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+        .await
+        .unwrap_or_default();
+    let from = source.snapshot.space.as_deref();
+    Ok(facts
+        .may_mix(Some(page.page), page.space, from)
+        .then_some(source))
+}
+
+/// Said when the page's readers can't count on every source it cites.
 pub(crate) const SOURCE_CHANGED_NOTE: &str =
-    "A source this page cites was archived or changed. Open the page and review those lines.";
+    "A source this page cites was archived or changed, or is in another Space. \
+     Open the page and review those lines.";
 
 /// The citation line a person reads on a page's history: how many citations
 /// share words with their source, are not confirmed by it, or wait to be checked, then one note.
@@ -5490,6 +5549,7 @@ mod tests {
             citations: &citations,
             source_ids: &ids,
             earlier: &[],
+            other_spaces: None,
         };
         let read = |text: &str| order_the_text_kept(text, &ids, &page);
         assert_eq!(

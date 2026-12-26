@@ -151,6 +151,7 @@ pub async fn handle_steep_worklist(
         total: list.total,
         next_cursor: list.next_cursor,
         new_total,
+        to_check: list.to_check,
     }))
 }
 
