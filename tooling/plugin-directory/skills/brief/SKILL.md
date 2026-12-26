@@ -1,6 +1,6 @@
 ---
 name: brief
-description: "Catch up on a project: where it stands, what is open and what was decided. Add a topic to include related memories. Invoked as `/wenlan:brief [topic]` when resuming work or asking to catch up."
+description: "Catch up on a project: where it stands and what is open. Add a topic to include related memories and decisions. Invoked as `/wenlan:brief [topic]` when resuming work or asking to catch up."
 ---
 
 # /wenlan:brief

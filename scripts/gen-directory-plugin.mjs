@@ -184,13 +184,13 @@ export const REPLACE = [
       "description: \"Read the current Space-owned project Brief from Wenlan. With an optional topic, appends separately labeled related context from the same Space. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
     ],
     to: [
-      "description: \"Catch up on a project: where it stands, what is open and what was decided. Add a topic to include related memories. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
+      "description: \"Catch up on a project: where it stands and what is open. Add a topic to include related memories and decisions. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
     ],
   },
   {
     file: "wenlan/references/setup.md",
     from: ["### 1. Health probe", ""],
-    to: ["### 1. Health probe", "", "If the person runs Wenlan at another address, skip to Doctor.", ""],
+    to: ["### 1. Health probe", "", "If the person runs Wenlan at another address, skip to Doctor", "and report that address at the end.", ""],
   },
   // The directory's validator warned about a credential from the person's machine.
   // Nothing here reads one; an environment variable next to curl is the likely cause.
@@ -208,8 +208,8 @@ export const REPLACE = [
     file: "wenlan/references/setup.md",
     from: ["Default backend is local memory: no local model, no API key, no prompts."],
     to: [
-      "The library is stored on this computer, and setup needs no key and no local",
-      "model. What an AI tool reads from it can go to that tool's provider.",
+      "The library is stored on this computer, and there is no key to enter or AI model",
+      "to choose. What an AI tool reads from it can go to that tool's provider.",
     ],
   },
   {
