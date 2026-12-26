@@ -138,6 +138,8 @@ struct Kept {
     personal: bool,
     space: Option<String>,
     candidates: Vec<Candidate>,
+    /// How many of them are from where it is filed; the rest are unsorted.
+    in_scope: usize,
 }
 
 /// The ledger shape this build writes: one row per fact, keyed by tool,
@@ -485,6 +487,10 @@ async fn follow_with_facts(
     // stop is read again by the next pass.
     let mut spaces: HashMap<std::path::PathBuf, Option<String>> = HashMap::new();
     let known_folders = facts.known_folders();
+    let projects = match clean.is_empty() {
+        true => None,
+        false => projects_of(db, &ledger, &clean).await,
+    };
     let mut waiting: Vec<Sorted> = Vec::new();
     let mut written = HashMap::new();
     // A conversation may leave partway: what it left is reported as not read.
@@ -523,7 +529,13 @@ async fn follow_with_facts(
                         continue;
                     }
                 };
-                let space = space_of(db, facts, &known_folders, &mut spaces, &f, personal).await;
+                let space = match personal {
+                    true => None,
+                    false => match space_of(db, facts, &known_folders, &mut spaces, &f).await {
+                        Some(space) => Some(space),
+                        None => project_space(db, facts, &known_folders, projects.as_ref(), &f).await,
+                    },
+                };
                 waiting.push(Sorted {
                     fresh: f,
                     personal,
@@ -640,29 +652,77 @@ fn project_of(memory: &FoundMemory) -> String {
     .unwrap_or_default()
 }
 
-/// The Space a kept memory goes in: its project's, or none (unsorted) for
-/// the person's own life, a project not tied to one, or a project whose
-/// Space is shared with other people.
+/// The project of every new memory, told the way the Memories page tells it
+/// (UX-MEM-11): also for a folder that is gone, by what Wenlan or its tool
+/// remembers. A new memory stands under its key.
+async fn projects_of(
+    db: &MemoryDB,
+    ledger: &[LedgerRow],
+    fresh: &[Fresh],
+) -> Option<wenlan_core::memory_projects::MemoryProjects> {
+    let mut rows = ledger.to_vec();
+    rows.extend(fresh.iter().map(|f| LedgerRow {
+        key: f.key.clone(),
+        file: String::new(),
+        decided: Decided::Same { id: f.key.clone() },
+        gone: false,
+        project: None,
+    }));
+    crate::memory_detail_routes::memory_projects(db, rows)
+        .await
+        .map_err(|error| tracing::warn!("[ai-memory] projects: {error}"))
+        .ok()
+        .filter(|projects| projects.looked)
+}
+
+/// The Space named like the project a new memory is shown under, when its
+/// folder alone gave none. Never one shared with other people.
+async fn project_space(
+    db: &MemoryDB,
+    facts: &wenlan_core::db::derived_space::SpaceFacts,
+    known: &[std::path::PathBuf],
+    projects: Option<&wenlan_core::memory_projects::MemoryProjects>,
+    f: &Fresh,
+) -> Option<String> {
+    let projects = projects?;
+    let mut of = projects.of(&f.key, None).into_keys();
+    let (Some(project), None) = (of.next(), of.next()) else {
+        return None;
+    };
+    let wenlan_types::requests::MemoryProject::Named(name) = &project else {
+        return None;
+    };
+    // The person's own mapping names the Space, also when that one is gone.
+    let mapped = folder_of(known, f).is_some_and(|dir| facts.mapped_space(&dir).is_some());
+    if mapped || f.memory.cwd_unclear || projects.is_guess(&f.key, &project) {
+        return None;
+    }
+    let space = db.get_space_without_private_counts(name).await.ok()??;
+    (facts.is_shared(&space.name) == Some(false)).then_some(space.name)
+}
+
+/// The folder a memory was noted in. Known folders stand in only when no
+/// conversation names one: when two folders are named, guessing could put a
+/// fact in the wrong Space.
+fn folder_of(known: &[std::path::PathBuf], f: &Fresh) -> Option<std::path::PathBuf> {
+    f.memory.cwd.clone().or_else(|| {
+        (f.memory.tool == MemoryTool::ClaudeCode && !f.memory.cwd_unclear)
+            .then_some(f.memory.project_dir.as_deref())
+            .flatten()
+            .and_then(|project| gates::claude_cwd_from_known(project, known))
+    })
+}
+
+/// The Space a kept memory's folder is tied to: none (unsorted) for a
+/// project not tied to one, or whose Space is shared with other people.
 async fn space_of(
     db: &MemoryDB,
     facts: &wenlan_core::db::derived_space::SpaceFacts,
     known: &[std::path::PathBuf],
     spaces: &mut HashMap<std::path::PathBuf, Option<String>>,
     f: &Fresh,
-    personal: bool,
 ) -> Option<String> {
-    if personal {
-        return None;
-    }
-    // Known folders stand in only when no conversation names one: when two
-    // folders are named, guessing could put a fact in the wrong Space.
-    let cwd = f.memory.cwd.clone().or_else(|| {
-        (f.memory.tool == MemoryTool::ClaudeCode && !f.memory.cwd_unclear)
-            .then_some(f.memory.project_dir.as_deref())
-            .flatten()
-            .and_then(|project| gates::claude_cwd_from_known(project, known))
-    });
-    let dir = cwd?;
+    let dir = folder_of(known, f)?;
     if let Some(space) = spaces.get(&dir) {
         return space.clone();
     }
@@ -705,12 +765,20 @@ async fn match_and_write(
         } else {
             CANDIDATE_PAGES
         };
-        let candidates = candidates(db, &s.fresh.memory.text, &scope, pages).await?;
+        let mut found = candidates(db, &s.fresh.memory.text, &scope, pages).await?;
+        let in_scope = found.len();
+        if s.space.is_some() {
+            // An earlier copy can still be unsorted, from before its project
+            // had a Space or its folder was known.
+            let unsorted = ReadScope::Uncategorized;
+            found.extend(candidates(db, &s.fresh.memory.text, &unsorted, 0).await?);
+        }
         kept.push(Kept {
             fresh: s.fresh,
             personal: s.personal,
             space: s.space,
-            candidates,
+            candidates: found,
+            in_scope,
         });
     }
     decide_and_write(db, model, writer, kept, counts, written).await
@@ -943,8 +1011,10 @@ async fn decide_and_write(
             let written_key = (scope, k.fresh.memory.text.trim().to_string());
             let verdict = match verdict {
                 Verdict::ConflictWith { with }
-                    if k.candidates[with].kind != CandidateKind::Point =>
+                    if k.candidates[with].kind != CandidateKind::Point || with >= k.in_scope =>
                 {
+                    // An unsorted point can be another project's: it is
+                    // never put on hold for what this one says.
                     Verdict::New
                 }
                 other => other,

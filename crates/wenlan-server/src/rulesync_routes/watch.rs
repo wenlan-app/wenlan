@@ -6,7 +6,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicI64, Ordering},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{bail, ensure, Context, Result};
@@ -17,11 +17,11 @@ use super::{
     storage::{
         note_saved_rules, save_manifest, saved_rules_unreadable, BlobHash, StoredSetup, MANIFEST,
     },
-    Code, Kind, Manifest, Setup,
+    Code, Kind, Manifest, Setup, SkillPackages,
 };
 use crate::rulesync_apply::{FileMode, FileRoot, Snapshot};
 use crate::state::SharedState;
-use wenlan_core::rulesync_renderer::RenderSession;
+use wenlan_core::{rulesync_renderer::RenderSession, rulesync_skill::SkillFiles};
 
 use wenlan_core::rulesync_personal::enabled;
 
@@ -30,6 +30,21 @@ static LAST_CHECK: AtomicI64 = AtomicI64::new(0);
 pub(super) fn last_checked_at() -> Option<i64> {
     let stamp = LAST_CHECK.load(Ordering::Relaxed);
     (stamp > 0).then_some(stamp)
+}
+
+/// How long a command, subagent or skill must be left alone before the
+/// background check sends an edit of it on. Undo gives back what a tool had
+/// before the last send, so an edit still being made waits until it is whole.
+const SETTLED: Duration = Duration::from_secs(2 * 60);
+
+fn send_settled_edits(
+    setup: &Setup,
+    generated: &crate::skill_grow::ToolFileLines,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> bool {
+    setup
+        .send_plain_edits_left_for(SETTLED, generated, render)
+        .answered
 }
 
 #[derive(Default)]
@@ -92,13 +107,16 @@ impl RulesWatch {
                 Ok(true) => {
                     LAST_CHECK.store(chrono::Utc::now().timestamp(), Ordering::Relaxed);
                     // A plain list line a tool added to its own rules file
-                    // goes to every tool without a question (UX-SKILL-10).
+                    // goes to every tool without a question (UX-SKILL-10),
+                    // and so does a plain edit of a command, subagent or
+                    // skill the round just found (UX-SKILL-44, UX-SKILL-45).
                     if let (Some(generated), Ok(setup)) = (&generated, Setup::system_ready()) {
                         // Sync may have gone off while the renderer got ready.
                         if enabled() {
-                            if let Err(error) = setup.share_added_rule_lines(generated) {
-                                tracing::debug!(%error, "Added rule lines stay questions");
-                            }
+                            let session = RenderSession::new(&setup.binary);
+                            send_settled_edits(&setup, generated, |target, skills| {
+                                setup.render_skills(&session, target, skills)
+                            });
                         }
                     }
                 }
@@ -337,6 +355,54 @@ mod tests {
         let mut files = BTreeMap::new();
         walk(root, root, &mut files);
         files
+    }
+
+    /// Nobody opens a page or runs a sync: the round finds the edit and the
+    /// send that follows it in `check` gives it to the other tools.
+    #[test]
+    fn ux_skill_45_the_background_check_sends_a_plain_skill_edit_on() {
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nReview the changes.\n";
+        for tool in [".claude", ".codex"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        let mut watch = RulesWatch::default();
+        let mut check = || {
+            assert!(round(&mut watch, &f).unwrap());
+            send_settled_edits(
+                &f.setup,
+                &crate::skill_grow::tfl(&[]),
+                fixture_skill_renderer,
+            )
+        };
+        assert!(!check());
+
+        let second = first.replace("Review ", "Compare ");
+        f.write(&skill(".claude"), &second);
+        // It may still be being edited.
+        assert!(!check());
+        assert_eq!(f.text(&skill(".codex")), first);
+        let leave_alone = || {
+            fs::File::options()
+                .write(true)
+                .open(f.setup.home.join(skill(".claude")))
+                .unwrap()
+                .set_modified(SystemTime::now() - SETTLED)
+                .unwrap();
+        };
+        leave_alone();
+        assert!(check());
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert!(!check());
+
+        // One that adds a command the tool runs stays a question.
+        f.write(&skill(".claude"), &format!("{second}Now: !`date`\n"));
+        leave_alone();
+        assert!(!check());
+        assert_eq!(f.text(&skill(".codex")), second);
     }
 
     fn accept_rule(f: &Fixture) {

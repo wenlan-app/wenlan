@@ -874,8 +874,10 @@ and wait for evidence that people need them.
   that no longer holds is replaced by a newer one of the same kind in the
   same Space, never deleted for its age. A preference is the person's across
   everything, so each night is shown the ones already kept from every thing.
-  Where it goes. What the night keeps goes in the Space of its conversation,
-  except a Space shared with other people (a team's, or one shared by folder
+  Where it goes. What the night keeps goes in the Space of its conversation
+  (its label's, else the one its repository's conversation is recorded under,
+  else the one its folder points at when nobody else reads it, else that of
+  the thing's other conversations), except a Space shared with other people (a team's, or one shared by folder
   with someone else): it goes there only when something you set up ties the
   conversation to it (a repository tied to the Space, a folder mapped to it,
   a repository named like it, or a folder inside the Space's shared folder).
@@ -1696,7 +1698,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   folder a Space covers as that Space, and Codex chats are one group. One no tool
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
-  project is remembered after its folder is deleted. Deleted work folders are grouped
+  project is remembered after its folder is deleted. A new note goes in the
+  Space named like its project, also when its folder is gone, but never in a
+  Space shared with other people and never by a guessed name. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
   in capitals ("Savoir", "savoir") are one project, spelled as its topics were
   sorted under, else as its Space is, else as most of its memories were noted.
@@ -4713,8 +4717,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
-  an edit when the review list is read or a sync is run (`wenlan rules
-  status --sync`), so the terminal alone is enough. A deleted command or
+  an edit by itself a few minutes after the last change to the file, and also
+  when the review list is read or a sync is run (`wenlan rules
+  status --sync`), so nobody has to open or run anything. A deleted command or
   subagent that no other tool holds or could take (its text does not suit
   them) is only reported: "Only <tool> had it. Keep it removed, or put it
   back.", with neither answer pushed as the main one, and never "your other
@@ -4741,7 +4746,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read or a sync is run. Each tool keeps its own
+  edit when UX-SKILL-44 says. Each tool keeps its own
   blank lines after the front matter: an edit of only those is taken without a
   line, and any other edit that would change no other tool's copy stays a
   question. A sync names the files a send wrote.
@@ -4990,7 +4995,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
   refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
-  back or proposes that preference again; it changes no memory. Wenlan never
+  back or proposes that preference again; it changes no memory. Lines Wenlan moved
+  from pages before this bar are judged by it once. Wenlan never
   takes out or rewords a line the person wrote, confirmed or edited, and a line
   already said by one of theirs adds nothing. While a tool's rule file waits
   for the person's review, Wenlan writes nothing past it: the change waits and
@@ -5017,6 +5023,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
+  `ux_skill_51_lines_from_pages_moved_earlier_are_judged_once_more`,
   `repeat_covered_by_persons_line_adds_nothing`,
   `apply_waits_while_every_tool_needs_review_then_retries`,
   `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,

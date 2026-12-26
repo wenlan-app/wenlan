@@ -8,6 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
 
 use anyhow::{bail, ensure, Context, Result};
@@ -187,6 +188,15 @@ impl Setup {
     /// Send every plain tool edit on. The result says whether a card was
     /// answered and names the files that were written.
     pub(super) fn send_tool_changes(&self) -> Result<super::PlainEditsSent> {
+        self.send_tool_changes_left_for(Duration::ZERO)
+    }
+
+    /// As [`Self::send_tool_changes`], for files nobody wrote to in the last
+    /// `quiet`: the rest may still be being edited.
+    pub(super) fn send_tool_changes_left_for(
+        &self,
+        quiet: Duration,
+    ) -> Result<super::PlainEditsSent> {
         let found = {
             let _lock = self.lock_quick()?;
             let Some(manifest) = self.load_if_present()?.filter(|manifest| manifest.adopted) else {
@@ -196,6 +206,15 @@ impl Setup {
             let Pullback { drafts, cards, .. } = inspect(&self.home, &self.data, &root, &manifest)?;
             cards
                 .iter()
+                .filter(|card| {
+                    // A sync the person runs tries a refused one again; the
+                    // background check does not repeat it every round.
+                    quiet.is_zero()
+                        || !REFUSED
+                            .lock()
+                            .is_ok_and(|refused| refused.contains(&card.wire.id))
+                            && root.left_alone_for(&card.paths, quiet)
+                })
                 .map(|card| (card.wire.id.clone(), sendable(card, &drafts, &manifest)))
                 .collect::<Vec<_>>()
         };
