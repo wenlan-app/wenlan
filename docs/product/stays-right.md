@@ -9,7 +9,7 @@ your mind once, in any AI tool. **Promises:** `pages-current`, `remembers`,
 1. Every tool gives the new answer, and none gives the old one as current.
 2. Pages that state the old answer change by themselves. When a newer decision
    replaces an old one, only the sentences it contradicts change; the rest
-   stays letter for letter.
+   stays letter for letter. No sentence is deleted.
 3. Until a page that cites the old decision has caught up, it says it is out of
    date.
 4. Your own sentences and locked pages never change without your yes.
@@ -39,6 +39,8 @@ banner says one brain for you."
 | 11 | You settle a new banner on claude.ai, then take it back | It is saved without asking; after you take it back, the old one counts again | test `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back` |
 | 12 | An AI tool looks up a page whose suggestion waits for you | The answer says the page waits, and reading it names the old sentence | test `ux_find_10_a_page_waits_until_its_suggestion_is_answered` |
 | 13 | Background AI is off, and you settle the new banner | After your next request in Claude Code or Codex, that conversation says which sentence is wrong; Wenlan changes only that one | test `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts` |
+| 14 | The AI says to drop a sentence, or cannot quote what the decision says otherwise | The page stays as it is | test `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed` |
+| 15 | Automatic Steep uses a model on your computer | It changes no sentence; the page waits, marked, for your next Claude Code or Codex conversation | test `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence` |
 
 ## Where it falls short today
 
@@ -56,8 +58,11 @@ banner says one brain for you."
   locked page is not marked anywhere.
 - A page that also builds on other pages, or whose other sources were edited, is
   refreshed whole instead of sentence by sentence.
-- With background AI off, a page waits, marked, for your next Claude Code or
-  Codex conversation. With neither tool, it waits until you ask an AI tool.
+- With background AI off, or on with a model that is not Claude, a page waits,
+  marked, for your next Claude Code or Codex conversation. With neither tool, it
+  waits until you ask an AI tool.
+- A sentence that is simply no longer true, with nothing said in its place, stays
+  until you or an AI tool you ask takes it out.
 
 ## Left out
 

@@ -1322,4 +1322,7 @@ impl LlmProvider for Watched<'_> {
     fn backend(&self) -> crate::llm_provider::LlmBackend {
         self.inner.backend()
     }
+    fn corrects_sentences(&self) -> bool {
+        self.inner.corrects_sentences()
+    }
 }

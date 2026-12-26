@@ -111,7 +111,7 @@ Other workflows' pages keep their content unless the user asks to change it. Amb
 In Settings, under **Steeping**, choose a mode:
 
 - **On demand** (new installs start here) needs no background model. Your AI tool handles a requested organization goal and can work through new or stale material. Run `/wenlan steep` (`$wenlan steep` in Codex) to catch up on eligible new material and pages awaiting refresh. By itself, your next Claude Code or Codex conversation also corrects sentences that a newer decision made wrong, after your own request, and says in one line what changed. Your own sentences and locked pages only get a suggestion. Turn that off with `wenlan steep in-chat off`.
-- **Automatic** processes eligible background enrichment, synthesis, and page refresh while the computer is idle. Configure an AI service and assign it to background organization and/or page synthesis. It does not perform an unrequested goal-driven reorganization.
+- **Automatic** processes eligible background enrichment, synthesis, and page refresh while the computer is idle. Configure an AI service and assign it to background organization and/or page synthesis. It does not perform an unrequested goal-driven reorganization. Correcting single sentences that a newer decision made wrong is left to Claude: with any other model chosen for page synthesis, your next Claude Code or Codex conversation does it, as in On demand.
 
 In On demand, your AI tool checks each new sentence against its source when it runs Steep; until then, the sentence says “source not checked yet”. The “Not checked” mark on a whole page changes only in Automatic.
 

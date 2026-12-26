@@ -17,7 +17,7 @@ const BODY: &str = "Our banner says the living library.\n\n\
     Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
 const FIXED: &str = "Our banner says one brain for you.\n\n\
     Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
-const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "Our banner says one brain for you."}]}"#;
+const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#;
 
 /// A model that is set up and does not answer.
 const DOWN: &str = "down";
@@ -50,6 +50,9 @@ impl LlmProvider for Model {
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
     }
 }
 
@@ -99,6 +102,14 @@ async fn page(db: &MemoryDB) {
 
 /// Run the automatic refresh until it has nothing more to do.
 async fn refresh(db: &MemoryDB, reply: &'static str) -> Vec<String> {
+    refresh_as(db, reply, |model| model).await
+}
+
+async fn refresh_as(
+    db: &MemoryDB,
+    reply: &'static str,
+    of: impl FnOnce(Arc<dyn LlmProvider>) -> Arc<dyn LlmProvider>,
+) -> Vec<String> {
     // With a pages folder, as the daemon runs it: writing the page's file is
     // the deepest call there is.
     let pages = tempfile::tempdir().unwrap();
@@ -106,7 +117,7 @@ async fn refresh(db: &MemoryDB, reply: &'static str) -> Vec<String> {
         reply,
         checks: Mutex::default(),
     });
-    let llm: Arc<dyn LlmProvider> = model.clone();
+    let llm = of(model.clone());
     for _ in 0..8 {
         run_redistill_page_slice(
             db,
@@ -142,6 +153,85 @@ async fn ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts(
     // The old text is kept, so the change can be put back.
     let history = db.list_page_history("page_a", 5).await.unwrap();
     assert!(history.iter().any(|version| version.content == BODY));
+}
+
+/// The on-device model, or one behind the person's own address: not seen to
+/// tell contradicted sentences apart.
+struct Untried(Arc<dyn LlmProvider>);
+
+#[async_trait]
+impl LlmProvider for Untried {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        self.0.generate(request).await
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "untried"
+    }
+    fn backend(&self) -> LlmBackend {
+        self.0.backend()
+    }
+}
+
+#[tokio::test]
+async fn ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence() {
+    // One page cites the decision that was replaced, the other never did.
+    for replaces in [Some("old"), None] {
+        let (db, _dir) = test_db().await;
+        page(&db).await;
+        refresh(&db, NOTHING).await; // marks where to start
+        let text = "The banner says one brain for you.";
+        save(&db, "new", text, "decision", replaces).await;
+        said_yes(&db, "new").await;
+
+        let checks = refresh_as(&db, ANSWER, |model| Arc::new(Untried(model))).await;
+
+        assert!(checks.is_empty(), "{checks:?}");
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!(after.content, BODY);
+        let marked = replaces.map(|_| "source_updated");
+        assert_eq!(after.stale_reason.as_deref(), marked);
+        assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+
+        // It all still waits for one that can.
+        refresh(&db, ANSWER).await;
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
+    }
+}
+
+/// 2026-12-26, on a real library: a small on-device model named sentences the
+/// decision does not contradict, and Wenlan deleted them. A sentence stays
+/// unless the answer quotes what is wrong from the sentence, what is true from
+/// the decision, and gives the new sentence.
+#[tokio::test]
+async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed() {
+    for answer in [
+        // The replacement empty, left out, or only a marker.
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "text": ""}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": " "}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": "[1]"}]}"#,
+        // A replacement that quotes nothing, or words that are not there.
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "Our banner says nothing."}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the banner is red", "now": "one brain", "text": "Our banner says one brain."}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "no banner", "text": "We have no banner."}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "...", "now": "...", "text": "Our banner says one brain."}]}"#,
+    ] {
+        let (db, _dir) = test_db().await;
+        page(&db).await;
+        let text = "The banner says one brain for you.";
+        save(&db, "new", text, "decision", Some("old")).await;
+
+        let checks = refresh(&db, answer).await;
+
+        assert!(!checks.is_empty(), "{answer}");
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!(after.content, BODY, "{answer}");
+        assert!(proposals(&db).await.is_empty(), "{answer}");
+    }
 }
 
 #[tokio::test]
@@ -350,7 +440,7 @@ impl LlmProvider for OneCall {
         self.inner.generate(request).await?;
         Ok(line.map_or(NOTHING.into(), |n| {
             format!(
-                r#"{{"contradicted": [{{"sentence": {n}, "point": 0, "text": "The banner line says one brain."}}]}}"#
+                r#"{{"contradicted": [{{"sentence": {n}, "point": 0, "was": "the living library", "now": "one brain", "text": "The banner line says one brain."}}]}}"#
             )
         }))
     }
@@ -362,6 +452,9 @@ impl LlmProvider for OneCall {
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
     }
 }
 
