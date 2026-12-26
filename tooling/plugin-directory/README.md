@@ -1,8 +1,14 @@
 # Wenlan
 
-Wenlan is a free, open-source library that you and your AI tools share. Claude
-can look up what you decided, save what is worth keeping, and keep pages
-current with links to their sources. Pages are Markdown files on your computer.
+**Tell one agent, and the others know it.** Wenlan remembers your decisions,
+keeps docs current with sources, and syncs rules and skills to your agents.
+
+It is a shared brain for you, your team and your AI agents. It is a free,
+open-source alternative to Notion and Obsidian, with the best of both: pages you
+can share with a team, kept as Markdown files on your computer.
+
+With this plugin, Claude can look up what you decided, save what is worth
+keeping, and keep those pages current.
 
 ## What you can type
 
