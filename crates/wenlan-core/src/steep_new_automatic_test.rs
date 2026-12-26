@@ -986,18 +986,7 @@ async fn a_model_that_never_answers_is_a_stall_and_its_items_come_back() {
     let late = look_through(&db, now, 9).await;
     let seen = pages_stalled(&db, late).await.unwrap().unwrap();
     assert_eq!((seen.waiting, seen.failed), (0, 3));
-    // It answers again, and one text fails: that is one failure, not four.
-    row(&db, "na_a", BREAD_1, "claude-code", now + 4).await;
-    row(&db, "na_b", BREAD_2, "claude-code", now + 4).await;
-    turn(&db, &Scripted::new("TOPIC: Bread\nITEMS: na_a, na_b", "")).await;
-    let late = look_through(&db, late, 9).await;
-    assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
-    // The same when what is new is too short for a page.
-    row(&db, "na_short", "A short line.", "claude-code", now + 5).await;
-    turn(&db, &Scripted::new("I am not sure.", BODY)).await;
-    let later = look_through(&db, late, 9).await;
-    assert_eq!(pages_stalled(&db, later).await.unwrap(), None);
-    // A new item brings the others back, the long one too.
+    // It answers again: a new item brings the others back, the long one too.
     row(&db, "na_new", BREAD_2, "claude-code", now + 9).await;
     let model = Scripted::new("TOPIC: Sourdough\nITEMS: na_2, na_new", BODY);
     let done = turn(&db, &model).await.unwrap();
@@ -1056,5 +1045,26 @@ async fn a_written_text_ends_a_run_of_failures() {
             let stalled = pages_stalled(&db, at).await.unwrap().is_some();
             assert_eq!(stalled, n == 2, "after {} turns", n + 1);
         }
+    }
+}
+
+/// Any answer shows the model reads again, so what it never read no longer
+/// counts: neither one failed text nor one short item is a stall.
+#[tokio::test]
+async fn a_model_that_answers_again_ends_the_stall() {
+    for reply in ["TOPIC: Bread\nITEMS: aa_new, aa_0", "I am not sure."] {
+        let (db, _dir) = test_db().await;
+        let now = chrono::Utc::now().timestamp();
+        page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+        for n in 0..3 {
+            row(&db, &format!("aa_{n}"), BREAD_1, "claude-code", now + n).await;
+        }
+        while turn(&db, &Scripted::new("", "")).await.is_some() {}
+        let late = look_through(&db, now, 9).await;
+        assert!(pages_stalled(&db, late).await.unwrap().is_some());
+        row(&db, "aa_new", BREAD_2, "claude-code", now + 5).await;
+        turn(&db, &Scripted::new(reply, "")).await;
+        let later = look_through(&db, late, 9).await;
+        assert_eq!(pages_stalled(&db, later).await.unwrap(), None, "{reply}");
     }
 }
