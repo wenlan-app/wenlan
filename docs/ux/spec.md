@@ -709,6 +709,8 @@ and wait for evidence that people need them.
   case is let through: the page already has that source, it is saved in another Space, the
   tool reaches your whole library, and nobody else reads the page. Then the
   sentence must match it like any other; the page shows it as not checked.
+  The same holds when an AI tool updates the page from its sources with Steep.
+  On a page others read, or may come to, that update is left to the person.
   A page also keeps the link to a source its Space cannot read when an AI
   tool's write leaves it out; the tool is told how many stayed, never which or
   what they say. Only a change you asked for takes such a link off. A page may
@@ -718,6 +720,7 @@ and wait for evidence that people need them.
   `a_page_links_again_only_a_source_it_once_had`,
   `a_page_with_many_weak_sentences_can_be_corrected_one_at_a_time`,
   `an_ai_write_corrects_a_sentence_whose_source_is_in_another_space`,
+  `a_page_with_a_source_in_another_space_is_rewritten_unless_others_read_it`,
   `a_reader_held_to_one_space_learns_nothing_from_kept_or_restored_links`.
   Saving a rule you asked for (UX-SKILL-14) is not a change to your
   sentences: it adds one new line to the "Rules I saved" page, or takes one

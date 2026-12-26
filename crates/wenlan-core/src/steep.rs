@@ -56,6 +56,7 @@ use wenlan_types::steep::{
 use wenlan_types::CodeBasisLocator;
 use wenlan_types::SteepBasis;
 
+use crate::citations::{SourcesOutside, OTHERS_READ_THE_PAGE};
 use crate::db::{MemoryDB, PageFence};
 use crate::error::WenlanError;
 use crate::post_write::{WriteOutcome, WriteResult};
@@ -603,7 +604,10 @@ pub async fn list_work(
         // Rewrites check the linked IDs before discarding unavailable text.
         // Judging does not require a rewrite.
         let over_cap = !is_judging(reason) && ids.len() > STEEP_SOURCE_CAP;
-        let needs_you = over_cap || (!code_work && !has_basis && source_count == 0);
+        let shared_with_others =
+            !is_judging(reason) && !SourcesOutside::read(db, page, &ids).await?.allowed;
+        let needs_you =
+            over_cap || shared_with_others || (!code_work && !has_basis && source_count == 0);
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
             page.review_required
         } else if code_work {
@@ -621,7 +625,8 @@ pub async fn list_work(
             blocked_reason: page
                 .refresh_blocked_reason
                 .clone()
-                .or_else(|| over_cap.then(source_limit_note)),
+                .or_else(|| over_cap.then(source_limit_note))
+                .or_else(|| shared_with_others.then(|| OTHERS_READ_THE_PAGE.into())),
             leased_by: db
                 .steep_leases()
                 .holder_of(&page.id)
@@ -699,6 +704,9 @@ async fn rewrite_sources(
                     .into(),
             )));
         }
+    }
+    if !SourcesOutside::read(db, page, &ids).await?.allowed {
+        return Ok(Err(needs_you(page, OTHERS_READ_THE_PAGE.into())));
     }
     let sources = surviving_sources(db, &ids).await?;
     if sources.is_empty() && !(allow_none && ids.is_empty()) {
@@ -1689,9 +1697,14 @@ pub async fn commit(
         return Err(SteepError::Changed(CHANGED.into()));
     }
     // Nor was the page shared since, with people who may not read them.
-    if action == STEEP_ACTION_REWRITE && !snapshot.bases.is_empty() {
+    let outside =
+        SourcesOutside::read(db, page.as_ref().expect("page was checked above"), &ids).await?;
+    if action == STEEP_ACTION_REWRITE {
         let page = page.as_ref().expect("page was checked above");
-        if !may_read_bases(page, &db.list_basis_context(&page_id).await?).await {
+        let may_read = outside.allowed
+            && (snapshot.bases.is_empty()
+                || may_read_bases(page, &db.list_basis_context(&page_id).await?).await);
+        if !may_read {
             release();
             return Err(SteepError::Changed(CHANGED.into()));
         }
@@ -1906,9 +1919,13 @@ pub async fn commit(
         )));
     }
     let citations_json = serde_json::to_string(&cites).map_err(WenlanError::from)?;
+    let (citations_json, citation_summary) = outside
+        .mark(db, &body, citations_json, stats.summary())
+        .await?;
     let summary = crate::synthesis::distill::extract_page_summary(&body);
 
-    let space_guard = (snapshot.scope != ReadScope::Global).then(|| snapshot.scope.clone());
+    let locked = (snapshot.scope != ReadScope::Global).then(|| snapshot.scope.clone());
+    let space_guard = locked.clone().or(outside.space_guard);
     let result = crate::post_write::steep_update_page_with_bases(
         db,
         &page_id,
@@ -1938,7 +1955,7 @@ pub async fn commit(
         Some((
             citations_json,
             if stats.cited_any() {
-                stats.summary()
+                citation_summary.clone()
             } else {
                 String::new()
             },
@@ -1959,7 +1976,8 @@ pub async fn commit(
         Ok(result) => result,
         // The page left the claimer's Space between the check above and the
         // write, which refused it in its own transaction.
-        Err(WenlanError::NotFound(_)) => return Err(SteepError::NotFound),
+        Err(WenlanError::NotFound(_)) if locked.is_some() => return Err(SteepError::NotFound),
+        Err(WenlanError::NotFound(_)) => return Err(SteepError::Changed(CHANGED.into())),
         Err(error) => return Err(error.into()),
     };
     let outcome = if result.gated {
@@ -1996,7 +2014,7 @@ pub async fn commit(
         page_id,
         outcome,
         revision_card_id: result.revision_card_id,
-        citations: stats.cited_any().then(|| stats.summary()),
+        citations: stats.cited_any().then_some(citation_summary),
         judged: None,
         replayed: false,
     })
