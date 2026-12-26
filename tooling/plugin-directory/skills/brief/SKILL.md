@@ -1,6 +1,6 @@
 ---
 name: brief
-description: "Read the current Space-owned project Brief from Wenlan. With an optional topic, appends separately labeled related context from the same Space. Invoked as `/wenlan:brief [topic]` when resuming work or asking to catch up."
+description: "Catch up on a project: where it stands, what is open and what was decided. Add a topic to include related memories. Invoked as `/wenlan:brief [topic]` when resuming work or asking to catch up."
 ---
 
 # /wenlan:brief

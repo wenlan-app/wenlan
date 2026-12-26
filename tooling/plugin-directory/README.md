@@ -38,6 +38,13 @@ keeping, and keep those pages current.
 - Setup starts Wenlan in the background. The first start downloads a search model
   of about 210 MB. If you agree, setup also connects the AI tools it finds on your
   computer, brings in their rules and skills, and keeps them in sync.
+- Claude can save a decision or preference you state without being asked. Ask it
+  to forget one at any time.
+- Wenlan also reads the notes Claude Code and Codex keep on your computer, never
+  changes them, and saves what is worth keeping as private memories. The AI that
+  reads them sends them to its provider, so notes Codex wrote can reach Anthropic,
+  and notes Claude Code wrote can reach OpenAI. `wenlan sources ai-memory stop`
+  turns this off.
 - If you ask for docs about a code repository, Claude reads its files. It pushes a
   branch and opens a GitHub pull request only after you say yes.
 - In Claude Code, Wenlan's local connection stays on your computer. Claude reads

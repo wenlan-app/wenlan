@@ -4,7 +4,8 @@ Reached through `/wenlan`: bare `/wenlan` starts this when Wenlan is not
 ready, and so does asking to set up or fix it.
 
 Self-healing setup. Goal: the user only types `/wenlan`.
-The library stays on this computer unless the person chooses to share it.
+The library is stored on this computer, and setup needs no key and no local
+model. What an AI tool reads from it can go to that tool's provider.
 
 ## Claude on the web or phone
 
@@ -53,6 +54,8 @@ Run in order. Stop and report at the first failure that needs human attention.
 Otherwise, push through automatically.
 
 ### 1. Health probe
+
+If the person runs Wenlan at another address, skip to Doctor.
 
 ```bash
 for i in 1 2 3; do

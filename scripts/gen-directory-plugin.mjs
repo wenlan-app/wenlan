@@ -160,6 +160,38 @@ export const REPLACE = [
       "## Check the skill list",
     ],
   },
+  {
+    // This edition has no hooks, so no reminder ever arrives.
+    file: "handoff/SKILL.md",
+    from: [
+      "description: \"Hand off to the next session, only when the person says 交接 or hand off, or when the 80 percent context reminder asks for it. Never run it on your own at the end of a task. Updates the current Space Brief only; stores no memories, writes no session log and edits no pages. Invoked as `/wenlan-handoff`.\"",
+    ],
+    to: [
+      "description: \"Hand off to the next session, only when the person says 交接 or hand off. Never run it on your own at the end of a task. Updates the current Space Brief only; stores no memories, writes no session log and edits no pages. Invoked as `/wenlan-handoff`.\"",
+    ],
+  },
+  {
+    file: "handoff/SKILL.md",
+    from: [
+      "Run this only when the person asks (`/wenlan-handoff`, 交接, \"hand off\"), or when the",
+      "80 percent context reminder tells you to. Finishing a task, committing or",
+    ],
+    to: ["Run this only when the person asks (`/wenlan-handoff`, 交接, \"hand off\"). Finishing a task, committing or"],
+  },
+  {
+    file: "brief/SKILL.md",
+    from: [
+      "description: \"Read the current Space-owned project Brief from Wenlan. With an optional topic, appends separately labeled related context from the same Space. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
+    ],
+    to: [
+      "description: \"Catch up on a project: where it stands, what is open and what was decided. Add a topic to include related memories. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
+    ],
+  },
+  {
+    file: "wenlan/references/setup.md",
+    from: ["### 1. Health probe", ""],
+    to: ["### 1. Health probe", "", "If the person runs Wenlan at another address, skip to Doctor.", ""],
+  },
   // The directory's validator warned about a credential from the person's machine.
   // Nothing here reads one; an environment variable next to curl is the likely cause.
   {
@@ -175,7 +207,10 @@ export const REPLACE = [
   {
     file: "wenlan/references/setup.md",
     from: ["Default backend is local memory: no local model, no API key, no prompts."],
-    to: ["The library stays on this computer unless the person chooses to share it."],
+    to: [
+      "The library is stored on this computer, and setup needs no key and no local",
+      "model. What an AI tool reads from it can go to that tool's provider.",
+    ],
   },
   {
     file: "wenlan/references/setup.md",
@@ -463,6 +498,13 @@ keeping, and keep those pages current.
 - Setup starts Wenlan in the background. The first start downloads a search model
   of about 210 MB. If you agree, setup also connects the AI tools it finds on your
   computer, brings in their rules and skills, and keeps them in sync.
+- Claude can save a decision or preference you state without being asked. Ask it
+  to forget one at any time.
+- Wenlan also reads the notes Claude Code and Codex keep on your computer, never
+  changes them, and saves what is worth keeping as private memories. The AI that
+  reads them sends them to its provider, so notes Codex wrote can reach Anthropic,
+  and notes Claude Code wrote can reach OpenAI. \`wenlan sources ai-memory stop\`
+  turns this off.
 - If you ask for docs about a code repository, Claude reads its files. It pushes a
   branch and opens a GitHub pull request only after you say yes.
 - In Claude Code, Wenlan's local connection stays on your computer. Claude reads
