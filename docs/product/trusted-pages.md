@@ -33,6 +33,7 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 | 9 | You ask an AI tool to change a page you locked | The change waits for your yes | test `ux_who_2_a_person_asked_write_to_a_locked_page_still_waits_as_a_card` |
 | 10 | An AI tool tries to delete a page you wrote or edited | It is refused, and the page stays | test `ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited` |
 | 11 | A page is cut off, or its title says nothing | It is listed as one to look at, with the reason | test `ids_a_cut_end_and_a_title_that_says_nothing_are_found`, test `odd_pages_are_named_with_their_reasons_and_a_clean_library_says_nothing` |
+| 12 | Background AI is on, two related notes wait, and the computer is idle for ten minutes | The background writes one page that cites both | nightly `background-page` |
 
 ## Where it falls short today
 

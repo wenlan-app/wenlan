@@ -56,6 +56,8 @@ banner says one brain for you."
   locked page is not marked anywhere.
 - A page that also builds on other pages, or whose other sources were edited, is
   refreshed whole instead of sentence by sentence.
+- Example 13 was tried only with scripted answers, not in a real Claude Code or
+  Codex conversation.
 - With background AI off, a page waits, marked, for your next Claude Code or
   Codex conversation. With neither tool, it waits until you ask an AI tool.
 
