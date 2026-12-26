@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use wenlan_core::contradiction_fix::{check_next_telling, waiting};
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
-use wenlan_core::refinery::SynthesisSource;
 use wenlan_types::ai_memory_import::{AiMemorySessionRequest, AiMemorySessionState};
 use wenlan_types::steep::{CheckedPage, SentenceCheck, SENTENCE_CHECK_OTHER_READER};
 
@@ -86,15 +85,10 @@ fn checked() -> MutexGuard<'static, Checked> {
 }
 
 /// Why no conversation checks now: the person turned it off, or Wenlan does it
-/// by itself with the model chosen for pages. Only Claude does: a model on this
-/// computer, or behind an address of the person's own, is not trusted with
-/// single sentences ([`LlmProvider::corrects_sentences`]).
+/// by itself with the model chosen for pages.
 fn not_now() -> Option<AiMemorySessionState> {
     let config = wenlan_core::config::load_config();
-    if config.background_ai_enabled()
-        && SynthesisSource::parse(config.synthesis_source.as_deref())
-            == Some(SynthesisSource::Anthropic)
-    {
+    if config.background_ai_enabled() && config.synthesis_source.is_some() {
         Some(AiMemorySessionState::Automatic)
     } else if !config.pages_in_chat() {
         Some(AiMemorySessionState::Off)

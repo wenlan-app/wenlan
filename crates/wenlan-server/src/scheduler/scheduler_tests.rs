@@ -4922,6 +4922,8 @@ async fn automatic_budget_lets_an_emergence_turn_make_two_calls_and_no_third() {
         automatic_phase_call_budget(wenlan_core::refinery::Phase::Emergence),
     )
     .expect("provider present");
+    // Or no background turn would correct a sentence (UX-HAND-7).
+    assert!(provider.corrects_sentences());
     let request = || wenlan_core::llm_provider::LlmRequest {
         system_prompt: None,
         user_prompt: "x".into(),
@@ -4959,6 +4961,9 @@ impl wenlan_core::llm_provider::LlmProvider for BudgetProbeProvider {
         Box::pin(async { Ok("ok".to_string()) })
     }
 
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
     fn is_available(&self) -> bool {
         true
     }

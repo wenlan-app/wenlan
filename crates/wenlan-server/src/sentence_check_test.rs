@@ -247,18 +247,12 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     }
     assert_eq!(changed, 1);
 
-    // Also in Automatic when the model for pages may not correct sentences.
-    for source in ["on_device", "external"] {
-        switch(|config| {
-            config.background_ai_enabled = Some(true);
-            config.synthesis_source = Some(source.into());
-        });
-        let still = call("codex", None).await.unwrap().0;
-        assert_ne!(still.state, AiMemorySessionState::Automatic, "{source}");
-        SENTENCES.end();
-    }
-    // With Claude for pages, Wenlan asks no conversation.
-    switch(|config| config.synthesis_source = Some("anthropic".into()));
+    // With a model of its own for pages, Wenlan asks no conversation: with one
+    // on this computer, the person may not want their text to leave it.
+    switch(|config| {
+        config.background_ai_enabled = Some(true);
+        config.synthesis_source = Some("on_device".into());
+    });
     let automatic = call("codex", None).await.unwrap().0;
     assert_eq!(automatic.state, AiMemorySessionState::Automatic);
 }

@@ -1620,7 +1620,7 @@ pub(crate) async fn re_distill_stale_pages(
 
 /// Whether a stale page is one to bring up to date sentence by sentence, so
 /// the whole of it is not rewritten, also when that did not finish yet.
-async fn settled_by_sentence(
+pub(crate) async fn settled_by_sentence(
     db: &MemoryDB,
     llm: &dyn LlmProvider,
     page: &crate::pages::Page,

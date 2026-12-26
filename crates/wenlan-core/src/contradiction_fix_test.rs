@@ -202,6 +202,49 @@ async fn ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence() {
     }
 }
 
+#[tokio::test]
+async fn ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_again() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let untried = |model| Arc::new(Untried(model)) as Arc<dyn LlmProvider>;
+    let first = "The banner says two brains for you.";
+    save(&db, "first", first, "decision", Some("old")).await;
+    refresh_as(&db, ANSWER, untried).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("first")).await;
+
+    // The other pass that refreshes outdated pages goes first here.
+    let whole = Arc::new(Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    });
+    crate::maintenance::run_maintenance_stage_slice(
+        &db,
+        Some(&untried(whole)),
+        &PromptRegistry::default(),
+        &crate::maintenance::MaintenanceTickConfig {
+            page_match_threshold: 0.85,
+            formation_threshold: 0.60,
+            page_min_cluster_size: 3,
+            token_limit: 3500,
+            max_unlinked_cluster_size: 20,
+            max_grouped_cluster_size: 20,
+        },
+        None,
+        crate::maintenance::MaintenanceStage::StalePage,
+    )
+    .await
+    .unwrap();
+    refresh_as(&db, ANSWER, untried).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+
+    refresh(&db, ANSWER).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
+}
+
 /// 2026-12-26, on a real library: a small on-device model named sentences the
 /// decision does not contradict, and Wenlan deleted them. A sentence stays
 /// unless the answer quotes what is wrong from the sentence, what is true from
@@ -214,6 +257,8 @@ async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_change
         r#"{"contradicted": [{"sentence": 0, "point": 0}]}"#,
         r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": " "}]}"#,
         r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": "[1]"}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": "..."}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": null, "now": null, "text": null}]}"#,
         // A replacement that quotes nothing, or words that are not there.
         r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "Our banner says nothing."}]}"#,
         r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the banner is red", "now": "one brain", "text": "Our banner says one brain."}]}"#,

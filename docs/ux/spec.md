@@ -456,8 +456,9 @@ and wait for evidence that people need them.
   change needs a new sentence, and must quote the words it corrects and the words
   of the decision that say otherwise. Only Claude, or the person's own Claude Code
   or Codex, makes these changes. A model on this computer or behind an address of
-  the person's own changes none: such a page stays as it is, marked outdated, for
-  the next conversation (UX-HAND-9). A change someone undid is not made again for
+  the person's own changes none: a page whose cited decision was replaced then
+  stays as it is, marked outdated, until the person runs Steep in an AI tool. A
+  change someone undid is not made again for
   the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which
@@ -469,6 +470,7 @@ and wait for evidence that people need them.
   does it (UX-HAND-9). Tests
   `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed`,
   `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence`,
+  `ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_again`,
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
@@ -485,9 +487,9 @@ and wait for evidence that people need them.
   `idle_fill_rechecks_when_space_becomes_shared_during_generation` and
   `idle_fill_shared_space_list_includes_folder_shared_spaces` cover the private
   transcript boundary.
-- **UX-HAND-9** `shipped` With automatic Steep off, or on with a model for pages
-  that is not Claude, pages still catch up with a changed decision: the person's
-  next Claude Code or Codex conversation does the check of UX-HAND-7, after the person's own request, and says in one line what
+- **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
+  changed decision: the person's next Claude Code or Codex conversation does the
+  check of UX-HAND-7, after the person's own request, and says in one line what
   changed, or nothing when nothing did. It gets one question at a time, with the
   decision and the sentences of one page. Wenlan writes the change, so the
   conversation can touch only a sentence it was shown, under the same rules for
@@ -498,7 +500,7 @@ and wait for evidence that people need them.
   the pages changed so far, and one page has one way back. One held to one
   Space checks none. A switch of its own, on by default, turns this off
   (`wenlan steep in-chat off`, or Settings under the On demand choice); `wenlan steep status` says how much waits. With
-  Claude chosen for pages in automatic Steep, no conversation is asked. Tests
+  automatic Steep on nothing changes. Tests
   `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts`,
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.

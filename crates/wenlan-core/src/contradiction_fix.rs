@@ -35,7 +35,7 @@
 //!
 //! Only a model that tells contradicted sentences apart does any of this
 //! ([`LlmProvider::corrects_sentences`]). With another one chosen for pages,
-//! what waits is left for the next conversation.
+//! what waits stays marked outdated until the person runs Steep in an AI tool.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -255,7 +255,7 @@ pub async fn settle_page(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
     if !model.corrects_sentences() {
-        return leave_for_a_conversation(db, page_id).await;
+        return leave_for_an_ai_tool(db, page_id).await;
     }
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
@@ -400,10 +400,10 @@ pub async fn settle_page(
 }
 
 /// What [`settle_page`] does with a model that may not correct sentences: a
-/// page whose sources were only replaced stays as it is, marked outdated, for
-/// the next conversation. Rewriting it whole would change sentences nothing
-/// contradicts. Any other page gets its ordinary refresh.
-async fn leave_for_a_conversation(
+/// page whose sources were only replaced stays as it is, marked outdated, until
+/// the person's AI tool brings it up to date. Rewriting it whole would change
+/// sentences nothing contradicts. Any other page gets its ordinary refresh.
+async fn leave_for_an_ai_tool(
     db: &MemoryDB,
     page_id: &str,
 ) -> Result<Option<FixReport>, WenlanError> {
@@ -431,6 +431,7 @@ async fn changed_sources(db: &MemoryDB, page: &Page) -> Result<ChangedSources, W
     let facts = space_facts().await?;
     let mut points = Vec::new();
     let mut only_replaced = true;
+    let mut replacements = 0;
     let mut unreadable = false;
     for id in &page.source_memory_ids {
         let Some(memory) = db.get_memory_detail(id).await? else {
@@ -446,12 +447,14 @@ async fn changed_sources(db: &MemoryDB, page: &Page) -> Result<ChangedSources, W
             unreadable = true;
             continue;
         }
-        only_replaced &= db.replaced_another_since(id, compiled).await?;
+        let times = db.replacements_since(id, compiled).await?;
+        only_replaced &= times > 0;
+        replacements += times;
         points.push(point(db, memory).await?);
     }
     // More changes than replacements: one also changed in its own words.
     let changes = usize::try_from(page.sources_updated_count).unwrap_or(0);
-    only_replaced &= !points.is_empty() && !unreadable && changes <= points.len();
+    only_replaced &= !points.is_empty() && !unreadable && changes <= replacements;
     Ok(ChangedSources {
         points,
         only_replaced,
@@ -1396,12 +1399,9 @@ fn parse<'a>(
     struct Item {
         sentence: serde_json::Value,
         point: serde_json::Value,
-        #[serde(default)]
-        was: String,
-        #[serde(default)]
-        now: String,
-        #[serde(default)]
-        text: String,
+        was: Option<String>,
+        now: Option<String>,
+        text: Option<String>,
     }
     #[derive(serde::Deserialize)]
     struct Answer {
@@ -1424,10 +1424,10 @@ fn parse<'a>(
         // The number is the sentence's own `idx`, as the prompt printed it.
         let wanted = number(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
-        let text = crate::citations::strip_markers(&item.text);
-        if text.trim().is_empty()
-            || !quotes(&sentence.text, &item.was)
-            || !quotes(&point.text, &item.now)
+        let text = crate::citations::strip_markers(&item.text.unwrap_or_default());
+        if !text.contains(char::is_alphanumeric)
+            || !quotes(&sentence.text, &item.was.unwrap_or_default())
+            || !quotes(&point.text, &item.now.unwrap_or_default())
         {
             log::info!(
                 "[contradiction-fix] sentence {wanted} stays: the model named no replacement, or not what it corrects"
