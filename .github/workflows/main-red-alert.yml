@@ -6,7 +6,10 @@ name: Main red alert
 # "Main is red" issue in step with main: opened (or updated when different
 # jobs fail) on a failed run, closed on the next green run. Only the newest
 # finished run on main counts. Cancelled runs say
-# nothing about main and are ignored. Opening this issue is by design
+# nothing about main and are ignored. The full run (every Mac and Windows test,
+# started each night by nightly-full-test.yml or by hand) has an issue of its own,
+# because a later green push does not run what that one found broken. Opening these
+# issues is by design
 # (AGENTS.md, "Git and release").
 
 on:
@@ -28,7 +31,8 @@ jobs:
   alert:
     name: keep the main-is-red issue current
     if: >-
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'main' &&
       (github.event.workflow_run.conclusion == 'failure' ||
        github.event.workflow_run.conclusion == 'success')
@@ -43,10 +47,12 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
           RUN_CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
           set -euo pipefail
           title="Main is red"
+          if [ "$RUN_EVENT" = "workflow_dispatch" ]; then title="The full test of main is red"; fi
           bot="github-actions[bot]"
           # Only this workflow's own issue counts; a same-titled issue anyone
           # else opens is ignored.
@@ -55,7 +61,7 @@ jobs:
           # Only the newest finished main run speaks for main: an older run (or
           # a rerun of one) finishing late must not reopen or close the issue.
           newer="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f branch=main -f event=push -f status=completed -f per_page=50 \
+            -f branch=main -f event="$RUN_EVENT" -f status=completed -f per_page=50 \
             --jq "[.workflow_runs[] | select((.conclusion == \"success\" or .conclusion == \"failure\") and .created_at > \"$RUN_CREATED\")] | max_by(.created_at) | .id // empty")"
           if [ -n "$newer" ]; then
             echo "A newer finished main run ($newer) already speaks for main; nothing to do."
@@ -64,7 +70,7 @@ jobs:
           if [ "$CONCLUSION" = "success" ]; then
             if [ -z "$number" ]; then exit 0; fi
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
-              -f body="Main is green again at ${HEAD_SHA:0:8} ($RUN_URL), so this closes." --jq .html_url
+              -f body="Green again at ${HEAD_SHA:0:8} ($RUN_URL), so this closes." --jq .html_url
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" \
               -f state=closed -f state_reason=completed --jq .html_url
             exit 0

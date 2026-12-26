@@ -1,0 +1,45 @@
+name: Nightly full test
+
+# Runs every CI job, all macOS and Windows tests included, on main's newest
+# commit once a night. A push to main tests only what that push changed and is
+# dropped when a newer one lands, so breaks used to be found while a release
+# waited (docs/RELEASING.md). GitHub is least short of Macs around 05:00 to
+# 07:00 UTC: 14 to 20% of our macOS jobs got no machine then, against 50 to 70%
+# at 14:00 to 20:00 (2026-12-12 to 2026-12-25).
+# A red run opens an issue (main-red-alert.yml); a job that got no machine is
+# restarted (ci-runner-retry.yml).
+on:
+  schedule:
+    - cron: '40 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: nightly-full-test
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: start the full CI run on main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Start it, unless this commit already has one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml"
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          tested="$(gh api "$runs/runs?event=workflow_dispatch&branch=main&head_sha=$head&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")][0].html_url // empty')"
+          if [[ -n "$tested" ]]; then
+            echo "Main (${head:0:8}) already has a full run: $tested"
+            exit 0
+          fi
+          gh api -X POST "$runs/dispatches" -f ref=main
+          echo "Started a full CI run on main (${head:0:8})."
