@@ -18,7 +18,7 @@ interface PageTruthBadgesProps {
  * daemon's cutover goes live, and nothing for a page with no `truth` — a
  * badge without a real axis value would be a guess, not a status, so this
  * component never invents one. `cutoverLive` comes from `useTruthStatus`.
- * "Not checked" is left out once every citation has a result: the check of the
+ * "Not checked" is left out once a model has read the source of every citation: the check of the
  * whole page only runs in the background, and the sentences already say more.
  */
 export function PageTruthBadges({ cutoverLive, truth, citations, wrapperClassName, wrapperStyle }: PageTruthBadgesProps) {
@@ -28,8 +28,10 @@ export function PageTruthBadges({ cutoverLive, truth, citations, wrapperClassNam
   }
 
   const support = pageSupport(truth);
-  const everySentenceChecked = !!citations?.length && citations.every((c) => c.status !== "unevaluated");
-  const showSupport = support !== "unevaluated" || !everySentenceChecked;
+  const live = (citations ?? []).filter((c) => !c.historical);
+  const everySourceRead = live.length > 0 && live.every((c) =>
+    c.status !== "unevaluated" && !!c.checked_by && !c.checked_by.startsWith("unread/"));
+  const showSupport = support !== "unevaluated" || !everySourceRead;
   const supportLabel = t(`pages.overview.truth.${support}`);
   const reviewLabel = truth.human_reviewed
     ? t("pages.overview.truth.reviewed")

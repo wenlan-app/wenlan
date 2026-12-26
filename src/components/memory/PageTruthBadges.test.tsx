@@ -64,15 +64,20 @@ describe("PageTruthBadges", () => {
     expect(screen.getByTestId("page-truth-support")).toHaveTextContent("Not checked");
   });
 
-  it("leaves out Not checked once every citation has a result (UX-WHO-11)", () => {
+  it("leaves out Not checked once every source was read (UX-WHO-11)", () => {
     const truth: PageTruth = { supported: false, support: "unevaluated", human_reviewed: false };
-    const cite = (occurrence: number, status: PageCitation["status"]): PageCitation => ({
-      occurrence, marker: 1, source_kind: "memory", locator: "mem_tram", score: 0.5, status, scope: "sentence",
+    const cite = (status: PageCitation["status"], checked_by?: string): PageCitation => ({
+      occurrence: 1, marker: 1, source_kind: "memory", locator: "mem_tram", score: 0.5, status, scope: "sentence", checked_by,
     });
-    const { rerender } = render(<PageTruthBadges cutoverLive truth={truth} citations={[cite(1, "verified"), cite(2, "unevaluated")]} />);
-    expect(screen.getByTestId("page-truth-support")).toHaveTextContent("Not checked");
+    const read = cite("verified", "cloud/source-quotes-v2");
+    const { rerender } = render(<PageTruthBadges cutoverLive truth={truth} />);
+    // Not read yet, words that only failed to match, and a source nobody could settle.
+    for (const unread of [cite("unevaluated"), cite("unverified"), cite("unverified", "unread/source-quotes-v2")]) {
+      rerender(<PageTruthBadges cutoverLive truth={truth} citations={[read, unread]} />);
+      expect(screen.getByTestId("page-truth-support")).toHaveTextContent("Not checked");
+    }
 
-    rerender(<PageTruthBadges cutoverLive truth={truth} citations={[cite(1, "verified"), cite(2, "unverified")]} />);
+    rerender(<PageTruthBadges cutoverLive truth={truth} citations={[read, cite("unverified", "cloud/source-quotes-v2")]} />);
     expect(screen.queryByTestId("page-truth-support")).toBeNull();
     expect(screen.getByTestId("page-truth-review")).toBeInTheDocument();
   });
