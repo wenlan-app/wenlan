@@ -875,6 +875,10 @@ pub struct UpdateConfigRequest {
     /// automatic generative work without removing models or routing pins.
     #[serde(default)]
     pub background_ai_enabled: Option<bool>,
+    /// Whether the person's Claude Code and Codex conversations work on their
+    /// pages when no background AI does. Omitted = preserve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_in_chat: Option<bool>,
     /// The app's language (`en`, `zh-Hans`, `zh-Hant`…), which the titles
     /// and lines Wenlan writes about conversations follow. Omitted = preserve;
     /// `""` = clear.
