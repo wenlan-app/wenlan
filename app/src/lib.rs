@@ -2043,6 +2043,8 @@ pub fn run() {
             search::get_open_in,
             search::set_open_in,
             search::get_background_ai_enabled,
+            search::get_pages_in_chat,
+            search::set_pages_in_chat,
             search::get_space_folders,
             search::set_space_folders,
             search::set_background_ai_enabled,

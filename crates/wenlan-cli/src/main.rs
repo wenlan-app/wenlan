@@ -88,7 +88,7 @@ enum Commands {
     },
     /// Start Wenlan if it is off, then open it.
     Open {
-        /// Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
+        /// Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, memories, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
         #[arg(long, value_name = "TARGET")]
         target: Option<wenlan_core::browser_open::OpenTarget>,
         /// Choose where the menu bar icon opens Wenlan: auto, app or web.

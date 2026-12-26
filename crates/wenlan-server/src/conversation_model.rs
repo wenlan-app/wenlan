@@ -205,6 +205,9 @@ impl LlmProvider for ConversationModel {
     fn backend(&self) -> LlmBackend {
         LlmBackend::Api
     }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
 }
 
 /// Only Claude Code and Codex on this computer answer, as the person was told,

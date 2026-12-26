@@ -1,14 +1,13 @@
 ---
 name: handoff
-description: "Hand off to the next session, only when the person says 交接 or hand off, or when the 80 percent context reminder asks for it. Never run it on your own at the end of a task. Updates the current Space Brief only; stores no memories, writes no session log and edits no pages. Invoked as `/wenlan:handoff`."
+description: "Hand off to the next session, only when the person says 交接 or hand off. Never run it on your own at the end of a task. Updates the current Space Brief only; stores no memories, writes no session log and edits no pages. Invoked as `/wenlan:handoff`."
 ---
 
 # /wenlan:handoff
 
 Close the session with one typed update to the daemon-owned Space Brief.
 
-Run this only when the person asks (`/wenlan:handoff`, 交接, "hand off"), or when the
-80 percent context reminder tells you to. Finishing a task, committing or
+Run this only when the person asks (`/wenlan:handoff`, 交接, "hand off"). Finishing a task, committing or
 ending a turn is not a reason; otherwise do not run it and do not offer to.
 Keep one summary for the Space's current work and one line per item. Add an
 item only when the Brief does not already hold it; the daemon keeps one copy

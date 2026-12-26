@@ -9,6 +9,7 @@ import {
   dragStripHeight,
   hostPlatform,
   mainHeaderLeftInset,
+  acceleratorLabel,
   primaryShortcutModifier,
   topBarLeftInset,
 } from "./windowChrome";
@@ -186,6 +187,14 @@ describe("mainHeaderLeftInset on the desktop app", () => {
 });
 
 describe("primaryShortcutModifier", () => {
+  it("writes a global shortcut the way each platform does", () => {
+    const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
+    const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+    expect(acceleratorLabel("CmdOrCtrl+Shift+N", mac)).toBe("⇧⌘N");
+    expect(acceleratorLabel("CmdOrCtrl+K", mac)).toBe("⌘K");
+    expect(acceleratorLabel("CmdOrCtrl+Shift+N", windows)).toBe("Ctrl+Shift+N");
+  });
+
   it("names the modifier each platform's keyboard has", () => {
     expect(primaryShortcutModifier(MACOS_WKWEBVIEW)).toBe("⌘");
     expect(primaryShortcutModifier(WINDOWS_WEBVIEW2)).toBe("Ctrl");

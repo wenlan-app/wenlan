@@ -209,6 +209,11 @@ pub struct MemoryStats {
     pub entity_linked: u64,
     #[serde(default)]
     pub enrichment_pending: u64,
+    /// Memories first saved since midnight on the daemon's computer. Unlike
+    /// `new_today`, a later edit, imported chat text and recaps don't count.
+    /// Absent from a daemon that doesn't count them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_today: Option<u64>,
 }
 
 /// Count breakdown by memory type.

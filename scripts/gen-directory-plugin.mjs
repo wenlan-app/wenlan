@@ -161,6 +161,70 @@ export const REPLACE = [
     ],
   },
   {
+    // This edition has no hooks, so no reminder ever arrives.
+    file: "handoff/SKILL.md",
+    from: [
+      "description: \"Hand off to the next session, only when the person says 交接 or hand off, or when the 80 percent context reminder asks for it. Never run it on your own at the end of a task. Updates the current Space Brief only; stores no memories, writes no session log and edits no pages. Invoked as `/wenlan-handoff`.\"",
+    ],
+    to: [
+      "description: \"Hand off to the next session, only when the person says 交接 or hand off. Never run it on your own at the end of a task. Updates the current Space Brief only; stores no memories, writes no session log and edits no pages. Invoked as `/wenlan-handoff`.\"",
+    ],
+  },
+  {
+    file: "handoff/SKILL.md",
+    from: [
+      "Run this only when the person asks (`/wenlan-handoff`, 交接, \"hand off\"), or when the",
+      "80 percent context reminder tells you to. Finishing a task, committing or",
+    ],
+    to: ["Run this only when the person asks (`/wenlan-handoff`, 交接, \"hand off\"). Finishing a task, committing or"],
+  },
+  {
+    file: "brief/SKILL.md",
+    from: [
+      "description: \"Read the current Space-owned project Brief from Wenlan. With an optional topic, appends separately labeled related context from the same Space. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
+    ],
+    to: [
+      "description: \"Catch up on a project: where it stands and what is open. Add a topic to include related memories and decisions. Invoked as `/wenlan-brief [topic]` when resuming work or asking to catch up.\"",
+    ],
+  },
+  {
+    file: "wenlan/references/setup.md",
+    from: ["### 1. Health probe", ""],
+    to: ["### 1. Health probe", "", "If the person runs Wenlan at another address, skip to Doctor", "and report that address at the end.", ""],
+  },
+  // The directory's validator warned about a credential from the person's machine.
+  // Nothing here reads one; an environment variable next to curl is the likely cause.
+  {
+    file: "wenlan/references/setup.md",
+    from: ['  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break'],
+    to: ["  curl -fsS -m 3 http://127.0.0.1:7878/api/health && break"],
+  },
+  {
+    file: "wenlan/references/setup.md",
+    from: ['  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then'],
+    to: ["  if curl -fsS -m 3 http://127.0.0.1:7878/api/health >/dev/null 2>&1; then"],
+  },
+  {
+    file: "wenlan/references/setup.md",
+    from: ["Default backend is local memory: no local model, no API key, no prompts."],
+    to: [
+      "The library is stored on this computer, and there is no key to enter or AI model",
+      "to choose. What an AI tool reads from it can go to that tool's provider.",
+    ],
+  },
+  {
+    file: "wenlan/references/setup.md",
+    from: [
+      "This starts Wenlan in the background and keeps its settings as they are. Do not",
+      "run `wenlan setup --basic` here: older versions erase a saved API key, local",
+      "model and Steep choice.",
+    ],
+    to: [
+      "This starts Wenlan in the background and keeps its settings as they are. Do not",
+      "run `wenlan setup --basic` here: older versions reset those settings.",
+    ],
+  },
+  {
     // That guide's first command connects every AI tool without asking.
     file: "wenlan/references/setup.md",
     from: [
@@ -373,27 +437,38 @@ export function transformFile(path, agentText) {
 
 // --- manifest, readme --------------------------------------------------------
 
+// The listing's own words: the README's opening, so the two say the same thing.
+const DESCRIPTION =
+  "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. Needs the free Wenlan app on your computer.";
+const KEYWORDS = ["ai-memory", "second-brain", "knowledge-base", "llm-wiki", "rules", "skills", "mcp", "local-first"];
+
 function manifest(root) {
   const claude = JSON.parse(readFileSync(resolve(root, CLAUDE_MANIFEST), "utf8"));
   const out = {
     name: claude.name,
     displayName: claude.displayName,
-    description: `${claude.description} Needs the free Wenlan app on this computer.`,
+    description: DESCRIPTION,
     author: claude.author,
     homepage: claude.homepage,
     repository: claude.repository,
     license: claude.license,
     privacyPolicyUrl: PRIVACY_URL,
-    keywords: claude.keywords,
+    keywords: KEYWORDS,
   };
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
 const README = `# Wenlan
 
-Wenlan is a free, open-source library that you and your AI tools share. Claude
-can look up what you decided, save what is worth keeping, and keep pages
-current with links to their sources. Pages are Markdown files on your computer.
+**Tell one agent, and the others know it.** Wenlan remembers your decisions,
+keeps docs current with sources, and syncs rules and skills to your agents.
+
+It is a shared brain for you, your team and your AI agents. It is a free,
+open-source alternative to Notion and Obsidian, with the best of both: pages you
+can share with a team, kept as Markdown files on your computer.
+
+With this plugin, Claude can look up what you decided, save what is worth
+keeping, and keep those pages current.
 
 ## What you can type
 
@@ -423,6 +498,13 @@ current with links to their sources. Pages are Markdown files on your computer.
 - Setup starts Wenlan in the background. The first start downloads a search model
   of about 210 MB. If you agree, setup also connects the AI tools it finds on your
   computer, brings in their rules and skills, and keeps them in sync.
+- Claude can save a decision or preference you state without being asked. Ask it
+  to forget one at any time.
+- Wenlan also reads the notes Claude Code and Codex keep on your computer, never
+  changes them, and saves what is worth keeping as private memories. The AI that
+  reads them sends them to its provider, so notes Codex wrote can reach Anthropic,
+  and notes Claude Code wrote can reach OpenAI. \`wenlan sources ai-memory stop\`
+  turns this off.
 - If you ask for docs about a code repository, Claude reads its files. It pushes a
   branch and opens a GitHub pull request only after you say yes.
 - In Claude Code, Wenlan's local connection stays on your computer. Claude reads

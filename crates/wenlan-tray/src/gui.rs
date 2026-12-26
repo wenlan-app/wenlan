@@ -222,7 +222,7 @@ fn open_in_is_web(config: &serde_json::Value) -> bool {
 }
 
 fn open_wenlan(root: &Path, host: &str) -> std::io::Result<()> {
-    open_wenlan_in(root, host, prefers_web(host))
+    open_wenlan_in(root, host, prefers_web(host), None)
 }
 
 /// Opens the browser through `wenlan open`, the same signed-in launch the
@@ -249,16 +249,21 @@ fn open_in_browser(root: &Path, host: &str, target: Option<&str>) -> std::io::Re
     ))
 }
 
-fn open_wenlan_in(root: &Path, host: &str, web: bool) -> std::io::Result<()> {
+/// The installed app opens as it is; only the browser goes to `target`.
+fn open_wenlan_in(root: &Path, host: &str, web: bool, target: Option<&str>) -> std::io::Result<()> {
     if web {
-        return open_in_browser(root, host, None);
+        return open_in_browser(root, host, target);
     }
     // The bundled desktop app owns the normal installation. A helper attached
     // to a scratch/custom instance must open that instance's browser instead.
     if launch_installed_app(root, host)? {
         return Ok(());
     }
-    open::that_detached(format!("{}/", host.trim_end_matches('/')))
+    open::that_detached(format!(
+        "{}/{}",
+        host.trim_end_matches('/'),
+        target.map_or_else(String::new, target_fragment)
+    ))
 }
 
 fn target_fragment(target: &str) -> String {
@@ -275,6 +280,7 @@ fn cli_target(target: Option<&panel::Target>) -> Option<String> {
         panel::Target::Page { .. } => None,
         panel::Target::Review => Some("review".into()),
         panel::Target::Search => Some("search".into()),
+        panel::Target::Memories => Some("memories".into()),
     }
 }
 
@@ -306,15 +312,12 @@ fn open_panel_target(
     target: Option<panel::Target>,
 ) -> std::io::Result<()> {
     let web = prefers_web(host);
-    if web {
-        return open_in_browser(root, host, cli_target(target.as_ref()).as_deref());
-    }
-    if let Some(panel::Target::Page { page_id }) = target {
-        if !web && open_page(root, host, &page_id)? {
+    if let Some(panel::Target::Page { page_id }) = &target {
+        if !web && open_page(root, host, page_id)? {
             return Ok(());
         }
     }
-    open_wenlan_in(root, host, web)
+    open_wenlan_in(root, host, web, cli_target(target.as_ref()).as_deref())
 }
 
 #[cfg(target_os = "windows")]
@@ -323,11 +326,8 @@ fn open_panel_target(
     host: &str,
     target: Option<panel::Target>,
 ) -> std::io::Result<()> {
-    if prefers_web(host) {
-        open_in_browser(root, host, cli_target(target.as_ref()).as_deref())
-    } else {
-        open_wenlan_in(root, host, false)
-    }
+    let target = cli_target(target.as_ref());
+    open_wenlan_in(root, host, prefers_web(host), target.as_deref())
 }
 
 fn quit_wenlan(
@@ -669,7 +669,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             let result = if prefers_web(&host) {
                                 open_in_browser(&root, &host, Some("capture"))
                             } else {
-                                open_wenlan_in(&root, &host, false)
+                                open_wenlan_in(&root, &host, false, None)
                             };
                             if let Err(e) = result {
                                 eprintln!("Cannot open Wenlan: {e}");
@@ -734,7 +734,11 @@ mod tests {
             })),
             None
         );
-        for value in ["review", "search", "capture", "page/abc-1"] {
+        assert_eq!(
+            cli_target(Some(&panel::Target::Memories)).as_deref(),
+            Some("memories")
+        );
+        for value in ["review", "search", "capture", "memories", "page/abc-1"] {
             assert_eq!(target_fragment(value), format!("#/{value}"));
         }
     }

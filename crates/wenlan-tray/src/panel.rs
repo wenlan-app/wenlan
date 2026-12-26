@@ -40,6 +40,7 @@ pub enum Target {
     },
     Review,
     Search,
+    Memories,
 }
 
 #[derive(Debug, PartialEq)]

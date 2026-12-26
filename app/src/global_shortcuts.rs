@@ -27,12 +27,9 @@
 //! ## Reading the status from the UI
 //!
 //! `global_shortcut_status` (registered in `lib.rs`) returns the recorded
-//! outcome. Nothing renders it yet — deliberately, because inventing that
-//! surface is a separate change: it needs a wrapper in `src/lib/tauri.ts`, a
-//! block in `src/components/memory/settings/sections/DiagnosticsSection.tsx`
-//! (Settings → Diagnostics is where the app already explains wiring that is
-//! present but not working), and copy in all three locales in
-//! `src/i18n/resources.ts`. Until then the WARN in the app log is the record.
+//! outcome. The menu bar panel shows the keys of the active ones beside Search
+//! and Quick capture (`src/components/TrayPanel.tsx`). Nothing explains the
+//! refused ones yet; the WARN in the app log is their record.
 
 use serde::Serialize;
 use tauri_plugin_global_shortcut::Shortcut;
@@ -471,8 +468,7 @@ pub fn register_all(
 
 /// Which global shortcuts this session holds, and which it could not get.
 ///
-/// Present so a taken hotkey is answerable rather than only logged; see the
-/// module docs for the UI wiring this is waiting for.
+/// The menu bar panel reads it, to show only the keys that work.
 #[tauri::command]
 pub fn global_shortcut_status(
     status: tauri::State<'_, GlobalShortcutStatus>,

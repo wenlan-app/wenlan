@@ -158,6 +158,7 @@ const HOW_I_WORK_SUGGESTION = {
 
 let graphObsSeq = 0;
 let fixtureBackgroundAiEnabled = false;
+let fixturePagesInChat = true;
 type PreviewPageUpdateRequest = {
   readonly id: string;
   readonly content: string;
@@ -237,6 +238,11 @@ export async function invoke(
   if (new URLSearchParams(window.location.search).get("mode") === "folders") return folderRuntime.invoke(cmd, args);
   // Fixture previews must never toggle the maintainer's background service.
   if (cmd === "get_background_ai_enabled") return fixtureBackgroundAiEnabled;
+  if (cmd === "get_pages_in_chat") return fixturePagesInChat;
+  if (cmd === "set_pages_in_chat") {
+    fixturePagesInChat = args?.on === true;
+    return;
+  }
   if (cmd === "set_background_ai_enabled") {
     if (typeof args?.enabled !== "boolean") throw new Error("Invalid background AI setting");
     fixtureBackgroundAiEnabled = args.enabled;

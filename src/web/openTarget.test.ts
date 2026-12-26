@@ -9,7 +9,7 @@ describe("parseOpenTarget", () => {
     expect(parseOpenTarget("#/memory/a-1")).toEqual({ kind: "memory", sourceId: "a-1" });
     expect(parseOpenTarget("#/skill/hello%20world")).toEqual({ kind: "skill", name: "hello world" });
     expect(parseOpenTarget("#/rule/received-https%3A%2F%2F%E4%B8%AD")).toEqual({ kind: "rule", key: "received-https://中" });
-    for (const kind of ["review", "search", "capture", "skills", "activity"] as const) {
+    for (const kind of ["review", "search", "capture", "skills", "activity", "memories"] as const) {
       expect(parseOpenTarget(`#/${kind}`)).toEqual({ kind });
     }
   });

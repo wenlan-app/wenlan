@@ -160,6 +160,16 @@ export function primaryShortcutModifier(ua?: string): string {
   }
 }
 
+/** An accelerator from `app/src/global_shortcuts.rs` ("CmdOrCtrl+Shift+N") as
+ *  this platform's keyboard names it: "⇧⌘N" on macOS, "Ctrl+Shift+N" elsewhere. */
+export function acceleratorLabel(accelerator: string, ua?: string): string {
+  const parts = accelerator.split("+");
+  const modifier = primaryShortcutModifier(ua);
+  if (modifier !== "⌘") return parts.map((part) => (part === "CmdOrCtrl" ? modifier : part)).join("+");
+  const key = parts[parts.length - 1];
+  return `${parts.includes("Shift") ? "⇧" : ""}${parts.includes("CmdOrCtrl") ? "⌘" : ""}${key}`;
+}
+
 /**
  * Where the sidebar's glyphs sit when the header shares no row with window
  * controls (the browser build, Windows, Linux): the centre of the first rail

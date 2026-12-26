@@ -61,6 +61,17 @@ describe("live background AI preference", () => {
 describe("live pasted-link sources", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it("ux_hand_9: reads and saves pages in chat, and refuses an older daemon", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ pages_in_chat: false })));
+    vi.stubGlobal("fetch", fetch);
+    await expect(liveInvoke("get_pages_in_chat")).resolves.toBe(false);
+    await expect(liveInvoke("set_pages_in_chat", { on: false })).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenLastCalledWith("/daemon/api/config", expect.objectContaining({ method: "PUT", body: JSON.stringify({ pages_in_chat: false }) }));
+    fetch.mockImplementation(async () => new Response("{}"));
+    await expect(liveInvoke("get_pages_in_chat")).resolves.toBeNull();
+    await expect(liveInvoke("set_pages_in_chat", { on: false })).rejects.toThrow("does not support");
+  });
+
   it("creates through the create-only route and maps only a conflict", async () => {
     const fetch = vi.fn(async () => new Response("exists", { status: 409 }));
     vi.stubGlobal("fetch", fetch);

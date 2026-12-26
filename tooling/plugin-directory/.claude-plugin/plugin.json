@@ -1,7 +1,7 @@
 {
   "name": "wenlan",
   "displayName": "Wenlan",
-  "description": "Docs, skills and rules your AI tools keep current and work from. Each page links to its sources. Open source, and works with your existing Obsidian vault. Needs the free Wenlan app on this computer.",
+  "description": "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. Needs the free Wenlan app on your computer.",
   "author": {
     "name": "Qi-Xuan Lu",
     "url": "https://github.com/7xuanlu"
@@ -11,12 +11,12 @@
   "license": "Apache-2.0",
   "privacyPolicyUrl": "https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY.md",
   "keywords": [
-    "claude-code",
-    "wiki",
+    "ai-memory",
+    "second-brain",
     "knowledge-base",
-    "notes",
-    "memory",
-    "recall",
+    "llm-wiki",
+    "rules",
+    "skills",
     "mcp",
     "local-first"
   ]
