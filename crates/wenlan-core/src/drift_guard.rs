@@ -7267,7 +7267,7 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
         ),
         (
             "Check eval_harness compiles (Linux)",
-            "cargo check -p wenlan-core --features eval-harness --test eval_harness",
+            "cargo test --no-run -p wenlan-core --features eval-harness --test eval_harness",
             "needs.detect-changes.outputs.core-integration-required == 'true'",
             "Linux integration eval_harness compile check is not planner-gated",
         ),
