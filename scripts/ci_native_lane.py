@@ -34,14 +34,14 @@ from pathlib import Path
 
 # Paths that never need a macOS or Windows runner. They are covered by the
 # Linux frontend, browser e2e, web build and workflow-contract jobs; the main
-# push still runs the native lanes for them after merge. tooling/ is NOT here:
-# its Vite configs decide where the Tauri and Review bundles are written.
+# push still runs the native lanes for them after merge. The rest of tooling/ is
+# NOT here: its Vite configs decide where the Tauri and Review bundles are written.
 NATIVE_IRRELEVANT_DIRS = (
     "src/",
     "e2e/",
-    "preview/",
-    "review/",
     "public/",
+    "tooling/preview/",
+    "tooling/review/",
 )
 NATIVE_IRRELEVANT_FILES = frozenset(
     {
@@ -51,7 +51,7 @@ NATIVE_IRRELEVANT_FILES = frozenset(
         "vitest.config.ts",
         "playwright.config.ts",
         "tsconfig.json",
-        "tsconfig.tools.json",
+        "tooling/tsconfig.tools.json",
     }
 )
 

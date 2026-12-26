@@ -12,11 +12,11 @@ test("existing note notice and review card explain the selection change", async 
     if(command === "get_activity") return {state:"up_to_date",assets:[],everyday:{available:true},synthesis:{available:true}};
     throw new Error(`Unexpected command ${command}`);
   }}}); });
-  await page.goto("/preview/research-review.html?mode=selection-notice");
+  await page.goto("/tooling/preview/research-review.html?mode=selection-notice");
   await expect(page.getByText("The Zotero collection or selection changed. Your saved work is retained; review the updated research.")).toBeVisible();
   await expect(page.getByRole("button",{name:"Review changes"})).toBeVisible();
   if(process.env.RESEARCH_REVIEW_EVIDENCE_DIR) await page.screenshot({path:resolve(process.env.RESEARCH_REVIEW_EVIDENCE_DIR,"selection-notice.png")});
-  await page.goto("/preview/research-review.html?mode=selection-review");
+  await page.goto("/tooling/preview/research-review.html?mode=selection-review");
   await expect(page.getByText("The source selection changed. Check this update before applying it.")).toBeVisible();
   if(process.env.RESEARCH_REVIEW_EVIDENCE_DIR) await page.screenshot({path:resolve(process.env.RESEARCH_REVIEW_EVIDENCE_DIR,"selection-review.png")});
   expect(errors).toEqual([]);

@@ -12,7 +12,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'preview/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'tooling/preview/**/*.test.ts'],
     passWithNoTests: true,
     // The suite includes several jsdom-heavy CodeMirror and graph files.
     // Vitest otherwise uses every available core in run mode, which can

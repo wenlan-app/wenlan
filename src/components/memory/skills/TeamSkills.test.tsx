@@ -13,7 +13,7 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { SkillTabView } from "./TileTabView";
 import { teamSkillRefusal } from "./TeamSkills";
 import { RECEIVED_RECHECK_MS, receivedRecheckMs } from "./RulesStoreList";
-import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
+import { createRulesSetupFixture } from "../../../../tooling/preview/rulesSetupFixture";
 import { TeamRulesShareError } from "../../../lib/tauri";
 import { ScopeProvider, type ScopeState } from "../team/scope";
 

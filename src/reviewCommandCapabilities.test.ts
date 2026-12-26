@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { invoke, resetReviewRuntime } from "../review/tauri-core";
-import { REVIEW_COMMAND_CAPABILITIES } from "../review/commandCapabilities";
+import { invoke, resetReviewRuntime } from "../tooling/review/tauri-core";
+import { REVIEW_COMMAND_CAPABILITIES } from "../tooling/review/commandCapabilities";
 
 describe("Review command capability contract", () => {
   it.each(

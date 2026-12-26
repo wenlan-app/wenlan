@@ -3,7 +3,7 @@
 本指南涵盖安装与更新、可选的模型支持后台工作、数据位置与安全保留，以及 CLI 离线 outbox。
 
 语言：[English](setup-and-data.md) · [繁體中文](setup-and-data.zh-Hant.md) · [简体中文](setup-and-data.zh-Hans.md) · [Español](setup-and-data.es-ES.md)<br>
-[返回简体中文 README](../README.zh-Hans.md)
+[返回简体中文 README](readme/README.zh-Hans.md)
 
 目录：[安装](#installation) · [模型与隐私](#models) · [备份与卸载](#backup-and-removal) · [离线队列](#offline-queue)
 

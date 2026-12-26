@@ -6,7 +6,7 @@ Use the Review flavor for UI work that needs realistic native rendering without 
 pnpm review
 ```
 
-This builds and opens `target/debug/bundle/macos/Wenlan Review.app` with bundle identifier `com.wenlan.desktop.review`. It is a compile-time fixture shell: no production commands, daemon, launchd repair, sidecars, source sync, file watchers, remote tunnel, updater, tray, MCP socket, or global shortcuts are registered. Its WebView imports resolve to the deterministic in-memory runtime in `review/tauri-core.ts`, unknown commands fail closed, and the Review CSP disallows network connections.
+This builds and opens `target/debug/bundle/macos/Wenlan Review.app` with bundle identifier `com.wenlan.desktop.review`. It is a compile-time fixture shell: no production commands, daemon, launchd repair, sidecars, source sync, file watchers, remote tunnel, updater, tray, MCP socket, or global shortcuts are registered. Its WebView imports resolve to the deterministic in-memory runtime in `tooling/review/tauri-core.ts`, unknown commands fail closed, and the Review CSP disallows network connections.
 
 Review data starts from `e2e/fixtures/spacesNavigation.ts` on every launch. Edits are process-local. The in-app reset control clears Review-only browser state and reloads the fixture; the production bundle identifier, WebKit storage, daemon, logs, and data paths are separate.
 

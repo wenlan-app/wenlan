@@ -10,7 +10,7 @@ test("bundled PDF.js reads, searches and navigates an original paper without ext
   page.on("request", request => { if (!new URL(request.url()).hostname.match(/^(127\.0\.0\.1|localhost)$/)) remoteRequests.push(request.url()); });
   const paper = readFileSync(resolve("crates/wenlan-core/tests/fixtures/pdf/bert_1810.04805.pdf"));
   await page.route("**/pdf-fixture.pdf", route => route.fulfill({ contentType: "application/pdf", body: paper }));
-  await page.goto("/preview/pdf-reader.html");
+  await page.goto("/tooling/preview/pdf-reader.html");
   await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeEnabled();
   await expect(page.locator(".textLayer").first()).toContainText("BERT");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
@@ -35,7 +35,7 @@ test("Zotero rectangle tracks the actual PDF viewport through zoom, rotation and
   page.on("pageerror", error => errors.push(error.message));
   const paper = readFileSync(resolve("crates/wenlan-core/tests/fixtures/pdf/bert_1810.04805.pdf"));
   await page.route("**/pdf-fixture.pdf", route => route.fulfill({ contentType: "application/pdf", body: paper }));
-  await page.goto("/preview/pdf-reader.html?annotation=1&page=1");
+  await page.goto("/tooling/preview/pdf-reader.html?annotation=1&page=1");
   const mark = page.locator('.page[data-page-number="1"] .wenlan-pdf-annotation');
   await expect(mark).toBeVisible();
   const checkProjection = async () => {
@@ -72,7 +72,7 @@ test("citation quote uses unique real text geometry and otherwise stays page-onl
   page.on("pageerror", error => errors.push(error.message));
   const paper = readFileSync(resolve("crates/wenlan-core/tests/fixtures/pdf/bert_1810.04805.pdf"));
   await page.route("**/pdf-fixture.pdf", route => route.fulfill({ contentType: "application/pdf", body: paper }));
-  await page.goto("/preview/pdf-reader.html?page=1");
+  await page.goto("/tooling/preview/pdf-reader.html?page=1");
   const textLayer = page.locator('.page[data-page-number="1"] .textLayer');
   await expect(textLayer).toContainText("BERT");
   const quote = await textLayer.evaluate(layer => {
@@ -91,10 +91,10 @@ test("citation quote uses unique real text geometry and otherwise stays page-onl
     }).find(value => value.length > 20 && value.includes(" ") && all.indexOf(value) >= 0 && all.indexOf(value) === all.lastIndexOf(value));
   });
   expect(multiline).toBeTruthy();
-  await page.goto(`/preview/pdf-reader.html?page=1&quote=${encodeURIComponent(multiline!)}`);
+  await page.goto(`/tooling/preview/pdf-reader.html?page=1&quote=${encodeURIComponent(multiline!)}`);
   await expect(page.locator('.page[data-page-number="1"] .wenlan-pdf-quote')).toHaveCount(2);
   if (process.env.PDF_UI_EVIDENCE_DIR) await page.screenshot({ path: resolve(process.env.PDF_UI_EVIDENCE_DIR, "citation-multiline.png") });
-  await page.goto(`/preview/pdf-reader.html?page=1&quote=${encodeURIComponent(quote!)}`);
+  await page.goto(`/tooling/preview/pdf-reader.html?page=1&quote=${encodeURIComponent(quote!)}`);
   const mark = page.locator('.page[data-page-number="1"] .wenlan-pdf-quote');
   await expect(mark.first()).toBeVisible();
   const intersects = await page.evaluate(quote => {
@@ -110,12 +110,12 @@ test("citation quote uses unique real text geometry and otherwise stays page-onl
   const bertCount = await textLayer.evaluate(layer => ((layer.textContent ?? "").match(/BERT/g) ?? []).length);
   expect(bertCount).toBeGreaterThan(1);
   for (const absent of ["BERT", "this quote does not exist in the paper at all"]) {
-    await page.goto(`/preview/pdf-reader.html?page=1&quote=${encodeURIComponent(absent)}`);
+    await page.goto(`/tooling/preview/pdf-reader.html?page=1&quote=${encodeURIComponent(absent)}`);
     await expect(page.locator('.page[data-page-number="1"] .textLayer')).toContainText("BERT");
     await expect(page.locator(".wenlan-pdf-quote")).toHaveCount(0);
     await expect(page.getByRole("spinbutton", { name: "Page", exact: true })).toHaveValue("1");
   }
-  await page.goto("/preview/pdf-reader.html?page=9999&quote=anything");
+  await page.goto("/tooling/preview/pdf-reader.html?page=9999&quote=anything");
   await expect(page.getByText("The cited PDF location is unavailable or has changed.")).toBeVisible();
   await expect(page.getByRole("spinbutton", { name: "Page", exact: true })).not.toHaveValue("9999");
   await expect(page.locator(".wenlan-pdf-quote")).toHaveCount(0);

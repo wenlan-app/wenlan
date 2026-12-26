@@ -15,7 +15,7 @@ async function openFixtureArchitecture(page: Page): Promise<void> {
 /** Read the same isolated runtime that answers the Review UI's IPC calls. */
 async function storedReviewPage(page: Page, id: string): Promise<KnowledgePage | null> {
   return page.evaluate(async (pageId) => {
-    const modulePath = "/review/tauri-core.ts";
+    const modulePath = "/tooling/review/tauri-core.ts";
     const { invoke } = await import(modulePath);
     return invoke("get_page", { id: pageId });
   }, id);
@@ -23,7 +23,7 @@ async function storedReviewPage(page: Page, id: string): Promise<KnowledgePage |
 
 async function storedReviewPages(page: Page, status: "active" | "draft"): Promise<KnowledgePage[]> {
   return page.evaluate(async (pageStatus) => {
-    const modulePath = "/review/tauri-core.ts";
+    const modulePath = "/tooling/review/tauri-core.ts";
     const { invoke } = await import(modulePath);
     return invoke("list_pages", { status: pageStatus, limit: 500, offset: 0 });
   }, status);
@@ -220,7 +220,7 @@ test("marks a stored page reviewed through the Review presence contract", async 
   await expect(editor).toBeVisible();
   await expect.poll(async () => (await storedReviewPage(page, "page-architecture"))?.content).toBe(reviewedSource);
 
-  // Nothing was rejected by `review/tauri-core.ts`, which is the assertion the
+  // Nothing was rejected by `tooling/review/tauri-core.ts`, which is the assertion the
   // contract exists to make.
   await page.waitForTimeout(250);
   expect(await rejectedCommands(page)).toEqual([]);

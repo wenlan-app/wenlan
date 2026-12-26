@@ -53,10 +53,10 @@ class UpdateReadmeEvalTests(unittest.TestCase):
 
     def test_update_tree_refreshes_all_snapshots_without_locomo(self) -> None:
         translations = (
-            "README.es-ES.md",
-            "README.fr-FR.md",
-            "README.zh-Hans.md",
-            "README.zh-Hant.md",
+            "docs/readme/README.es-ES.md",
+            "docs/readme/README.fr-FR.md",
+            "docs/readme/README.zh-Hans.md",
+            "docs/readme/README.zh-Hant.md",
         )
         table = module.build_table(
             {
@@ -80,6 +80,7 @@ class UpdateReadmeEvalTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
+            (root / "docs" / "readme").mkdir(parents=True)
             (root / "README.md").write_text(f"English\n\n{old_block}\n", encoding="utf-8")
             digest = module.readme_sync_hash(root)
             marker = f"<!-- README_SYNC: source=README.md sha256={digest} -->"

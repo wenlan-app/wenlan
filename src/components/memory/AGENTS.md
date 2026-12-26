@@ -44,7 +44,7 @@ sources, settings, remote access, imports, profile, and review surfaces.
   through `useProviderConfigured`.
 - Ask settings IPC from the component whose copy branches on the answer, never
   higher. Home also renders in the fixture-only Review flavor, whose command
-  contract (`review/commandCapabilities.ts`) fails closed on settings commands,
+  contract (`tooling/review/commandCapabilities.ts`) fails closed on settings commands,
   so a hoisted read rejects on every Review home and breaks
   `e2e/review-flavor.review.spec.ts`.
 - Do not put a retrieval list ("Where AI looked") on home. Agents reading from

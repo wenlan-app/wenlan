@@ -562,7 +562,7 @@ class AppFrontendJobTests(unittest.TestCase):
     def test_frontend_keeps_full_suite_dist_guard_and_linux_browser_dependencies(self):
         body = self.job("app-frontend")
         commands = (
-            "pnpm exec tsc -b", "pnpm exec tsc -p tsconfig.tools.json",
+            "pnpm exec tsc -b", "pnpm exec tsc -p tooling/tsconfig.tools.json",
             "pnpm test:i18n", "pnpm test",
             "pnpm build && pnpm vitest run src/__tests__/firstPaint.test.ts",
             "bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium",

@@ -15,7 +15,7 @@ test("Zotero article selection is explicit and collection scoped", async ({ page
       throw new Error(`Unexpected command ${command}`);
     } } });
   });
-  await page.goto("/preview/zotero-selection.html");
+  await page.goto("/tooling/preview/zotero-selection.html");
   await expect(page.getByText("Connected to local Zotero")).toBeVisible();
   await page.getByRole("button", { name: "Choose articles" }).click();
   const first = page.getByRole("checkbox", { name: "Attention Is All You Need" });
