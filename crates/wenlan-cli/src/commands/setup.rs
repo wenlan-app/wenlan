@@ -91,7 +91,7 @@ pub enum EnrichmentCommand {
     },
     /// Turn off all model-backed background work without removing providers.
     Disable,
-    /// With background work off, whether your Claude Code and Codex conversations keep your pages up to date.
+    /// Whether your Claude Code and Codex conversations keep your pages up to date while automatic Steep does not.
     InChat {
         #[arg(value_enum)]
         state: OnOff,

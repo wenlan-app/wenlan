@@ -202,6 +202,18 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         waits("codex").await.unwrap().0.state,
         AiMemorySessionState::Off
     );
+    // One changed after its conversation left is told to the next.
+    switch(|config| config.pages_in_chat = Some(true));
+    while SENTENCES.running.load(Ordering::SeqCst) {
+        tokio::task::yield_now().await;
+    }
+    super::checked().told = false;
+    let waiting = waits("codex").await.unwrap().0;
+    assert_eq!(waiting.state, AiMemorySessionState::Waiting);
+    let told = call("codex", None).await.unwrap().0;
+    assert_eq!((told.checked.len(), told.question), (1, None));
+    assert_eq!(super::checked().untold_count(), 0);
+
     let mut changed = 0;
     for id in [&page_id, &other] {
         let page = db.get_page(id).await.unwrap().unwrap();

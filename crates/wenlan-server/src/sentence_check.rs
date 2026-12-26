@@ -62,6 +62,14 @@ impl Checked {
         self.pages.clone()
     }
 
+    fn untold_count(&self) -> usize {
+        if self.told {
+            0
+        } else {
+            self.pages.len()
+        }
+    }
+
     /// What no conversation heard of yet.
     fn untold(&mut self) -> Vec<CheckedPage> {
         if self.told {
@@ -139,13 +147,18 @@ pub async fn handle_waiting(
     if let Some(why) = not_now() {
         return Ok(axum::Json(nothing(why)));
     }
-    let now = if SENTENCES.running.load(Ordering::SeqCst) {
-        AiMemorySessionState::Question
-    } else {
-        AiMemorySessionState::Waiting
-    };
     let (db, _) = open_db(&state).await?;
-    Ok(axum::Json(left(&db, now).await?))
+    if SENTENCES.running.load(Ordering::SeqCst) {
+        return Ok(axum::Json(left(&db, AiMemorySessionState::Question).await?));
+    }
+    let mut now = left(&db, AiMemorySessionState::Waiting).await?;
+    // A page changed after its conversation left waits for one that says so.
+    let untold = checked().untold_count();
+    if untold > 0 {
+        now.pages += untold;
+        now.state = AiMemorySessionState::Waiting;
+    }
+    Ok(axum::Json(now))
 }
 
 /// POST /api/steep/sentences/next
@@ -175,8 +188,8 @@ pub async fn handle_next(
     if !answered && !SENTENCES.running.load(Ordering::SeqCst) {
         // A pass that ended after its conversation's last call: what it
         // changed is told before anything new is asked.
-        let untold = checked().untold();
         let now = left(&db, AiMemorySessionState::Unfinished).await?;
+        let untold = checked().untold();
         if now.state == AiMemorySessionState::Done || !untold.is_empty() {
             return Ok(axum::Json(SentenceCheck {
                 checked: untold,

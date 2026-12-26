@@ -281,8 +281,8 @@ wenlan steep in-chat off
 wenlan steep run
 ```
 
-With background work off, your next Claude Code or Codex conversation keeps your
-pages up to date, after your own request: it says which sentences a changed
+While automatic Steep does not update your pages, your next Claude Code or Codex
+conversation does, after your own request: it says which sentences a changed
 decision made wrong, and Wenlan changes only those. `in-chat off` stops that;
 `status` says how much waits.
 
@@ -2590,7 +2590,7 @@ wenlan steep disable [OPTIONS]
 
 #### `wenlan steep in-chat`
 
-With background work off, whether your Claude Code and Codex conversations keep your pages up to date.
+Whether your Claude Code and Codex conversations keep your pages up to date while automatic Steep does not.
 
 ```text
 wenlan steep in-chat [OPTIONS] <STATE>
