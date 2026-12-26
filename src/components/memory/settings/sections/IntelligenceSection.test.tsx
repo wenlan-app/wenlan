@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "../../../../i18n";
@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   setSourcePin: vi.fn(),
   getBackgroundAiEnabled: vi.fn(),
   setBackgroundAiEnabled: vi.fn(),
+  getPagesInChat: vi.fn(),
+  setPagesInChat: vi.fn(),
   listAgents: vi.fn(async () => []),
 }));
 vi.mock("../../../../lib/tauri", async (importOriginal) => {
@@ -92,6 +94,36 @@ describe("IntelligenceSection", () => {
     // Automatic by default, so the task rows under it render.
     mocks.getBackgroundAiEnabled.mockResolvedValue(true);
     mocks.setBackgroundAiEnabled.mockResolvedValue(undefined);
+    mocks.getPagesInChat.mockResolvedValue(true);
+    mocks.setPagesInChat.mockResolvedValue(undefined);
+  });
+
+  it("ux_hand_9: On demand, conversations keeping pages up to date is one switch", async () => {
+    mocks.getBackgroundAiEnabled.mockResolvedValue(false);
+    mocks.setPagesInChat.mockImplementation(async (on: boolean) => {
+      mocks.getPagesInChat.mockResolvedValue(on);
+    });
+    renderSection();
+
+    const name = "Chats keep pages up to date";
+    const toggle = await screen.findByRole("button", { name });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(toggle);
+    expect(mocks.setPagesInChat).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false"));
+  });
+
+  it("ux_hand_9: no such switch in Automatic, or with an older Wenlan", async () => {
+    renderSection();
+    expect(await screen.findByText("Everyday work")).toBeInTheDocument();
+    expect(mocks.getPagesInChat).not.toHaveBeenCalled();
+    cleanup();
+
+    mocks.getBackgroundAiEnabled.mockResolvedValue(false);
+    mocks.getPagesInChat.mockResolvedValue(null);
+    renderSection();
+    await waitFor(() => expect(mocks.getPagesInChat).toHaveBeenCalled());
+    expect(screen.queryByText("Chats keep pages up to date")).not.toBeInTheDocument();
   });
 
   it("offers steeping as two modes, never as an on/off switch", async () => {
