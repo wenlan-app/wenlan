@@ -2757,9 +2757,11 @@ jobs:
         run: python3 scripts/ci_test_plan.py run --suite core-integration --plan-json "$CI_TEST_PLAN"
       - name: Check eval_harness compiles (Linux)
         if: needs.detect-changes.outputs.core-integration-required == 'true'
-        # Check-only: the target is manual-only to run, but it must keep
-        # building or the eval scripts that invoke it rot silently.
-        run: cargo check -p wenlan-core --features eval-harness --test eval_harness
+        # Build-only: the target is manual-only to run, but it must keep
+        # building or the eval scripts that invoke it rot silently. The step
+        # above already built its dependencies, so build it on top of them:
+        # `cargo check` compiles all of them again (about 2 minutes).
+        run: cargo test --no-run -p wenlan-core --features eval-harness --test eval_harness
 
   # Build/smoke preflight for shipped release targets. Release-sensitive
   # ordinary PRs and main pushes prove the event-bounded matrix; CI-only main
