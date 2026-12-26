@@ -1,32 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { howIWorkPageTitle } from "./memory/skills/howIWorkModel";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  getBackgroundAiEnabled,
   getOpenIn,
-  getPageRevisions,
   globalShortcutStatus,
-  listNewMaterial,
   listNoteProposals,
   listPendingRevisions,
-  listShares,
-  listSetAsideMaterial,
   restartDaemon,
   type Page,
-  type ListPageRevisionsResponse,
-  type PageHistoryItem,
-  type SetAsideList,
-  type SharedStatus,
 } from "../lib/tauri";
 import { acceleratorLabel } from "../lib/windowChrome";
-import { useAskAiCommand } from "./memory/askAi/AskAiHint";
-import { historyItemLabel, isTextChange } from "./memory/page/historyItems";
-import { sharedWriter } from "./memory/sharing/sharing";
 import { isKnowledgePage, listAllActivePages } from "./memory/pages/listAllPages";
 import "./TrayPanel.css";
 
@@ -35,10 +22,6 @@ export const TRAY_PANEL_OPENED_EVENT = "tray-panel-opened";
 const TRAY_STATE_EVENT = "tray-state-changed";
 const RECENT_LIMIT = 3;
 const REVISION_LIMIT = 50;
-/** Upkeep can touch a few pages after the last real edit, so a few more than
- *  are shown are looked at. */
-const RECENT_READS = 12;
-
 export type TrayDaemonState = "starting" | "up" | "down";
 
 /** Where the main window goes; mirrors `tray_panel::TrayPanelTarget`. */
@@ -73,8 +56,8 @@ function useDaemonState(): TrayDaemonState {
 }
 
 /** "10:42" today, "Yesterday", or a short date. */
-function whenLabel(ms: number, now: Date, locale: string, yesterday: string): string {
-  const at = new Date(ms);
+function whenLabel(iso: string, now: Date, locale: string, yesterday: string): string {
+  const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   if (at.getTime() >= startOfToday) {
@@ -84,52 +67,12 @@ function whenLabel(ms: number, now: Date, locale: string, yesterday: string): st
   return at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
 }
 
-export interface RecentPage {
-  page: Page;
-  /** The change that made the page's current version, when history has it. */
-  change?: PageHistoryItem;
-  /** When, in ms. */
-  at: number;
-}
-
-type PageRevisions = Pick<ListPageRevisionsResponse, "current_version" | "history">;
-
-/** The change that made the page what it is now. History leaves some writes
- *  out, so an older entry never stands in for a missing newest one. */
-export function currentChange(revisions: PageRevisions | null): PageHistoryItem | undefined {
-  return revisions?.history?.find((item) =>
-    item.version === revisions.current_version && item.kind !== "source_update" && item.kind !== "archived");
-}
-
-/** The newest of the pages touched last. A refreshed summary moves
- *  `last_modified` without a new version, so a page goes by the time of its
- *  current version where history has it. */
-export async function recentPages(
-  pages: Page[],
-  revisionsOf: (pageId: string) => Promise<PageRevisions>,
-  limit = RECENT_LIMIT,
-): Promise<RecentPage[]> {
-  const touched = pages
+/** The most recently changed pages a person or Wenlan wrote. */
+export function recentPages(pages: Page[], limit = RECENT_LIMIT): Page[] {
+  return pages
     .filter(isKnowledgePage)
     .sort((a, b) => Date.parse(b.last_modified) - Date.parse(a.last_modified))
-    .slice(0, RECENT_READS);
-  const read = await Promise.all(touched.map(async (page) => {
-    const change = currentChange(await revisionsOf(page.id).catch(() => null));
-    const modified = Date.parse(page.last_modified);
-    return { page, change, at: change ? Math.min(change.at * 1000, modified) : modified };
-  }));
-  return read.sort((a, b) => b.at - a.at).slice(0, limit);
-}
-
-/** Who changed a page and how much, in the words page history uses. Null when
- *  nobody was recorded, so the row never guesses. */
-export function changeLine(change: PageHistoryItem | undefined, t: TFunction, shares?: readonly SharedStatus[]): string | null {
-  if (!change) return null;
-  const unnamedMember = /^shared_(person|ai):/.test(change.edited_by ?? "") && !sharedWriter(change.edited_by, shares, t);
-  if (change.kind === "restored" && unnamedMember) return t("pageHistory.restoredUnnamed");
-  const who = historyItemLabel(t, change, shares);
-  if (who === t("revisionLabel.writer.other")) return null;
-  return isTextChange(change) ? `${who} · ${t("trayPanel.sentences", { count: change.changed_sentences ?? 0 })}` : who;
+    .slice(0, limit);
 }
 
 /** Pages with an AI edit waiting for the user's yes or no. */
@@ -144,12 +87,6 @@ export function pagesWithPendingEdits(
 /** Vault notes with an AI change waiting for the user's yes or no. */
 export function notesWithPendingEdits(proposals: { source_id: string; path: string }[]): number {
   return new Set(proposals.map((item) => `${item.source_id}\n${item.path}`)).size;
-}
-
-/** Items Automatic tried and set aside. It leaves them alone until they change
- *  or something new sits beside them, so nothing is due on them now. */
-export function setAsideCount(list: SetAsideList | undefined): number {
-  return new Set((list?.groups ?? []).flatMap((group) => group.items.map((item) => item.item_id))).size;
 }
 
 function PageIcon() {
@@ -187,25 +124,13 @@ export default function TrayPanel() {
   const [now, setNow] = useState(() => new Date());
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const recent = useQuery({
-    queryKey: ["tray-panel", "recent"],
-    queryFn: async () => recentPages(await listAllActivePages(), (id) => getPageRevisions(id)),
-    enabled: up,
-  });
-  const shares = useQuery({ queryKey: ["tray-panel", "shares"], queryFn: listShares, enabled: up });
+  const pages = useQuery({ queryKey: ["tray-panel", "pages"], queryFn: listAllActivePages, enabled: up });
   const revisions = useQuery({
     queryKey: ["tray-panel", "revisions"],
     queryFn: () => listPendingRevisions(REVISION_LIMIT),
     enabled: up,
   });
   const noteProposals = useQuery({ queryKey: ["tray-panel", "note-proposals"], queryFn: () => listNoteProposals(), enabled: up });
-  const automatic = useQuery({ queryKey: ["tray-panel", "steep-mode"], queryFn: () => getBackgroundAiEnabled(), enabled: up });
-  const material = useQuery({ queryKey: ["tray-panel", "new-material"], queryFn: listNewMaterial, enabled: up });
-  const setAside = useQuery({
-    queryKey: ["tray-panel", "set-aside"],
-    queryFn: listSetAsideMaterial,
-    enabled: up && automatic.data === true,
-  });
 
   // Only the app holds global shortcuts. Under the background helper's icon
   // this read fails, and the panel shows no keys.
@@ -249,24 +174,9 @@ export default function TrayPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const recent = useMemo(() => recentPages(pages.data ?? []), [pages.data]);
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
-  const waiting = Math.max(0, (material.data?.total ?? 0) - (material.data?.held ?? 0));
-
-  // Worded for the AI tool the user last used; null until the tools are read.
-  const steepCommand = useAskAiCommand("steep");
-  let steepLine: string | null = null;
-  if (automatic.isSuccess && material.isSuccess) {
-    if (automatic.data) {
-      if (setAside.isSuccess) {
-        const open = Math.max(0, waiting - setAsideCount(setAside.data));
-        steepLine = open > 0 ? t("trayPanel.steepAutoWaiting", { count: open }) : t("trayPanel.steepAutoDone");
-      }
-    } else {
-      if (waiting === 0) steepLine = t("trayPanel.steepOnDemandDone");
-      else if (steepCommand !== null) steepLine = t("trayPanel.steepOnDemandReady", { count: waiting, command: steepCommand });
-    }
-  }
 
   const statusLabel = daemon === "up"
     ? t("trayPanel.running")
@@ -337,40 +247,30 @@ export default function TrayPanel() {
             </div>
           )}
 
-          {up && recent.isSuccess && (
+          {up && pages.isSuccess && (
             <div className="tray-panel-group">
               <div className="tray-panel-label">{t("trayPanel.recent")}</div>
-              {recent.data.length === 0 ? (
+              {recent.length === 0 ? (
                 <p className="tray-panel-quiet">{t("trayPanel.noPages")}</p>
               ) : (
-                recent.data.map(({ page, change, at }) => {
-                  const line = changeLine(change, t, shares.data);
-                  const lineId = `tray-panel-change-${page.id}`;
-                  return <button
+                recent.map((page) => (
+                  <button
                     key={page.id}
                     type="button"
                     className="tray-panel-row"
                     aria-label={t("trayPanel.openPage", { title: howIWorkPageTitle(page, t) })}
-                    aria-describedby={line ? lineId : undefined}
                     onClick={() => void openMain({ kind: "page", pageId: page.id })}
                   >
                     <PageIcon />
-                    <span className="tray-panel-row-text">
-                      <span className="tray-panel-row-head">
-                        <span className="tray-panel-row-title">{howIWorkPageTitle(page, t)}</span>
-                        <span className="tray-panel-row-meta">
-                          {whenLabel(at, now, i18n.language, t("trayPanel.yesterday"))}
-                        </span>
-                      </span>
-                      {line && <span id={lineId} className="tray-panel-row-change">{line}</span>}
+                    <span className="tray-panel-row-title">{howIWorkPageTitle(page, t)}</span>
+                    <span className="tray-panel-row-meta">
+                      {whenLabel(page.last_modified, now, i18n.language, t("trayPanel.yesterday"))}
                     </span>
-                  </button>;
-                })
+                  </button>
+                ))
               )}
             </div>
           )}
-
-          {steepLine && <p className="tray-panel-quiet tray-panel-steep" data-testid="tray-panel-steep">{steepLine}</p>}
         </>
       )}
 
