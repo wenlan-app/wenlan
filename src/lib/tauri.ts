@@ -3851,6 +3851,8 @@ export interface PageCitation {
   /** "verified" only after a model read the source and found the words that back the sentence. */
   status: "verified" | "unverified" | "unevaluated";
   scope: "sentence" | "paragraph";
+  /** The model that read the source. Absent when none did; "unread/…" when none could settle it. */
+  checked_by?: string;
 }
 
 /**

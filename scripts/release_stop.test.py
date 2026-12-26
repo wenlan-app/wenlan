@@ -70,18 +70,22 @@ class ReleaseStop(unittest.TestCase):
         self.commit("docs/a.md")
         self.assertFalse(self.decide()[0])
 
-    def test_the_merge_queue_step_fails_when_this_says_no(self):
+    def test_the_merge_queue_steps_fail_when_their_script_says_no(self):
         with open(os.path.join(HERE, "..", ".github", "workflows", "maintainer-gate.yml")) as f:
-            step = f.read().split("Stop a release that breaks a promise")[1].split("run: |\n")[1]
-        # GitHub's default shell, which has no pipefail. The script that runs is main's.
-        for body, code in (("import sys; sys.exit(1)", 1), ("print()", 0)):
-            os.makedirs("scripts", exist_ok=True)
-            with open("scripts/release_stop.py", "w") as f:
-                f.write(body + "  # ")
-            base = self.commit("scripts/release_stop.py")
-            head = self.commit("version.txt")
-            env = dict(os.environ, BASE=base, HEAD=head, RUNNER_TEMP=os.getcwd(), GITHUB_STEP_SUMMARY="summary")
-            self.assertEqual(subprocess.run(["bash", "-e", "-c", step], env=env, capture_output=True).returncode, code)
+            gate = f.read()
+        for name, script in (("Stop a release that breaks a promise", "scripts/release_stop.py"),
+                             ("Stop a release without recent macOS tests", "scripts/mac_tests_proof.py")):
+            step = gate.split(name)[1].split("run: |\n")[1].split("\n      #")[0].split("\n      - ")[0]
+            # GitHub's default shell, which has no pipefail. The script that runs is main's.
+            for body, code in (("import sys; sys.exit(1)", 1), ("print()", 0)):
+                os.makedirs("scripts", exist_ok=True)
+                with open(script, "w") as f:
+                    f.write(body + "  # ")
+                base = self.commit(script)
+                head = self.commit("version.txt")
+                env = dict(os.environ, BASE=base, HEAD=head, RUNNER_TEMP=os.getcwd(), GITHUB_STEP_SUMMARY="summary")
+                got = subprocess.run(["bash", "-e", "-c", step], env=env, capture_output=True)
+                self.assertEqual(got.returncode, code, (name, got.stderr))
 
     def test_the_newest_mark_decides_and_an_older_versions_does_not_count(self):
         self.marks[self.code] = [mark("success", GOOD), mark("failure", BAD, "2026-01-02T00:00:00Z")]
