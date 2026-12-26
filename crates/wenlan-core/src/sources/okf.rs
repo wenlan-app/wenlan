@@ -111,15 +111,12 @@ fn check_instructions_file(
 /// Strip a case-insensitive `.md` suffix, keeping the rest exactly as spelled.
 /// `None` when the string does not end in `.md`.
 fn strip_md_suffix_case_insensitive(s: &str) -> Option<String> {
-    if s.len() < 3 {
-        return None;
-    }
-    let (head, tail) = s.split_at(s.len() - 3);
-    if tail.eq_ignore_ascii_case(".md") {
-        Some(head.to_string())
-    } else {
-        None
-    }
+    let at = s.len().checked_sub(3)?;
+    // `get` is `None` when the third byte from the end is inside a letter;
+    // such a name cannot end in `.md`.
+    let tail = s.get(at..)?;
+    tail.eq_ignore_ascii_case(".md")
+        .then(|| s[..at].to_string())
 }
 
 /// Bundle-relative concept id: `abs_path` relative to `bundle_root`, with `/`
@@ -1233,6 +1230,18 @@ mod tests {
         assert_eq!(normalize_link_target("", "concepts/foo"), None);
     }
 
+    #[test]
+    fn normalize_link_target_refuses_non_ascii_names_without_md() {
+        // Each of these puts the third byte from the end inside a letter.
+        for target in ["🙂", "Москва", "章节2"] {
+            assert_eq!(normalize_link_target("", target), None, "{target}");
+        }
+        assert_eq!(
+            normalize_link_target("", "Москва.md"),
+            Some("Москва".to_string())
+        );
+    }
+
     // -----------------------------------------------------------------
     // Real fixture: concepts/okf-output.md
     // -----------------------------------------------------------------
@@ -1375,6 +1384,20 @@ mod tests {
             vec!["concepts/beta".to_string()],
             "the embed is an illustration, not a link between concepts"
         );
+    }
+
+    #[test]
+    fn a_link_to_a_non_ascii_name_without_md_does_not_stop_the_file() {
+        let root = std::path::Path::new("/bundle");
+        let abs = root.join("concepts/alpha.md");
+        let (concept, _) = parse_concept(
+            root,
+            &abs,
+            "---\ntype: concept\n---\n\n# Alpha\n\n\
+             See [the next part](章节2), [the city](Москва) and [Beta](beta.md).\n",
+        )
+        .expect("parses");
+        assert_eq!(concept.links, vec!["concepts/beta".to_string()]);
     }
 
     #[test]
