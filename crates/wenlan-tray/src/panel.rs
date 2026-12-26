@@ -41,6 +41,7 @@ pub enum Target {
     Review,
     Search,
     Memories,
+    Activity,
 }
 
 #[derive(Debug, PartialEq)]

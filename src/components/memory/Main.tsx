@@ -1451,6 +1451,7 @@ export default function Main({
     if (target.kind === "page") navigateTo({ kind: "page", pageId: target.pageId });
     else if (target.kind === "review") openReviewList();
     else if (target.kind === "memories") navigateTo({ kind: "settings", section: "memories" });
+    else if (target.kind === "activity") navigateTo({ kind: "activity" });
   };
   useEffect(() => {
     const unlisten = listen<TrayPanelTarget>("tray-panel-navigate", ({ payload }) => {

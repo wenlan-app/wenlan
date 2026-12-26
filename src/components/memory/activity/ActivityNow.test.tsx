@@ -38,6 +38,14 @@ beforeEach(async () => {
 });
 
 describe("ActivityNow", () => {
+  it("says how long pages stood still and what waits, beside what holds the work", async () => {
+    const since = new Date(2026, 11, 24, 12).getTime() / 1000;
+    renderNow(activity({ state: "waiting_for_idle", pages_stalled: { since, waiting: 82 } }));
+    expect(await screen.findByTestId("activity-now-stalled"))
+      .toHaveTextContent("No page has changed since Dec 24. 82 saved items are waiting for one.");
+    expect(screen.getByTestId("activity-now-waiting")).toHaveTextContent("Waiting for your computer to be idle.");
+  });
+
   it("does not call an unconfigured blocked system idle", async () => {
     renderNow(activity({
       state: "blocked",

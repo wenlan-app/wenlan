@@ -965,6 +965,8 @@ export interface ActivityResponse {
   everyday: ActivityRoute;
   synthesis: ActivityRoute;
   refinement: ActivityRefinement;
+  /** No page changed for a day while saved items wait. `since` in Unix seconds. */
+  pages_stalled?: { since: number; waiting: number } | null;
 }
 
 /** `/api/activity` as sent: a daemon from before `refinement` omits it. */

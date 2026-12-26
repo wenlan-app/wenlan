@@ -68,6 +68,7 @@ pub enum TrayPanelTarget {
     Review,
     Search,
     Memories,
+    Activity,
 }
 
 /// The daemon as the tray icon sees it.
@@ -246,6 +247,7 @@ fn browser_target(
         TrayPanelTarget::Review => Ok(Some(OpenTarget::Review)),
         TrayPanelTarget::Search => Ok(Some(OpenTarget::Search)),
         TrayPanelTarget::Memories => Ok(Some(OpenTarget::Memories)),
+        TrayPanelTarget::Activity => Ok(Some(OpenTarget::Activity)),
     }
 }
 

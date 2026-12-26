@@ -38,6 +38,7 @@ use crate::llm_provider::{LlmProvider, LlmRequest};
 use crate::prompts::PromptRegistry;
 use crate::read_scope::ReadScope;
 use crate::steep::SteepError;
+use wenlan_types::activity::ActivityPagesStalled;
 use wenlan_types::{SteepSetAsideGroup, SteepSetAsideItem, SteepSetAsideReason};
 
 /// The agent name the automatic writer's notes carry, as an on-demand
@@ -346,6 +347,40 @@ pub async fn set_aside_groups(
     groups.reverse();
     groups.sort_by_key(|group| std::cmp::Reverse(group.set_aside_at));
     Ok(groups)
+}
+
+/// How long pages may stand still with material waiting before the person is
+/// told. Background work waits for a quiet computer, so a busy day is normal.
+const STALLED_SECS: i64 = 24 * 60 * 60;
+
+/// Set when no page changed for [`STALLED_SECS`] while material Automatic has
+/// not tried waited at least as long. A library without pages is new, not
+/// stalled. Reads the material only when the pages did stand still.
+pub async fn pages_stalled(
+    db: &MemoryDB,
+    now: i64,
+) -> Result<Option<ActivityPagesStalled>, WenlanError> {
+    let cutoff = now - STALLED_SECS;
+    let Some(since) = db
+        .newest_page_change()
+        .await?
+        .filter(|since| *since <= cutoff)
+    else {
+        return Ok(None);
+    };
+    let record = load_set_aside(db).await?;
+    let waiting = new_material(db, &ReadScope::Global)
+        .await?
+        .iter()
+        .filter(|m| !m.item.held && m.item.last_modified <= cutoff)
+        .filter(|m| {
+            !record
+                .groups
+                .iter()
+                .any(|group| group.items.iter().any(|key| key.matches(m)))
+        })
+        .count() as u64;
+    Ok((waiting > 0).then_some(ActivityPagesStalled { since, waiting }))
 }
 
 /// Give back the set-aside items `item_ids` names that wait in `scope`, so

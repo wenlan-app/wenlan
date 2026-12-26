@@ -200,6 +200,21 @@ describe("TrayPanel", () => {
     expect(screen.queryByText(/saved today/)).toBeNull();
   });
 
+  it("says when no page changed for a day while saved items wait, with the way to see why", async () => {
+    const since = Date.now() / 1000 - 5 * 86_400;
+    serve({ ...quietDay, get_activity: { pages_stalled: { since, waiting: 82 } } });
+    const { unmount } = renderPanel();
+    expect((await screen.findByTestId("tray-panel-stalled")).textContent).toMatch(/^No page changes since \w+ \d+/);
+    fireEvent.click(screen.getByRole("button", { name: "See why" }));
+    expect(mockedInvoke).toHaveBeenCalledWith("tray_panel_open_main", { target: { kind: "activity" } });
+    unmount();
+
+    serve({ ...quietDay, get_activity: {} });
+    renderPanel();
+    await screen.findByText("Launch checklist");
+    expect(screen.queryByTestId("tray-panel-stalled")).toBeNull();
+  });
+
   it("opens a recent page in the main window", async () => {
     serve(quietDay);
     renderPanel();

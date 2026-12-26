@@ -2,11 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { howIWorkPageTitle } from "./memory/skills/howIWorkModel";
 import { Brain } from "@phosphor-icons/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  getActivity,
   getMemoryStats,
   getOpenIn,
   globalShortcutStatus,
@@ -33,7 +35,8 @@ export type TrayPanelTarget =
   | { kind: "page"; pageId: string }
   | { kind: "review" }
   | { kind: "search" }
-  | { kind: "memories" };
+  | { kind: "memories" }
+  | { kind: "activity" };
 
 const TRAY_STATE_BY_CODE: Record<number, TrayDaemonState> = { 0: "starting", 1: "up", 2: "down" };
 
@@ -68,6 +71,15 @@ function whenLabel(iso: string, now: Date, locale: string, yesterday: string): s
   if (at.getTime() >= Math.min(startOfToday, now.getTime() - 3_600_000)) return relativeMs(at.getTime(), locale);
   if (at.getTime() >= startOfToday - 86_400_000) return yesterday;
   return at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
+}
+
+/** "No page changes since yesterday", or since a date. */
+function stalledLabel(since: number, now: Date, locale: string, t: TFunction): string {
+  const at = new Date(since * 1000);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return at.getTime() >= startOfToday - 86_400_000
+    ? t("trayPanel.stalledSinceYesterday")
+    : t("trayPanel.stalledSince", { date: at.toLocaleDateString(locale, { month: "short", day: "numeric" }) });
 }
 
 /** The most recently changed pages a person or Wenlan wrote. */
@@ -129,6 +141,7 @@ export default function TrayPanel() {
 
   const pages = useQuery({ queryKey: ["tray-panel", "pages"], queryFn: listAllActivePages, enabled: up });
   const memories = useQuery({ queryKey: ["tray-panel", "memories"], queryFn: getMemoryStats, enabled: up });
+  const activity = useQuery({ queryKey: ["tray-panel", "activity"], queryFn: getActivity, enabled: up });
   const revisions = useQuery({
     queryKey: ["tray-panel", "revisions"],
     queryFn: () => listPendingRevisions(REVISION_LIMIT),
@@ -182,6 +195,7 @@ export default function TrayPanel() {
   }, []);
 
   const recent = useMemo(() => recentPages(pages.data ?? []), [pages.data]);
+  const stalled = activity.data?.pages_stalled;
   const savedToday = memories.data?.saved_today ?? 0;
   const pendingEdits = pagesWithPendingEdits(revisions.data ?? []);
   const noteEdits = notesWithPendingEdits(noteProposals.data ?? []);
@@ -253,6 +267,17 @@ export default function TrayPanel() {
                   {t("trayPanel.review")}
                 </button>
               </div>}
+            </div>
+          )}
+
+          {up && stalled && (
+            <div className="tray-panel-need" data-testid="tray-panel-stalled">
+              <span className="tray-panel-need-text">
+                {stalledLabel(stalled.since, now, i18n.language, t)}
+              </span>
+              <button type="button" className="tray-panel-need-action" onClick={() => void openMain({ kind: "activity" })}>
+                {t("trayPanel.seeWhy")}
+              </button>
             </div>
           )}
 

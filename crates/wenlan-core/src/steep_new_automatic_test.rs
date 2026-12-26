@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::{release_set_aside, set_aside_groups, write_one_new_page, NewPageOutcome};
+use super::{
+    pages_stalled, release_set_aside, set_aside_groups, write_one_new_page, NewPageOutcome,
+};
 use crate::db::code_basis_test::test_db;
 use crate::db::MemoryDB;
 use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
@@ -101,6 +103,21 @@ async fn question_row(db: &MemoryDB, id: &str, content: &str, at: i64) {
         "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source, is_open_question) \
          VALUES (?1, ?1, ?1, ?2, 0, 'text', 'fact', 'test', 'claude-code', ?3, ?3, 1, 'confirmed', 'memory', 1)",
         libsql::params![id, content, at],
+    )
+    .await
+    .unwrap();
+}
+
+/// The one page of a library, last changed at `at`.
+async fn page_changed_at(db: &MemoryDB, at: i64) {
+    let when = chrono::DateTime::from_timestamp(at, 0)
+        .unwrap()
+        .to_rfc3339();
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "INSERT OR REPLACE INTO pages (id, title, content, source_memory_ids, version, status, created_at, last_compiled, last_modified) \
+         VALUES ('page_stall', 'Tea', 'Tea.', '[]', 1, 'active', ?1, ?1, ?1)",
+        libsql::params![when],
     )
     .await
     .unwrap();
@@ -848,4 +865,40 @@ fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
     assert_eq!(parse("1, 2, 4"), Some(vec![1, 2, 4]));
     assert_eq!(parse("SOURCES: 9"), None);
     assert_eq!(parse("I would keep them all."), None);
+}
+
+/// The panel says pages stand still only after a day with none changed while
+/// material Automatic could write from waited as long.
+#[tokio::test]
+async fn pages_are_stalled_only_after_a_day_with_material_waiting() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let day = 24 * 60 * 60;
+    row(&db, "st_1", BREAD_1, "claude-code", now).await;
+    assert_eq!(pages_stalled(&db, now + 2 * day).await.unwrap(), None);
+
+    page_changed_at(&db, now).await;
+    // A busy day: nothing written yet, but not for a day.
+    assert_eq!(pages_stalled(&db, now + day - 60).await.unwrap(), None);
+    let stalled = pages_stalled(&db, now + day + 60).await.unwrap().unwrap();
+    assert_eq!((stalled.since, stalled.waiting), (now, 1));
+    // A page changed since: no longer stalled.
+    page_changed_at(&db, now + day).await;
+    assert_eq!(pages_stalled(&db, now + day + 60).await.unwrap(), None);
+}
+
+/// Old pages are fine while the only material is new or was set aside.
+#[tokio::test]
+async fn new_or_set_aside_material_is_not_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let day = 24 * 60 * 60;
+    page_changed_at(&db, now - 3 * day).await;
+    row(&db, "sn_1", BREAD_1, "claude-code", now).await;
+    row(&db, "sn_2", BREAD_2, "claude-code", now).await;
+    assert_eq!(pages_stalled(&db, now + 60).await.unwrap(), None);
+
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: sn_1, sn_2", "Bread is food.");
+    turn(&db, &model).await.unwrap();
+    assert_eq!(pages_stalled(&db, now + 2 * day).await.unwrap(), None);
 }

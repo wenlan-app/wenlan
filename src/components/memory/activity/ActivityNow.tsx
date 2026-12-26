@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Brain, Shapes, Check, Clock, WarningCircle, CircleNotch } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
@@ -91,12 +92,20 @@ const STATE_WORDS = {
   idle: "activityStatus.state.up_to_date",
 } as const;
 
+function stalledText(stalled: { since: number; waiting: number }, t: TFunction, locale: string): string {
+  return t("activityStatus.nowStalled", {
+    count: stalled.waiting,
+    date: new Date(stalled.since * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" }),
+  });
+}
+
 /** The same state in a few words, for a closed fold's line. */
 export function useActivityLine(): string | undefined {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data, isError } = useActivity();
   if (isError) return t("activityStatus.nowError");
   if (data === undefined) return undefined;
+  if (data.pages_stalled) return stalledText(data.pages_stalled, t, i18n.language);
   const summary = activitySummary(data);
   // Like the section, running work is said to run: an import's first steps need no model.
   const noModel = summary === "running" ? "none" : noModelUsable(data);
@@ -104,7 +113,7 @@ export function useActivityLine(): string | undefined {
 }
 
 export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenIntelligence?: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const query = useActivity();
 
   if (query.isPending && query.data === undefined) {
@@ -181,6 +190,11 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
           } as const)[summary])}
         </p>
 
+        {activity.pages_stalled && (
+          <p data-testid="activity-now-stalled">
+            {stalledText(activity.pages_stalled, t, i18n.language)}
+          </p>
+        )}
         {summary === "off" && onDemandPagesWaiting(activity) > 0 && (
           <p data-testid="activity-now-on-demand">{t("activityStatus.onDemandFinish")}</p>
         )}

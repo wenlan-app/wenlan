@@ -52,6 +52,10 @@ pub async fn handle_activity(
         .await?;
     let mut response = compose_activity(counts, &batches, &everyday, &synthesis);
     add_review_waiting(&mut response, &db, &state).await?;
+    if cfg.background_ai_enabled() {
+        let now = chrono::Utc::now().timestamp();
+        response.pages_stalled = wenlan_core::steep_new::pages_stalled(&db, now).await?;
+    }
     response.state = final_state(
         &response,
         &batches,
@@ -88,8 +92,9 @@ fn final_state(
 /// including whether a recent import's short priority window could still run.
 /// An unfinished import is not enough on its own: once that window ends or is
 /// held, its work waits like everything else. Before the first check (`None`)
-/// nothing is claimed. Every other state passes through: Blocked needs the
-/// user, and UpToDate has nothing to hold.
+/// nothing is claimed. Blocked passes through, as it needs the user. UpToDate
+/// waits only when pages stand still with material left (`pages_stalled`),
+/// which no step counts.
 ///
 /// `gated_work` is false when the only work in flight is the Embed catch-up,
 /// which the gate does not hold: it is really running, so it stays
@@ -100,7 +105,9 @@ fn held_until_idle(
     gated_work: bool,
 ) -> ActivityState {
     match state {
-        ActivityState::Organizing if gated_work && work_can_run == Some(false) => {
+        ActivityState::Organizing | ActivityState::UpToDate
+            if gated_work && work_can_run == Some(false) =>
+        {
             ActivityState::WaitingForIdle
         }
         other => other,
@@ -108,10 +115,11 @@ fn held_until_idle(
 }
 
 /// Whether any work the scheduler's gate holds is in flight: an unfinished
-/// import batch or a running step other than Embed. Embed runs on the
+/// import batch, material pages stand still on, or a running step other than Embed. Embed runs on the
 /// built-in embedder under a maintenance lease, outside the gate.
 fn gated_work_in_flight(response: &ActivityResponse, batches: &[ImportBatchStatus]) -> bool {
-    batches.iter().any(|batch| !batch.complete)
+    response.pages_stalled.is_some()
+        || batches.iter().any(|batch| !batch.complete)
         || response.assets.iter().any(|asset| {
             asset.steps.iter().any(|step| {
                 step.name != ActivityStepName::Embed && step.state == ActivityStepState::Running
@@ -497,6 +505,7 @@ pub(crate) fn compose_activity(
         everyday: everyday_route,
         synthesis: synthesis_route,
         refinement,
+        pages_stalled: None,
     }
 }
 
@@ -923,9 +932,10 @@ mod tests {
             (Organizing, Some(gate(false, true)), Organizing),
             // No check yet: claim nothing.
             (Organizing, None, Organizing),
-            // Only Steeping can wait; the other states say their own thing.
+            // Pages stand still with material left, though no step counts it.
+            (UpToDate, Some(gate(false, false)), WaitingForIdle),
+            // Blocked says its own thing.
             (Blocked, Some(gate(false, false)), Blocked),
-            (UpToDate, Some(gate(false, false)), UpToDate),
         ];
         for (state, gate, expected) in cases {
             let work_can_run = gate.as_ref().map(AmbientGateSnapshot::work_can_run);
@@ -935,6 +945,8 @@ mod tests {
                 "{state:?} gate={gate:?}"
             );
         }
+        // Nothing the gate holds: an up-to-date library stays so.
+        assert_eq!(held_until_idle(UpToDate, Some(false), false), UpToDate);
     }
 
     #[test]
