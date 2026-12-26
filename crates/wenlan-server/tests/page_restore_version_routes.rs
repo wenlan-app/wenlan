@@ -919,7 +919,9 @@ async fn an_ai_write_corrects_a_sentence_whose_source_is_in_another_space() {
     assert!(now.citations[0].historical && now.citations[0].status == "unevaluated");
     let summary = body["citations"].as_str().unwrap();
     assert!(
-        summary.starts_with("2 match their source, 0 do not, 2 not checked yet"),
+        summary.starts_with(
+            "2 share words with their source, 0 not confirmed by it, 2 not checked yet"
+        ),
         "{summary}"
     );
 
