@@ -9345,7 +9345,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Read this Space's approved How I work rules, with source page titles and rule ids. Call at the start of work and before choosing an approach. An empty result means this Space has no accepted rules or the feature is off.",
+        description = "Read this Space's approved How I work rules, with source page titles and rule ids. Call at the start of work and before choosing an approach. Call again when the active task or project changes, or the user or agent materially changes the goal or plan; pass the currently active Space, including the same Space after a task-only change. Routine steps do not need a refresh. An empty result means this Space has no accepted rules or the feature is off.",
         annotations(
             title = "Read Space rules",
             read_only_hint = true,
@@ -9910,7 +9910,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. Local stdio only.",
+        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. When the active task or project changes, or the user or agent materially changes the goal or plan, call read_when_needed again and follow the entries whose When conditions apply. Routine steps do not need a refresh. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -10732,15 +10732,15 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name; read the fitting one. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
+const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name; read the fitting one. When the active task or project changes, or the user or agent materially changes the goal or plan, refresh read_space_rules for the active Space and call read_personal_rules for read_when_needed; follow only matching When conditions. Routine steps do not trigger a refresh. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most
 /// [`OWNER_FIRST_LINE_MAX_CHARS`].
-pub(crate) const OWNER_RULES_FOLLOW_LINE: &str = "Follow the person's own working rules below for the whole session; if they are missing or cut off, or your context was summarized, call read_personal_rules.";
+pub(crate) const OWNER_RULES_FOLLOW_LINE: &str = "Follow these rules. If incomplete or summarized, call read_personal_rules. On material context changes, refresh read_space_rules and personal read_when_needed rules.";
 /// First line when the rules cannot ride along (the daemon failed, or they do
 /// not fit): the AI is sent to read them.
-pub(crate) const OWNER_RULES_READ_LINE: &str = "Before your first task, and again after your context is summarized, call read_personal_rules and follow the person's own working rules.";
+pub(crate) const OWNER_RULES_READ_LINE: &str = "Before a task, after task/project changes or a material plan change, and after your context is summarized, call read_space_rules and read_personal_rules.";
 /// Longest first line, from the Codex measurement above.
 #[cfg(test)]
 pub(crate) const OWNER_FIRST_LINE_MAX_CHARS: usize = 170;
@@ -11109,7 +11109,7 @@ impl ServerHandler for WenlanMcpServer {
                catch up. handoff writes it for the next session, only when asked (交接) or ~80% context.\n\
              - recall finds one specific thing (\"what's Alice's role?\", \"our auth decision\").\n\
              - get_page_sources shows what a page rests on.\n\
-             - read_space_rules: before your first task in a session, call read_space_rules once and follow it: the user said these once.\n\n\
+             - read_space_rules: before your first task, and when the active task or project changes or the user or agent materially changes the goal or plan, call read_space_rules for the active Space and read_personal_rules with read_when_needed. Follow current Space rules and personal When conditions that apply. A task-only change refreshes the same Space; routine steps do not.\n\n\
              BRIEF vs RECALL: brief is the Space-owned project snapshot; recall is a targeted lookup. \
              Brief reads never create or mutate state; handoff writes.\n\n\
              You set each capture's type and entity. When Steep runs automatically, \
@@ -11500,7 +11500,7 @@ mod tests {
     /// to read the working rules before its first task (real run: it chose
     /// npm although the user had said pnpm, and never called a Wenlan tool).
     #[test]
-    fn every_local_profile_says_to_read_the_working_rules_first() {
+    fn every_local_profile_reads_rules_at_task_start_and_refreshes_on_context_change() {
         for profile in [
             ToolProfile::Daily,
             ToolProfile::Plugin,
@@ -11512,8 +11512,13 @@ mod tests {
                     .instructions
                     .expect("instructions");
             assert!(
-                instructions
-                    .contains("before your first task in a session, call read_space_rules once"),
+                instructions.contains(
+                    "when the active task or project changes or the user or agent materially changes the goal or plan, call read_space_rules for the active Space and read_personal_rules with read_when_needed"
+                ),
+                "{profile:?}"
+            );
+            assert!(
+                instructions.contains("before your first task"),
                 "{profile:?}"
             );
         }

@@ -954,6 +954,7 @@ fn ux_skill_49_the_first_line_is_one_short_line() {
         assert!(line.chars().count() <= OWNER_FIRST_LINE_MAX_CHARS, "{line}");
         assert!(line.contains("read_personal_rules"));
         assert!(line.contains("summarized"));
+        assert!(line.contains("read_space_rules"));
     }
 }
 

@@ -1098,13 +1098,19 @@ and wait for evidence that people need them.
   reads them once (one try each, a few seconds at most) and lists them first in its
   instructions, as of that start, with each rule and the whole list capped;
   the instructions also say to call read_space_rules before the first task
-  for the current list. Each rule stays on one line and is shown whole or
+  for the current list. When the active task or project changes, or the user
+  or AI tool materially changes the goal or plan, the AI tool calls
+  read_space_rules again for the active Space; a task-only change refreshes
+  the same Space, and routine steps do not. It also rereads the personal
+  read_when_needed rules and follows only those whose When condition applies.
+  Refresh itself asks the person no question. Each rule stays on one line and is shown whole or
   left out and counted, never cut. Team and read-only
   connections get none. A running daemon with a large library still gets
   its rules in. Tests
   `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`,
   `startup_rules_wait_for_a_slow_daemon`,
-  `ux_chat_11_first_line_never_shows_part_of_a_rule`.
+  `ux_chat_11_first_line_never_shows_part_of_a_rule`,
+  `every_local_profile_reads_rules_at_task_start_and_refreshes_on_context_change`.
   原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
   2026-11-29 實機：真實資料副本上規則讀取要半秒多，原本一秒上限約每八次漏掉一次，放寬到五秒。
 - **UX-CHAT-12** `shipped` Every MCP connection advertises resources and the MCP
