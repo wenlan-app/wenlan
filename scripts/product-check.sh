@@ -137,8 +137,15 @@ step=""
 stop_step() {
   trap '' INT TERM
   kill -TERM -- "-$step" 2>/dev/null || true
+  # Half a minute to end by itself; what ignores that is killed, so that no daemon
+  # keeps its port and the EXIT trap still gets to remove the copy.
+  local n=0
+  while kill -0 -- "-$step" 2>/dev/null; do
+    ((n += 1))
+    ((n != 150)) || kill -KILL -- "-$step" 2>/dev/null || true
+    sleep 0.2
+  done
   wait "$step" 2>/dev/null || true
-  while kill -0 -- "-$step" 2>/dev/null; do sleep 0.2; done
   exit "$1"
 }
 run_step() {

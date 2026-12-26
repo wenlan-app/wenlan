@@ -1140,8 +1140,8 @@ cmd_try_stop() {
   say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
 }
 
-# Runs a command for at most SECONDS: then TERM, and a minute later KILL for it and
-# everything it started. A bare `alarm` does not stop gh, which ignores that signal.
+# Runs a command for at most SECONDS: then TERM, and a minute later KILL for its
+# process group. A bare `alarm` does not stop gh, which ignores that signal.
 limited() {
   /usr/bin/perl -e '
     my $most = shift; my $pid = fork; defined $pid or exit 125;
