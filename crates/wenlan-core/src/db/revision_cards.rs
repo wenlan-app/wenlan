@@ -156,8 +156,7 @@ impl MemoryDB {
             "SELECT 1 FROM memories
              WHERE supersedes = ?1 AND {OPEN_CARD_SQL}
                AND json_extract(structured_fields, '$.revision_kind') = ?2
-               AND (json_extract(structured_fields, '$.edited_by') = 're_distill'
-                 OR json_extract(structured_fields, '$.steep_sources') IS NOT NULL)
+               AND json_extract(structured_fields, '$.updates_outdated_page')
              LIMIT 1"
         );
         let err = |e: libsql::Error| WenlanError::VectorDb(format!("page_update_waits: {e}"));

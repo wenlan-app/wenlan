@@ -4842,8 +4842,8 @@ impl WenlanMcpServer {
                  not confirmed or edited. `content` is the part of the page that matched, cut \
                  short when `shortened` is true; read_page with the page's source_id reads all of \
                  it. `waiting_for_update: true` marks a page whose sources changed since it was \
-                 written, or with a sentence that waits for the user's answer, so it may be out \
-                 of date: trust a memory that disagrees with it, \
+                 written, or with a suggested correction that waits for the user's answer, so it \
+                 may be out of date: trust a memory that disagrees with it, \
                  whichever day is later. A page can also \
                  come along because a memory above is one of its sources.\n{}",
                 pages_json
@@ -7390,6 +7390,14 @@ impl WenlanMcpServer {
                                  answer for each on this page. Until then use recall and trust \
                                  the newer memory.",
                     }),
+                );
+            }
+            if page.update_waiting {
+                object.insert(
+                    "update_waiting".into(),
+                    "This page may be out of date: its sources changed, and a suggested update \
+                     waits for the user's answer. Until then use recall and trust the newer memory."
+                        .into(),
                 );
             }
             if !page.linked_changed.is_empty() {
@@ -17900,7 +17908,8 @@ mod tests {
                     basis_ref_json("page_c", "ok", 2, 2),
                 ],
                 "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}],
-                "sentences_waiting": ["The launch is in March."]
+                "sentences_waiting": ["The launch is in March."],
+                "update_waiting": true
             })))
             .mount(&mock)
             .await;
@@ -17924,6 +17933,10 @@ mod tests {
             value["sentences_waiting"]["sentences"],
             serde_json::json!(["The launch is in March."])
         );
+        assert!(value["update_waiting"]
+            .as_str()
+            .unwrap()
+            .contains("out of date"));
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

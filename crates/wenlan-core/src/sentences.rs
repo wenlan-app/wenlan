@@ -1034,14 +1034,20 @@ pub async fn sentences_waiting_if_read(db: &MemoryDB, page_id: &str) -> Vec<Stri
         })
 }
 
+/// Whether a suggested update of the whole page from its changed sources waits
+/// for the person's answer. One that can't be read counts as none.
+pub async fn update_waiting_if_read(db: &MemoryDB, page_id: &str) -> bool {
+    db.page_update_waits(page_id).await.unwrap_or_else(|error| {
+        log::warn!("[sentences] the suggested update of page {page_id} can't be read: {error}");
+        false
+    })
+}
+
 /// Whether the page still says something old because a suggestion waits for
 /// the person's answer: for one sentence, or for the whole page.
 pub(crate) async fn waits_for_an_answer(db: &MemoryDB, page_id: &str) -> bool {
-    let update = db.page_update_waits(page_id).await.unwrap_or_else(|error| {
-        log::warn!("[sentences] the suggested update of page {page_id} can't be read: {error}");
-        false
-    });
-    update || !sentences_waiting_if_read(db, page_id).await.is_empty()
+    update_waiting_if_read(db, page_id).await
+        || !sentences_waiting_if_read(db, page_id).await.is_empty()
 }
 
 /// Mark each such page hit as waiting (UX-FIND-10).

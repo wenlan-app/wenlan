@@ -155,7 +155,8 @@ if work:
         + " Once, as the last step of the user's first request, when only your answer is left to write, call "
         + ", then ".join(call for _, call, _ in work)
         + "; answer the question each returns, and call it again with your "
-        "answer; stop after three questions, the next conversation carries on. Write nothing to the user "
+        "answer; answer one question from each if the request was short, up to three from each if it was long, "
+        "the next conversation carries on. Write nothing to the user "
         "about it meanwhile. Then answer their request in full, with under it one short line that says "
         + ", and ".join(tell for _, _, tell in work)
         + ". Skip it if the user asks you not to.\n" + out

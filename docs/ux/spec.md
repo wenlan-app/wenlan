@@ -494,8 +494,8 @@ and wait for evidence that people need them.
   changed decision: the person's next Claude Code or Codex conversation does the
   check of UX-HAND-7 as the last step of the person's first request, before it
   writes the answer, so the answer comes once, with one line under it on what
-  changed, or nothing when nothing did. At most three questions, so the answer
-  is not held up long. It gets one question at a time, with the
+  changed, or nothing when nothing did. One page after a short request, at
+  most three after a long one, so the answer is not held up long. It gets one question at a time, with the
   decision and the sentences of one page. Wenlan writes the change, so the
   conversation can touch only a sentence it was shown, under the same rules for
   the person's own sentences, locked pages, shared Spaces and undo. One that
@@ -1548,13 +1548,14 @@ and wait for evidence that people need them.
   source it was written from changed or was removed, or because a
   suggestion to correct an outdated sentence, or to update the whole page from
   its changed sources, waits for your answer; an AI tool that reads the page is
-  told which sentence. AI tools are told to trust
+  told which sentence, or that the whole page waits. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
-  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered`,
+  `ux_find_10_a_page_waits_until_its_suggested_update_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 

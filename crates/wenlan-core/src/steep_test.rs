@@ -606,7 +606,7 @@ async fn a_human_edit_after_the_claim_refuses_the_commit() {
 }
 
 #[tokio::test]
-async fn a_note_the_user_wrote_becomes_a_revision_card() {
+async fn ux_find_10_a_page_waits_until_its_suggested_update_is_answered() {
     // Staging a revision card embeds it, so this one needs the embedder.
     let (db, _dir) = crate::db::tests::test_db().await;
     memory(&db, "mem_a", SRC_A).await;
@@ -1148,6 +1148,8 @@ async fn a_note_the_user_edited_gets_a_code_card_and_leaves_the_list_until_they_
     .await
     .unwrap();
     assert_eq!(done.outcome, "review_card");
+    // Its sources did not change, so no lookup calls it outdated (UX-FIND-10).
+    assert!(!crate::sentences::waits_for_an_answer(&db, "page_u").await);
     assert!(done.revision_card_id.is_some());
     assert_eq!(page(&db, "page_u").await.content, BODY);
     // The card settles nothing; the note just stops being offered.

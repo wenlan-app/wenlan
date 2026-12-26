@@ -594,6 +594,10 @@ fn stage_page_revision_card_inner<'a>(
             _ => None,
         };
         let replaces_open_card = open_card.is_some();
+        // Staging takes the outdated mark off the page, so the card keeps it;
+        // a card that replaces such a card stands for the same changed sources.
+        let updates_outdated_page =
+            page.stale_reason.is_some() || db.page_update_waits(&page.id).await?;
         let revision_card_id = format!(
             "mem_{}",
             uuid::Uuid::new_v4()
@@ -661,6 +665,9 @@ fn stage_page_revision_card_inner<'a>(
             // to replace) from one the person changed.
             "proposal_digest": crate::provenance::revision_content_digest(&stored_content),
         });
+        if updates_outdated_page {
+            structured["updates_outdated_page"] = serde_json::json!(true);
+        }
         if source_memory_ids.is_none() {
             structured["preserve_source_links"] = serde_json::json!(true);
         }
