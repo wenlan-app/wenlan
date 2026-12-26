@@ -390,6 +390,28 @@ pub async fn run_maintenance_stage_slice(
                     more = true;
                     retryable = true;
                 } else if let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) {
+                    // One whose sources were only replaced is never rewritten
+                    // whole (UX-HAND-7).
+                    if let Some(settled) = crate::refinery::settled_by_sentence(
+                        db,
+                        provider.as_ref(),
+                        &page,
+                        knowledge_path,
+                    )
+                    .await
+                    {
+                        result.stale_machine_refreshed = usize::from(settled.did_something());
+                        return Ok(MaintenanceSliceReport {
+                            stage,
+                            result,
+                            selected,
+                            progressed: true,
+                            more: true,
+                            retryable,
+                            paused,
+                            work,
+                        });
+                    }
                     // The write itself clears the staleness it settled, under
                     // the source revision read before generation; a mark that
                     // lands meanwhile survives for the next round.
