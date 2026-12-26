@@ -209,6 +209,12 @@ class ReleaseBuildTests(unittest.TestCase):
         jobs = [app_build(1, "macOS", "Notarize and staple the DMG")]
         self.assertFalse(classify(jobs, {}, release_try=1)[0])
 
+    def test_a_cancelled_job_that_had_a_machine_blocks_it(self):
+        notarizing = job(2, "Build macOS desktop app bundle", "cancelled", end="T19:40:00Z")
+        jobs = [starved(1, "Update Homebrew tap"), notarizing]
+        self.assertFalse(classify(jobs, {}, release_try=1)[0])
+        self.assertTrue(classify(jobs, {})[0])
+
     def test_a_failed_publishing_job_blocks_it(self):
         jobs = [app_build(1, "Linux", self.linux), job(2, "Publish to npm", "failure")]
         self.assertFalse(classify(jobs, {}, release_try=1)[0])

@@ -12,8 +12,8 @@ acquired by Runner of type hosted", and the run fails although no code ran.
   2026-12-23 to 2026-12-25 about half of the macOS jobs (150 of 288) got no
   runner, so two retries still left about one job in seven without a machine.
 - Release runs (publishing, on a release tag): also at most five times. 0.24.0, 0.24.1
-  and 0.24.2 each waited for someone to restart a macOS job that got no runner. A
-  publishing job is safe to run again (docs/RELEASING.md).
+  and 0.24.2 each waited for someone to restart a macOS job that got no runner. What
+  may run again is narrower, see below.
 - Merge-queue runs are not retried. The queue has already dropped the entry,
   and a PR this workflow puts back in the queue gets no CI run: GitHub starts
   no workflow for an event made with the workflow's own token, so the entry
@@ -30,8 +30,8 @@ Any job that ran and failed, or hit its own time limit, blocks the retry. A Rele
 run differs in two ways, because a second try must not submit to Apple or publish again:
 - A job whose runner died is retried only when it is a desktop app job that was still
   fetching or compiling. Up to there it has published and submitted nothing.
-- The first try is also retried when such a job failed by itself in that part (0.24.4:
-  the Linux packages, on a server error).
+- The first try is also retried when such a job failed by itself in that part, a time
+  limit included (0.24.4: the Linux packages, on a server error).
 A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (matrix fail-fast), not a failure of its own.
@@ -153,7 +153,7 @@ def classify(
         if conclusion == "cancelled" and not timed_out and first_starved:
             completed = _time(job.get("completed_at"))
             never_ran = not job.get("runner_name") and not job.get("steps")
-            if never_ran or (completed is not None and completed >= first_starved):
+            if never_ran or (not release_try and completed is not None and completed >= first_starved):
                 continue
         real.append(job.get("name", "?"))
     if real:
