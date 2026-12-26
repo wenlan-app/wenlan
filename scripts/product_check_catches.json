@@ -22,8 +22,8 @@
  {"date": "2026-12-25", "catch": "Sentences their source does not back were shown as checked", "check": "weak_source", "seen_red": "0.24.3"},
  {"date": "2026-12-25", "catch": "What the AI tools already remember was not read on a new install, and nothing said so", "check": "first_day", "seen_red": "0.24.3"},
  {"date": "2026-12-25", "catch": "Old decisions a newer one replaced were not marked as old", "check": null, "why": "The check covers a tool that says what it replaces; noticing it unprompted is not built yet."},
- {"date": "2026-12-26", "catch": "The menu bar said \"583 queued\" when only 82 saved items were waiting for a page", "check": null, "why": "The nightly check does not open the menu bar. The count is right since #2037 and has its own test (UX-QUIET-2)."},
- {"date": "2026-12-26", "catch": "No page had been written for almost a day, and the menu bar only said \"Running\"", "check": null, "why": "No screen says this yet. The menu bar line \"No page changes since yesterday\" is built for the release after 0.24.4."},
+ {"date": "2026-12-26", "catch": "The menu bar said \"583 queued\" when only 82 saved items were waiting for a page", "check": null, "why": "The nightly check does not open the menu bar. #2037 corrected the count, and #2040 then took that line out of the panel."},
+ {"date": "2026-12-26", "catch": "No page had been written for almost a day, and the menu bar only said \"Running\"", "check": null, "why": "No screen says this yet. The menu bar line \"No page changes since yesterday\" is built but not merged yet."},
  {"date": "2026-12-26", "catch": "The new menu bar panel was hard to read: two lines a page, a bare \"00:03\", and Quick capture that looked like a second search box", "check": null, "why": "A look question on a screen the nightly check does not open. The simpler panel has its own test (UX-ACT-7)."},
  {"date": "2026-12-26", "catch": "The text of our listing in Claude's plugin directory was out of date", "check": null, "why": "Not part of the installed Wenlan: the listing is text we send to the directory. Nothing compares it with the README yet."}
 ]
