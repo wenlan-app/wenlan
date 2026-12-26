@@ -986,14 +986,20 @@ async fn a_model_that_never_answers_is_a_stall_and_its_items_come_back() {
     let late = look_through(&db, now, 9).await;
     let seen = pages_stalled(&db, late).await.unwrap().unwrap();
     assert_eq!((seen.waiting, seen.failed), (0, 3));
-    // It answers again, though what is new is too short for a page.
+    // It answers again, and one text fails: that is one failure, not four.
+    row(&db, "na_a", BREAD_1, "claude-code", now + 4).await;
+    row(&db, "na_b", BREAD_2, "claude-code", now + 4).await;
+    turn(&db, &Scripted::new("TOPIC: Bread\nITEMS: na_a, na_b", "")).await;
+    let late = look_through(&db, late, 9).await;
+    assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
+    // The same when what is new is too short for a page.
     row(&db, "na_short", "A short line.", "claude-code", now + 5).await;
     turn(&db, &Scripted::new("I am not sure.", BODY)).await;
     let later = look_through(&db, late, 9).await;
     assert_eq!(pages_stalled(&db, later).await.unwrap(), None);
-    // A new item brings the others back.
+    // A new item brings the others back, the long one too.
     row(&db, "na_new", BREAD_2, "claude-code", now + 9).await;
-    let model = Scripted::new("TOPIC: Sourdough\nITEMS: na_0, na_new", BODY);
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: na_2, na_new", BODY);
     let done = turn(&db, &model).await.unwrap();
     assert!(matches!(done.outcome, NewPageOutcome::Written { .. }));
 }

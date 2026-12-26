@@ -283,8 +283,8 @@ async fn store_set_aside(db: &MemoryDB, record: &SetAsideRecord) -> Result<(), W
 }
 
 /// Set `items` aside. `unread`: the writer never answered which of them belong
-/// together, so unless it wrote a text later in the turn, nothing is known about
-/// them and they are not called too short.
+/// together, so unless it wrote a text later in the turn they are not called
+/// too short and come back with the next new item.
 async fn remember_failed(
     db: &MemoryDB,
     name: &str,
