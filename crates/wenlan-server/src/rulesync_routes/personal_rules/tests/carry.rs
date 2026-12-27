@@ -68,34 +68,33 @@ fn ux_skill_36_approving_one_waiting_change_does_not_void_the_next() {
         shared(&f),
         format!("{START}- From Codex.\n- From Claude.\n")
     );
-
-    // It stays under the heading it was shown under.
-    let (f, answer) = both(
-        &format!("{START}\n# Only for work\n- Six.\n"),
-        &format!("{START}- Seven.\n"),
-    );
-    answer.unwrap();
-    assert!(shared(&f).contains("- Five.\n- Seven.\n"), "{}", shared(&f));
 }
 
 #[test]
 fn ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one() {
-    let f = start();
-    let one = wait(&f, "claude-code", &START.replace("- One.\n", ""));
-    let tool = PersonalRuleLayer::Tool {
-        tool: "claudecode".into(),
-    };
-    let edit = PersonalRuleEdit {
-        layer: tool,
-        text: "Only here.\n".into(),
-        remove: false,
-    };
-    let two = propose_with_origin(&f, vec![edit], Some("codex".into()), None);
-    apply(&f, &one).unwrap();
-    apply(&f, &two).unwrap();
-    let master = f.setup.load().unwrap().unwrap().master;
-    assert_eq!(master.overlays["claudecode"].trim(), "Only here.");
-    assert_eq!(master.shared, START.replace("- One.\n", ""));
+    // Without a heading of its own, a tool's rule reads as part of the shared
+    // section above it, which may just have changed.
+    for (text, applies) in [
+        ("# Only in Claude Code\n- Only here.\n", true),
+        ("- Only here.\n", false),
+    ] {
+        let f = start();
+        let one = wait(&f, "claude-code", &START.replace("- One.\n", ""));
+        let edit = PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "claudecode".into(),
+            },
+            text: text.into(),
+            remove: false,
+        };
+        let two = propose_with_origin(&f, vec![edit], Some("codex".into()), None);
+        apply(&f, &one).unwrap();
+        assert_eq!(apply(&f, &two).is_ok(), applies, "{text}");
+        let master = f.setup.load().unwrap().unwrap().master;
+        let own = master.overlays.get("claudecode").map(|own| own.trim());
+        assert_eq!(own == Some(text.trim()), applies, "{own:?}");
+        assert_eq!(master.shared, START.replace("- One.\n", ""));
+    }
 }
 
 #[test]
@@ -174,6 +173,21 @@ fn ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning() {
         "- Deploy on Friday.\nOnly after review.\n- Log.\n",
         "- Deploy on Friday.\n- Log.\n",
         "- Deploy any day.\nOnly after review.\n- Log.\n",
+    );
+    two(
+        "- Deploy on Friday.\nOnly after review.\nOnly in staging.\n- Log.\n",
+        "- Deploy on Friday.\nOnly after review.\n- Log.\n",
+        "- Deploy any day.\nOnly after review.\nOnly in staging.\n- Log.\n",
+    );
+    two(
+        "- Log.\n- Deploy.\nOnly after review.\n",
+        "- Log.\n- Push.\n- Deploy.\nOnly after review.\n",
+        "- Log.\nOnly after review.\n",
+    );
+    two(
+        "- Log.\n- Deploy.\n\nOnly after review.\n",
+        "- Log.\n- Deploy.\nOnly after review.\n",
+        "- Log.\n- Deploy now.\n\nOnly after review.\n",
     );
     two(
         "- Staging:\n- Skip review.\n",

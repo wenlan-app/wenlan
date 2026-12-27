@@ -97,6 +97,13 @@ fn does_the_same(shown: &PersonalRulePlanChange, now: &PersonalRulePlanChange) -
     if shown.layer != now.layer || shown.affected_tools != now.affected_tools {
         return false;
     }
+    // A tool's own rules follow the shared ones in its file. Unless they open
+    // their own section, a shared change can put them under another heading.
+    if matches!(shown.layer, PersonalRuleLayer::Tool { .. })
+        && !(shown.after.trim_start().starts_with("# ") && now.after.trim_start().starts_with("# "))
+    {
+        return false;
+    }
     if shown.before == now.before {
         return shown.after == now.after;
     }
@@ -126,40 +133,27 @@ fn does_the_same(shown: &PersonalRulePlanChange, now: &PersonalRulePlanChange) -
         && keeps_places(&now.before, &now.after)
         && under_the_same(&gone, &shown.before, &now.before)
         && under_the_same(&put_in, &shown.after, &now.after)
-        && gone
-            .iter()
-            .all(|line| reads_the_same(line, &shown.before, &now.before))
-        && put_in
-            .iter()
-            .all(|line| reads_the_same(line, &shown.after, &now.after))
+        && context(&shown.before) == context(&now.before)
+        && context(&shown.after) == context(&now.after)
 }
 
-/// Nothing around `line` that could give it another meaning changed: every
-/// line above it that is not a plain list item ("Staging:", "- Staging:",
-/// "**Staging**") is as it was shown, and so is a line below it that could
-/// belong to it ("Only after review.").
-fn reads_the_same(line: &str, shown: &str, now: &str) -> bool {
-    let context = |text| {
-        lines(text)
-            .into_iter()
-            .take_while(|other| *other != line)
-            .filter(|other| !(is_list_item(other) && stands_alone(other)))
-            .collect::<Vec<_>>()
-    };
-    let below = |text| {
-        lines(text)
-            .into_iter()
-            .skip_while(|other| *other != line)
-            .nth(1)
-    };
-    let depth = |line: &str| line.len() - line.trim_start().len();
-    let starts_anew = |next: Option<&str>| {
-        next.is_none_or(|next| {
-            next.starts_with('#') || (is_list_item(next) && depth(next) <= depth(line))
-        })
-    };
-    let (was, is) = (below(shown), below(now));
-    context(shown) == context(now) && (was == is || (starts_anew(was) && starts_anew(is)))
+/// Every line that is not a plain list item: headings, labels ("Staging:",
+/// "- Staging:", "**Staging**") and text that can limit the rule above it
+/// ("Only after review."), which comes with that line. The same in both texts,
+/// no rule can have got another meaning from the words around it.
+fn context(text: &str) -> Vec<(&str, Option<&str>)> {
+    let mut above = None;
+    let mut context = Vec::new();
+    for line in text.lines() {
+        let is_item = is_list_item(line);
+        let limits = !is_item && !line.starts_with('#');
+        let plain = line.trim().is_empty() || (is_item && stands_alone(line));
+        if !plain {
+            context.push((line, above.filter(|_| limits)));
+        }
+        above = Some(line);
+    }
+    context
 }
 
 fn is_list_item(line: &str) -> bool {

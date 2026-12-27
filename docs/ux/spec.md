@@ -4386,7 +4386,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   rule change is put onto today's rules when it still takes out, adds and
   rewords exactly the lines the person was shown, in the same places, under the
   same headings and labels and for the same tools, and every other line keeps
-  its place;
+  its place (a tool's own rules must open with their own heading, since the
+  shared rules stand above them in its file);
   otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
