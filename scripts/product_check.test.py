@@ -222,6 +222,25 @@ class PageTest(unittest.TestCase):
                 _, data = self.page(out, expect="fresh", posted=True)
                 self.assertEqual(data["worse"], worse)
 
+    def test_a_night_too_busy_to_write_a_page_is_not_worse(self):
+        with tempfile.TemporaryDirectory() as nights:
+            out = os.path.join(nights, "1")
+            os.mkdir(out)
+            write_run(out, "fresh", background_page=pc.TRUE)
+            self.page(out, expect="fresh", posted=True)
+            for summary, worse in (("Not tried: the background waits while the computer is in use", []),
+                                   ("The check itself failed: no daemon", ["background-page"])):
+                now = {"background_page": {"status": pc.UNCHECKED, "summary": summary}}
+                self.assertEqual(pc.got_worse([{"setup": "fresh", "journeys": now}], os.path.join(nights, "2")), worse)
+
+    def test_only_a_background_that_says_it_waits_was_busy(self):
+        busy = lambda grouped, gates: pc.was_busy("background_page", dict(zip(("status", "summary"), pc.no_page(grouped, gates))))
+        self.assertTrue(busy(False, {1: False, 2: False}))
+        self.assertTrue(busy(False, {1: False, 2: True, 3: True}))
+        self.assertFalse(busy(False, {1: False, 2: True, 3: True, 4: True}))  # had its chances
+        self.assertFalse(busy(False, {}))  # a scheduler that stopped says nothing
+        self.assertFalse(busy(True, {1: False}))
+
     def test_a_busy_answer_is_tried_once_more(self):
         s = pc.Setup.__new__(pc.Setup)
         s.cli, s.env, s.home = "wenlan", {}, "/"
@@ -269,6 +288,12 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1], {"your-setup": {"keys": partly}}), ([], []))
         self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1],
                                {"your-setup": {"keys": {"status": pc.TRUE}}}), (["keys"], []))
+        # The background waits while the computer is in use: no result stops nothing, a lost page does.
+        busy = dict(unchecked, summary="Not tried: the background waits while the computer is in use")
+        self.assertEqual(stops(runs(fresh={"background_page": busy}), runs()), ([], []))
+        failed = dict(unchecked, summary="The check itself failed: no daemon")
+        self.assertEqual(stops(runs(fresh={"background_page": failed}), runs()), ([], ["background-page"]))
+        self.assertEqual(stops(runs(fresh={"background_page": {"status": pc.NOT_YET}}), runs()), (["background-page"], []))
         # A web-only past problem belongs to no promise.
         self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
 

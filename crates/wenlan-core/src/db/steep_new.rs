@@ -43,7 +43,6 @@ fn unpaged_where(legacy_param: &str) -> String {
            AND {live} \
            AND {not_superseded} \
            AND {reviewed} \
-           AND m.is_open_question = 0 \
            AND m.source_id NOT IN (SELECT value FROM json_each({legacy_param})) \
            AND m.source_id NOT LIKE 'merged_%' \
            AND m.source_id NOT LIKE 'recap_%' \
@@ -62,7 +61,7 @@ fn unpaged_where(legacy_param: &str) -> String {
 
 // History is read once per selection batch, including records for memories
 // that have since been superseded or forgotten. Undo affects only its night.
-async fn legacy_questions(conn: &libsql::Connection) -> Result<String, WenlanError> {
+pub(super) async fn legacy_questions(conn: &libsql::Connection) -> Result<String, WenlanError> {
     let mut rows = conn
         .query(
             "SELECT seq, \

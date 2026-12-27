@@ -713,7 +713,8 @@ and wait for evidence that people need them.
   citations as they were, and only what it changed is checked against its
   sources. A page most of whose citations don't match their source can be
   corrected too, as long as the change leaves no more of them unmatched than
-  before and every source the page cites can be read; those stay marked. A
+  before, keeps at least one that matches if there was one, and every source
+  the page cites can be read; those stay marked. A
   changed sentence citing an unreadable source is
   still refused, and so is a page citing a source too long to read in full. One
   case is let through: the page already has that source, it is saved in another Space, the
@@ -777,6 +778,9 @@ and wait for evidence that people need them.
   confirmed" also needs a second reading that names what is wrong; without
   one the sentence stays "not checked yet". Test
   `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
+  The page's own "Not checked" goes away once an AI has read the source of every
+  citation, also when Steep runs only on demand. Test
+  `leaves out Not checked once every source was read (UX-WHO-11)`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
@@ -1552,6 +1556,17 @@ and wait for evidence that people need them.
   `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
+- **UX-FIND-11** `shipped` What you only asked or left open is not a fact or a
+  decision. A lookup marks it as an open question, in your AI tools and in the
+  terminal, and so does reading that memory whole; the reminder with your
+  prompt leaves it out, and Wenlan writes no page from it. Two open questions Wenlan merges
+  are still one, those kept before the mark existed get it too, and one you
+  rewrite yourself is what you say, no longer a question. Tests
+  `ux_find_11_a_question_the_person_asked_comes_back_as_one`,
+  `ux_find_11_recall_says_which_memory_is_only_a_question`,
+  `ux_find_11_a_merge_of_two_open_questions_stays_open`,
+  `ux_find_11_open_points_from_older_versions_are_marked_once` and
+  `ux_find_11_a_title_says_it_is_only_a_question`.
 
 ## Activity
 
@@ -5674,7 +5689,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and an AI tool is told the command to pass on. What was there is kept, and the
   receipt names the command that undoes it. Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
-  and so does a tool that was turned off. That goes back only in an undo, or
+  and so does a tool that was turned off, or whose notes Wenlan was told not to
+  read; memories from those notes that the backup holds come back with it.
+  Those settings go back only in an undo, or
   when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
@@ -5683,6 +5700,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
+  `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,

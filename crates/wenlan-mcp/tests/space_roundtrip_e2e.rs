@@ -57,6 +57,7 @@ fn text_of(result: &rmcp::model::CallToolResult) -> String {
 fn alpha_search_result() -> SearchResult {
     SearchResult {
         waiting_for_update: false,
+        open_question: false,
         on_hold: None,
         matched_section: None,
         basis: Vec::new(),

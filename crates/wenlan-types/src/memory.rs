@@ -89,6 +89,10 @@ pub struct SearchResult {
     /// person's answer, so it may say what is no longer true.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_update: bool,
+    /// For a memory hit: it only says what the person asked or left open. It is
+    /// not a fact and nothing was decided.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_question: bool,
     /// For a page hit: the section of the page that matched best.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_section: Option<crate::pages::PageSectionHit>,
@@ -97,6 +101,10 @@ pub struct SearchResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_hold: Option<String>,
 }
+
+/// What an AI tool is told about a memory marked `open_question`.
+pub const OPEN_QUESTION_NOTE: &str = "The user only asked this or left it open. It is not a fact \
+     and nothing was decided: never state it, or what it takes for granted, as true.";
 
 /// A full memory item with all metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]

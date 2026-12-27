@@ -65,8 +65,14 @@ impl MemoryDB {
             // Typed in the app: kept as the person's own writing.
             metadata.insert("capture_source".to_string(), "manual".to_string());
         }
-        if flag("is_open_question") && source == "memory" {
-            metadata.insert("_wenlan_is_open_question".to_string(), "true".to_string());
+        if source == "memory" {
+            // One the person rewrote on another computer is no longer a
+            // question here. The same words without the mark come from a
+            // computer that has not marked it yet.
+            let asked = flag("is_open_question");
+            if asked || !self.is_worded(&file.id, &file.text).await? {
+                metadata.insert("_wenlan_is_open_question".to_string(), asked.to_string());
+            }
         }
         let title = file
             .title

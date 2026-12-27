@@ -1631,10 +1631,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -1748,10 +1749,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -1834,10 +1836,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -1890,10 +1893,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -2071,10 +2075,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -2471,10 +2476,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -2708,10 +2714,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -3195,10 +3202,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
@@ -3318,10 +3326,11 @@ jobs:
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
+        timeout-minutes: 3
         uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
         with:
           tool: cargo-nextest
-      # A failed download retries from nextest's own release; a second
+      # A failed or stuck download retries from nextest's own release; a second
       # failure still fails the job.
       - name: Install cargo-nextest (retry)
         if: steps.nextest-install.outcome == 'failure'
