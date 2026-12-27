@@ -9950,7 +9950,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person says yes here or by `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person answers in a box here, or `told` says where. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -9985,6 +9985,13 @@ impl WenlanMcpServer {
             if let Some(answer) = answer {
                 let (Ok(words) | Err(words)) = answer;
                 tell_the_answer(&mut result, words, applied);
+            } else if let (false, Some(told)) = (applied, &plan.told) {
+                // Told only that it waits, AI tools say "just say yes here".
+                let told =
+                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
+                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+                    map.insert("told".into(), told.into());
+                }
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10380,6 +10387,8 @@ fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
         map.insert("told".into(), words.into());
         if applied {
             map.insert("applied".into(), true.into());
+            // It asks for the change to be sent again, and the person said yes.
+            map.remove("warning");
         }
     }
     result.content.push(ContentBlock::text(words));
