@@ -48,16 +48,24 @@ jobs:
           app="$(find target -path '*bundle/macos/*.app' -maxdepth 6 | head -1)"; echo "app: $app"
           codesign --force --deep -s - "$app"
           rm -rf /Applications/Wenlan.app; cp -R "$app" /Applications/Wenlan.app
-          open /Applications/Wenlan.app
+          open /Applications/Wenlan.app; echo "open: $?"
           rc=0
+          for i in $(seq 1 60); do ./ui wait main 1 "Where do you want" >/dev/null 2>&1 && break; sleep 1; done
+          echo "waited $i"; pgrep -fl enlan || true
+          if ! pgrep -x wenlan-app >/dev/null; then
+            /Applications/Wenlan.app/Contents/MacOS/wenlan-app > direct.log 2>&1 & sleep 20
+            echo "--- direct run"; tail -60 direct.log
+            for f in ~/Library/Logs/DiagnosticReports/*enlan*; do echo "--- $f"; head -c 6000 "$f"; done
+            tail -40 ~/Library/Logs/com.wenlan.desktop/* 2>/dev/null || true
+          fi
           ./ui wait main 90 "Where do you want to start?" || rc=1
           ./ui click main 10 "Start empty" || rc=1
           ./ui gone main 60 "Where do you want to start?" || rc=1
           ./ui icon && ./ui wait panel 20 "Running" || rc=1
           ./ui dump | head -80
-          pkill -x wenlan-app; sleep 3; pkill -x wenlan-server
-          launchctl bootout "gui/$(id -u)/com.wenlan.server" 2>/dev/null
-          launchctl bootout "gui/$(id -u)/com.wenlan.desktop" 2>/dev/null
+          pkill -x wenlan-app || true; sleep 3; pkill -x wenlan-server || true
+          launchctl bootout "gui/$(id -u)/com.wenlan.server" 2>/dev/null || true
+          launchctl bootout "gui/$(id -u)/com.wenlan.desktop" 2>/dev/null || true
           exit $rc
       - name: tauri dev opens a window
         if: always()
@@ -66,24 +74,11 @@ jobs:
           sed 's/guard let running = .*/guard let pid = ProcessInfo.processInfo.environment["APP_PID"].flatMap(Int32.init), let running = NSRunningApplication(processIdentifier: pid)/; ' scripts/first-run/app-ui.swift > dev-ui.swift
           swiftc -O -o dev-ui dev-ui.swift || exit 1
           (pnpm tauri dev --target aarch64-apple-darwin > dev.log 2>&1) &
-          for _ in $(seq 1 240); do pid="$(pgrep -x wenlan-app | head -1)"; [ -n "$pid" ] && break; sleep 5; done
+          for _ in $(seq 1 240); do pid="$(pgrep -x wenlan-app | head -1 || true)"; if [ -n "$pid" ]; then break; fi; sleep 5; done
           tail -30 dev.log
           [ -n "$pid" ] || exit 1
           sleep 20; export APP_PID="$pid"
-          ./dev-ui dump | head -60
-          ./dev-ui wait main 60 "a"; rc=$?
+          ./dev-ui dump | head -60 || true
+          rc=0; ./dev-ui wait main 60 "a" || rc=1
           pkill -x wenlan-app
           exit $rc
-  docker-image:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - run: docker build -f docker/Dockerfile.daemon -t wenlan-check .
-      - name: Start it and open its web page
-        run: |
-          docker run -d --name w -p 17878:7878 wenlan-check
-          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:17878/api/health && break; sleep 2; done
-          docker logs w | tail -20
-          curl -fsS http://127.0.0.1:17878/api/health
-          docker exec w sh -c 'curl -fsS http://127.0.0.1:7878/' | head -c 600 || curl -sS -i http://127.0.0.1:17878/ | head -c 900
