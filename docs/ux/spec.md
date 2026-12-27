@@ -5880,6 +5880,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-14** `shipped` The person's own order of the sidebar (UX-FIND-4)
+  comes along with the library: Spaces, folders, what is under More, and the
+  folders inside a folder. The newest order to reach the library wins, whole. A
+  Space that has not arrived yet takes its place when it does, and a computer
+  where nothing was ever moved changes nothing elsewhere.
+  原文：「I should be able to drag and move around, right? Like my own order, not just A to Z.」（2026-12-27）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 
 ## History
 

@@ -64,6 +64,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 28 | Alex asks an AI tool whether the library is synced | It can say which repository the library is in and what is wrong, and cannot change it | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 | 29 | Alex signs in and never set a name | People they share with see the name from GitHub | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
+| 31 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_14_an_order_made_on_one_computer_shows_on_the_other` |
 
 ## Where it falls short today
 
@@ -78,8 +79,12 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   and Windows were not tried. The library was tried only with a stand-in for
   GitHub.
 - With the library, pages, memories, rules and skills come along, but not those of
-  a Space or page you share on its own, nor a linked notes folder's. Settings
-  stay on each computer, and so do the files you imported.
+  a Space or page you share on its own, nor a linked notes folder's. Settings,
+  stars and page looks stay on each computer, and so do the files you imported.
+- The order of the sidebar comes along whole: when two computers both moved
+  something, the order that reached the library last stays, and a computer that
+  joins takes the library's. It names your Spaces and folders, also those you
+  share on their own.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible
