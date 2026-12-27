@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.24.5](https://github.com/wenlan-app/wenlan/compare/v0.24.4...v0.24.5) (2026-12-27)
+
+
+### Features
+
+* **steep:** let chats correct pages beside an on-device page model ([#2084](https://github.com/wenlan-app/wenlan/issues/2084)) ([5bdb8fc](https://github.com/wenlan-app/wenlan/commit/5bdb8fc7e2be950948c98fcc688f48169545e8c4))
+* **tray:** say when no page has changed for a day, and why ([#2075](https://github.com/wenlan-app/wenlan/issues/2075)) ([7ff7e5e](https://github.com/wenlan-app/wenlan/commit/7ff7e5e61cdd82eb80f27cf6ef11e650960e0bff))
+
+
+### Bug Fixes
+
+* a brief one AI writes to another is not your decision ([#2054](https://github.com/wenlan-app/wenlan/issues/2054)) ([54cc109](https://github.com/wenlan-app/wenlan/commit/54cc10946828294dc789bba1ec34f98f8171e4cb))
+* a question you only asked comes back as a question ([#2056](https://github.com/wenlan-app/wenlan/issues/2056)) ([1352f34](https://github.com/wenlan-app/wenlan/commit/1352f34bf76c75e347b011d3385b42a0522b079f))
+* an edit can't take the last backed sentence off a weak page ([#2060](https://github.com/wenlan-app/wenlan/issues/2060)) ([89baa4b](https://github.com/wenlan-app/wenlan/commit/89baa4b015b8c490d3485a07de4162459818ae1a))
+* **app:** show Chinese PDFs that don't bring their own font ([#2051](https://github.com/wenlan-app/wenlan/issues/2051)) ([dd6b60c](https://github.com/wenlan-app/wenlan/commit/dd6b60c96c0120fbd521c81b786c571410bbd948))
+* **backup:** going back to a backup keeps AI tools' notes turned off ([#2053](https://github.com/wenlan-app/wenlan/issues/2053)) ([14df195](https://github.com/wenlan-app/wenlan/commit/14df1954d5ea3d5952ee8beba79b9814d80ad5a8))
+* **ci:** retry the Linux packaging tools before the long build ([#2078](https://github.com/wenlan-app/wenlan/issues/2078)) ([4315790](https://github.com/wenlan-app/wenlan/commit/431579065f284bcff69330a08f17766be9b32b77))
+* **deps:** move packages with security advisories to fixed versions ([ea20846](https://github.com/wenlan-app/wenlan/commit/ea208469ac488cf3d8c74dc298b4d15961dae6ef))
+* **docker:** build the image from source again ([#2088](https://github.com/wenlan-app/wenlan/issues/2088)) ([ccaf2db](https://github.com/wenlan-app/wenlan/commit/ccaf2db2f85c2689d0ae25315c2885273895d6c9))
+* drop Not checked from a page once an AI has read all its sources ([#2048](https://github.com/wenlan-app/wenlan/issues/2048)) ([19a82ba](https://github.com/wenlan-app/wenlan/commit/19a82baec470cca5e2aa6a06f0bd144aefe14272))
+* **settings:** say that chats and AI tools' memories leave the computer ([#2090](https://github.com/wenlan-app/wenlan/issues/2090)) ([58190cf](https://github.com/wenlan-app/wenlan/commit/58190cfa651d47e1bd517153122128a1dbe60c23))
+* the in-chat check runs before the answer, and corrected sentences keep their source ([#2073](https://github.com/wenlan-app/wenlan/issues/2073)) ([dc26be9](https://github.com/wenlan-app/wenlan/commit/dc26be9b5e1886da38f48cf21c0f50592d19a22b))
+* **vault:** a note with a Git conflict waits until it is settled ([#2072](https://github.com/wenlan-app/wenlan/issues/2072)) ([74ed2a5](https://github.com/wenlan-app/wenlan/commit/74ed2a597f095e713aa508a3b3f8e494e041b821))
+* **vault:** a vault on two computers no longer makes each note two pages ([#2079](https://github.com/wenlan-app/wenlan/issues/2079)) ([ffdda4e](https://github.com/wenlan-app/wenlan/commit/ffdda4efd611d311498077d061d445f34ba26343))
+
 ## [0.24.4](https://github.com/wenlan-app/wenlan/compare/v0.24.3...v0.24.4) (2026-12-26)
 
 

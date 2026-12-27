@@ -206,7 +206,12 @@ struct Kept {
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
 enum Held<Content = Vec<u8>> {
     /// Only this tool had it; Wenlan did not hold it.
-    Local { tool: String },
+    Local {
+        tool: String,
+        /// The folder was on the skip list, so Undo leaves it out again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        left_out: bool,
+    },
     /// Wenlan had taken it in: what it held, so Undo can hold it again.
     Adopted {
         skills: Vec<AdoptedSkill<Content>>,
@@ -418,7 +423,10 @@ fn map_held<From, To>(
 ) -> Result<Held<To>> {
     let map = &mut map;
     Ok(match held {
-        Held::Local { tool } => Held::Local { tool: tool.clone() },
+        Held::Local { tool, left_out } => Held::Local {
+            tool: tool.clone(),
+            left_out: *left_out,
+        },
         Held::Adopted {
             skills,
             delivered,
@@ -545,7 +553,7 @@ fn tool_name(id: &str) -> &str {
 
 fn holder<Content>(held: &Held<Content>) -> String {
     match held {
-        Held::Local { tool } => tool_name(tool).to_owned(),
+        Held::Local { tool, .. } => tool_name(tool).to_owned(),
         Held::Adopted { .. } => "Wenlan".to_owned(),
     }
 }
@@ -1943,6 +1951,9 @@ impl Setup {
             include_shared,
             name,
         )?;
+        let folders: Vec<PathBuf> = found.iter().map(|found| found.folder.clone()).collect();
+        let skipped = rulesync_registry::ignored_skill_folders(&self.data)?;
+        let left_out = folders.iter().any(|folder| skipped.contains(folder));
         let id = new_id();
         let area = area(&id)?;
         let removed = Removed {
@@ -1952,6 +1963,7 @@ impl Setup {
             name: name.to_owned(),
             held: Held::Local {
                 tool: found[0].target.id.to_owned(),
+                left_out,
             },
             copies: found
                 .iter()
@@ -1973,8 +1985,14 @@ impl Setup {
         }
         let held = Held::Local {
             tool: found[0].target.id.to_owned(),
+            left_out,
         };
         self.set_aside_all(&root, &home, &removed, &held)?;
+        // The copy is gone, so a later skill of this name may use its place.
+        // The removal is done either way, so a failure here is not its failure.
+        if let Err(error) = rulesync_registry::take_back_kept_copies(&self.data, &folders) {
+            tracing::warn!(error = %format!("{error:#}"), "A removed copy's place stays left out");
+        }
         Ok(Some(SkillRemoveResponse {
             removed: name.to_owned(),
             undo_id: Some(removed.id),
@@ -2385,6 +2403,60 @@ impl Setup {
         }))
     }
 
+    /// A skill Wenlan installed or saved is being removed, and the person's
+    /// tools may hold their own copy under its name. That copy stays where it
+    /// is and no sync gives it to the other tools, or removing the skill would
+    /// put it in every tool. Returns the tools that hold one. Called before
+    /// the removal, so no sync in between shares the copy, and again once the
+    /// tools' folders are as they were before Wenlan wrote in them.
+    pub(super) fn leave_own_copies(&self, name: &str) -> Result<Vec<String>> {
+        if !self.data.try_exists()? {
+            return Ok(Vec::new());
+        }
+        let _lock = self.lock()?;
+        let Some(mut manifest) = self.load()?.filter(|manifest| manifest.adopted) else {
+            return Ok(Vec::new());
+        };
+        let taken_in: BTreeSet<String> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == name)
+            .flat_map(|skill| skill.locations.keys().cloned())
+            .collect();
+        let is_taken_in = manifest
+            .master
+            .skills
+            .iter()
+            .any(|skill| skill.name == name);
+        let mut own = Vec::new();
+        let mut not_held = Vec::new();
+        for found in holders(&self.home_files()?, name) {
+            match manifest.delivered.get(&found.folder).map(|at| &at.kind) {
+                None => not_held.push((found.folder, found.target.tool)),
+                Some(Kind::Skill | Kind::Directory) if is_taken_in => {}
+                // Wenlan's own copy, or a team's.
+                Some(_) => continue,
+            }
+            own.push(found.target.id);
+        }
+        rulesync_registry::leave_kept_copies(&self.home, &self.data, name, &not_held)?;
+        let everywhere = self
+            .share_targets(&manifest)
+            .iter()
+            .all(|target| taken_in.contains(target.id));
+        if is_taken_in && !everywhere && manifest.skill_keep_only.insert(name.to_owned()) {
+            self.save(&manifest)?;
+        }
+        Ok(tool_names(own))
+    }
+
+    /// After [`Self::leave_own_copies`] found no folder: a skill Wenlan also
+    /// took in, whose folders are all gone, is no longer held either.
+    pub(super) fn drop_taken_in_without_folders(&self, name: &str) -> Result<()> {
+        self.remove_adopted_skill(name, false, Some(&[])).map(drop)
+    }
+
     /// Undo of a removal: every folder back as it was, and a skill Wenlan
     /// had taken in is held again.
     pub(crate) fn undo_removed_skill(&self, id: &str) -> Result<SkillUpdateTaken> {
@@ -2663,6 +2735,22 @@ impl Setup {
             }
         }
         self.hold_again(manifest, &held)?;
+        // Undoing the skill's own removal first may have put it back in
+        // Wenlan's hands; its folder is then Wenlan's to keep current.
+        let held_again = self.load()?.is_some_and(|manifest| {
+            let mut skills = manifest.master.skills.iter();
+            skills.any(|skill| skill.name == removed.name)
+        });
+        if matches!(held, Held::Local { left_out: true, .. }) && !held_again {
+            let folders: Vec<_> = removed
+                .copies
+                .iter()
+                .filter_map(|copy| {
+                    personal_target(&copy.tool).map(|target| (copy.folder.clone(), target.tool))
+                })
+                .collect();
+            rulesync_registry::leave_kept_copies(&self.home, &self.data, &removed.name, &folders)?;
+        }
         let warning = if warnings.is_empty() {
             None
         } else {
@@ -4118,6 +4206,7 @@ mod tests {
             residual: false,
             held: Held::Local {
                 tool: "musecode".into(),
+                left_out: false,
             },
             copies: vec![Copy {
                 tool: "musecode".into(),
