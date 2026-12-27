@@ -517,11 +517,23 @@ and wait for evidence that people need them.
   Codex conversation correct them as in UX-HAND-9: "Let chats correct pages" in
   Settings, under the AI chosen for pages, or `wenlan steep in-chat on`. Both
   say, before and after it is turned on, that the pages those chats check go to
-  Anthropic or OpenAI, and Settings no longer says that everything stays on
-  this computer. It is apart from the switch of UX-HAND-9: a yes given with no
+  Anthropic or OpenAI. It is apart from the switch of UX-HAND-9: a yes given with no
   AI of one's own does not count here. Test
   `ux_hand_10: beside a model of their own, chats correct pages only once switched on, and the screen says where the text goes`.
   選擇："Add a switch, off at first"（2026-12-26 23:22Z，問題：May Claude Code and Codex correct pages when the background AI runs on-device?）；原文："Off by default for the users but on for me"（2026-12-26 23:22Z）
+- **UX-HAND-11** `shipped` With automatic Steep on, Settings says that Wenlan
+  can send your Claude Code and Codex chats and memories, and some of your
+  pages, to Anthropic or OpenAI, whatever AI is chosen for everyday work and
+  pages. It never says that everything stays on this computer. Test
+  `UX-HAND-11: says chats, memories and pages can leave even when every job runs on this computer`.
+- **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
+  only adds text: a short passage that cites that memory, after the paragraph it
+  fits best. Every sentence, heading and source mark the page had stays as it
+  was, whichever AI writes. The passage is in the memory's language. A memory the page already covers changes nothing,
+  and an answer the memory does not back is not used. A newer decision that
+  contradicts a sentence is UX-HAND-7's work. Tests
+  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` and
+  `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home
 
@@ -4772,7 +4784,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   unchanged, into its own private data folder, and Undo moves it back. Once
   removed, the tab closes the way a doc's tab does and its Back entry goes,
   the tile leaves the list at once, Recent no longer lists it, and the list
-  says "Removed forget · Undo" ("Removed forget. A changed copy stays in Muse
+  says "Removed forget · Undo" ("Removed forget. Your own copy stays in Muse
   Code." when a tool's copy the person had changed was left where it is).
   Undo puts back what Wenlan took away and the tile returns when the list is
   read again; the line stays for 14 days, then Wenlan deletes the folders it
@@ -4781,7 +4793,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Before any Remove, Wenlan names the exact source folders it will take; if
   one is `~/.agents/skills/<name>`, it says tools reading that shared folder
   will lose the skill, and the Undo line lists every folder it took. It removes
-  only if the folders still match that question. 原文：從共用技能資料夾移除前，先說清楚資料夾和會受影響的工具。
+  only if the folders still match that question. A tool may hold the
+  person's own copy under the name of a skill Wenlan installed or saved.
+  Removing the skill never gives that copy to another tool: it stays where
+  it is, and the answer names the tools that hold it. In the terminal,
+  `wenlan skills remove <name>` then asks about those copies in the same run,
+  naming each folder, and removes them with Undo ("My own copy is put back
+  and shared to every tool instead of removing it", Qi-Xuan, 2026-12-26).
+  原文：從共用技能資料夾移除前，先說清楚資料夾和會受影響的工具。
   A tab whose skill is no longer held (removed, renamed) says so in one line
   with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter

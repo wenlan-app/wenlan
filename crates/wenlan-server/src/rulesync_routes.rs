@@ -90,6 +90,8 @@ mod skill_asks_tests;
 mod skill_flow_tests;
 mod skill_remove;
 #[cfg(test)]
+mod skill_remove_own_copy_tests;
+#[cfg(test)]
 mod skill_twin_tests;
 pub(crate) use skill_remove::is_skill_name;
 pub(crate) use skill_remove::validate_expected_skill_folders;
@@ -2707,6 +2709,49 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     )
 }
 
+/// Before a skill Wenlan installed or saved is removed: the person's own
+/// copies of that name stay in their tools (UX-SKILL-42).
+pub(crate) fn leave_own_copies(name: &str) -> Result<()> {
+    Setup::system()?.leave_own_copies(name).map(drop)
+}
+
+/// The sync that takes a removed skill out of the tools. Returns the tools
+/// that still hold the person's own copy; no other tool gets it.
+pub(crate) fn sync_removed_skill(name: &str) -> Result<Vec<String>> {
+    let setup = Setup::system()?;
+    let session = RenderSession::new(&setup.binary);
+    sync_removed_skill_in(
+        &setup,
+        name,
+        |renderer, skills| setup.render_skills(&session, renderer, skills),
+        auto_share_after_sync,
+    )
+}
+
+fn sync_removed_skill_in(
+    setup: &Setup,
+    name: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    auto_share: impl FnOnce() -> Result<()>,
+) -> Result<Vec<String>> {
+    let mut own = Ok(Vec::new());
+    sync_registry_in(setup, render, || {
+        own = setup.leave_own_copies(name);
+        // Without the marks the share would give the copy to every tool.
+        if own.is_ok() {
+            auto_share()?;
+        }
+        Ok(())
+    })?;
+    let own = own?;
+    // A copy Wenlan wrote and the person edited is still in its tool: the
+    // caller reports it, so nothing is dropped yet.
+    if own.is_empty() && registry_pending_paths_in(setup, name)?.is_empty() {
+        setup.drop_taken_in_without_folders(name)?;
+    }
+    Ok(own)
+}
+
 /// Whether a tool's copy of a skill folder is exactly what Wenlan delivered
 /// there: every delivered file unchanged and nothing added.
 pub(crate) fn skill_copy_matches_delivery(setup: &Setup, folder: &Path) -> Result<bool> {
@@ -2966,7 +3011,10 @@ pub(crate) fn registry_delivery_status(name: &str) -> Result<(Vec<PathBuf>, Vec<
 }
 
 pub(crate) fn registry_pending_paths(name: &str) -> Result<Vec<PathBuf>> {
-    let setup = Setup::system()?;
+    registry_pending_paths_in(&Setup::system()?, name)
+}
+
+fn registry_pending_paths_in(setup: &Setup, name: &str) -> Result<Vec<PathBuf>> {
     if !setup.data.join("personal.json").is_file() {
         return Ok(Vec::new());
     }
@@ -5196,6 +5244,40 @@ impl Setup {
                 self.save(manifest)?;
             }
             return Ok(Vec::new());
+        }
+        if !restoring && !adopting {
+            for op in &operations {
+                if op.desired == Snapshot::Absent
+                    || !matches!(
+                        op.kind.as_ref(),
+                        Some(
+                            Kind::Skill
+                                | Kind::RegistrySkill { .. }
+                                | Kind::RegistryDirectory { .. }
+                                | Kind::RegistryAssetDirectory { .. }
+                                | Kind::TeamSkill { .. }
+                        )
+                    )
+                {
+                    continue;
+                }
+                for target in PERSONAL_TARGETS {
+                    for skills_root in target.skill_roots() {
+                        let skills_root = Path::new(skills_root);
+                        if let Ok(relative) = op.path.strip_prefix(skills_root) {
+                            if let Some(std::path::Component::Normal(name)) =
+                                relative.components().next()
+                            {
+                                share::forget_empty_skill_backups(
+                                    root,
+                                    manifest,
+                                    &skills_root.join(name),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
         // Skill approvals include their parents. Restore creates only the
         // directories explicitly recorded as removed by a managed delivery.

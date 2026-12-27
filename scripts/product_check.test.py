@@ -109,6 +109,22 @@ class ProductInventoryTest(unittest.TestCase):
         self.data["tools"].remove("claudecode")
         self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
 
+    def test_a_newer_copy_is_tried_on_a_skill_wenlan_can_hold(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.home, self.root, self.review_items = home, os.path.realpath(home), lambda: []
+            for name in ("a-large-one", "small-one"):
+                for tool in (".claude", ".agents"):
+                    os.makedirs(os.path.join(home, tool, "skills", name))
+                    with open(os.path.join(home, tool, "skills", name, "SKILL.md"), "w") as f:
+                        f.write("Same words.\n")
+            self.scan = [{"name": "a-large-one", "tooLarge": True}, {"name": "small-one", "tooLarge": False}]
+            with mock.patch.object(pc, "spreads", lambda s, stale: ([], False)):
+                status, _, proof = pc.differ_skill(self)
+            self.assertEqual(status, pc.TRUE)
+            self.assertIn("skill `small-one`", proof[0])
+            with open(os.path.join(home, ".agents", "skills", "a-large-one", "SKILL.md")) as f:
+                self.assertEqual(f.read(), "Same words.\n")
+
     def test_equal_or_rising_counts_can_hide_the_wrong_skills(self):
         self.shared["delivered"] = ["codexcli"]
         self.data["skills"].append(dict(self.shared, name="other", delivered=["claudecode"]))
@@ -301,6 +317,11 @@ class PageTest(unittest.TestCase):
         self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))
         self.assertEqual(pc.release_mark(["keys"], ["asks"], "v1.0.0"),
                          (False, "1 worse: keys; 1 not checked: asks since v1.0.0"))
+        self.assertEqual(pc.release_mark([], [], "v1.0.0", screens=False),
+                         (True, "nothing worse (no screen looked at) since v1.0.0"))
+        run = {"journeys": {"keys": {"status": pc.TRUE}, "web_back_once": {"status": pc.UNCHECKED}}}
+        self.assertFalse(pc.screens_seen([run]))
+        self.assertTrue(pc.screens_seen([run, {"journeys": {"web_back_once": {"status": pc.PARTLY}}}]))
         many = ["a-long-line-id-%d" % i for i in range(12)]
         texts = {pc.release_mark(many[:11] + [x], [], "v1.0.0")[1] for x in many[10:]}
         self.assertEqual(len(texts), 2)

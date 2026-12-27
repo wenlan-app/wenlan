@@ -2099,7 +2099,7 @@ fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
         );
     }
     let mut out = format!("{}\n", super::receipt::text(vec![item]));
-    if removed.undo_id.is_none() && removed.folders.is_empty() {
+    if removed.undo_id.is_none() && removed.folders.is_empty() && removed.kept.is_empty() {
         out.push_str("Your own folders were left alone.\n");
     }
     if !removed.folders.is_empty() {
@@ -2110,7 +2110,7 @@ fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
     }
     if !removed.kept.is_empty() {
         out.push_str(&format!(
-            "A copy you changed was kept in {}.\n",
+            "Your own copy is still in {}.\n",
             tool_names(&removed.kept)
         ));
     }
@@ -2288,6 +2288,88 @@ async fn remove(
                 .with_context(|| format!("Wenlan does not know a tool called {}.", one_line(tool)))
         })
         .transpose()?;
+    let Some(removed) = remove_once(client, format, quiet, name, tool).await? else {
+        println!("Nothing was removed.");
+        return Ok(());
+    };
+    if tool.is_none() && !removed.kept.is_empty() {
+        remove_kept_copies(client, format, quiet, name, &removed.kept).await?;
+    }
+    Ok(())
+}
+
+/// The person's own copies a removal left in their tools: ask about them
+/// here, so taking a skill out everywhere is one command. One Wenlan had also
+/// taken in goes first, from every tool it is in; then any other copy, tool
+/// by tool. The skill is already removed, so a copy Wenlan won't take is said
+/// and the next one is asked about.
+async fn remove_kept_copies(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    name: &str,
+    kept: &[String],
+) -> Result<()> {
+    let taken_in = client
+        .held_skills_as_person()
+        .await?
+        .skills
+        .iter()
+        .any(|skill| skill.name == name);
+    if taken_in {
+        println!();
+        if remove_once(client, format, quiet, name, None)
+            .await?
+            .is_none()
+        {
+            println!("{}", copy_stays(name, None));
+            return Ok(());
+        }
+    }
+    for tool in kept.iter().filter_map(|tool| named_skill_tool(tool)) {
+        match client
+            .preview_remove_skill_as_person(name, Some(tool.id))
+            .await
+        {
+            Ok(preview) if preview.folders.is_empty() => continue,
+            Ok(_) => {}
+            Err(error) => {
+                println!("\n{error:#}");
+                continue;
+            }
+        }
+        println!();
+        match remove_once(client, format, quiet, name, Some(tool)).await {
+            Ok(Some(_)) => {}
+            Ok(None) => println!("{}", copy_stays(name, Some(tool))),
+            Err(error) => println!("{error:#}"),
+        }
+    }
+    Ok(())
+}
+
+/// Said when the person keeps a copy, with the command that removes it later.
+fn copy_stays(name: &str, tool: Option<&PersonalTarget>) -> String {
+    let name = one_line(name);
+    match tool {
+        Some(tool) => format!(
+            "It stays in {}. To remove it later: wenlan skills remove {name} --tool {}",
+            tool.tool.display_name(),
+            tool.agent
+        ),
+        None => format!("It stays where it is. To remove it later: wenlan skills remove {name}"),
+    }
+}
+
+/// Names what goes and from where, asks, then removes. `None` when the
+/// person said no.
+async fn remove_once(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    name: &str,
+    tool: Option<&'static PersonalTarget>,
+) -> Result<Option<SkillRemoveResponse>> {
     let held = client.list_skills().await?;
     let row = tool
         .is_none()
@@ -2353,8 +2435,7 @@ async fn remove(
         &mut std::io::stdout(),
         &plan.question,
     )? {
-        println!("Nothing was removed.");
-        return Ok(());
+        return Ok(None);
     }
     let removed = client
         .remove_skill_as_person(
@@ -2366,7 +2447,8 @@ async fn remove(
         .await?;
     show(format, quiet, &removed, |v| {
         removed_for_a_person(v, client.base_url())
-    })
+    })?;
+    Ok(Some(removed))
 }
 
 /// `wenlan rules`: read the rules, or save and remove one of your own.
@@ -4195,8 +4277,25 @@ mod tests {
             "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n\
              \x20\x20/home/me/.agents/skills/forget\n\
              \x20\x20/home/me/.codex/skills/forget\n\
-             A copy you changed was kept in Claude Code and Cursor.\n"
+             Your own copy is still in Claude Code and Cursor.\n"
                 .replace("CODE", &code)
+        );
+        // A skill Wenlan saved, over a copy the person already had.
+        let own = SkillRemoveResponse {
+            undo_id: None,
+            kept: vec!["Claude Code".into()],
+            folders: vec!["/home/me/.cursor/skills/forget".into()],
+            ..removed.clone()
+        };
+        assert_eq!(
+            removed_for_a_person(&own, "http://127.0.0.1:7878"),
+            "Wenlan · skill removed\n\"forget\"\nRemoved from:\n\
+             \x20\x20/home/me/.cursor/skills/forget\n\
+             Your own copy is still in Claude Code.\n"
+        );
+        assert_eq!(
+            copy_stays("forget", named_skill_tool("Claude Code")),
+            "It stays in Claude Code. To remove it later: wenlan skills remove forget --tool claude-code"
         );
         let tool_only = SkillRemoveResponse {
             kept: Vec::new(),
