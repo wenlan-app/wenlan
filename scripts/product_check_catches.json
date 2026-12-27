@@ -5,7 +5,7 @@
  {"date": "2026-12-08", "catch": "Two back arrows on one screen", "check": "web_back_once", "seen_red": "put back by hand"},
  {"date": "2026-12-08", "catch": "High-contrast borders louder than the screens around them", "check": null, "why": "A look question: Astra notes it nightly under \"Look and wording\", which is not pass or fail."},
  {"date": "2026-12-08", "catch": "Director desk missing open PRs", "check": null, "why": "Not part of Wenlan: the desk is a status page the leads keep."},
- {"date": "2026-12-09", "catch": "A skill's copies in two tools shown as mirror cards instead of one", "check": "differ_skill"},
+ {"date": "2026-12-09", "catch": "A skill's copies in two tools shown as mirror cards instead of one", "check": "differ_skill", "seen_red": "put back by hand"},
  {"date": "2026-12-09", "catch": "A removed skill still delivered to the tools", "check": null, "why": "Removing a skill needs your own yes, which the check must never give."},
  {"date": "2026-12-09", "catch": "Only 3 of 38 skills reached every tool", "check": "every_tool", "seen_red": "put back by hand"},
  {"date": "2026-12-09", "catch": "The same thing shown twice on one screen (from your 12-09 list)", "check": "web_shown_once", "seen_red": "put back by hand"},
@@ -18,13 +18,18 @@
  {"date": "2026-12-12", "catch": "Sidebar icons of different sizes, and Recent rows with a type word instead of their icon", "check": "web_sidebar_even", "seen_red": "0.23.0"},
  {"date": "2026-12-12", "catch": "Skills and Rules totals shown twice (in the title and on the All chip)", "check": "web_counts_once", "seen_red": "0.23.0"},
  {"date": "2026-12-12", "catch": "Skills said \"No skills yet\" while its skills were still loading", "check": "web_skills_loading", "seen_red": "put back by hand"},
+ {"date": "2026-12-24", "catch": "The Pages screen repeated on the right the folders already listed on the left", "check": null, "why": "The nightly walk looks for repeats inside the main area. The new sidebar shows folders only on the left."},
  {"date": "2026-12-25", "catch": "Questions in plain words did not bring back the right saved answer", "check": "real_answers", "seen_red": "main after 0.24.3"},
  {"date": "2026-12-25", "catch": "Sentences their source does not back were shown as checked", "check": "weak_source", "seen_red": "0.24.3"},
  {"date": "2026-12-25", "catch": "What the AI tools already remember was not read on a new install, and nothing said so", "check": "first_day", "seen_red": "0.24.3"},
  {"date": "2026-12-25", "catch": "Old decisions a newer one replaced were not marked as old", "check": null, "why": "The check covers a tool that says what it replaces; noticing it unprompted is not built yet."},
  {"date": "2026-12-26", "catch": "The menu bar said \"583 queued\" when only 82 saved items were waiting for a page", "check": null, "why": "The nightly check does not open the menu bar. #2037 corrected the count, and #2040 then took that line out of the panel."},
  {"date": "2026-12-26", "catch": "No page had been written for almost a day, and the menu bar only said \"Running\"", "check": null, "why": "The nightly check does not open the menu bar. Its cause is checked: see the line on the background."},
+ {"date": "2026-12-26", "catch": "Test runs we stopped on purpose showed as failed on the pull request list", "check": null, "why": "Not part of Wenlan: it is GitHub's list. The agent rules now say to make such a pull request a draft."},
+ {"date": "2026-12-26", "catch": "The sketch for signing in and syncing had too much text, on several lines", "check": null, "why": "A look question on a sketch, before anything was built. Whoever draws one reviews it for fewer words first."},
+ {"date": "2026-12-27", "catch": "Approving one rule change made the next one waiting for approval fail", "check": null, "why": "Approving a rule needs your own yes, which the check must never give."},
  {"date": "2026-12-26", "catch": "The new menu bar panel, partly while still a draft, was hard to read: two lines a page, a bare \"00:03\", and Quick capture that looked like a second search box", "check": null, "why": "A look question on a screen the nightly check does not open. The simpler panel has its own test (UX-ACT-7)."},
  {"date": "2026-12-26", "catch": "The text of our listing in Claude's plugin directory was out of date", "check": null, "why": "Not part of the installed Wenlan: the listing is text we send to the directory. Nothing compares it with the README yet."},
- {"date": "2026-12-26", "catch": "The background stopped one step before saving each new page, so waiting notes never became pages", "check": "background_page", "seen_red": "main after 0.24.3"}
+ {"date": "2026-12-26", "catch": "The background stopped one step before saving each new page, so waiting notes never became pages", "check": "background_page", "seen_red": "main after 0.24.3"},
+ {"date": "2026-12-27", "catch": "Removing a saved skill put it back in every tool when one tool had its own copy", "check": null, "why": "Removing a skill needs your own yes, which the check must never give. #2093 adds its own tests."}
 ]

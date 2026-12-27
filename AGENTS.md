@@ -27,7 +27,7 @@ of these rules: read it when you reach the moment it is named for.
 
 |When you are about to|Read first|
 |---|---|
-|Test live, ask the maintainer to try something, or finish or report a change a person sees (a screen, wording, CLI output, an AI-tool reply) or one to rules, skills, sync, delivery, keys or lists|`docs/before-a-person-sees-it.md`|
+|Test live, show the maintainer a sketch, ask them to try something, or finish or report a change a person sees (a screen, wording, CLI output, an AI-tool reply) or one to rules, skills, sync, delivery, keys or lists|`docs/before-a-person-sees-it.md`|
 |Hand work to a worker session, work as one, or start a design or a big change|`docs/workers.md`|
 |Touch CI, or add a native check or a test that starts a daemon or browser|`docs/test-layers.md`, "CI time budget"|
 |Rerun or quarantine an intermittent CI failure|`docs/ci-flake-policy.md`|
