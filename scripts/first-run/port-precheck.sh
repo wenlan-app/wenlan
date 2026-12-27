@@ -66,6 +66,36 @@ if ! mkdir -p "$GAUNTLET_OUT" 2>/dev/null; then
   exit 3
 fi
 
+# On macOS and Linux an ordinary user's lsof lists only that user's own sockets. A clean
+# hosted runner has none, so the probe above cannot tell "no listener" from "lsof saw
+# nothing" and answers "could not measure". Every macOS app run stopped here on
+# 2026-09-09, 11-07 and 12-26. Taking the port asks the kernel, which knows every user's
+# sockets. No SO_REUSEADDR: on macOS it lets 0.0.0.0 be taken beside a 127.0.0.1 listener.
+# exit: 0 the port is free, 3 something holds it, anything else could not measure.
+port_can_be_taken() {
+  python3 - "$1" <<'PY'
+import errno
+import socket
+import sys
+
+port = sys.argv[1]
+if not port.isascii() or not port.isdigit() or port != str(int(port)) or not 0 < int(port) < 65536:
+    sys.exit(2)
+for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as taken:
+            if family == socket.AF_INET6:
+                taken.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            taken.bind((address, int(port)))
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            sys.exit(3)
+        if family == socket.AF_INET6 and error.errno in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+            continue  # This computer has no IPv6, so nothing listens there.
+        sys.exit(2)
+PY
+}
+
 if [ -z "$run_token" ]; then
   # Bookkeeping, not the probe: the port may well be free, and this row still
   # could not be told from one an earlier run left in this reused directory.
@@ -73,7 +103,17 @@ if [ -z "$run_token" ]; then
   detail="no run token to bind this precheck to: GAUNTLET_RUN_TOKEN is unset, so this row cannot be told from one an earlier run left in this reused GAUNTLET_OUT"
 else
   probe_listener_port "$port"
-  case "$LISTENER_PROBE_STATE" in
+  state="$LISTENER_PROBE_STATE"
+  if [ "$HOST_IS_WINDOWS" = 0 ] && [ "$state" != found ]; then
+    taken=0
+    port_can_be_taken "$port" 2>/dev/null || taken=$?
+    case "$taken" in
+      0) state=none ;;
+      3) state=hidden ;;
+      *) state=unmeasured ;;
+    esac
+  fi
+  case "$state" in
     none)
       st=PASS
       detail="measured free; run=$run_token"
@@ -83,6 +123,10 @@ else
       # this channel never installed.
       st=FAIL
       detail="BUSY: pid $LISTENER_PROBE_PID is listening on $port; run=$run_token"
+      ;;
+    hidden)
+      st=FAIL
+      detail="BUSY: a process lsof does not show holds $port; run=$run_token"
       ;;
     *)
       st=FAIL
