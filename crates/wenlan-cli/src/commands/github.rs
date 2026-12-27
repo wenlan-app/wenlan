@@ -284,7 +284,9 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
                         same name on both."
             .into(),
         TakenBackOnGithub => "Commits were taken back on GitHub, and Wenlan does not send them \
-                              again. Bring the folder to what GitHub has, or push it, with Git."
+                              again. Bring the folder to what GitHub has, or push it, with Git. \
+                              For your library, `wenlan github library` starts again from what \
+                              GitHub has."
             .into(),
         HoldsOtherFiles => {
             "This repository holds other files. Your library needs an empty one of its own.".into()

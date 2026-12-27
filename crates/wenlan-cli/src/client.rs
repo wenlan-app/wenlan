@@ -922,7 +922,12 @@ impl WenlanClient {
 
     /// DELETE /api/library/shared: stop syncing the library from here.
     pub async fn stop_syncing_library(&self) -> Result<()> {
-        self.delete_ok("/api/library/shared").await
+        let path = "/api/library/shared";
+        let nothing = None::<&()>;
+        let _: wenlan_types::responses::SuccessResponse = self
+            .local_as_person(reqwest::Method::DELETE, path, nothing)
+            .await?;
+        Ok(())
     }
 
     /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
@@ -2265,12 +2270,23 @@ impl WenlanClient {
             .with_context(|| format!("parsing {path} response"))
     }
 
-    /// PUT `path` with a JSON `body` as the person, on the local daemon
-    /// only, as [`Self::get_local_as_person`] reads.
+    /// PUT `path` with a JSON `body` as the person ([`Self::local_as_person`]).
     async fn put_local_as_person<B: Serialize, R: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
+    ) -> Result<R> {
+        self.local_as_person(reqwest::Method::PUT, path, Some(body))
+            .await
+    }
+
+    /// A change as the person, on the local daemon only, as
+    /// [`Self::get_local_as_person`] reads.
+    async fn local_as_person<B: Serialize, R: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&B>,
     ) -> Result<R> {
         anyhow::ensure!(
             self.is_local() && !self.names_an_agent() && self.session().is_none(),
@@ -2286,15 +2302,18 @@ impl WenlanClient {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("building Wenlan HTTP client")?;
-        let request = http
-            .put(&url)
+        let mut request = http
+            .request(method.clone(), &url)
             .header(
                 wenlan_types::requests::CALLER_HEADER,
                 wenlan_types::requests::PERSON_CALLER_VALUE,
             )
-            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
-            .json(body);
-        let response = self.send(request, &format!("PUT {url} failed")).await?;
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let what = format!("{method} {url} failed");
+        let response = self.send(request, &what).await?;
         ensure_ok(response, &url)
             .await?
             .json()
