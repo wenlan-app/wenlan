@@ -137,6 +137,12 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
             only.map_or("your rules".to_string(), rules_named)
         ),
     };
+    let quotes = named.as_deref().is_some_and(|layers| {
+        layers
+            .iter()
+            .flat_map(|(_, edits)| edits)
+            .any(Placed::holds_quotes)
+    });
     let short = match named.as_deref() {
         Some([(_, edits)]) if edits.len() == 1 && review.len() == 1 => {
             let asked_by = asked_by(plan).map_or(String::new(), |by| format!(" {by}"));
@@ -153,11 +159,7 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
         review: review.join("\n\n"),
         answers: answers(removed, added, reworded),
         short,
-        quotes: plan.changes.iter().any(|change| {
-            [&change.before, &change.after]
-                .iter()
-                .any(|text| text.contains(['“', '”']))
-        }),
+        quotes,
     })
 }
 
@@ -247,6 +249,18 @@ fn answers(removed: usize, added: usize, reworded: usize) -> String {
 }
 
 impl Placed<'_> {
+    /// Whether its words hold a quote mark like those put around them.
+    fn holds_quotes(&self) -> bool {
+        let marks = |text: &str| text.matches(['“', '”']).count();
+        let held = match &self.edit {
+            Edit::Remove(text) => marks(text),
+            // `spot` quotes the line it follows, with one pair of its own.
+            Edit::Add { text, spot } => marks(text) + marks(spot).saturating_sub(2),
+            Edit::Reword { was, now } => marks(was) + marks(now),
+        };
+        held + marks(self.place) > 0
+    }
+
     /// For a change of one rule, whose title already says what happens.
     fn said_short(&self) -> String {
         let place = match self.place {

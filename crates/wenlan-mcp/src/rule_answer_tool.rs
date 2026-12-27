@@ -350,12 +350,16 @@ const BOX_COLUMNS: usize = 72;
 /// Whether the person sees all of `question` before they answer it. One the
 /// box would cut is never asked there: it waits in Wenlan.
 pub(crate) fn shows_whole(question: &str) -> bool {
-    if question.chars().any(|c| c.is_control() && c != '\n') {
+    if question
+        .chars()
+        .any(|c| c != ' ' && c != '\n' && (c.is_control() || c.is_whitespace()))
+    {
         return false;
     }
     let lines: Vec<&str> = question.lines().collect();
     match lines.as_slice() {
-        [one] => wrapped_rows(one) <= BOX_ROWS,
+        // A run of spaces could push the words after it out of sight.
+        [one] => !one.contains("  ") && wrapped_rows(one) <= BOX_ROWS,
         lines => lines.len() <= BOX_ROWS && lines.iter().all(|line| columns(line) <= BOX_COLUMNS),
     }
 }

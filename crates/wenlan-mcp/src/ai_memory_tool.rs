@@ -150,7 +150,7 @@ fn not_asked_here(too_long: usize) -> Option<String> {
         n => format!("{n} memories were"),
     };
     Some(format!(
-        "{memories} not asked about here: too long to show whole in this box. Only you can \
+        "{memories} not asked about here: this box can't show it all. Only you can \
          decide: run `wenlan memories decide` in your own terminal."
     ))
 }

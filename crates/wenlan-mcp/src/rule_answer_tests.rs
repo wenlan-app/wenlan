@@ -676,6 +676,10 @@ fn ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps() {
     assert!(fits(&paths(4)));
     assert!(!fits(&paths(5)));
     assert!(!fits("A tab\tcan take eight columns"));
+    assert!(!fits(&format!(
+        "Push after tests.{}Except on Fridays.",
+        " ".repeat(200)
+    )));
     assert!(!fits(&format!("One\n{}", "a".repeat(73))));
     assert!(fits(&format!("One\n{}", "字".repeat(36))));
     assert!(!fits(&format!("One\n{}", "字".repeat(37))));
