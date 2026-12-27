@@ -217,10 +217,11 @@ check_setup() (
 )
 
 # The web walk needs the browser build its Playwright names, and another checkout's
-# Playwright can remove that from the shared cache. Quick when it is there; without it
+# Playwright can remove that from the shared cache. Quick when it is there, 15 minutes at most; without it
 # the web checks say so.
 if [[ -n $WEB_FROM && -x $WEB_FROM/node_modules/.bin/playwright ]]; then
-  (cd "$WEB_FROM" && PLAYWRIGHT_SKIP_BROWSER_GC=1 node_modules/.bin/playwright install chromium-headless-shell) \
+  (cd "$WEB_FROM" && PLAYWRIGHT_SKIP_BROWSER_GC=1 perl -e 'alarm shift; exec @ARGV' 900 \
+    node_modules/.bin/playwright install chromium-headless-shell) \
     >>"$LOGF" 2>&1 </dev/null || log "the web walk's browser could not be installed; see $LOGF"
 fi
 
