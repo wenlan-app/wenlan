@@ -130,4 +130,17 @@ test("Escape in a narrow window leaves a name as it was, and closes a menu befor
   await page.keyboard.press("Escape");
   await expect(tree.getByRole("button", { name: "Recipes", exact: true })).toBeFocused();
   await expect(tree.getByRole("button", { name: "Not this", exact: true })).toHaveCount(0);
+  // The Move dialog closes, and the filter clears, before the sidebar does.
+  const filter = tree.getByRole("searchbox");
+  await filter.fill("loose");
+  await expect(filter).toBeInViewport();
+  await tree.getByRole("button", { name: "Open Loose thought", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to folder", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Move to folder", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(tree.getByRole("button", { name: "Open Loose thought", exact: true })).toBeFocused();
+  await filter.press("Escape");
+  await expect(filter).toHaveValue("");
+  await expect(tree).toBeVisible();
 });

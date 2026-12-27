@@ -1440,7 +1440,8 @@ and wait for evidence that people need them.
   Space lights its own row; a page kept in Rules or Skills lights that row.
   Pages (頁面) is the one list of Spaces, folders and pages; there is no second
   column. A Space and its folder are one row, with the planet; a folder in no
-  Space is a row beside them, with the folder. Each opens in place to the
+  Space is a row beside them, with the folder (also one that only shares a
+  Space's name, while Spaces keep no folders of their own). Each opens in place to the
   folders and pages inside, the open ones stay open after a refresh, and a
   Space's name also opens the Space. Until the person moves a row, the list
   holds the most used Spaces and folders that fit the window, A to Z; which

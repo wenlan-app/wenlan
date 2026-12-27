@@ -228,6 +228,11 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     [fileTree, treeQuery, pages, t],
   );
   const shownPages = treeFilter?.pages ?? pages;
+  // The rows above the filter give way once it is in use; the box stays in view.
+  const filtering = !!treeFilter;
+  useLayoutEffect(() => {
+    if (filtering && sidebar) scrollRef.current?.querySelector(".skills-list-search")?.scrollIntoView?.({ block: "nearest" });
+  }, [filtering]);
   const noteCount = fileTree && active.isSuccess && drafts.isSuccess ? pages.length : null;
   useEffect(() => { onNoteCountChange?.(noteCount); }, [noteCount, onNoteCountChange]);
   const selectedPage = pages.find(page => page.id === currentPageId);
@@ -432,10 +437,11 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   };
   // The renamed row appears a render or two later, once the folder list has its new path.
   const refocusPath = useRef<string | null>(null);
+  const focusPageRow = (pageId: string) => requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(pageId)}"] .notes-inventory-page`)?.focus());
   const closePageRename = (refocus: boolean) => {
     const pageId = renamingPageId;
     setRenamingPageId(null);
-    if (refocus && pageId) requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(pageId)}"] .notes-inventory-page`)?.focus());
+    if (refocus && pageId) focusPageRow(pageId);
   };
   const closeRename = (refocus: boolean, path: string) => {
     refocusPath.current = refocus ? path : null;
@@ -517,7 +523,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     const button = event.target instanceof HTMLElement && event.target.matches(".notes-inventory-scope") ? event.target : null;
     const row = button?.closest<HTMLElement>("[data-row]");
     const { row: id, rowParent: parent } = row?.dataset ?? {};
-    if (!button || !row || id === undefined || parent === undefined || !list.canArrange || row.closest("[data-sidebar-more]") && parent === "") return false;
+    if (!button || !row || id === undefined || parent === undefined || !list.canArrange || treeFilter || row.closest("[data-sidebar-more]") && parent === "") return false;
     event.preventDefault();
     const siblings = parent === "" ? list.shown.map(other => other.key) : childFolders(parent).map(folder => folder.name);
     const beside = siblings[siblings.indexOf(id) + (event.key === "ArrowUp" ? -1 : 1)];
@@ -557,8 +563,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   /** Whether this side's person may write in a Space. */
   const canWriteIn = (space: string | null) => !exampleWiki && !member && (!scope.team || space !== null && scope.teamWritable.includes(space));
   const spaceOfFolder = (path: string) => list.rowHolding(path)?.space?.name ?? null;
-  /** After a move from the menu the keyboard stays on the row, or on More while that is folded. */
-  // A row moved in or out of More takes the focus along, once the list shows it there.
+  // A row moved in or out of More takes the focus along, once the list shows it there; More has it while folded.
   const movedRow = useRef<{ readonly key: string; readonly hidden: boolean } | null>(null);
   useEffect(() => {
     const moved = movedRow.current;
@@ -741,6 +746,6 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
         </>}
       </>}
     </div>, document.body)}
-    {movingPage && createPortal(<MovePageDialog page={movingPage} onClose={() => setMovingPageId(null)}/>, document.body)}
+    {movingPage && createPortal(<MovePageDialog page={movingPage} onClose={() => { setMovingPageId(null); focusPageRow(movingPage.id); }}/>, document.body)}
   </section>;
 }
