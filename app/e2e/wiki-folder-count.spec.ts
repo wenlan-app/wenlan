@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
-import { showWikiFolders } from "./helpers/wikiWorkspace";
+import { openMore, showWikiFolders } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 // Sixty root notes, every third one distilled about an entity (so it carries
@@ -36,6 +36,8 @@ for (const mode of ["labels", "icons"] as const) {
     await page.goto("/");
     const directory = await showWikiFolders(page);
     await expect(directory.locator(".wiki-workspace-note-count")).toHaveCount(0);
+    // So many pages in no folder wait under More.
+    await openMore(directory);
     await expect(directory.getByRole("button", { name: "Open Root page 01", exact: true })).toBeVisible();
     await expect(directory.getByRole("button", { name: "Open Entity shadow", exact: true })).toHaveCount(0);
     await page.mouse.move(0, 0);

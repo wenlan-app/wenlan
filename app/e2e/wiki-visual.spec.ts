@@ -60,7 +60,7 @@ for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as co
  await expect(page.locator(".note-tab-create")).toBeVisible();
  await expect(tree).toBeVisible();
  await expect(tree.getByRole("combobox")).toHaveCount(0);
- await tree.getByRole("button",{name:"Research",exact:true}).click();
+ await tree.locator('li[data-folder-path="Research"] > .notes-inventory-collection-row > .notes-inventory-scope').click();
  await expect(tree.getByTitle("Memory provenance",{exact:true})).toBeVisible();
  await expect(tree.getByTitle("Local-first architecture",{exact:true})).toHaveCount(0);
  // The tree is the one list: it names the page once (UX-FIND-4).

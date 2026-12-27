@@ -117,11 +117,13 @@ test("a narrow window opens the same list over the page", async ({ page }) => {
 test("Escape in a narrow window leaves a name as it was, and closes a menu before the sidebar", async ({ page }) => {
   const { tree } = await open(page, { width: 390, height: 800 });
   await openMore(tree);
+  await row(tree, "Recipes").hover();
   await tree.getByRole("button", { name: "More actions for Recipes", exact: true }).click();
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(tree).toBeVisible();
+  await row(tree, "Recipes").hover();
   await tree.getByRole("button", { name: "More actions for Recipes", exact: true }).click();
   await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
   await tree.locator("form").getByRole("textbox").fill("Not this");

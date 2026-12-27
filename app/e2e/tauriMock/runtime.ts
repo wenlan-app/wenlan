@@ -255,7 +255,8 @@ export class TauriMockRuntime {
     if (this.research.supports(command)) return this.research.invoke(command, args, this.spaces, this.pages, (this.fixture.documents ?? []).map(document => document.file), this.refinements);
 
     switch (command) {
-      case "knowledge_folders_list": return { folders: structuredClone(this.folders), truncated: false };
+      // As the daemon says it: the folders whose pages are Rules and Skills are kept by those sections.
+      case "knowledge_folders_list": return { folders: this.folders.map(folder => ({ ...folder, ...(["Rules", "Skills"].includes(folder.path) ? { kept_by: "section" as const, kept_name: folder.name } : {}) })), truncated: false };
       case "knowledge_folder_create": {
         const parentPath = stringValue(command, args, "parentPath");
         const name = requiredString(command, args, "name");

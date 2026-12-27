@@ -506,7 +506,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     return sidebar ? list.inside(parent, children.filter(item => !list.hasRow(item.path))) : children;
   };
   const rowDrag = useRowDrag({
-    enabled: arrangeable && list.canArrange,
+    enabled: arrangeable && list.canArrange && !treeFilter,
     onMove: (parent, id, target) => {
       if (parent === "") list.move(id, target);
       else if (target !== "more") list.moveInside(parent, childFolders(parent), id, target);
@@ -558,8 +558,14 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   const canWriteIn = (space: string | null) => !exampleWiki && !member && (!scope.team || space !== null && scope.teamWritable.includes(space));
   const spaceOfFolder = (path: string) => list.rowHolding(path)?.space?.name ?? null;
   /** After a move from the menu the keyboard stays on the row, or on More while that is folded. */
-  const refocusRow = (key: string) => requestAnimationFrame(() => {
-    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"] .notes-inventory-scope`);
+  // A row moved in or out of More takes the focus along, once the list shows it there.
+  const movedRow = useRef<{ readonly key: string; readonly hidden: boolean } | null>(null);
+  useEffect(() => {
+    const moved = movedRow.current;
+    if (!moved || list.hidden.some(row => row.key === moved.key) !== moved.hidden) return;
+    movedRow.current = null;
+    if (document.activeElement !== document.body) return;
+    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(moved.key)}"] .notes-inventory-scope`);
     (row ?? scrollRef.current?.querySelector<HTMLElement>(".notes-inventory-more"))?.focus();
   });
   /** What a row's menu offers in the sidebar; nothing to offer, no menu. */
@@ -573,8 +579,8 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
       !!path && writable && canCreate && { label: t("pages.folders.newFolderInside"), disabled: createPending || creating, run: ({ invoker }) => openCreateFolderFormAt(path, invoker) },
       writable && canChangeFolder(path) && { label: t("pages.folders.rename"), run: () => setRenamingPath(path) },
       row && list.canArrange && (list.shown.includes(row)
-        ? { label: t("pages.folders.moveToMore"), run: () => { list.move(row.key, "more"); refocusRow(row.key); } }
-        : { label: t("pages.folders.moveOutOfMore"), run: () => { list.move(row.key, { key: lastShown, side: "after" }); refocusRow(row.key); } }),
+        ? { label: t("pages.folders.moveToMore"), run: () => { movedRow.current = { key: row.key, hidden: true }; list.move(row.key, "more"); } }
+        : { label: t("pages.folders.moveOutOfMore"), run: () => { movedRow.current = { key: row.key, hidden: false }; list.move(row.key, { key: lastShown, side: "after" }); } }),
       writable && canChangeFolder(path) && { label: t("pages.folders.deleteFolder"), danger: true, run: ({ invoker }) => void deleteFolder(path, invoker) },
     ];
     return items.filter(item => !!item);
@@ -656,17 +662,18 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     || list.hidden.some(row => row.space && row.space.id === sidebar.activeSpaceId || row.key === currentRow?.key)
     || looseInMore && !!selectedPage && loosePages([selectedPage]).length > 0);
   const sidebarList = () => {
-    const hidden = !treeFilter ? list.hidden : list.hidden.filter(row => matchesQuery(treeQuery, row.name) || row.folder && treeFilter.folders.has(row.folder.path));
-    const loose = looseInMore ? loosePages(shownPages) : [];
+    // The filter looks through the whole list, so while it is in use every match stands below it.
+    const hidden = !treeFilter ? list.hidden : list.all.filter(row => matchesQuery(treeQuery, row.name) || row.folder && treeFilter.folders.has(row.folder.path));
+    const loose = looseInMore || treeFilter ? loosePages(shownPages) : [];
     return <>
       {folderFormParentPath === "" && folderCreateForm}
-      <ul className="notes-inventory-collections">{list.shown.map(row => renderRow(row))}</ul>
-      {list.looseShown && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loosePages(pages).map(renderPage)}</ul>}
+      <ul className="notes-inventory-collections">{!treeFilter && list.shown.map(row => renderRow(row))}</ul>
+      {list.looseShown && !treeFilter && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loosePages(pages).map(renderPage)}</ul>}
       {scope.team && <JoinedTeamPages variant="sidebar" onOpenPage={sidebar?.onOpenTeamPage}/>}
       <div data-sidebar-more data-drop={rowDrag.target?.to === "more" ? "true" : undefined}>
         <button type="button" className="notes-page-button notes-inventory-page notes-inventory-more" aria-expanded={moreOpen} aria-current={currentInMore && !moreOpen ? "true" : undefined} data-active={currentInMore && !moreOpen ? "true" : undefined} onClick={() => { setMoreFolded(moreOpen); setTreeQuery(""); }}><DotsThree aria-hidden="true" size={16}/><span className="notes-page-title">{list.hidden.length > 0 ? t("sidebar.moreSpaces", { count: list.hidden.length }) : t("sidebar.more")}</span></button>
         {moreOpen && <>
-          {list.hidden.length + loose.length > 0 || treeFilter ? <TileSearch value={treeQuery} onChange={setTreeQuery} label={t("pages.folders.filterTree")} /> : null}
+          {list.all.length + loose.length > 0 || treeFilter ? <TileSearch value={treeQuery} onChange={setTreeQuery} label={t("pages.folders.filterTree")} /> : null}
           <ul className="notes-inventory-collections">{hidden.map(row => renderRow(row, row.folder && treeFilter?.folders.has(row.folder.path) ? treeFilter : null))}</ul>
           {loose.length > 0 && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loose.map(renderPage)}</ul>}
           {treeFilter && hidden.length + loose.length === 0 && <p className="notes-list-state">{t("pages.folders.filterNothing")}</p>}

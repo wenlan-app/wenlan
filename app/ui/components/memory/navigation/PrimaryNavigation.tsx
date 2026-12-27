@@ -177,7 +177,8 @@ export function PrimaryNavigation({
   };
   const recent = compact ? [] : newSidebar ? newRecent() : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   // An open page is lit in the list of pages, where it has a row or a folder.
-  const openPageListed = newSidebar && !compact && activePinnedPageId !== null;
+  // Rules and Skills keep their own row lit: their folders are not in that list.
+  const openPageListed = newSidebar && !compact && activePinnedPageId !== null && active !== "rules" && active !== "skills";
   const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
   const sectionIcon: Record<PageSection | "spaces", ReactNode> = {
     docs: pageIcon,

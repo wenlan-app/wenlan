@@ -118,6 +118,7 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
   };
   return {
     settled,
+    all: rows,
     ...arranged,
     /** A folder with a row of its own in the list is not listed inside another. */
     hasRow: (path: string) => rowFolders.has(path),

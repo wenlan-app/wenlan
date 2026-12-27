@@ -216,4 +216,15 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Move out of More" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Notes" })).toHaveFocus());
   });
+
+  it("looks through the whole list with the filter under More, also what stands above it", async () => {
+    render(shell({ sidebar: sidebar() }));
+    await waitFor(() => expect(rows()).toEqual(LIST));
+    await userEvent.click(more());
+    await userEvent.type(screen.getByRole("searchbox"), "plan");
+    await waitFor(() => expect(rows()).toEqual(["folder:Notes"]));
+    expect(screen.getByRole("button", { name: "Open Plan" })).toBeVisible();
+    await userEvent.clear(screen.getByRole("searchbox"));
+    await waitFor(() => expect(rows()).toEqual(LIST));
+  });
 });

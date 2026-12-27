@@ -51,6 +51,7 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
   await page.locator(".notes-rail-nav").getByRole("button",{name:"Fixture architecture",exact:true}).first().click();
   await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
   await openDocsFolder(page,"Empty");
+  await tree.getByRole("button",{name:"Empty",exact:true}).hover();
   await tree.getByRole("button",{name:"More actions for Empty",exact:true}).click();
   await page.getByRole("menuitem",{name:"New folder inside",exact:true}).click();
   await expect(tree.getByRole("textbox",{name:copy.folderName,exact:true})).toBeFocused();

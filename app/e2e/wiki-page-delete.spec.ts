@@ -27,7 +27,7 @@ test("deletes a Wiki Page and removes it from the inventory", async ({ page }) =
 
   await requestDelete(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Open a page", exact: true })).toBeVisible();
   expect(await findWikiNote(page, "Fixture architecture")).toBeNull();
   expect(browserErrors.pageErrors).toEqual([]);
   expect(browserErrors.consoleErrors).toEqual([]);
@@ -45,7 +45,7 @@ test("keeps a failed Wiki Page deletion visible and retryable", async ({ page })
   await expect(page.getByRole("heading", { level: 1, name: "Fixture architecture" })).toBeVisible();
 
   await requestDelete(page);
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Open a page", exact: true })).toBeVisible();
   expect(await findWikiNote(page, "Fixture architecture")).toBeNull();
   expect(browserErrors.pageErrors).toEqual([]);
   expect(browserErrors.consoleErrors).toEqual([]);
