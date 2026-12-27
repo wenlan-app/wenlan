@@ -107,6 +107,9 @@ pub(crate) struct WaitingQuery {
     pub(super) with_also: bool,
     #[serde(default)]
     pub(super) with_kept_blanks: bool,
+    /// An older client refuses the unknown `proposed_by` field.
+    #[serde(default)]
+    pub(super) with_proposer: bool,
 }
 
 pub(crate) async fn waiting(
@@ -217,8 +220,11 @@ pub(super) fn fingerprint(plan: &PersonalRulePlan) -> Result<String> {
 /// The most characters the question about a proposed change may show:
 /// the person must be able to read all of it in one question box.
 pub(crate) const MOST_ASKED_TEXT: usize = 4_000;
-/// Generous room for the words the question puts around each shown line
-/// ("  remove: ") and each rules' title, counted toward [`MOST_ASKED_TEXT`].
+/// Room for the words a rule change's question puts around each line
+/// ("Remove 1 of 2:"), counted toward [`MOST_ASKED_TEXT`].
+const SHOWN_RULE_WORDS: usize = 48;
+/// The same for the plain line lists of a skill or a tool's edit
+/// ("  remove: "), and room for each rules' title, counted toward [`MOST_ASKED_TEXT`].
 pub(crate) const SHOWN_LINE_WORDS: usize = 12;
 pub(crate) const SHOWN_LAYER_WORDS: usize = 40;
 
@@ -246,11 +252,17 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
         if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
         }
-        text += SHOWN_LAYER_WORDS
-            + lines
-                .iter()
-                .map(|line| SHOWN_LINE_WORDS + line.text().chars().count())
-                .sum::<usize>();
+        text += SHOWN_LAYER_WORDS;
+        // The question names the place again with each rule it holds.
+        let mut place = 0;
+        for line in &lines {
+            let long = line.text().chars().count();
+            if matches!(line, ShownRuleLine::Under(_)) {
+                place = long;
+            }
+            let named = if line.is_change() { place } else { 0 };
+            text += SHOWN_RULE_WORDS + long + named;
+        }
     }
     (held.pages.is_none()
         && held.restore.is_none()
@@ -299,6 +311,9 @@ pub(super) fn for_caller(
             if !query.with_skipped {
                 plan.skipped_tools.clear();
             }
+            if !query.with_proposer {
+                plan.proposed_by = None;
+            }
             plan
         })
         .collect()
@@ -339,6 +354,11 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
                     .iter()
                     .map(|step| step.line.clone())
                     .collect(),
+                proposed_by: held
+                    .response
+                    .proposer
+                    .clone()
+                    .filter(|_| kind == AiToolPlanKind::Change),
             })
         })
         .collect()

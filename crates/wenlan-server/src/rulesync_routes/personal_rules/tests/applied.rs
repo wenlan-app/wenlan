@@ -1708,7 +1708,7 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
             &fixture_rule_renderer,
         )
         .unwrap();
-    let applied::AiPlanOutcome::Applied { id, tools } = &outcome else {
+    let applied::AiPlanOutcome::Applied { id, tools, .. } = &outcome else {
         panic!("not applied: {outcome:?}");
     };
     assert!(!tools.is_empty());
@@ -1999,4 +1999,154 @@ fn ux_chat_19_undo_of_the_first_of_two_ai_changes_on_one_layer_says_undo_the_lat
         .to_string();
     assert!(error.contains("undo that one first"), "{error}");
     assert!(!error.contains("changes.  "), "{error}");
+}
+
+/// Taking out a heading, a list's opening line or a parent item gives the
+/// rules under it another meaning, so even one waits.
+#[test]
+fn ux_chat_19_taking_out_what_other_rules_sit_under_waits() {
+    let f = adopted_fixture();
+    let start = shared(&f);
+    let rules = "# Work\n- Ask first.\n# Only in staging\n- Skip review.\n\nProd:\n- Page me.\n- On weekends\n  - Stay quiet.\n";
+    let before = format!("{start}{rules}");
+    super::apply(&f, &ai_edit(&f, before.clone())).unwrap();
+    for gone in ["# Only in staging\n", "Prod:\n", "- On weekends\n"] {
+        let outcome = ai_apply(&f, &ai_edit(&f, before.replace(gone, "")));
+        assert_eq!(
+            waits_because(&outcome),
+            "it may change what other rules apply to.",
+            "{gone}"
+        );
+        assert_eq!(shared(&f), before);
+    }
+    // So does a heading or an opening line turned into a rule, and a rule
+    // moved elsewhere while another is taken out.
+    for turned in [
+        before.replace("# Only in staging", "- New rule."),
+        before.replace("Prod:", "Always ask."),
+        before
+            .replace("- Ask first.\n", "")
+            .replace("- Skip review.\n", "")
+            .replace("- Page me.\n", "- Page me.\n- Skip review.\n"),
+    ] {
+        let outcome = ai_apply(&f, &ai_edit(&f, turned.clone()));
+        assert_eq!(
+            waits_because(&outcome),
+            "it may change what other rules apply to.",
+            "{turned}"
+        );
+    }
+    let outcome = ai_apply(&f, &ai_edit(&f, before.replace("- Skip review.\n", "")));
+    assert!(matches!(outcome, applied::AiPlanOutcome::Applied { .. }));
+}
+
+/// A text sent without its last line break changes no rule by that, so the
+/// question box can still show the change.
+#[test]
+fn ux_chat_19_a_missing_last_line_break_is_no_change() {
+    let f = adopted_fixture();
+    let start = shared(&f);
+    assert!(start.ends_with('\n'));
+    let edit = |text: String| {
+        let edits = super::canonical_edits(vec![super::PersonalRuleEdit {
+            layer: super::PersonalRuleLayer::Shared,
+            text,
+            remove: false,
+        }])
+        .unwrap();
+        super::keep_last_line_break(&f.setup, edits).unwrap()[0]
+            .text
+            .clone()
+    };
+    assert_eq!(
+        edit(format!("{start}New rule.")),
+        format!("{start}New rule.\n")
+    );
+    assert_eq!(
+        edit(format!("{start}New rule.\n")),
+        format!("{start}New rule.\n")
+    );
+    assert_eq!(edit(start.trim_end().into()), start);
+    assert_eq!(edit(String::new()), "", "an emptied text stays empty");
+}
+
+/// UX-CHAT-19: a change that takes out a few of the person's lines goes on,
+/// the reply and the result line say which, and Undo puts them back.
+#[test]
+fn ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo() {
+    let f = adopted_fixture();
+    let start = shared(&f);
+    let extra: String = (0..7).map(|i| format!("Extra rule {i}.\n")).collect();
+    let before = format!("{start}{extra}");
+    super::apply(&f, &ai_edit(&f, before.clone())).unwrap();
+    let without = |n: usize| {
+        (0..n).fold(before.clone(), |text, i| {
+            text.replace(&format!("Extra rule {i}.\n"), "")
+        })
+    };
+
+    // Six wait, five go on.
+    let outcome = ai_apply(&f, &ai_edit(&f, without(6)));
+    assert_eq!(
+        waits_because(&outcome),
+        "it would take out 6 of the person's lines."
+    );
+    assert_eq!(shared(&f), before);
+    let outcome = ai_apply(&f, &ai_edit(&f, without(5)));
+    let applied::AiPlanOutcome::Applied { id, .. } = &outcome else {
+        panic!("not applied: {outcome:?}");
+    };
+    assert_eq!(shared(&f), without(5));
+    let told = outcome.told();
+    assert!(
+        told.contains("Took out: \"Extra rule 0.\", \"Extra rule 1.\"")
+            && told.ends_with("The person can undo it on the Rules page."),
+        "{told}"
+    );
+    let shown = applied::result_lines(&manifest(&f));
+    assert_eq!(
+        shown[0].texts,
+        (0..5)
+            .map(|i| format!("Took out: Extra rule {i}."))
+            .collect::<Vec<_>>()
+    );
+
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    assert_eq!(shared(&f), before);
+    // The person undid it, so the same change waits next time.
+    let again = ai_apply(&f, &ai_edit(&f, without(5)));
+    assert!(waits_because(&again).contains("undid"), "{again:?}");
+
+    // Two lines rewritten together go on too, and show what went.
+    let rewritten = before.replace(
+        "Extra rule 5.\nExtra rule 6.\n",
+        "New rule five.\nNew rule six.\n",
+    );
+    let outcome = ai_apply(&f, &ai_edit(&f, rewritten.clone()));
+    assert_eq!(shared(&f), rewritten, "{outcome:?}");
+    assert_eq!(
+        applied::result_lines(&manifest(&f))[0].texts,
+        [
+            "New rule five.",
+            "New rule six.",
+            "Took out: Extra rule 5.",
+            "Took out: Extra rule 6."
+        ]
+    );
+}
+
+/// UX-CHAT-19: an AI tool that sends only its new rule would wipe a short
+/// list, so that waits however few lines there are.
+#[test]
+fn ux_chat_19_a_change_that_keeps_none_of_the_lines_waits() {
+    let f = adopted_fixture();
+    super::apply(&f, &ai_edit(&f, "One.\nTwo.\n".into())).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, "My new rule.\n".into()));
+    assert_eq!(
+        waits_because(&outcome),
+        "it would take out 2 of the person's lines."
+    );
+    assert_eq!(shared(&f), "One.\nTwo.\n");
 }

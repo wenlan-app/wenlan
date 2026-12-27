@@ -236,6 +236,40 @@ fn canonical_edits(edits: Vec<PersonalRuleEdit>) -> Result<Vec<PersonalRuleEdit>
         .collect()
 }
 
+/// An AI tool often sends the whole text without its last line break. That is
+/// no change to a rule, and counted as one it reads as the last rule being
+/// replaced by itself and keeps the question box from showing the change, so
+/// the text ends the way the rules it replaces do.
+fn keep_last_line_break(
+    setup: &Setup,
+    mut edits: Vec<PersonalRuleEdit>,
+) -> Result<Vec<PersonalRuleEdit>> {
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok(edits);
+    };
+    // Edits that cannot be previewed are refused where the plan is made.
+    let Ok(changes) = preview_personal_rule_edits(&manifest.master, &edits) else {
+        return Ok(edits);
+    };
+    for edit in edits.iter_mut().filter(|edit| !edit.text.is_empty()) {
+        let Some(change) = changes.iter().find(|change| change.layer == edit.layer) else {
+            continue;
+        };
+        let ends = change.before.is_empty() || change.before.ends_with('\n');
+        if ends && !edit.text.ends_with('\n') {
+            edit.text.push_str(if change.before.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            });
+        } else if !ends && edit.text.ends_with('\n') {
+            edit.text
+                .truncate(edit.text.trim_end_matches(['\r', '\n']).len());
+        }
+    }
+    Ok(edits)
+}
+
 fn origin_lines(
     manifest: &Manifest,
     layer: &PersonalRuleLayer,
@@ -1473,7 +1507,7 @@ pub(super) async fn propose(
             .and_then(|setup| {
                 let mut plan = build_plan(
                     &setup,
-                    canonical_edits(request.edits)?,
+                    keep_last_line_break(&setup, canonical_edits(request.edits)?)?,
                     &generated,
                     tool.clone(),
                     None,
@@ -2775,6 +2809,7 @@ pub(super) fn stage_team_rules_moved_history(setup: &Setup, manifest: &mut Manif
             proposer: None,
             confirmer: None,
             answered_via: None,
+            plan_id: None,
             layers: Vec::new(),
         },
     )?);
@@ -3102,6 +3137,7 @@ fn snapshot_baseline(manifest: &Manifest, home: &Path, id: String) -> Result<Per
             proposer: None,
             confirmer: None,
             answered_via: None,
+            plan_id: None,
             layers: Vec::new(),
         },
     )
@@ -3492,6 +3528,7 @@ fn stage_master_history_with_origin(
             confirmer,
             answered_via: matches!(origin, MasterChangeOrigin::AiTool)
                 .then_some(AnsweredVia::AiTool),
+            plan_id: None,
             layers: changes.iter().map(|change| change.layer.clone()).collect(),
         },
     );
@@ -3954,6 +3991,7 @@ impl Setup {
                     .into(),
                 ),
                 answered_via,
+                plan_id: Some(held.response.id.clone()),
                 layers: held
                     .response
                     .changes
