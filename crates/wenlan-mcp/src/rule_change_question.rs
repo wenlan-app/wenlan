@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The words of the question box for a rule change an AI tool proposed: what
+//! it does and to which rules, who asked, each rule on its own, and what a
+//! yes and a no do.
+//!
+//! A yes must mean exactly one result, so every edit is either named by its
+//! own text (a line the rules hold once) or by the kept line it follows. A
+//! change these words cannot pin down falls back to the plain line list of
+//! [`ShownRuleLine::asked`]; one that list cannot show is never asked here.
+
+use wenlan_types::personal_rules::{
+    AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange, ShownRuleLine,
+};
+
+use super::{join_names, push_also_does, OTHERS_GET_IT};
+use crate::updated::{known_tool_name, rule_tool_name};
+
+/// What the host's question box shows, in the order the person reads it.
+#[derive(Debug)]
+pub(crate) struct ChangeQuestion {
+    /// "Remove 2 rules from Gemini CLI?", then who asked.
+    pub(crate) ask: String,
+    /// Every rule taken out, put in or reworded.
+    pub(crate) review: String,
+    /// What a yes and a no do.
+    pub(crate) answers: String,
+    /// The label over `review` in a host that shows it in a form field.
+    pub(crate) label: String,
+}
+
+impl ChangeQuestion {
+    pub(crate) fn whole(&self) -> String {
+        format!("{}\n\n{}\n\n{}", self.ask, self.review, self.answers)
+    }
+
+    /// For a host whose form field already holds `review`.
+    pub(crate) fn without_review(&self) -> String {
+        format!("{}\n\n{}", self.ask, self.answers)
+    }
+}
+
+/// One rule as the person decides on it.
+enum Edit<'a> {
+    Remove(&'a str),
+    Add { text: &'a str, spot: String },
+    Reword { was: &'a str, now: &'a str },
+}
+
+struct Placed<'a> {
+    /// The headings and parent items it sits under; empty at the top level.
+    place: &'a str,
+    edit: Edit<'a>,
+}
+
+/// `None` when any part of the change cannot be shown whole.
+pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion> {
+    if plan.changes.is_empty() {
+        return None;
+    }
+    let mut shown = Vec::new();
+    for change in &plan.changes {
+        let lines = change.shown_lines()?;
+        if !lines.iter().any(ShownRuleLine::is_change) {
+            return None;
+        }
+        shown.push((change, lines));
+    }
+    let named: Option<Vec<_>> = shown
+        .iter()
+        .map(|(change, lines)| Some((&change.layer, edits(change, lines)?)))
+        .collect();
+    let several = shown.len() > 1;
+    let (mut removed, mut added, mut reworded) = (0, 0, 0);
+    let mut review = Vec::new();
+    if let Some(layers) = &named {
+        let every = || layers.iter().flat_map(|(_, edits)| edits);
+        let total = every().count();
+        let mut nth = 0;
+        for (layer, edits) in layers {
+            if several {
+                review.push(format!("In {}:", rules_named(layer)));
+            }
+            for placed in edits {
+                nth += 1;
+                match placed.edit {
+                    Edit::Remove(_) => removed += 1,
+                    Edit::Add { .. } => added += 1,
+                    Edit::Reword { .. } => reworded += 1,
+                }
+                review.push(placed.said(nth, total));
+            }
+        }
+    } else {
+        for (change, lines) in &shown {
+            let mut listed = Vec::new();
+            if several {
+                listed.push(format!("In {}:", rules_named(&change.layer)));
+            }
+            for line in lines {
+                match line {
+                    ShownRuleLine::Removed(_) => removed += 1,
+                    ShownRuleLine::Added(_) => added += 1,
+                    _ => {}
+                }
+                listed.push(line.asked());
+            }
+            review.push(listed.join("\n"));
+        }
+    }
+    if let Some(skipped) = left_alone(plan) {
+        review.push(skipped);
+    }
+    let mut also = Vec::new();
+    push_also_does(&mut also, plan);
+    if !also.is_empty() {
+        review.push(also.join("\n").trim_start().to_string());
+    }
+
+    let total = removed + added + reworded;
+    let only = (!several).then(|| &plan.changes[0].layer);
+    let title = match (removed, added, reworded) {
+        (n, 0, 0) => title("Remove", n, "from", only),
+        (0, n, 0) => title("Add", n, "to", only),
+        (0, 0, n) => title("Change", n, "in", only),
+        _ => format!(
+            "Make {total} changes to {}?",
+            only.map_or("your rules".to_string(), rules_named)
+        ),
+    };
+    let ask = match about(plan, only) {
+        about if about.is_empty() => title,
+        about => format!("{title}\n{about}"),
+    };
+    Some(ChangeQuestion {
+        ask,
+        review: review.join("\n\n"),
+        answers: answers(removed, added, reworded),
+        label: format!(
+            "{}. Review without editing.",
+            [
+                (removed, "to remove"),
+                (added, "to add"),
+                (reworded, "to change")
+            ]
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{} {what}", rules(*n)))
+            .collect::<Vec<_>>()
+            .join(", ")
+        ),
+    })
+}
+
+fn rules(n: usize) -> String {
+    format!("{n} rule{}", if n == 1 { "" } else { "s" })
+}
+
+fn title(verb: &str, n: usize, to: &str, only: Option<&PersonalRuleLayer>) -> String {
+    match only {
+        None => format!("{verb} {}?", rules(n)),
+        Some(PersonalRuleLayer::Shared) => {
+            format!("{verb} {n} shared rule{}?", if n == 1 { "" } else { "s" })
+        }
+        Some(PersonalRuleLayer::Tool { tool }) => {
+            format!("{verb} {} {to} {}?", rules(n), rule_tool_name(tool))
+        }
+        Some(PersonalRuleLayer::ReadWhenNeeded { name }) => {
+            format!("{verb} {} {to} “{name}”?", rules(n))
+        }
+    }
+}
+
+fn rules_named(layer: &PersonalRuleLayer) -> String {
+    match layer {
+        PersonalRuleLayer::Shared => "your shared rules".to_string(),
+        PersonalRuleLayer::Tool { tool } => format!("your {} rules", rule_tool_name(tool)),
+        PersonalRuleLayer::ReadWhenNeeded { name } => format!("“{name}”"),
+    }
+}
+
+/// "Claude Code asked for this. Your other tools keep theirs."
+fn about(plan: &AiToolWaitingPlan, only: Option<&PersonalRuleLayer>) -> String {
+    let mut said = Vec::new();
+    if let Some(proposer) = &plan.proposed_by {
+        // The tool names itself, and free words in that name could read as
+        // part of the question: only a name Wenlan knows is said.
+        let name = known_tool_name(proposer).unwrap_or("An AI tool");
+        said.push(format!("{name} asked for this."));
+    }
+    match only {
+        Some(PersonalRuleLayer::Tool { .. }) => {
+            said.push("Your other tools keep theirs.".to_string());
+        }
+        Some(PersonalRuleLayer::Shared) if plan.skipped_tools.is_empty() => {
+            said.push("Every tool that uses your shared rules gets it.".to_string());
+        }
+        _ => {}
+    }
+    said.join(" ")
+}
+
+/// The tools with something to review, which this change leaves as they are.
+fn left_alone(plan: &AiToolWaitingPlan) -> Option<String> {
+    let mut skipped: Vec<String> = Vec::new();
+    for tool in &plan.skipped_tools {
+        let name = rule_tool_name(tool);
+        if !skipped.contains(&name) {
+            skipped.push(name);
+        }
+    }
+    match skipped.as_slice() {
+        [] => None,
+        [one] => Some(format!(
+            "{one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
+        )),
+        _ => Some(format!(
+            "{} are not changed by this: they have something to review. {OTHERS_GET_IT}",
+            join_names(&skipped)
+        )),
+    }
+}
+
+/// Hosts name their own buttons ("Submit", "Accept"), so the yes is said as
+/// a yes. A no leaves the change waiting in Wenlan: "for now".
+fn answers(removed: usize, added: usize, reworded: usize) -> String {
+    let them = match removed + added + reworded {
+        1 => "it".to_string(),
+        2 => "both".to_string(),
+        n => format!("all {n}"),
+    };
+    match (removed, added, reworded) {
+        (_, 0, 0) => format!("Yes removes {them}. Decline keeps {them} for now."),
+        (0, _, 0) => format!("Yes adds {them}. Decline adds nothing for now."),
+        _ => format!("Yes changes {them}. Decline changes nothing for now."),
+    }
+}
+
+impl Placed<'_> {
+    fn said(&self, nth: usize, total: usize) -> String {
+        let nth = if total == 1 {
+            String::new()
+        } else {
+            format!(" {nth} of {total}")
+        };
+        let place = if self.place.is_empty() {
+            String::new()
+        } else {
+            format!(", under {}", self.place)
+        };
+        match &self.edit {
+            Edit::Remove(text) => format!("Remove{nth}{place}:\n“{text}”"),
+            Edit::Add { text, spot } => format!("Add{nth}{place}, {spot}:\n“{text}”"),
+            Edit::Reword { was, now } => {
+                format!("Change{nth}{place}:\nWas: “{was}”\nNow: “{now}”")
+            }
+        }
+    }
+}
+
+/// The change as single rules, or `None` when naming each one alone would
+/// not say exactly where it goes.
+fn edits<'a>(
+    change: &'a PersonalRulePlanChange,
+    lines: &'a [ShownRuleLine<'a>],
+) -> Option<Vec<Placed<'a>>> {
+    let mut edits = Vec::new();
+    let mut place = "";
+    let mut kept: Option<&str> = None;
+    // Unchanged blank lines since `kept`, and whether a line was already
+    // added or reworded there: the next spot is then not "after `kept`".
+    let mut blanks = 0;
+    let mut spot_used = false;
+    let mut at = 0;
+    while let Some(line) = lines.get(at) {
+        match line {
+            ShownRuleLine::Under(under) => place = under,
+            ShownRuleLine::After(line) => (kept, blanks, spot_used) = (Some(*line), 0, false),
+            ShownRuleLine::AtStart => (kept, blanks, spot_used) = (None, 0, false),
+            ShownRuleLine::KeptBlank => blanks += 1,
+            ShownRuleLine::Removed(was) => {
+                // Named by its text alone, so the rules must hold it once.
+                let same = |line: &&str| line.trim() == was.trim();
+                if change.before.lines().filter(same).count() != 1 {
+                    return None;
+                }
+                let alone = at == 0 || !lines[at - 1].is_change();
+                match lines.get(at + 1) {
+                    Some(ShownRuleLine::Added(now))
+                        if alone && !lines.get(at + 2).is_some_and(ShownRuleLine::is_change) =>
+                    {
+                        let (was, now) = without_the_same_bullet(was, now, change);
+                        edits.push(Placed {
+                            place,
+                            edit: Edit::Reword { was, now },
+                        });
+                        spot_used = true;
+                        at += 1;
+                    }
+                    _ => edits.push(Placed {
+                        place,
+                        edit: Edit::Remove(without_its_bullet(was, change)),
+                    }),
+                }
+            }
+            ShownRuleLine::Added(text) => {
+                let after_an_add = at > 0 && matches!(lines[at - 1], ShownRuleLine::Added(_));
+                let (text, spot) = if after_an_add {
+                    (*text, "right after that".to_string())
+                } else if spot_used {
+                    return None;
+                } else {
+                    match kept {
+                        None if blanks == 0 => (*text, "at the very top".to_string()),
+                        None => return None,
+                        Some(kept) => {
+                            let gap = match blanks {
+                                0 => "",
+                                1 => " and a blank line",
+                                _ => return None,
+                            };
+                            (*text, format!("after “{kept}”{gap}"))
+                        }
+                    }
+                };
+                spot_used = true;
+                edits.push(Placed {
+                    place,
+                    edit: Edit::Add { text, spot },
+                });
+            }
+        }
+        at += 1;
+    }
+    Some(edits)
+}
+
+/// Whether no other line before or after the change reads the same as `line`
+/// once their "- " is left out.
+fn only_one_reads_so(line: &str, change: &PersonalRulePlanChange) -> bool {
+    let bare = |line: &str| -> String { line.trim().trim_start_matches("- ").to_string() };
+    let line = bare(line);
+    change
+        .before
+        .lines()
+        .chain(change.after.lines())
+        .filter(|other| bare(other) == line)
+        .count()
+        == 1
+}
+
+/// A removed rule without its "- ", unless another line reads the same then.
+fn without_its_bullet<'a>(line: &'a str, change: &PersonalRulePlanChange) -> &'a str {
+    let line = line.trim();
+    match line.strip_prefix("- ") {
+        Some(rest) if only_one_reads_so(line, change) => rest,
+        _ => line,
+    }
+}
+
+/// Both lines without the indentation and "- " they share. When that differs
+/// it is part of the change, and when another line would read the same
+/// without it, it says which one is meant: both are then shown as they are.
+fn without_the_same_bullet<'a>(
+    was: &'a str,
+    now: &'a str,
+    change: &PersonalRulePlanChange,
+) -> (&'a str, &'a str) {
+    let lead = |line: &'a str| {
+        let text = line.trim_start();
+        line.split_at(line.len() - text.strip_prefix("- ").unwrap_or(text).len())
+    };
+    let ((was_lead, was_text), (now_lead, now_text)) = (lead(was), lead(now));
+    if was_lead == now_lead && only_one_reads_so(was, change) && only_one_reads_so(now, change) {
+        (was_text, now_text)
+    } else {
+        (was, now)
+    }
+}

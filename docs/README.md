@@ -28,7 +28,7 @@ If you have a local `plans/` or `superpowers/` directory, treat everything in it
 - Repository overview and quickstart: `README.md`
 - What each big feature must do, with examples and what checks them: [`product/`](product/README.md)
 - How the parts fit together, where data lives, what must not break: [`ARCHITECTURE.md`](../ARCHITECTURE.md)
-- How the app looks: [`DESIGN.md`](DESIGN.md)
+- What a person does and what is left to the agent, and how the app looks: [`DESIGN.md`](DESIGN.md)
 - Big choices, why they were made, what was turned down: [`decisions.md`](decisions.md)
 - Retrieval, graph, and model details: `technical-foundations.md`
 - Contributor workflow and CI commands: `.github/CONTRIBUTING.md`
