@@ -905,7 +905,8 @@ const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
 
 fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
     format!(
-        "## Page\n{}\n\n## New memory\n{memory}",
+        "## Page\nTitle: {}\n\n{}\n\n## New memory\n{memory}",
+        page.title,
         crate::citations::strip_markers(&page.content),
     )
 }
