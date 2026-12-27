@@ -149,15 +149,31 @@ fn ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page() {
             "{answer}"
         );
     }
-    // A page may be about memories: what the memory says itself is not about the task.
+    // A page may be about memories: then such words are not about the task.
     let about = NumberedSource {
-        text: "A new memory is saved in one second.".into(),
+        text: "New memories are saved in one second.".into(),
         ..source()
     };
     assert!(matches!(
         add_to_page(&page, &about, "NEW\nA new memory is saved in one second."),
         Addition::Adds { .. }
     ));
+}
+
+#[test]
+fn the_verdict_is_read_however_the_model_writes_it() {
+    for (answer, expected) in [
+        ("NEW\nText.", Some((true, "Text."))),
+        ("New: Text.", Some((true, "Text."))),
+        ("**new**\n\nText.", Some((true, "Text."))),
+        ("NEW：文字。", Some((true, "文字。"))),
+        ("(NEW) - Text.", Some((true, "Text."))),
+        ("Same.", Some((false, "."))),
+        ("New evidence shows it.", None),
+        ("Same as before.", None),
+    ] {
+        assert_eq!(verdict(answer), expected, "{answer}");
+    }
 }
 
 #[test]

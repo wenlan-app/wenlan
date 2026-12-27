@@ -186,29 +186,40 @@ fn without_fence(answer: &str) -> &str {
 }
 
 /// The word the answer opens with, as whether there is something to add, and
-/// what follows it. `None` when it opens with none of the three.
+/// what follows it. `None` when it opens with none of the three. In small
+/// letters it counts only when it stands alone: "New evidence shows" is text.
 fn verdict(answer: &str) -> Option<(bool, &str)> {
-    let answer = answer.trim_start();
     let word = answer.trim_start_matches(|c: char| !c.is_alphanumeric());
     let end = word
         .find(|c: char| !c.is_alphanumeric())
         .unwrap_or(word.len());
     let (word, rest) = word.split_at(end);
-    let rest = rest.trim_start_matches(['*', ':', '.', '`']);
-    match word {
-        "NEW" => Some((true, rest)),
+    let alone = matches!(
+        rest.chars().next(),
+        None | Some('\n' | '\r' | ':' | '：' | '.' | '。' | '*' | '`')
+    );
+    if !alone && word != word.to_uppercase() {
+        return None;
+    }
+    let signs = |c: char| c.is_whitespace() || "*:：.。`)]-–—".contains(c);
+    match word.to_uppercase().as_str() {
+        "NEW" => Some((true, rest.trim_start_matches(signs))),
         "SAME" | "OTHER" | "NOTHING" => Some((false, rest)),
         _ => None,
     }
 }
 
 /// The answer without headings, without sentences the page has word for word,
-/// and without sentences about the task that `memory` does not say itself.
+/// and without sentences about the task. A memory about pages or memories may
+/// say such words itself, so then every sentence stays.
 fn only_new(page: &str, answer: &str, memory: &str) -> String {
     // Without spaces: a mark taken out of "text [3]." leaves "text .".
     let bare = |norm: &str| norm.split_whitespace().collect::<String>();
     let known: HashSet<String> = sentence_units(page).iter().map(|u| bare(&u.norm)).collect();
     let memory = memory.to_lowercase();
+    let about_them = ["page", "memor", "頁", "页", "記憶", "记忆"]
+        .iter()
+        .any(|noun| memory.contains(noun));
     let prose = answer
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
@@ -217,9 +228,7 @@ fn only_new(page: &str, answer: &str, memory: &str) -> String {
     without(&prose, |unit| {
         let text = unit.text.to_lowercase();
         known.contains(&bare(&unit.norm))
-            || TASK_WORDS
-                .iter()
-                .any(|words| text.contains(words) && !memory.contains(words))
+            || (!about_them && TASK_WORDS.iter().any(|words| text.contains(words)))
     })
 }
 

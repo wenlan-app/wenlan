@@ -529,9 +529,10 @@ and wait for evidence that people need them.
 - **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
   only adds text: a short passage that cites that memory, after the paragraph it
   fits best. Every sentence, heading and source mark the page had stays as it
-  was, whichever AI writes. The passage is in the memory's language. A memory the page
-  already covers, or one that is about something else, changes nothing, and an
-  answer the memory does not back is not used. A newer decision that
+  was, whichever AI writes. The passage is in the memory's language. A
+  memory the page already covers, or one that is about something else, should
+  change nothing (a small model still lets one in now and then, with its
+  source), and an answer the memory does not back is not used. A newer decision that
   contradicts a sentence is UX-HAND-7's work. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
