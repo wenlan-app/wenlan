@@ -1905,16 +1905,6 @@ pub fn spawn_scheduler(
                         .map(|(_, run)| run.counts.memories_applied)
                         .sum(),
                 );
-                if let Err(error) = wenlan_core::shared_space::order::exchange(
-                    &db,
-                    &wenlan_core::shared_space::settings_path(),
-                )
-                .await
-                {
-                    tracing::warn!(
-                        "[sidebar-order] the library's order waits for the next pass: {error}"
-                    );
-                }
                 if wenlan_core::rulesync_personal::enabled() {
                     crate::rulesync_routes::library_tick(&shared, &db).await;
                     crate::skill_grow::sync_rules_files_quietly(

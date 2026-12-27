@@ -195,7 +195,10 @@ pub(super) fn read_versions<K: Ord + Clone>(
     };
     let mut seen = BTreeSet::new();
     for (_, member) in sub_dirs(&folder.join(MEMBERS_DIR)) {
-        for (id, dir) in sub_dirs(&member.join(kind)) {
+        // Google Drive may keep two of a folder both computers made at once.
+        let kinds = sub_dirs(&member).into_iter();
+        let kinds = kinds.filter(|(name, _)| name == kind);
+        for (id, dir) in kinds.flat_map(|(_, dir)| sub_dirs(&dir)) {
             let Some(part) = from_id(&id) else {
                 continue;
             };

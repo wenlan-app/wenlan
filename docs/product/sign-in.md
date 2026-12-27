@@ -82,9 +82,12 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   a Space or page you share on its own, nor a linked notes folder's. Settings,
   stars and page looks stay on each computer, and so do the files you imported.
 - The order of the sidebar comes along whole: when two computers both moved
-  something, the order that reached the library last stays, and a computer that
-  joins takes the library's. It names your Spaces and folders, also those you
-  share on their own.
+  something, only the newest move stays. It carries the names of your Spaces and
+  folders, also the ones you share on their own, a team's, and those of a linked
+  notes folder.
+- Folders are each computer's own, so one renamed here keeps its old place on the
+  other computer until a row is moved there. A new Space with a deleted one's name
+  takes the place that one had.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible

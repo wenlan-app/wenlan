@@ -6,14 +6,14 @@
 //! <engine>/members/<member>/order/sidebar/<sha256>.wlv
 //! ```
 //!
-//! A version is written like one of [`rules`](super::rules); its text is a
-//! [`SidebarOrder`] as JSON. A Space has its own id on each computer, so the
-//! library's order names it instead: `space:<name>`.
+//! A version is written like one of [`rules`](super::rules), without parents;
+//! its text is a [`Moved`] as JSON. A Space has its own id on each computer,
+//! so the library's order names it instead: `space:<name>`.
 //!
-//! The whole order is one arrangement, so two are never put together: the
-//! one that reached the folder last wins, and a computer that joins takes the
-//! library's. A Space that has not arrived here yet keeps its place in the
-//! library's order until it does.
+//! The order the person moved last wins, whole, whichever computer reached
+//! the folder first. Only a move counts: a Space or folder that is renamed or
+//! deleted changes the order where that happened, and goes along with the
+//! next move. Rows one side does not have keep their place on the other.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,65 +21,68 @@ use std::path::Path;
 use wenlan_types::sidebar_order::SidebarOrder;
 
 use super::rules::{read_versions, write_text};
-use super::version::{head_of, ORDER_DIR};
-use super::{share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::version::ORDER_DIR;
+use super::ShareSettings;
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
-use crate::sidebar_order;
+use crate::sidebar_order::{self, Moved};
 
 const SIDEBAR: &str = "sidebar";
 const SPACE: &str = "space:";
 
-/// The order here after the last pass, as the library writes it.
-type Held = Option<SidebarOrder>;
-
-fn held_key() -> String {
-    format!("shared_space.held_order:{LIBRARY_KEY}")
-}
-
-/// Put the order here and the library folder in step. Does nothing when this
-/// computer shares no library, or its folder is not there.
-pub async fn exchange(db: &MemoryDB, settings_path: &Path) -> Result<(), WenlanError> {
-    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
-        return Ok(());
-    };
-    let folder = super::library::engine_folder(Path::new(&settings.folder));
-    if settings.read_only || !matches!(super::read_space_file(&folder), Ok(Some(_))) {
+/// Put the order here and the library's in step.
+pub(super) async fn exchange(
+    db: &MemoryDB,
+    settings: &ShareSettings,
+    folder: &Path,
+) -> Result<(), WenlanError> {
+    let here = sidebar_order::load_moved(db).await?;
+    let at = folder.to_path_buf();
+    let library = tokio::task::spawn_blocking(move || newest(&at))
+        .await
+        .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??;
+    if library.is_none() && here.at == 0 {
         return Ok(());
     }
-    super::forget_held_of_other_folder(db, &held_key(), &folder).await?;
-    // "{}", which starts over, is no order this wrote.
-    let held: Held = db
-        .get_app_metadata(&held_key())
-        .await?
-        .filter(|raw| raw != "{}")
-        .and_then(|raw| serde_json::from_str(&raw).ok());
+    let library = library.unwrap_or_default();
     let spaces = Spaces::new(
         db.list_spaces_without_private_counts()
             .await?
             .into_iter()
             .map(|space| (space.id, space.name)),
     );
-    let here = sidebar_order::load(db).await?;
-    let (seen, before) = (here.clone(), held.clone());
-    let (held, take) = tokio::task::spawn_blocking(move || {
-        let mut held = held;
-        pass(&settings, &folder, &spaces, &here, &mut held).map(|take| (held, take))
-    })
-    .await
-    .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??;
-    if let Some(order) = take {
-        // Moved here just now: the next pass sends that.
-        if sidebar_order::load(db).await? != seen {
-            return Ok(());
-        }
-        sidebar_order::save(db, &order).await?;
+    if here.at > library.at {
+        let order = spaces.as_library(&here.order, &library.order);
+        let text = serde_json::to_string(&Moved { at: here.at, order })?;
+        write_text(settings, folder, ORDER_DIR, SIDEBAR, Vec::new(), text)?;
+        return Ok(());
     }
-    if held != before {
-        db.set_app_metadata(&held_key(), &serde_json::to_string(&held)?)
-            .await?;
+    let order = spaces.as_here(&library, &here);
+    let taken = Moved {
+        at: library.at,
+        order,
+    };
+    if taken != here {
+        sidebar_order::take(db, &here, &taken).await?;
     }
     Ok(())
+}
+
+/// The order in the folder that was moved last. One that cannot be read is
+/// left out until it can be.
+fn newest(folder: &Path) -> Result<Option<Moved>, WenlanError> {
+    let known = |id: &str| (id == SIDEBAR).then_some(());
+    let read = read_versions(folder, ORDER_DIR, known)?;
+    Ok(read
+        .parts
+        .into_values()
+        .flatten()
+        .filter_map(|version| {
+            let moved: Moved = serde_json::from_str(&version.file.text).ok()?;
+            Some((moved, version.sha))
+        })
+        .max_by(|(one, sha), (other, other_sha)| (one.at, sha).cmp(&(other.at, other_sha)))
+        .map(|(moved, _)| moved))
 }
 
 /// The Spaces here, by id and by name.
@@ -98,108 +101,81 @@ impl Spaces {
         }
     }
 
-    /// `order` with every Space looked up in `known`; one not in there is
-    /// left out.
-    fn looked_up(order: &SidebarOrder, known: &HashMap<String, String>) -> SidebarOrder {
-        let rows = |keys: &Vec<String>| {
-            keys.iter()
-                .filter_map(|key| match key.strip_prefix(SPACE) {
-                    Some(space) => known.get(space).map(|other| format!("{SPACE}{other}")),
-                    None => Some(key.clone()),
-                })
-                .collect::<Vec<_>>()
-        };
-        SidebarOrder {
-            shown: order.shown.as_ref().map(rows),
-            more: rows(&order.more),
-            inside: order.inside.clone(),
+    /// The order here as the library writes it. The library's Spaces that
+    /// are not here keep their place.
+    fn as_library(&self, here: &SidebarOrder, library: &SidebarOrder) -> SidebarOrder {
+        let mut order = looked_up(here, &self.names);
+        keep_places(&mut order, library, |key| {
+            key.strip_prefix(SPACE)
+                .is_some_and(|name| !self.ids.contains_key(name))
+        });
+        order
+    }
+
+    /// What the order here becomes with the library's.
+    fn as_here(&self, library: &Moved, here: &Moved) -> SidebarOrder {
+        let theirs = looked_up(&library.order, &self.ids);
+        if library.at == here.at {
+            // The same move. Only a Space that arrived since is new.
+            let mut order = here.order.clone();
+            keep_places(&mut order, &theirs, |key| key.starts_with(SPACE));
+            return order;
         }
-    }
-
-    /// The order here as the library writes it.
-    fn as_library(&self, here: &SidebarOrder) -> SidebarOrder {
-        Self::looked_up(here, &self.names)
-    }
-
-    fn as_here(&self, order: &SidebarOrder) -> SidebarOrder {
-        Self::looked_up(order, &self.ids)
-    }
-
-    /// Whether the library's `key` is a Space this computer does not have.
-    fn missing(&self, key: &str) -> bool {
-        key.strip_prefix(SPACE)
-            .is_some_and(|name| !self.ids.contains_key(name))
-    }
-
-    /// `mine` with the rows of `library` for Spaces that are not here put
-    /// back, each after the row it followed.
-    fn with_missing(&self, mut mine: SidebarOrder, library: &SidebarOrder) -> SidebarOrder {
-        let put_back = |mine: &mut Vec<String>, theirs: &[String]| {
-            let mut after: Option<&String> = None;
-            for key in theirs {
-                if self.missing(key) {
-                    let at = after
-                        .and_then(|row| mine.iter().position(|other| other == row))
-                        .map_or(if after.is_none() { 0 } else { mine.len() }, |at| at + 1);
-                    mine.insert(at, key.clone());
-                }
-                after = Some(key);
-            }
-        };
-        if let (Some(mine), Some(theirs)) = (&mut mine.shown, &library.shown) {
-            put_back(mine, theirs);
+        let mut order = theirs;
+        keep_places(&mut order, &here.order, |key| {
+            key.strip_prefix(SPACE)
+                .is_none_or(|id| self.names.contains_key(id))
+        });
+        for (path, names) in &here.order.inside {
+            let inside = order.inside.entry(path.clone());
+            inside.or_insert_with(|| names.clone());
         }
-        put_back(&mut mine.more, &library.more);
-        mine
+        order
     }
 }
 
-/// What the order here should change to, if anything.
-fn pass(
-    settings: &ShareSettings,
-    folder: &Path,
-    spaces: &Spaces,
-    here: &SidebarOrder,
-    held: &mut Held,
-) -> Result<Option<SidebarOrder>, WenlanError> {
-    let known = |id: &str| (id == SIDEBAR).then_some(());
-    let read = read_versions(folder, ORDER_DIR, known)?;
-    if !read.unread.is_empty() {
-        return Ok(None);
-    }
-    let versions = read.parts.get(&()).map(Vec::as_slice).unwrap_or_default();
-    let mine = spaces.as_library(here);
-    let Some(head) = head_of(versions) else {
-        // A list never arranged is no order.
-        if mine != SidebarOrder::default() {
-            write(settings, folder, &mine, Vec::new())?;
-            *held = Some(mine);
-        }
-        return Ok(None);
+/// `order` with every Space looked up in `known`; one not in there is left
+/// out.
+fn looked_up(order: &SidebarOrder, known: &HashMap<String, String>) -> SidebarOrder {
+    let rows = |keys: &Vec<String>| {
+        keys.iter()
+            .filter_map(|key| match key.strip_prefix(SPACE) {
+                Some(space) => known.get(space).map(|other| format!("{SPACE}{other}")),
+                None => Some(key.clone()),
+            })
+            .collect::<Vec<_>>()
     };
-    let library: SidebarOrder = serde_json::from_str(&head.winner.file.text)?;
-    if held.as_ref().is_some_and(|held| *held != mine) {
-        let order = spaces.with_missing(mine.clone(), &library);
-        if order != library {
-            let replaced = head.leaves.iter().map(|leaf| leaf.sha.clone()).collect();
-            write(settings, folder, &order, replaced)?;
-        }
-        *held = Some(mine);
-        return Ok(None);
+    SidebarOrder {
+        shown: order.shown.as_ref().map(rows),
+        more: rows(&order.more),
+        inside: order.inside.clone(),
     }
-    let take = spaces.as_here(&library);
-    *held = Some(spaces.as_library(&take));
-    Ok((take != *here).then_some(take))
 }
 
-fn write(
-    settings: &ShareSettings,
-    folder: &Path,
-    order: &SidebarOrder,
-    parents: Vec<String>,
-) -> Result<(), WenlanError> {
-    let text = serde_json::to_string(order)?;
-    write_text(settings, folder, ORDER_DIR, SIDEBAR, parents, text).map(|_| ())
+/// Puts the rows of `other` that `order` lacks and `wanted` asks for into
+/// `order`, each after the row it follows in `other`.
+fn keep_places(order: &mut SidebarOrder, other: &SidebarOrder, wanted: impl Fn(&str) -> bool) {
+    let has = |order: &SidebarOrder, key: &String| {
+        order.more.contains(key) || order.shown.iter().flatten().any(|row| row == key)
+    };
+    let mut before: Option<&String> = None;
+    for key in other.shown.iter().flatten() {
+        if wanted(key) && !has(order, key) {
+            let rows = order.shown.get_or_insert_default();
+            let at = before.map_or(0, |before| {
+                let found = rows.iter().position(|row| row == before);
+                found.map_or(rows.len(), |at| at + 1)
+            });
+            rows.insert(at, key.clone());
+        }
+        before = Some(key);
+    }
+    // Under More the app shows no order of its own.
+    for key in &other.more {
+        if wanted(key) && !has(order, key) {
+            order.more.push(key.clone());
+        }
+    }
 }
 
 #[cfg(test)]
