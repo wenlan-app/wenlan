@@ -10,8 +10,9 @@ import { canDragBetween, moveWikiPage, undoPageMove } from "./movePage";
 /** Dragging a page row of the folder tree onto a folder. `dropPath` is the
  *  folder under the pointer ("" is the top level), null when a drop there
  *  would do nothing. */
-export function usePageDrag({ enabled, folders, shares, queryClient, t }: {
+export function usePageDrag({ enabled, inSidebar, folders, shares, queryClient, t }: {
   readonly enabled: boolean;
+  readonly inSidebar: boolean;
   readonly folders: readonly KnowledgeFolder[];
   readonly shares: readonly SharedStatus[] | undefined;
   readonly queryClient: QueryClient;
@@ -22,7 +23,12 @@ export function usePageDrag({ enabled, folders, shares, queryClient, t }: {
   const targetOf = (event: DragEvent) => {
     const page = dragged.current;
     if (!page || !(event.target instanceof Element)) return null;
-    const to = event.target.closest<HTMLElement>("[data-folder-path]")?.dataset.folderPath ?? "";
+    // A Space with no folder of its own takes no pages.
+    if (event.target.closest("[data-no-page-drop]")) return null;
+    const folder = event.target.closest<HTMLElement>("[data-folder-path]")?.dataset.folderPath;
+    // In the sidebar only the pages in no folder stand for the top level: More or All Spaces is no place for a page.
+    if (folder === undefined && inSidebar && !event.target.closest("[data-top-level]")) return null;
+    const to = folder ?? "";
     return canDragBetween(folders, shares, pageFolderPath(page) ?? "", to, page.space ?? null) ? to : null;
   };
   const end = () => { dragged.current = null; setDropPath(null); };

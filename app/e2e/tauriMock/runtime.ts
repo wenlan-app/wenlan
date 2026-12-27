@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
+  SidebarOrder,
   AgentConnection,
   ArchiveEntitiesRequest,
   KnowledgeFolder,
@@ -140,6 +141,7 @@ export class TauriMockRuntime {
   private readonly research = new ResearchFixtureStore();
   private readonly skills = new SkillsFixture();
   private spaces: Space[];
+  private sidebarOrder: SidebarOrder = { shown: null, more: [], inside: {} };
   private folders: KnowledgeFolder[];
   private readonly folderMoveReceipts = new Map<string, {id:string;expectedStoragePath:string;folderPath:string;storage_path:string}>();
   private pages: KnowledgePage[];
@@ -337,6 +339,8 @@ export class TauriMockRuntime {
       case "confirm_space": return this.confirmSpace(args);
       case "toggle_space_starred": return this.toggleSpace(args);
       case "reorder_space": return this.reorderSpace(args);
+      case "get_sidebar_order": return this.sidebarOrder;
+      case "set_sidebar_order": return this.sidebarOrder = (args as { order: SidebarOrder }).order;
       case "daemon_version": return this.pageScenario.daemonVersion ?? "0.14.1";
       case "get_system_info": return {
         total_ram_gb: 32,

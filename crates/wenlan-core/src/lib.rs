@@ -124,6 +124,7 @@ pub mod saved_rules;
 pub mod schema;
 pub mod sentences;
 pub mod shared_space;
+pub mod sidebar_order;
 pub mod skill_grow;
 pub mod skill_locations;
 pub mod skill_registry;

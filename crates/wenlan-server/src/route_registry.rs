@@ -703,6 +703,7 @@ const NON_SENSITIVE_MIXED_ROUTES: &[(RegisteredMethod, &str)] = &[
     (RegisteredMethod::Delete, "/api/spaces/{name}"),
     (RegisteredMethod::Put, "/api/spaces/default"),
     (RegisteredMethod::Delete, "/api/spaces/default"),
+    (RegisteredMethod::Put, "/api/sidebar/order"),
     (RegisteredMethod::Post, "/api/pages"),
     (RegisteredMethod::Put, "/api/pages/{id}"),
     (RegisteredMethod::Delete, "/api/pages/{id}"),

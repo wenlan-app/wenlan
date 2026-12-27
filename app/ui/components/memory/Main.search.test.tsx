@@ -247,6 +247,8 @@ vi.mock("./Sidebar", () => ({
     presentation?: string;
     newSidebar?: boolean;
     activityNeedsYou?: boolean;
+    /** The new sidebar's own list of pages, which holds the New page button. */
+    pagesSection?: React.ReactElement<{ onNewPage?: () => void }>;
   }) => (
     <aside
       data-needs-you={String(!!props.activityNeedsYou)}
@@ -271,7 +273,7 @@ vi.mock("./Sidebar", () => ({
       </button>
       <ActivityStatus onOpenActivity={props.onNavigateActivity ?? (() => {})} current={props.activityCurrent} />
       <button type="button" onClick={props.onNavigateHome}>Open home</button>
-      <button type="button" onClick={props.onCreatePage}>Sidebar new page</button>
+      <button type="button" onClick={() => (props.pagesSection ? props.pagesSection.props.onNewPage : props.onCreatePage)?.()}>Sidebar new page</button>
       <button type="button" onClick={props.onNavigatePages}>Open wiki</button>
       <button type="button" onClick={props.onNavigateSkills}>Open skills row</button>
       <button type="button" onClick={props.onNavigateSettings}>Open settings</button>
