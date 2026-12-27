@@ -775,7 +775,13 @@ pub async fn handle_shared_list(
     let settings = wenlan_core::shared_space::settings_path();
     // Off the async runtime: each share's `space.json` is read.
     let shares = tokio::task::spawn_blocking(move || {
-        wenlan_core::shared_space::share_statuses_at(&settings)
+        let mut shares = wenlan_core::shared_space::share_statuses_at(&settings)?;
+        for share in &mut shares {
+            if share.kind == wenlan_types::shared_space::SharedKind::Library {
+                share.github = crate::github_library_routes::stands();
+            }
+        }
+        Ok::<_, wenlan_core::error::WenlanError>(shares)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;

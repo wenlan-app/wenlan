@@ -92,10 +92,37 @@ static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The person signed in to GitHub just now, which is signing in to Wenlan.
 pub(crate) async fn signed_in(state: &SharedState) {
+    if let Err(error) = name_from_the_sign_in(state).await {
+        tracing::warn!("[account] the profile got no name: {error}");
+    }
     if let Some(account) = state.read().await.account.clone() {
         account.sign_in_anew();
         look_soon();
     }
+}
+
+/// Nobody types a name the sign-in already gave: it becomes the name others
+/// see, unless there is one.
+async fn name_from_the_sign_in(state: &SharedState) -> Result<(), wenlan_core::error::WenlanError> {
+    let (sign_in, db) = {
+        let state = state.read().await;
+        (state.github_sign_in.clone(), state.db.clone())
+    };
+    let (Some(sign_in), Some(db)) = (sign_in, db) else {
+        return Ok(());
+    };
+    let who = sign_in.status();
+    let Some(name) = who.name.or(who.login) else {
+        return Ok(());
+    };
+    if wenlan_core::shared_space::person_name(&db).await?.is_some() {
+        return Ok(());
+    }
+    if let Some(profile) = db.get_profile().await? {
+        db.update_profile(&profile.id, None, Some(&name), None, None, None)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Sign out of the account because the person signs out of GitHub: until

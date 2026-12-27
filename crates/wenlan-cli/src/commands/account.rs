@@ -35,6 +35,12 @@ pub async fn run(
 ) -> Result<()> {
     match command.unwrap_or(AccountCommand::Status) {
         AccountCommand::Status => {
+            if client.runs_for_an_ai_tool() {
+                anyhow::bail!(
+                    "only the person can see their account. `wenlan github` says how their library \
+                     stands"
+                );
+            }
             let account = client.account().await?;
             match format {
                 _ if quiet => Ok(()),

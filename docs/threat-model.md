@@ -67,6 +67,12 @@ no AI session around it.
 - **Text from outside becomes a rule or a skill, or comes back to an AI tool
   framed as instructions, without the person.** `docs/ux/spec.md` ("A rule comes
   only from the person's own words") is the rule.
+- **Someone who can write to the library's private repository or folder changes
+  the rules on the person's computers.** Rules come along with the library, so
+  its place must be the person's alone: Wenlan checks that a GitHub repository is
+  private, not whom the person let in, nor who can open a cloud folder.
+  Hidden characters and saved keys are refused
+  (`crates/wenlan-core/src/shared_space/rules.rs`).
 - **A Web access app goes past what was allowed**: another Space, writing with a
   search-only grant, or working after it was removed or the key was renewed.
 - **A team member or outsider reaches a Space their key does not cover**, or

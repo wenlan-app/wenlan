@@ -67,6 +67,10 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
         answer["library"],
         json!({"repository": "alex/wenlan", "state": "not_yet"})
     );
+    // An AI tool sees how it stands too, and nothing of who is signed in.
+    let (status, seen) = send("GET", "/api/shared", Value::Null, Some("claude-code")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seen["shares"][0]["github"], answer["library"]);
     // The older routes to it are no way around the person.
     let shared = "/api/library/shared";
     let (status, _) = send("DELETE", shared, Value::Null, Some("claude-code")).await;

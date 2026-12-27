@@ -126,18 +126,18 @@ struct Standing {
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in: Option<GithubSignInStatus>,
     folders: Vec<LinkedVaultEntry>,
-    /// The library's repository; only the person sees it too.
+    /// The library's repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     library: Option<FolderSyncStatus>,
 }
 
 async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
-    let (sign_in, library) = if client.runs_for_an_ai_tool() {
-        (None, None)
+    let sign_in = if client.runs_for_an_ai_tool() {
+        None
     } else {
-        let sign_in = without_the_code(client.github_sign_in().await?);
-        (Some(sign_in), client.library_on_github().await?.library)
+        Some(without_the_code(client.github_sign_in().await?))
     };
+    let library = library_stands(client).await?;
     let mut folders = client.linked_vaults().await?.vaults;
     folders.retain(|link| link.github.is_some());
     let standing = Standing {
@@ -211,6 +211,24 @@ fn who(sign_in: &GithubSignInStatus) -> String {
         ),
         GithubSignInState::Waiting => "Waiting for the short code to be typed on GitHub.".into(),
         GithubSignInState::SignedOut => "Not signed in to GitHub.".into(),
+    }
+}
+
+/// How the library stands with GitHub, if it is kept there. An AI tool can
+/// see this too.
+async fn library_stands(client: &WenlanClient) -> Result<Option<FolderSyncStatus>> {
+    let shares = client.shared_list().await?;
+    Ok(shares.into_iter().find_map(|share| share.github))
+}
+
+/// The line of `wenlan status`.
+pub(super) async fn print_status_line(client: &WenlanClient) {
+    if let Ok(Some(library)) = library_stands(client).await {
+        println!(
+            "Library on GitHub: {}. {}",
+            one_line(&library.repository),
+            stands(&library, chrono::Utc::now().timestamp())
+        );
     }
 }
 

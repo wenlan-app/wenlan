@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::routing;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use wenlan_core::{db::MemoryDB, events::NoopEmitter, shared_space::person_name};
 
 const ACCOUNT: (&str, &str) = ("GET", "/api/account");
 
@@ -102,6 +103,12 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
     let state = daemon(root.path()).await;
     let account = Account::open(root.path()).unwrap();
     state.write().await.account = Some(account.clone());
+    let db = MemoryDB::new(&root.path().join("db"), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.bootstrap_profile().await.unwrap();
+    let db = Arc::new(db);
+    state.write().await.db = Some(db.clone());
 
     for (method, path) in [
         ACCOUNT,
@@ -118,6 +125,12 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
     sign_in(&state, &account, &mut last).await;
     let (_, answer) = as_person(&state, ACCOUNT).await;
     assert_eq!(answer["computers"][1]["name"], "PC");
+    // Nobody types the name others see: the sign-in gave it.
+    assert_eq!(person_name(&db).await.unwrap().as_deref(), Some("alex"));
+    let profile = db.get_profile().await.unwrap().unwrap();
+    db.update_profile(&profile.id, None, Some("Alex P"), None, None, None)
+        .await
+        .unwrap();
     assert!(!answer.to_string().contains("session-secret"));
     // This computer is offered the library the other one has.
     let (_, library) = as_person(&state, ("GET", "/api/library/github")).await;
@@ -179,6 +192,8 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
     assert_eq!(service.sign_ins(), before, "the account is not made again");
 
     sign_in(&state, &account, &mut last).await;
+    let chosen = person_name(&db).await.unwrap();
+    assert_eq!(chosen.as_deref(), Some("Alex P"), "their own name stays");
     as_person(&state, ("POST", "/api/github/sign-out")).await;
     assert_eq!(both(&state).await, ["signed_out", "signed_out"]);
     assert!(!root.path().join(wenlan_core::account::FILE_NAME).exists());

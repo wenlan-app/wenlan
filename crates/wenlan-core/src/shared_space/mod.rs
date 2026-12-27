@@ -1822,6 +1822,7 @@ fn status_of(
         main_device,
         this_device: (library && !settings.device_id.is_empty())
             .then(|| settings.device_id.clone()),
+        github: None,
         reading_copy_error: if library {
             library::reading_copy_error(settings_path)
         } else {

@@ -123,7 +123,7 @@ fn a_computer_with_rules_of_its_own_keeps_them_beside_the_librarys() {
 }
 
 #[test]
-fn edits_on_two_computers_at_once_both_stay() {
+fn ux_sign_12_rules_changed_on_both_computers_come_together() {
     let dir = tempfile::tempdir().unwrap();
     let mut mac = Computer::new(dir.path(), "mac").with("- One\n- Two\n- Three\n");
     let mut pc = Computer::new(dir.path(), "pc");

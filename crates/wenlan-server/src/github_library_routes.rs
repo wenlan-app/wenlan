@@ -113,6 +113,12 @@ pub(crate) fn connected() -> Option<(PathBuf, String)> {
     Some((folder, repository))
 }
 
+/// How the library stands with its repository, for anyone on this computer:
+/// an AI tool can tell the person what is wrong. It cannot change it.
+pub(crate) fn stands() -> Option<wenlan_types::github_folder::FolderSyncStatus> {
+    connected().map(|(folder, repository)| status_at(&folder, repository))
+}
+
 /// Only the person starts it, and only here, where the repository is looked
 /// at first. Nor does another folder take its place before they stop it.
 pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
