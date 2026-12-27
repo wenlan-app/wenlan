@@ -29,6 +29,7 @@ COPY index.html tsconfig*.json vite.config.ts ./
 COPY tooling ./tooling
 COPY app/ui ./app/ui
 COPY app/public ./app/public
+COPY app/icons/128x128.png ./app/icons/
 COPY app/e2e ./app/e2e
 RUN pnpm build:web
 

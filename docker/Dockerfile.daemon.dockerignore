@@ -17,7 +17,9 @@ docs/
 
 # Node + plugin tooling (not needed by daemon build)
 node_modules/
-plugin/
+plugin/*
+# The daemon builds the shipped skills into itself.
+!plugin/skills/
 
 # Editor / OS junk
 .vscode/
