@@ -436,6 +436,19 @@ pub(crate) async fn waits_for_an_ai_tool(
             || only_replaced(db, page).await?))
 }
 
+/// Whether the page waits for the sentence check because this memory took the
+/// place of one it cites. The check corrects what it contradicts; growing the
+/// page with it first would leave the old and the new answer side by side.
+pub(crate) async fn waits_for_this_memory(
+    db: &MemoryDB,
+    page: &Page,
+    memory_id: &str,
+) -> Result<bool, WenlanError> {
+    Ok(page.source_memory_ids.iter().any(|id| id == memory_id)
+        && page.stale_reason.as_deref() == Some("source_updated")
+        && only_replaced(db, page).await?)
+}
+
 /// The page's sources that changed since it was compiled.
 struct ChangedSources {
     points: Vec<SettledPoint>,
@@ -452,12 +465,19 @@ async fn changed_sources(db: &MemoryDB, page: &Page) -> Result<ChangedSources, W
     let mut only_replaced = true;
     let mut replacements = 0;
     let mut unreadable = false;
+    let evidence = db.get_page_evidence(&page.id).await?;
     for id in &page.source_memory_ids {
         let Some(memory) = db.get_memory_detail(id).await? else {
             unreadable = true;
             continue;
         };
-        if memory.last_modified < compiled {
+        // Older than the page, or a new memory the page has gained since.
+        let gained = evidence.iter().any(|edge| {
+            edge.link_reason.as_deref() == Some("page_growth")
+                && edge.locator.as_deref() == Some(id.as_str())
+                && edge.linked_at >= memory.last_modified
+        });
+        if memory.last_modified < compiled || gained {
             continue;
         }
         // Its text goes into the page as it stands, so it has to be from

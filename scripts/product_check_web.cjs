@@ -84,6 +84,23 @@ async function nav(page, label) {
 // Errors never carry the one-time pass.
 const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "pass=…").split("\n")[0].slice(0, 200);
 
+// The newest headless Chromium in Playwright's folder. Installing Playwright in another
+// project can remove the version pinned here, and a night without screens finds nothing.
+function anotherBrowser() {
+  const root = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  if (!root || !fs.existsSync(root)) return undefined;
+  const build = (d) => Number(d.split("-").pop());
+  for (const dir of fs.readdirSync(root).filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => build(b) - build(a))) {
+    for (const sub of fs.readdirSync(path.join(root, dir))) {
+      for (const name of ["chrome-headless-shell", "headless_shell"]) {
+        const exe = path.join(root, dir, sub, name);
+        if (fs.existsSync(exe)) return exe;
+      }
+    }
+  }
+  return undefined;
+}
+
 (async () => {
   const url = process.env.PRODUCT_CHECK_URL;
   const shots = arg("--shots");
@@ -93,7 +110,11 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
   const exe = process.env.PRODUCT_CHECK_BROWSER;
   let browser;
   try {
-    browser = await chromium.launch(exe ? { executablePath: exe } : {});
+    browser = await chromium.launch(exe ? { executablePath: exe } : {}).catch((e) => {
+      const other = !exe && /Executable doesn't exist/.test(String(e)) && anotherBrowser();
+      if (!other) throw e;
+      return chromium.launch({ executablePath: other });
+    });
   } catch (e) {
     process.stdout.write(JSON.stringify({ error: "no browser could start: " + clean(e) }) + "\n");
     process.exit(0);
@@ -142,6 +163,18 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
           out.skills.failed.push(s);
           out.screens.push({ name: "skill " + s, error: clean(e) });
         }
+      }
+      // One skill, one tile: a tile's name is not a heading, so look() misses a second one. Not the
+      // "Open" buttons: pages listed below, and teammates' offers, may share a name.
+      const list = out.screens.find((x) => x.name === "Skills" && x.repeated);
+      if (list) {
+        await nav(page, "Skills");
+        const own = "main li.skills-list-tile[data-skill]:not([data-team])";
+        await page.waitForSelector(own, { timeout: 20000 }).catch(() => {});
+        const shown = await page.$$eval(own, (els) => els.map((e) => e.getAttribute("data-skill")));
+        // No tile seen is no proof that none is there twice.
+        if (held && !shown.length) out.screens.push({ name: "skill tiles", error: "no skill tile was shown" });
+        list.repeated.push(...new Set(shown.filter((n, i) => shown.indexOf(n) !== i)));
       }
     } catch (e) {
       out.skills = { error: clean(e) };

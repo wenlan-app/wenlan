@@ -1699,6 +1699,12 @@ async fn handle_create_page_inner(
     let mut warnings = result.warnings;
     if !reused_existing {
         warnings.extend(wenlan_core::diagrams::diagram_warnings(&diagram_content));
+        // A caller held to another Space is not told what this one holds.
+        if private && scope.matches(persisted_space.as_deref()) {
+            let (content, sources) = (&persisted_page.content, &persisted_page.source_memory_ids);
+            warnings
+                .extend(uncited_links_note(&db, content, sources, &citation_scope, false).await);
+        }
         written_basis =
             crate::page_basis_routes::written_basis(&db, &scope, &result.id, private).await?;
         if !prepared_code_basis.is_empty() {
@@ -3500,6 +3506,18 @@ async fn handle_refresh_page_inner(
         )
         .await?;
     if private && requires_review && !lock_proposes {
+        let uncited_note = if restored_from.is_none() {
+            uncited_links_note(
+                &db,
+                &req.content,
+                &req.source_memory_ids,
+                &citation_scope,
+                true,
+            )
+            .await
+        } else {
+            None
+        };
         // The notes the write relies on ride the card and are recorded when
         // the human accepts it. Checked now, so a refused mark refuses this
         // request exactly as it would a direct write.
@@ -3543,6 +3561,7 @@ async fn handle_refresh_page_inner(
                 warnings: gated_code_basis_warning(&prepared_code_basis)
                     .into_iter()
                     .chain(left_out_note.map(|note| format!("Once the person accepts: {note}")))
+                    .chain(uncited_note)
                     .collect(),
                 citations: citations_summary.clone(),
                 link_targets: Vec::new(),
@@ -3711,6 +3730,20 @@ async fn handle_refresh_page_inner(
     } else {
         link_targets_from_sources(&db, &scope, &saved).await?
     };
+    // A restore and a Fix now have no source list of their own to complete.
+    let uncited_note =
+        if private && restored_from.is_none() && person_fix.is_none() && !result.gated {
+            uncited_links_note(
+                &db,
+                &saved.content,
+                &saved.source_memory_ids,
+                &citation_scope,
+                false,
+            )
+            .await
+        } else {
+            None
+        };
     let not_applied = edits_not_applied_warning(&result.edits_not_applied);
     let next_step = if result.gated {
         "Wait for the revision card to be reviewed before writing this page again."
@@ -3756,6 +3789,7 @@ async fn handle_refresh_page_inner(
             }
             .into_iter()
             .chain(left_out_note)
+            .chain(uncited_note)
             .chain(not_applied)
             .chain(wenlan_core::diagrams::diagram_warnings(&diagram_content))
             .collect(),
@@ -4024,6 +4058,53 @@ fn left_out_links_note(count: usize, taken_off: bool) -> Option<String> {
             )
         }
     })
+}
+
+/// Names the saved sources the page links to in its text but does not list as
+/// sources: without them the page is not flagged when they change. `staged`:
+/// the text still waits on a card. The write is already done, so a failed
+/// lookup is logged and never fails it.
+async fn uncited_links_note(
+    db: &wenlan_core::db::MemoryDB,
+    content: &str,
+    source_ids: &[String],
+    scope: &wenlan_core::read_scope::ReadScope,
+    staged: bool,
+) -> Option<String> {
+    let left_out = match db.linked_sources_left_out(content, source_ids, scope).await {
+        Ok(left_out) => left_out,
+        Err(error) => {
+            tracing::warn!("[page] could not look for uncited links: {error}");
+            return None;
+        }
+    };
+    if left_out.is_empty() {
+        return None;
+    }
+    // A title is a web page's own words; on one line it stays inside the note.
+    let named: Vec<String> = left_out
+        .iter()
+        .map(|(id, title)| {
+            let title: Vec<&str> = title.split_whitespace().collect();
+            format!("\"{}\" ({id})", title.join(" "))
+        })
+        .collect();
+    let when = if staged {
+        "wait until the person accepts this text, then write it again"
+    } else {
+        "write it again"
+    };
+    let how = if source_ids.is_empty() {
+        "with those ids in source_memory_ids. A [n] in the text then means the n-th id."
+    } else {
+        "with those ids added at the end of source_memory_ids, so [n] numbers keep their meaning."
+    };
+    Some(format!(
+        "this page links to {} saved source(s) that are not listed as its sources: {}. \
+         If the page relies on them, {when} {how}",
+        left_out.len(),
+        named.join(", ")
+    ))
 }
 
 /// A refresh staged as a revision card records no code bases: the prose the

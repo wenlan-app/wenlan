@@ -952,6 +952,7 @@ Options:
 - `--title <TITLE>`: Title for a new page.
 - `--file <PATH>`: Read the text from this file instead of stdin.
 - `--summary <SUMMARY>`: One-sentence summary.
+- `--source <ID>`: Add a saved source an existing page relies on, by its id (a saved link's id is its address). Repeat for more.
 
 #### `wenlan pages rename`
 
