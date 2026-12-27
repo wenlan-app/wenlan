@@ -90,10 +90,11 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
     }];
     let check = |text: &str| crate::citations::process_citation_output(text, &only);
     let passage = without(&passage, |unit| {
-        let backed = if has_content_word(&unit.norm) {
-            check(&cite_each_sentence(&unit.text)).2.verified > 0
-        } else {
+        // "It is on." shares no word that tells.
+        let backed = if crate::faithfulness::content_tokens(&unit.norm).is_empty() {
             source.text.contains(&unit.norm)
+        } else {
+            check(&cite_each_sentence(&unit.text)).2.verified > 0
         };
         !backed
     });
@@ -146,14 +147,6 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
         content,
         citations: Some((json, stats.summary())),
     }
-}
-
-/// Whether shared words can tell if a source backs it. "It is on." has none.
-fn has_content_word(sentence: &str) -> bool {
-    sentence.chars().any(crate::retrieval::integrity::is_cjk)
-        || sentence
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word.chars().count() >= 4)
 }
 
 fn count(spans: &[(usize, usize)]) -> u32 {

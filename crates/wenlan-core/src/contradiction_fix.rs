@@ -437,8 +437,8 @@ pub(crate) async fn waits_for_an_ai_tool(
 }
 
 /// Whether the page waits for the sentence check because this memory took the
-/// place of one it cites. The check puts it on the page; growing the page with
-/// it first would leave the old and the new answer side by side.
+/// place of one it cites. The check corrects what it contradicts; growing the
+/// page with it first would leave the old and the new answer side by side.
 pub(crate) async fn waits_for_this_memory(
     db: &MemoryDB,
     page: &Page,

@@ -66,6 +66,8 @@ banner says one brain for you."
   that cites the old decision waits, marked, until you run Steep in an AI
   tool or turn on Let chats correct pages. A
   page that never cited it is not checked.
+- When a decision replaces one the page cites, only the sentences it contradicts
+  change. Anything else the new decision says is not added to the page.
 - A sentence that is simply no longer true, with nothing said in its place, stays
   until you or an AI tool you ask takes it out.
 

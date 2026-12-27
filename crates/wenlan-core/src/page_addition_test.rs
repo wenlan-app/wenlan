@@ -214,7 +214,7 @@ fn a_sentence_the_memory_does_not_back_is_left_out() {
     for answer in [
         format!("{night} Bananas are yellow."),
         format!("Text to add:\n\n{night}"),
-        format!("{night} It is on."),
+        format!("{night} It is on. This is that."),
         format!("```text\n{night}\n```"),
         format!("`bananas` are yellow.\n{night}"),
     ] {
