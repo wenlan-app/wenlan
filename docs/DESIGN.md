@@ -33,7 +33,7 @@ does it.
    requirement. The person can change or undo any result by hand where they see it. Their
    own words, layout and folders are kept as they made them: Wenlan may notice and
    suggest, but starts rearranging them by itself only when they ask, and they can turn
-   that off.
+   that off. Where the UX spec lets a small change go ahead, they are told, with Undo.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
