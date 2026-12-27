@@ -36,8 +36,8 @@ from pathlib import Path
 # NOT here: its Vite configs decide where the Tauri and Review bundles are written.
 NATIVE_IRRELEVANT_DIRS = (
     "src/",
-    "e2e/",
-    "public/",
+    "app/e2e/",
+    "app/public/",
     "tooling/preview/",
     "tooling/review/",
 )

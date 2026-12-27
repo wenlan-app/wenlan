@@ -9,6 +9,7 @@ const local = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const stubs = local("./review/tauri-stubs.ts");
 
 export default defineConfig({
+  publicDir: "app/public",
   plugins: [react(), tailwindcss(), pdfAssets()],
   clearScreen: false,
   define: {
@@ -38,7 +39,7 @@ export default defineConfig({
     strictPort: true,
     open: false,
     watch: {
-      ignored: ["**/app/**", "**/target/**"],
+      ignored: ["**/app/{src,vendor,eval,target,binaries,icons,resources,tests,capabilities,gen,windows,.fastembed_cache}/**", "**/app/*.{json,toml,rs,plist,md}", "**/target/**"],
       usePolling: true,
       interval: 400,
     },

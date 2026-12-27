@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createReviewDecisionFixture } from "../../e2e/fixtures/reviewDecisions";
-import { UnknownTauriCommandError } from "../../e2e/tauriMock/errors";
-import { TauriMockRuntime } from "../../e2e/tauriMock/runtime";
+import { createReviewDecisionFixture } from "../../app/e2e/fixtures/reviewDecisions";
+import { UnknownTauriCommandError } from "../../app/e2e/tauriMock/errors";
+import { TauriMockRuntime } from "../../app/e2e/tauriMock/runtime";
 import { isReviewCommand } from "./commandCapabilities";
 
 export function createReviewRuntime(): TauriMockRuntime {
