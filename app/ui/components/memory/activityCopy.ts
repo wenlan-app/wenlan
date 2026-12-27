@@ -249,9 +249,6 @@ export const enActivityStatus = {
     synthesis: "page writing",
   },
   openSettings: "Open settings",
-  trustLocal: "Runs on this machine. Nothing leaves your device.",
-  trustCloud:
-    "{{jobs}} runs on {{vendor}}; the text for that step leaves your device. Everything else stays on this machine.",
   // Open refinement suggestions. Ready ones are what the review queue lists;
   // the rest are open but not listed yet, and some never move on their own,
   // so neither line claims the library is waiting on anything.
@@ -477,8 +474,6 @@ export const hansActivityStatus = {
     synthesis: "写页面",
   },
   openSettings: "打开设置",
-  trustLocal: "在本机运行，数据不会离开你的设备。",
-  trustCloud: "{{jobs}}在 {{vendor}} 上运行，该步骤的文本会离开你的设备。其余全部留在本机。",
   suggestions: {
     title: "建议",
     ready_one: "{{count}} 条等待你审阅",
@@ -696,8 +691,6 @@ export const hantActivityStatus = {
     synthesis: "寫頁面",
   },
   openSettings: "開啟設定",
-  trustLocal: "在本機執行，資料不會離開你的裝置。",
-  trustCloud: "{{jobs}}在 {{vendor}} 上執行，該步驟的文字會離開你的裝置。其餘全部留在本機。",
   suggestions: {
     title: "建議",
     ready_one: "{{count}} 則等待你審閱",

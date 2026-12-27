@@ -1294,6 +1294,48 @@ def archive_command_for(
     raise PlanError(f"unknown workspace-lib mode: {mode!r}")
 
 
+M4_OWNER = "package(=wenlan-core) & binary(=m4_community_gates)"
+
+
+def _builds_everything_once(plan: dict) -> bool:
+    """Whether macOS builds both full suites, as main and a release do.
+
+    Cargo picks each dependency's features from the selected packages, so a
+    narrower selection for the second archive compiled 300 crates again, the
+    slow wenlan-core among them: 21 of the archive job's 86 minutes, and 5 more
+    for the m4 gates (run 51941504878). Both suites then use the workspace
+    selection, and the m4 gates join the second archive.
+    """
+    return all(
+        isinstance(plan.get(suite), dict) and plan[suite].get("mode") == "full"
+        for suite in ("workspace_lib", "cli_server_integration")
+    )
+
+
+def _integration_archive_arguments(packages: dict[str, dict], *, include_m4: bool) -> list[str]:
+    names = {
+        target
+        for package in CLI_SERVER_PACKAGES
+        for target in _integration_targets(packages[package])
+    }
+    # `--test` matches a name in every package; the filter keeps the owners.
+    owned = [f"package(={package})" for package in sorted(CLI_SERVER_PACKAGES)]
+    if include_m4:
+        names.add("m4_community_gates")
+        owned.append(f"({M4_OWNER})")
+    arguments = ["--workspace", "--exclude", "wenlan-app"]
+    for name in sorted(names):
+        arguments.extend(["--test", name])
+    return [*arguments, "-E", " | ".join(owned)]
+
+
+def _require_m4_target(packages: dict[str, dict]) -> None:
+    if "wenlan-core" not in packages or "m4_community_gates" not in _integration_targets(
+        packages["wenlan-core"]
+    ):
+        raise PlanError("Cargo metadata has no m4_community_gates target")
+
+
 def macos_archive_commands_for(
     plan: object,
     cargo_metadata: object,
@@ -1309,6 +1351,9 @@ def macos_archive_commands_for(
         _validated_path_argument(archive_dir, name="archive-dir")
     )
     commands: list[list[str]] = []
+    once = _builds_everything_once(plan)
+    if include_m4:
+        _require_m4_target(packages)
 
     workspace_archive = str(directory / "workspace-lib.tar.zst")
     workspace = archive_command_for(
@@ -1327,6 +1372,11 @@ def macos_archive_commands_for(
     for index, run_command in enumerate(integrations, start=1):
         if run_command[:3] != ["cargo", "nextest", "run"]:
             raise PlanError("CLI/server integration command is not a nextest run")
+        arguments = (
+            _integration_archive_arguments(packages, include_m4=include_m4)
+            if once
+            else run_command[3:]
+        )
         commands.append(
             [
                 "cargo",
@@ -1334,15 +1384,11 @@ def macos_archive_commands_for(
                 "archive",
                 "--archive-file",
                 str(directory / f"cli-server-integration-{index}.tar.zst"),
-                *run_command[3:],
+                *arguments,
             ]
         )
 
-    if include_m4:
-        if "wenlan-core" not in packages or "m4_community_gates" not in _integration_targets(
-            packages["wenlan-core"]
-        ):
-            raise PlanError("Cargo metadata has no m4_community_gates target")
+    if include_m4 and not once:
         commands.append(
             [
                 "cargo",
@@ -1380,6 +1426,9 @@ def macos_archive_run_commands_for(
     )
     remap = _validated_path_argument(workspace_remap, name="workspace-remap")
     commands: list[list[str]] = []
+    once = _builds_everything_once(plan)
+    if include_m4:
+        _require_m4_target(packages)
 
     workspace_archive = str(directory / "workspace-lib.tar.zst")
     commands.extend(
@@ -1408,6 +1457,8 @@ def macos_archive_run_commands_for(
                 str(directory / f"cli-server-integration-{index}.tar.zst"),
                 "--workspace-remap",
                 remap,
+                # The m4 latency gate runs by itself below, not beside these.
+                *(["-E", f"not ({M4_OWNER})"] if once and include_m4 else []),
                 "--no-tests=pass",
                 "--partition",
                 partition,
@@ -1415,19 +1466,19 @@ def macos_archive_run_commands_for(
         )
 
     if include_m4:
-        if "wenlan-core" not in packages or "m4_community_gates" not in _integration_targets(
-            packages["wenlan-core"]
-        ):
-            raise PlanError("Cargo metadata has no m4_community_gates target")
         commands.append(
             [
                 "cargo",
                 "nextest",
                 "run",
                 "--archive-file",
-                str(directory / "m4-community-gates.tar.zst"),
+                str(
+                    directory
+                    / ("cli-server-integration-1.tar.zst" if once else "m4-community-gates.tar.zst")
+                ),
                 "--workspace-remap",
                 remap,
+                *(["-E", M4_OWNER] if once else []),
                 "--no-tests=pass",
                 "--partition",
                 partition,

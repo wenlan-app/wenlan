@@ -1,6 +1,6 @@
 {
   "name": "wenlan-mcp",
-  "version": "0.24.4",
+  "version": "0.24.5",
   "description": "MCP server for Wenlan: tell one agent, and the others know it",
   "keywords": [
     "mcp",
