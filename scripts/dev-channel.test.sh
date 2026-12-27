@@ -570,6 +570,17 @@ printf '[%s,%s]\n' "$(pr_json 58 eeeeeeee58 wenlan-app/wenlan feat/s false)" \
 run "$root" previews >/dev/null 2>&1 || true
 check "a PR of only scripts, tests and docs gets no preview" '[ ! -e "$(dev "$root")/pr/58" ] && [ ! -s "$root/state/7958" ]'
 check "a PR that also changes the product is built in the same round" '[ -s "$root/state/7959" ]'
+echo eeeeeeee99 >"$root/state/pr_sha"
+echo docs/a.md >"$root/state/files-eeeeeeee99"
+printf '[%s]\n' "$(pr_json 59 eeeeeeee99 wenlan-app/wenlan feat/t false)" >"$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7959
+run "$root" previews >/dev/null 2>&1 || true
+check "a preview goes when its PR no longer changes the product" '[ ! -e "$(dev "$root")/pr/59" ]'
+echo abcdabcd66 >"$root/state/pr_sha"
+seq 1 5000 | sed 's|.*|app/ui/components/some/long/folder/File&.tsx|' >"$root/state/files-abcdabcd66"
+printf '[%s]\n' "$(pr_json 60 abcdabcd66 wenlan-app/wenlan feat/u false)" >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a PR that changes thousands of files is built" '[ -s "$root/state/7960" ]'
 
 # 15. A PR that does not build is not built again until it gets a new commit.
 root=$(make_fixture previews_fail)
