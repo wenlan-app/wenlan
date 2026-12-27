@@ -10,7 +10,7 @@ import type { GithubSignIn } from "../../lib/tauri";
 import type { SettingsSection } from "./settings/SettingsSidebar";
 import { AccountPicture } from "./settings/sections/AccountPicture";
 import { SignInDialog } from "./settings/sections/SignInDialog";
-import { nameOf, useGithubSignIn } from "./settings/sections/accountQueries";
+import { isKnown, nameOf, useCodeTypedLater, useGithubSignIn } from "./settings/sections/accountQueries";
 import { GITHUB_SIGN_IN_KEY } from "./settings/sections/githubDialog";
 import { UpdateMark, useUpdateLabel } from "./appUpdateMark";
 import "./accountRow.css";
@@ -38,7 +38,8 @@ export function AccountRow({ compact, onOpenSettings }: {
     if (queryClient.getQueryData<GithubSignIn>(GITHUB_SIGN_IN_KEY)?.state === "signed_in") onOpenSettings("account");
   };
   const who = signIn.data;
-  const known = who && who.state !== "signed_out" && who.state !== "waiting";
+  useCodeTypedLater(who, signingIn);
+  const known = isKnown(who);
   const name = nameOf(who);
   return (
     <div className={`account-row-pair${compact ? " account-row-pair--compact" : ""}`}>
@@ -47,7 +48,7 @@ export function AccountRow({ compact, onOpenSettings }: {
           aria-label={said(t("account.openNamed", { name }))}
           className={`${button} account-row-link`}
           onClick={() => onOpenSettings("account")}
-          title={compact ? name : undefined}
+          title={compact ? t("account.openNamed", { name }) : undefined}
           type="button"
         >
           <span aria-hidden="true" className="notes-navigation-glyph identity-glyph">

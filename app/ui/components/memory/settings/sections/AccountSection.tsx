@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Settings › Account: who is signed in, where the library is kept, and the
 // computers that have it.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check } from "@phosphor-icons/react";
@@ -25,10 +25,10 @@ import { Computers } from "./Computers";
 import { GITHUB_SIGN_IN_KEY } from "./githubDialog";
 import GithubFolders from "./GithubFolders";
 import { GithubMark } from "./GithubMark";
-import { GithubRow, GithubState } from "./GithubRow";
+import { GithubRow, GithubState, why } from "./GithubRow";
 import LibrarySyncSettings from "./LibrarySyncSettings";
 import { SignInDialog, type SignInStart } from "./SignInDialog";
-import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, nameOf, useAccount, useGithubSignIn, useLibraryOnGithub } from "./accountQueries";
+import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, isKnown, nameOf, useAccount, useCodeTypedLater, useGithubSignIn, useLibraryOnGithub } from "./accountQueries";
 import "../../sharing/sharing.css";
 import "./account.css";
 
@@ -58,16 +58,22 @@ export default function AccountSection() {
   const who = signIn.data;
   const signedIn = who?.state === "signed_in";
   // Known, but GitHub no longer takes the sign-in.
-  const again = who?.state === "sign_in_again";
+  const again = isKnown(who) && !signedIn;
+  useCodeTypedLater(who, box !== null);
   const kept = library.data?.library;
   const starting = library.data?.starting === true && !kept;
   const paused = who !== undefined && !signedIn;
 
+  /** Whether syncing waited for the sign-in when the box was opened. */
+  const wasPaused = useRef(false);
+  const open = (start: SignInStart) => {
+    wasPaused.current = paused;
+    setBox(start);
+  };
   const closed = async () => {
-    const wasPaused = paused;
     setBox(null);
     await refresh();
-    if (!wasPaused || queryClient.getQueryData<GithubSignIn>(GITHUB_SIGN_IN_KEY)?.state !== "signed_in") return;
+    if (!wasPaused.current || queryClient.getQueryData<GithubSignIn>(GITHUB_SIGN_IN_KEY)?.state !== "signed_in") return;
     // Signed in again: what waited for it goes on without another press.
     if (kept) await syncLibraryWithGithub().catch(() => null);
     const vaults = await listLinkedVaults().catch(() => null);
@@ -77,27 +83,33 @@ export default function AccountSection() {
     await refresh();
   };
 
+  const problem = failed ?? (signIn.isError ? daemonErrorMessage(signIn.error) ?? t("account.unavailable") : null);
+
   return (
     <>
       <div className="account-head">
         {(signedIn || again) && <AccountPicture signIn={who} size={56} />}
         <div className="account-head-copy">
-          <h2>{signedIn || again ? nameOf(who) : t("account.signInTitle")}</h2>
-          <p>
-            {again ? t("account.signedOutThere")
-              : signedIn ? who.name ? who.login : null
-                : t(account.data?.state === "removed_elsewhere" ? "account.removedHere" : "account.promise")}
-          </p>
+          {who && (
+            <>
+              <h2>{signedIn || again ? nameOf(who) : t("account.signInTitle")}</h2>
+              <p>
+                {again ? t("account.signedOutThere")
+                  : signedIn ? who.name ? who.login : null
+                    : t(account.data?.state === "removed_elsewhere" ? "account.removedHere" : "account.promise")}
+              </p>
+            </>
+          )}
         </div>
+        {/* Two buttons and not one: the keyboard comes back to where the box was
+            opened, and must not find Sign out there. */}
         {who && (signedIn ? (
-          <Button variant="secondary" size="sm" onClick={() => void act(githubSignOut)}>{t("githubFolder.signOut")}</Button>
+          <Button key="out" variant="secondary" size="sm" onClick={() => void act(githubSignOut)}>{t("githubFolder.signOut")}</Button>
         ) : (
-          <Button variant="primary" onClick={() => setBox(again ? "code" : "choose")}>{t(again ? "githubFolder.signInAgain" : "account.signIn")}</Button>
+          <Button key="in" variant="primary" onClick={() => open(again ? "code" : "choose")}>{t(again ? "githubFolder.signInAgain" : "account.signIn")}</Button>
         ))}
       </div>
-      {(failed ?? (signIn.isError ? t("account.unavailable") : null)) && (
-        <p className="account-failed" role="alert">{failed ?? t("account.unavailable")}</p>
-      )}
+      {problem && <p className="account-failed" role="alert">{problem}</p>}
       {(signedIn || again) && (
         <SettingsGroup heading={t("account.signInWith")} className="mem-fade-up">
           <div className="settings-row account-row">
@@ -117,7 +129,7 @@ export default function AccountSection() {
             status={kept}
             paused={paused}
             connect={null}
-            onAllow={() => setBox("allow")}
+            onAllow={() => open("allow")}
             sync={async (mayDelete) => {
               try {
                 return (await syncLibraryWithGithub(mayDelete)).library;
@@ -150,8 +162,9 @@ export default function AccountSection() {
               title={t("account.keepInGithub")}
               description={library.data.suggested ?? ""}
               controlLayout="inline"
+              warning={library.data.problem ? why(library.data.problem, t, true) : null}
               control={(
-                <Button variant="secondary" size="sm" onClick={() => setBox("library")} aria-label={t("account.keepInGithub")}>
+                <Button variant="secondary" size="sm" onClick={() => open("library")} aria-label={t("account.keepInGithub")}>
                   <GithubMark size={14} />
                   {t("githubFolder.connect")}
                 </Button>
@@ -161,7 +174,7 @@ export default function AccountSection() {
         />
       )}
       <GithubFolders paused={paused} />
-      <Computers account={account.data?.computers ?? []} library={shares.data?.find((share) => share.kind === "library")} />
+      <Computers account={account.data?.computers ?? []} onGithub={kept !== undefined} library={shares.data?.find((share) => share.kind === "library")} />
       {account.data?.state === "signed_in" && (
         <button type="button" className="account-delete" onClick={() => setDeleting(true)}>{t("account.delete")}</button>
       )}

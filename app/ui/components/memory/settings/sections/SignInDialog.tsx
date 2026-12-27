@@ -24,6 +24,10 @@ import { GithubMark } from "./GithubMark";
 import { why } from "./GithubRow";
 import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, nameOf, useAccount, useGithubSignIn, useLibraryOnGithub } from "./accountQueries";
 
+/** How long the library step waits for the account to say whether another
+ *  computer has the library. */
+const ACCOUNT_ANSWERS_IN_MS = 6_000;
+
 export type SignInStart = "choose" | "code" | "library" | "allow";
 
 export interface SignInDialogProps {
@@ -47,8 +51,18 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
   // another computer has the library already.
   const account = useAccount(step === "library" ? 2_000 : undefined);
   const library = useLibraryOnGithub(step === "library" ? 2_000 : undefined);
-  const repository = library.data?.suggested;
-  const waiting = account.data?.library !== undefined;
+  const kept = library.data?.library?.repository;
+  const repository = kept ?? library.data?.suggested;
+  /** The repository is there: this computer or another one uses it. */
+  const waiting = kept !== undefined || account.data?.library !== undefined;
+  // The account can take a moment to say that, and no answer ends the wait.
+  const [patient, setPatient] = useState(true);
+  useEffect(() => {
+    if (step !== "library") return;
+    const timer = window.setTimeout(() => setPatient(false), ACCOUNT_ANSWERS_IN_MS);
+    return () => window.clearTimeout(timer);
+  }, [step]);
+  const asking = patient && (account.isPending || account.data?.state === "signed_out");
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -89,6 +103,8 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
       if (!live.current) return;
       setFailed(null);
       if (!answer.problem) close.current();
+      // GitHub ended the sign-in, and this was the first use to notice.
+      else if (answer.problem.why === "sign_in_again") begin();
       else if (answer.problem.why !== "not_allowed") {
         setFailed(why(answer.problem, t, true));
         setStep("library");
@@ -108,7 +124,7 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
     if (!live.current) return;
     setPending(false);
     setSyncing(false);
-  }, [live, queryClient, repository, t, waiting]);
+  }, [begin, live, queryClient, repository, t, waiting]);
 
   // Whether the repository was picked on GitHub yet.
   const picking = step === "allow" && page.opened && !pending;
@@ -119,6 +135,9 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
   }, [connect, picking]);
   useEffect(() => { forget(); }, [forget, step]);
 
+  const openMake = () => { if (library.data) page.show(library.data.create); };
+  /** GitHub's page opened, so the repository can be made by now. */
+  const made = page.opened && page.blocked === null;
   const goTo = (next: "make" | "allow") => { setFailed(null); setStep(next); };
   const steps: Record<typeof step, () => GithubStep> = {
     choose: () => ({
@@ -140,9 +159,9 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
       repository,
       lock: true,
       line: t(waiting ? "account.isWaiting" : "account.sends"),
-      status: failed ?? (syncing ? t("account.canClose") : null),
+      status: failed ?? code.failed ?? (syncing ? t("account.canClose") : null),
       children: (
-        <button type="button" className="share-primary" disabled={pending || !repository} onClick={() => { setFailed(null); void connect(); }}>
+        <button type="button" className="share-primary" disabled={pending || code.pending || asking || !repository} onClick={() => { setFailed(null); void connect(); }}>
           {t(pending ? "githubFolder.syncing" : waiting ? "account.bringHere" : "githubFolder.continue")}
         </button>
       ),
@@ -158,13 +177,13 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
           <button
             type="button"
             className="share-primary"
-            onClick={() => page.opened ? goTo("allow") : library.data && page.show(library.data.create)}
+            onClick={() => made ? goTo("allow") : openMake()}
           >
-            {t(page.opened ? "account.madeIt" : "githubFolder.openGithub")}
+            {t(made ? "account.madeIt" : "githubFolder.openGithub")}
           </button>
-          {!page.opened && (
-            <button type="button" className="share-link sign-in-other" onClick={() => goTo("allow")}>{t("account.haveIt")}</button>
-          )}
+          <button type="button" className="share-link sign-in-other" onClick={() => made ? openMake() : goTo("allow")}>
+            {t(made ? "account.openAgain" : "account.haveIt")}
+          </button>
         </>
       ),
     }),

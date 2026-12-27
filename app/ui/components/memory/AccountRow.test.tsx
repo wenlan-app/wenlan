@@ -53,7 +53,7 @@ describe("the row at the bottom of the sidebar", () => {
 
   it.each([false, true])("UX-SIGN-11 ux_sign_11_signed_in_the_whole_row_opens_the_account (compact: %s)", async (compact) => {
     const { container, onOpenSettings } = show(ALEX, compact);
-    await userEvent.click(await screen.findByRole("button", { name: "Alex Kim, your account" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Alex Kim, account and settings" }));
     expect(onOpenSettings).toHaveBeenCalledWith("account");
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(container.querySelector("img")).toHaveAttribute("src", ALEX.picture);
@@ -73,6 +73,14 @@ describe("the row at the bottom of the sidebar", () => {
     expect(onOpenSettings).toHaveBeenCalledWith("account");
   });
 
+  it("UX-SIGN-11: a code typed after the box was closed signs in all the same", async () => {
+    const code: GithubSignIn = { state: "waiting", code: "WDJB-MJHT", open: "https://github.com/login/device", check_every: 1 };
+    vi.mocked(githubSignInCheck).mockResolvedValue(ALEX);
+    show(code);
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
+    expect(await screen.findByText("Alex Kim", undefined, { timeout: 4000 })).toBeVisible();
+  });
+
   it("keeps the name when GitHub asks to sign in again, and has Settings when nobody can say", async () => {
     const { unmount } = show({ ...ALEX, state: "sign_in_again" });
     expect(await screen.findByText("Alex Kim")).toBeVisible();
@@ -89,6 +97,6 @@ describe("the row at the bottom of the sidebar", () => {
     await screen.findByText("Alex Kim");
     act(() => setUpdateNotice({ phase: "available", version: "9.9.9", pct: null }));
     expect(screen.getByTestId("identity-update-dot")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Alex Kim, your account, Update available" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Alex Kim, account and settings, Update available" })).toBeVisible();
   });
 });

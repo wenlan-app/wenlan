@@ -34,8 +34,9 @@ const unreachable = (said: string) => said.startsWith("GitHub did not answer");
 /** What to say when a step failed; the daemon says best what is wrong here. */
 export function words(error: unknown, t: TFunction): string {
   const said = daemonErrorMessage(error);
-  // One word joined by lines is a code of the daemon's, not a sentence.
-  if (said === null || /^[a-z_]+$/.test(said)) return t("githubFolder.failed");
+  // One word joined by lines is a code of the daemon's, not a sentence, and
+  // what Git says is for no one here.
+  if (said === null || /^([a-z_]+$|git )/.test(said)) return t("githubFolder.failed");
   return unreachable(said) ? t("githubFolder.unreachable") : said;
 }
 
@@ -60,7 +61,7 @@ export function useGithubPage() {
     setOpened(true);
     setBlocked(null);
     Promise.resolve(openExternal(page)).catch(() => {
-      if (live.current) setBlocked(page.replace("https://", "").split("?", 1)[0]);
+      if (live.current) setBlocked(page.replace("https://", ""));
     });
   }, [live]);
   /** The next page is not open yet. */
@@ -204,6 +205,7 @@ export function GithubDialog({ step, onClose }: { readonly step: GithubStep; rea
   const { title, picture, repository, lock, line, status, children } = step;
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   // Before the box leaves the page, so the keyboard goes back to the button
   // that opened it.
   useLayoutEffect(() => {
@@ -215,6 +217,9 @@ export function GithubDialog({ step, onClose }: { readonly step: GithubStep; rea
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
+  // Each step begins at its title, which a screen reader then says. The button
+  // the last step had is gone, and the first one in the box closes it.
+  useLayoutEffect(() => { titleRef.current?.focus(); }, [title]);
   return (
     <dialog
       ref={dialogRef}
@@ -235,7 +240,7 @@ export function GithubDialog({ step, onClose }: { readonly step: GithubStep; rea
           <span className="github-dialog-tile"><GithubMark size={32} /></span>
         </div>
       ) : picture === undefined && <div className="github-dialog-pair"><GithubMark size={40} /></div>}
-      <h2 id="github-dialog-title">{title}</h2>
+      <h2 id="github-dialog-title" ref={titleRef} tabIndex={-1}>{title}</h2>
       {repository && (
         <p className="github-dialog-repository">
           {lock && <LockSimple size={14} weight="fill" aria-hidden="true" />}

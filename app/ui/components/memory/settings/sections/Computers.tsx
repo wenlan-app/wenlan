@@ -27,17 +27,24 @@ interface Computer {
   readonly signedIn: boolean;
 }
 
-/** The account and the library's folder know a computer by the same id. */
-export function computersOf(account: readonly AccountComputer[], library: SharedStatus | undefined): Computer[] {
+/** The account and the library's folder know a computer by the same id. The
+ *  folder never forgets one, so once a computer needs the account to sync, the
+ *  account alone says which there are. */
+export function computersOf(account: readonly AccountComputer[], library: SharedStatus | undefined, onGithub: boolean): Computer[] {
+  const accountKnowsAll = onGithub && account.length > 0;
   const signedIn = account.map(({ id, name, here }) => ({ id, name, here, signedIn: true }));
   const others = (library?.devices ?? [])
     .filter((device) => !account.some((computer) => computer.id === device.id))
+    // One that is gone and still organizes the pages: the person picks another.
+    .filter((device) => !accountKnowsAll || device.id === library?.main_device)
     .map(({ id, name }) => ({ id, name, here: id === library?.this_device, signedIn: false }));
   return [...signedIn, ...others].sort((a, b) => Number(b.here) - Number(a.here));
 }
 
-export function Computers({ account, library }: {
+export function Computers({ account, onGithub, library }: {
   readonly account: readonly AccountComputer[];
+  /** The library is kept there. */
+  readonly onGithub: boolean;
   readonly library: SharedStatus | undefined;
 }) {
   const { t } = useTranslation();
@@ -45,9 +52,9 @@ export function Computers({ account, library }: {
   const [removing, setRemoving] = useState<Computer | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const computers = computersOf(account, library);
+  const computers = computersOf(account, library, onGithub);
   if (computers.length === 0) return null;
-  const devices = library?.devices ?? [];
+  const devices = (library?.devices ?? []).filter((device) => computers.some((computer) => computer.id === device.id));
 
   const act = async (action: () => Promise<unknown>) => {
     setFailed(null);

@@ -398,7 +398,6 @@ export default function Sidebar({
             onOpenAbout={closeAfterNavigation(onOpenAbout, closeOverlay)}
             onConnectTool={closeAfterNavigation(onConnectTool, closeOverlay)}
           />}
-          {useNewSidebar && <div className="notes-settings-divider" />}
           {sidebarVisible && !web && useNewSidebar && <ServiceStatus compact={compact} />}
           {useNewSidebar && onNavigateSettings && (
             <AccountRow compact={compact} onOpenSettings={(section) => { onNavigateSettings(section); closeOverlay?.(); }} />

@@ -88,8 +88,8 @@ export default function LibrarySyncSettings({ heading, first }: {
     <SettingsGroup heading={heading} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
       {!share && first}
       <SettingRow
-        title={t("librarySync.title")}
-        description={share ? syncLine(share, t, locale) : t("librarySync.hint")}
+        title={t(!share && first ? "librarySync.titleOr" : "librarySync.title")}
+        description={share ? syncLine(share, t, locale) : t(first ? "librarySync.hintOr" : "librarySync.hint")}
         enabled={Boolean(share)}
         valueUnknown={shares.data === undefined}
         unknownState={shares.isPending ? "loading" : "unavailable"}

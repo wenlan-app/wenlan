@@ -105,7 +105,7 @@ describe("Settings › Account", () => {
     expect(keepLibraryOnGithub).not.toHaveBeenCalled();
     vi.mocked(keepLibraryOnGithub).mockResolvedValue({ ...NOT_KEPT, problem: { why: "not_allowed" } });
     press("Continue");
-    expect(await screen.findByRole("heading", { name: "Make its place on GitHub" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Make a place for it on GitHub" })).toBeVisible();
     expect(keepLibraryOnGithub).toHaveBeenCalledWith("alex/wenlan");
     press("Open GitHub");
     expect(openExternal).toHaveBeenLastCalledWith(PAGES.create);
@@ -176,13 +176,81 @@ describe("Settings › Account", () => {
     now({ signIn: { ...SIGNED_IN, state: "sign_in_again" }, library: paused });
     show();
     expect(await screen.findByText("Paused")).toBeVisible();
+    // Asking for a code is not forgetting who this is.
+    const asked: GithubSignIn = { ...SIGNED_IN, ...WAITING };
+    vi.mocked(githubSignInStart).mockResolvedValue(asked);
     press("Sign in again");
     expect(await screen.findByText("WDJB-MJHT")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Your GitHub code" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Alex Kim" })).toBeVisible();
     now({ library: KEPT });
+    // As long as the daemon can take, so that the page is drawn in between.
+    vi.mocked(libraryOnGithub).mockImplementation(() => new Promise((answer) => { setTimeout(() => answer(KEPT), 100); }));
     vi.mocked(syncLibraryWithGithub).mockResolvedValue(KEPT);
     await waitFor(() => expect(syncLibraryWithGithub).toHaveBeenCalled(), { timeout: 5000 });
     expect(await screen.findByText("Synced")).toBeVisible();
   }, 10_000);
+
+  it("UX-SIGN-8: a person who closed the box over a new code keeps their name, and typing it later still counts", async () => {
+    now({ signIn: { ...SIGNED_IN, ...WAITING }, library: KEPT });
+    show();
+    expect(await screen.findByRole("heading", { name: "Alex Kim" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+    now({ library: KEPT });
+    expect(await screen.findByRole("button", { name: "Sign out" }, { timeout: 4000 })).toBeVisible();
+  });
+
+  it("UX-SIGN-9: asks GitHub to allow the repository that has the library, whatever its name", async () => {
+    now({ library: { ...NOT_KEPT, library: { repository: "alex/notes", state: "stopped", problem: { why: "not_allowed" } } } });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Allow on GitHub" }));
+    const box = within(screen.getByRole("dialog"));
+    expect(box.getByText("alex/notes")).toBeVisible();
+    expect(box.queryByRole("button", { name: "Not made yet?" })).toBeNull();
+  });
+
+  it("UX-SIGN-9: says later why the first time ended, and never in Git's words", async () => {
+    now({ library: { ...NOT_KEPT, problem: { why: "holds_other_files" } } });
+    show();
+    expect(await screen.findByText("This repository holds other files. Wenlan needs an empty one.")).toBeVisible();
+    press("Keep it in GitHub");
+    vi.mocked(keepLibraryOnGithub).mockRejectedValueOnce(new Error("git ls-remote: fatal: unable to access"));
+    press("Continue");
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("status")).not.toBeEmptyDOMElement());
+    expect(screen.queryByText(/ls-remote/)).toBeNull();
+    // GitHub ended the sign-in meanwhile: a new code, and no riddle.
+    vi.mocked(githubSignIn).mockResolvedValue({ ...SIGNED_IN, state: "sign_in_again" });
+    vi.mocked(githubSignInCheck).mockResolvedValue(WAITING);
+    vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce({ ...NOT_KEPT, problem: { why: "sign_in_again" } });
+    press("Continue");
+    expect(await screen.findByText("WDJB-MJHT")).toBeVisible();
+  });
+
+  it("UX-SIGN-9: when the browser does not open, the whole address stays and nobody is asked if it is made", async () => {
+    now({});
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Keep it in GitHub" }));
+    vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce({ ...NOT_KEPT, problem: { why: "not_allowed" } });
+    press("Continue");
+    await screen.findByRole("heading", { name: "Make a place for it on GitHub" });
+    vi.mocked(openExternal).mockRejectedValueOnce(new Error("no browser"));
+    press("Open GitHub");
+    expect(await screen.findByText(/github\.com\/new\?name=wenlan/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "I made it" })).toBeNull();
+    press("Open GitHub");
+    expect(await screen.findByRole("button", { name: "I made it" })).toBeVisible();
+    press("Open GitHub again");
+    expect(openExternal).toHaveBeenCalledTimes(3);
+  });
+
+  it("UX-SIGN-10: a computer signed out of the account is gone from the list, though the library's folder still names it", async () => {
+    const left = { ...ACCOUNT, computers: ACCOUNT.computers.filter((each) => each.here) };
+    now({ library: KEPT, account: left, shares: [SHARE] });
+    show();
+    expect(await screen.findByText("This computer")).toBeVisible();
+    expect(screen.queryByText("Windows PC")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change main" })).toBeNull();
+  });
 
   it("UX-SIGN-10: lists the computers, this one first, and signs another one out only after a yes", async () => {
     now({ library: KEPT, account: ACCOUNT, shares: [SHARE] });

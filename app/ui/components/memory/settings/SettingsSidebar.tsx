@@ -205,11 +205,12 @@ function AppEntries({ compact, onOpenAbout, onConnectTool }: {
 }) {
   const { t } = useTranslation();
   const [askAi, setAskAi] = useState(false);
+  const askAiEntry = useRef<HTMLButtonElement>(null);
   const entry = compact ? "notes-rail-button" : "notes-primary-link";
   return (
     <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
       <UpdateAction className={entry} compact={compact} />
-      <button aria-label={t("askAi.entry")} className={entry} onClick={() => setAskAi(true)} title={compact ? t("askAi.entry") : undefined} type="button">
+      <button ref={askAiEntry} aria-label={t("askAi.entry")} className={entry} onClick={() => setAskAi(true)} title={compact ? t("askAi.entry") : undefined} type="button">
         <span aria-hidden="true" className="notes-navigation-glyph"><Sparkle /></span>
         {!compact && <span>{t("askAi.entry")}</span>}
       </button>
@@ -219,7 +220,7 @@ function AppEntries({ compact, onOpenAbout, onConnectTool }: {
       </button>
       {askAi && (
         <AskAiDialog
-          onClose={() => setAskAi(false)}
+          onClose={() => { setAskAi(false); askAiEntry.current?.focus(); }}
           onConnectTool={onConnectTool && (() => { setAskAi(false); onConnectTool(); })}
         />
       )}
@@ -369,7 +370,13 @@ export default function SettingsSidebar({
           </nav>
         </div>
 
-        {onOpenAbout && <AppEntries compact={compact} onOpenAbout={onOpenAbout} onConnectTool={onConnectTool} />}
+        {onOpenAbout && (
+          <AppEntries
+            compact={compact}
+            onOpenAbout={() => { if (overlay) onRequestClose?.(); onOpenAbout(); }}
+            onConnectTool={onConnectTool && (() => { if (overlay) onRequestClose?.(); onConnectTool(); })}
+          />
+        )}
         <div className="settings-sidebar-policy">
           {linkFailed && <div className="settings-sidebar-link-error" role="alert">{t("aboutWenlan.linkError")}</div>}
           <a

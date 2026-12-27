@@ -1,4 +1,4 @@
-/* Sync › notes folders on GitHub: one line and one button a folder, and the
+/* Account › notes folders on GitHub: one line and one button a folder, and the
    box that connects one. No divider lines; strings stay on one line. */
 .github-folder-control { display:flex;gap:8px;align-items:center;white-space:nowrap; }
 /* The quiet button's words, not its padding, line up with the rows below. */
@@ -10,6 +10,7 @@
 .github-folder-kept { margin:0;color:var(--mem-text-secondary);font-size:var(--mem-text-sm);overflow-wrap:anywhere; }
 .github-dialog { width:min(392px,calc(100vw - 32px));box-sizing:border-box;padding:36px 32px 20px;background:var(--mem-surface);text-align:center; }
 .share-dialog.github-dialog h2 { margin:0;font-size:22px;font-weight:600;line-height:1.25; }
+.github-dialog h2:focus { outline:none; }
 .github-dialog .share-primary { width:100%;height:44px;margin-top:20px;font-size:15px;font-weight:500; }
 .github-dialog-close { position:absolute;right:14px;top:14px;display:grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--mem-r-5);background:transparent;color:var(--mem-text-tertiary); }
 .github-dialog-close:hover { background:var(--mem-hover);color:var(--mem-text); }
@@ -21,4 +22,4 @@
 .github-dialog-repository span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .github-dialog-line { margin:12px 0 0;color:var(--mem-text-secondary); }
 .github-dialog-code { margin:20px 0 0;font:500 32px/1 var(--mem-font-mono);letter-spacing:.08em;white-space:nowrap;user-select:all; }
-.github-dialog-wait { min-height:20px;margin:10px 0 0;color:var(--mem-text-secondary);font-size:13px; }
+.github-dialog-wait { min-height:20px;margin:10px 0 0;color:var(--mem-text-secondary);font-size:13px;overflow-wrap:anywhere; }
