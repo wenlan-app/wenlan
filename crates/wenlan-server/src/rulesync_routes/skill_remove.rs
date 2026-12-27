@@ -2417,6 +2417,18 @@ impl Setup {
         let Some(mut manifest) = self.load()?.filter(|manifest| manifest.adopted) else {
             return Ok(Vec::new());
         };
+        let home = self.home_files()?;
+        let mut forgotten = false;
+        for target in PERSONAL_TARGETS {
+            for root in target.skill_roots() {
+                let folder = Path::new(root).join(name);
+                forgotten |=
+                    super::share::forget_empty_skill_backups(&home, &mut manifest, &folder);
+            }
+        }
+        if forgotten {
+            self.save(&manifest)?;
+        }
         let taken_in: BTreeSet<String> = manifest
             .master
             .skills
