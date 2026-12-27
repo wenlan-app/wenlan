@@ -11,7 +11,7 @@ Open **Settings → Sources** and choose the route that matches your material.
 
 Each Markdown note in the vault becomes a page, and the two stay the same. While Wenlan runs, it checks about every 30 seconds for edited, new, renamed, and deleted notes. What you change on those pages in Wenlan is written to the vault; a page you delete moves its note to the vault’s `.trash/`.
 
-**AI changes wait for your OK** at first. From the day after you link a vault, Wenlan asks once: **Let the AI edit the notes in (your vault) directly?** Until you answer **Yes**, an AI change waits for you. After **Yes**, it lands directly, is kept in the page's history, and can be undone.
+**AI changes to a note's text wait for your OK** at first. From the day after you link a vault, Wenlan asks once: **Let the AI edit the notes in (your vault) directly?** Until you answer **Yes**, such a change waits for you. After **Yes**, it lands directly, is kept in the page's history, and can be undone. Renames and moves do not wait: when an AI tool renames or moves one of these pages, it happens at once, in the vault too.
 
 A vault that shows under **Connected sources** is read as a source, not linked. Wenlan **never edits its notes without your OK**. The vault, each folder, and each note have an **AI changes** setting in the source's info:
 
