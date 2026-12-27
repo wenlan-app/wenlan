@@ -182,7 +182,9 @@ export function createSlashEditing(options: {
         syntax.setAttribute("data-syntax", item.syntax);
         syntax.setAttribute("aria-hidden", "true");
         row.append(label, syntax);
-        row.addEventListener("pointerenter", () => {
+        // Not pointerenter: rows also scroll under a pointer that rests, and the
+        // arrow keys' choice must stay.
+        row.addEventListener("pointermove", () => {
           const menu = view.state.field(state).menu;
           const index = shown().indexOf(item);
           if (!options.blocked(view) && menu && index >= 0 && menu.active !== index) view.dispatch({ effects: selectSlashItem.of(index) });

@@ -322,7 +322,7 @@ test("mouse code-block selection replaces only slash and keeps the caret ready f
 });
 
 test("a dark slash popup at the bottom of a long document fits a 375px viewport", async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setViewportSize({ width: 375, height: 480 });
   const source = [
     `# ${PAGE_TITLE}`, "",
     ...Array.from({ length: 120 }, (_, index) => `Paragraph ${index + 1} has enough text to wrap naturally on a narrow screen.`),
@@ -339,7 +339,7 @@ test("a dark slash popup at the bottom of a long document fits a 375px viewport"
   await expect.poll(async () => {
     const box = await menu.boundingBox();
     return !!box && box.width > 0 && box.height > 0 && box.x >= 0 && box.y >= 60
-      && box.x + box.width <= 375 && box.y + box.height <= 812;
+      && box.x + box.width <= 375 && box.y + box.height <= 480;
   }).toBe(true);
   await expect(menu.getByRole("option", { name: labels.fencedCode, exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

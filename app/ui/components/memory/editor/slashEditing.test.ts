@@ -80,7 +80,7 @@ describe("slash editing", () => {
     expect(menu.getAttribute("aria-label")).toBe("基本編輯");
     const row = menu.querySelectorAll<HTMLElement>('[role="option"]')[1];
     expect(row.textContent).toBe("二級標題");
-    row.dispatchEvent(new Event("pointerenter"));
+    row.dispatchEvent(new Event("pointermove"));
     expect(document.getElementById(id)).toBe(menu);
     expect(editor.onChange).not.toHaveBeenCalled();
     const pointer = new Event("pointerdown", { bubbles: true, cancelable: true });
