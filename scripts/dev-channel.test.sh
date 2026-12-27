@@ -908,6 +908,22 @@ run "$root" cleanup >/dev/null 2>&1 || true
 check "main's old build folder is removed and nothing of it reaches the shared one" \
   '[ ! -e "$d/src/target" ] && [ ! -e "$d/cargo-target/release/build/llama-cpp-sys-2-1" ]'
 
+# 21b. Only a real folder inside the dev root is removed: a link in its place,
+# or a source folder that is itself a link, never reaches what it points at.
+root=$(make_fixture legacy_links)
+d=$(dev "$root")
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$root/mine/target/release"; touch "$root/mine/target/release/keep"
+ln -s "$root/mine/target" "$d/src/target"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "a link in place of main's old build folder is not followed" \
+  '[ -e "$root/mine/target/release/keep" ]'
+rm "$d/src/target"
+mv "$d/src" "$d/src.real"; ln -s "$root/mine" "$d/src"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "a source folder that is a link out of the dev root keeps its build folder" \
+  '[ -e "$root/mine/target/release/keep" ] && grep -q "a link on the way leads out of" "$d/dev-channel.log"'
+
 # 22. The old build folder goes before the free-space check, so a full disk
 # cannot skip a build while the folder that fills it sits unused; and it is
 # the first free-space step.
