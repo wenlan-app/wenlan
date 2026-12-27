@@ -5845,6 +5845,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   account's service cannot be reached, signing in and syncing work as before.
   Built, and off until the service is live.
   原文：「But I do want the Wenlan account. Don't you understand? I mean Wenlan.」（2026-12-27 16:52Z）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）；「And that's use your like your feedback then.」（2026-12-27 17:35Z，對象：帳號草圖 8）
+- **UX-SIGN-11** `shipped` The bottom of the sidebar is one row. Signed out it
+  says Sign in, with a gear for Settings at its right. Signed in it is the
+  person's picture and name, and a click anywhere on it opens Settings, where
+  Account comes first. There is no menu: in the desktop app, an app update,
+  what your AI can do and About are at the foot of Settings.
+  原文：「Can we combine the avatar and the setting? Like,」（2026-12-27 17:31Z）；「And that's use your like your feedback then.」（2026-12-27 17:35Z，對象：帳號草圖 8）
 
 ## History
 

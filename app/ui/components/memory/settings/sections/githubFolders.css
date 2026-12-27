@@ -1,6 +1,9 @@
 /* Sync › notes folders on GitHub: one line and one button a folder, and the
    box that connects one. No divider lines; strings stay on one line. */
 .github-folder-control { display:flex;gap:8px;align-items:center;white-space:nowrap; }
+/* The quiet button's words, not its padding, line up with the rows below. */
+.github-folder-control > :last-child { margin-right:-10px; }
+.settings-row-content:has(.github-folder-control) { align-items:center; }
 .github-folder-state { display:inline-flex;gap:8px;align-items:center;color:var(--mem-text-secondary);font-size:var(--mem-text-sm); }
 .github-folder-state::before { content:"";width:8px;height:8px;border-radius:50%;background:var(--mem-text-tertiary); }
 .github-folder-state[data-state="synced"]::before { background:var(--mem-status-success-text); }

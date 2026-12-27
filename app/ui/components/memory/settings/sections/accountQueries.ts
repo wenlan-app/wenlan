@@ -8,8 +8,8 @@ import { GITHUB_SIGN_IN_KEY } from "./githubDialog";
 export const ACCOUNT_KEY = ["account"] as const;
 export const LIBRARY_ON_GITHUB_KEY = ["library-on-github"] as const;
 
-export function useGithubSignIn() {
-  return useQuery({ queryKey: GITHUB_SIGN_IN_KEY, queryFn: githubSignIn, retry: false, refetchInterval: 10_000 });
+export function useGithubSignIn(refetchInterval = 10_000) {
+  return useQuery({ queryKey: GITHUB_SIGN_IN_KEY, queryFn: githubSignIn, retry: false, refetchInterval });
 }
 
 export function useAccount(refetchInterval = 10_000) {

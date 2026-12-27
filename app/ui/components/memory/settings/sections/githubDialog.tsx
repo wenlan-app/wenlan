@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What every GitHub box shares: its frame, the page it opens in the browser,
 // and the short code a person types there once.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -204,10 +204,16 @@ export function GithubDialog({ step, onClose }: { readonly step: GithubStep; rea
   const { title, picture, repository, lock, line, status, children } = step;
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Before the box leaves the page, so the keyboard goes back to the button
+  // that opened it.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
+    const opener = document.activeElement;
     if (dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, []);
   return (
     <dialog
@@ -215,6 +221,9 @@ export function GithubDialog({ step, onClose }: { readonly step: GithubStep; rea
       className="share-dialog github-dialog"
       aria-labelledby="github-dialog-title"
       onCancel={(event) => { event.preventDefault(); onClose(); }}
+      // A key pressed in the box never also closes the sidebar or the screen behind it.
+      onKeyDown={(event) => event.stopPropagation()}
+      data-sidebar-escape-scope
     >
       <button type="button" className="github-dialog-close" aria-label={t("githubFolder.close")} onClick={onClose}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 3l10 10M13 3L3 13" /></svg>

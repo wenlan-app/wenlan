@@ -16,11 +16,11 @@ import {
   type GithubSignIn,
 } from "../../../../lib/tauri";
 import { ConfirmDialog } from "../../../ConfirmDialog";
-import ProfileAvatar from "../../ProfileAvatar";
 import { LINKED_VAULTS_QUERY_KEY } from "../../sources/LinkedVaultAsk";
 import { SHARES_KEY, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
+import { AccountPicture } from "./AccountPicture";
 import { Computers } from "./Computers";
 import { GITHUB_SIGN_IN_KEY } from "./githubDialog";
 import GithubFolders from "./GithubFolders";
@@ -31,11 +31,6 @@ import { SignInDialog, type SignInStart } from "./SignInDialog";
 import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, nameOf, useAccount, useGithubSignIn, useLibraryOnGithub } from "./accountQueries";
 import "../../sharing/sharing.css";
 import "./account.css";
-
-export function AccountPicture({ signIn, size }: { readonly signIn: GithubSignIn; readonly size: number }) {
-  if (signIn.picture) return <img className="account-picture" src={signIn.picture} alt="" width={size} height={size} />;
-  return <ProfileAvatar displayName={nameOf(signIn)} size={size} fontSize={Math.round(size * 0.4)} tone="muted" />;
-}
 
 export default function AccountSection() {
   const { t } = useTranslation();

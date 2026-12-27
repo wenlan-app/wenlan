@@ -24,7 +24,7 @@ same shape later.
 10. Your Wenlan account knows how you sign in, where your library is and which
     computers you use. It never holds a page.
 
-Rules in full: [UX-SIGN-1 to 10](../ux/spec.md#signing-in-to-sync).
+Rules in full: [UX-SIGN-1 to 11](../ux/spec.md#signing-in-to-sync).
 
 ## Examples
 
@@ -57,6 +57,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 23 | Alex signs in on a new computer | It says the library is waiting; one button brings it there | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
 | 24 | Alex removes the old laptop from the desktop | The laptop is signed out and stops syncing; its pages stay | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 | 25 | The account's service is down | GitHub sign-in and syncing go on | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
+| 26 | Alex looks at the bottom of the sidebar | One row: Sign in with a gear, or their picture and name | test `ux_sign_11_signed_in_the_whole_row_opens_the_account` |
 
 ## Where it falls short today
 

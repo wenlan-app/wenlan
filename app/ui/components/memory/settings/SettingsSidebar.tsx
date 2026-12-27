@@ -8,12 +8,14 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ArrowSquareOut, Brain, ShieldCheck, UserCircle } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowSquareOut, Brain, Info, ShieldCheck, Sparkle, UserCircle } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
 import { isWebBuild } from "../../../web/runtime";
 import { isTeamMemberMode } from "../../../web/team";
 import { getDaemonVersion } from "../../../lib/tauri";
+import { AskAiDialog } from "../askAi/AskAiDialog";
+import { UpdateAction } from "../appUpdateMark";
 
 export type SettingsSection =
   | "sources"
@@ -190,6 +192,39 @@ interface SettingsSidebarProps {
   /** No home on this side (UX-HOME-8): going back lands on Docs. */
   noHome?: boolean;
   navigationDisabled?: boolean;
+  /** The desktop app's own entries, in place of the account menu the sidebar
+   *  had: an app update, what the person's AI can do, and About. */
+  onOpenAbout?: () => void;
+  onConnectTool?: () => void;
+}
+
+function AppEntries({ compact, onOpenAbout, onConnectTool }: {
+  compact: boolean;
+  onOpenAbout: () => void;
+  onConnectTool?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [askAi, setAskAi] = useState(false);
+  const entry = compact ? "notes-rail-button" : "notes-primary-link";
+  return (
+    <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
+      <UpdateAction className={entry} compact={compact} />
+      <button aria-label={t("askAi.entry")} className={entry} onClick={() => setAskAi(true)} title={compact ? t("askAi.entry") : undefined} type="button">
+        <span aria-hidden="true" className="notes-navigation-glyph"><Sparkle /></span>
+        {!compact && <span>{t("askAi.entry")}</span>}
+      </button>
+      <button aria-label={t("identityCard.aboutWenlan")} className={entry} onClick={onOpenAbout} title={compact ? t("identityCard.aboutWenlan") : undefined} type="button">
+        <span aria-hidden="true" className="notes-navigation-glyph"><Info /></span>
+        {!compact && <span>{t("identityCard.aboutWenlan")}</span>}
+      </button>
+      {askAi && (
+        <AskAiDialog
+          onClose={() => setAskAi(false)}
+          onConnectTool={onConnectTool && (() => { setAskAi(false); onConnectTool(); })}
+        />
+      )}
+    </div>
+  );
 }
 
 export default function SettingsSidebar({
@@ -203,6 +238,8 @@ export default function SettingsSidebar({
   onNavigateHome,
   noHome = false,
   navigationDisabled = false,
+  onOpenAbout,
+  onConnectTool,
 }: SettingsSidebarProps) {
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
@@ -332,6 +369,7 @@ export default function SettingsSidebar({
           </nav>
         </div>
 
+        {onOpenAbout && <AppEntries compact={compact} onOpenAbout={onOpenAbout} onConnectTool={onConnectTool} />}
         <div className="settings-sidebar-policy">
           {linkFailed && <div className="settings-sidebar-link-error" role="alert">{t("aboutWenlan.linkError")}</div>}
           <a
