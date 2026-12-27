@@ -4,7 +4,8 @@ Read this page before changing how Wenlan looks or how a person moves through
 it. It gathers decisions that are already written down or enforced by a check;
 it adds none. The rules for one screen are in [`docs/ux/spec.md`](ux/spec.md),
 and where a rule there says otherwise, the spec wins. If a choice is covered by
-neither, ask the maintainer.
+neither, ask the maintainer. What a person does and what is left to the agent comes
+first: [person and agent](DESIGN.md#person-and-agent).
 
 ## Look and layout
 

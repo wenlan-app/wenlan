@@ -73,6 +73,8 @@
 # never a fork), is not a draft or the release PR, and changed in the last
 # $PREVIEW_DAYS days gets a tried copy at http://127.0.0.1:<7900 + N % 90>/,
 # rebuilt when the PR gets a new commit and started again after a restart.
+# A PR that changes only scripts, tests, docs or CI gets none: it would look like main
+# (it still counts as one of the newest $MAX_PREVIEWS).
 # One PR is built per round, so main's own update never waits long; the
 # newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
 # PR that merged or closed, or that no longer gets a preview, has its server
@@ -1161,6 +1163,18 @@ find_gh() {
   done
 }
 
+# Whether PR $1 (its commit $2) changes only scripts, tests, docs or CI: a preview would
+# look just like main, and its build takes the whole Mac for minutes. Unknown is no.
+pr_shows_nothing() {
+  local files
+  git -C "$SRC" cat-file -e "$2^{commit}" 2>/dev/null \
+    || git -C "$SRC" fetch --quiet origin "pull/$1/head" || return 1
+  files=$(git -C "$SRC" diff --name-only --no-renames "origin/main...$2" 2>/dev/null) || return 1
+  [[ -n $files ]] || return 1
+  # Not through a pipe: grep stops at its first match, and a long list would then fail.
+  ! grep -qvE '^(scripts|docs|\.github|\.githooks|\.claude|\.agents)/|^[^/]+\.md$|(^|/)(AGENTS|CLAUDE|REFERENCE)\.md$|\.test\.[a-z]+$' <<<"$files"
+}
+
 # Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
 # for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
 # on the same port), and `complete` when the answer held every open PR.
@@ -1336,6 +1350,12 @@ cmd_previews() {
       continue
     fi
     [[ $built -eq 0 ]] || continue
+    # The build slot stays free for the next PR.
+    if pr_shows_nothing "$n" "$sha" </dev/null; then
+      # One built from an earlier commit would show something else.
+      [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
+      continue
+    fi
     # Not counted as a failure: the PR is built once space is back. Later
     # PRs still get their stopped previews started again.
     if ! disk_ok "the preview build of PR #$n"; then built=1; continue; fi
