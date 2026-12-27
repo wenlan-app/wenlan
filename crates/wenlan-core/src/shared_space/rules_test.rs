@@ -200,6 +200,17 @@ fn a_rule_keeps_all_its_headings_and_a_title_that_says_something_else() {
 }
 
 #[test]
+fn when_a_rule_applies_and_what_it_says_are_put_together_apart() {
+    let when = |applies: &str, text: &str| format!("When: {applies}\n\n{text}\n");
+    let (base, theirs) = (when("Now", "PX"), when("Now", "PX, Mac"));
+    let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PX, PC"));
+    assert_eq!(text, "When: Later\n\nPX, Mac\n\nPX, PC\n");
+    let theirs = when("Soon", "PX");
+    let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PY"));
+    assert_eq!(text, "When: Soon\n\nPY\n");
+}
+
+#[test]
 fn a_rule_read_when_needed_that_each_side_emptied_by_half_is_gone() {
     let base = "When: Now\nOnly: codexcli\n\nPX.\n\nPY.\n";
     let (theirs, mine) = (
