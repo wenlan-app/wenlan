@@ -177,7 +177,7 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
 
     // Moved: missing, found nearby, and there is no file to call fine.
     std::fs::create_dir(root.join("moved")).unwrap();
-    let new_place = root.join("moved/glints.mp4");
+    let new_place = root.join("moved").join("glints.mp4");
     std::fs::rename(&clip, &new_place).unwrap();
     assert_eq!(look().await[0].state, PageFileState::Missing);
     let found: FindPageFileResponse = typed(
