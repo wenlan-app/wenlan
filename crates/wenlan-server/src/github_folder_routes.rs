@@ -19,7 +19,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
 use wenlan_core::error::WenlanError;
-use wenlan_core::github_folder::{self, Folder, Holds, Pass};
+use wenlan_core::github_folder::{self, library, Folder, Holds, Pass};
 use wenlan_core::linked_vault::LinkedVault;
 use wenlan_types::github_folder::{
     ConnectFolderRequest, FolderOnGithub, FolderSyncProblem, FolderSyncState, FolderSyncStatus,
@@ -49,7 +49,12 @@ pub(crate) const SYNC_NEEDS_THE_PERSON: &str =
 /// first look comes within a minute.
 static LAST: Mutex<BTreeMap<PathBuf, Last>> = Mutex::new(BTreeMap::new());
 /// One folder at a time, and never the same one twice at once.
-pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The turn, for work that takes more than one look.
+pub(crate) async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+    TURN.lock().await
+}
 
 #[derive(Debug, Clone)]
 struct Last {
@@ -212,8 +217,18 @@ async fn connected() -> Vec<Folder> {
 }
 
 /// One pass over a folder, and what it found.
-pub(crate) async fn look(shared: &SharedState, path: &Path, may_delete: MayDelete) {
-    let _turn = TURN.lock().await;
+async fn look(shared: &SharedState, path: &Path, may_delete: MayDelete) {
+    let _turn = turn().await;
+    look_in_turn(shared, path, may_delete, library::Which::Here).await;
+}
+
+/// [`look`] by whoever has the [`turn`]. `which` is for the library's folder.
+pub(crate) async fn look_in_turn(
+    shared: &SharedState,
+    path: &Path,
+    may_delete: MayDelete,
+    which: library::Which,
+) {
     // Read only now: the person may have stopped it while this waited.
     let Some(folder) = connected().await.into_iter().find(|f| f.path == path) else {
         return;
@@ -224,6 +239,10 @@ pub(crate) async fn look(shared: &SharedState, path: &Path, may_delete: MayDelet
     };
     let sign_in = shared.read().await.github_sign_in.clone();
     let pass = match sign_in {
+        Some(sign_in) if folder.holds == Holds::Library => {
+            let root = wenlan_core::config::data_root();
+            library::sync(&root, &folder.repository, may_delete, which, &sign_in).await
+        }
         Some(sign_in) => github_folder::sync_folder(&folder, &sign_in).await,
         None => Pass::Stopped(FolderSyncProblem::SignInAgain),
     };

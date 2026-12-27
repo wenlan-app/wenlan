@@ -48,8 +48,9 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 16 | Alex keeps the library in `alex/wenlan` on the laptop, then on a new desktop | The desktop has every page and memory | test `ux_sign_9_the_library_is_there_on_the_second_computer` |
 | 17 | Alex edits the same page on both computers | Both edits are on both computers | test `ux_sign_9_edits_on_both_computers_come_together` |
 | 18 | Alex picks a public repository, or one with other files in it | Refused with why; nothing is sent | test `ux_sign_9_only_a_private_repository_of_its_own_is_used` |
-| 19 | Wenlan's copy of the repository is lost on one computer | Nothing is deleted on GitHub | test `ux_sign_4_a_lost_copy_deletes_nothing_on_github` |
-| 20 | The library already syncs through a folder in Google Drive | Refused until Alex stops that | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
+| 19 | Wenlan's copy of the repository is lost on one computer | Wenlan makes the copy again; nothing is deleted on GitHub | test `ux_sign_4_a_lost_copy_deletes_nothing_on_github` |
+| 20 | Alex deletes the repository and makes it again, to clear its history | Wenlan stops; `wenlan github library` starts again from what is there | test `ux_sign_9_a_repository_made_again_gets_the_library_once_the_person_says_so` |
+| 21 | The library already syncs through a folder in Google Drive | Refused until Alex stops that | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 
 ## Where it falls short today
 
@@ -63,7 +64,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   both directions, and both versions kept. Deleting, a restart while signed in
   and Windows were not tried. The library was tried only with a stand-in for
   GitHub.
-- With the library, only pages and memories come along. Rules, skills and
+- With the library, only pages and memories come along, and not those of a Space
+  or page you share on its own, nor a linked notes folder's. Rules, skills and
   settings stay on each computer, and so do the files you imported.
 - The library can be kept on GitHub from the terminal only.
 - Taken back on GitHub (example 12), the person must bring the folder to it with

@@ -15,6 +15,7 @@
 //! person uses Wenlan in.
 
 use super::*;
+use crate::shared_space::SPACE_FILE;
 
 /// The folder in the data folder that holds the copies.
 pub const DIR: &str = "github-library";
@@ -53,23 +54,53 @@ pub fn repository_of(folder: &Path) -> Option<String> {
     (dir.file_name()? == DIR).then(|| Some(format!("{}/{name}", owner.file_name()?.to_str()?)))?
 }
 
-/// Make this computer's copy of the repository, or find it there. Refused
-/// unless the repository is private, and empty or already a Wenlan library.
-/// Sends nothing.
-pub async fn prepare(
-    root: &Path,
-    repository: &str,
-    sign_in: &Arc<GithubSignIn>,
-) -> Result<PathBuf, Pass> {
-    let url = format!("https://github.com/{repository}.git");
-    prepare_from(root, repository, sign_in, url)
-        .await
-        .map_err(|end| ended(Err(end)))
+/// Which copy of the repository a pass works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    /// The one that is here. One that is lost or in pieces is made anew, so
+    /// what is missing from it is never taken for deleted.
+    Here,
+    /// A new one of what GitHub has now: the person asked, because the two
+    /// have no common past any more.
+    New,
 }
 
+/// Make this computer's copy of the repository or find it, then make the two
+/// the same ([`super::sync_folder`]). Refused unless the repository is
+/// private, and empty or already a Wenlan library.
+pub async fn sync(
+    root: &Path,
+    repository: &str,
+    may_delete: MayDelete,
+    which: Which,
+    sign_in: &Arc<GithubSignIn>,
+) -> Pass {
+    let url = format!("https://github.com/{repository}.git");
+    ended(sync_from(root, repository, may_delete, which, sign_in, url).await)
+}
+
+pub(super) async fn sync_from(
+    root: &Path,
+    repository: &str,
+    may_delete: MayDelete,
+    which: Which,
+    sign_in: &Arc<GithubSignIn>,
+    url: String,
+) -> Result<Done, End> {
+    let folder = Folder {
+        path: prepare_from(root, repository, which, sign_in, url.clone()).await?,
+        holds: Holds::Library,
+        repository: repository.to_owned(),
+        may_delete,
+    };
+    sync_once(&folder, sign_in, url).await
+}
+
+/// Sends nothing.
 pub(super) async fn prepare_from(
     root: &Path,
     repository: &str,
+    which: Which,
     sign_in: &Arc<GithubSignIn>,
     url: String,
 ) -> Result<PathBuf, End> {
@@ -77,11 +108,14 @@ pub(super) async fn prepare_from(
     if !git_is_here() {
         return Err(FolderSyncProblem::NoGit.into());
     }
-    let lease = sign_in.lease().await?;
-    must_be_private(sign_in, &lease, repository).await?;
-    if folder.join(".git").exists() {
+    let whole = [".git".into(), Path::new(SYNC_DATA).join(SPACE_FILE)]
+        .iter()
+        .all(|part: &PathBuf| folder.join(part).exists());
+    if whole && which == Which::Here {
         return Ok(folder);
     }
+    let lease = sign_in.lease().await?;
+    must_be_private(sign_in, &lease, repository).await?;
     let github = GitHub {
         url,
         token: lease.token().to_owned(),
@@ -168,7 +202,7 @@ fn make(folder: &Path, origin: &str, github: &GitHub) -> Result<(), End> {
         )
         .map_err(End::Failed)?;
         let names = here.names_of(branch)?;
-        let space_file = format!("{SYNC_DATA}/{}", crate::shared_space::SPACE_FILE);
+        let space_file = format!("{SYNC_DATA}/{SPACE_FILE}");
         if !names.contains(&space_file) && !names.iter().all(|name| is_made_by_github(name)) {
             return Err(FolderSyncProblem::HoldsOtherFiles.into());
         }
@@ -185,10 +219,16 @@ fn make(folder: &Path, origin: &str, github: &GitHub) -> Result<(), End> {
     if !has_readme {
         std::fs::write(dir.join(README), README_TEXT)?;
     }
-    // Another call may have made it meanwhile, which is as good.
-    if !folder.exists() {
-        std::fs::rename(temp.keep(), folder)?;
+    if folder.exists() {
+        // Kept, once: it can hold what never reached GitHub.
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let before = beside.join(format!(".before-{name}"));
+        if before.exists() {
+            std::fs::remove_dir_all(&before)?;
+        }
+        std::fs::rename(folder, before)?;
     }
+    std::fs::rename(temp.keep(), folder)?;
     Ok(())
 }
 

@@ -3891,7 +3891,7 @@ pub async fn stop_sharing_library(
     state: tauri::State<'_, State>,
 ) -> Result<responses::SuccessResponse, String> {
     let client = daemon_client(&state).await;
-    client.delete_path("/api/library/shared").await
+    client.delete_path_as_person("/api/library/shared").await
 }
 
 /// Makes one of the library's computers the main one.

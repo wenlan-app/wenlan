@@ -1013,7 +1013,9 @@ impl Here {
             "var",
             "GIT_COMMITTER_IDENT",
         ];
-        if said(&self.dir, &known).is_none() {
+        // The library's copy is Wenlan's own, and GitHub refuses a push that
+        // shows an address the person keeps private there.
+        if self.holds == Holds::Library || said(&self.dir, &known).is_none() {
             for name in ["GIT_AUTHOR", "GIT_COMMITTER"] {
                 command
                     .env(format!("{name}_NAME"), "Wenlan")

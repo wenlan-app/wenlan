@@ -721,6 +721,7 @@ pub async fn handle_library_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    crate::github_library_routes::not_a_way_in(req.folder.trim())?;
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
 }
 
@@ -750,9 +751,16 @@ pub async fn handle_library_shared_main(
 }
 
 /// DELETE /api/library/shared — stops sharing the library from here; the
-/// pages and the folder stay as they are.
+/// pages and the folder stay as they are. Only the person stops one that is
+/// kept on GitHub.
 pub async fn handle_library_shared_leave(
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    if crate::github_library_routes::connected().is_some() {
+        crate::github_folder_routes::only_the_person(&headers)?;
+        crate::github_library_routes::stop()?;
+        return Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }));
+    }
     shared_leave(&wenlan_core::shared_space::Scope::Library)
 }
 

@@ -111,7 +111,14 @@ impl World {
 
 impl Computer<'_> {
     async fn prepare(&self) -> Result<PathBuf, End> {
-        prepare_from(&self.data, REPO, &self.world.sign_in, self.world.url()).await
+        prepare_from(
+            &self.data,
+            REPO,
+            Which::Here,
+            &self.world.sign_in,
+            self.world.url(),
+        )
+        .await
     }
 
     fn folder(&self) -> PathBuf {
@@ -119,13 +126,13 @@ impl Computer<'_> {
     }
 
     async fn pass(&self) -> Pass {
-        let folder = Folder {
-            path: self.folder(),
-            holds: Holds::Library,
-            repository: REPO.into(),
-            may_delete: MayDelete::default(),
-        };
-        ended(sync_once(&folder, &self.world.sign_in, self.world.url()).await)
+        self.pass_over(Which::Here).await
+    }
+
+    async fn pass_over(&self, which: Which) -> Pass {
+        let none = MayDelete::default();
+        let (sign_in, url) = (&self.world.sign_in, self.world.url());
+        ended(sync_from(&self.data, REPO, none, which, sign_in, url).await)
     }
 
     async fn library(&self) {
@@ -331,19 +338,39 @@ async fn ux_sign_4_a_lost_copy_deletes_nothing_on_github() {
     laptop.prepare().await.unwrap();
     laptop.sync().await;
     let before = world.on_github();
-    std::fs::remove_dir_all(laptop.folder().join(SYNC_DATA)).unwrap();
-    let pass = laptop.pass().await;
-    assert!(
-        matches!(
-            pass,
-            Pass::Stopped(FolderSyncProblem::ManyGone {
-                on_github: false,
-                ..
-            })
-        ),
-        "{pass:?}"
+    for lost in [SYNC_DATA, ".git", ""] {
+        std::fs::remove_dir_all(laptop.folder().join(lost)).unwrap();
+        laptop.sync().await;
+        assert_eq!(world.on_github(), before, "{lost:?}");
+        assert!(laptop.folder().join(SYNC_DATA).join(SPACE_FILE).exists());
+    }
+}
+
+/// To take something out of the history for good, the person deletes the
+/// repository and makes it again.
+#[tokio::test]
+async fn ux_sign_9_a_repository_made_again_gets_the_library_once_the_person_says_so() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    std::fs::remove_dir_all(world.bare()).unwrap();
+    git(
+        world.root.path(),
+        &["init", "-q", "--bare", "-b", "main", "github.git"],
     );
-    assert_eq!(world.on_github(), before);
+    assert_eq!(
+        laptop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    let pass = laptop.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    laptop.library().await;
+    laptop.sync().await;
+    assert_eq!(laptop.read(&plan).await.as_deref(), Some("Tokyo first."));
+    assert!(world.text("Pages/Trips/Japan.md").contains("Tokyo first."));
+    let author = git(&world.bare(), &["log", "-1", "--format=%ae", "main"]);
+    assert_eq!(author, "wenlan@localhost");
 }
 
 #[test]

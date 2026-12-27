@@ -816,7 +816,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       folder: String(a.folder),
       member_id: a.memberId ?? null,
     }),
-  stop_sharing_library: () => del("/api/library/shared"),
+  stop_sharing_library: () => del("/api/library/shared", AS_PERSON),
   set_library_main_device: (a) =>
     post("/api/library/shared/main", { device_id: String(a.deviceId) }),
   stop_sharing_page: (a) => del(`/api/pages/${enc(String(a.id))}/shared`),

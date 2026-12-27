@@ -9,19 +9,22 @@
 //! a token.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
-use wenlan_core::github_folder::{self, library, Folder, Holds, Pass};
+use wenlan_core::github_folder::library::{self, Which};
+use wenlan_core::github_folder::Pass;
 use wenlan_core::shared_space::{leave_at, settings_path, share_settings_at, Scope};
 use wenlan_types::github_folder::{
-    ConnectLibraryRequest, FolderSyncProblem, LibraryOnGithub, MayDelete, SyncLibraryRequest,
+    ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, LibraryOnGithub, MayDelete,
+    SyncLibraryRequest,
 };
 use wenlan_types::shared_space::SharedSyncRequest;
 
 use crate::error::ServerError;
-use crate::github_folder_routes::{look, only_the_person, status_at, TURN};
+use crate::github_folder_routes::{look_in_turn, only_the_person, status_at, turn};
 use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::SharedState;
 
@@ -32,6 +35,10 @@ const ALLOW: &str = "https://github.com/apps/wenlan-app/installations/new";
 /// The refusal while the library already syncs some other way.
 pub(crate) const LIBRARY_SYNCS_ELSEWHERE: &str =
     "Your library already syncs another way. Stop that first.";
+
+/// How often the person stopped it. Bringing both sides together takes
+/// minutes, and must not turn on again what was stopped meanwhile.
+static STOPS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
@@ -45,16 +52,41 @@ fn library_folder() -> Option<PathBuf> {
     Some(share.folder.into())
 }
 
+/// The repository whose copy this folder is. One of that shape anywhere but
+/// in the data folder is not Wenlan's.
+fn own(folder: &Path) -> Option<String> {
+    let repository = library::repository_of(folder)?;
+    let there = library::folder_for(&wenlan_core::config::data_root(), &repository)?;
+    (there == folder).then_some(repository)
+}
+
 /// The library's copy of its repository, and the repository.
 pub(crate) fn connected() -> Option<(PathBuf, String)> {
     let folder = library_folder()?;
-    let repository = library::repository_of(&folder)?;
+    let repository = own(&folder)?;
     Some((folder, repository))
 }
 
-/// Stop keeping the library on GitHub: the person signed out. The pages, the
-/// copy and the repository stay as they are.
+/// Only the person starts it, and only here, where the repository is looked
+/// at first.
+pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
+    let folder = Path::new(folder);
+    if own(folder).is_none() || library_folder().is_some_and(|now| now == folder) {
+        return Ok(());
+    }
+    Err(ServerError::ValidationError(
+        "Run `wenlan github library` to keep your library on GitHub.".into(),
+    ))
+}
+
+/// Stop keeping the library on GitHub: the person signed out or stopped it.
+/// The pages, the copy and the repository stay as they are.
 pub(crate) fn stop() -> Result<(), ServerError> {
+    STOPS.fetch_add(1, Ordering::SeqCst);
+    leave()
+}
+
+fn leave() -> Result<(), ServerError> {
     if connected().is_some() {
         leave_at(&settings_path(), &Scope::Library)?;
     }
@@ -106,9 +138,8 @@ pub async fn connect(
     let Some(repository) = named.filter(|name| !name.is_empty()).or(suggested) else {
         return answer(&state, Some(FolderSyncProblem::SignInAgain)).await;
     };
-    if let Some(folder) = library_folder() {
-        let same = library::repository_of(&folder)
-            .is_some_and(|there| there.eq_ignore_ascii_case(&repository));
+    if library_folder().is_some() {
+        let same = connected().is_some_and(|(_, there)| there.eq_ignore_ascii_case(&repository));
         if !same {
             return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
         }
@@ -131,46 +162,50 @@ async fn first(
     let Some(sign_in) = state.read().await.github_sign_in.clone() else {
         return Ok(Some(FolderSyncProblem::SignInAgain));
     };
-    let turn = TURN.lock().await;
+    let since = STOPS.load(Ordering::SeqCst);
+    let _turn = turn().await;
     let root = wenlan_core::config::data_root();
-    let path = match library::prepare(&root, &repository, &sign_in).await {
-        Ok(path) => path,
-        Err(pass) => return not_ready(pass),
-    };
-    let folder = Folder {
-        path,
-        holds: Holds::Library,
-        repository,
-        may_delete: MayDelete::default(),
-    };
-    match github_folder::sync_folder(&folder, &sign_in).await {
-        Pass::Same { .. } => drop(turn),
-        other => return not_ready(other),
+    let sync = |which| library::sync(&root, &repository, MayDelete::default(), which, &sign_in);
+    let mut pass = sync(Which::Here).await;
+    // A copy left from before says nothing about what the person wants now.
+    if let Pass::Stopped(
+        FolderSyncProblem::ManyGone { .. } | FolderSyncProblem::TakenBackOnGithub,
+    ) = pass
+    {
+        pass = sync(Which::New).await;
     }
-    library_with(state, &folder.path).await?;
-    look(state, &folder.path, MayDelete::default()).await;
+    match pass {
+        Pass::Same { .. } => {}
+        Pass::Stopped(problem) => return Ok(Some(problem)),
+        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
+            return Err(ServerError::Upstream(why));
+        }
+    }
+    let folder = library::folder_for(&root, &repository)
+        .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
+    library_with(state, &folder, since).await?;
+    look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
     Ok(None)
 }
 
-/// What a repository that is not ready means for the person.
-fn not_ready(pass: Pass) -> Result<Option<FolderSyncProblem>, ServerError> {
-    match pass {
-        Pass::Stopped(problem) => Ok(Some(problem)),
-        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => Err(ServerError::Upstream(why)),
-        Pass::Same { .. } => Ok(None),
+/// One pass between the library and its folder, unless the person stopped it
+/// since then: the pass itself would start it again.
+async fn library_with(state: &SharedState, folder: &Path, since: u64) -> Result<(), ServerError> {
+    let stopped = || STOPS.load(Ordering::SeqCst) != since;
+    if stopped() {
+        return Ok(());
     }
-}
-
-/// One pass between the library and its folder.
-async fn library_with(state: &SharedState, folder: &Path) -> Result<(), ServerError> {
     let request = SharedSyncRequest {
         folder: folder.to_string_lossy().into_owned(),
         host: None,
         member_id: None,
         member_name: None,
     };
-    let _counts = crate::spaces_routes::shared_sync(state, Scope::Library, request).await?;
-    Ok(())
+    let done = crate::spaces_routes::shared_sync(state, Scope::Library, request).await;
+    if stopped() {
+        return leave();
+    }
+    done.map(|_counts| ())
 }
 
 /// POST /api/library/github/sync: bring both sides together now.
@@ -180,13 +215,24 @@ pub async fn sync_now(
     Json(request): Json<SyncLibraryRequest>,
 ) -> Result<Json<LibraryOnGithub>, ServerError> {
     only_the_person(&headers)?;
-    let (folder, _) =
+    let (folder, repository) =
         connected().ok_or_else(|| ServerError::NotFound("the library is not on GitHub".into()))?;
     let shared = state.clone();
+    let since = STOPS.load(Ordering::SeqCst);
     tokio::spawn(async move {
-        look(&shared, &folder, request.may_delete).await;
-        library_with(&shared, &folder).await?;
-        look(&shared, &folder, MayDelete::default()).await;
+        let _turn = turn().await;
+        look_in_turn(&shared, &folder, request.may_delete, Which::Here).await;
+        let mut now = status_at(&folder, repository.clone());
+        if now.problem == Some(FolderSyncProblem::TakenBackOnGithub) {
+            look_in_turn(&shared, &folder, MayDelete::default(), Which::New).await;
+            now = status_at(&folder, repository);
+        }
+        // Not after a stop: the library must not write over what the person
+        // is being asked about.
+        if now.state == FolderSyncState::Synced {
+            library_with(&shared, &folder, since).await?;
+            look_in_turn(&shared, &folder, MayDelete::default(), Which::Here).await;
+        }
         Ok::<_, ServerError>(())
     })
     .await
