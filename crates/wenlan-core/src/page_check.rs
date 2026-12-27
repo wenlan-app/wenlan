@@ -262,7 +262,7 @@ pub(crate) fn is_raw_title(title: &str) -> bool {
 
 /// Sections whose lines are not held to a source: what is still open, and
 /// [`AI_SECTIONS`].
-const OPEN_SECTIONS: &[&str] = &[
+pub(crate) const OPEN_SECTIONS: &[&str] = &[
     "open questions",
     "未解問題",
     "未解问题",

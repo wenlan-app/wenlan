@@ -19,6 +19,9 @@ const FIXED: &str = "Our banner says one brain for you.\n\n\
     Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
 const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#;
 
+/// What it adds to a page when a new memory joins.
+const ADDS: &str = "The new banner is blue.";
+
 /// A model that is set up and does not answer.
 const DOWN: &str = "down";
 const NOTHING: &str = r#"{"contradicted": []}"#;
@@ -36,8 +39,10 @@ impl LlmProvider for Model {
         if self.reply == DOWN {
             return Err(LlmError::InferenceFailed("rate limited".into()));
         }
-        if request.label.as_deref() != Some("things_read_page") {
-            return Ok("A page rewritten whole [1].".into());
+        match request.label.as_deref() {
+            Some("things_read_page") => {}
+            Some("add_to_page") => return Ok(ADDS.into()),
+            _ => return Ok("A page rewritten whole [1].".into()),
         }
         self.checks.lock().unwrap().push(request.user_prompt);
         Ok(self.reply.into())
@@ -277,6 +282,51 @@ async fn ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_cor
 
     save(&db, "more", "The banner has a border.", "fact", None).await;
     assert_eq!(grow("more", &able).await, 1);
+}
+
+/// The new passage is not a check of the page: the sentence the decision made
+/// wrong is still corrected, and only that one.
+#[tokio::test]
+async fn ux_hand_12_a_page_that_grew_is_still_corrected_sentence_by_sentence() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(
+        &db,
+        "new",
+        "The banner says one brain for you.",
+        "decision",
+        Some("old"),
+    )
+    .await;
+    let writer: Arc<dyn LlmProvider> = Arc::new(Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    });
+    let prompts = PromptRegistry::default();
+    let grow = async |id: &str| {
+        db.record_enrichment_step_at_version(id, "entity_extract", "ok", None, 1)
+            .await
+            .unwrap();
+        crate::post_ingest::run_page_growth_slice(&db, &writer, &prompts, -1.0, None)
+            .await
+            .unwrap()
+            .llm_calls
+    };
+    // The decision itself reaches the page through the check, not twice.
+    assert_eq!(grow("new").await, 0);
+    save(&db, "near", ADDS, "fact", None).await;
+    assert_eq!(grow("near").await, 1);
+    let grown = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(grown.stale_reason.as_deref(), Some("source_updated"));
+    let added = "\n\nThe new banner is blue [2].";
+    assert_eq!(grown.content.replacen(added, "", 1), BODY);
+
+    refresh(&db, ANSWER).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains(added), "{}", after.content);
+    assert_eq!(after.content.replacen(added, "", 1), FIXED);
+    assert_eq!(after.stale_reason, None);
 }
 
 /// 2026-12-26, on a real library: a small on-device model named sentences the

@@ -42,6 +42,7 @@ pub use self::page_revision::{
     accept_pending_revision_with_knowledge_path, dismiss_contradiction, dismiss_pending_revision,
     PAGE_REVISION_OUTDATED,
 };
+#[cfg(test)]
 pub(crate) use self::page_update::merge_shrink_threshold;
 pub(crate) use self::page_update::project_latest_page;
 pub(crate) use self::page_update::stage_basis_preview_card;
