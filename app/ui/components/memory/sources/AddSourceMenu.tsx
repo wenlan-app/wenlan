@@ -344,9 +344,9 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
     };
     const leave = (event: DragEvent) => { if (!event.relatedTarget) setDragging(false); };
     const drop = (event: DragEvent) => {
+      setDragging(false);
       if (typing(event)) return;
       event.preventDefault();
-      setDragging(false);
       if (event.dataTransfer) dropRef.current(event.dataTransfer);
     };
     document.addEventListener("dragover", over);
@@ -460,18 +460,15 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
           spellCheck={false}
           onChange={(event) => { setText(event.target.value); setFailure(null); }}
           onPaste={(event) => {
-            const files = Array.from(event.clipboardData.files ?? []);
-            if (files.length > 0) {
-              event.preventDefault();
-              setFailure(null);
-              void addFiles(files);
-              return;
-            }
-            // A whole link or path is taken at once; anything else is just text.
+            // A whole link or path is taken at once, then copied files;
+            // anything else is just text.
             const entries = text.trim() ? null : readAddEntries(event.clipboardData.getData("text/plain"));
-            if (!entries) return;
+            const files = Array.from(event.clipboardData.files ?? []);
+            if (!entries && files.length === 0) return;
             event.preventDefault();
-            take(entries);
+            setFailure(null);
+            if (entries) take(entries);
+            else void addFiles(files);
           }}
         />
         {text.trim() && <button type="submit" className="page-editor-action">{t("sourceAccess.add")}</button>}

@@ -391,8 +391,10 @@ async fn add_link(
     }
     match (&read, page) {
         (_, Some(_)) => println!("Saved \"{title}\" with its text."),
-        (Ok(_), None) => println!("Link saved without its text: the page needs a sign-in."),
-        (Err(_), None) => println!("Link saved without its text: Wenlan could not read the page."),
+        (Ok(page), None) if page.sign_in => {
+            println!("Link saved without its text: the page needs a sign-in.")
+        }
+        (_, None) => println!("Link saved without its text: Wenlan could not read the page."),
     }
     if page.is_none() {
         println!(
