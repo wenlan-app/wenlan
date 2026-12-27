@@ -5246,6 +5246,40 @@ impl Setup {
             }
             return Ok(Vec::new());
         }
+        if !restoring && !adopting {
+            for op in &operations {
+                if op.desired == Snapshot::Absent
+                    || !matches!(
+                        op.kind.as_ref(),
+                        Some(
+                            Kind::Skill
+                                | Kind::RegistrySkill { .. }
+                                | Kind::RegistryDirectory { .. }
+                                | Kind::RegistryAssetDirectory { .. }
+                                | Kind::TeamSkill { .. }
+                        )
+                    )
+                {
+                    continue;
+                }
+                for target in PERSONAL_TARGETS {
+                    for skills_root in target.skill_roots() {
+                        let skills_root = Path::new(skills_root);
+                        if let Ok(relative) = op.path.strip_prefix(skills_root) {
+                            if let Some(std::path::Component::Normal(name)) =
+                                relative.components().next()
+                            {
+                                share::forget_empty_skill_backups(
+                                    root,
+                                    manifest,
+                                    &skills_root.join(name),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Skill approvals include their parents. Restore creates only the
         // directories explicitly recorded as removed by a managed delivery.
         let operations = if reviewing || restoring {
