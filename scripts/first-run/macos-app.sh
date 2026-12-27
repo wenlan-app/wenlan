@@ -133,6 +133,13 @@ info page-id "${PAGE_ID:-none}"
 shot ui-1-welcome
 check welcome-shows -- "$UI" wait main 60 "Where do you want to start?"
 check welcome-start-empty -- "$UI" click main 10 "Start empty"
+# One click in 32 first starts never reached the app here (cause unknown,
+# 2026-12-27). A person would click again, so do that once and record it. A
+# welcome screen that survives the second click still fails the run.
+if ! "$UI" gone main 20 "Where do you want to start?" >/dev/null 2>&1; then
+    shot ui-1b-first-click-lost
+    info welcome-first-click-lost "still on the welcome screen after 20s; second click: $("$UI" click main 5 "Start empty" 2>&1 || true)"
+fi
 check welcome-leaves -- "$UI" gone main 60 "Where do you want to start?"
 shot ui-2-started
 check panel-icon-click-sent -- "$UI" icon
