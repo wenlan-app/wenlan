@@ -87,13 +87,19 @@ async fn look(client: &WenlanClient) -> Result<()> {
 }
 
 pub(super) async fn stop(client: &WenlanClient) -> Result<()> {
-    let library = client.library_on_github().await?.library;
-    let library = library.context("your library is not kept on GitHub")?;
-    client.stop_syncing_library().await?;
-    println!(
-        "Stopped. Your pages stay here and in github.com/{}.",
-        one_line(&library.repository)
-    );
+    let now = client.library_on_github().await?;
+    if now.other_folder.is_some() {
+        bail!("your library is not kept on GitHub");
+    }
+    // Also while the first time is still under way and it is not kept there
+    // yet.
+    let stopped = client.stop_syncing_library().await;
+    if now.library.is_none() {
+        stopped.context("your library is not kept on GitHub")?;
+    } else {
+        stopped?;
+    }
+    println!("Stopped. Your pages stay here, and on GitHub what is there already.");
     Ok(())
 }
 
