@@ -86,9 +86,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   something, only the newest move stays. It carries the names of your Spaces and
   folders, also the ones you share on their own, a team's, and those of a linked
   notes folder.
-- Folders are each computer's own, so one renamed here keeps its old place on the
-  other computer until a row is moved there. A new Space with a deleted one's name
-  takes the place that one had.
+- Folders are each computer's own: renaming or deleting one here changes nothing
+  on the other computer. A new Space or folder with a deleted one's name takes
+  the place that one had, also under More.
+- The computers' clocks decide which move is the newest.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible

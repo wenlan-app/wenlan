@@ -51,17 +51,14 @@ pub(super) async fn exchange(
             .into_iter()
             .map(|space| (space.id, space.name)),
     );
-    if here.at > library.at {
+    if here.mark() > library.mark() {
         let order = spaces.as_library(&here.order, &library.order);
-        let text = serde_json::to_string(&Moved { at: here.at, order })?;
+        let text = serde_json::to_string(&Moved { order, ..here })?;
         write_text(settings, folder, ORDER_DIR, SIDEBAR, Vec::new(), text)?;
         return Ok(());
     }
     let order = spaces.as_here(&library, &here);
-    let taken = Moved {
-        at: library.at,
-        order,
-    };
+    let taken = Moved { order, ..library };
     if taken != here {
         sidebar_order::take(db, &here, &taken).await?;
     }
@@ -77,12 +74,8 @@ fn newest(folder: &Path) -> Result<Option<Moved>, WenlanError> {
         .parts
         .into_values()
         .flatten()
-        .filter_map(|version| {
-            let moved: Moved = serde_json::from_str(&version.file.text).ok()?;
-            Some((moved, version.sha))
-        })
-        .max_by(|(one, sha), (other, other_sha)| (one.at, sha).cmp(&(other.at, other_sha)))
-        .map(|(moved, _)| moved))
+        .filter_map(|version| serde_json::from_str::<Moved>(&version.file.text).ok())
+        .max_by(|one, other| one.mark().cmp(&other.mark())))
 }
 
 /// The Spaces here, by id and by name.
@@ -115,7 +108,7 @@ impl Spaces {
     /// What the order here becomes with the library's.
     fn as_here(&self, library: &Moved, here: &Moved) -> SidebarOrder {
         let theirs = looked_up(&library.order, &self.ids);
-        if library.at == here.at {
+        if library.mark() == here.mark() {
             // The same move. Only a Space that arrived since is new.
             let mut order = here.order.clone();
             keep_places(&mut order, &theirs, |key| key.starts_with(SPACE));
@@ -168,7 +161,9 @@ fn keep_places(order: &mut SidebarOrder, other: &SidebarOrder, wanted: impl Fn(&
             });
             rows.insert(at, key.clone());
         }
-        before = Some(key);
+        if order.shown.iter().flatten().any(|row| row == key) {
+            before = Some(key);
+        }
     }
     // Under More the app shows no order of its own.
     for key in &other.more {

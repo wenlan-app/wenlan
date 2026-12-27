@@ -93,6 +93,7 @@ async fn the_newest_move_wins_whichever_computer_syncs_first() {
     let folder = dir.path();
     let (mac, pc) = computers(folder).await;
     mac.arrange(&["space:A", "space:B", "space:C"], &[]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     pc.arrange(&["space:C", "space:B", "space:A"], &[]).await;
     pass(&pc, folder).await;
     pass(&mac, folder).await;
@@ -173,4 +174,45 @@ async fn a_damaged_file_and_a_second_folder_from_google_drive_lose_no_order() {
     std::fs::write(sidebar.join(damaged), "{").unwrap();
     pass(&pc, folder).await;
     assert_eq!(pc.shows().await, ["space:B", "space:A"]);
+}
+
+#[tokio::test]
+async fn a_clock_that_is_ahead_stops_no_later_move_and_equal_times_still_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.arrange(&["space:A", "space:B", "space:C"], &[]).await;
+    let mut ahead = sidebar_order::load_moved(&mac.db).await.unwrap();
+    let seen = ahead.clone();
+    ahead.at += 3_600_000;
+    sidebar_order::take(&mac.db, &seen, &ahead).await.unwrap();
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+
+    // Both take the time right after the one that is ahead.
+    mac.arrange(&["space:B", "space:C", "space:A"], &[]).await;
+    pc.arrange(&["space:C", "space:A", "space:B"], &[]).await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    assert_eq!(mac.shows().await, pc.shows().await);
+    assert_ne!(mac.shows().await, ["space:A", "space:B", "space:C"]);
+
+    // An order worked out from one that changed since is not taken.
+    let now = mac.shows().await;
+    sidebar_order::take(&mac.db, &seen, &ahead).await.unwrap();
+    assert_eq!(mac.shows().await, now);
+}
+
+#[test]
+fn a_row_the_library_lacks_stays_behind_the_nearest_one_that_is_left() {
+    let order = |rows: &[&str]| SidebarOrder {
+        shown: Some(rows.iter().map(|row| row.to_string()).collect()),
+        ..Default::default()
+    };
+    let mut taken = order(&["folder:D", "folder:A", "folder:E"]);
+    let here = order(&["folder:A", "space:gone", "folder:Cooking", "folder:D"]);
+    keep_places(&mut taken, &here, |key| key.starts_with("folder:"));
+    let kept = ["folder:D", "folder:A", "folder:Cooking", "folder:E"];
+    assert_eq!(taken.shown.unwrap(), kept);
 }
