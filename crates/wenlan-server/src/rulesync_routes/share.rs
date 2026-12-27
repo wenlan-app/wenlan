@@ -469,9 +469,12 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         .retain(|name, _| held.contains_key(name) && !changed.contains(name));
     // Remove obsolete refusal sentences saved by older builds.
     let before_migration = manifest.skill_share_reasons.len();
-    manifest
-        .skill_share_reasons
-        .retain(|_, reason| !old_left_out_reason(reason) && !old_restore_copy_reason(reason));
+    let undo = &manifest.skill_share_undo;
+    manifest.skill_share_reasons.retain(|name, reason| {
+        // A refusal cannot be saved again while Undo exists, so keep it to avoid retrying every sync.
+        !old_left_out_reason(reason)
+            && (!old_restore_copy_reason(reason) || undo.contains_key(name))
+    });
     let reason_migrated = before_migration != manifest.skill_share_reasons.len();
     manifest
         .skill_share_reason_versions
@@ -3775,6 +3778,7 @@ mod tests {
     #[test]
     fn old_restore_copy_refusal_is_dropped_once() {
         let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
         write(
             &f,
             &[
@@ -3790,15 +3794,30 @@ mod tests {
                     ".codex/skills/current/SKILL.md",
                     "---\nname: current\ndescription: A skill.\n---\nThird.\n",
                 ),
+                (
+                    ".codex/skills/undo-held/SKILL.md",
+                    "---\nname: undo-held\ndescription: A skill.\n---\nFourth.\n",
+                ),
             ],
         );
         adopt(&f);
+        write(
+            &f,
+            &[(
+                ".claude/skills/undo-held/SKILL.md",
+                "---\nname: undo-held\n---\nDifferent local text.\n",
+            )],
+        );
+        auto_share_unreasoned_skills(&f.setup, vec!["undo-held".into()], fixture_skill_renderer)
+            .unwrap();
         let mut manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.skill_share_undo.contains_key("undo-held"));
         let old = "Wenlan left this skill where it is because Wenlan keeps an earlier skill with this name for Restore. Rename the skill to share it.";
         for (name, reason) in [
             ("old-plain", old.to_owned()),
             ("old-partial", partly_shared_reason(old)),
             ("current", RESTORE_COPY_REASON.to_owned()),
+            ("undo-held", partly_shared_reason(old)),
         ] {
             let skill = manifest
                 .master
@@ -3829,7 +3848,23 @@ mod tests {
                 Some(RESTORE_COPY_REASON)
             );
             assert!(manifest.skill_share_reason_versions.contains_key("current"));
+            assert_eq!(
+                manifest.skill_share_reasons.get("undo-held"),
+                Some(&partly_shared_reason(old))
+            );
+            assert!(manifest
+                .skill_share_reason_versions
+                .contains_key("undo-held"));
         }
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.skill_share_undo.remove("undo-held");
+        f.setup.save(&manifest).unwrap();
+        clear_stale_skill_share_preferences(&f.setup).unwrap();
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.skill_share_reasons.contains_key("undo-held"));
+        assert!(!manifest
+            .skill_share_reason_versions
+            .contains_key("undo-held"));
     }
 
     #[test]
