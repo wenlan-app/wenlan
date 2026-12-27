@@ -1,9 +1,9 @@
 # Before a person sees it
 
 Read this before you finish or report any change a person sees (a screen, wording, a
-flow, a terminal or AI-tool reply), and before testing rules, skills, sync, keys or
-lists. The root `AGENTS.md` holds the short version. Each big rule about a screen is in
-[`ux/spec.md`](ux/spec.md).
+flow, a terminal or AI-tool reply), before you show a sketch of one, and before testing
+rules, skills, sync, keys or lists. The root `AGENTS.md` holds the short version. Each
+big rule about a screen is in [`ux/spec.md`](ux/spec.md).
 
 ## Walk it
 
@@ -48,9 +48,10 @@ lists. The root `AGENTS.md` holds the short version. Each big rule about a scree
 During the walk above, the lead answers each question for every changed screen, and
 the independent reviewer answers them again. A change seen only in the terminal or an
 AI tool (MCP) gets the same questions, answered on the real command output or tool
-reply. A "no" is fixed first, or stated at the top of the report (after the preview
-link when there is one). Where a rule in `docs/ux/spec.md` says otherwise, the spec
-wins.
+reply. A sketch gets Duplicates, Look and Words, judged on the drawing itself, before
+the maintainer sees it. A "no" is fixed first, or stated at the top of the report (after
+the preview link when there is one). Where a rule in `docs/ux/spec.md` says otherwise,
+the spec wins.
 
 - Remove: can a person remove, undo or hide each item they or an AI tool added, from
   where it is shown? An outdated tile, card or row that cannot be removed is a bug.
@@ -76,8 +77,8 @@ wins.
 - Leftovers: are the old name and screen of anything this replaces gone? Do counts of
   the same thing agree everywhere they are shown?
 - Look: in screenshots placed side by side with the screens and tabs around it, does
-  the changed screen match their layout, borders and contrast, and is everything on
-  screen something the person needs there?
+  the changed screen match their layout, borders and contrast? Is everything on it, each
+  line and label too, something the person would miss if it were gone?
 - Words: is the text free of internal ids, paths and jargon, of one tool's name in
   copy meant for any tool, and of "Untitled"? Does English fit as the spec's wrap
   rules allow, at the widths they name and at 1280 and 2000 px?
