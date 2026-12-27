@@ -36,7 +36,15 @@ const mediaKind = (name: string): "image" | "video" | "audio" | null => {
 export const isShowable = (path: string) => mediaKind(path) !== null;
 
 /** The original itself, or one file of a folder; nothing when it cannot be shown. */
-export function PageFileMedia({ pageId, path, name, label, play }: { pageId: string; path: string; name?: string; label: string; play?: boolean }) {
+export function PageFileMedia({ pageId, path, name, label, play, onPlay }: {
+  pageId: string;
+  path: string;
+  name?: string;
+  label: string;
+  /** Start by itself, because the person just pressed its name. */
+  play?: boolean;
+  onPlay?: () => void;
+}) {
   const [failed, setFailed] = useState(false);
   const kind = mediaKind(name ?? path);
   const source = useQuery({
@@ -50,8 +58,8 @@ export function PageFileMedia({ pageId, path, name, label, play }: { pageId: str
   const onError = () => setFailed(true);
   if (kind === "image") return <img src={url} alt={label} loading="lazy" decoding="async" onError={onError} />;
   return kind === "video"
-    ? <video src={videoSource(url)} controls autoPlay={play} preload="metadata" aria-label={label} onError={onError} />
-    : <audio src={url} controls autoPlay={play} preload="metadata" aria-label={label} onError={onError} />;
+    ? <video src={videoSource(url)} controls autoPlay={play} onPlay={onPlay} preload="metadata" aria-label={label} onError={onError} />
+    : <audio src={url} controls autoPlay={play} onPlay={onPlay} preload="metadata" aria-label={label} onError={onError} />;
 }
 
 /** The state a card shows is the one of its originals that matters most. */
@@ -69,7 +77,8 @@ export function MaterialFile({ path, children }: { path: string; children?: Reac
   const card = useContext(CardFilesContext);
   const state = file && file.state !== "ok" ? file.state : undefined;
   const title = state && t(`pageFiles.state.${state}`);
-  if (!card || !file || !canShow(file)) return <span className="material-card__file" data-state={state} title={title}>{children}</span>;
+  const words = title ? <>{children}<span className="sr-only"> {title}</span></> : children;
+  if (!card || !file || !canShow(file)) return <span className="material-card__file" data-state={state} title={title}>{words}</span>;
   return <button
     type="button"
     className="material-card__file"
@@ -78,22 +87,30 @@ export function MaterialFile({ path, children }: { path: string; children?: Reac
     title={title}
     aria-pressed={card.shown === path}
     onClick={() => card.show(path)}
-  >{children}</button>;
+  >{words}</button>;
 }
 
-export function MaterialCard({ card, children }: { card: { cover: boolean; paths: string[]; dropped: boolean }; children?: React.ReactNode }) {
+interface CardShown { cover: boolean; paths: string[]; dropped: boolean }
+
+/** A card; another page's, or one for other files, starts without what was pressed on this one. */
+export function MaterialCard({ card, children }: { card: CardShown; children?: React.ReactNode }) {
+  const pageId = useContext(PageFilesContext)?.pageId;
+  return <Card key={JSON.stringify([pageId, card.paths])} card={card}>{children}</Card>;
+}
+
+function Card({ card, children }: { card: CardShown; children?: React.ReactNode }) {
   const { t } = useTranslation();
   const page = useContext(PageFilesContext);
   const files = card.paths.flatMap((path) => page?.files.get(path) ?? []);
   const state = ORDER.find((one) => files.some((file) => file.state === one));
-  const [picked, setPicked] = useState<string | null>(null);
-  const pickedFile = files.find((file) => file.path === picked && canShow(file));
+  const [picked, setPicked] = useState<{ path: string; press: number; play: boolean } | null>(null);
+  const pickedFile = files.find((file) => file.path === picked?.path && canShow(file));
   const there = pickedFile ?? (card.cover ? undefined : files.find(canShow));
   const shown = there?.path;
   const cardFiles = useMemo(() => (card.paths.length > 1 ? {
     shown,
     // A second press brings the card's own picture back.
-    show: (path: string) => setPicked((now) => (now === path && card.cover ? null : path)),
+    show: (path: string) => setPicked((now) => (now?.path === path && card.cover ? null : { path, press: (now?.press ?? 0) + 1, play: true })),
   } : null), [card.paths.length, card.cover, shown]);
   const toSettle = files.filter(needsALook);
   const alsoIn = [...new Map(files.flatMap((file) => file.also_in ?? []).map((use) => [use.page_id, use])).values()];
@@ -102,11 +119,13 @@ export function MaterialCard({ card, children }: { card: { cover: boolean; paths
   return <div className="material-card" data-state={state} data-dropped={card.dropped ? "here" : dropped && "elsewhere"}>
     {page && there && <div className="material-card__cover material-card__cover--file">
       <PageFileMedia
-        key={there.path}
+        // Each press starts it anew: one that is already there does not start by itself.
+        key={pickedFile ? `${there.path} ${picked?.press}` : there.path}
         pageId={page.pageId}
         path={there.path}
         label={cardFiles ? fileNames(card.paths)[card.paths.indexOf(there.path)] : there.card}
-        play={Boolean(pickedFile)}
+        play={Boolean(pickedFile && picked?.play)}
+        onPlay={() => setPicked((now) => (now?.play ? { ...now, play: false } : now))}
       />
     </div>}
     <CardFilesContext.Provider value={cardFiles}>{children}</CardFilesContext.Provider>

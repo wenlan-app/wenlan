@@ -82,7 +82,7 @@
 }
 
 .material-card__file { color: var(--mem-text-secondary); font: 13px/1.45 var(--mem-font-body); overflow-wrap: anywhere; }
-.material-card__file:is([data-state="missing"], [data-state="not_here"], [data-state="unreadable"]) { text-decoration: line-through; }
+.material-card__file[data-state="missing"] { text-decoration: line-through; }
 
 :is(.material-card__files > .material-card__file, button.material-card__file) {
   padding: 2px 8px;

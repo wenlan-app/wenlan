@@ -104,8 +104,8 @@ describe("material cards", () => {
     const two = await screen.findByRole("button", { name: "two.m4a" });
     const [songs, boats] = [...container.querySelectorAll(".material-card")];
     expect(songs.textContent).not.toContain("/f/");
-    expect([...songs.querySelectorAll(".material-card__file")].map((one) => one.textContent)).toEqual(["one.m4a", "two.m4a", "gone.m4a", "short.mp3"]);
-    expect(within(songs as HTMLElement).queryByRole("button", { name: "gone.m4a" })).toBeNull();
+    expect([...songs.querySelectorAll(".material-card__file")].map((one) => one.textContent)).toEqual(["one.m4a", "two.m4a", "gone.m4a Can't find the file", "short.mp3"]);
+    expect(within(songs as HTMLElement).queryByRole("button", { name: /gone/ })).toBeNull();
     // The first one is ready, and plays only when asked.
     await waitFor(() => expect(songs.querySelector("audio")).toHaveAttribute("aria-label", "one.m4a"));
     expect(songs.querySelector("audio")!.autoplay).toBe(false);
@@ -115,6 +115,15 @@ describe("material cards", () => {
     expect(songs.querySelectorAll("audio")).toHaveLength(1);
     expect(two).toHaveAttribute("aria-pressed", "true");
 
+    // Pressed again, or the first one that was only ready: it starts anew.
+    for (const name of ["two.m4a", "one.m4a"]) {
+      const before = songs.querySelector("audio");
+      fireEvent.click(within(songs as HTMLElement).getByRole("button", { name }));
+      await waitFor(() => expect(songs.querySelector("audio")).toHaveAttribute("aria-label", name));
+      expect(songs.querySelector("audio")).not.toBe(before);
+      expect(songs.querySelector("audio")!.autoplay).toBe(true);
+    }
+
     // A card with its own picture keeps it until a file is pressed, and gets it back.
     expect(boats.querySelector("video")).toBeNull();
     expect(within(boats as HTMLElement).queryByRole("button", { name: "grade.cube" })).toBeNull();
@@ -123,6 +132,22 @@ describe("material cards", () => {
     await waitFor(() => expect(boats.querySelector("video")).toBeInTheDocument());
     fireEvent.click(day);
     expect(boats.querySelector("video")).toBeNull();
+  });
+
+  it("forgets the pressed file on another page and names a path in bold or a link", async () => {
+    api.showPageFile.mockImplementation(async (_page: string, path: string) => path);
+    api.listPageFiles.mockImplementation(async () => ["a", "b", "c"].map((name) => file("Songs", `/f/${name}.m4a`, "ok", { kind: "audio" })));
+    const songs = (...lines: string[]) => ["> [!material] Songs", ...lines.map((line) => `> - ${line}`)].join("\n");
+    const { container, rerender } = show(() => {}, songs("**Mix:** `/f/a.m4a`", "**`/f/b.m4a`**", "[Take `/f/c.m4a`](https://x.y)"));
+    fireEvent.click(await screen.findByRole("button", { name: "b.m4a" }));
+    await waitFor(() => expect(container.querySelector("audio")).toHaveAttribute("aria-label", "b.m4a"));
+    expect(container.textContent).not.toContain("/f/");
+    expect(screen.getByRole("button", { name: "a.m4a" })).toBeInTheDocument();
+    expect(screen.getByRole("link")).toHaveTextContent("Take c.m4a");
+    expect(container.querySelector("a button")).toBeNull();
+    rerender(view(() => {}, songs("`/f/c.m4a`", "`/f/b.m4a`"), { id: "page_other" }));
+    await waitFor(() => expect(container.querySelector("audio")).toHaveAttribute("aria-label", "c.m4a"));
+    expect(container.querySelector("audio")!.autoplay).toBe(false);
   });
 
   it("UX-MATERIAL-6 fades a dropped card, and says so on another page that uses it", async () => {

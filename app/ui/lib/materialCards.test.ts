@@ -38,6 +38,7 @@ describe("materialCards", () => {
   it("calls a file by its name, and by its folder too when two share one", () => {
     expect(fileNames(["/f/a.mp4", "/f/clips/", "C:\\f\\b.mp4"])).toEqual(["a.mp4", "clips", "b.mp4"]);
     expect(fileNames(["/f/one/Mix.flac", "/f/two/Mix.flac", "/f/c.png"])).toEqual(["one/Mix.flac", "two/Mix.flac", "c.png"]);
+    expect(fileNames(["/a/one/Mix.flac", "/b/one/Mix.flac"])).toEqual(["a/one/Mix.flac", "b/one/Mix.flac"]);
   });
 
   it("knows a card by its title however the line is marked up", () => {
