@@ -237,7 +237,7 @@ pub async fn run(client: &WenlanClient, target: Option<&OpenTarget>) -> anyhow::
     // Only the person's own terminal asks for a pass; anything else opens
     // the page as an unnamed caller, which can do all but the person's
     // own actions.
-    let agent = client.names_an_agent();
+    let agent = client.runs_for_an_ai_tool();
     let pass = if agent {
         None
     } else {

@@ -2202,6 +2202,10 @@ impl WenlanClient {
     pub async fn browser_pass_as_person(
         &self,
     ) -> Result<wenlan_types::person_key::BrowserPassResponse> {
+        anyhow::ensure!(
+            !self.runs_for_an_ai_tool(),
+            "an AI tool's chat opens Wenlan without the person's pass"
+        );
         // Short: a daemon still starting must not hold up opening the page.
         self.post_json_as_person(
             "/api/person/browser-pass",
@@ -2215,6 +2219,12 @@ impl WenlanClient {
     /// Whether this process told the daemon it is an AI tool.
     pub fn names_an_agent(&self) -> bool {
         self.headers.contains_key("x-agent-name")
+    }
+
+    /// Whether an AI tool runs this: one that named itself, or one whose chat
+    /// this is. Codex gives the chat and not its name.
+    pub fn runs_for_an_ai_tool(&self) -> bool {
+        self.names_an_agent() || self.session().is_some()
     }
 
     /// GET `path` with query parameters, each value encoded.
@@ -3803,6 +3813,29 @@ mod tests {
             assert!(!tool.contains("x-wenlan-caller"), "{tool}");
             assert!(!tool.contains(&key), "{tool}");
         }
+    }
+
+    /// `wenlan open` in an AI tool's chat asks for no pass, also when the tool
+    /// gives its chat and not its name, as Codex does.
+    #[tokio::test]
+    async fn a_chat_of_an_ai_tool_gets_no_browser_pass() {
+        let keys = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wenlan_types::person_key::path_in(keys.path()),
+            "5e".repeat(32),
+        )
+        .unwrap();
+        let answer = serde_json::json!({"pass": "once"}).to_string();
+        let (base, served) = crate::commands::page_tools::tests::daemon_answering(vec![answer]);
+        let mut client = WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        let person = client.browser_pass_as_person().await.unwrap();
+        assert_eq!(person.pass, "once");
+        assert_eq!(served.join().unwrap().len(), 1);
+
+        client.session = Some(wenlan_types::SessionRef::parse("codex:thread-1").unwrap());
+        assert!(client.runs_for_an_ai_tool());
+        let refused = client.browser_pass_as_person().await.unwrap_err();
+        assert!(refused.to_string().contains("AI tool's chat"), "{refused}");
     }
 
     /// `wenlan agents edit --enabled/--display-name/--trust` goes as the
