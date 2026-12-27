@@ -1204,3 +1204,67 @@ fn fixing_a_page_leaves_room_on_a_worker_threads_stack() {
         .join()
         .unwrap();
 }
+
+#[tokio::test]
+async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_current() {
+    let (db, _dir) = test_db().await;
+    db.create_space("wenlan", None, false).await.unwrap();
+    let old = "The banner says the living library.";
+    save(&db, "old", old, "decision", None).await;
+    save(&db, "teams", "Teams come second.", "decision", None).await;
+    // Written in the second its sources were saved.
+    let saved = db.get_memory_detail("teams").await.unwrap().unwrap();
+    let then = chrono::DateTime::from_timestamp(saved.last_modified, 0)
+        .unwrap()
+        .to_rfc3339();
+    let body = "Teams come second [2].\n\nOur banner says the living library [1].\n";
+    db.insert_page(
+        "page_a",
+        "Banner",
+        None,
+        body,
+        None,
+        Some("wenlan"),
+        &["old", "teams"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("page_a", "confirmed")
+        .await
+        .unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let pages = tempfile::tempdir().unwrap();
+    let model: Arc<dyn LlmProvider> = Arc::new(Model {
+        reply: r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#,
+        checks: Mutex::default(),
+    });
+
+    let prompts = PromptRegistry::default();
+    run_redistill_page_slice(&db, Some(&model), &prompts, Some(pages.path()))
+        .await
+        .unwrap();
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    let fixed = "Teams come second [2].\n\nOur banner says one brain for you [1].\n";
+    assert_eq!((after.content.as_str(), after.stale_reason), (fixed, None));
+    assert_eq!(after.source_memory_ids, ["new", "teams"]);
+    let file = walk(pages.path());
+    assert!(file.contains("one brain for you [1]"), "{file}");
+    assert!(file.contains("status: stable"), "{file}");
+}
+
+/// The page files under `dir`, as one text.
+fn walk(dir: &std::path::Path) -> String {
+    let mut out = String::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out += &walk(&path);
+        } else if path.extension().is_some_and(|e| e == "md") {
+            out += &std::fs::read_to_string(path).unwrap();
+        }
+    }
+    out
+}

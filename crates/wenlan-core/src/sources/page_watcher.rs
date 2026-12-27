@@ -467,7 +467,7 @@ async fn adopt_note(
     Ok(Some(page_id))
 }
 
-async fn create_adopted_page(
+pub(crate) async fn create_adopted_page(
     db: &MemoryDB,
     knowledge_path: &Path,
     relative: &str,

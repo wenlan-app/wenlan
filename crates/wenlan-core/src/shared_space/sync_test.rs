@@ -14,14 +14,14 @@ use crate::events::NoopEmitter;
 
 const SPACE: &str = "Wedding";
 
-struct Member {
+pub(super) struct Member {
     name: &'static str,
-    db: MemoryDB,
+    pub(super) db: MemoryDB,
     dir: tempfile::TempDir,
 }
 
 impl Member {
-    async fn new(name: &'static str) -> Self {
+    pub(super) async fn new(name: &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = Self::open(dir.path(), "wenlan.db").await;
         Self { name, db, dir }
@@ -38,6 +38,11 @@ impl Member {
 
     fn settings(&self) -> PathBuf {
         self.dir.path().join(SETTINGS_FILE)
+    }
+
+    /// This computer's pages folder; there only once a test makes it.
+    pub(super) fn pages(&self) -> PathBuf {
+        self.dir.path().join("pages")
     }
 
     fn member_id(&self) -> String {
@@ -109,7 +114,12 @@ impl Member {
         sync_shared_spaces(&self.db, &self.settings(), None, person_name, &[]).await
     }
 
-    async fn write(&self, title: &str, content: &str, space: WriteSpaceTarget) -> String {
+    pub(super) async fn write(
+        &self,
+        title: &str,
+        content: &str,
+        space: WriteSpaceTarget,
+    ) -> String {
         crate::post_write::create_page(
             &self.db,
             CreateConceptRequest {
@@ -153,7 +163,7 @@ impl Member {
         assert!(result.wrote, "AI edit of {id} did not land");
     }
 
-    async fn edit(&self, id: &str, content: &str) {
+    pub(super) async fn edit(&self, id: &str, content: &str) {
         let result = crate::post_write::update_page_preserving_sources(
             &self.db,
             id,
@@ -182,7 +192,7 @@ impl Member {
             .1
     }
 
-    async fn page(&self, id: &str) -> Option<Page> {
+    pub(super) async fn page(&self, id: &str) -> Option<Page> {
         self.db.get_page(id).await.unwrap()
     }
 
@@ -202,7 +212,7 @@ impl Member {
             .unwrap();
     }
 
-    async fn content(&self, id: &str) -> String {
+    pub(super) async fn content(&self, id: &str) -> String {
         self.db.get_page(id).await.unwrap().unwrap().content
     }
 
@@ -212,7 +222,7 @@ impl Member {
 }
 
 /// The active page titled `title`.
-async fn titled(member: &Member, title: &str) -> Option<Page> {
+pub(super) async fn titled(member: &Member, title: &str) -> Option<Page> {
     member
         .db
         .list_pages_by_space("active", None, 1_000_000, 0)
@@ -261,7 +271,7 @@ fn version_count(folder: &Path) -> usize {
 
 /// A short pause, so versions written one after the other have different
 /// times.
-async fn tick() {
+pub(super) async fn tick() {
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 }
 
@@ -1137,7 +1147,7 @@ async fn a_page_deleted_here_is_not_made_again_and_is_archived_for_the_others() 
 
 impl Member {
     /// The person deletes page `id` for good.
-    async fn delete_for_good(&self, id: &str) {
+    pub(super) async fn delete_for_good(&self, id: &str) {
         let audit = crate::db::PageRemovalAudit {
             agent: "person",
             title: "",
@@ -1648,7 +1658,7 @@ fn library() -> Scope {
 }
 
 impl Member {
-    async fn lib_sync(
+    pub(super) async fn lib_sync(
         &self,
         folder: &Path,
         member_id: Option<&str>,
@@ -1660,7 +1670,9 @@ impl Member {
                 folder,
                 member_name: self.name,
                 settings_path: &self.settings(),
-                knowledge_path: None,
+                knowledge_path: Some(&self.pages())
+                    .filter(|pages| pages.is_dir())
+                    .map(|pages| pages.as_path()),
                 member_id,
                 host: None,
                 rules_edit_proposals: &[],
@@ -1669,7 +1681,7 @@ impl Member {
         .await
     }
 
-    fn library_member_id(&self) -> String {
+    pub(super) fn library_member_id(&self) -> String {
         share_settings_at(&self.settings(), &library())
             .unwrap()
             .unwrap()
@@ -1699,7 +1711,7 @@ impl Member {
 }
 
 /// A's library, then B joined as the same person.
-async fn library_pair(folder: &Path) -> (Member, Member) {
+pub(super) async fn library_pair(folder: &Path) -> (Member, Member) {
     let a = Member::new("Lucian").await;
     let b = Member::new("h1646").await;
     a.lib_sync(folder, None).await.unwrap();
@@ -1708,7 +1720,7 @@ async fn library_pair(folder: &Path) -> (Member, Member) {
     (a, b)
 }
 
-async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
+pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
     let me = a.library_member_id();
     for _ in 0..5 {
         let got_a = a.lib_sync(folder, None).await.unwrap();

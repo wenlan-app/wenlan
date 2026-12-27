@@ -731,7 +731,7 @@ check "the product check does not start in the day" '[ ! -e "$root/state/product
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --embed-cache " "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/[0-9a-f]* --embed-cache " "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
 check "the product check runs from its own copy of main's scripts" \
   '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
@@ -801,6 +801,21 @@ check "the release check tries the last release, then main's build against it" \
    && ! head -1 "$log" | grep -q -- --publish \
    && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
    && grep -q "nothing worse since v0.0.9" <<<"$got"'
+# The nightly check does the same, so a release of last night's build needs no check of its own.
+rm -rf "$log" "$(dev "$root")/product-check"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /bin/sleep 0.5; done
+check "the nightly check compares main's build with the last release" \
+  'head -1 "$log" | grep -q -- "--bin .*/last --embed-cache .*fastembed_cache$" \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ "'
+# A check of the last release that did not finish is no comparison; main is still checked.
+rm -rf "$log" "$(dev "$root")/product-check"
+echo 'case "$*" in *"--publish"*) ;; *) exit 1 ;; esac' >>"$src/scripts/product-check.sh"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+for _ in $(seq 40); do [ "$(cat "$log" 2>/dev/null | wc -l)" -eq 2 ] && break; /bin/sleep 0.5; done
+check "a failed check of the last release is not compared with" \
+  'tail -1 "$log" | grep -q -- "--publish --sha" && ! grep -q -- --since "$log"'
+sed -i.bak '$d' "$src/scripts/product-check.sh"
 touch "$root/state/no-post"
 check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
 rm "$log"; touch "$src/behind"

@@ -94,9 +94,7 @@ impl MemoryDB {
             })
             .collect();
         for page in &mut linked {
-            page.waiting_for_update |= !crate::sentences::sentences_waiting_if_read(self, &page.id)
-                .await
-                .is_empty();
+            page.waiting_for_update |= crate::sentences::waits_for_an_answer(self, &page.id).await;
         }
         linked
     }

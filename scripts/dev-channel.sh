@@ -23,10 +23,11 @@
 #   scripts/dev-channel.sh cleanup      remove old backups and leftover PR
 #                                       build folders now
 #   scripts/dev-channel.sh nightly      once a night (2-5 AM): run the product
-#                                       check on main's build, in the background
+#                                       check on the last release and on main's
+#                                       build, in the background
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
 #                                       with the last release (about an hour and a half;
-#                                       not between 1 and 5 AM)
+#                                       not from midnight until the nightly one ends)
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -1139,26 +1140,42 @@ cmd_try_stop() {
   say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
 }
 
+# Runs a command for at most SECONDS: then TERM, and a minute later KILL for its
+# process group. A bare `alarm` does not stop gh, which ignores that signal.
+limited() {
+  /usr/bin/perl -e '
+    my $most = shift; my $pid = fork; defined $pid or exit 125;
+    if (!$pid) { setpgrp; exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill "TERM", $pid; $SIG{ALRM} = sub { kill "KILL", -$pid }; alarm 60 };
+    alarm $most;
+    1 while waitpid($pid, 0) != $pid;
+    exit($? & 127 ? 124 : $? >> 8)' "$@"
+}
+
+# Where gh is: the watcher's own PATH may not have it. Empty when it is nowhere.
+find_gh() {
+  local dir
+  command -v gh 2>/dev/null && return 0
+  for dir in ${WENLAN_DEV_GH_DIRS-/opt/homebrew/bin /usr/local/bin}; do
+    if [[ -x $dir/gh ]]; then echo "$dir/gh"; return 0; fi
+  done
+}
+
 # Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
 # for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
 # on the same port), and `complete` when the answer held every open PR.
 open_prs() {
   local slug json
   slug=$(printf '%s\n' "$REPO_URL" | sed -e 's|.*github\.com[:/]||' -e 's|\.git$||')
-  local query="repos/$slug/pulls?state=open&sort=updated&direction=desc&per_page=100" gh dir
+  local query="repos/$slug/pulls?state=open&sort=updated&direction=desc&per_page=100" gh
   # Signed in through `gh` when it is there: unsigned calls share 60 an hour
   # with everything else on this Mac, and the watcher alone makes 12.
-  gh=$(command -v gh 2>/dev/null) || gh=""
-  if [[ -z $gh ]]; then
-    for dir in ${WENLAN_DEV_GH_DIRS-/opt/homebrew/bin /usr/local/bin}; do
-      if [[ -x $dir/gh ]]; then gh="$dir/gh"; break; fi
-    done
-  fi
+  gh=$(find_gh)
   json=""
   if [[ -n $gh ]]; then
     # Twenty seconds at most, like curl below: a call that hangs would hold
     # the lock and stop main's own updates.
-    json=$(/usr/bin/perl -e 'alarm 20; exec @ARGV' "$gh" api "$query" 2>/dev/null) || json=""
+    json=$(limited 20 "$gh" api "$query" 2>/dev/null) || json=""
   fi
   if [[ -z $json ]]; then
     json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
@@ -1354,6 +1371,18 @@ check_scripts() {
     || rm -f "$2/product_check_web.cjs"
 }
 
+# The last release's published build, into folder $1. Sets `last` (its version) and
+# `made` (when, in local time, as the results folders are named).
+last_release() {
+  local gh
+  last="v$(git -C "$SRC" show origin/main:version.txt)" && mkdir -p "$1" || return 1
+  gh=$(find_gh)
+  # Ten minutes at most: a download can hang.
+  limited 600 "${gh:-gh}" release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
+    | tar -xzf - -C "$1" || return 1
+  made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
+}
+
 # The release stop's check (docs/RELEASING.md): the same check, today, on the last
 # release's published build and then on main's build, which gets the result.
 cmd_release_check() {
@@ -1365,15 +1394,10 @@ cmd_release_check() {
   git -C "$SRC" fetch --quiet --tags origin main
   (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$sha") \
     || die "this Mac's build (${sha:0:8}) is behind main; run 'swap' and wait until 'status' shows main live"
-  last="v$(git -C "$SRC" show origin/main:version.txt)"
-  out=$(mktemp -d "$DEV_ROOT/product-check/release-$last.XXXXXX")
+  out=$(mktemp -d "$DEV_ROOT/product-check/release.XXXXXX")
   check_scripts "$sha" "$out/check/scripts" || die "main's build has no $missing"
-  mkdir "$out/last"
-  gh release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
-    | tar -xzf - -C "$out/last" || die "could not get the published build of $last"
+  last_release "$out/last" || die "could not get the published build of $last"
   embed="$DATA_ROOT/memorydb/fastembed_cache"
-  # In local time, as the results folders are named.
-  made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
   say "release check: first $last, then main's build ${sha:0:8} ($out)"
   /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" 2>&1 \
     | tee "$out/last.log"
@@ -1386,11 +1410,42 @@ cmd_release_check() {
   say "release check: $(cat "$before/release")"
 }
 
+# Tonight's check, as cmd_nightly starts it in a session of its own: OUT is the night's
+# folder, BIN main's build of commit SHA. The last release's build goes first, so that
+# the result also says whether a promise got worse since (the release stop,
+# docs/RELEASING.md) and a release of this commit needs no check of its own. When that
+# comparison can't be made, main's build is checked without it.
+cmd_nightly_check() {
+  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" web=() since=()
+  check="$out/check/scripts/product-check.sh"
+  embed="$DATA_ROOT/memorydb/fastembed_cache"
+  [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
+  # Look-and-wording notes by Astra through Codex, when this build's check has them.
+  grep -q -- '--judge)' "$check" && web+=(--judge)
+  limited 60 git -C "$SRC" fetch --quiet --tags origin main || true
+  if last_release "$out/last"; then
+    # An hour and a half at most (it takes about 45 minutes), so that a hang can't cost main its
+    # check. A check that did not finish is no comparison: its missing lines would
+    # hide the ones that got worse.
+    if limited 5400 /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" >"$out/last.log" 2>&1; then
+      before=$(sed -n 's/^results: //p' "$out/last.log")
+    fi
+  fi
+  rm -rf "$out/last"
+  if [[ -n $before && -d $before ]]; then
+    since=(--since "$last" "$before" "$made")
+  else
+    say "nightly: no result for the last release; not comparing tonight"
+  fi
+  /bin/bash "$check" --fresh --your-setup --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" \
+    ${web[@]+"${web[@]}"} ${since[@]+"${since[@]}"}
+}
+
 # Starts tonight's product check once, between 2 and 5 AM, in a session of its
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out bin embed build sha tries _ web missing
+  local hour day out bin build sha tries _ missing
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1403,24 +1458,21 @@ cmd_nightly() {
   [[ -e $out/started ]] && return 0
   tries=$(cat "$out/tries" 2>/dev/null || echo 0)
   ((tries < 3)) || return 0
-  bin="$BUILDS/current"
+  # The build itself, not the link: main may be updated while the check runs.
+  build=$(link_name current)
+  bin="$BUILDS/$build"
   [[ -x $bin/wenlan-server && -f $SRC/scripts/product-check.sh ]] || { say "nightly: no main build or check script yet"; return 0; }
   # The commit of the build being checked: the source tree may already be on a
   # newer main that did not build.
-  build=$(link_name current)
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$build^{commit}" 2>/dev/null || true)
   [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
-  embed="$DATA_ROOT/memorydb/fastembed_cache"
   mkdir -p "$out/check/scripts"
   echo $((tries + 1)) >"$out/tries"
   if ! check_scripts "$sha" "$out/check/scripts"; then
     say "nightly: $build has no $missing; skipped tonight"
     return 0
   fi
-  web=()
-  [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
-  # Look-and-wording notes by Astra through Codex, when this build's check has them.
-  grep -q -- '--judge)' "$out/check/scripts/product-check.sh" && web+=(--judge)
+  cp "${BASH_SOURCE[0]}" "$out/check/dev-channel.sh"
   say "nightly: product check started ($out)"
   # In a session of its own, so it outlives the watcher's run; launchd ends the
   # run's whole process group when it exits. The child writes `started` only
@@ -1432,8 +1484,8 @@ try:
 except OSError:
     pass
 open(sys.argv[1], "w").close()
-os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
-    --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
+os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/dev-channel.sh" nightly-check "$out" "$bin" "$sha" \
+    >"$out/nightly.log" 2>&1 &
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     [[ -e $out/started ]] && break
     /bin/sleep 0.5
@@ -1473,5 +1525,6 @@ case "${1:-}" in
   cleanup) cmd_cleanup ;;
   nightly) cmd_nightly ;;
   release-check) cmd_release_check ;;
+  nightly-check) shift; cmd_nightly_check "$@" ;; # started by nightly
   *) sed -n '4,30p' "$0"; exit 2 ;;
 esac

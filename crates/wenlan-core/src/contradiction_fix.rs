@@ -388,6 +388,11 @@ pub async fn settle_page(
             try_again(db, page_id, again).await?;
         } else {
             finished(db, page_id).await?;
+            // The change wrote the file while the page still counted as
+            // outdated, and the file says so.
+            if let Some(path) = knowledge_path {
+                crate::post_write::project_latest_page(db, page_id, path).await;
+            }
         }
     } else {
         if page.stale_reason.is_some() {
@@ -462,13 +467,15 @@ async fn changed_sources(db: &MemoryDB, page: &Page) -> Result<ChangedSources, W
             continue;
         }
         let times = db.replacements_since(id, compiled).await?;
-        only_replaced &= times > 0;
+        // One saved in the second the page was written may be unchanged; the
+        // count of changes below tells.
+        only_replaced &= times > 0 || memory.last_modified == compiled;
         replacements += times;
         points.push(point(db, memory).await?);
     }
     // More changes than replacements: one also changed in its own words.
     let changes = usize::try_from(page.sources_updated_count).unwrap_or(0);
-    only_replaced &= !points.is_empty() && !unreadable && changes <= replacements;
+    only_replaced &= replacements > 0 && !unreadable && changes <= replacements;
     Ok(ChangedSources {
         points,
         only_replaced,
@@ -1290,12 +1297,13 @@ async fn change_in_place(
     if current.version != expected_version || current.space != page.space {
         return Ok(InPlace::Moved);
     }
-    let (content, citations) = crate::sentences::body_with_replaced_sentence(&current, hash, text)
-        .map_err(|e| e.to_string())?;
     let mut sources = current.source_memory_ids.clone();
     if !sources.iter().any(|id| id == memory_id) {
         sources.push(memory_id.to_string());
     }
+    let (content, citations) =
+        crate::sentences::body_with_replaced_sentence(&current, hash, text, &sources, memory_id)
+            .map_err(|e| e.to_string())?;
     // Boxed: a page write is deep, and the refresh that gets here is too. On a
     // worker thread's 2 MB stack a debug build ran out.
     let result = Box::pin(crate::post_write::update_page(
