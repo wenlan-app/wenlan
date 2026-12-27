@@ -160,6 +160,7 @@ export default function AccountSection() {
       ) : (
         <LibrarySyncSettings
           heading={t("account.library")}
+          orSignIn={paused}
           first={signedIn && library.data && !library.data.other_folder && (
             <SettingRow
               title={t("account.keepInGithub")}

@@ -52,16 +52,19 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   return `${cloudLabel} · ${t("librarySync.synced", { when })}`;
 }
 
-export default function LibrarySyncSettings({ heading, first }: {
+export default function LibrarySyncSettings({ heading, first, orSignIn = false }: {
   readonly heading?: string;
   /** Another place to keep the library, offered before this one. */
   readonly first?: ReactNode;
+  /** Signing in, just above, is the other way to have the library everywhere. */
+  readonly orSignIn?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const queryClient = useQueryClient();
   const shares = useShares();
   const share = libraryShare(shares.data);
+  const or = !share && (Boolean(first) || orSignIn);
   const [dialog, setDialog] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,8 +91,8 @@ export default function LibrarySyncSettings({ heading, first }: {
     <SettingsGroup heading={heading} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
       {!share && first}
       <SettingRow
-        title={t(!share && first ? "librarySync.titleOr" : "librarySync.title")}
-        description={share ? syncLine(share, t, locale) : t(first ? "librarySync.hintOr" : "librarySync.hint")}
+        title={t(or ? "librarySync.titleOr" : "librarySync.title")}
+        description={share ? syncLine(share, t, locale) : t(or ? "librarySync.hintOr" : "librarySync.hint")}
         enabled={Boolean(share)}
         valueUnknown={shares.data === undefined}
         unknownState={shares.isPending ? "loading" : "unavailable"}
