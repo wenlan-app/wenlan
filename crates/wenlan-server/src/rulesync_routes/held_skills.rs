@@ -1391,15 +1391,9 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
                     .iter()
                     .any(|record| record.name == *name && record.targets.contains(target.id))
                     || manifest.as_ref().is_some_and(|manifest| {
-                        let mut manifest = manifest.clone();
                         super::path_blocked(&manifest.unmanaged_skills, &folder)
-                            || super::share::forget_empty_skill_backups(
-                                root,
-                                &mut manifest,
-                                &folder,
-                            )
-                            .and_then(|_| super::share::owned_by_setup(root, &manifest, &folder))
-                            .unwrap_or(true)
+                            || super::share::owned_by_setup(root, manifest, &folder, true)
+                                .unwrap_or(true)
                     })
             };
             let (other, apart) = match root.read(&folder, false) {

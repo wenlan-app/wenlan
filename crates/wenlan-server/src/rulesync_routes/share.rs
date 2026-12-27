@@ -12,6 +12,7 @@ use wenlan_types::rulesync::{SharingPlan, SharingStay, SharingTool};
 
 const SHARE_TOKEN_VERSION: &str = "share-6";
 const NOTHING_TO_SHARE: &str = "Nothing to share";
+const RESTORE_COPY_REASON: &str = "Wenlan left this skill where it is because Wenlan keeps an earlier skill with this name for Restore. Rename the skill to share it.";
 fn is_wenlan_owned_bundle_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {
     super::held_skills::canonical_wenlan_copy(&skill.name, &skill.files).is_some()
 }
@@ -230,7 +231,7 @@ fn auto_share_refusal_reason(error: &str) -> Option<String> {
                 .into(),
         )
     } else if lower.contains("restore copy") {
-        Some("Wenlan left this skill where it is because Wenlan keeps an earlier skill with this name for Restore. Rename the skill to share it.".into())
+        Some(RESTORE_COPY_REASON.into())
     } else if lower.contains("bundle") || lower.contains("wenlan's own") {
         Some(WENLAN_OWN_SKILL_REASON.into())
     } else if lower.contains("different skill with this name")
@@ -462,9 +463,30 @@ pub(super) fn clear_stale_skill_share_preferences(setup: &Setup) -> Result<()> {
         .filter(|(name, version)| held.get(*name) != Some(*version))
         .map(|(name, _)| name.clone())
         .collect();
-    manifest
+    let root = setup.home_files().ok();
+    let targets = setup.share_targets(&manifest);
+    let cleared_restore: BTreeSet<String> = manifest
         .skill_share_reasons
-        .retain(|name, _| held.contains_key(name) && !changed.contains(name));
+        .iter()
+        .filter(|(_, reason)| {
+            reason.as_str() == RESTORE_COPY_REASON
+                || reason.as_str() == partly_shared_reason(RESTORE_COPY_REASON)
+        })
+        .filter(|(name, _)| {
+            let Some(root) = &root else { return false };
+            !targets.iter().any(|target| {
+                let already_held = manifest.master.skills.iter().any(|skill| {
+                    skill.name == name.as_str() && skill.locations.contains_key(target.id)
+                });
+                let folder = Path::new(target.skills.destination).join(name.as_str());
+                !already_held && owned_by_setup(root, &manifest, &folder, true).unwrap_or(true)
+            })
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    manifest.skill_share_reasons.retain(|name, _| {
+        held.contains_key(name) && !changed.contains(name) && !cleared_restore.contains(name)
+    });
     // A left-out sentence saved by an older build: the skip list says it now,
     // so a saved copy would only block the skill's share.
     let before_migration = manifest.skill_share_reasons.len();
@@ -697,8 +719,17 @@ pub(super) fn disk_tree(
 
 /// Whether a restore copy already claims this path, something inside it, or
 /// a missing folder above it. The batch refuses to recreate such a path.
-pub(super) fn owned_by_setup(root: &FileRoot, manifest: &Manifest, path: &Path) -> Result<bool> {
+pub(super) fn owned_by_setup(
+    root: &FileRoot,
+    manifest: &Manifest,
+    path: &Path,
+    skill: bool,
+) -> Result<bool> {
+    let empty_skill = skill && only_empty_skill_backups(root, manifest, path);
     for known in manifest.backup.keys().chain(manifest.delivered.keys()) {
+        if empty_skill && known.starts_with(path) {
+            continue;
+        }
         if known.starts_with(path)
             || path.starts_with(known)
                 && manifest.backup.contains_key(known)
@@ -718,26 +749,36 @@ fn write_pending(manifest: &Manifest, path: &Path) -> bool {
             .any(|pending| path.starts_with(&pending.path) || pending.path.starts_with(path))
 }
 
+pub(super) fn only_empty_skill_backups(
+    root: &FileRoot,
+    manifest: &Manifest,
+    folder: &Path,
+) -> bool {
+    let mut backups = manifest
+        .backup
+        .iter()
+        .filter(|(path, _)| path.starts_with(folder))
+        .peekable();
+    backups.peek().is_some()
+        && backups.all(|(_, snapshot)| matches!(snapshot, Snapshot::Absent))
+        && !manifest
+            .delivered
+            .keys()
+            .any(|path| path.starts_with(folder))
+        && !write_pending(manifest, folder)
+        && matches!(root.read(folder, false), Ok(Snapshot::Absent))
+}
+
 pub(super) fn forget_empty_skill_backups(
     root: &FileRoot,
     manifest: &mut Manifest,
     folder: &Path,
-) -> Result<bool> {
-    if !manifest.backup.keys().any(|path| path.starts_with(folder))
-        || manifest
-            .delivered
-            .keys()
-            .any(|path| path.starts_with(folder))
-        || write_pending(manifest, folder)
-        || root.read(folder, false)? != Snapshot::Absent
-    {
-        return Ok(false);
+) -> bool {
+    if !only_empty_skill_backups(root, manifest, folder) {
+        return false;
     }
-    let before = manifest.backup.len();
-    manifest.backup.retain(|path, snapshot| {
-        !(path.starts_with(folder) && matches!(snapshot, Snapshot::Absent))
-    });
-    Ok(before != manifest.backup.len())
+    manifest.backup.retain(|path, _| !path.starts_with(folder));
+    true
 }
 
 /// What the Undo receipt check reads, as one digest: the receipts, the held
@@ -1200,10 +1241,6 @@ impl Setup {
         }
         let root = self.home_files()?;
         let enrolled = self.share_targets(&manifest);
-        for target in &enrolled {
-            let folder = Path::new(target.skills.destination).join(name);
-            forget_empty_skill_backups(&root, &mut manifest, &folder)?;
-        }
         // The copy to share from is one still on disk: after an Undo that
         // could not finish, the first tool on record may hold none.
         // Every entry of the name is searched: the first may be a copy no
@@ -2009,7 +2046,7 @@ impl Setup {
                 }
                 continue;
             }
-            if owned_by_setup(root, manifest, &folder)? {
+            if owned_by_setup(root, manifest, &folder, true)? {
                 stays_for(
                     listing,
                     format!("Wenlan still keeps a restore copy of an earlier skill with this name in {tool}, so it writes nothing there. Rename this skill, then share it again"),
@@ -2211,7 +2248,7 @@ impl Setup {
                 }
                 continue;
             }
-            if owned_by_setup(root, manifest, &destination)? {
+            if owned_by_setup(root, manifest, &destination, false)? {
                 stays_for(
                     listing,
                     format!("Wenlan still keeps a restore copy of an earlier skill with this name in {tool}, so it writes nothing there. Rename this skill, then share it again"),
@@ -2323,6 +2360,140 @@ mod tests {
                 assert!(result.unwrap());
                 assert!(f.setup.home.join(folder).join("SKILL.md").is_file());
             }
+        }
+    }
+
+    #[test]
+    fn bulk_share_clears_empty_backups_and_linked_destination_is_left_alone() {
+        let f = Fixture::new();
+        write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+        adopt(&f);
+        let folder = PathBuf::from(".claude/skills/codex-only");
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.backup.insert(folder.clone(), Snapshot::Absent);
+        manifest
+            .backup
+            .insert(folder.join("SKILL.md"), Snapshot::Absent);
+        f.setup.save(&manifest).unwrap();
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let report = f
+            .setup
+            .share_using(&plan.token, fixture_skill_renderer)
+            .unwrap();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert_eq!(f.text(".claude/skills/codex-only/SKILL.md"), SKILL);
+
+        #[cfg(unix)]
+        {
+            let linked = Fixture::new();
+            write(&linked, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+            adopt(&linked);
+            fs::create_dir_all(linked.setup.home.join(".claude/skills")).unwrap();
+            std::os::unix::fs::symlink(
+                linked.setup.home.join(".codex/skills/codex-only"),
+                linked.setup.home.join(&folder),
+            )
+            .unwrap();
+            let mut manifest = linked.setup.load().unwrap().unwrap();
+            manifest.backup.insert(folder.clone(), Snapshot::Absent);
+            manifest
+                .backup
+                .insert(folder.join("SKILL.md"), Snapshot::Absent);
+            linked.setup.save(&manifest).unwrap();
+            assert!(linked.setup.leave_own_copies("codex-only").is_ok());
+            let sources = BTreeMap::from([(
+                wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode,
+                ApprovedSkills {
+                    files: BTreeMap::from([(
+                        "codex-only".to_owned(),
+                        BTreeMap::from([(PathBuf::from("SKILL.md"), SKILL.as_bytes().to_vec())]),
+                    )]),
+                    ..Default::default()
+                },
+            )]);
+            let review = linked
+                .setup
+                .plan_skill_review(
+                    &sources,
+                    &BTreeMap::new(),
+                    &BTreeSet::new(),
+                    fixture_skill_renderer,
+                )
+                .unwrap();
+            assert!(!review.report.blocked.is_empty());
+            rulesync_registry::keep_for_test(
+                &linked.setup,
+                "codex-only",
+                wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+                BTreeMap::from([(PathBuf::from("SKILL.md"), SKILL.as_bytes().to_vec())]),
+            )
+            .unwrap();
+            linked.setup.leave_own_copies("codex-only").unwrap();
+            assert!(
+                rulesync_registry::remove_saved_source_in(&linked.setup, "codex-only").unwrap()
+            );
+            super::super::sync_removed_skill_in(
+                &linked.setup,
+                "codex-only",
+                fixture_skill_renderer,
+                || Ok(()),
+            )
+            .unwrap();
+            let manifest = linked.setup.load().unwrap().unwrap();
+            assert!(manifest.backup.contains_key(&folder));
+        }
+    }
+
+    #[test]
+    fn old_restore_refusal_clears_only_when_restore_is_empty() {
+        for (real, partial) in [(false, false), (true, false), (false, true), (true, true)] {
+            let f = Fixture::new();
+            write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+            adopt(&f);
+            let folder = PathBuf::from(".claude/skills/codex-only");
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            manifest.backup.insert(folder.clone(), Snapshot::Absent);
+            let snapshot = if real {
+                f.setup
+                    .home_files()
+                    .unwrap()
+                    .read(Path::new(".codex/skills/codex-only/SKILL.md"), false)
+                    .unwrap()
+            } else {
+                Snapshot::Absent
+            };
+            manifest.backup.insert(folder.join("SKILL.md"), snapshot);
+            let skill = manifest
+                .master
+                .skills
+                .iter()
+                .find(|skill| skill.name == "codex-only")
+                .unwrap();
+            let version = super::super::held_skills::files_version(&skill.files);
+            let reason = if partial {
+                partly_shared_reason(RESTORE_COPY_REASON)
+            } else {
+                RESTORE_COPY_REASON.to_owned()
+            };
+            manifest
+                .skill_share_reasons
+                .insert("codex-only".into(), reason);
+            manifest
+                .skill_share_reason_versions
+                .insert("codex-only".into(), version);
+            f.setup.save(&manifest).unwrap();
+            clear_stale_skill_share_preferences(&f.setup).unwrap();
+            let manifest = f.setup.load().unwrap().unwrap();
+            assert_eq!(
+                manifest.skill_share_reasons.contains_key("codex-only"),
+                real
+            );
+            assert_eq!(
+                manifest
+                    .skill_share_reason_versions
+                    .contains_key("codex-only"),
+                real
+            );
         }
     }
 

@@ -2423,7 +2423,7 @@ impl Setup {
             for root in target.skill_roots() {
                 let folder = Path::new(root).join(name);
                 forgotten |=
-                    super::share::forget_empty_skill_backups(&home, &mut manifest, &folder)?;
+                    super::share::forget_empty_skill_backups(&home, &mut manifest, &folder);
             }
         }
         if forgotten {
