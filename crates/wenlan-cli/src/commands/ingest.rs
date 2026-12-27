@@ -296,6 +296,48 @@ fn link_in(path: &std::path::Path) -> Option<&str> {
     (is_web && !rest.is_empty()).then_some(text)
 }
 
+/// Sites whose answer is not the page's own text, as in the app's `saveLink`:
+/// some always show a sign-in, and YouTube can give a video another video's
+/// description, so only its name is kept.
+fn keep_what_the_site_shows(link: &str, page: &mut wenlan_types::responses::FetchWebpageResponse) {
+    let host = link
+        .split_once("://")
+        .map_or(link, |(_, rest)| rest)
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let under = |sites: &[&str]| {
+        sites.iter().any(|site| {
+            host == *site
+                || host
+                    .strip_suffix(site)
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
+    };
+    if under(&[
+        "mail.google.com",
+        "slack.com",
+        "x.com",
+        "twitter.com",
+        "threads.net",
+        "threads.com",
+        "instagram.com",
+        "xiaohongshu.com",
+        "xhslink.com",
+    ]) {
+        page.sign_in = true;
+    } else if under(&["youtube.com", "youtu.be", "youtube-nocookie.com"]) {
+        let name = page.title.trim().trim_end_matches(" - YouTube").to_string();
+        page.content = if name == "YouTube" {
+            String::new()
+        } else {
+            name.clone()
+        };
+        page.title = name;
+    }
+}
+
 /// Save a public page with its text. A page Wenlan cannot read is saved as a
 /// link only, and the answer says so and how to add the text. A link saved
 /// before is left as it is.
@@ -306,7 +348,10 @@ async fn add_link(
     link: &str,
     space: Option<&str>,
 ) -> Result<()> {
-    let read = client.fetch_webpage(link).await;
+    let mut read = client.fetch_webpage(link).await;
+    if let Ok(page) = &mut read {
+        keep_what_the_site_shows(link, page);
+    }
     let page = read
         .as_ref()
         .ok()

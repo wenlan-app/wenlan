@@ -438,10 +438,17 @@ export async function uploadDroppedFile(file: File): Promise<UploadOutcome> {
 /** Take back files that were just added, by `UploadOutcome.paths`. */
 export async function takeBackUploads(paths: string[]): Promise<void> {
   const folder = isWebBuild() ? null : await uploadsFolder();
+  const failures: unknown[] = [];
   for (const path of paths) {
-    if (folder === null) await invoke("take_back_upload", { path });
-    else await deleteUploadedFile(`${folder.replace(/[\\/]+$/, "")}/${path}`);
+    try {
+      if (folder === null) await invoke("take_back_upload", { path });
+      else await deleteUploadedFile(`${folder.replace(/[\\/]+$/, "")}/${path}`);
+    } catch (error) {
+      // The others still go; trying again takes only what is left.
+      failures.push(error);
+    }
   }
+  if (failures.length > 0) throw failures[0];
 }
 
 /** The folder that files added to Wenlan are copied into. */

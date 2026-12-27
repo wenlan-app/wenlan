@@ -4,6 +4,8 @@
 export type AddEntry = { kind: "link"; url: string } | { kind: "path"; path: string };
 
 const BARE_SITE = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?#]\S*)?$/i;
+/** A file's own name looks like a site: `plan.md`, `report.pdf`. */
+const FILE_NAME = /^[^/?#]+\.(pdf|docx?|md|markdown|txt|zip|png|jpe?g|csv|xlsx?|pptx?)$/i;
 const FULL_PATH = /^(\/|~(?:[\\/]|$)|[a-z]:[\\/]|\\\\)/i;
 
 /** Read one entry, or null when it is neither a web link nor a full path. */
@@ -29,14 +31,14 @@ export function readAddEntry(raw: string): AddEntry | null {
     }
   }
   if (FULL_PATH.test(text)) return { kind: "path", path: text };
-  if (BARE_SITE.test(text)) return { kind: "link", url: `https://${text}` };
+  if (BARE_SITE.test(text) && !FILE_NAME.test(text)) return { kind: "link", url: `https://${text}` };
   return null;
 }
 
 /** Read several, one a line; null when any line is something else, so a
  *  pasted paragraph is never half taken. */
 export function readAddEntries(raw: string): AddEntry[] | null {
-  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const entries = lines.map(readAddEntry);
   return entries.length > 0 && entries.every((entry) => entry !== null) ? entries : null;
 }

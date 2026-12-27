@@ -316,12 +316,12 @@ fn sent_to_sign_in(original: &str, final_url: &str) -> bool {
             let is_word = |part: &str| {
                 matches!(
                     part.to_ascii_lowercase().as_str(),
-                    "login" | "log-in" | "signin" | "sign-in" | "sign_in" | "sso" | "accounts"
+                    "login" | "log-in" | "signin" | "sign-in" | "sign_in" | "sso"
                 )
             };
             url.host_str()
                 .and_then(|host| host.split('.').next())
-                .is_some_and(is_word)
+                .is_some_and(|label| label == "accounts" || is_word(label))
                 || url
                     .path_segments()
                     .is_some_and(|mut parts| parts.any(is_word))

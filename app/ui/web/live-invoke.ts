@@ -2255,7 +2255,10 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     if (a.file.size > MAX_CHAT_EXPORT_BYTES) throw new Error("This file is too big. The most Wenlan takes here is 512 MB.");
     return daemonSentence(() => sendFile(`/api/uploads${qs({ name: a.file.name })}`, a.file, AS_PERSON));
   },
-  take_back_upload: (a) => daemonSentence(() => del(`/api/uploads${qs({ path: a.path })}`, AS_PERSON)).then(() => undefined),
+  take_back_upload: (a) => daemonSentence(() => del(`/api/uploads${qs({ path: a.path })}`, AS_PERSON).catch((error) => {
+    // Already gone is what was asked for.
+    if (!(error instanceof HttpError && error.status === 404)) throw error;
+  })).then(() => undefined),
   page_attachments_dir: async () => (isTeamMemberMode() ? null : "_attachments"),
   resolve_page_embed: async (a) => {
     const name = String(a?.name ?? "");

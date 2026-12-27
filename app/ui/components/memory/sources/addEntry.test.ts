@@ -12,11 +12,12 @@ describe("what was pasted into Add to Wenlan", () => {
     ["file:///C:/Users/me", { kind: "path", path: "C:/Users/me" }],
   ])("reads %s", (raw, entry) => expect(readAddEntry(raw)).toEqual(entry));
 
-  it.each(["", "a sentence about notes", "Documents/notes", "https://user:key@example.com", "https://a b.com", "ftp://example.com"])(
+  it.each(["", "plan.md", "Q3-plan.docx", "a sentence about notes", "Documents/notes", "https://user:key@example.com", "https://a b.com", "ftp://example.com"])(
     "does not guess at %j", (raw) => expect(readAddEntry(raw)).toBeNull());
 
   it("takes several lines, and none of a paragraph that only starts with a link", () => {
     expect(readAddEntries("https://a.com\n\nhttps://b.com\n")).toHaveLength(2);
     expect(readAddEntries("https://a.com\nand then I wrote this")).toBeNull();
+    expect(readAddEntries("# My notes\nhttps://a.com")).toBeNull();
   });
 });

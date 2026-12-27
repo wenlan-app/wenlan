@@ -113,7 +113,7 @@
 .source-add-box p { margin:0; text-align:center; }
 .source-add-entry { display:flex; gap:8px; }
 .source-add-entry > button { flex:none; }
-.source-add-failure { margin:10px 0 0; color:var(--mem-status-danger-text); }
+.source-dialog p.source-add-failure { margin:10px 0 0; color:var(--mem-status-danger-text); }
 .source-add-rows { display:flex; flex-direction:column; gap:8px; margin:12px 0 0; padding:0; list-style:none; }
 .source-add-row { padding:10px 12px; border:1px solid var(--mem-border); border-radius:var(--mem-radius-md); }
 /* On a phone the actions go under the words instead of squeezing them. */

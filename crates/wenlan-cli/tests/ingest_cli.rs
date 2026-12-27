@@ -236,6 +236,36 @@ fn ux_add_2_adding_a_link_saves_the_page_with_its_text() {
 }
 
 #[test]
+fn ux_add_2_a_site_that_answers_with_other_text_keeps_only_what_is_the_links_own() {
+    let saved = serde_json::json!({"chunks_created": 1, "document_id": "x"}).to_string();
+    for (link, kept) in [
+        (
+            "https://www.instagram.com/p/abc/",
+            "https://www.instagram.com/p/abc/",
+        ),
+        ("https://youtu.be/abc", "How bread rises"),
+    ] {
+        let (base, recorded) = spawn_stub(vec![
+            page_json(
+                link,
+                "How bread rises - YouTube",
+                "Someone else's text.",
+                false,
+            ),
+            saved.clone(),
+        ]);
+        cli()
+            .env("WENLAN_HOST", &base)
+            .args(["sources", "add", link])
+            .assert()
+            .success();
+        let reqs = recorded.lock().unwrap().clone();
+        let body: serde_json::Value = serde_json::from_str(&reqs.last().unwrap().body).unwrap();
+        assert_eq!(body["content"], kept);
+    }
+}
+
+#[test]
 fn ingest_accepts_a_single_file_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("note.md");

@@ -679,4 +679,8 @@ fn a_redirect_to_a_sign_in_page_is_said_and_an_ordinary_one_is_not() {
         "https://acme.com/docs/login",
         "https://www.acme.com/docs/login"
     ));
+    assert!(!sign_in(
+        "https://acme.co/x",
+        "https://acme.com/help/accounts/setup"
+    ));
 }

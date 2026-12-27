@@ -8981,7 +8981,11 @@ pub async fn delete_uploaded_file(
     } else {
         dir.parent().map(|home| home.join(&given)).unwrap_or(given)
     };
-    crate::sources::uploads::remove_upload(&dir, &file).map_err(|e| e.to_string())?;
+    match crate::sources::uploads::remove_upload(&dir, &file) {
+        // Already gone is what was asked for; the sync still drops its text.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        other => other.map_err(|e| e.to_string())?,
+    }
     let source = register_directory_source_with_daemon(&state, &dir, None).await?;
     sync_registered_source_for_state(&state, &source.id).await?;
     Ok(())

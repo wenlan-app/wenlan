@@ -31,7 +31,7 @@ import { rememberAddedFolder } from "./FolderImportOrganize";
 import { Trans, useTranslation } from "react-i18next";
 import { isWebBuild } from "../../../web/runtime";
 
-const SKIP_REASON_KEY = { format: "sourceAccess.reasonFormat", tooBig: "sourceAccess.reasonTooBig", noText: "sourceAccess.reasonNoText" } as const;
+const SKIP_REASON_KEY = { format: "sourceAccess.reasonFormat", tooBig: "sourceAccess.reasonTooBig", noText: "sourceAccess.reasonNoText", tooBigToDrop: "sourceAccess.reasonTooBigToDrop" } as const;
 const FILE_TYPES = ["pdf", "docx", "md", "txt", "zip"];
 /** A dropped file's bytes go to the app through one message; a bigger file
  *  is picked instead, which hands over only its path. */
@@ -139,7 +139,9 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
       const detail = t(isFile ? "sourceAccess.fileFollowed" : "sourceAccess.folderFollowed");
       setRow(id, { state: "done", detail, disconnect: () => removeSource(source.id) });
       const failed = () => {
-        setRow(id, { detail: t("sourceAccess.connectedUpdateFailed") });
+        // Not over "Disconnected", when that came first.
+        setRows((current) => current.map((row) => (row.id === id && row.disconnect
+          ? { ...row, detail: t("sourceAccess.connectedUpdateFailed") } : row)));
         if (start === "folder") toast(folderName(path), { description: t("sourceAccess.connectedUpdateFailed") });
       };
       void syncRegisteredSource(source.id)
@@ -176,14 +178,17 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
       else await follow(found.notes_app ?? "directory", full);
     } catch (error) {
       // The path stays in the box, to be corrected.
-      setText(path);
-      setFailure(messageOf(error));
+      setText((typed) => typed || path);
+      setFailure((shown) => [shown, messageOf(error)].filter(Boolean).join(" "));
     }
   };
 
   /** Say what a round of files did, in one row, with nothing lost silently. */
-  const showOutcome = (id: number, outcome: UploadOutcome) => {
-    const { added, already, skipped, chatExports, paths } = outcome;
+  const showOutcome = (id: number, outcome: UploadOutcome, tooBigToDrop: string[] = []) => {
+    const { added, already, paths } = outcome;
+    const skipped: { name: string; reason: keyof typeof SKIP_REASON_KEY }[] = [
+      ...outcome.skipped, ...tooBigToDrop.map((name) => ({ name, reason: "tooBigToDrop" as const })),
+    ];
     if (added.length > 0 || already.length > 0) refreshSources();
     if (added.length + already.length + skipped.length === 0) {
       setRows((current) => current.filter((row) => row.id !== id));
@@ -199,7 +204,7 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
         {skipped.length > 0 && <span>{t("sourceAccess.notAdded", { count: skipped.length })}</span>}
         {skipped.map((file) => <span key={file.name}>{file.name} · {t(SKIP_REASON_KEY[file.reason])}</span>)}
       </>,
-      undo: paths.length > 0 && chatExports.length === 0 ? () => takeBackUploads(paths) : undefined,
+      undo: paths.length > 0 ? () => takeBackUploads(paths) : undefined,
     });
   };
 
@@ -225,11 +230,12 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
     if (files.length === 0) return;
     const id = addRow({ name: files.map((file) => file.name).join(", "), state: "working", detail: t("sourceAccess.adding") });
     const total: UploadOutcome = { added: [], already: [], skipped: [], chatExports: [], paths: [] };
+    const tooBigToDrop: string[] = [];
     let chats: File | undefined;
     try {
       for (const file of files) {
         if (!web && file.size > MAX_DROP_BYTES) {
-          total.skipped.push({ name: file.name, reason: "tooBig" });
+          tooBigToDrop.push(file.name);
           continue;
         }
         const one = await uploadDroppedFile(file);
@@ -242,13 +248,13 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
           chats ??= file;
         }
       }
-      showOutcome(id, total);
+      showOutcome(id, total, tooBigToDrop);
       if (chats) openChatExport(chats);
     } catch (error) {
       // Those before the failure did come in, and can still be taken back.
       if (total.added.length === 0) setRow(id, { state: "failed", detail: messageOf(error) });
       else {
-        showOutcome(id, total);
+        showOutcome(id, total, tooBigToDrop);
         setFailure(messageOf(error));
       }
     }
@@ -322,13 +328,23 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
       ? entries.flatMap((entry) => (entry.folder || !entry.file ? [] : [entry.file]))
       : Array.from(data.files ?? []);
     if (files.length > 0) void addFiles(files);
-    else if (!folder) submit(data.getData("text/uri-list") || data.getData("text/plain"));
+    else if (!folder) {
+      // Lines that start with # are comments in a list of dropped links.
+      submit(data.getData("text/uri-list").replace(/^#.*$/gm, "") || data.getData("text/plain"));
+    }
   };
   useEffect(() => {
     if (!onBox) return;
-    const over = (event: DragEvent) => { event.preventDefault(); setDragging(true); };
+    // Text dragged into the field for a link's text is typing, not adding.
+    const typing = (event: DragEvent) => event.target instanceof HTMLTextAreaElement && !event.dataTransfer?.types.includes("Files");
+    const over = (event: DragEvent) => {
+      if (typing(event)) return;
+      event.preventDefault();
+      setDragging(true);
+    };
     const leave = (event: DragEvent) => { if (!event.relatedTarget) setDragging(false); };
     const drop = (event: DragEvent) => {
+      if (typing(event)) return;
       event.preventDefault();
       setDragging(false);
       if (event.dataTransfer) dropRef.current(event.dataTransfer);
@@ -371,13 +387,23 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
     refreshSources();
   };
 
-  if (showZotero) return <ZoteroSourceDialog onClose={onClose} />;
-  if (vault !== null) return <LinkVaultDialog onClose={onClose} initialPath={vault} />;
+  // Closing a panel goes back to the box while it has something to say about
+  // what else came in.
+  const leavePanel = () => {
+    if (rows.length === 0) return onClose();
+    setShowZotero(false);
+    setVault(null);
+    setShowChats(false);
+    setShowFullChats(!onQuickChats);
+    setChatExport(undefined);
+  };
+  if (showZotero) return <ZoteroSourceDialog onClose={leavePanel} />;
+  if (vault !== null) return <LinkVaultDialog onClose={leavePanel} initialPath={vault} />;
   // Past AI chats: the quick paste comes first, because the full export
   // arrives by email, sometimes a day later. The full history is the link
   // under it. What your AI tools on this computer remember is not added
   // here: it has its own row on Settings → Sources (UX-MEM-9).
-  if (showChats) return <SourceDialog title={t("sourceAccess.chatHistory")} onClose={onClose}>
+  if (showChats) return <SourceDialog title={t("sourceAccess.chatHistory")} onClose={leavePanel}>
     {!showFullChats && onQuickChats ? <>
       <button type="button" className="source-add-option" data-testid="source-chats-quick" onClick={() => { onClose(); onQuickChats(); }}>
         <Lightbulb aria-hidden="true" size={20} weight="regular" data-resource-icon="ai-memory" /><span className="source-add-option-copy"><strong>{t("sourceAccess.chatQuickTitle")}</strong><span>{t("sourceAccess.chatQuickHint")}</span></span>
@@ -434,6 +460,13 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
           spellCheck={false}
           onChange={(event) => { setText(event.target.value); setFailure(null); }}
           onPaste={(event) => {
+            const files = Array.from(event.clipboardData.files ?? []);
+            if (files.length > 0) {
+              event.preventDefault();
+              setFailure(null);
+              void addFiles(files);
+              return;
+            }
             // A whole link or path is taken at once; anything else is just text.
             const entries = text.trim() ? null : readAddEntries(event.clipboardData.getData("text/plain"));
             if (!entries) return;
@@ -491,7 +524,7 @@ function AddedItem({ row, onUndo, onDisconnect, onSaveText }: { row: AddedRow; o
   return <li className="source-add-row" data-state={row.state} data-testid="source-added-row">
     <div className="source-add-row-main">
       <div className="source-add-row-copy"><strong>{row.name}</strong>{row.detail && <span role={row.state === "failed" ? "alert" : undefined}>{row.detail}</span>}</div>
-      {row.state === "done" && draft === null && <div className="source-add-row-actions">
+      {row.state !== "working" && draft === null && <div className="source-add-row-actions">
         {row.link && <button type="button" className="source-add-more-link" onClick={() => setDraft(row.link?.content ?? "")}>{t(row.link.content ? "sourceAccess.linkEditText" : "sourceAccess.linkAddText")}</button>}
         {row.undo && <button type="button" className="source-add-more-link" onClick={onUndo}>{t("sourceAccess.undo")}</button>}
         {row.disconnect && <button type="button" className="source-add-more-link" onClick={onDisconnect}>{t("sourceAccess.disconnect")}</button>}

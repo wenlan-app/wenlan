@@ -164,6 +164,42 @@ describe("AddSourceMenu", () => {
     expect(screen.queryByTestId("source-chats-quick")).toBeNull();
   });
 
+  it("UX-ADD-2 closing the chat import goes back to what else was dropped with it", async () => {
+    mocks.uploadDroppedFile.mockImplementation(async (file: File) => (file.name === "chatgpt.zip"
+      ? { ...nothing, chatExports: [file.name] }
+      : file.name === "photo.png" ? { ...nothing, skipped: [{ name: file.name, reason: "format" }] }
+      : { ...nothing, added: [file.name], paths: [file.name] }));
+    const onClose = vi.fn();
+    render(wrap(<AddSourceMenu onClose={onClose} />));
+    drop({ files: [new File(["z"], "chatgpt.zip"), new File(["n"], "notes.md"), new File(["p"], "photo.png")] });
+    await screen.findByRole("dialog", { name: "Past AI chats" });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const row = await screen.findByTestId("source-added-row");
+    expect(row).toHaveTextContent("notes.md");
+    expect(row).toHaveTextContent("photo.png");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("an Undo that fails says so and can be tried again", async () => {
+    mocks.uploadDroppedFile.mockResolvedValue({ ...nothing, added: ["a.pdf"], paths: ["a.pdf"] });
+    mocks.takeBackUploads.mockRejectedValueOnce(new Error("offline"));
+    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    drop({ files: [new File(["a"], "a.pdf")] });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Couldn’t undo all of it. Try again.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.queryByTestId("source-added-row")).toBeNull());
+  });
+
+  it("files copied in a file manager can be pasted", async () => {
+    mocks.uploadDroppedFile.mockResolvedValue({ ...nothing, added: ["a.pdf"], paths: ["a.pdf"] });
+    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    fireEvent.paste(box(), { clipboardData: { getData: () => "a.pdf", files: [new File(["a"], "a.pdf")] } });
+    expect(await screen.findByText("a.pdf")).toBeInTheDocument();
+    expect(mocks.ingestWebpage).not.toHaveBeenCalled();
+  });
+
   it("in the browser a pasted folder path is followed too, with files chosen from this computer", async () => {
     mocks.web.on = true;
     render(wrap(<AddSourceMenu onClose={() => {}} />));
