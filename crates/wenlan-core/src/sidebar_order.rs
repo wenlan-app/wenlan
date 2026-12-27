@@ -22,8 +22,19 @@ static CHANGING: Mutex<()> = Mutex::const_new(());
 pub(crate) struct Moved {
     #[serde(default)]
     pub(crate) at: i64,
+    /// Tells two moves of the same time apart.
+    #[serde(default)]
+    pub(crate) id: String,
     #[serde(flatten)]
     pub(crate) order: SidebarOrder,
+}
+
+impl Moved {
+    /// Of two moves, the later one has the greater mark; the same mark is the
+    /// same move.
+    pub(crate) fn mark(&self) -> (i64, &str) {
+        (self.at, &self.id)
+    }
 }
 
 /// The saved order; the default when none is saved, or when what is there is
@@ -51,8 +62,12 @@ pub async fn save(db: &MemoryDB, order: &SidebarOrder) -> Result<(), WenlanError
     }
     // After the move it follows, also when another computer's clock is ahead.
     let at = chrono::Utc::now().timestamp_millis().max(before.at + 1);
-    let order = order.clone();
-    write(db, &Moved { at, order }).await
+    let moved = Moved {
+        at,
+        id: uuid::Uuid::new_v4().to_string(),
+        order: order.clone(),
+    };
+    write(db, &moved).await
 }
 
 /// Saves the order another computer made, unless the one here is no longer
