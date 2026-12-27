@@ -220,8 +220,7 @@ full build of the four binaries, measured on the Linux container).
 - Below `WENLAN_DEV_MIN_FREE_GB` (default 40, a guess to be measured on the Mac:
   one build is about 20 GB, plus room for the built copy and kept builds of
   main) the dev channel frees space itself, each step once, in this order: main's
-  old build folder moved into the shared one, incremental data, Wenlan's own
-  crates, old builds of main. If that is not enough it skips the build and
+  old build folder, incremental data, Wenlan's own crates, old builds of main. If that is not enough it skips the build and
   `dev-channel.sh status` prints "builds paused" with the reason. Nobody is asked
   to delete anything.
 

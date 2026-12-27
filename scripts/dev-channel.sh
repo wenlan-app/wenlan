@@ -102,8 +102,8 @@
 # data after it. No build of main or of a PR starts while less than
 # $MIN_FREE_GB GB is free. Before skipping, the script frees space itself, in
 # this fixed order, each step tried once, stopping as soon as enough is free:
-# main's old build folder moved into the shared one, incremental data, Wenlan's
-# own crates in the build folder, old builds of main (all but the live and the
+# main's old build folder, incremental data, Wenlan's own crates in the build
+# folder, old builds of main (all but the live and the
 # previous one). If still low the build is skipped, the log says so with a warning, one
 # notification is shown until space is back, and `status` prints the reason.
 # It never asks the person to delete anything. Every round also removes backups
@@ -229,31 +229,25 @@ trim_target() {
   done
 }
 
-# Main's own build folder from before the shared one: moved there when that
-# does not exist yet (its third-party crates are the part worth keeping), else
-# removed.
-adopt_legacy_target() {
+# Removes main's own build folder from before the shared one. Never moved into
+# the shared folder: CMake refuses a build folder that changed place, so a moved
+# llama-cpp-sys-2 fails every build that has to rebuild it. A failure here is
+# logged and never stops an update or a preview round.
+drop_legacy_target() {
   [[ -d $SRC/target && ! -L $SRC/target ]] || return 0
-  # A failure here is logged and never stops an update or a preview round.
-  if [[ ! -e $CARGO_TARGET_DIR ]]; then
-    { mkdir -p "$(dirname "$CARGO_TARGET_DIR")" && mv "$SRC/target" "$CARGO_TARGET_DIR" \
-      && say "moved main's build folder to $CARGO_TARGET_DIR"; } \
-      || say "could not move $SRC/target to $CARGO_TARGET_DIR; left it there"
-  else
-    { remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"; } \
-      || say "could not remove $SRC/target; left it there"
-  fi
+  { remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"; } \
+    || say "could not remove $SRC/target; left it there"
   return 0
 }
 
 # Frees space in a fixed list of steps, each tried once and none repeated, until
 # MIN_FREE_GB is free; returns 0 when it is. The old build folder of main goes
-# first: it can be the largest thing and its crates are worth keeping.
+# first: it can be the largest thing.
 free_space() {
   local kb
   enough() { kb=$(free_kb); [[ $kb =~ ^[0-9]+$ ]] && ((kb / 1048576 >= MIN_FREE_GB)); }
   say "warning: low disk; freeing space before a build"
-  adopt_legacy_target; enough && return 0
+  drop_legacy_target; enough && return 0
   trim_target incremental; enough && return 0
   trim_target own; enough && return 0
   prune_builds "$(link_name current)" "$(link_name previous)" 0; enough && return 0
@@ -649,7 +643,7 @@ cmd_update() {
     [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
     say "service is not on $short; taking it back"
   else
-    adopt_legacy_target
+    drop_legacy_target
     disk_ok "the build of main $short" || exit 0
     say "building main $short"
     git -C "$SRC" checkout --quiet --force "$sha"
@@ -1255,7 +1249,7 @@ preview_remove() {
 tidy() {
   local dir n t
   prune_backups
-  adopt_legacy_target
+  drop_legacy_target
   for dir in "$DEV_ROOT"/pr/*/; do
     n=$(basename "$dir")
     [[ $n =~ ^[0-9]+$ && ! -L ${dir%/} ]] || continue
