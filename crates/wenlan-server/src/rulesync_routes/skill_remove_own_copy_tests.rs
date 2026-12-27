@@ -214,3 +214,40 @@ fn ux_skill_42_an_edited_delivered_copy_is_still_reported() {
         .is_empty());
     assert_eq!(f.text(".cursor/skills/spec/SKILL.md"), OWN);
 }
+
+/// Two removals can be undone in either order. Once Wenlan holds the skill
+/// again, undoing the other one does not leave its folder out.
+#[test]
+fn ux_skill_42_undoing_a_kept_copy_after_the_skill_is_held_again_leaves_nothing_out() {
+    let f = three_tools();
+    write_own(&f, ".claude");
+    f.adopt_from_plan();
+    write_own(&f, ".cursor");
+    f.setup.leave_own_copies(NAME).unwrap();
+    let skipped = || rulesync_registry::ignored_skill_folders(&f.setup.data).unwrap();
+    assert!(skipped().contains(Path::new(".cursor/skills/spec")));
+
+    let registry = f.setup.data.join("registry");
+    let held = [copy(&f, ".claude").display().to_string()];
+    let first = f
+        .setup
+        .remove_adopted_skill(NAME, true, Some(&held))
+        .unwrap()
+        .unwrap();
+    let own = [copy(&f, ".cursor").display().to_string()];
+    let second = f
+        .setup
+        .remove_local_skill(&registry, NAME, Some("cursor"), false, Some(&own))
+        .unwrap()
+        .unwrap();
+    assert!(in_tools(&f).is_empty());
+
+    for removed in [first, second] {
+        f.setup
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+    }
+    assert_eq!(in_tools(&f), [".claude", ".cursor"]);
+    assert!(f.setup.adopted_skill_names().unwrap().contains(NAME));
+    assert!(skipped().is_empty());
+}

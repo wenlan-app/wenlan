@@ -1989,7 +1989,10 @@ impl Setup {
         };
         self.set_aside_all(&root, &home, &removed, &held)?;
         // The copy is gone, so a later skill of this name may use its place.
-        rulesync_registry::take_back_kept_copies(&self.data, &folders)?;
+        // The removal is done either way, so a failure here is not its failure.
+        if let Err(error) = rulesync_registry::take_back_kept_copies(&self.data, &folders) {
+            tracing::warn!(error = %format!("{error:#}"), "A removed copy's place stays left out");
+        }
         Ok(Some(SkillRemoveResponse {
             removed: name.to_owned(),
             undo_id: Some(removed.id),
@@ -2732,7 +2735,13 @@ impl Setup {
             }
         }
         self.hold_again(manifest, &held)?;
-        if matches!(held, Held::Local { left_out: true, .. }) {
+        // Undoing the skill's own removal first may have put it back in
+        // Wenlan's hands; its folder is then Wenlan's to keep current.
+        let held_again = self.load()?.is_some_and(|manifest| {
+            let mut skills = manifest.master.skills.iter();
+            skills.any(|skill| skill.name == removed.name)
+        });
+        if matches!(held, Held::Local { left_out: true, .. }) && !held_again {
             let folders: Vec<_> = removed
                 .copies
                 .iter()

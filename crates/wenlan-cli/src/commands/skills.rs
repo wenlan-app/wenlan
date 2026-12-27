@@ -2109,15 +2109,8 @@ fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
         out.push_str(&format!("  {}\n", one_line(folder)));
     }
     if !removed.kept.is_empty() {
-        // Only a skill Wenlan took in has Undo; what it leaves is a copy the
-        // person changed. Anything else it leaves was theirs before.
-        let copy = if removed.undo_id.is_some() {
-            "A copy you changed"
-        } else {
-            "Your own copy"
-        };
         out.push_str(&format!(
-            "{copy} is still in {}.\n",
+            "Your own copy is still in {}.\n",
             tool_names(&removed.kept)
         ));
     }
@@ -4284,7 +4277,7 @@ mod tests {
             "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n\
              \x20\x20/home/me/.agents/skills/forget\n\
              \x20\x20/home/me/.codex/skills/forget\n\
-             A copy you changed is still in Claude Code and Cursor.\n"
+             Your own copy is still in Claude Code and Cursor.\n"
                 .replace("CODE", &code)
         );
         // A skill Wenlan saved, over a copy the person already had.
