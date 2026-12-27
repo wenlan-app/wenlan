@@ -66,6 +66,8 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 COPY --from=planner /src/recipe.json recipe.json
+# Our changed copy of one package, which Cargo.toml points to; the recipe leaves it out.
+COPY app/vendor ./app/vendor
 RUN cargo chef cook --release --recipe-path recipe.json -p wenlan-server
 COPY . .
 COPY --from=web /src/dist/web ./dist/web
