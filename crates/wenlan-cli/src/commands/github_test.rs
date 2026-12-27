@@ -14,6 +14,7 @@ fn folder(state: FolderSyncState, problem: Option<FolderSyncProblem>) -> LinkedV
             state,
             problem,
             synced_at: Some(1_000),
+            kept_both: Vec::new(),
         }),
     }
 }
@@ -55,6 +56,21 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     assert!(!text.contains("Signed in"), "{text}");
     assert!(
         text.contains("Changed here and on GitHub: plan.md."),
+        "{text}"
+    );
+    let mut settled = folder(FolderSyncState::Synced, None);
+    if let Some(github) = &mut settled.github {
+        github.kept_both = vec!["plan (other version, 2026-12-27).md".into()];
+    }
+    let text = for_a_person(
+        &Standing {
+            sign_in: None,
+            folders: vec![settled],
+        },
+        1_000,
+    );
+    assert!(
+        text.contains("both versions are there: plan (other version, 2026-12-27).md"),
         "{text}"
     );
     let empty = Standing {

@@ -178,8 +178,20 @@ fn who(sign_in: &GithubSignInStatus) -> String {
     }
 }
 
-/// One line on where a folder stands, and what to do when it waits.
+/// Where a folder stands, and what the person can do.
 fn stands(github: &FolderSyncStatus, now: i64) -> String {
+    let state = in_one_line(github, now);
+    if github.kept_both.is_empty() {
+        return state;
+    }
+    format!(
+        "{state}\n  Changed on both sides, so both versions are there: {}. Keep what you want \
+         and delete the other.",
+        some(&github.kept_both)
+    )
+}
+
+fn in_one_line(github: &FolderSyncStatus, now: i64) -> String {
     match (&github.problem, github.state) {
         (Some(problem), _) => why(problem, &github.repository),
         (None, FolderSyncState::Synced) => {
@@ -200,14 +212,16 @@ fn ago(at: Option<i64>, now: i64) -> String {
     }
 }
 
+/// The first few of these files.
+fn some(files: &[String]) -> String {
+    let shown: Vec<String> = files.iter().take(3).map(|file| one_line(file)).collect();
+    let more = if files.len() > 3 { " and others" } else { "" };
+    format!("{}{more}", shown.join(", "))
+}
+
 /// Why nothing was changed, and what the person can do.
 fn why(problem: &FolderSyncProblem, repository: &str) -> String {
     use FolderSyncProblem::*;
-    let some = |files: &[String]| {
-        let shown: Vec<String> = files.iter().take(3).map(|file| one_line(file)).collect();
-        let more = if files.len() > 3 { " and others" } else { "" };
-        format!("{}{more}", shown.join(", "))
-    };
     match problem {
         NoGit => "Git is not on this computer. Install it from https://git-scm.com.".into(),
         NotARepository => "This folder is not itself a Git repository.".into(),

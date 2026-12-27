@@ -54,6 +54,7 @@ struct Last {
     state: FolderSyncState,
     problem: Option<FolderSyncProblem>,
     synced_at: Option<i64>,
+    kept_both: Vec<String>,
     /// How often in a row Git failed, here or at GitHub, and how often a file
     /// was being written.
     failed: u32,
@@ -69,6 +70,7 @@ impl Last {
             state: FolderSyncState::NotYet,
             problem: None,
             synced_at: None,
+            kept_both: Vec::new(),
             failed: 0,
             busy: 0,
             next: None,
@@ -90,7 +92,12 @@ impl Last {
             Pass::Same { .. } | Pass::Stopped(_) => (self.failed, self.busy) = (0, 0),
         }
         let problem = match pass {
-            Pass::Same { sent, received } => {
+            Pass::Same {
+                sent,
+                received,
+                kept,
+            } => {
+                self.kept_both = kept;
                 if sent + received > 0 {
                     tracing::info!("[github-folder] {folder}: sent {sent}, received {received}");
                 }
@@ -136,6 +143,11 @@ pub(crate) fn status_of(link: &LinkedVault) -> Option<FolderSyncStatus> {
         state: last.map_or(FolderSyncState::NotYet, |last| last.state),
         problem: last.and_then(|last| last.problem.clone()),
         synced_at: last.and_then(|last| last.synced_at),
+        kept_both: last.map_or_else(Vec::new, |last| {
+            // Gone once the person has settled it.
+            let there = |file: &&String| link.path.join(file).exists();
+            last.kept_both.iter().filter(there).cloned().collect()
+        }),
         repository,
     })
 }

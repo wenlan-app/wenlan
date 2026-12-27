@@ -21,6 +21,8 @@
 //!   private at the start and again right before sending. Git gets that
 //!   repository's `https` address itself, never a remote's name, which the
 //!   folder's settings could point elsewhere.
+//! - **Changed on both sides.** GitHub's version keeps the name, and the one
+//!   from here goes beside it as a second file.
 //! - **What is sent:** notes and attachments. Not names that start with a dot
 //!   (`.obsidian` can hold a plugin's keys), and not what the folder's ignore
 //!   list names. Commits the person made are sent as they are.
@@ -89,7 +91,14 @@ pub struct Folder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pass {
     /// Both sides are the same now.
-    Same { sent: usize, received: usize },
+    Same {
+        sent: usize,
+        received: usize,
+        /// The second versions of files both sides had changed, now or
+        /// before, on this computer or another, while the first is there too:
+        /// at most [`NAMES`].
+        kept: Vec<String>,
+    },
     /// Not now, and nothing is wrong: offline, or a note is being written.
     Later(String),
     /// This file was changed just now, so someone may still be writing it.
@@ -146,9 +155,13 @@ pub async fn sync_folder(folder: &Folder, sign_in: &Arc<GithubSignIn>) -> Pass {
     ended(sync_once(folder, sign_in, url).await)
 }
 
-fn ended(result: Result<(usize, usize), End>) -> Pass {
+fn ended(result: Result<Done, End>) -> Pass {
     match result {
-        Ok((sent, received)) => Pass::Same { sent, received },
+        Ok(done) => Pass::Same {
+            sent: done.sent,
+            received: done.received,
+            kept: done.kept,
+        },
         Err(End::Later(why)) => Pass::Later(why),
         Err(End::Failed(why)) => Pass::Failed(why),
         Err(End::Busy(file)) => Pass::Busy(file),
@@ -156,11 +169,7 @@ fn ended(result: Result<(usize, usize), End>) -> Pass {
     }
 }
 
-async fn sync_once(
-    folder: &Folder,
-    sign_in: &Arc<GithubSignIn>,
-    url: String,
-) -> Result<(usize, usize), End> {
+async fn sync_once(folder: &Folder, sign_in: &Arc<GithubSignIn>, url: String) -> Result<Done, End> {
     let given = folder.clone();
     let here = blocking(move || Here::look(&given)).await?;
     let lease = sign_in.lease().await?;
@@ -178,7 +187,7 @@ async fn sync_once(
     if plan.must_send() {
         must_be_private(sign_in, &lease, &folder.repository).await?;
     }
-    let done = blocking(move || here.carry_out(&github, &plan)).await;
+    let done = blocking(move || here.carry_out(&github, plan)).await;
     drop(lease);
     done
 }
@@ -221,8 +230,14 @@ struct Plan {
     theirs: Option<String>,
     /// What both sides will have.
     result: String,
+    done: Done,
+}
+
+/// What a pass did.
+struct Done {
     sent: usize,
     received: usize,
+    kept: Vec<String>,
 }
 
 impl Plan {
@@ -240,6 +255,111 @@ struct Change {
     path: String,
     /// The name it had before, when only that changed.
     old_path: Option<String>,
+}
+
+/// A file both sides changed since they were last the same: the mode and the
+/// content it has here and on GitHub, `None` where it was deleted.
+struct Both<'a> {
+    path: &'a str,
+    ours: Option<(&'a str, &'a str)>,
+    theirs: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> Both<'a> {
+    /// From `git ls-files -u -z`: `mode content stage\tpath`, where stage 2 is
+    /// from here and 3 from GitHub, sorted by path.
+    fn changed(open: &'a str) -> Vec<Self> {
+        let mut all: Vec<Self> = Vec::new();
+        for line in open.split('\0') {
+            let Some((version, path)) = line.split_once('\t') else {
+                continue;
+            };
+            if all.last().is_none_or(|last| last.path != path) {
+                all.push(Self {
+                    path,
+                    ours: None,
+                    theirs: None,
+                });
+            }
+            let mut fields = version.split(' ');
+            let (Some(mode), Some(content), Some(stage), Some(last)) =
+                (fields.next(), fields.next(), fields.next(), all.last_mut())
+            else {
+                continue;
+            };
+            match stage {
+                "2" => last.ours = Some((mode, content)),
+                "3" => last.theirs = Some((mode, content)),
+                _ => {}
+            }
+        }
+        all
+    }
+}
+
+/// In the name of every second version.
+const OTHER_VERSION: &str = " (other version, ";
+/// No disk takes a longer file name, in bytes.
+const LONGEST_NAME: usize = 255;
+/// Nor Windows a longer path, unless each program asks for it.
+const LONGEST_WINDOWS_PATH: usize = 259;
+
+/// `trips/plan (other version, 2026-12-27).md`, its name in at most `longest`
+/// bytes. `None` when that leaves nothing of `plan`.
+fn second_name(path: &str, today: &str, number: usize, longest: usize) -> Option<String> {
+    let (folder, name) = path.rsplit_once('/').map_or(("", path), |(folder, name)| {
+        (&path[..folder.len() + 1], name)
+    });
+    let (stem, ending) = name
+        .rfind('.')
+        .filter(|at| *at > 0)
+        .map_or((name, ""), |at| name.split_at(at));
+    let number = match number {
+        1 => String::new(),
+        number => format!(" {number}"),
+    };
+    let after = format!("{OTHER_VERSION}{today}{number}){ending}");
+    let mut end = stem.len().min(longest.checked_sub(after.len())?);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    let stem = stem[..end].trim_end();
+    (!stem.is_empty()).then(|| format!("{folder}{stem}{after}"))
+}
+
+/// Whether this is a second version and the first is still there too. Once
+/// either is gone, the person has chosen.
+fn is_beside_the_first(name: &str, all: &[String]) -> bool {
+    let Some((stem, rest)) = name.rsplit_once(OTHER_VERSION) else {
+        return false;
+    };
+    let Some((_, ending)) = rest.split_once(')') else {
+        return false;
+    };
+    let first = format!("{stem}{ending}");
+    // The stem of a long name was cut, so the first is only known by its start.
+    let long = stem.len() > 100;
+    all.iter().any(|other| {
+        *other == first
+            || (long
+                && other != name
+                && other.starts_with(stem)
+                && other.ends_with(ending)
+                && !other.contains(OTHER_VERSION))
+    })
+}
+
+/// The files that have the name of a folder another file is in.
+fn also_folders<'a>(files: &BTreeSet<&'a str>) -> Vec<&'a str> {
+    let folders = files.iter().flat_map(|file| {
+        file.match_indices('/')
+            .map(|(at, _)| &file[..at])
+            .collect::<Vec<_>>()
+    });
+    let both: BTreeSet<&str> = folders
+        .filter_map(|name| files.get(name).copied())
+        .collect();
+    both.into_iter().collect()
 }
 
 /// The person's folder, found fit to sync.
@@ -548,8 +668,9 @@ impl Here {
             .into());
         }
         self.nothing_in_the_way(&received, &result)?;
+        let all = self.names_of(&result)?;
         let sent = match &theirs {
-            None => self.names_of(&result)?.len(),
+            None => all.len(),
             Some(theirs) => self.between(theirs, &result)?.len(),
         };
         Ok(Plan {
@@ -557,8 +678,15 @@ impl Here {
             ours,
             theirs,
             result,
-            sent,
-            received: received.len(),
+            done: Done {
+                sent,
+                received: received.len(),
+                kept: names(
+                    all.iter()
+                        .map(String::as_str)
+                        .filter(|name| is_beside_the_first(name, &all)),
+                ),
+            },
         })
     }
 
@@ -796,8 +924,10 @@ impl Here {
             if path.ends_with('/') {
                 return Err(FolderSyncProblem::NotSupported.into());
             }
-            let Ok(file) = std::fs::symlink_metadata(self.dir.join(path)) else {
-                continue; // Gone, which is a change like any other.
+            let file = match std::fs::symlink_metadata(self.dir.join(path)) {
+                Ok(file) if !file.is_dir() => file,
+                // Gone, which is a change like any other.
+                _ => continue,
             };
             if file.len() > LARGEST_FILE {
                 return Err(FolderSyncProblem::TooLarge {
@@ -868,7 +998,7 @@ impl Here {
         Ok(printed(command, "commit-tree")?.trim().to_owned())
     }
 
-    /// Both sides in one commit, when no file changed on both.
+    /// Both sides in one commit.
     fn merge(&self, ours: &str, theirs: &str) -> Result<String, End> {
         if self.is_ancestor(ours, theirs) {
             return Ok(theirs.to_owned());
@@ -887,23 +1017,94 @@ impl Here {
         let run = |args: &[&str]| printed(self.git_with(MERGE_INDEX, args), args[0]);
         let merged = run(&["read-tree", "-i", "-m", "--aggressive", base, ours, theirs])
             .and_then(|_| run(&["ls-files", "-u", "-z"]))
-            .map(|open| (run(&["write-tree"]), open));
-        let _ = std::fs::remove_file(&index);
-        match merged? {
-            (Ok(tree), open) if open.is_empty() => self.commit(tree.trim(), &[ours, theirs]),
-            (_, open) => {
-                // `mode oid stage\tpath`, up to three times for one path.
-                let open: BTreeSet<&str> = open
-                    .split('\0')
-                    .filter_map(|line| line.split_once('\t'))
-                    .map(|(_, path)| path)
-                    .collect();
-                Err(FolderSyncProblem::BothChanged {
-                    files: names(open.into_iter()),
+            .and_then(|open| {
+                let both = Both::changed(&open);
+                // A folder would take the place of a file with its name, and
+                // Git would not say so.
+                let all = run(&["ls-files", "-c", "-z"])?;
+                let clashing = also_folders(&all.split('\0').collect());
+                if !clashing.is_empty() {
+                    return Err(FolderSyncProblem::BothChanged {
+                        files: names(clashing.into_iter()),
+                    }
+                    .into());
                 }
-                .into())
+                let Some(lines) = self.keep_both(&both, ours, theirs)? else {
+                    return Err(FolderSyncProblem::BothChanged {
+                        files: names(both.iter().map(|both| both.path)),
+                    }
+                    .into());
+                };
+                let args = ["update-index", "-z", "--index-info"];
+                fed(self.git_with(MERGE_INDEX, &args), args[0], &lines)?;
+                run(&["write-tree"])
+            });
+        let _ = std::fs::remove_file(&index);
+        self.commit(merged?.trim(), &[ours, theirs])
+    }
+
+    /// What the index gets so that no version of a file both sides changed is
+    /// lost. GitHub's keeps the name, so every computer has the same one there;
+    /// the one from here goes beside it. A file changed on one side and
+    /// deleted on the other stays.
+    ///
+    /// `None` when the person must settle it: a settings file, which is of no
+    /// use under another name, no room for a second name, or so many files
+    /// that something else is wrong.
+    fn keep_both(&self, both: &[Both], ours: &str, theirs: &str) -> Result<Option<String>, End> {
+        let is_plain = |version: &Option<(&str, &str)>| {
+            version.is_none_or(|(mode, _)| mode.starts_with("100"))
+        };
+        let fits =
+            |both: &Both| !is_dotted(both.path) && is_plain(&both.ours) && is_plain(&both.theirs);
+        if both.len() > MANY_GONE || !both.iter().all(fits) {
+            return Ok(None);
+        }
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        if !both.is_empty() {
+            taken.extend(self.names_of(ours)?.iter().map(|name| folded(name)));
+            taken.extend(self.names_of(theirs)?.iter().map(|name| folded(name)));
+        }
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let mut lines = String::new();
+        for Both { path, ours, theirs } in both {
+            lines.push_str(&format!("0 {}\t{path}\0", "0".repeat(40)));
+            let mut put = |(mode, content): (&str, &str), path: &str| {
+                lines.push_str(&format!("{mode} {content} 0\t{path}\0"));
+            };
+            match (*ours, *theirs) {
+                (Some(ours), Some(theirs)) => {
+                    put(theirs, path);
+                    if ours.1 != theirs.1 {
+                        let second = (1..)
+                            .map_while(|number| {
+                                second_name(path, &today, number, self.room_beside(path))
+                            })
+                            .find(|name| {
+                                std::fs::symlink_metadata(self.dir.join(name)).is_err()
+                                    && taken.insert(folded(name))
+                            });
+                        let Some(second) = second else {
+                            return Ok(None);
+                        };
+                        put(ours, &second);
+                    }
+                }
+                (Some(only), None) | (None, Some(only)) => put(only, path),
+                (None, None) => {}
             }
         }
+        Ok(Some(lines))
+    }
+
+    /// How many bytes the name of a file beside this one may have.
+    fn room_beside(&self, path: &str) -> usize {
+        if !cfg!(windows) {
+            return LONGEST_NAME;
+        }
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let folder = self.dir.join(folder).as_os_str().len() + 1;
+        LONGEST_NAME.min(LONGEST_WINDOWS_PATH.saturating_sub(folder))
     }
 
     fn between(&self, old: &str, new: &str) -> Result<Vec<Change>, End> {
@@ -934,8 +1135,7 @@ impl Here {
     /// How many files it holds that are not the folder's settings.
     fn notes_in(&self, commit: &str) -> Result<usize, End> {
         let names = self.names_of(commit)?;
-        let dotted = |name: &&String| name.split('/').any(|part| part.starts_with('.'));
-        Ok(names.iter().filter(|name| !dotted(name)).count())
+        Ok(names.iter().filter(|name| !is_dotted(name)).count())
     }
 
     /// On a disk that takes `Note.md` and `note.md` for one, no commit may
@@ -1035,7 +1235,7 @@ impl Here {
     }
 
     /// Send, then move the folder to the result.
-    fn carry_out(&self, github: &GitHub, plan: &Plan) -> Result<(usize, usize), End> {
+    fn carry_out(&self, github: &GitHub, plan: Plan) -> Result<Done, End> {
         if self.head()? != plan.head {
             return Err(End::Later("the folder got a new commit meanwhile".into()));
         }
@@ -1053,7 +1253,7 @@ impl Here {
             self.run(&["update-ref", &self.theirs, &plan.result])?;
         }
         if plan.result != plan.head {
-            self.move_folder(plan).inspect_err(|_| {
+            self.move_folder(&plan).inspect_err(|_| {
                 // Back on this branch later, its files are the old ones and
                 // not what was sent, so that comes in like any other change.
                 if !self.on_the_branch() {
@@ -1070,7 +1270,7 @@ impl Here {
         if self.commit_of(&origin).is_some_and(|at| at != plan.result) {
             self.run(&["update-ref", &origin, &plan.result])?;
         }
-        Ok((plan.sent, plan.received))
+        Ok(plan.done)
     }
 
     /// Move the branch, the files and the person's index to the result. What
@@ -1183,9 +1383,34 @@ fn said(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// A file of the folder's settings, or in one of its settings folders.
+fn is_dotted(name: &str) -> bool {
+    name.split('/').any(|part| part.starts_with('.'))
+}
+
 /// All that Git printed, or why it failed.
 fn printed(mut command: Command, what: &str) -> Result<String, End> {
     let output = command.stdin(std::process::Stdio::null()).output()?;
+    printed_by(output, what)
+}
+
+/// The same, for a command that reads `input`, which it does to the end
+/// before it prints.
+fn fed(mut command: Command, what: &str, input: &str) -> Result<String, End> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input.as_bytes())?;
+    }
+    printed_by(child.wait_with_output()?, what)
+}
+
+fn printed_by(output: std::process::Output, what: &str) -> Result<String, End> {
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }

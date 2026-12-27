@@ -77,6 +77,10 @@ pub struct FolderSyncStatus {
     pub state: FolderSyncState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<FolderSyncProblem>,
+    /// The second versions of files both sides had changed, as paths in the
+    /// folder, while they are there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_both: Vec<String>,
     /// When both sides were last the same, in seconds since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synced_at: Option<i64>,

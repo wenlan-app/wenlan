@@ -171,7 +171,7 @@ impl Computer {
 
     async fn synced(&self) -> (usize, usize) {
         match self.sync().await {
-            Pass::Same { sent, received } => (sent, received),
+            Pass::Same { sent, received, .. } => (sent, received),
             other => panic!("{other:?}"),
         }
     }
@@ -278,37 +278,146 @@ async fn ux_sign_3_settings_and_ignored_files_are_not_sent() {
 }
 
 #[tokio::test]
-async fn ux_sign_4_both_sides_changing_one_file_stops_and_touches_nothing() {
-    let world = World::new(&[("a.md", "one"), ("b.md", "two")]).await;
+async fn ux_sign_5_both_versions_are_kept_when_both_sides_changed_a_note() {
+    let world = World::new(&[("trips/a.md", "one"), ("photo.png", "one"), ("b.md", "b")]).await;
     let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
-    laptop.put("a.md", "laptop");
+    for (computer, text) in [(&laptop, "laptop"), (&desktop, "desktop")] {
+        computer.put("trips/a.md", text);
+        computer.put("photo.png", text);
+        // Made on both, with the same name.
+        computer.put("Makefile", text);
+        computer.put("same.md", "the same on both");
+    }
     laptop.synced().await;
-    desktop.put("a.md", "desktop");
-    let head = world.head();
-    assert_eq!(
-        desktop.stopped().await,
-        FolderSyncProblem::BothChanged {
-            files: vec!["a.md".into()]
-        }
-    );
-    assert_eq!(desktop.read("a.md").as_deref(), Some("desktop"));
-    assert_eq!(world.head(), head);
-    // Deleted there and edited here counts too.
-    std::fs::remove_file(laptop.dir().join("b.md")).unwrap();
+    let Pass::Same { kept, .. } = desktop.sync().await else {
+        panic!("not the same");
+    };
+    let today = chrono::Local::now().format("%Y-%m-%d");
+    let second = [
+        format!("Makefile (other version, {today})"),
+        format!("photo (other version, {today}).png"),
+        format!("trips/a (other version, {today}).md"),
+    ];
+    assert_eq!(kept, second);
     laptop.synced().await;
-    desktop.put("a.md", "laptop");
-    desktop.put("b.md", "edited");
-    assert_eq!(
-        desktop.stopped().await,
-        FolderSyncProblem::BothChanged {
-            files: vec!["b.md".into()]
+    for computer in [&laptop, &desktop] {
+        for (first, second) in ["Makefile", "photo.png", "trips/a.md"].iter().zip(&second) {
+            assert_eq!(computer.read(first).as_deref(), Some("laptop"), "{first}");
+            assert_eq!(computer.read(second).as_deref(), Some("desktop"));
         }
-    );
-    // Settled by the person: the same on both sides goes through.
+        computer.is_tidy();
+    }
+    assert_eq!(world.on_github().len(), 8);
+
+    // Said on every computer, for as long as they are there.
+    let Pass::Same { kept, .. } = laptop.sync().await else {
+        panic!("not the same");
+    };
+    assert_eq!(kept, second);
+
+    // Again on the same day: neither version takes the place of the first.
+    laptop.put("trips/a.md", "laptop again");
+    laptop.synced().await;
+    desktop.put("trips/a.md", "desktop again");
+    desktop.synced().await;
+    let third = format!("trips/a (other version, {today} 2).md");
+    assert_eq!(desktop.read(&third).as_deref(), Some("desktop again"));
+    assert_eq!(desktop.read(&second[2]).as_deref(), Some("desktop"));
+
+    // The person keeps the second one only: nothing is left to say about it.
+    std::fs::remove_file(desktop.dir().join("photo.png")).unwrap();
+    let Pass::Same { kept, .. } = desktop.sync().await else {
+        panic!("not the same");
+    };
+    assert_eq!(kept, [&second[0], &third, &second[2]].map(String::clone));
+}
+
+#[tokio::test]
+async fn ux_sign_5_a_long_name_leaves_room_for_the_second_version() {
+    let title = "\u{8a18}".repeat(80);
+    let long = format!("{title}.md");
+    let world = World::new(&[(long.as_str(), "one")]).await;
+    let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
+    laptop.put(&long, "laptop");
+    laptop.synced().await;
+    desktop.put(&long, "desktop");
+    let Pass::Same { kept, .. } = desktop.sync().await else {
+        panic!("not the same");
+    };
+    assert!(kept[0].len() <= LONGEST_NAME, "{}", kept[0]);
+    assert_eq!(desktop.read(&kept[0]).as_deref(), Some("desktop"));
+    laptop.synced().await;
+    assert_eq!(laptop.read(&kept[0]).as_deref(), Some("desktop"));
+}
+
+#[tokio::test]
+async fn ux_sign_4_a_file_named_like_a_folder_on_the_other_side_stops_and_stays() {
+    for before in ["", "one"] {
+        for file_is_on_github in [false, true] {
+            let mut start = vec![("a.md", "a")];
+            if !before.is_empty() {
+                start.push(("ideas", before));
+            }
+            let world = World::new(&start).await;
+            let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
+            let (file, folder) = if file_is_on_github {
+                (&laptop, &desktop)
+            } else {
+                (&desktop, &laptop)
+            };
+            let _ = std::fs::remove_file(folder.dir().join("ideas"));
+            folder.put("ideas/one.md", "in a folder");
+            file.put("ideas", "a file");
+            laptop.synced().await;
+            assert_eq!(
+                desktop.stopped().await,
+                FolderSyncProblem::BothChanged {
+                    files: vec!["ideas".into()]
+                }
+            );
+            assert_eq!(file.read("ideas").as_deref(), Some("a file"));
+            assert_eq!(folder.read("ideas/one.md").as_deref(), Some("in a folder"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn ux_sign_5_a_note_deleted_on_one_side_and_changed_on_the_other_stays() {
+    let world = World::new(&[("a.md", "one"), ("b.md", "two"), ("c.md", "three")]).await;
+    let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
+    std::fs::remove_file(laptop.dir().join("a.md")).unwrap();
+    laptop.put("b.md", "changed");
+    laptop.synced().await;
+    desktop.put("a.md", "changed");
     std::fs::remove_file(desktop.dir().join("b.md")).unwrap();
     desktop.synced().await;
-    assert_eq!(desktop.read("a.md").as_deref(), Some("laptop"));
-    desktop.is_tidy();
+    laptop.synced().await;
+    for computer in [&laptop, &desktop] {
+        assert_eq!(computer.read("a.md").as_deref(), Some("changed"));
+        assert_eq!(computer.read("b.md").as_deref(), Some("changed"));
+        computer.is_tidy();
+    }
+    assert_eq!(world.on_github().len(), 3);
+}
+
+/// So many at once is no person writing, but a tool that went over all notes.
+#[tokio::test]
+async fn ux_sign_4_many_files_changed_on_both_sides_stops_and_touches_nothing() {
+    let names: Vec<String> = (0..=MANY_GONE).map(|n| format!("n{n}.md")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "one")).collect();
+    let world = World::new(&files).await;
+    let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
+    for name in &names {
+        laptop.put(name, "laptop");
+        desktop.put(name, "desktop");
+    }
+    laptop.synced().await;
+    let head = world.head();
+    assert!(matches!(
+        desktop.stopped().await,
+        FolderSyncProblem::BothChanged { .. }
+    ));
+    assert_eq!(world.head(), head);
 }
 
 #[tokio::test]
@@ -777,18 +886,15 @@ async fn an_edit_made_while_sending_is_kept_and_sent_next() {
         .plan(&github, MayDelete::default())
         .unwrap_or_else(|_| panic!("plan"));
     laptop.put("a.md", "typed meanwhile");
-    assert!(matches!(
-        here.carry_out(&github, &plan),
-        Err(End::Failed(_))
-    ));
+    assert!(matches!(here.carry_out(&github, plan), Err(End::Failed(_))));
     assert_eq!(laptop.read("a.md").as_deref(), Some("typed meanwhile"));
-    // Both sides changed it now, so the person decides.
-    assert_eq!(
-        laptop.stopped().await,
-        FolderSyncProblem::BothChanged {
-            files: vec!["a.md".into()]
-        }
-    );
+    // Both sides changed it now, so both are kept.
+    a_minute_ago(&laptop.dir().join("a.md"));
+    let Pass::Same { kept, .. } = laptop.sync().await else {
+        panic!("not the same");
+    };
+    assert_eq!(laptop.read("a.md").as_deref(), Some("desktop"));
+    assert_eq!(laptop.read(&kept[0]).as_deref(), Some("typed meanwhile"));
 }
 
 #[tokio::test]
@@ -877,10 +983,7 @@ async fn a_lost_answer_does_not_send_or_lose_anything_twice() {
     here.push(&github, &plan.result)
         .unwrap_or_else(|_| panic!("push"));
     github.url = world.root.path().join("gone").to_str().unwrap().into();
-    assert!(matches!(
-        here.carry_out(&github, &plan),
-        Err(End::Failed(_))
-    ));
+    assert!(matches!(here.carry_out(&github, plan), Err(End::Failed(_))));
     laptop.put("a.md", "three");
     assert_eq!(laptop.synced().await, (1, 0));
     assert_eq!(world.on_github(), vec!["a.md: three"]);
@@ -923,7 +1026,7 @@ async fn git_by_hand_while_sending_is_left_as_it_is() {
             .unwrap_or_else(|_| panic!("plan"));
         laptop.put("b.md", "by hand");
         by_hand(laptop.dir());
-        assert!(here.carry_out(&github, &plan).is_err(), "{number}");
+        assert!(here.carry_out(&github, plan).is_err(), "{number}");
         assert_eq!(world.on_github(), vec!["a.md: two"]);
         let status = git(laptop.dir(), &["status", "--porcelain"]);
         assert!(status.contains(left), "{number}: {status}");
@@ -1084,14 +1187,13 @@ async fn a_settings_file_that_is_the_same_on_both_sides_already_is_no_change() {
 #[tokio::test]
 async fn a_pass_that_stops_each_time_leaves_one_commit() {
     let world = World::new(&[("a.md", "one")]).await;
-    let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
-    laptop.put("a.md", "laptop");
-    laptop.synced().await;
-    desktop.put("a.md", "desktop");
-    desktop.stopped().await;
-    let made = git(desktop.dir(), &["rev-parse", MADE]);
-    desktop.stopped().await;
-    assert_eq!(git(desktop.dir(), &["rev-parse", MADE]), made);
+    let laptop = world.computer("laptop");
+    refuse_all(&PathBuf::from(world.url()).join("hooks/pre-receive"));
+    laptop.put("a.md", "two");
+    laptop.stopped().await;
+    let made = git(laptop.dir(), &["rev-parse", MADE]);
+    laptop.stopped().await;
+    assert_eq!(git(laptop.dir(), &["rev-parse", MADE]), made);
 }
 
 /// Another branch checked out while Wenlan sends: back on the first one, what
@@ -1111,7 +1213,7 @@ async fn another_branch_checked_out_while_sending_takes_nothing_back() {
         .plan(&github, MayDelete::default())
         .unwrap_or_else(|_| panic!("plan"));
     git(laptop.dir(), &["checkout", "-q", "-b", "draft"]);
-    assert!(here.carry_out(&github, &plan).is_err());
+    assert!(here.carry_out(&github, plan).is_err());
     git(laptop.dir(), &["add", "-A"]);
     git(laptop.dir(), &["commit", "-q", "-m", "by hand"]);
     git(laptop.dir(), &["checkout", "-q", "main"]);

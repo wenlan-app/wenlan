@@ -5790,8 +5790,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   nothing on either side and says why in one line. When many files went at
   once, a yes to deleting them on the other side covers only the number shown.
   原文：同 UX-SIGN-1 的選擇卡。
-- **UX-SIGN-5** `planned` When both sides changed the same note, both versions
-  are kept.
+- **UX-SIGN-5** `shipped` When both sides changed the same note, both versions
+  are kept: GitHub's keeps the name, and the other goes beside it with "other
+  version" and the date in its name, as its own page. Attachments too. A note
+  changed on one side and deleted on the other stays.
   原文：同 UX-SIGN-1 的選擇卡。
 - **UX-SIGN-6** `shipped` Connecting, seeing where it stands and stopping all
   work from the terminal: `wenlan github`. Before the first send it says what

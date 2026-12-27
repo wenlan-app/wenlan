@@ -33,7 +33,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 3 | An AI tool tries to sign in, or to read the code | Refused | test `ux_sign_2_only_the_person_can_sign_in_or_out` |
 | 4 | Alex takes Wenlan's access away on GitHub | Wenlan stops and says to sign in again | test `ux_sign_1_a_refused_sign_in_asks_to_sign_in_again` |
 | 5 | A note changes on the laptop, another on the desktop | Both computers have both changes | test `ux_sign_3_an_edit_on_each_computer_reaches_the_other` |
-| 6 | The same note changes on both | Both versions are kept, the second as its own page | Not checked |
+| 6 | The same note changes on both | Both versions are kept, the second as its own page | test `ux_sign_5_both_versions_are_kept_when_both_sides_changed_a_note` |
 | 7 | The repository is made public | Nothing more is sent, and Wenlan says why | test `ux_sign_3_nothing_is_sent_unless_github_says_private_each_time` |
 | 8 | Hundreds of notes disappear from the folder at once | None is deleted on GitHub until Alex says so | test `ux_sign_4_many_files_gone_at_once_deletes_none_until_the_person_says_so` |
 | 9 | The computer is offline, or stops in the middle | The folder is as Alex left it, and syncing goes on later | test `ux_sign_4_a_pass_cut_off_anywhere_is_finished_by_the_next` |
@@ -46,8 +46,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 ## Where it falls short today
 
 - There is no screen for it yet, only the terminal.
-- Example 6: when both sides changed the same file, Wenlan stops and names it.
-  Nothing is lost, but the person must settle it with Git.
+- When both sides changed more than 20 files, a settings file whose name starts
+  with a dot, or a link to another file, or when a file on one side has the name
+  of a folder on the other, Wenlan stops and names them. Nothing is lost, but the person
+  must settle it with Git.
 - Tried with a stand-in for GitHub, not yet with the real one, and not on
   Windows.
 - Taken back on GitHub (example 12), the person must bring the folder to it with

@@ -142,6 +142,7 @@ fn ux_sign_4_git_failing_again_and_again_is_told_and_offline_is_not() {
     let same = Pass::Same {
         sent: 0,
         received: 0,
+        kept: vec!["plan (other version, 2026-12-27).md".into()],
     };
     last.after(same, "journal");
     assert_eq!(
