@@ -244,7 +244,7 @@ impl Pass<'_> {
             let Some(page) = local.get(id).filter(|page| page.status == "active") else {
                 continue;
             };
-            let (version, locked) = (page.version, locked_here(page, read, device));
+            let (version, locked) = (page.version, locked_here(page, held.get(id), read, device));
             let same_text = here.contains_key(&same.own)
                 && local
                     .get(&same.own)
@@ -396,12 +396,15 @@ fn texts(read: &FolderRead, id: &str) -> HashSet<String> {
 /// Whether the page was locked on this computer. A lock it had from the start
 /// is only the other vault's, whose notes wait for the person's yes to AI
 /// changes.
-fn locked_here(page: &Page, read: &FolderRead, device: &str) -> bool {
+fn locked_here(page: &Page, held: Option<&Held>, read: &FolderRead, device: &str) -> bool {
     let versions = read.pages.get(&page.id).map_or(&[][..], Vec::as_slice);
+    // As this computer last took or shared it: a later version, not taken yet,
+    // may lift the lock.
+    let last = held.and_then(|held| versions.iter().find(|version| version.sha == held.sha));
     page.review_required
-        && version::head(versions).is_some_and(|head| {
-            !head.winner.meta.locked
-                || super::lock_change(versions, head.winner)
+        && last.is_some_and(|last| {
+            !last.meta.locked
+                || super::lock_change(versions, last)
                     .is_some_and(|change| change.meta.device.as_deref() == Some(device))
         })
 }
