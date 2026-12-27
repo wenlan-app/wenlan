@@ -16,9 +16,10 @@ A person's attention is the scarce thing, so a design spends it only where a per
 is needed. Start every design, and every review of one, by listing each step and who
 does it.
 
-1. **The person says what it is for, judges what is good, and OKs what deletes,
-   publishes or gives access.** Beyond that they only look. Every other step is the
-   agent's or Wenlan's: collect, describe, sort, link, find, keep up to date.
+1. **The person says what it is for, judges what is good, and OKs what deletes for
+   good, publishes or gives access.** Beyond that they only look. Every other step is the
+   agent's or Wenlan's: collect, describe, sort, link, find, keep up to date. A small
+   removal that can be undone goes ahead, and the person is told right after, with Undo.
 2. **Never ask for what a file, the chat or Wenlan already knows.** Read it, or work it
    out, and say what was assumed so it can be corrected. When nothing says, show "not
    known": never invent a fact, and never ask for it up front.
