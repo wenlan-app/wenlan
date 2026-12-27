@@ -2,9 +2,9 @@
 
 /**
  * Material cards: `> [!material] Title`, then a line of detail, a preview
- * image and the original's full path in backticks. The page stays plain
- * Markdown; the reading view draws neighbouring cards side by side and leaves
- * the paths out, because Wenlan follows those files itself.
+ * image and the full path of each original in backticks. The page stays plain
+ * Markdown; the reading view draws neighbouring cards side by side and shows a
+ * file's name at most, never its path, because Wenlan follows it itself.
  */
 interface CardNode {
   type: string;
@@ -20,6 +20,16 @@ export function isFullPath(text: string): boolean {
 
 const EMBED_LINE = /^!\[\[[^\]\n]+\]\]$/;
 const isPath = (node: CardNode) => node.type === "inlineCode" && isFullPath((node.value ?? "").trim());
+
+/** The steps of a path; only a Windows one goes by backslashes. */
+const stepsOf = (path: string) => path.split(/^[A-Za-z]:/.test(path) ? /[\\/]+/ : /\/+/).filter(Boolean);
+
+/** What a card calls its files: the name, with the folder in front when two share one. */
+export function fileNames(paths: readonly string[]): string[] {
+  const names = paths.map((path) => stepsOf(path).pop() ?? path);
+  return names.map((name, index) =>
+    names.some((other, at) => at !== index && other === name) ? stepsOf(paths[index]).slice(-2).join("/") : name);
+}
 
 /** A paragraph's children, one list per line. */
 function linesOf(children: readonly CardNode[]): CardNode[][] {
@@ -52,12 +62,23 @@ function droppedLine(line: CardNode[]): CardNode[] {
   return [{ type: "strong", children: [{ type: "text", value: label }] }, ...(after ? [{ ...first, value: after }] : []), ...rest];
 }
 
+/** A path in a line of words, drawn as a file: `materialCard` gives it its name. */
+function fileNode(node: CardNode, card: ShownCard): CardNode {
+  const path = (node.value ?? "").trim();
+  const file: CardNode = { type: "inlineCode", value: path, data: { hProperties: { dataMaterialFile: path } } };
+  card.files.push(file);
+  return file;
+}
+
 /**
  * What the card shows of one node: a line that is only paths goes, and the
  * first line that is only a picture becomes the cover.
  */
 function shownPart(node: CardNode, card: ShownCard): CardNode | null {
-  if (isPath(node)) card.paths.push((node.value ?? "").trim());
+  if (isPath(node)) {
+    card.paths.push((node.value ?? "").trim());
+    return fileNode(node, card);
+  }
   if (!node.children) return node;
   if (node.type !== "paragraph") {
     const children = node.children.flatMap((child) => shownPart(child, card) ?? []);
@@ -76,7 +97,8 @@ function shownPart(node: CardNode, card: ShownCard): CardNode | null {
     if (kept.length) kept.push({ type: "break" });
     const dropped = DROPPED.test(line.filter((part) => !isPath(part)).map(wordsOf).join(""));
     card.dropped ||= dropped;
-    kept.push(...(dropped ? droppedLine(line) : line));
+    const drawn = line.map((part) => (isPath(part) ? fileNode(part, card) : part));
+    kept.push(...(dropped ? droppedLine(drawn) : drawn));
   }
   return kept.length ? { ...node, children: kept } : null;
 }
@@ -84,6 +106,8 @@ function shownPart(node: CardNode, card: ShownCard): CardNode | null {
 interface ShownCard {
   cover: CardNode | null;
   paths: string[];
+  /** The files drawn in a line of words. */
+  files: CardNode[];
   dropped: boolean;
 }
 
@@ -95,9 +119,26 @@ const element = (className: string, children: CardNode[], properties: Record<str
 
 /** Draw one card from its title and what the callout holds below it. */
 export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
-  const card: ShownCard = { cover: null, paths: [], dropped: false };
+  const card: ShownCard = { cover: null, paths: [], files: [], dropped: false };
   title.filter(isPath).forEach((path) => card.paths.push((path.value ?? "").trim()));
-  const shown = body.flatMap((node) => shownPart(node, card) ?? []);
+  const shown: CardNode[] = [];
+  // Where the names go: after the lines the first bare path is in, or before its list.
+  let filesAt: number | undefined;
+  for (const node of body) {
+    const alone = card.paths.length > card.files.length;
+    const before = shown.length;
+    shown.push(...[shownPart(node, card) ?? []].flat());
+    if (!alone && card.paths.length > card.files.length) filesAt = node.type === "list" ? before : shown.length;
+  }
+  const paths = [...new Set(card.paths)];
+  // One file needs no name beside the card's own; several are told apart by theirs.
+  if (paths.length > 1) {
+    const inWords = new Set(card.files.map((file) => file.value));
+    const rest = paths.filter((path) => !inWords.has(path)).map((value) => fileNode({ type: "inlineCode", value }, card));
+    if (rest.length) shown.splice(filesAt ?? shown.length, 0, { type: "paragraph", data: { hProperties: { className: ["material-card__files"] } }, children: rest });
+  }
+  const names = fileNames(paths);
+  for (const file of card.files) file.value = names[paths.indexOf(file.value!)];
   const heading: CardNode = {
     type: "paragraph",
     data: { hProperties: { className: ["material-card__title"] } },
@@ -109,7 +150,7 @@ export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
       ...(card.cover ? [element("material-card__cover", [card.cover])] : []),
       element("material-card__body", [heading, ...shown]),
     ],
-    { dataMaterial: JSON.stringify({ cover: card.cover !== null, paths: [...new Set(card.paths)], dropped: card.dropped }) },
+    { dataMaterial: JSON.stringify({ cover: card.cover !== null, paths, dropped: card.dropped }) },
   );
 }
 

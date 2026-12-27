@@ -44,7 +44,9 @@
   padding: 16px 12px 0;
 }
 
-.material-card:is([data-state="missing"], [data-dropped="here"]) .material-card__cover { filter: grayscale(1) opacity(0.45); }
+/* A file that is shown is there, whatever another one of the card is. */
+.material-card[data-state="missing"] .material-card__cover:not(.material-card__cover--file),
+.material-card[data-dropped="here"] .material-card__cover { filter: grayscale(1) opacity(0.45); }
 
 .material-card__body {
   display: grid;
@@ -60,11 +62,41 @@
   line-height: 1.45 !important;
 }
 
+.material-card__body li { color: var(--mem-text-secondary) !important; font-size: 13px !important; line-height: 1.6 !important; }
+.material-card__body > :is(ul, ol) { margin: 0; padding-left: 1.2em !important; }
+
 .material-card__body > p.material-card__title {
   color: var(--mem-text) !important;
   font-size: 15px !important;
   font-weight: 600;
 }
+
+/* The file a person picked takes the place of the card's own picture. */
+.material-card__cover--file:has(img, video, audio) ~ .material-card__cover { display: none; }
+
+.material-card__body > p.material-card__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px !important;
+}
+
+.material-card__file { color: var(--mem-text-secondary); font: 13px/1.45 var(--mem-font-body); overflow-wrap: anywhere; }
+.material-card__file:is([data-state="missing"], [data-state="not_here"], [data-state="unreadable"]) { text-decoration: line-through; }
+
+:is(.material-card__files > .material-card__file, button.material-card__file) {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--mem-r-6);
+  background: var(--mem-hover);
+  text-align: start;
+}
+
+button.material-card__file { cursor: pointer; }
+button.material-card__file:hover { color: var(--mem-text); }
+button.material-card__file[aria-pressed="true"] { border-color: var(--mem-text-tertiary); color: var(--mem-text); }
+button.material-card__file[data-plays]::before { content: "▶" / ""; margin-right: 6px; font-size: 9px; vertical-align: 1px; }
+.material-card__file[data-state="changed"] { border-color: var(--mem-accent-amber); }
 
 .material-card__also {
   margin: -8px 0 0;

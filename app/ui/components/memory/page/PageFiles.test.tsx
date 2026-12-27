@@ -90,6 +90,41 @@ describe("material cards", () => {
     expect(document.querySelectorAll(".material-card__also")).toHaveLength(1);
   });
 
+  it("UX-MATERIAL-7 names every file of a card with several and plays the one pressed", async () => {
+    const text = ["> [!material] Songs", "> Made with AI", "> - `/f/one.m4a`", "> - `/f/two.m4a`", "> - `/f/gone.m4a`", "> - Short: `/f/short.mp3`", "",
+      "> [!material] Boats", "> ![](_attachments/boats.png)", "> `/f/day.mp4` `/f/grade.cube`"].join("\n");
+    api.showPageFile.mockImplementation(async (_page: string, path: string) => path);
+    api.listPageFiles.mockResolvedValue([
+      ...["one.m4a", "two.m4a", "short.mp3"].map((name) => file("Songs", `/f/${name}`, "ok", { kind: "audio" })),
+      file("Songs", "/f/gone.m4a", "missing", { kind: "audio" }),
+      file("Boats", "/f/day.mp4", "ok", { kind: "video" }),
+      file("Boats", "/f/grade.cube", "ok", { kind: "other" }),
+    ]);
+    const { container } = show(() => {}, text);
+    const two = await screen.findByRole("button", { name: "two.m4a" });
+    const [songs, boats] = [...container.querySelectorAll(".material-card")];
+    expect(songs.textContent).not.toContain("/f/");
+    expect([...songs.querySelectorAll(".material-card__file")].map((one) => one.textContent)).toEqual(["one.m4a", "two.m4a", "gone.m4a", "short.mp3"]);
+    expect(within(songs as HTMLElement).queryByRole("button", { name: "gone.m4a" })).toBeNull();
+    // The first one is ready, and plays only when asked.
+    await waitFor(() => expect(songs.querySelector("audio")).toHaveAttribute("aria-label", "one.m4a"));
+    expect(songs.querySelector("audio")!.autoplay).toBe(false);
+    fireEvent.click(two);
+    await waitFor(() => expect(songs.querySelector("audio")).toHaveAttribute("aria-label", "two.m4a"));
+    expect(songs.querySelector("audio")!.autoplay).toBe(true);
+    expect(songs.querySelectorAll("audio")).toHaveLength(1);
+    expect(two).toHaveAttribute("aria-pressed", "true");
+
+    // A card with its own picture keeps it until a file is pressed, and gets it back.
+    expect(boats.querySelector("video")).toBeNull();
+    expect(within(boats as HTMLElement).queryByRole("button", { name: "grade.cube" })).toBeNull();
+    const day = within(boats as HTMLElement).getByRole("button", { name: "day.mp4" });
+    fireEvent.click(day);
+    await waitFor(() => expect(boats.querySelector("video")).toBeInTheDocument());
+    fireEvent.click(day);
+    expect(boats.querySelector("video")).toBeNull();
+  });
+
   it("UX-MATERIAL-6 fades a dropped card, and says so on another page that uses it", async () => {
     const on = { page_id: "page_l", title: "Library", card: "First try" };
     api.listPageFiles.mockResolvedValue([

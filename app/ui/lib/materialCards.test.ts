@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { cardSection, cardSectionOf, coverOf, headingOf, isFullPath, materialCard, typedPath, withNewPath } from "./materialCards";
+import { cardSection, cardSectionOf, coverOf, fileNames, headingOf, isFullPath, materialCard, typedPath, withNewPath } from "./materialCards";
 
 describe("materialCards", () => {
   it("reads the same full paths the daemon does", () => {
@@ -33,6 +33,11 @@ describe("materialCards", () => {
     expect(card("Dropped for Hall: the tail is cut off")).toEqual({ dropped: true, bold: "Dropped for Hall:" });
     for (const line of ["Dropped", "dropped: old", "Dropped For Hall: x", "Dropped for Act 1: Lake: x", "弃用，改用Hall：尾巴被切掉", "棄用：尾巴被切掉"]) expect(card(line).dropped).toBe(true);
     for (const line of ["Dropped frames: none", "Not dropped: yes", "droppedout"]) expect(card(line).dropped).toBe(false);
+  });
+
+  it("calls a file by its name, and by its folder too when two share one", () => {
+    expect(fileNames(["/f/a.mp4", "/f/clips/", "C:\\f\\b.mp4"])).toEqual(["a.mp4", "clips", "b.mp4"]);
+    expect(fileNames(["/f/one/Mix.flac", "/f/two/Mix.flac", "/f/c.png"])).toEqual(["one/Mix.flac", "two/Mix.flac", "c.png"]);
   });
 
   it("knows a card by its title however the line is marked up", () => {

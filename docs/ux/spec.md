@@ -1660,6 +1660,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
   its preview, its name and one line. Neighbouring cards sit side by side. The
   file's path is never shown on the card, and the page stays plain Markdown.
+  (UX-MATERIAL-7 is for a card with several files.)
 - **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
   so with one button, and one line above says how many need a look. Fine cards
   say nothing. A file never seen on this computer is only said to be not here.
@@ -1672,10 +1673,14 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   elsewhere hears nothing about files on this computer.
 - **UX-MATERIAL-5** `shipped` A card names the other pages with a card for the
   same file, or for the folder it is in, and each name opens that page there.
-  A person links nothing by hand.
+  A person links nothing by hand. A folder is not used by a page that only uses
+  a file with a card of its own.
 - **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
   <picked card>: why`, fades that card. Any other page that still uses the file
   says it was dropped and why, with one button to the one picked.
+- **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
+  press on the name of a picture, video or sound shows or plays that one in the
+  card; a file that is gone is crossed out.
 
 ## A page's look
 

@@ -15,7 +15,7 @@ import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
 import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
-import { MaterialCard } from "./page/MaterialCard";
+import { MaterialCard, MaterialFile } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
 interface ContentRendererProps {
@@ -240,12 +240,16 @@ export const markdownComponents = {
     </h3>
   ),
   code: ({
+    node,
     children,
     className,
   }: {
+    node?: { properties?: Record<string, unknown> };
     children?: React.ReactNode;
     className?: string;
   }) => {
+    const file = node?.properties?.dataMaterialFile;
+    if (typeof file === "string") return <MaterialFile path={file}>{children}</MaterialFile>;
     if (!className) {
       return (
         <code

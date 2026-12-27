@@ -265,9 +265,23 @@ fn steps(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Which of `cards` is for the file at `path`: its own, else its nearest folder's.
+fn nearest<'a>(path: &[String], cards: impl IntoIterator<Item = &'a Vec<String>>) -> Option<usize> {
+    cards
+        .into_iter()
+        .enumerate()
+        .filter(|(_, card)| path.starts_with(card))
+        // The first of two that name the same place.
+        .min_by_key(|(_, card)| std::cmp::Reverse(card.len()))
+        .map(|(at, _)| at)
+}
+
 /// Say for each of a page's originals which `others` have a card for it too,
-/// and why one of them dropped it. A card for a folder is also for its files.
+/// and why one of them dropped it. A card for a folder is also for its files,
+/// except one that has a nearer card on the folder's page: a film that uses the
+/// sound of a folder does not use the clips beside it.
 pub fn compare_with_pages(files: &mut [PageFile], others: &[CardPage]) {
+    let own: Vec<Vec<String>> = files.iter().map(|file| steps(&file.path)).collect();
     for page in others {
         let named: Vec<(NamedFile, Vec<String>)> = named_files(&page.content)
             .into_iter()
@@ -281,22 +295,26 @@ pub fn compare_with_pages(files: &mut [PageFile], others: &[CardPage]) {
             title: page.title.clone(),
             card: theirs.card.clone(),
         };
-        for file in files.iter_mut() {
-            let mine = steps(&file.path);
-            let same = |theirs: &Vec<String>| mine.starts_with(theirs) || theirs.starts_with(&mine);
-            if let Some((theirs, _)) = named.iter().find(|(_, steps)| same(steps)) {
+        for (file, mine) in files.iter_mut().zip(&own) {
+            // Their card for this very file, else for the nearest folder it is in.
+            let over = nearest(mine, named.iter().map(|(_, steps)| steps)).map(|at| &named[at].0);
+            // Else one inside this folder that no nearer card here is for.
+            let inside = || {
+                named
+                    .iter()
+                    .find(|(_, steps)| nearest(steps, &own).is_some_and(|at| own[at] == *mine))
+                    .map(|(theirs, _)| theirs)
+            };
+            if let Some(theirs) = over.or_else(inside) {
                 file.also_in.push(to_use(theirs));
             }
             if file.dropped.is_none() {
-                file.dropped = named
-                    .iter()
-                    .filter(|(_, steps)| mine.starts_with(steps))
-                    .find_map(|(theirs, _)| {
-                        Some(PageFileDropped {
-                            on: Some(to_use(theirs)),
-                            ..theirs.dropped.clone()?
-                        })
-                    });
+                file.dropped = over.and_then(|theirs| {
+                    Some(PageFileDropped {
+                        on: Some(to_use(theirs)),
+                        ..theirs.dropped.clone()?
+                    })
+                });
             }
         }
     }

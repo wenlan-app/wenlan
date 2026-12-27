@@ -340,3 +340,46 @@ async fn other_pages_with_the_same_file_or_its_folder_are_named_and_say_what_was
     assert_eq!(files[1].dropped.as_ref().unwrap().on, None);
     assert_eq!(files[1].dropped_elsewhere(), None);
 }
+
+/// A folder of clips that also holds a sound and a banner with cards of their own.
+#[tokio::test]
+async fn a_folder_is_not_used_by_a_page_that_uses_a_file_with_its_own_card() {
+    let (db, _tmp) = test_db().await;
+    let page = |id: &str, content: &str| CardPage {
+        id: id.into(),
+        title: id.into(),
+        content: content.into(),
+    };
+    let library = page(
+        "library",
+        "> [!material] Clips\n> Dropped: too dark\n> `/f/loop/`\n\n> [!material] Sound\n> `/f/loop/Loop.flac`",
+    );
+    let sound = page("sound", "> [!material] S\n> `/f/loop/Loop.flac`");
+    let clip = page("clip", "> [!material] C\n> `/f/loop/a.mp4`");
+    let whole = page("whole", "> [!material] W\n> `/f/loop`");
+    let used = |from: CardPage, others: Vec<CardPage>| {
+        let db = &db;
+        async move {
+            let mut files = look_at_page_files(db, &from.id, &from.content)
+                .await
+                .unwrap();
+            compare_with_pages(&mut files, &others);
+            files
+                .iter()
+                .map(|file| {
+                    let uses = file.also_in.iter();
+                    let uses = uses.map(|one| format!("{}/{}", one.title, one.card));
+                    (uses.collect::<Vec<_>>(), file.dropped_elsewhere().is_some())
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+    let films = vec![sound.clone(), clip.clone(), whole.clone()];
+    let seen = used(library.clone(), films).await;
+    assert_eq!(seen[0].0, ["clip/C", "whole/W"], "the clips");
+    assert_eq!(seen[1].0, ["sound/S", "whole/W"], "the sound");
+    let of = |name: &str, dropped| vec![(vec![format!("library/{name}")], dropped)];
+    assert_eq!(used(sound, vec![library.clone()]).await, of("Sound", false));
+    assert_eq!(used(clip, vec![library.clone()]).await, of("Clips", true));
+    assert_eq!(used(whole, vec![library]).await, of("Clips", true));
+}
