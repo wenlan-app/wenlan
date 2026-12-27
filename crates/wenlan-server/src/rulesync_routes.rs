@@ -7832,6 +7832,7 @@ impl Setup {
                         .or(existing_delivery.as_deref())
                         .unwrap_or(&default_folder)
                 };
+                share::forget_empty_skill_backups(root, manifest, folder)?;
                 if path_blocked(blocked, folder) {
                     continue;
                 }

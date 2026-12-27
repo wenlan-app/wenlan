@@ -718,6 +718,28 @@ fn write_pending(manifest: &Manifest, path: &Path) -> bool {
             .any(|pending| path.starts_with(&pending.path) || pending.path.starts_with(path))
 }
 
+pub(super) fn forget_empty_skill_backups(
+    root: &FileRoot,
+    manifest: &mut Manifest,
+    folder: &Path,
+) -> Result<bool> {
+    if !manifest.backup.keys().any(|path| path.starts_with(folder))
+        || manifest
+            .delivered
+            .keys()
+            .any(|path| path.starts_with(folder))
+        || write_pending(manifest, folder)
+        || root.read(folder, false)? != Snapshot::Absent
+    {
+        return Ok(false);
+    }
+    let before = manifest.backup.len();
+    manifest.backup.retain(|path, snapshot| {
+        !(path.starts_with(folder) && matches!(snapshot, Snapshot::Absent))
+    });
+    Ok(before != manifest.backup.len())
+}
+
 /// What the Undo receipt check reads, as one digest: the receipts, the held
 /// files of their skills, and the folders on disk they name.
 fn receipt_state(root: &FileRoot, manifest: &Manifest) -> Result<String> {
@@ -1178,6 +1200,10 @@ impl Setup {
         }
         let root = self.home_files()?;
         let enrolled = self.share_targets(&manifest);
+        for target in &enrolled {
+            let folder = Path::new(target.skills.destination).join(name);
+            forget_empty_skill_backups(&root, &mut manifest, &folder)?;
+        }
         // The copy to share from is one still on disk: after an Undo that
         // could not finish, the first tool on record may hold none.
         // Every entry of the name is searched: the first may be a copy no
@@ -2264,6 +2290,40 @@ mod tests {
         // compared with the delivery receipt, not the pre-sync source bytes.
         let sync = f.sync_generated(&[]);
         assert!(sync.blocked.is_empty(), "{sync:?}");
+    }
+
+    #[test]
+    fn absent_old_backups_allow_share_but_real_backups_refuse() {
+        for real in [false, true] {
+            let f = Fixture::new();
+            write(&f, &[(".codex/skills/codex-only/SKILL.md", SKILL)]);
+            adopt(&f);
+            let folder = PathBuf::from(".claude/skills/codex-only");
+            let file = folder.join("SKILL.md");
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            manifest.backup.insert(folder.clone(), Snapshot::Absent);
+            let snapshot = if real {
+                f.setup
+                    .home_files()
+                    .unwrap()
+                    .read(Path::new(".codex/skills/codex-only/SKILL.md"), false)
+                    .unwrap()
+            } else {
+                Snapshot::Absent
+            };
+            manifest.backup.insert(file, snapshot);
+            f.setup.save(&manifest).unwrap();
+            let result = f
+                .setup
+                .share_one_skill("codex-only", &fixture_skill_renderer);
+            if real {
+                let error = format!("{:#}", result.unwrap_err());
+                assert!(error.contains("Wenlan still keeps a restore copy of an earlier skill with this name in Claude Code, so it writes nothing there. Rename this skill, then share it again"), "{error}");
+            } else {
+                assert!(result.unwrap());
+                assert!(f.setup.home.join(folder).join("SKILL.md").is_file());
+            }
+        }
     }
 
     /// Builds the pre shared-by-default state for tests of the explicit Share
