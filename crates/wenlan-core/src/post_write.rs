@@ -43,6 +43,7 @@ pub use self::page_revision::{
     PAGE_REVISION_OUTDATED,
 };
 pub(crate) use self::page_update::merge_shrink_threshold;
+pub(crate) use self::page_update::project_latest_page;
 pub(crate) use self::page_update::stage_basis_preview_card;
 #[cfg(test)]
 pub(crate) use self::page_update::PRE_WRITE_GATE;

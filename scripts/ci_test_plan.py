@@ -199,7 +199,7 @@ def _bin_test_args(names) -> list[str]:
     return args
 
 
-# The Tauri desktop app crate plus the root-level frontend dirs it shares a
+# The Tauri desktop app crate plus the tooling/ dir it shares a
 # release pipeline with. Native checks run in app-check (macos-15), with
 # portable frontend checks beside them; never select the Rust app here.
 APP_JOB_PREFIXES = ("app", "tooling")

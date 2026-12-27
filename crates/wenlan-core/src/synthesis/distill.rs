@@ -2262,6 +2262,10 @@ async fn refresh_page_with_prompt(
             db.clear_page_refresh_blocked_reason_at_fence(page_id, page.version, &page_fence)
                 .await?;
         }
+        // The card carries the outdated mark that comes off the page here.
+        if let (Some(_), Some(card_id)) = (&page.stale_reason, &staged.revision_card_id) {
+            db.mark_card_updates_outdated_page(card_id).await?;
+        }
         db.clear_page_staleness_at_fence(page_id, page.version, &page_fence)
             .await?;
         return Ok(RefreshOutcome {
@@ -5975,5 +5979,29 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             after.refresh_blocked_reason, None,
             "the successful basis preview clears only the stale error marker"
         );
+
+        // Its sources had not changed, so nothing calls it outdated. Once they
+        // have, the preview takes that mark off the page and carries it.
+        assert!(!crate::sentences::update_waiting_if_read(&db, "page_fresh_blocked_basis").await);
+        db.set_page_stale("page_fresh_blocked_basis", "source_updated")
+            .await
+            .unwrap();
+        let outcome = force_redistill_single(
+            &db,
+            Some(&llm),
+            &PromptRegistry::default(),
+            "page_fresh_blocked_basis",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(outcome.gated);
+        let after = db
+            .get_page("page_fresh_blocked_basis")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.stale_reason, None);
+        assert!(crate::sentences::update_waiting_if_read(&db, "page_fresh_blocked_basis").await);
     }
 }

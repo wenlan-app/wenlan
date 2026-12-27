@@ -606,7 +606,7 @@ async fn a_human_edit_after_the_claim_refuses_the_commit() {
 }
 
 #[tokio::test]
-async fn a_note_the_user_wrote_becomes_a_revision_card() {
+async fn ux_find_10_a_page_waits_until_its_suggested_update_is_answered() {
     // Staging a revision card embeds it, so this one needs the embedder.
     let (db, _dir) = crate::db::tests::test_db().await;
     memory(&db, "mem_a", SRC_A).await;
@@ -627,6 +627,20 @@ async fn a_note_the_user_wrote_becomes_a_revision_card() {
         .await
         .unwrap();
     db.set_page_stale("page_h", "source_updated").await.unwrap();
+    // A suggestion about something else leaves the page's own mark on, and
+    // does not count as the update.
+    crate::post_write::stage_page_revision_card(
+        &db,
+        &page(&db, "page_h").await,
+        "my own words, shorter",
+        &["mem_a".to_string()],
+        0,
+        "agent",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!crate::sentences::waits_for_an_answer(&db, "page_h").await);
 
     let claim = claim(&db, "page_h", &ReadScope::Global, None)
         .await
@@ -644,6 +658,9 @@ async fn a_note_the_user_wrote_becomes_a_revision_card() {
     .await
     .unwrap();
     assert_eq!(done.outcome, "review_card");
+    // The page still says the old text, so a lookup says it waits (UX-FIND-10).
+    assert_eq!(page(&db, "page_h").await.stale_reason, None);
+    assert!(crate::sentences::waits_for_an_answer(&db, "page_h").await);
     assert!(done.revision_card_id.is_some());
 
     let after = page(&db, "page_h").await;
@@ -1145,6 +1162,8 @@ async fn a_note_the_user_edited_gets_a_code_card_and_leaves_the_list_until_they_
     .await
     .unwrap();
     assert_eq!(done.outcome, "review_card");
+    // Its sources did not change, so no lookup calls it outdated (UX-FIND-10).
+    assert!(!crate::sentences::waits_for_an_answer(&db, "page_u").await);
     assert!(done.revision_card_id.is_some());
     assert_eq!(page(&db, "page_u").await.content, BODY);
     // The card settles nothing; the note just stops being offered.

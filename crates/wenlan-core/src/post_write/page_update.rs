@@ -594,6 +594,9 @@ fn stage_page_revision_card_inner<'a>(
             _ => None,
         };
         let replaces_open_card = open_card.is_some();
+        // A card that replaces an update of an outdated page stands for the
+        // same changed sources.
+        let updates_outdated_page = replaces_open_card && db.page_update_waits(&page.id).await?;
         let revision_card_id = format!(
             "mem_{}",
             uuid::Uuid::new_v4()
@@ -661,6 +664,9 @@ fn stage_page_revision_card_inner<'a>(
             // to replace) from one the person changed.
             "proposal_digest": crate::provenance::revision_content_digest(&stored_content),
         });
+        if updates_outdated_page {
+            structured["updates_outdated_page"] = serde_json::json!(true);
+        }
         if source_memory_ids.is_none() {
             structured["preserve_source_links"] = serde_json::json!(true);
         }
@@ -1213,7 +1219,7 @@ fn take_in_waiting_edit<'a>(
     })
 }
 
-async fn project_latest_page(db: &MemoryDB, page_id: &str, path: &Path) {
+pub(crate) async fn project_latest_page(db: &MemoryDB, page_id: &str, path: &Path) {
     let result = async {
         let page = db
             .get_page(page_id)
@@ -1835,6 +1841,13 @@ async fn update_page_db_impl(
                 // dispatch leaves the page stale. A fenced rebuild also requires
                 // the same row incarnation.
                 if require_stale || user_forced {
+                    // The page still says the old text, so the card carries
+                    // the outdated mark that comes off here.
+                    if let (Some(_), Some(card_id)) =
+                        (&current.stale_reason, &result.revision_card_id)
+                    {
+                        db.mark_card_updates_outdated_page(card_id).await?;
+                    }
                     let _ = match page_fence {
                         Some(fence) => {
                             db.clear_page_staleness_at_fence(page_id, current.version, fence)
