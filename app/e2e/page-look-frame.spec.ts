@@ -8,8 +8,8 @@ import {
   escapeAttribute,
   parseLookMessage,
   knownPageIds,
-} from "../../src/components/memory/page/look/lookDocument";
-import type { LookData } from "../../src/lib/tauri";
+} from "../ui/components/memory/page/look/lookDocument";
+import type { LookData } from "../ui/lib/tauri";
 
 // UX-LOOK-4: the document the app builds for a look, run in a real browser.
 // An AI-drawn look runs scripts, so what it can reach is the whole promise:

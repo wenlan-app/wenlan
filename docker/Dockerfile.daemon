@@ -25,7 +25,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY tooling ./tooling
-COPY src ./src
+COPY app/ui ./app/ui
 COPY app/public ./app/public
 COPY app/e2e ./app/e2e
 RUN pnpm build:web

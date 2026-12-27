@@ -28,7 +28,7 @@
 //!
 //! `global_shortcut_status` (registered in `lib.rs`) returns the recorded
 //! outcome. The menu bar panel shows the keys of the active ones beside Search
-//! and Quick capture (`src/components/TrayPanel.tsx`). Nothing explains the
+//! and Quick capture (`app/ui/components/TrayPanel.tsx`). Nothing explains the
 //! refused ones yet; the WARN in the app log is their record.
 
 use serde::Serialize;
@@ -42,7 +42,7 @@ mod editor_composition {
     /// A composition that has not been reported for this long is treated as
     /// lost, so a missed `compositionend` cannot keep every global hotkey dead
     /// for the rest of the session. The webview re-reports a live composition
-    /// every 10 s while it is typed into (`src/lib/inputComposition.ts`), so a
+    /// every 10 s while it is typed into (`app/ui/lib/inputComposition.ts`), so a
     /// long Bopomofo phrase is not cut off.
     pub const STALE_AFTER: Duration = Duration::from_secs(30);
 
@@ -363,7 +363,7 @@ pub struct ShortcutSpec {
 /// The accelerators are load-bearing: changing one changes what users' fingers
 /// already know. They are not the same names as the Tauri events the handlers
 /// emit in `lib.rs` — `toggle-spotlight` and `show-memory` are event names,
-/// kept from the retired spotlight mode because `src/App.tsx` still listens for
+/// kept from the retired spotlight mode because `app/ui/App.tsx` still listens for
 /// them.
 pub const SHORTCUTS: [ShortcutSpec; 3] = [
     ShortcutSpec {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from '@playwright/test';
-import { resources } from '../../src/i18n/resources';
+import { resources } from '../ui/i18n/resources';
 import { collectBrowserErrors, installTauriMock } from './tauriMock';
 import { openActivity } from './helpers/primaryNavigation';
 import { knowledgeLibrary, installKnowledgeProtocol } from './fixtures/knowledgeCheck';

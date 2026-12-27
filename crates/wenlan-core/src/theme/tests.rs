@@ -38,7 +38,7 @@ fn built_in_slot_values_meet_their_own_contrast_bar() {
 
 #[test]
 fn built_in_slot_values_match_index_css() {
-    let css = include_str!("../../../../src/index.css");
+    let css = include_str!("../../../../app/ui/index.css");
     // The block that opens with `start` and defines --mem-bg (light mode has
     // more than one `html[data-theme="light"]` block).
     let block = |start: &str| {

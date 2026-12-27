@@ -12,8 +12,8 @@
 //                     typing a code into "Have a code?" by hand)
 //   ?remoteScope=     whole (the scenario's profile and apps share the whole library)
 //   ?remoteSpaces=    none (a library with no Spaces yet)
-import type { RemoteAccessProfile, RemoteAccessStatus, RemoteGrant, RemotePairing } from "../../../src/lib/tauri";
-import { emit } from "../../../src/web/tauri-stubs";
+import type { RemoteAccessProfile, RemoteAccessStatus, RemoteGrant, RemotePairing } from "../../../app/ui/lib/tauri";
+import { emit } from "../../../app/ui/web/tauri-stubs";
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;

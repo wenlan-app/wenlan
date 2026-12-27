@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { resources } from "../../src/i18n/resources";
+import { resources } from "../ui/i18n/resources";
 import { openTopicContext, openTopicMenu } from "./helpers/topicTools";
 
 async function capture(page: Page, name: string) {

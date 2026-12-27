@@ -2,7 +2,7 @@
 import { openActivity } from "./helpers/primaryNavigation";
 import { expect, test } from "@playwright/test";
 import { installTauriMock } from "./tauriMock";
-import type { AppLocale } from "../../src/i18n/locales";
+import type { AppLocale } from "../ui/i18n/locales";
 
 const rawActions = [
   "page_skip_user_edited",

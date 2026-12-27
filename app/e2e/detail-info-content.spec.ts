@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 import {installTauriMock,collectBrowserErrors} from './tauriMock';
 import {createSpacesNavigationFixture} from './fixtures/spacesNavigation';
 import {openMemoryFromPage,openPrimaryDestination} from './helpers/primaryNavigation';
-import {resources} from '../../src/i18n/resources';
+import {resources} from '../ui/i18n/resources';
 import {writeFileSync} from 'node:fs';
 
 const content='週末散步前先準備水瓶與雨具。雨天改走展覽與書店路線，保留回程的彈性。';

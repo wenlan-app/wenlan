@@ -3,12 +3,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS, HANDLERS, liveInvoke } from "../../../src/web/live-invoke";
+import { DEFAULTS, HANDLERS, liveInvoke } from "../../../app/ui/web/live-invoke";
 import { createOwnerRulesFixture } from "../rulesOwnerFixture";
 import { SkillsFixture } from "../../../app/e2e/tauriMock/skills";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const TAURI_TS_PATH = resolve(__dirname, "../../../src/lib/tauri.ts");
+const TAURI_TS_PATH = resolve(__dirname, "../../../app/ui/lib/tauri.ts");
 
 describe("skill removal fixture preview", () => {
   it("names delivered personal folders and identifies the shared Codex root", async () => {
@@ -112,7 +112,7 @@ describe("held memory update", () => {
   });
 });
 
-/** Every command name passed to invoke(...) in src/lib/tauri.ts — both the
+/** Every command name passed to invoke(...) in app/ui/lib/tauri.ts — both the
  *  plain `invoke("name", ...)` form and the generic-typed `invoke<T>("name")`
  *  form. */
 function invokedCommands(source: string): Set<string> {
@@ -1265,7 +1265,7 @@ describe("liveInvoke wire_state (setup wizard daemon row)", () => {
     expect(wire.mcp_binary.command.length).toBeGreaterThan(0);
     expect(wire.mcp_binary.candidates.length).toBeGreaterThan(0);
     // Settings > Diagnostics matches on `state.kind` (BinaryCandidate in
-    // src/lib/tauri.ts); the old `exists` boolean left the page blank.
+    // app/ui/lib/tauri.ts); the old `exists` boolean left the page blank.
     expect(wire.mcp_binary.candidates.map((c) => c.state?.kind)).toEqual(["file", "absent", "absent"]);
 
     expect(wire.clients).toHaveLength(5);

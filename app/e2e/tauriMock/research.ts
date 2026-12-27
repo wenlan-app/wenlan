@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Fixture-only research state. No daemon, filesystem, Zotero, or PDF access.
-import type { Page, Space, RefinementProposalSummary, IndexedFileInfo } from "../../../src/lib/tauri";
-import type { OrganizeRules, OrganizeRun } from "../../../src/lib/researchApi";
-import type { PageExportBundle } from "../../../src/lib/pageExportApi";
-import type { SourceLifecycleRecord } from "../../../src/lib/sourceLifecycleApi";
-import { isResearchDisputePayload, type ResearchDisputeView, type DisputeDecision } from "../../../src/lib/disputeApi";
+import type { Page, Space, RefinementProposalSummary, IndexedFileInfo } from "../../ui/lib/tauri";
+import type { OrganizeRules, OrganizeRun } from "../../ui/lib/researchApi";
+import type { PageExportBundle } from "../../ui/lib/pageExportApi";
+import type { SourceLifecycleRecord } from "../../ui/lib/sourceLifecycleApi";
+import { isResearchDisputePayload, type ResearchDisputeView, type DisputeDecision } from "../../ui/lib/disputeApi";
 const commands = new Set(["get_research_dispute", "decide_research_dispute", "get_research_rules", "save_research_rules", "list_research_runs", "create_research_run", "get_research_run", "update_research_run", "accept_research_classification", "merge_research_tags", "get_source_lifecycle", "set_source_lifecycle", "resolve_source_reference", "get_zotero_disconnect_preview", "list_zotero_items", "capture_page_export", "list_page_export_versions", "get_page_export_bundle"]);
 const object = (value: unknown): Record<string, unknown> => {
     if (!value || typeof value !== "object" || Array.isArray(value))

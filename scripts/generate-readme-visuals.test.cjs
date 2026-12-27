@@ -72,7 +72,7 @@ test("PNG verification reports dimension mismatches", async () => {
 });
 
 test("all diagram locales reuse the app's typography tokens", () => {
-  const css = require("node:fs").readFileSync(path.join(__dirname, "../src/index.css"), "utf8");
+  const css = require("node:fs").readFileSync(path.join(__dirname, "../app/ui/index.css"), "utf8");
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
     for (const kind of ["heading", "body", "mono"]) {
       const expected = css.match(new RegExp(`--mem-font-${kind}:\\s*([^;]+);`))[1];

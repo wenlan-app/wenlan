@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { openWikiNote } from "./helpers/wikiWorkspace";
-import type { AppLocale } from "../../src/i18n/locales";
+import type { AppLocale } from "../ui/i18n/locales";
 
 const recentChanges = [{
   page_id: "page-architecture",

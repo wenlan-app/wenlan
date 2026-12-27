@@ -19,7 +19,7 @@ beforeAll(async () => {
   // Load Babel once during setup, rather than charging its cold import to an
   // individual path-filter case's five-second assertion budget.
   const config = await resolveConfig({ configFile: resolve("vite.config.ts") }, "serve");
-  await transform(config, normalizePath(resolve("src/Fixture.tsx")), "export function Fixture() { return <div />; }");
+  await transform(config, normalizePath(resolve("app/ui/Fixture.tsx")), "export function Fixture() { return <div />; }");
 });
 
 describe("worktree Vite cache", () => {
@@ -32,7 +32,7 @@ describe("worktree Vite cache", () => {
       expect(await transform(config, `${cache}/deps/prebuilt.js?v=fixture`), "optimized dependencies must bypass Babel").toBeUndefined();
       expect(await transform(config, `${cache}/deps/nested/prebuilt.js`)).toBeUndefined();
       expect(await transform(config, normalizePath(resolve("node_modules/prebuilt.js")))).toBeUndefined();
-      expect(await transform(config, normalizePath(resolve("src/Fixture.tsx")), "export function Fixture() { return <div />; }")).toMatchObject({
+      expect(await transform(config, normalizePath(resolve("app/ui/Fixture.tsx")), "export function Fixture() { return <div />; }")).toMatchObject({
         code: expect.stringContaining("$RefreshReg$"),
       });
       expect(await transform(config, `${cache}-other/Fixture.tsx`, "export function Fixture() { return <div />; }")).toMatchObject({

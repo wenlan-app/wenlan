@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { RefinementProposalSummary } from "../../../src/lib/tauri";
+import type { RefinementProposalSummary } from "../../ui/lib/tauri";
 import { createSpacesNavigationFixture, type SpacesNavigationFixture } from "./spacesNavigation";
 
 /** Review-only, deterministic scenarios. The ordinary fixture stays unchanged

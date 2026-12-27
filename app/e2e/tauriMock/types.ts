@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { AppLocale } from "../../../src/i18n/locales";
-import type { AgentConnection, HeldSkill, HeldSkillList, MemoryItem, PageChange, PageReviewAvailability, PageReviewOutcome } from "../../../src/lib/tauri";
+import type { AppLocale } from "../../ui/i18n/locales";
+import type { AgentConnection, HeldSkill, HeldSkillList, MemoryItem, PageChange, PageReviewAvailability, PageReviewOutcome } from "../../ui/lib/tauri";
 import type { SpacesNavigationFixture } from "../fixtures/spacesNavigation";
 import type { TauriMockBasisScenario } from "./pageBasis";
 import type { TauriMockCodeBasisScenario } from "./pageCodeBasis";

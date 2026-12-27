@@ -943,7 +943,7 @@ pub async fn test_remote_mcp_connection(
 /// scheme-restricted all along by its default scope; these two were not.
 /// `file:` is deliberately absent from both. Whoever sees a `file://` URL
 /// strips the prefix before this scheme check runs (`openFile`'s wrapper in
-/// `src/lib/tauri.ts` for `open_file`; `refuse_unopenable_search_result`
+/// `app/ui/lib/tauri.ts` for `open_file`; `refuse_unopenable_search_result`
 /// itself for `open_search_result`, since `local_files.rs` stores every
 /// local-file source's `url` in that form), so a local file arrives here as a
 /// bare path and goes through the filesystem checks below. Accepting the URL

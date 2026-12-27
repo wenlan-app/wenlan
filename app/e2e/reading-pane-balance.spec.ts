@@ -4,7 +4,7 @@ import { installTauriMock, collectBrowserErrors } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { openPrimaryDestination, openSourceLibrary } from "./helpers/primaryNavigation";
 import { openWikiNote } from "./helpers/wikiWorkspace";
-import { resources } from "../../src/i18n/resources";
+import { resources } from "../ui/i18n/resources";
 
 for (const cfg of [
   { width: 1280, theme: "light", mode: "icons" },

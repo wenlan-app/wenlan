@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, type Page } from '@playwright/test';
-import type { KnowledgeGraph } from '../../src/lib/tauri';
+import type { KnowledgeGraph } from '../ui/lib/tauri';
 import { installTauriMock, collectBrowserErrors } from './tauriMock';
 import { openWikiNote } from './helpers/wikiWorkspace';
 import { openPageTool } from './helpers/pageTools';

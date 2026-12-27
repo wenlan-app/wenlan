@@ -209,7 +209,7 @@ CLI 執行 `cmd /C start "" <path>`。合法的無空白路徑若含 `&`，可�
 
 ### W13 來源與引用標籤沒有處理反斜線
 
-位置：[dateFormat.ts](../src/lib/dateFormat.ts)，37–39；[pageCitations.ts](../src/lib/pageCitations.ts)，119–120。
+位置：[dateFormat.ts](../app/ui/lib/dateFormat.ts)，37–39；[pageCitations.ts](../app/ui/lib/pageCitations.ts)，119–120。
 
 `folderName` 與 `citationDisplayLabel` 只按 `/` 分隔。原生 `C:\Notes\report.md` 會整段顯示，無法產生預期的短檔名或目錄名稱。來源清單和頁面引用都會受影響。
 

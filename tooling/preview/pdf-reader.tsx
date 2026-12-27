@@ -4,8 +4,8 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import { PDFViewer } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
-import { initializeI18n } from "../../src/i18n";
-import PdfReader from "../../src/components/memory/sources/PdfReader";
+import { initializeI18n } from "../../app/ui/i18n";
+import PdfReader from "../../app/ui/components/memory/sources/PdfReader";
 
 // Expose the actual PDF.js viewer only in this isolated test fixture, so a
 // test can exercise its rotation/reset lifecycle even though the product has

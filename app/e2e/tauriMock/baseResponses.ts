@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TauriMockArgumentError, UnknownTauriCommandError } from "./errors";
 
-// Mirrors `COMMUNITY_READ_SCHEMA_VERSION` in src/lib/tauri.ts; kept as a
+// Mirrors `COMMUNITY_READ_SCHEMA_VERSION` in app/ui/lib/tauri.ts; kept as a
 // literal here for the same reason runtime.ts keeps PAGE_EDIT_DAEMON_FLOOR —
 // the mock must not import back through the review invoke alias.
 const COMMUNITY_READ_SCHEMA_VERSION = "community-read-v1";
@@ -18,7 +18,7 @@ function optionalString(args: unknown, key: string): string | null {
 
 /** Set this global before the app boots to give one spec a routing answer:
  *  `page.addInitScript(() => { window.__WENLAN_MOCK_RESOLVED_ROUTING__ = {...} })`.
- *  The shape is `ResolvedRouting` from src/lib/tauri.ts. */
+ *  The shape is `ResolvedRouting` from app/ui/lib/tauri.ts. */
 export const MOCK_RESOLVED_ROUTING_KEY = "__WENLAN_MOCK_RESOLVED_ROUTING__";
 
 /** What `get_resolved_routing` answers.
@@ -35,7 +35,7 @@ export const MOCK_RESOLVED_ROUTING_KEY = "__WENLAN_MOCK_RESOLVED_ROUTING__";
  *  changing this default for every other spec. */
 /** Set this global before the app boots to give one spec home's "what you're
  *  working on" items: `window.__WENLAN_MOCK_WORKING_ON__ = [...]`. The shape is
- *  `WorkingOnItem[]` from src/lib/tauri.ts. The default is no active work. */
+ *  `WorkingOnItem[]` from app/ui/lib/tauri.ts. The default is no active work. */
 export const MOCK_WORKING_ON_KEY = "__WENLAN_MOCK_WORKING_ON__";
 
 function workingOn(): unknown {

@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { collectBrowserErrors } from "./tauriMock";
 import { findWikiNote, openSection, openWikiNote } from "./helpers/wikiWorkspace";
-import type { Page as KnowledgePage } from "../../src/lib/tauri";
+import type { Page as KnowledgePage } from "../ui/lib/tauri";
 
 async function openFixtureArchitecture(page: Page): Promise<void> {
   await openWikiNote(page, "Fixture architecture");

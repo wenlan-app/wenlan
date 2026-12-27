@@ -2,8 +2,8 @@
 import { test, expect } from "@playwright/test";
 import { installTauriMock, collectBrowserErrors } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { resources } from "../../src/i18n/resources";
-import type { RegisteredSource } from "../../src/lib/tauri";
+import { resources } from "../ui/i18n/resources";
+import type { RegisteredSource } from "../ui/lib/tauri";
 
 // A source Wenlan cannot reach needs the person, so Activity says it in its
 // own place in the sidebar, never on Home, and opens that folder.

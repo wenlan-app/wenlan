@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { installTauriMock, collectBrowserErrors } from './tauriMock';
 import { createSpacesNavigationFixture } from './fixtures/spacesNavigation';
 import { openActivity, openBackground } from './helpers/primaryNavigation';
-import { resources } from '../../src/i18n/resources';
+import { resources } from '../ui/i18n/resources';
 const activity = {
  state:'blocked',last_activity_at:1791554400,assets:[
  {kind:'memories',state:'blocked',done:0,total:9,blocked:9,steps:[{name:'store',state:'idle',done:9,total:9,failed:0,job:null},{name:'summarize',state:'blocked',done:0,total:9,failed:0,job:'everyday'},{name:'link',state:'blocked',done:0,total:9,failed:0,job:'everyday'}]},

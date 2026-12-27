@@ -7,7 +7,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 // Playwright's "Desktop Chrome" descriptor carries a Windows user agent whatever
 // host it runs on, so a macOS run reports Windows to the page. The app reads the
 // platform off the user agent to decide whether to leave room for the macOS
-// traffic lights (src/lib/windowChrome.ts), and the approved screenshots are of
+// traffic lights (app/ui/lib/windowChrome.ts), and the approved screenshots are of
 // the macOS app, so the descriptor's default renders a layout no user sees.
 // Patched rather than spelled out so the Chrome version keeps tracking whatever
 // Playwright ships — and asserted, because a silent no-op here would put the

@@ -36,7 +36,7 @@ const C = {
 
 // Use the app's actual typography tokens, including its system CJK fallbacks.
 // Keeping a second set of stacks here caused the diagrams to drift from the app.
-const appCss = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/index.css"), "utf8");
+const appCss = require("node:fs").readFileSync(require("node:path").join(__dirname, "../app/ui/index.css"), "utf8");
 const FONTS = Object.fromEntries(["heading", "body", "mono"].map((kind) => {
   const value = appCss.match(new RegExp(`--mem-font-${kind}:\\s*([^;]+);`))?.[1];
   if (!value) throw new Error(`Missing app typography token: ${kind}`);

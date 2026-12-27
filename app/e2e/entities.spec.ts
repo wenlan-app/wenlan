@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openTopicMenu } from "./helpers/topicTools";
-import type { Entity } from "../../src/lib/tauri";
+import type { Entity } from "../ui/lib/tauri";
 
 async function openTopics(page: Page): Promise<void> {
   await page.goto("/");

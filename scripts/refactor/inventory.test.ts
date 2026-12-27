@@ -24,12 +24,12 @@ function makeTempRoot(): string {
 function writeFixtureRepo(path: string): void {
   mkdirSync(resolve(path, "scripts/refactor"), { recursive: true });
   mkdirSync(resolve(path, "docs/superpowers/refactor"), { recursive: true });
-  mkdirSync(resolve(path, "src/lib"), { recursive: true });
+  mkdirSync(resolve(path, "app/ui/lib"), { recursive: true });
   mkdirSync(resolve(path, "app/src"), { recursive: true });
   mkdirSync(resolve(path, "app/tests"), { recursive: true });
 
   writeFileSync(resolve(path, "scripts/refactor/inventory.sh"), script, { mode: 0o755 });
-  writeFileSync(resolve(path, "src/lib/tauri.ts"), `import { invoke } from "@tauri-apps/api/core";
+  writeFileSync(resolve(path, "app/ui/lib/tauri.ts"), `import { invoke } from "@tauri-apps/api/core";
 export function ping() { return invoke("ping"); }
 `);
   writeFileSync(resolve(path, "app/src/lib.rs"), `tauri::generate_handler![search::ping];
@@ -114,8 +114,8 @@ describe("refactor inventory", () => {
       const content = readFileSync(resolve(outDir, artifact), "utf8");
       expect(content).not.toContain(appRoot);
     }
-    expect(readFileSync(resolve(outDir, "tauri-ts-outline.txt"), "utf8")).toContain("src/lib/tauri.ts");
-    expect(readFileSync(resolve(outDir, "frontend-invokes.txt"), "utf8")).toContain("src/generated.rs");
+    expect(readFileSync(resolve(outDir, "tauri-ts-outline.txt"), "utf8")).toContain("app/ui/lib/tauri.ts");
+    expect(readFileSync(resolve(outDir, "frontend-invokes.txt"), "utf8")).toContain("app/ui/generated.rs");
     expect(readFileSync(resolve(outDir, "api-rs-outline.txt"), "utf8")).toContain("app/src/api.rs");
   });
 });

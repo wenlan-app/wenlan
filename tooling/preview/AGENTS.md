@@ -10,7 +10,7 @@ citation states.
 
 | Task | Location | Notes |
 | --- | --- | --- |
-| Add preview state | `fixtures.ts` | keep shapes aligned with `src/lib/tauri.ts` |
+| Add preview state | `fixtures.ts` | keep shapes aligned with `app/ui/lib/tauri.ts` |
 | Change preview UI | `main.tsx` | fixture selectors and theme toggle live here |
 | Mock Tauri invoke | `mocks/core.ts` | fixture mode switch plus live daemon fallback |
 | Live app preview | `mocks/live-invoke.ts` | proxies daemon calls through `/daemon` |

@@ -2,7 +2,7 @@
 // No network fallback: every value belongs to the browser-only verification library.
 import { createSpacesNavigationFixture } from "../../../app/e2e/fixtures/spacesNavigation";
 import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
-import type { ImportBatchStatus, ImportPhase, Page } from "../../../src/lib/tauri";
+import type { ImportBatchStatus, ImportPhase, Page } from "../../../app/ui/lib/tauri";
 import { organizeInvoke, seedOrganizeRun } from "./first-use-organize";
 const scenario = new URLSearchParams(location.search).get("state") ?? "empty";
 const fixture = createSpacesNavigationFixture();

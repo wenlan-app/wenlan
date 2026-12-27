@@ -1769,7 +1769,7 @@ async fn handle_create_page_inner(
 
 /// Map core draft errors onto the editor's wire contract.
 ///
-/// The desktop editor (`src/lib/tauri.ts` `parsePageDraftError`) parses a JSON
+/// The desktop editor (`app/ui/lib/tauri.ts` `parsePageDraftError`) parses a JSON
 /// object with a `code` field out of the error text; the codes and messages
 /// here mirror `app/e2e/tauriMock/runtime.ts`, the executable spec the UI is
 /// tested against. Anything uncoded (validation, internal) falls through to

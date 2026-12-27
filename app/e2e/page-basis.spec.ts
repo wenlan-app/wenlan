@@ -3,10 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { openWikiNote } from "./helpers/wikiWorkspace";
-import { resources } from "../../src/i18n/resources";
-import type { AppLocale } from "../../src/i18n/locales";
+import { resources } from "../ui/i18n/resources";
+import type { AppLocale } from "../ui/i18n/locales";
 import type { TauriMockBasisScenario } from "./tauriMock/types";
-import type { Page as KnowledgePage } from "../../src/lib/tauri";
+import type { Page as KnowledgePage } from "../ui/lib/tauri";
 
 /**
  * Notes that rely on other notes ("basis"): the everyday scenarios of the
@@ -159,7 +159,7 @@ for (const locale of LOCALES) {
     });
 
     // Flows: English and Traditional Chinese only. Simplified Chinese renders the same
-    // components from the same keys (src/i18n/resources.test.ts keeps the key sets in
+    // components from the same keys (app/ui/i18n/resources.test.ts keeps the key sets in
     // parity), so a third run repeated these assertions word for word.
     if (FLOW_LOCALES.includes(locale)) {
       test("links a note while typing [[ and uses it as a source in the same step", async ({ page }, testInfo) => {

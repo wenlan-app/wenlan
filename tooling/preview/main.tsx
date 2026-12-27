@@ -11,29 +11,29 @@
 import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import Main from "../../src/components/memory/Main";
-import { AppToaster } from "../../src/components/AppToaster";
-import PageDetail from "../../src/components/memory/PageDetail";
-import QuickCapture from "../../src/components/QuickCapture";
-import EntityDetail from "../../src/components/memory/EntityDetail";
-import DistillReviewPanel from "../../src/components/memory/DistillReviewPanel";
-import { SetupWizard, STEP_ORDER, type WizardStep } from "../../src/components/SetupWizard";
-import SettingsPage from "../../src/components/memory/SettingsPage";
-import { RemoteAccessPanel } from "../../src/components/memory/RemoteAccessPanel";
-import PairingApprovalDialog from "../../src/components/memory/PairingApprovalDialog";
-import { setPendingPairingCode } from "../../src/lib/pairingLink";
+import Main from "../../app/ui/components/memory/Main";
+import { AppToaster } from "../../app/ui/components/AppToaster";
+import PageDetail from "../../app/ui/components/memory/PageDetail";
+import QuickCapture from "../../app/ui/components/QuickCapture";
+import EntityDetail from "../../app/ui/components/memory/EntityDetail";
+import DistillReviewPanel from "../../app/ui/components/memory/DistillReviewPanel";
+import { SetupWizard, STEP_ORDER, type WizardStep } from "../../app/ui/components/SetupWizard";
+import SettingsPage from "../../app/ui/components/memory/SettingsPage";
+import { RemoteAccessPanel } from "../../app/ui/components/memory/RemoteAccessPanel";
+import PairingApprovalDialog from "../../app/ui/components/memory/PairingApprovalDialog";
+import { setPendingPairingCode } from "../../app/ui/lib/pairingLink";
 import SettingsSidebar, {
   SETTINGS_GROUPS,
   type SettingsSection,
-} from "../../src/components/memory/settings/SettingsSidebar";
-import { i18n, initializeI18n } from "../../src/i18n";
-import { isStoredLocale } from "../../src/i18n/locales";
+} from "../../app/ui/components/memory/settings/SettingsSidebar";
+import { i18n, initializeI18n } from "../../app/ui/i18n";
+import { isStoredLocale } from "../../app/ui/i18n/locales";
 import { resetReviewFixtures, REVIEW_FAIL } from "./fixtures";
 import { rulesSetupStates } from "./rulesSetupFixture";
-import "../../src/index.css";
+import "../../app/ui/index.css";
 
 // Lazy so sigma lands in its own vite chunk.
-const AtlasView = lazy(() => import("../../src/components/memory/AtlasView"));
+const AtlasView = lazy(() => import("../../app/ui/components/memory/AtlasView"));
 
 const VARIANTS = [
   { id: "page-cited", label: "Cited (all kinds)" },

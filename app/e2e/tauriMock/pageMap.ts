@@ -4,7 +4,7 @@ import type {
   PageMapNode,
   PageMapNodeMutation,
   PageMapRefKind,
-} from "../../../src/lib/tauri";
+} from "../../ui/lib/tauri";
 
 /**
  * The canvas half of the Tauri mock.
