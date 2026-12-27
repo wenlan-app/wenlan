@@ -219,9 +219,10 @@ const MAX_CHAT_EXPORT_BYTES = 512 * 1024 * 1024;
 /** Send one file's bytes as they are, however big. */
 async function sendFile(path: string, file: Blob, headers?: Record<string, string>): Promise<any> {
   if (isTeamMemberMode()) throw new TeamCallUnavailable(`POST ${path.split("?")[0]}`);
+  const personKey = headers?.["x-wenlan-caller"] === "person" ? readPersonKey() : null;
   const res = await fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/octet-stream", ...headers },
+    headers: { "content-type": "application/octet-stream", ...headers, ...(personKey ? { [PERSON_KEY_HEADER]: personKey } : undefined) },
     body: file,
   });
   const text = await res.text();

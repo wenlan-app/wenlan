@@ -134,7 +134,7 @@ fn refuse_other_than_person(
         return Ok(());
     }
     Err(ServerError::ValidationError(
-        "Only you can add or delete files here. An AI tool saves what it read with save_source, and `wenlan sources add <path>` adds a file.".into(),
+        "Only you can add or delete files here. Open Wenlan with `wenlan open` in your own terminal.".into(),
     ))
 }
 

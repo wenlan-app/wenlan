@@ -106,7 +106,7 @@ describe("AddSourceMenu", () => {
     mocks.fetchWebpage.mockResolvedValue({ title: "Sign in", content: "Email", url: "https://acme.com/login", sign_in: true });
     render(wrap(<AddSourceMenu onClose={() => {}} />));
     paste("https://acme.com/board");
-    expect(await screen.findByText("Link saved without its text. The page needs a sign-in.")).toBeInTheDocument();
+    expect(await screen.findByText("Link only. The page needs a sign-in.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add its text" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Text to keep" }), { target: { value: "What the board says." } });
     fireEvent.click(screen.getByRole("button", { name: "Save text" }));
@@ -170,11 +170,11 @@ describe("AddSourceMenu", () => {
     expect(await screen.findByTestId("source-add-files")).toHaveTextContent("choose from this computer");
     expect(screen.queryByTestId("source-add-folder")).toBeNull();
     paste("/Users/me/research");
-    expect(await screen.findByText("Folder connected. New and edited files come in by themselves.")).toBeInTheDocument();
+    expect(await screen.findByText("Connected. Changes come in by themselves.")).toBeInTheDocument();
     expect(mocks.addSource).toHaveBeenCalledWith("directory", "/Users/me/research", true);
     expect(mocks.openDialog).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    expect(await screen.findByText("Disconnected. What was already read stays.")).toBeInTheDocument();
+    expect(await screen.findByText("Disconnected. What was read stays.")).toBeInTheDocument();
     expect(mocks.removeSource).toHaveBeenCalledWith("connected");
   });
 
@@ -282,7 +282,7 @@ describe("AddSourceMenu", () => {
     expect(screen.queryByRole("dialog", { name: "Sync or import once?" })).toBeNull();
     await waitFor(() => expect(mocks.addSource).toHaveBeenCalledWith("directory", "/Users/me/research", true));
     expect(mocks.openDialog).toHaveBeenCalledWith({ title: "Folder", directory: true, multiple: false });
-    expect(await screen.findByText("Folder connected. New and edited files come in by themselves.")).toBeInTheDocument();
+    expect(await screen.findByText("Connected. Changes come in by themselves.")).toBeInTheDocument();
     expect(close).not.toHaveBeenCalled();
     expect(mocks.syncRegisteredSource).toHaveBeenCalledWith("connected");
   });

@@ -113,10 +113,12 @@
 .source-add-box p { margin:0; text-align:center; }
 .source-add-entry { display:flex; gap:8px; }
 .source-add-entry > button { flex:none; }
+.source-add-failure { margin:10px 0 0; color:var(--mem-status-danger-text); }
 .source-add-rows { display:flex; flex-direction:column; gap:8px; margin:12px 0 0; padding:0; list-style:none; }
 .source-add-row { padding:10px 12px; border:1px solid var(--mem-border); border-radius:var(--mem-radius-md); }
-.source-add-row-main { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-.source-add-row-copy { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
+/* On a phone the actions go under the words instead of squeezing them. */
+.source-add-row-main { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 16px; }
+.source-add-row-copy { display:flex; flex:1 1 220px; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
 .source-add-row-copy strong { font-size:14px; font-weight:500; color:var(--mem-text); }
 .source-add-row-copy > span,.source-add-row-copy > span > span { font-size:13px; line-height:1.5; color:var(--mem-text-secondary); }
 .source-add-row-copy > span > span { display:block; }

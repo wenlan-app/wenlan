@@ -210,7 +210,7 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
   };
 
   const addPicked = async (paths: string[]) => {
-    const id = addRow({ name: paths.length === 1 ? folderName(paths[0]) : t("sourceAccess.files"), state: "working", detail: t("sourceAccess.adding") });
+    const id = addRow({ name: paths.map(folderName).join(", "), state: "working", detail: t("sourceAccess.adding") });
     try {
       const outcome = await uploadSourceFiles(paths);
       showOutcome(id, outcome);
@@ -223,7 +223,7 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
 
   const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
-    const id = addRow({ name: files.length === 1 ? files[0].name : t("sourceAccess.files"), state: "working", detail: t("sourceAccess.adding") });
+    const id = addRow({ name: files.map((file) => file.name).join(", "), state: "working", detail: t("sourceAccess.adding") });
     const total: UploadOutcome = { added: [], already: [], skipped: [], chatExports: [], paths: [] };
     let chats: File | undefined;
     try {
@@ -246,9 +246,11 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
       if (chats) openChatExport(chats);
     } catch (error) {
       // Those before the failure did come in, and can still be taken back.
-      if (total.added.length > 0) showOutcome(id, total);
-      setFailure(messageOf(error));
       if (total.added.length === 0) setRow(id, { state: "failed", detail: messageOf(error) });
+      else {
+        showOutcome(id, total);
+        setFailure(messageOf(error));
+      }
     }
   };
 
@@ -451,7 +453,7 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
         />
       </p>
     </form>
-    {failure && <p role="alert" className="source-dialog-error">{failure}</p>}
+    {failure && <p role="alert" className="source-dialog-error source-add-failure">{failure}</p>}
     {(rows.length > 0 || zotero.isSuccess) && <ul className="source-add-rows" aria-live="polite">
       {rows.map((row) => <AddedItem key={row.id} row={row} onUndo={() => void undo(row)} onDisconnect={() => void disconnect(row)} onSaveText={(content) => saveText(row, content)} />)}
       {zotero.isSuccess && <li className="source-add-row">
