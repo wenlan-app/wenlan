@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import { docsTree, openDocsFolder, openMore, openSection, showWikiFolders } from "./helpers/wikiWorkspace";
+import { docsTree, openDocsFolder, openMore, openSection, openWikiNote, showWikiFolders } from "./helpers/wikiWorkspace";
 import { expectEditorSource } from "./helpers/markdownEditor";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
@@ -138,7 +138,7 @@ test("old daemon keeps every page available and disables unsupported folder oper
   await expect(sidebar.getByRole("button",{name:"Work",exact:true})).toHaveCount(0);
   await openMore(sidebar);
   await expect(sidebar.getByRole("button",{name:/Open Independent research/})).toBeVisible();
-  await sidebar.getByRole("button",{name:/Open Fixture architecture/}).click();
+  await openWikiNote(page,"Fixture architecture");
   await page.getByRole("button",{name:"Page actions",exact:true}).click();
   await page.getByRole("menuitem",{name:"Move to folder",exact:true}).click();
   const dialog = page.getByRole("dialog",{name:"Move to folder",exact:true});

@@ -16,6 +16,7 @@ function fixtureWithManyNotes() {
     content: `# Root page ${index + 1}`,
     status: "active",
     creation_kind: "distilled",
+    space: null,
     entity_id: index % 3 === 0 ? `entity-root-${index}` : null,
     storage_path: `root-note-${index + 1}.md`,
     folder_path: null,
