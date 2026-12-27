@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Synthetic protocol fixture: browser interaction proof, not native repair evidence.
 import type { Page } from '@playwright/test';
-import type { RepairLintReport, RepairManifest, RepairPlanEntry } from '../../../src/lib/repairTypes';
+import type { RepairLintReport, RepairManifest, RepairPlanEntry } from '../../ui/lib/repairTypes';
 import { createSpacesNavigationFixture } from './spacesNavigation';
 
 const digest = (n: number) => n.toString(16).padStart(64, '0');

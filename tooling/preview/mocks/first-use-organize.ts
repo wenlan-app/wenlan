@@ -20,8 +20,8 @@
 //
 // `&asked=1` adds the first-recall milestone, so with `done` all three
 // checklist steps are done and the everyday-use card shows instead.
-import type { Page, RegisteredSource } from "../../../src/lib/tauri";
-import { rememberAddedFolder } from "../../../src/components/memory/sources/FolderImportOrganize";
+import type { Page, RegisteredSource } from "../../../app/ui/lib/tauri";
+import { rememberAddedFolder } from "../../../app/ui/components/memory/sources/FolderImportOrganize";
 
 const params = new URLSearchParams(location.search);
 export const organizeScenario = params.get("organize");

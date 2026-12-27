@@ -254,7 +254,7 @@ pub(crate) fn calling_tool(
 }
 
 /// The tool a name belongs to, as the app's tool list groups names
-/// (`toolFamilyOf` in `src/lib/agents.ts`): the longest known client id the
+/// (`toolFamilyOf` in `app/ui/lib/agents.ts`): the longest known client id the
 /// name is, or starts with before a `-` or `:`, so `codex-mcp-client` is
 /// `codex`; else the name itself. A teammate's `<tool>@team.<member>` keeps
 /// its member, apart from this computer's own tool.

@@ -8,7 +8,7 @@ import type {
   CodeBasisState,
   CodeBasisUnavailableReason,
   Page as KnowledgePage,
-} from "../../../src/lib/tauri";
+} from "../../ui/lib/tauri";
 
 /** One "this note relies on these lines of code" row, as the daemon stores it. */
 export type MockCodeBasisRow = {

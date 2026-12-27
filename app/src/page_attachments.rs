@@ -42,7 +42,7 @@ struct ResolvedEmbed {
 }
 
 /// Image and video extensions a page may show, the same set the webview
-/// accepts in `src/lib/pageAttachments.ts`.
+/// accepts in `app/ui/lib/pageAttachments.ts`.
 const MEDIA_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "mp4", "m4v", "mov", "webm",
 ];

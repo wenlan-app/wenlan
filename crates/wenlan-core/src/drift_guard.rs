@@ -13872,8 +13872,8 @@ fn product_code_does_not_assume_one_persons_setup() {
     for pattern in [
         ":(glob)crates/*/src/**/*.rs",
         ":(glob)app/src/**/*.rs",
-        ":(glob)src/**/*.ts",
-        ":(glob)src/**/*.tsx",
+        ":(glob)app/ui/**/*.ts",
+        ":(glob)app/ui/**/*.tsx",
         ":(glob)plugin/hooks/**",
         ":(glob)plugin-codex/hooks/**",
         ":(glob)scripts/first-run/**",
@@ -13892,6 +13892,8 @@ fn product_code_does_not_assume_one_persons_setup() {
     for expected in [
         "crates/wenlan-server/src/cmd_backfill.rs",
         "crates/wenlan-core/src/rulesync_adopt.rs",
+        "app/ui/App.tsx",
+        "app/ui/lib/tauri.ts",
     ] {
         assert!(
             scanned.iter().any(|path| path == expected),

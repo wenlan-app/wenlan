@@ -22,8 +22,8 @@ import type {
   UpdatePageInput,
   UpdatePageOutcome,
   UpdateSourceAnnotationRequest,
-} from "../../../src/lib/tauri";
-import { daemonMeetsFloor } from "../../../src/lib/daemonVersion";
+} from "../../ui/lib/tauri";
+import { daemonMeetsFloor } from "../../ui/lib/daemonVersion";
 import type { SpacesNavigationFixture } from "../fixtures/spacesNavigation";
 import { baseResponse } from "./baseResponses";
 import { ConfiguredTauriFailureError, TauriMockArgumentError } from "./errors";

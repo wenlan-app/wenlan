@@ -75,7 +75,7 @@
 
         document.documentElement.setAttribute("data-window", "main");
 
-        // Resolve the theme to the same value src/lib/theme.ts would, so what
+        // Resolve the theme to the same value app/ui/lib/theme.ts would, so what
         // applyTheme() writes a moment later is already on screen and nothing
         // flashes: readPreference()'s key order — current key, then the legacy
         // key only when the current one is absent — and resolveTheme(), which
@@ -132,6 +132,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/app/ui/main.tsx"></script>
   </body>
 </html>

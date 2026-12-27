@@ -30,7 +30,7 @@ pub enum ServerError {
     ChatImport(String),
     /// A route-owned wire contract: the exact status and JSON body pass
     /// through untouched. First consumer: the page-draft error codes the
-    /// desktop editor parses (`src/lib/tauri.ts` `parsePageDraftError`).
+    /// desktop editor parses (`app/ui/lib/tauri.ts` `parsePageDraftError`).
     Structured {
         status: StatusCode,
         body: serde_json::Value,

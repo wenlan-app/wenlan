@@ -6,7 +6,7 @@ import type {
   Page as WenlanPage,
   UpdatePageInput,
   UpdatePageOutcome,
-} from "../../src/lib/tauri";
+} from "../ui/lib/tauri";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import {
   installTauriMock,
@@ -535,7 +535,7 @@ test("keeps the local draft when the daemon falls below the save floor", async (
 
 test("falls back to the basic editor and autosaves exact source after module load failure", async ({ page }) => {
   await page.route(
-    /\/(?:src\/components\/memory\/editor\/CodeMirrorMarkdownEditor\.tsx|assets\/CodeMirrorMarkdownEditor-[^/]+\.js)(?:\?|$)/,
+    /\/(?:app\/ui\/components\/memory\/editor\/CodeMirrorMarkdownEditor\.tsx|assets\/CodeMirrorMarkdownEditor-[^/]+\.js)(?:\?|$)/,
     (route) => route.abort("failed"),
   );
   const controller = await openPage(page);

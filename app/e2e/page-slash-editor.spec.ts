@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { resources } from "../../src/i18n/resources";
-import type { Page as WenlanPage, UpdatePageInput } from "../../src/lib/tauri";
+import { resources } from "../ui/i18n/resources";
+import type { Page as WenlanPage, UpdatePageInput } from "../ui/lib/tauri";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { installTauriMock, type TauriMockController } from "./tauriMock";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";

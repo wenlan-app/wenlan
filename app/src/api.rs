@@ -424,7 +424,7 @@ struct OnDeviceModelRequest {
 // (`community-read-v1`). This section deliberately TYPES the response, unlike
 // the page-map section below, which forwards `serde_json::Value` untouched:
 // the community read is classified here in Rust-adjacent code and by
-// src/lib/graph/community.ts, and a field-level mismatch has to fail where a
+// app/ui/lib/graph/community.ts, and a field-level mismatch has to fail where a
 // test can see it.
 //
 // The types are hand-mirrored rather than taken from `wenlan_types` (which
@@ -2881,7 +2881,7 @@ impl WenlanClient {
     // `serde_json::Value` carries every body and response. The typed shapes do
     // exist now that the app is in the workspace — `wenlan_types::page_map`
     // (crates/wenlan-types/src/page_map.rs) is the daemon's own wire contract,
-    // and the TypeScript interfaces in src/lib/tauri.ts mirror it field for
+    // and the TypeScript interfaces in app/ui/lib/tauri.ts mirror it field for
     // field. Deserializing into them here would only re-serialize on the way to
     // the frontend, and would silently drop any field the daemon adds before the
     // app learns about it. Passing the value through keeps the bridge honest;
@@ -3310,7 +3310,7 @@ impl WenlanClient {
     ///
     /// Bounded by [`HEALTH_TIMEOUT`], not the ingest-sized [`REQUEST_TIMEOUT`]:
     /// the app's first-run gate (`should_show_wizard`, consumed by
-    /// `src/App.tsx`) calls this on every launch, while the daemon may have
+    /// `app/ui/App.tsx`) calls this on every launch, while the daemon may have
     /// bound its socket but not finished initializing. Inheriting the 600s
     /// backstop lets one attempt hold the window on a status screen for
     /// minutes. The caller retries, so a bounded failure is recoverable and a

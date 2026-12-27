@@ -4,7 +4,7 @@ import { openMemoryFromPage } from "./helpers/primaryNavigation";
 import { expect, test, type Page } from "@playwright/test";
 import { installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import type { MemoryItem } from "../../src/lib/tauri";
+import type { MemoryItem } from "../ui/lib/tauri";
 
 const evidenceDir = process.env.MEMORY_LIST_EVIDENCE_DIR;
 test.describe.configure({ mode: "serial" });

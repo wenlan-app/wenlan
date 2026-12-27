@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { installTauriMock, collectBrowserErrors } from './tauriMock';
 import { createSpaceProjectFixture } from './fixtures/spaceProject';
 import { openPrimaryDestination } from './helpers/primaryNavigation';
-import { resources } from '../../src/i18n/resources';
+import { resources } from '../ui/i18n/resources';
 const configs = [{locale:'en',theme:'light',width:1440},{locale:'zh-Hant',theme:'dark',width:1280},{locale:'zh-Hant',theme:'light',width:375}] as const;
 for (const cfg of configs) test(`Space direct edits ${cfg.locale} ${cfg.theme} ${cfg.width}`, async ({page}, info) => {
  const t = resources[cfg.locale].translation;

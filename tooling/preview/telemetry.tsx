@@ -2,11 +2,11 @@
 // Isolated rendered consent QA. Never contacts a daemon or telemetry receiver.
 import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import GeneralSection from "../../src/components/memory/settings/sections/GeneralSection";
-import { initializeI18n } from "../../src/i18n";
-import { APP_LOCALE_STORAGE_KEY } from "../../src/i18n/locales";
-import { applyTheme } from "../../src/lib/theme";
-import "../../src/index.css";
+import GeneralSection from "../../app/ui/components/memory/settings/sections/GeneralSection";
+import { initializeI18n } from "../../app/ui/i18n";
+import { APP_LOCALE_STORAGE_KEY } from "../../app/ui/i18n/locales";
+import { applyTheme } from "../../app/ui/lib/theme";
+import "../../app/ui/index.css";
 
 const params = new URLSearchParams(location.search);
 const locale = params.get("locale") ?? "en";

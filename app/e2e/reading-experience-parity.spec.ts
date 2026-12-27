@@ -6,7 +6,7 @@ import {installTauriMock,collectBrowserErrors} from './tauriMock';
 import {createSpacesNavigationFixture} from './fixtures/spacesNavigation';
 import {openWikiNote} from './helpers/wikiWorkspace';
 import {openPrimaryDestination,openSourceLibrary,sourceLibraryLabels} from './helpers/primaryNavigation';
-import {resources} from '../../src/i18n/resources';
+import {resources} from '../ui/i18n/resources';
 const prose='Reading should feel familiar across the workspace. Keep related ideas together, with enough room to scan and return to the detail.\n\n## A useful observation\n\nShort paragraphs make changes easy to review.\n\n- Keep the original source.\n- Make the next step clear.\n\n> A quiet interface leaves room for the content.';
 function fixture(){const base=createSpacesNavigationFixture();return {...base,pages:base.pages.map((p,i)=>i===0?{...p,content:'# '+p.title+'\n\n'+prose,source_memory_ids:['memory-0']}:p),memories:base.memories.map((m,i)=>({...m,content:i===0?prose:m.content})),documents:[{file:{source:'file',source_id:'/demo/reading.md',title:'Reading pages',chunk_count:1,last_modified:1,space:'Wenlan',domain:'Wenlan'},content:'# Reading pages\n\n'+prose}]};}
 async function destination(page:Page,name:string){await expect(page.locator('.memory-shell')).toBeVisible();await openPrimaryDestination(page,name);}

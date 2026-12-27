@@ -3,7 +3,7 @@ import {expect,test,type Page} from '@playwright/test';
 import {createReviewDecisionFixture} from './fixtures/reviewDecisions';
 import {installTauriMock,collectBrowserErrors} from './tauriMock';
 import {openWikiNote} from './helpers/wikiWorkspace';
-import {resources} from '../../src/i18n/resources';
+import {resources} from '../ui/i18n/resources';
 const frame=(page:Page,id='primary')=>page.locator(`[data-note-group-id="${id}"]`);
 const inspector=(page:Page)=>page.locator('.page-info-drawer');
 const scenes=[

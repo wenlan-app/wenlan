@@ -5,7 +5,7 @@ without guessing. It covers the desktop app and the browser build, which share
 the same code. The website has [its own](https://github.com/7xuanlu/wenlan-site/blob/main/DESIGN.md).
 
 This page describes what is there; it does not decide anything new. Exact values
-live in [`src/index.css`](../src/index.css) and win over this page. What a screen
+live in [`app/ui/index.css`](../app/ui/index.css) and win over this page. What a screen
 shows and how it behaves is set by the [UX spec](ux/spec.md).
 
 ## The feel
@@ -16,7 +16,7 @@ shadow, few accent colors. The text is the loudest thing on the screen.
 ## Color
 
 Always use a token, never a color value in a component. People can install custom
-themes, which work by changing the tokens. `src/cssTokenGuard.test.ts` fails when
+themes, which work by changing the tokens. `app/ui/cssTokenGuard.test.ts` fails when
 a quoted value in a `.ts` or `.tsx` file is just a hex or rgb color, apart from
 black and a short list of exceptions. It misses a color inside a longer value
 (`"1px solid #abc"`, `bg-[#abc]`) and colors in CSS files, so take care there.
@@ -91,7 +91,7 @@ Aim for an element not to share the corner size of the box it sits in.
 | `--mem-radius-full` | round | Pills, dots, switches |
 
 Themes change roundness through one number, so a fixed pixel radius in CSS or an
-inline style fails `src/cssTokenGuard.test.ts`. The test misses fixed-pixel
+inline style fails `app/ui/cssTokenGuard.test.ts`. The test misses fixed-pixel
 Tailwind classes such as `rounded-[10px]`; do not use them.
 
 ## Depth
@@ -118,10 +118,10 @@ Look here before building a control:
 
 | Need | Use |
 |---|---|
-| Button, switch, input, select, card, status chip, loading shape | `src/components/memory/settings/primitives.tsx` |
-| "Are you sure?" | `confirmAction` in `src/lib/confirmAction.ts`, never the browser's own `confirm()`; or `ConfirmActionButton` in `primitives.tsx` to ask in place |
-| A page's reading layout | `src/components/memory/DetailLayout.tsx` |
-| A list screen's layout | `src/components/memory/CollectionLayout.tsx` |
+| Button, switch, input, select, card, status chip, loading shape | `app/ui/components/memory/settings/primitives.tsx` |
+| "Are you sure?" | `confirmAction` in `app/ui/lib/confirmAction.ts`, never the browser's own `confirm()`; or `ConfirmActionButton` in `primitives.tsx` to ask in place |
+| A page's reading layout | `app/ui/components/memory/DetailLayout.tsx` |
+| A list screen's layout | `app/ui/components/memory/CollectionLayout.tsx` |
 
 Buttons come in four kinds: `primary`, `secondary` (the default), `ghost` and
 `danger`.
@@ -129,7 +129,7 @@ Buttons come in four kinds: `primary`, `secondary` (the default), `ghost` and
 ## Words
 
 One thing has one name in each language, such as "page", never "note"
-(UX-WORDS-1). Copy goes in `src/i18n/resources.ts`, in every language the app
+(UX-WORDS-1). Copy goes in `app/ui/i18n/resources.ts`, in every language the app
 ships.
 
 ## Before you finish

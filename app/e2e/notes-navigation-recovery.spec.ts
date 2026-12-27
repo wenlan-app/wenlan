@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, test, type Page as BrowserPage } from "@playwright/test";
-import type { MilestoneRecord, Page } from "../../src/lib/tauri";
+import type { MilestoneRecord, Page } from "../ui/lib/tauri";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { openWikiNote } from "./helpers/wikiWorkspace";

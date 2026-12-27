@@ -2,7 +2,7 @@ import {test,expect,type Page} from '@playwright/test';
 import {installTauriMock,collectBrowserErrors} from './tauriMock';
 import {createSpacesNavigationFixture} from './fixtures/spacesNavigation';
 import {openWikiNote} from './helpers/wikiWorkspace';
-import {resources} from '../../src/i18n/resources';
+import {resources} from '../ui/i18n/resources';
 const group=(page:Page,id='primary')=>page.locator(`[data-note-group-id="${id}"]`);
 const target='page-architecture';
 async function start(page:Page,mode='pending',locale:'en'|'zh-Hant'|'zh-Hans'='en',width=1440,theme='light'){

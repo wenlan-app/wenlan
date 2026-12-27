@@ -3,11 +3,11 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AppToaster } from "../../src/components/AppToaster";
-import Main from "../../src/components/memory/Main";
-import { initializeI18n } from "../../src/i18n";
-import "../../src/index.css";
-import { setExampleWikiActive } from "../../src/lib/exampleWiki/mode";
+import { AppToaster } from "../../app/ui/components/AppToaster";
+import Main from "../../app/ui/components/memory/Main";
+import { initializeI18n } from "../../app/ui/i18n";
+import "../../app/ui/index.css";
+import { setExampleWikiActive } from "../../app/ui/lib/exampleWiki/mode";
 const params = new URLSearchParams(location.search);
 const locale = params.get("locale") ?? "zh-Hant";
 const theme = params.get("theme") === "dark" ? "dark" : "light";

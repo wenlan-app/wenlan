@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import type { Page as KnowledgePage, Space } from "../../src/lib/tauri";
+import type { Page as KnowledgePage, Space } from "../ui/lib/tauri";
 import { installTauriMock } from "./tauriMock";
 
 test("models detail reads and mutations while rejecting unknown commands", async ({ page }) => {

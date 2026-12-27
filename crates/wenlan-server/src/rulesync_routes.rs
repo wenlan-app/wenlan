@@ -23670,7 +23670,7 @@ mod tests {
             include_str!("../../wenlan-core/src/rulesync_personal.rs"),
             include_str!("../../wenlan-core/src/rulesync_delivery_worktrees.rs"),
         ];
-        let messages: Vec<_> = include_str!("../../../src/i18n/resources.ts")
+        let messages: Vec<_> = include_str!("../../../app/ui/i18n/resources.ts")
             .split("  rulesSetup: {\n")
             .skip(1)
             .map(|section| {

@@ -22,15 +22,15 @@ relativize_paths() {
   ROOT_ABS="$ROOT" perl -pe 's!\Q$ENV{ROOT_ABS}/!!g'
 }
 
-"${SG[@]}" outline "$ROOT/src/lib/tauri.ts" | relativize_paths > "$OUT/tauri-ts-outline.txt"
+"${SG[@]}" outline "$ROOT/app/ui/lib/tauri.ts" | relativize_paths > "$OUT/tauri-ts-outline.txt"
 "${SG[@]}" outline "$ROOT/app/src/api.rs" | relativize_paths > "$OUT/api-rs-outline.txt"
 "${SG[@]}" outline "$ROOT/app/src/search.rs" | relativize_paths > "$OUT/search-rs-outline.txt"
 {
   for lang in ts tsx; do
-    "${SG[@]}" run -p 'invoke($CMD)' -l "$lang" "$ROOT/src" || true
-    "${SG[@]}" run -p 'invoke($CMD, $$$ARGS)' -l "$lang" "$ROOT/src" || true
-    "${SG[@]}" run -p 'invoke<$TYPE>($CMD)' -l "$lang" "$ROOT/src" || true
-    "${SG[@]}" run -p 'invoke<$TYPE>($CMD, $$$ARGS)' -l "$lang" "$ROOT/src" || true
+    "${SG[@]}" run -p 'invoke($CMD)' -l "$lang" "$ROOT/app/ui" || true
+    "${SG[@]}" run -p 'invoke($CMD, $$$ARGS)' -l "$lang" "$ROOT/app/ui" || true
+    "${SG[@]}" run -p 'invoke<$TYPE>($CMD)' -l "$lang" "$ROOT/app/ui" || true
+    "${SG[@]}" run -p 'invoke<$TYPE>($CMD, $$$ARGS)' -l "$lang" "$ROOT/app/ui" || true
   done
 } | relativize_paths | LC_ALL=C sort -u -t: -k1,1 -k2,2n > "$OUT/frontend-invokes.txt"
 "${SG[@]}" run -p 'pub struct $NAME { $$$FIELDS }' -l rs "$ROOT/app/src" \
@@ -48,11 +48,11 @@ relativize_paths() {
   count_matches "origin_types::|use origin_types" "$ROOT/app/src"
   printf -- "- runtime identity references: "
   count_matches "origin-server|origin-mcp|Origin|com\\.origin|origin-relay|originmemory|\\.config/origin-mcp" \
-    "$ROOT/app" "$ROOT/src" "$ROOT/package.json" "$ROOT/README.md" "$ROOT/Cargo.toml"
+    "$ROOT/app" "$ROOT/package.json" "$ROOT/README.md" "$ROOT/Cargo.toml"
   printf -- "- stale taxonomy references: "
-  count_matches "\\bconcept\\b|\\bgoal\\b|\\bdomain\\b" "$ROOT/src" "$ROOT/app/src" "$ROOT/app/tests" "$ROOT/package.json" "$ROOT/README.md"
-  printf -- "- source files under app/src and src: "
-  rg --files "$ROOT/app/src" "$ROOT/src" | wc -l | tr -d ' '
+  count_matches "\\bconcept\\b|\\bgoal\\b|\\bdomain\\b" "$ROOT/app/ui" "$ROOT/app/src" "$ROOT/app/tests" "$ROOT/package.json" "$ROOT/README.md"
+  printf -- "- source files under app/src and app/ui: "
+  rg --files "$ROOT/app/src" "$ROOT/app/ui" | wc -l | tr -d ' '
   echo
   echo "## Artifacts"
   echo "- tauri-ts-outline.txt"

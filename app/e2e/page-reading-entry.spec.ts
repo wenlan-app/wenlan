@@ -2,9 +2,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { openWikiNote } from "./helpers/wikiWorkspace";
-import type { Page as Note } from "../../src/lib/tauri";
+import type { Page as Note } from "../ui/lib/tauri";
 
-import type { AppLocale } from "../../src/i18n/locales";
+import type { AppLocale } from "../ui/i18n/locales";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 
 const TITLE = "Reading page";

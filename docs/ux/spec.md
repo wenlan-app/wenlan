@@ -3,7 +3,7 @@
 This file is the agreed user experience. Each rule has an id. A rule marked
 `shipped` is enforced by at least one test whose name contains the id
 (`UX-HOME-1` in a TypeScript test name, `ux_home_1` in a Rust test name).
-`src/uxSpec.test.ts` fails when a shipped rule has no test, when a test names an
+`app/ui/uxSpec.test.ts` fails when a shipped rule has no test, when a test names an
 id this file does not define, or when an id appears twice.
 
 How to change it:
@@ -368,7 +368,7 @@ and wait for evidence that people need them.
   kept only for that one word, with a reason. "Docs"/文件/文档 stays only as
   the kind of page next to Skills and Rules (sidebar section, README banner),
   never as another word for page (decided 2026-11-27). Test:
-  `src/i18n/pageNaming.test.ts`, which covers the app's copy only; the CLI,
+  `app/ui/i18n/pageNaming.test.ts`, which covers the app's copy only; the CLI,
   MCP tool text, plugins and docs follow the same rule and are reviewed by
   hand.
   決定（2026-11-26，Qi-Xuan）：Wenlan 的頁一律叫「頁面」，不叫筆記、wiki、文檔；中文裡的 Space 一律寫「空間」。

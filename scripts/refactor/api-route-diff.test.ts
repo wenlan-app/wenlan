@@ -21,8 +21,8 @@ function makeTempRoot(): string {
 
 function writeFixture(appRoot: string, backendRoot: string): void {
   mkdirSync(resolve(appRoot, "app/src"), { recursive: true });
-  mkdirSync(resolve(appRoot, "src"), { recursive: true });
-  mkdirSync(resolve(appRoot, "src/__tests__"), { recursive: true });
+  mkdirSync(resolve(appRoot, "app/ui"), { recursive: true });
+  mkdirSync(resolve(appRoot, "app/ui/__tests__"), { recursive: true });
   mkdirSync(resolve(backendRoot, "crates/wenlan-server/src"), { recursive: true });
 
   writeFileSync(
@@ -40,13 +40,13 @@ function writeFixture(appRoot: string, backendRoot: string): void {
 `,
   );
   writeFileSync(
-    resolve(appRoot, "src/tauri.ts"),
+    resolve(appRoot, "app/ui/tauri.ts"),
     `import { invoke } from "@tauri-apps/api/core";
 export const ignored = "not an api path";
 `,
   );
   writeFileSync(
-    resolve(appRoot, "src/__tests__/routes.test.ts"),
+    resolve(appRoot, "app/ui/__tests__/routes.test.ts"),
     `export const testOnlyRoute = "/api/pages/page-1/links";
 `,
   );

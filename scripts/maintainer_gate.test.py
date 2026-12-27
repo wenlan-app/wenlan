@@ -21,7 +21,7 @@ def check(files, added=None, labels=()):
 
 class MaintainerGate(unittest.TestCase):
     def test_ordinary_ui_change_merges_on_its_own(self):
-        self.assertEqual(check(["src/pages/Rules.tsx", "crates/wenlan-core/src/rulesync_renderer.rs"]), [])
+        self.assertEqual(check(["app/ui/pages/Rules.tsx", "crates/wenlan-core/src/rulesync_renderer.rs"]), [])
 
     def test_docs_and_scripts_merge_on_their_own(self):
         self.assertEqual(check(["AGENTS.md", "scripts/dev-channel.sh"]), [])
@@ -62,7 +62,7 @@ class MaintainerGate(unittest.TestCase):
         self.assertEqual(check([path], {path: ["+          python3 scripts/ci_time_budget.py jobs"]}), [])
 
     def test_reviewer_label_waits(self):
-        self.assertIn("direction", check(["src/App.tsx"], labels=["needs-maintainer"])[0])
+        self.assertIn("direction", check(["app/ui/App.tsx"], labels=["needs-maintainer"])[0])
 
     def test_added_lines_follow_their_file(self):
         diff = (

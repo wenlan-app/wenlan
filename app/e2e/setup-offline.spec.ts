@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { devices, expect, test } from '@playwright/test';
 import { collectBrowserErrors, installTauriMock } from './tauriMock';
-import { BOOT_QUERY_RETRY, bootQueryRetryDelay } from '../../src/lib/bootRetryPolicy';
+import { BOOT_QUERY_RETRY, bootQueryRetryDelay } from '../ui/lib/bootRetryPolicy';
 
 test.use({ userAgent: devices['Desktop Chrome'].userAgent });
 
