@@ -63,6 +63,26 @@ for (const height of [700, 760, 900]) {
   });
 }
 
+test("the list makes room as Recent fills, and folding Recent moves nothing", async ({ page }) => {
+  const { tree } = await open(page, { width: 1440, height: 900 });
+  const over = () => tree.locator(".notes-inventory-more").evaluate((more) => {
+    const nav = more.closest(".notes-rail-nav")!;
+    return nav.scrollHeight - nav.clientHeight;
+  });
+  const recent = page.locator(".notes-recent-pages");
+  const before = (await names(tree)).length;
+  await openMore(tree);
+  for (const title of ["Another loose thought", "Loose thought"]) await tree.getByRole("button", { name: `Open ${title}`, exact: true }).click();
+  await tree.locator(".notes-inventory-more").click();
+  await expect(recent.locator(".notes-recent-page")).not.toHaveCount(0);
+  await expect.poll(over).toBe(0);
+  const shown = await names(tree);
+  expect(shown.length).toBeLessThan(before);
+  await recent.getByRole("button", { name: "Recent", exact: true }).click();
+  await expect(recent.locator(".notes-recent-page")).toHaveCount(0);
+  expect(await names(tree)).toEqual(shown);
+});
+
 test("a new folder with no room in the list opens More and is brought into view", async ({ page }) => {
   const { tree, errors } = await open(page, { width: 1440, height: 700 });
   // In an order of the person's own, a new row joins at the end.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -12,6 +12,14 @@ import { folderlessSpaces, arrangeInside, arrangeRows, followFolderInOrder, move
 export const SIDEBAR_ORDER_QUERY_KEY = ["sidebar-order"] as const;
 /** Even a short window lists a few rows; the sidebar then scrolls. */
 const FEWEST_ROWS = 3;
+
+const FOLDED = Number.POSITIVE_INFINITY;
+/** How many rows Starred and Recent take, their headings included. Folding or unfolding them is no reason to measure again. */
+function rowsAbove(sidebar: HTMLElement): number {
+  const sections = [...sidebar.querySelectorAll(".notes-pinned-pages, .notes-recent-pages")];
+  if (sections.some(section => section.querySelector('[aria-expanded="false"]'))) return FOLDED;
+  return sections.reduce((count, section) => count + section.querySelectorAll(".notes-primary-link").length, sections.length);
+}
 
 // Which rows are the most used is decided once per side while the app is
 // open, so the list never changes under the person's hand.
@@ -70,29 +78,33 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
     return kept;
   }, [settled, side, rows, pages]);
 
-  // How many rows fit is measured once and again only when the window's
-  // height changes: opening a folder or folding Recent moves nothing in or out.
+  // How many rows fit is measured once, and again when the window's height
+  // changes or Starred or Recent lists more than it did: opening a folder or
+  // folding Recent moves nothing in or out.
   const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
-  useLayoutEffect(() => {
+  const measured = useRef({ windowHeight: 0, above: 0 });
+  const measure = useCallback(() => {
     const list = listRef.current;
     const sidebar = list?.closest<HTMLElement>(".notes-rail-nav");
-    if (!settled || !list || !sidebar) return;
-    let windowHeight = 0;
-    const measure = () => {
-      const height = sidebar.clientHeight;
-      if (!height || window.innerHeight === windowHeight) return;
-      windowHeight = window.innerHeight;
-      const row = list.querySelector(".notes-inventory-collection-row")?.getBoundingClientRect().height || 30;
-      const top = list.getBoundingClientRect().top - sidebar.getBoundingClientRect().top + sidebar.scrollTop;
-      const foot = parseFloat(getComputedStyle(sidebar).paddingBottom) || 0;
-      setRoom(Math.max(FEWEST_ROWS, Math.floor((height - top - foot) / (row + 1)) - 1));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
+    const height = sidebar?.clientHeight;
+    if (!list || !sidebar || !height) return;
+    const last = measured.current;
+    const above = rowsAbove(sidebar);
+    if (window.innerHeight === last.windowHeight && (above <= last.above || above === FOLDED)) return;
+    measured.current = { windowHeight: window.innerHeight, above };
+    const row = list.querySelector(".notes-inventory-collection-row")?.getBoundingClientRect().height || 30;
+    const top = list.getBoundingClientRect().top - sidebar.getBoundingClientRect().top + sidebar.scrollTop;
+    const foot = parseFloat(getComputedStyle(sidebar).paddingBottom) || 0;
+    setRoom(Math.max(FEWEST_ROWS, Math.floor((height - top - foot) / (row + 1)) - 1));
+  }, [listRef]);
+  useLayoutEffect(() => { if (settled) measure(); });
+  useLayoutEffect(() => {
+    const sidebar = listRef.current?.closest<HTMLElement>(".notes-rail-nav");
+    if (!settled || !sidebar || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(sidebar);
     return () => observer.disconnect();
-  }, [settled, listRef]);
+  }, [settled, listRef, measure]);
 
   const arranged = useMemo(() => arrangeRows(rows, order, ranking, room), [rows, order, ranking, room]);
   // Pages in no folder wait under More, unless all of it fits or there is nothing else to list.
