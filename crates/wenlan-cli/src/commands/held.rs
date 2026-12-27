@@ -18,16 +18,16 @@ pub struct Waits {
     pub folder: Option<String>,
 }
 
-/// What is held back; `None` when Wenlan could not say, or not soon enough.
-pub async fn waiting(client: &WenlanClient) -> Option<Vec<Waits>> {
-    tokio::time::timeout(std::time::Duration::from_secs(3), read(client))
-        .await
-        .ok()?
-        .ok()
+/// What is held back, and whether everything could be checked soon enough.
+pub async fn waiting(client: &WenlanClient) -> (Vec<Waits>, bool) {
+    let mut out = Vec::new();
+    let read =
+        tokio::time::timeout(std::time::Duration::from_secs(3), read(client, &mut out)).await;
+    let checked = matches!(read, Ok(Ok(())));
+    (out, checked)
 }
 
-async fn read(client: &WenlanClient) -> anyhow::Result<Vec<Waits>> {
-    let mut out = Vec::new();
+async fn read(client: &WenlanClient, out: &mut Vec<Waits>) -> anyhow::Result<()> {
     for vault in or_empty(client.linked_vaults().await)?.vaults {
         out.extend(vault_waits(&vault));
     }
@@ -39,7 +39,7 @@ async fn read(client: &WenlanClient) -> anyhow::Result<Vec<Waits>> {
             .collect();
         out.extend(page_waits(files));
     }
-    Ok(out)
+    Ok(())
 }
 
 /// An older daemon has no such route, and a source can go meanwhile.
@@ -55,13 +55,13 @@ fn or_empty<T: Default>(answer: anyhow::Result<T>) -> anyhow::Result<T> {
 }
 
 pub async fn print_status_lines(client: &WenlanClient) {
-    match waiting(client).await {
-        Some(all) => {
-            for waits in all {
-                println!("{}\n  {}", waits.text, waits.files.join(", "));
-            }
-        }
-        None => println!("Could not check what Wenlan holds back. Run `wenlan status` again."),
+    let (all, checked) = waiting(client).await;
+    for waits in all {
+        println!("{}\n  {}", waits.text, waits.files.join(", "));
+    }
+    // When Wenlan is off, the health line already says so and what to do.
+    if !checked && client.health().await.is_ok() {
+        println!("Could not check everything Wenlan holds back. Run `wenlan status` again.");
     }
 }
 

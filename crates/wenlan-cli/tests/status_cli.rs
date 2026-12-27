@@ -47,8 +47,10 @@ fn json_status_lists_what_waits_and_says_when_it_could_not_check() {
 
     let refused = status(vec![
         ("GET /api/health", HEALTH.into()),
-        ("GET /api/linked-vaults", r#"409:{"error":"busy"}"#.into()),
+        ("GET /api/linked-vaults", vaults.to_string()),
+        ("GET /api/sources", r#"409:{"error":"busy"}"#.into()),
     ]);
-    assert_eq!(refused.get("waiting"), None);
+    // What was read is still told.
+    assert_eq!(refused["waiting"][0]["folder"], "/v");
     assert_eq!(refused["waiting_unknown"], true);
 }
