@@ -1,0 +1,57 @@
+# Sign in to sync
+
+**Story:** [`two-tools`](../ux/spec.md#wenlan-on-one-page). You sign in once, and
+the same notes are on your other computer. **Promises:** `your-library`,
+`by-itself`, `go-back`.
+
+First comes a notes folder that is already a private repository on GitHub. The
+whole library, with Google, GitHub or iCloud, follows the same shape later.
+
+## What must be true
+
+1. Signing in is how syncing turns on, and only you can do it. Nothing else in
+   Wenlan waits for it.
+2. You pick on GitHub which repositories Wenlan may use. It never sees the others.
+3. An edit in the folder, on either computer or on GitHub, reaches the other
+   sides by itself.
+4. Your notes go only to a repository that is private at that moment.
+5. No edit is lost. When both sides changed the same note, both are kept.
+6. When Wenlan can't do it safely, it changes nothing and says why in one line.
+7. Signing out stops it on this computer and leaves every note where it is.
+8. All of it works from the terminal too.
+
+Rules in full: [UX-SIGN-1 to 6](../ux/spec.md#signing-in-to-sync).
+
+## Examples
+
+Alex keeps the notes folder `journal` in the private repository `alex/journal`.
+
+| # | When | Then | Checked by |
+|---|---|---|---|
+| 1 | Alex types the short code on GitHub and says yes | Wenlan says it is signed in as alex, and still is after a restart | test `ux_sign_1_a_short_code_becomes_a_sign_in` |
+| 2 | Alex presses Cancel on GitHub, or the code runs out | Wenlan says which, and offers a new code | test `ux_sign_1_a_code_not_used_says_why` |
+| 3 | An AI tool tries to sign in, or to read the code | Refused | test `ux_sign_2_only_the_person_can_sign_in_or_out` |
+| 4 | Alex takes Wenlan's access away on GitHub | Wenlan stops and says to sign in again | test `ux_sign_1_a_refused_sign_in_asks_to_sign_in_again` |
+| 5 | A note changes on the laptop, another on the desktop | Both computers have both changes | Not checked |
+| 6 | The same note changes on both | Both versions are kept, the second as its own page | Not checked |
+| 7 | The repository is made public | Nothing more is sent, and Wenlan says why | Not checked |
+| 8 | Hundreds of notes disappear from the folder at once | None is deleted on GitHub until Alex says so | Not checked |
+| 9 | The computer is offline, or stops in the middle | The folder is as Alex left it, and syncing goes on later | Not checked |
+| 10 | Alex already syncs the folder with the Obsidian Git plugin | Wenlan leaves the folder alone and says why | Not checked |
+| 11 | Alex signs out | Syncing stops; the notes stay on the computer and on GitHub | Not checked |
+
+## Where it falls short today
+
+- Only signing in is built, without a screen or a command yet. No folder is
+  synced.
+- Signing out on one computer cannot end the sign-in at GitHub. What was saved
+  is deleted, and the access ends by itself within eight hours. Removing Wenlan
+  in GitHub's settings ends it at once.
+- Until a folder is synced nothing uses the sign-in, so Wenlan does not notice
+  yet when GitHub ended it.
+- A computer that was off for half a year must sign in again.
+
+## Left out
+
+A Wenlan account, other code hosts, a separate place for each Space, and
+choosing single files.

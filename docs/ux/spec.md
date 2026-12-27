@@ -5769,6 +5769,31 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   conclusions distilled from it, each pointing back to the lines it came from.
   原文：同 UX-ADD-4：「記憶只放提煉出的結論」（2026-11-08）
 
+## Signing in to sync
+
+- **UX-SIGN-1** `shipped` Signing in is how a person turns on syncing. With
+  GitHub they type a short code on GitHub's own page and pick there what Wenlan
+  may use. Wenlan says who is signed in, why a code did not work, and when to
+  sign in again. It is optional: nothing else waits for it.
+  原文：「I'd like to make this as the way to for wenlan sign-in, theres no way it can't be」（2026-12-27 06:04Z）；選擇卡「Yes, plan the build」（2026-12-27 06:38Z，對象：sign-in 草圖）
+- **UX-SIGN-2** `shipped` Only the person signs in or out. An AI tool can do
+  neither, and is not shown the code. What GitHub gave is kept in a file only
+  the person's account can read, and is never shown.
+  原文：同 UX-SIGN-1 的選擇卡。
+- **UX-SIGN-3** `planned` A connected notes folder and its private GitHub
+  repository stay the same by themselves. Notes go only to that repository, and
+  only while GitHub says it is private.
+  原文：選擇卡「Yes, notes folder first」（2026-12-26 19:48Z）
+- **UX-SIGN-4** `planned` When Wenlan cannot sync a folder safely, it changes
+  nothing on either side and says why in one line.
+  原文：同 UX-SIGN-1 的選擇卡。
+- **UX-SIGN-5** `planned` When both sides changed the same note, both versions
+  are kept.
+  原文：同 UX-SIGN-1 的選擇卡。
+- **UX-SIGN-6** `planned` Connecting, seeing where it stands and stopping all
+  work from the terminal.
+  原文：同 UX-SIGN-1 的選擇卡。
+
 ## History
 
 - **UX-HIST-1** `shipped` One history per page, with three kinds of change in

@@ -54,6 +54,7 @@ pub mod faithfulness;
 pub mod folder_check;
 pub(crate) mod folder_looks;
 pub mod folder_read;
+pub mod github_sign_in;
 pub mod home_bin;
 pub mod housekeeping;
 pub mod importer;

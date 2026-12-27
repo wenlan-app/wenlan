@@ -839,7 +839,7 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         reranker_cache_dir,
         deep_bgebase_pending,
     } = startup::prepare_startup_state(
-        wenlan_root,
+        wenlan_root.clone(),
         data_dir.clone(),
         brief_status_root,
         &startup_repair_claim,
@@ -898,6 +898,11 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
                 });
             }
         }
+    }
+
+    match wenlan_core::github_sign_in::GithubSignIn::open(&wenlan_root, Default::default()) {
+        Ok(sign_in) => server_state.github_sign_in = Some(sign_in),
+        Err(error) => tracing::warn!("GitHub sign-in is not available: {error}"),
     }
 
     server_state.bound_port = listener.local_addr()?.port();

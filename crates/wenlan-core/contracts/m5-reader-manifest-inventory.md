@@ -818,6 +818,10 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/person/browser-pass` | main | no | not_applicable | `none` | — | BrowserPassResponse: a one-time pass for wenlan open; never the person key, no page text |
 | `GET` | `/api/person/here` | main | no | not_applicable | `none` | — | PersonHereResponse: whether the asking tab counts as the person; a yes or no, no page text |
 | `GET` | `/api/fs/folder-check` | main | no | not_applicable | `none` | — | FolderCheckResponse: whether a typed path is there and is a folder, and its full path; person only, no page text |
+| `GET` | `/api/github/sign-in` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-in/check` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-in/start` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-out` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
 | `GET` | `/api/memories/{source_id}/said` | main | no | not_applicable | `none` | — | MemorySaidResponse: the transcript lines one memory came from with its conversation and thing titles, no page prose |
 | `POST` | `/api/things/{id}/map/ops` | main | no | not_applicable | `none` | — | ThingMapOpsResponse: point labels written for the map and conversation ids, no page prose |
 | `PATCH` | `/api/things/{id}` | main | no | not_applicable | `none` | — | ThingSummary: thing title, Brief status line and Space names, no page prose |

@@ -19,6 +19,7 @@ pub mod conversations;
 pub mod entities;
 pub mod events;
 pub mod folder_space;
+pub mod github_sign_in;
 pub mod held_skills;
 pub mod import;
 pub mod lint;

@@ -23,7 +23,8 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
    not be able to take them by only saying it is the person.
 3. **Other tools' folders.** Wenlan writes rules, skills and connection settings
    into AI tools' own folders. Those writes stay where they belong and can be undone.
-4. **Saved keys.** Model provider keys, team keys and connection tokens.
+4. **Saved keys.** Model provider keys, team keys, connection tokens and the
+   GitHub sign-in.
 5. **Edges between people.** A team member reaches only the Spaces their key
    covers. A web or phone AI app reaches only what the person allowed.
 6. **What an AI tool takes as instructions.** Text from outside is data. Only the
@@ -45,8 +46,8 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 | A program running under the person's own account that sets out to act as them | Out of scope, see below | |
 
 Person-only actions today include: deleting a page or memory permanently, accepting
-review cards, installing a skill from outside, turning an AI tool on or off, and
-stopping or reloading Web access. The daemon tells the person from an AI tool by a key file
+review cards, installing a skill from outside, turning an AI tool on or off,
+stopping or reloading Web access, and signing in to GitHub or out. The daemon tells the person from an AI tool by a key file
 made private to the person's account (on Windows it has its folder's access) (`crates/wenlan-core/src/person_key.rs`,
 `crates/wenlan-server/src/person_key.rs`); the CLI also needs a real terminal and
 no AI session around it.
@@ -133,7 +134,13 @@ finding; changing them is a product decision for the maintainer.
   On macOS and Linux the file is saved with owner-only permissions; on Windows
   it has its folder's access (`crates/wenlan-core/src/config.rs`).
 - On Windows, the key file's protection is its folder's
-  (`crates/wenlan-core/src/person_key.rs`).
+  (`crates/wenlan-core/src/person_key.rs`). The GitHub sign-in is
+  protected the same way, and is refused when the data folder is outside the
+  person's profile (`crates/wenlan-core/src/github_sign_in.rs`).
+- Signing out of GitHub deletes the sign-in here but cannot end it at GitHub,
+  which takes that only from an app with a secret. The person ends it at once by
+  removing Wenlan on GitHub. Otherwise the access ends within eight hours; a copy
+  of the file made before signing out could be renewed for up to half a year.
 - Skills a teammate shares are placed for AI tools without a review step, after
   checks that refuse scripts, hidden characters and keys (`docs/team-server.md`).
 - The install script checks the download against a checksum from the same

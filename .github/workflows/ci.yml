@@ -689,6 +689,8 @@ jobs:
               # Saving the Claude sign-in for GitHub runs `claude setup-token`
               # under a pty, which is `cfg(unix)`.
               - 'crates/wenlan-core/src/repo_wiki_github.rs'
+              # The saved sign-in's file rights are checked on Unix only.
+              - 'crates/wenlan-core/src/github_sign_in_test.rs'
               # The repair cases that drive a real repair are gated
               # `cfg_attr(not(unix), ignore)` to match the entry point's own
               # refusal, so they now carry a platform route and must schedule
@@ -928,6 +930,8 @@ jobs:
               # Saving the Claude sign-in for GitHub runs `claude setup-token`
               # under a pty, which is `cfg(unix)`.
               - 'crates/wenlan-core/src/repo_wiki_github.rs'
+              # The saved sign-in's file rights are checked on Unix only.
+              - 'crates/wenlan-core/src/github_sign_in_test.rs'
               # `gh.exe` is looked up by name on Windows.
               - 'crates/wenlan-core/src/repo_wiki.rs'
               # The repair cases that drive a real repair are gated
