@@ -84,13 +84,30 @@ async function nav(page, label) {
 // Errors never carry the one-time pass.
 const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "pass=…").split("\n")[0].slice(0, 200);
 
+// The newest headless Chromium in Playwright's folder. Installing Playwright in another
+// project can remove the version pinned here, and a night without screens finds nothing.
+function anotherBrowser() {
+  const root = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  if (!root || !fs.existsSync(root)) return undefined;
+  const build = (d) => Number(d.split("-").pop());
+  for (const dir of fs.readdirSync(root).filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => build(b) - build(a))) {
+    for (const sub of fs.readdirSync(path.join(root, dir))) {
+      for (const name of ["chrome-headless-shell", "headless_shell"]) {
+        const exe = path.join(root, dir, sub, name);
+        if (fs.existsSync(exe)) return exe;
+      }
+    }
+  }
+  return undefined;
+}
+
 (async () => {
   const url = process.env.PRODUCT_CHECK_URL;
   const shots = arg("--shots");
   const pages = (arg("--pages") || "").split("\n").filter(Boolean);
   if (shots) fs.mkdirSync(shots, { recursive: true });
   // PRODUCT_CHECK_BROWSER names a Chromium to use when Playwright's own is not installed.
-  const exe = process.env.PRODUCT_CHECK_BROWSER;
+  const exe = process.env.PRODUCT_CHECK_BROWSER || (fs.existsSync(chromium.executablePath()) ? undefined : anotherBrowser());
   let browser;
   try {
     browser = await chromium.launch(exe ? { executablePath: exe } : {});
