@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import { docsTree, openDocsFolder, openMore, openSection, showWikiFolders } from "./helpers/wikiWorkspace";
+import { docsTree, openDocsFolder, openMore, openSection, openWikiNote, showWikiFolders } from "./helpers/wikiWorkspace";
 import { expectEditorSource } from "./helpers/markdownEditor";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
@@ -51,6 +51,7 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
   await page.locator(".notes-rail-nav").getByRole("button",{name:"Fixture architecture",exact:true}).first().click();
   await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
   await openDocsFolder(page,"Empty");
+  await tree.getByRole("button",{name:"Empty",exact:true}).hover();
   await tree.getByRole("button",{name:"More actions for Empty",exact:true}).click();
   await page.getByRole("menuitem",{name:"New folder inside",exact:true}).click();
   await expect(tree.getByRole("textbox",{name:copy.folderName,exact:true})).toBeFocused();
@@ -137,7 +138,7 @@ test("old daemon keeps every page available and disables unsupported folder oper
   await expect(sidebar.getByRole("button",{name:"Work",exact:true})).toHaveCount(0);
   await openMore(sidebar);
   await expect(sidebar.getByRole("button",{name:/Open Independent research/})).toBeVisible();
-  await sidebar.getByRole("button",{name:/Open Fixture architecture/}).click();
+  await openWikiNote(page,"Fixture architecture");
   await page.getByRole("button",{name:"Page actions",exact:true}).click();
   await page.getByRole("menuitem",{name:"Move to folder",exact:true}).click();
   const dialog = page.getByRole("dialog",{name:"Move to folder",exact:true});

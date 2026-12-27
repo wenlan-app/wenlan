@@ -1438,18 +1438,20 @@ and wait for evidence that people need them.
   at the bottom. Everything on it follows the switch. The order never changes.
   Rules and Skills keep their rows even when empty and never show totals. A dot
   shows on Activity only when something waits for the person. An open page or
-  Space lights its own row.
+  Space lights its own row; a page kept in Rules or Skills lights that row.
   Pages (頁面) is the one list of Spaces, folders and pages; there is no second
   column. A Space and its folder are one row, with the planet; a folder in no
-  Space is a row beside them, with the folder. Each opens in place to the
-  folders and pages inside, the open ones stay open after a refresh, and a
+  Space is a row beside them, with the folder. Where Spaces keep no folders of
+  their own, a Space's row holds its pages that lie in no folder. Each opens in
+  place to the folders and pages inside, the open ones stay open after a refresh, and a
   Space's name also opens the Space. Until the person moves a row, the list
   holds the most used Spaces and folders that fit the window, A to Z; which
   ones change only when the app opens again or the window's height changes. The
   last row, More, has their number and opens in place: the other Spaces and
-  folders, a filter, pages in no folder, Archived pages when there are any, and
-  All Spaces. When everything fits, pages in no folder stand in the list. The
-  folders Rules and Skills keep have no row here: their own rows are above.
+  folders, a filter over the whole list, the pages in no row, Archived pages
+  when there are any, and All Spaces. When everything fits, the pages in no row
+  stand in the list. The folders Rules and Skills keep have no row here: their
+  own rows are above.
   The person's own order: dragging a Space or folder shows a line between two
   rows, and it lands there; only a page goes into a folder. A drop on More, or
   "Move to More", puts a row away, and dragging it out, or "Move out of More",

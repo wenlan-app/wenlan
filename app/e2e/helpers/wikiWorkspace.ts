@@ -110,6 +110,8 @@ async function findTreePage(page: Page, title: string): Promise<Locator | null> 
   await openMore(tree);
   const closed = tree.locator('.notes-inventory-disclosure[aria-expanded="false"]');
   while (await closed.count()) await closed.first().click();
+  // A page just renamed or moved is listed once the list has been read again.
+  await note.first().waitFor({ state: "attached", timeout: 1_000 }).catch(() => undefined);
   return await note.count() ? note.first() : null;
 }
 

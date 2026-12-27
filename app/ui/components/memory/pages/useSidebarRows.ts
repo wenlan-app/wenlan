@@ -7,7 +7,7 @@ import { getSidebarOrder, setSidebarOrder, type KnowledgeFolder, type Page, type
 import { readRecentPageHistory } from "../../../lib/recentPages";
 import { readRecentSpaceHistory } from "../../../lib/recentSpaces";
 import { pageFolderPath } from "./pageInventory";
-import { arrangeInside, arrangeRows, followFolderInOrder, moveInside, moveRow, NO_SIDEBAR_ORDER, rankRows, rowHolding, sidebarRows, type RowTarget, type SidebarRow } from "./sidebarRows";
+import { folderlessSpaces, arrangeInside, arrangeRows, followFolderInOrder, moveInside, moveRow, NO_SIDEBAR_ORDER, rankRows, rowHolding, sidebarRows, type RowTarget, type SidebarRow } from "./sidebarRows";
 
 export const SIDEBAR_ORDER_QUERY_KEY = ["sidebar-order"] as const;
 /** Even a short window lists a few rows; the sidebar then scrolls. */
@@ -28,7 +28,8 @@ const readOrder = async () => { await saving; return getSidebarOrder(); };
 
 function rank(rows: readonly SidebarRow[], pages: readonly Page[]): readonly string[] {
   const count = (keys: Iterable<string | undefined>) => { const counts = new Map<string, number>(); for (const key of keys) if (key) counts.set(key, (counts.get(key) ?? 0) + 1); return counts; };
-  const rowOf = new Map(pages.map(page => [page.id, rowHolding(rows, pageFolderPath(page))?.key]));
+  const bare = folderlessSpaces(rows);
+  const rowOf = new Map(pages.map(page => [page.id, (rowHolding(rows, pageFolderPath(page)) ?? bare.get(page.space ?? ""))?.key]));
   const opened = count(readRecentPageHistory().entries.map(entry => rowOf.get(entry.id)));
   const visited = new Set(readRecentSpaceHistory().entries.map(entry => entry.id));
   const held = count(rowOf.values());
@@ -44,8 +45,8 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
   /** The folders this side shows, at any depth. */
   readonly folders: readonly KnowledgeFolder[];
   readonly pages: readonly Page[];
-  /** How many pages lie in no folder. */
-  readonly loose: number;
+  /** The pages that lie in no folder. */
+  readonly loose: readonly Page[];
   /** Everything the list and the sections above it are made of has answered. */
   readonly ready: boolean;
   readonly listRef: RefObject<HTMLElement | null>;
@@ -60,6 +61,7 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
     const direct = new Set(pages.map(pageFolderPath));
     return sidebarRows(spaces, folders, path => direct.has(path));
   }, [spaces, folders, pages]);
+  const bareSpaces = useMemo(() => folderlessSpaces(rows), [rows]);
   const rowFolders = useMemo(() => new Set(rows.flatMap(row => row.folder?.path ?? [])), [rows]);
   const ranking = useMemo(() => {
     if (!settled) return [];
@@ -93,7 +95,7 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
 
   const arranged = useMemo(() => arrangeRows(rows, order, ranking, room), [rows, order, ranking, room]);
   // Pages in no folder wait under More, unless all of it fits or there is nothing else to list.
-  const looseShown = rows.length === 0 || rows.length + loose <= room;
+  const looseShown = rows.length === 0 || rows.length + loose.filter(page => !bareSpaces.has(page.space ?? "")).length <= room;
 
   const spaceNames = spaces.map(space => space.name).join("\n");
   const knownNames = useRef(spaceNames);
@@ -118,10 +120,13 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
   };
   return {
     settled,
+    all: rows,
     ...arranged,
     /** A folder with a row of its own in the list is not listed inside another. */
     hasRow: (path: string) => rowFolders.has(path),
     rowHolding: (path: string | null) => rowHolding(rows, path),
+    /** The Space with no folder of its own a page in no folder belongs to: it stands in that row. */
+    bareSpaceOf: (page: Page) => bareSpaces.get(page.space ?? ""),
     looseShown,
     /** False while the saved order could not be read: a move would overwrite it. */
     canArrange: enabled && saved.isSuccess,

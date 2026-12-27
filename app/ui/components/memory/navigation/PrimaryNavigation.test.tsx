@@ -90,6 +90,14 @@ describe("PrimaryNavigation", () => {
     expect(screen.queryByText(/^(Starred|Recent|Spaces)$/)).toBeNull();
   });
 
+  it("UX-FIND-4: a page kept in Rules lights the Rules row, which has no folder in the list of pages", () => {
+    const navigation = (active: "rules" | "pages") => <PrimaryNavigation {...SECTIONS} newSidebar active={active} activePinnedPageId="p1" labels={labels} onNavigateSpaces={vi.fn()} />;
+    const { rerender } = render(navigation("rules"));
+    expect(screen.getByRole("button", { current: "page" })).toHaveAccessibleName(labels.rules);
+    rerender(navigation("pages"));
+    expect(screen.queryByRole("button", { current: "page" })).toBeNull();
+  });
+
   it("UX-FIND-4: Recent leaves out pages open in a tab, but keeps the row just clicked until the person moves on", async () => {
     const open = vi.fn();
     const navigation = (current: string | null, titles: string[], tabs: string[]) => (

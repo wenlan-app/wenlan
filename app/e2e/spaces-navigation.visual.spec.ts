@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openSpaceEntity } from "./helpers/spaceEntity";
 import { openTopicContext } from "./helpers/topicTools";
+import { openWikiNote } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { renderedContrast } from "./helpers/renderedContrast";
 
@@ -53,12 +54,10 @@ async function assertRedesignedSurface(page: Page, name: string): Promise<boolea
   expect(overflow.main).toBeLessThanOrEqual(1);
   if (wikiLibrary) {
     const reading=page.locator(".wiki-workspace-reading");
-    await expect(reading.getByRole("heading", { level: 1, name: /^(Open a page|Pages)$/ })).toBeVisible();
+    await expect(reading.getByRole("heading", { level: 1, name: "Fixture architecture", exact: true })).toBeVisible();
     await expect(reading.locator(".asset-card, .wiki-table, .wiki-folder-lenses")).toHaveCount(0);
-    // The pages are listed once: in the sidebar, or in the main area while the sidebar is away.
-    await expect(page.locator(".wiki-workspace-directory")).toHaveCount(0);
-    const listedInSidebar = await page.locator(".notes-workspace-sidebar .wiki-sidebar-directory").isVisible();
-    await expect(reading.locator(".section-list")).toHaveCount(listedInSidebar && viewport.width >= 900 ? 0 : 1);
+    // The pages are listed once, in the sidebar.
+    await expect(page.locator(".wiki-workspace-directory, .section-list")).toHaveCount(0);
     const control=page.locator(".note-tab-create");
     await expect(control).toBeVisible();
     const box=await control.evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height,width:r.width};});
@@ -233,7 +232,7 @@ async function openSpaces(page: Page): Promise<void> {
 
 async function openWiki(page: Page): Promise<void> {
   await openSidebar(page);
-  await openPrimaryDestination(page, "Docs");
+  await openWikiNote(page, "Fixture architecture");
 }
 
 async function captureFourSurfaces(page: Page, label: string): Promise<void> {

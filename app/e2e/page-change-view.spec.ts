@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
+import { openWikiNote } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 
@@ -61,9 +62,9 @@ async function openChange(page: Page, theme: "light" | "dark", width: number, te
     };
   }, { ...texts, at });
   await page.goto("/");
-  // Home leads to every page: listed in the sidebar, or in the main area while the sidebar is away.
+  // The page is opened from the sidebar, which is brought back first where the window hides it.
   await page.getByRole("button", { name: "All pages", exact: true }).click();
-  await page.getByRole("button", { name: "Open History semantics", exact: true }).click();
+  await openWikiNote(page, "History semantics");
   await page.getByRole("button", { name: "See what changed", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();

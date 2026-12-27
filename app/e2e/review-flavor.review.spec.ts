@@ -132,7 +132,7 @@ test("proves Review identity and exercises Wiki Page mutations", async ({ page }
   await page.getByRole("button", { name: "Page actions" }).click();
   await page.getByRole("menuitem", { name: "Delete page" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete page", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Open a page", exact: true })).toBeVisible();
   expect(await findWikiNote(page, "Fixture architecture")).toBeNull();
   expect(await storedReviewPage(page, "page-architecture")).toBeNull();
 
