@@ -4546,7 +4546,7 @@ const en = {
     steepModeOnDemand: "On demand",
     steepModeOnDemandHint: "When your AI tool saves or writes into Wenlan, it steeps as it goes. No command needed. To finish the rest at once, type {{command}}",
     pagesInChatTitle: "Chats keep pages up to date",
-    pagesInChatDescription: "Before answering your first request, Claude Code or Codex corrects sentences that a newer decision made wrong, and tells you in one line. Claude Code also writes new pages. The pages they check go to Anthropic or OpenAI.",
+    pagesInChatDescription: "Before its first answer, Claude Code or Codex corrects sentences a newer decision made wrong and tells you. Claude Code also writes new pages. The pages they check go to Anthropic or OpenAI.",
     pagesInChatBesideTitle: "Let chats correct pages",
     pagesInChatBesideDescription: "When a newer decision makes a sentence wrong, your next Claude Code or Codex chat corrects it. The pages it checks then go to Anthropic or OpenAI.",
     steepCheckNote: "In On demand, new sentences are checked against their source when Steep runs. Until then, they say “source not checked yet”.",
