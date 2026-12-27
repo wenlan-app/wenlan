@@ -522,10 +522,10 @@ and wait for evidence that people need them.
   `ux_hand_10: beside a model of their own, chats correct pages only once switched on, and the screen says where the text goes`.
   選擇："Add a switch, off at first"（2026-12-26 23:22Z，問題：May Claude Code and Codex correct pages when the background AI runs on-device?）；原文："Off by default for the users but on for me"（2026-12-26 23:22Z）
 - **UX-HAND-11** `shipped` With automatic Steep on, Settings says that Wenlan
-  sends your Claude Code and Codex chats and memories to Anthropic or OpenAI,
-  whatever AI is chosen for everyday work and pages. No screen says that
-  everything stays on this computer while that is so. Test
-  `UX-HAND-11: says chats and memories leave even when every job runs on this computer`.
+  can send your Claude Code and Codex chats and memories, and some of your
+  pages, to Anthropic or OpenAI, whatever AI is chosen for everyday work and
+  pages. It never says that everything stays on this computer. Test
+  `UX-HAND-11: says chats, memories and pages can leave even when every job runs on this computer`.
 
 ## Home
 
