@@ -249,6 +249,60 @@ fn both_sides_changed_keeps_the_vault() {
 }
 
 #[test]
+fn a_note_git_left_a_conflict_in_waits_until_it_is_settled() {
+    let s = setup();
+    s.put_vault("plan.md", "Launch in March.\n");
+    s.pass();
+
+    let conflict = "<<<<<<< HEAD\nLaunch in April.\n=======\nLaunch in May.\n>>>>>>> laptop\n";
+    s.put_vault("plan.md", conflict);
+    s.put_vault("new.md", conflict);
+    s.put_wiki("plan.md", "Launch in March, says Wenlan.\n");
+    s.pass();
+    assert_eq!(
+        std::fs::read_to_string(s.wiki("plan.md")).unwrap(),
+        "Launch in March, says Wenlan.\n"
+    );
+    assert!(!s.wiki("new.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(s.vault.join("plan.md")).unwrap(),
+        conflict,
+        "the conflict is the person's to settle"
+    );
+
+    s.put_vault("plan.md", "Launch in May.\n");
+    let example = format!("How a conflict looks:\n```\n{conflict}```\n");
+    s.put_vault("new.md", &example);
+    s.pass();
+    assert_eq!(
+        std::fs::read_to_string(s.wiki("plan.md")).unwrap(),
+        "Launch in May.\n"
+    );
+    assert_eq!(std::fs::read_to_string(s.wiki("new.md")).unwrap(), example);
+}
+
+#[test]
+fn a_git_conflict_is_told_from_an_example_of_one() {
+    let conflict = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> laptop\n";
+    let real = [
+        conflict.replace('\n', "\r\n"),
+        // Around the line that opens a code block.
+        "<<<<<<< HEAD\n```sh\n=======\n```bash\n>>>>>>> laptop\nls\n```\n".to_string(),
+        format!("```\n{conflict}```\n\n{conflict}"),
+    ];
+    for text in real {
+        assert!(has_git_conflict(text.as_bytes()), "{text}");
+    }
+    let not = [
+        format!("````\n```\n{conflict}```\n````\n"),
+        "A heading\n=======\n".to_string(),
+    ];
+    for text in not {
+        assert!(!has_git_conflict(text.as_bytes()), "{text}");
+    }
+}
+
+#[test]
 fn a_note_renamed_in_obsidian_keeps_its_page() {
     let s = setup();
     s.put_vault("a.md", NOTE);

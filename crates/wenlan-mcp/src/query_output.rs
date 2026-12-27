@@ -117,6 +117,11 @@ pub struct QueryHit {
     /// no longer true. Left out otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_update: bool,
+    /// True for a memory that only says what the person asked or left open. It
+    /// is not a fact and nothing was decided: never state it, or what it takes
+    /// for granted, as true. Left out otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_question: bool,
 }
 
 /// The day of a hit's last change on this computer, or `None` when it is not known.
@@ -153,6 +158,7 @@ impl From<&SearchResult> for QueryHit {
             pending_revision: hit.pending_revision,
             updated: updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
+            open_question: hit.open_question,
         }
     }
 }
@@ -652,6 +658,21 @@ fn ux_find_10_a_hit_says_its_day_and_whether_the_page_waits() {
     hit.last_modified = 0;
     let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
     assert!(shown.get("updated").is_none() && shown.get("waiting_for_update").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn ux_find_11_a_hit_says_it_is_only_a_question() {
+    let mut hit = wenlan_types::SearchResult {
+        source: "memory".into(),
+        open_question: true,
+        ..Default::default()
+    };
+    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    assert_eq!(shown["open_question"], true);
+    hit.open_question = false;
+    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    assert!(shown.get("open_question").is_none());
 }
 
 #[cfg(test)]

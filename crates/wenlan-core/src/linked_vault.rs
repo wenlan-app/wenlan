@@ -31,7 +31,9 @@
 //! - Changes that differ only in blank lines between the frontmatter and the
 //!   text, or at the end, are not copied to the vault.
 //! - A note that is there but cannot be read, such as one iCloud keeps only
-//!   online, is left alone on both sides until it can be read again.
+//!   online, is left alone on both sides until it can be read again. So is one
+//!   Git left its conflict marks in: its page stays as it is until the person
+//!   has settled the conflict in the vault.
 //! - Many notes gone at once, or every note of a small vault (a disconnected
 //!   drive, a sync app halfway through), deletes none of them. Each stays held
 //!   until it is back on both sides or is edited or deleted on the other one.
@@ -314,6 +316,10 @@ pub(crate) fn bridge_pass_at(
     let mut vault_seen: HashMap<String, Seen> = HashMap::new();
     for rel in &vault_files {
         match read_seen(&vault.join(rel)) {
+            Ok(Some(seen)) if has_git_conflict(&seen.bytes) => {
+                log::info!("[linked-vault] {rel} waits: Git left a conflict in it");
+                unreadable.insert(rel.clone());
+            }
             Ok(Some(seen)) => {
                 vault_seen.insert(rel.clone(), seen);
             }
@@ -1022,6 +1028,50 @@ fn rename_within(root: &Path, old: &str, new: &str) -> Result<(), WenlanError> {
     }
     std::fs::rename(root.join(old), to)?;
     Ok(())
+}
+
+/// Whether Git left a conflict in the note: its three marks, in order, each at
+/// the start of a line. All three inside one code block are read as the note's
+/// own example.
+fn has_git_conflict(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    // The fence of the code block the line is in, and how many blocks so far.
+    let mut open: Option<(char, usize)> = None;
+    let mut blocks = 0;
+    // The block each mark of the conflict read so far is in.
+    let mut marks: Vec<Option<usize>> = Vec::new();
+    for line in text.lines().map(str::trim_end) {
+        let here = open.map(|_| blocks);
+        if line.starts_with("<<<<<<< ") {
+            marks = vec![here];
+        } else if line == "=======" && marks.len() == 1 {
+            marks.push(here);
+        } else if line.starts_with(">>>>>>> ") && marks.len() == 2 {
+            if here.is_none() || marks.iter().any(|mark| *mark != here) {
+                return true;
+            }
+            marks.clear();
+        }
+        let start = line.trim_start();
+        let Some(mark) = start.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+            continue;
+        };
+        let after = start.trim_start_matches(mark);
+        let length = start.len() - after.len();
+        match open {
+            Some((fence, at_least)) if mark == fence && length >= at_least && after.is_empty() => {
+                open = None;
+            }
+            None if length >= 3 && !(mark == '`' && after.contains('`')) => {
+                open = Some((mark, length));
+                blocks += 1;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn read_seen(path: &Path) -> Result<Option<Seen>, WenlanError> {

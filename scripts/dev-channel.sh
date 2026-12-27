@@ -26,7 +26,7 @@
 #                                       check on the last release and on main's
 #                                       build, in the background
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
-#                                       with the last release (about an hour;
+#                                       with the last release (about an hour and a half;
 #                                       not from midnight until the nightly one ends)
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
@@ -1424,7 +1424,7 @@ cmd_nightly_check() {
   grep -q -- '--judge)' "$check" && web+=(--judge)
   limited 60 git -C "$SRC" fetch --quiet --tags origin main || true
   if last_release "$out/last"; then
-    # An hour and a half at most (it takes about 25 minutes, 45 with #2061), so that a hang can't cost main its
+    # An hour and a half at most (it takes about 45 minutes), so that a hang can't cost main its
     # check. A check that did not finish is no comparison: its missing lines would
     # hide the ones that got worse.
     if limited 5400 /bin/bash "$check" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" >"$out/last.log" 2>&1; then
