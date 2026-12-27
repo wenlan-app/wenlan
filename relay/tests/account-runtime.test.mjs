@@ -34,7 +34,8 @@ before(async () => {
   runtime = new Miniflare({ modules: true, script: bundle.outputFiles[0].text,
     compatibilityDate: '2026-09-08', compatibilityFlags: ['enable_request_signal'],
     host: '127.0.0.1', port: 0, d1Databases: ['ACCOUNTS'],
-    ratelimits: { CALLS: { namespace_id: '1001', simple: { limit: 60, period: 60 } } },
+    ratelimits: { CALLS: { namespace_id: '1001', simple: { limit: 60, period: 60 } },
+      SIGN_INS: { namespace_id: '1002', simple: { limit: 10, period: 60 } } },
     bindings: { GITHUB_CLIENT_ID: APP, GITHUB_CLIENT_SECRET: APP_SECRET },
     outboundService: async request => {
       asked.push(request.url);
@@ -54,6 +55,7 @@ before(async () => {
 after(() => runtime?.dispose());
 beforeEach(async () => {
   await database.prepare('DELETE FROM accounts').run();
+  await database.prepare('DELETE FROM ended').run();
   asked = [];
   github = { [ALEX_TOKEN]: { app: { client_id: APP }, user: ALEX }, ghu_sam: { app: { client_id: APP }, user: SAM } };
 });
@@ -105,7 +107,7 @@ test('the same computer signing in again is one computer, and its old session en
   const first = await signIn();
   const second = await signIn();
   assert.deepEqual(names(second.account), ['MacBook']);
-  assert.equal((await call('GET', 'account', { session: first.session })).status, 401);
+  assert.deepEqual(await call('GET', 'account', { session: first.session }), { status: 401, error: 'signed_out' });
   assert.equal((await call('GET', 'account', { session: second.session })).status, 200);
 });
 
@@ -122,25 +124,28 @@ test('a token GitHub does not know as made for Wenlan opens nothing', async () =
 
 test('neither the session nor the token is kept', async () => {
   const { session } = await signIn();
+  await signIn(ALEX_TOKEN, DESKTOP);
+  await call('DELETE', `devices/${DESKTOP}`, { session });
   const kept = [];
-  for (const table of ['accounts', 'identities', 'devices']) {
+  for (const table of ['accounts', 'identities', 'devices', 'ended']) {
     kept.push(...(await database.prepare(`SELECT * FROM ${table}`).all()).results);
   }
-  assert.equal(kept.length, 3);
+  assert.equal(kept.length, 4);
   assert(!JSON.stringify(kept).includes(session));
   assert(!JSON.stringify(kept).includes(ALEX_TOKEN));
 });
 
-test('a removed computer is signed out, and nobody removes another person\'s', async () => {
+test('a removed computer is told so, and nobody removes another person\'s', async () => {
   const laptop = await signIn();
   const desktop = await signIn(ALEX_TOKEN, DESKTOP, 'Windows PC');
   const sam = await signIn('ghu_sam', 'f'.repeat(32));
   assert.equal((await call('DELETE', `devices/${DESKTOP}`, { session: sam.session })).status, 404);
   const left = await call('DELETE', `devices/${DESKTOP}`, { session: laptop.session });
   assert.deepEqual(names(left), ['MacBook']);
-  assert.deepEqual(await call('GET', 'account', { session: desktop.session }), { status: 401, error: 'signed_out' });
+  assert.deepEqual(await call('GET', 'account', { session: desktop.session }), { status: 401, error: 'removed' });
+  assert.equal((await signIn(ALEX_TOKEN, DESKTOP, 'Windows PC')).status, 200, 'and may sign in again');
   assert.equal((await call('POST', 'sign-out', { session: laptop.session })).status, 204);
-  assert.equal((await call('GET', 'account', { session: laptop.session })).status, 401);
+  assert.deepEqual(await call('GET', 'account', { session: laptop.session }), { status: 401, error: 'signed_out' });
   assert.equal((await call('GET', 'account', { session: sam.session })).status, 200);
 });
 
@@ -152,7 +157,7 @@ test('a session ends after 180 days without use, and use keeps it', async () => 
   const { seen_at } = await database.prepare('SELECT seen_at FROM devices').first();
   assert(seen_at > Date.now() - 60_000);
   await seen(181);
-  assert.equal((await call('GET', 'account', { session })).status, 401);
+  assert.deepEqual(await call('GET', 'account', { session }), { status: 401, error: 'signed_out' });
   assert.deepEqual(names((await signIn(ALEX_TOKEN, DESKTOP, 'Windows PC')).account), ['Windows PC']);
 });
 
@@ -174,11 +179,14 @@ test('a sign-in belongs to one account, and the last one stays', async () => {
   assert.deepEqual(left.sign_ins, [{ provider: 'google', login: 'alex@example.com' }]);
 });
 
-test('deleting the account leaves nothing', async () => {
+test('deleting the account leaves nothing, and every computer is told', async () => {
   const alex = await signIn();
+  const desktop = await signIn(ALEX_TOKEN, DESKTOP);
   const sam = await signIn('ghu_sam');
   assert.equal((await call('DELETE', 'account', { session: alex.session })).status, 204);
-  assert.equal((await call('GET', 'account', { session: alex.session })).status, 401);
+  for (const { session } of [alex, desktop]) {
+    assert.deepEqual(await call('GET', 'account', { session }), { status: 401, error: 'removed' });
+  }
   for (const table of ['accounts', 'identities', 'devices']) {
     assert.equal((await database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first()).n, 1, table);
   }
@@ -189,7 +197,7 @@ test('anything else is refused before GitHub is asked', async () => {
   const { session } = await signIn();
   asked = [];
   const body = { provider: 'github', token: ALEX_TOKEN, device_id: LAPTOP, device_name: 'MacBook' };
-  for (const wrong of [{ provider: 'gitlab' }, { token: 'two words' }, { token: 'x'.repeat(1025) },
+  for (const wrong of [{ provider: 'gitlab' }, { token: 'ghu_two words' }, { token: 'gho_other' }, { token: `ghu_${'x'.repeat(1025)}` },
     { device_id: 'short' }, { device_name: ' \u0007 ' }, { device_name: 7 }]) {
     assert.equal((await call('POST', 'sign-in', { body: { ...body, ...wrong } })).status, 400, JSON.stringify(wrong));
   }
@@ -213,4 +221,18 @@ test('one address that asks without end is told to wait', async () => {
   for (let i = 0; i < 70; i++) answers.push((await call('GET', 'account', { from: 'one-address' })).status);
   assert(answers.includes(429));
   assert.equal((await call('GET', 'account')).status, 401);
+});
+
+test('GitHub is asked only a few times a minute for one line, whatever address it uses', async () => {
+  const body = { provider: 'github', token: ALEX_TOKEN, device_id: LAPTOP, device_name: 'MacBook' };
+  asked = [];
+  const answers = [];
+  for (let i = 0; i < 25; i++) {
+    const from = i % 2 ? `2001:db8:0:7::${i.toString(16)}` : `2001:0db8:0000:0007:0:0:1:${i.toString(16)}`;
+    answers.push((await call('POST', 'sign-in', { body, from })).status);
+  }
+  assert(answers.includes(429));
+  // The limit is counted for a clock minute, which can turn meanwhile.
+  assert(asked.length <= 20, `${asked.length}`);
+  assert.equal((await call('POST', 'sign-in', { body, from: '2001:db8:0:8::1' })).status, 200);
 });

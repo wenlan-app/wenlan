@@ -1347,8 +1347,7 @@ See [Cloudflare rollback limits](https://developers.cloudflare.com/workers/versi
 `src/account/` is a second Worker, `wenlan-account`, with its own database. It
 is here to share this folder's tools and tests, and shares no data with the
 relay. It knows how a person signs in, where they keep their library, and which
-computers they use. It never gets a page, a memory, a rule, or a key to the
-person's files. **It is not live**: deploying it needs the maintainer's yes.
+computers they use. It never gets a page, a memory or a rule. **It is not live**: deploying it needs the maintainer's yes.
 
 | Call | Does |
 |---|---|
@@ -1359,8 +1358,13 @@ person's files. **It is not live**: deploying it needs the maintainer's yes.
 | `DELETE /v1/devices/{id}`, `POST /v1/sign-out` | signs another computer or this one out |
 | `DELETE /v1/account` | deletes all it knows about the person |
 
-A GitHub token is used for one question and not kept. Of a session, only its
-hash is kept; it ends after 180 days without use. Two sign-ins are never joined
+A GitHub token is used for one question and neither kept nor logged. For its
+eight hours it could open the repositories the person allowed, so whoever runs
+this service must be trusted with it. Of a session, only its hash is kept; it
+ends after 180 days without use. A session the person ended from another
+computer, or with the account, answers `removed`, and that computer stops
+syncing; any other one answers `signed_out`, and the computer signs in again.
+Cloudflare can bring back a deleted row for up to 30 days (D1 Time Travel). Two sign-ins are never joined
 because they share an email address.
 
 Going live, each step with the maintainer's yes: make the database

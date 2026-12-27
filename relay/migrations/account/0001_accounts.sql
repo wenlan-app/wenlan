@@ -25,3 +25,11 @@ CREATE TABLE devices (
   seen_at INTEGER NOT NULL,
   PRIMARY KEY (account_id, id)
 ) STRICT;
+
+-- Sessions the person ended on purpose, from another computer or with the
+-- account, so that the computer stops instead of signing in again. A hash that
+-- leads to nobody.
+CREATE TABLE ended (
+  session_hash TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+) STRICT;

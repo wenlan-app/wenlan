@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Wenlan account: who the person is, how they sign in, where they keep
-// their library, and which computers they use. It never gets a page, a memory,
-// a rule or a key to their files, and it is a Worker of its own, so it can
-// read nothing of the relay's and the relay nothing here.
+// their library, and which computers they use. It never gets a page, a memory
+// or a rule. The GitHub token it asks about once could open the repositories
+// the person allowed, so it is neither kept nor logged. It is a Worker of its
+// own: it can read nothing of the relay's and the relay nothing here.
 import { boundedRequest, failure, HttpFailure, jsonObject } from '../requests.ts';
 import { validSecret } from '../secrets.ts';
 import { githubIdentity, type GithubApp, type Identity } from './github.ts';
@@ -10,8 +11,11 @@ import { Accounts, type Here } from './store.ts';
 
 export interface AccountEnv extends GithubApp {
   ACCOUNTS: D1Database;
-  CALLS: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  CALLS: Limit;
+  /** For the calls that ask GitHub, which counts them all as Wenlan's. */
+  SIGN_INS: Limit;
 }
+interface Limit { limit(options: { key: string }): Promise<{ success: boolean }> }
 
 const BODY_LIMIT = 8 * 1024;
 const NO_STORE = { headers: { 'cache-control': 'no-store' } };
@@ -20,8 +24,11 @@ const done = () => new Response(null, { status: 204, ...NO_STORE });
 export default {
   async fetch(request: Request, env: AccountEnv): Promise<Response> {
     try {
-      const from = request.headers.get('cf-connecting-ip') ?? 'unknown';
-      if (!(await env.CALLS.limit({ key: from })).success) return failure(429, 'too_many');
+      const from = network(request.headers.get('cf-connecting-ip') ?? 'unknown');
+      const asksGithub = request.method === 'POST' && /^\/v1\/(sign-in|identities)$/.test(new URL(request.url).pathname);
+      for (const limit of asksGithub ? [env.CALLS, env.SIGN_INS] : [env.CALLS]) {
+        if (!(await limit.limit({ key: from })).success) return failure(429, 'too_many');
+      }
       return await handle(await boundedRequest(request, BODY_LIMIT), env);
     } catch (error) {
       if (error instanceof HttpFailure) return failure(error.status, error.message);
@@ -31,6 +38,18 @@ export default {
     }
   },
 };
+
+/** Where a call comes from. One IPv6 line has 2^64 addresses to call from, so
+ * the line counts and not the address. */
+function network(address: string): string {
+  if (!address.includes(':')) return address;
+  const [left, right] = address.split('::');
+  const start = left ? left.split(':') : [];
+  const end = right ? right.split(':') : [];
+  const groups = right === undefined ? start
+    : [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end];
+  return groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':');
+}
 
 async function handle(request: Request, env: AccountEnv): Promise<Response> {
   // Wenlan on a computer calls this, never a web page.
@@ -56,7 +75,7 @@ async function handle(request: Request, env: AccountEnv): Promise<Response> {
       await accounts.remove(here);
       return done();
     case 'POST /v1/sign-out':
-      await accounts.signOut(here, here.device);
+      await accounts.signOut(here);
       return done();
     case 'PUT /v1/library':
       await accounts.setLibrary(here, library((await jsonObject(request)).library));
@@ -70,7 +89,7 @@ async function handle(request: Request, env: AccountEnv): Promise<Response> {
   const [, kind, name] = /^\/v1\/(identities|devices)\/([A-Za-z0-9_-]{1,128})$/.exec(pathname) ?? [];
   if (method !== 'DELETE' || !kind) throw new HttpFailure(404, 'not_found');
   if (kind === 'devices') {
-    if (!await accounts.signOut(here, name)) throw new HttpFailure(404, 'not_found');
+    if (!await accounts.removeDevice(here, name)) throw new HttpFailure(404, 'not_found');
   } else if (!await accounts.removeIdentity(here, name)) {
     throw new HttpFailure(409, 'last_sign_in');
   }
@@ -79,14 +98,14 @@ async function handle(request: Request, env: AccountEnv): Promise<Response> {
 
 async function signedIn(request: Request, accounts: Accounts): Promise<Here> {
   const [, session] = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '') ?? [];
-  const here = validSecret(session) ? await accounts.whoIs(session) : null;
-  if (!here) throw new HttpFailure(401, 'signed_out');
+  const here = validSecret(session) ? await accounts.whoIs(session) : 'signed_out';
+  if (typeof here === 'string') throw new HttpFailure(401, here);
   return here;
 }
 
 async function identity(env: AccountEnv, body: Record<string, unknown>): Promise<Identity> {
   const { provider, token } = body;
-  if (provider !== 'github' || typeof token !== 'string' || !/^[\x21-\x7e]{1,1024}$/.test(token)) {
+  if (provider !== 'github' || typeof token !== 'string' || !/^ghu_[A-Za-z0-9_]{1,1020}$/.test(token)) {
     throw new HttpFailure(400, 'invalid');
   }
   return githubIdentity(env, token);

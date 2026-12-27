@@ -31,6 +31,14 @@ namespace_id = "1001"
 limit = 60
 period = 60
 
+[[ratelimits]]
+name = "SIGN_INS"
+namespace_id = "1002"
+
+[ratelimits.simple]
+limit = 10
+period = 60
+
 # Only what the service writes itself, never a request's address or headers.
 [observability]
 enabled = true

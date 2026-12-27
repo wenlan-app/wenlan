@@ -10,6 +10,9 @@ const MOST_DEVICES = 50;
 
 /** The computer a request comes from. */
 export interface Here { account: string; device: string }
+/** Why a session opens nothing: the person ended it on purpose, or it is old,
+ * replaced or never was one. Only the first is a reason to stop syncing. */
+export type Over = 'removed' | 'signed_out';
 
 export interface AccountView {
   sign_ins: { provider: string; login: string }[];
@@ -46,13 +49,17 @@ export class Accounts {
     return { session, here: { account: results[2].results[0].account_id, device: device.id } };
   }
 
-  /** Whose session this is, or null once it ended. */
-  async whoIs(session: string): Promise<Here | null> {
+  /** Whose session this is, or why it is nobody's. */
+  async whoIs(session: string): Promise<Here | Over> {
+    const hash = await hashSecret(session);
     const found = await this.db.prepare(
       'SELECT account_id, id, seen_at FROM devices WHERE session_hash = ?1 AND seen_at > ?2')
-      .bind(await hashSecret(session), this.now - SESSION_MS)
+      .bind(hash, this.now - SESSION_MS)
       .first<{ account_id: string; id: string; seen_at: number }>();
-    if (!found) return null;
+    if (!found) {
+      const ended = await this.db.prepare('SELECT 1 FROM ended WHERE session_hash = ?1').bind(hash).first();
+      return ended ? 'removed' : 'signed_out';
+    }
     if (found.seen_at < this.now - DAY_MS) {
       await this.db.prepare('UPDATE devices SET seen_at = ?3 WHERE account_id = ?1 AND id = ?2')
         .bind(found.account_id, found.id, this.now).run();
@@ -99,13 +106,31 @@ export class Accounts {
     await this.changed('UPDATE accounts SET library = ?2 WHERE id = ?1', here.account, library);
   }
 
-  async signOut(here: Here, device: string): Promise<boolean> {
-    return this.changed('DELETE FROM devices WHERE account_id = ?1 AND id = ?2', here.account, device);
+  async signOut(here: Here): Promise<void> {
+    await this.changed('DELETE FROM devices WHERE account_id = ?1 AND id = ?2', here.account, here.device);
   }
 
-  /** The rest goes with it: see the tables. */
+  /** Sign a computer out from another one, which it is told. */
+  async removeDevice(here: Here, device: string): Promise<boolean> {
+    return this.end('devices WHERE account_id = ?1 AND id = ?2', 'devices WHERE account_id = ?1 AND id = ?2',
+      here.account, device);
+  }
+
+  /** The rest goes with it: see the tables. Every computer is told. */
   async remove(here: Here): Promise<void> {
-    await this.changed('DELETE FROM accounts WHERE id = ?1', here.account);
+    await this.end('devices WHERE account_id = ?1', 'accounts WHERE id = ?1', here.account);
+  }
+
+  /** Delete `what`, and remember the sessions of `whose` as ended on purpose
+   * for as long as one could have lasted. */
+  private async end(whose: string, what: string, ...values: string[]): Promise<boolean> {
+    const [, , deleted] = await this.db.batch([
+      this.db.prepare('DELETE FROM ended WHERE at <= ?1').bind(this.now - SESSION_MS),
+      this.db.prepare(`INSERT OR IGNORE INTO ended (session_hash, at) SELECT session_hash, ${this.now} FROM ${whose}`)
+        .bind(...values),
+      this.db.prepare(`DELETE FROM ${what}`).bind(...values),
+    ]);
+    return deleted.meta.changes > 0;
   }
 
   private async changed(sql: string, ...values: (string | null)[]): Promise<boolean> {
