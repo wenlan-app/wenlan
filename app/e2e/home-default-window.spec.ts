@@ -173,7 +173,6 @@ test("the Space review action opens Review and Back returns to the Space", async
   await expect(page.getByTestId("wiki-page-updates")).toHaveCount(0);
   await expect(page.getByTestId("wiki-context-rail")).toHaveCount(0);
 
-  const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
   await openPrimaryDestination(page, "Docs");
 
   await expect(page.getByRole("button", { name: "Review page changes" })).toHaveCount(0);
@@ -206,7 +205,6 @@ test("review opens from Activity and Back returns to Activity", async ({ page })
   await expect(page.getByTestId("wiki-page-updates")).toHaveCount(0);
   await expect(page.getByTestId("wiki-context-rail")).toHaveCount(0);
 
-  const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
   await openPrimaryDestination(page, "Docs");
 
   await expect(page.getByRole("button", { name: "Review page changes" })).toHaveCount(0);

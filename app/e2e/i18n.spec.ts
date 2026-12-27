@@ -23,7 +23,6 @@ const localeCases: Record<Exclude<AppLocale, "en">, {
     navigation: "主导航",
     activity: "活动",
     action: "动作",
-    spaces: "空间",
     actionLabels: [
       "跳过页面更新",
       "新增观察",
@@ -36,7 +35,6 @@ const localeCases: Record<Exclude<AppLocale, "en">, {
     navigation: "主要導覽",
     activity: "活動",
     action: "動作",
-    spaces: "空間",
     actionLabels: [
       "略過頁面更新",
       "新增觀察",
