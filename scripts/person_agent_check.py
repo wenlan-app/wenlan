@@ -5,7 +5,7 @@ docs/DESIGN.md, "Person and agent", says a person sets the intent, judges, and
 OKs what deletes, publishes or gives access; everything else is the agent's.
 This finds new questions, form fields and buttons in the diff and asks the PR
 description to name each file with one of the allowed reasons. It cannot tell
-whether a reason is true: the independent reviewer judges that
+whether a reason is true, or whether one line covers all a file adds: the independent reviewer judges that
 (docs/before-a-person-sees-it.md).
 
 Usage: person_agent_check.py <body.md> <files.json>
@@ -22,20 +22,21 @@ REASONS = ("intent", "judge", "permission", "look", "moved")
 UI = re.compile(r"^app/ui/(?!i18n/).*\.tsx?$")
 AGENT = re.compile(r"^crates/wenlan-mcp/src/.*\.rs$|(^|/)skills/.*SKILL\.md$|^plugin(-codex)?/hooks/")
 CLI = re.compile(r"^crates/wenlan-cli/src/.*\.rs$")
-NOT_SHIPPED = re.compile(r"\.test\.|(^|/)(tests?|__tests__)/|_tests?\.rs$|/test_|^\.claude/")
+NOT_SHIPPED = re.compile(r"\.test\.|(^|/)(tests?|__tests__)/|_tests?\.rs$|/test[_-]|^\.claude/")
+RUST_TESTS = re.compile(r"@@.*\bmod \w*tests?\b")
 
 # What puts a question or a field in front of a person.
 ASKS = {
     "ui": {
-        "a question": re.compile(r"\bconfirmAction\(|\bwindow\.confirm\(|<ConfirmActionButton\b"),
-        "a field": re.compile(r"<(?:input|textarea|select|Input|Select|TextArea|Toggle)\b"),
+        "a question": re.compile(r"\bconfirmAction\(|\bwindow\.confirm\(|<(?:ConfirmActionButton|ConfirmDialog|InlineConfirm)\b"),
+        "a field": re.compile(r"<(?:input|textarea|select|Input|Select|TextArea|InlineTextField|Toggle)\b"),
         # A button that starts work Wenlan could start itself is an ask too: #1766
         # added one to sort memories, and #1769 took it out again.
         "a button": re.compile(r"<(?:button|Button)\b"),
     },
     "rust": {
         "a question": re.compile(
-            r"(?<!fn )\b(?:confirm|prompt_\w+|ask_\w+|read_line|read_secret|create_elicitation\w*)\("),
+            r"(?<!fn )\b(?:confirm|prompt_\w+|ask(?:_\w+)?|read_line|read_secret|create_elicitation\w*)\("),
     },
 }
 
@@ -60,9 +61,13 @@ def new_asks(f):
         return ["a change GitHub sent no diff for"]
     out = []
     for label, pattern in patterns.items():
-        net = 0
+        net, in_tests = 0, False
         for line in (f.get("patch") or "").splitlines():
-            if line[:1] in "+-" and not re.match(r"[+-]\s*(//|\*|\{/\*)", line):
+            if line.startswith("@@"):
+                in_tests = bool(RUST_TESTS.search(line))
+            elif in_tests:
+                continue
+            elif line[:1] in "+-" and not re.match(r"[+-]\s*(//|\*|\{/\*)", line):
                 net += len(pattern.findall(line[1:])) * (1 if line[0] == "+" else -1)
         if net > 0:
             out.append(label)
@@ -88,9 +93,9 @@ def problems(body, files):
             out.append(f"{f['filename']} adds {' and '.join(asks)} for a person, and Person and agent has no line naming "
                        f"{base} with a reason: ({'), ('.join(REASONS)}). No reason fits? Then the step is the agent's: "
                        "take it out.")
-    if any(kind(f["filename"]) == "agent" for f in shown) and not re.search(r"^\W*Agent\W*:\W*\w", text, re.M | re.I):
+    if any(kind(f["filename"]) == "agent" for f in shown) and not re.search(r"^\W*Agent[^\w\n]*:[^\w\n]*\w", text, re.M | re.I):
         out.append('Person and agent has no "Agent:" line: this changes what an AI tool gets. Say what the agent gets in '
-                   "one step and what it records untold, or that neither changes.")
+                   "one call and what it records untold, or that neither changes.")
     return out
 
 

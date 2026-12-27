@@ -6,9 +6,9 @@ part covers every surface: screens, the terminal and AI tools. The look covers t
 desktop app and the browser build, which share the same code. The website has [its own](https://github.com/7xuanlu/wenlan-site/blob/main/DESIGN.md).
 
 The next section decides: it holds for every design, new or already shipped. The rest
-describes what is there. Exact values
-live in [`app/ui/index.css`](../app/ui/index.css) and win over this page. What a screen
-shows and how it behaves is set by the [UX spec](ux/spec.md).
+describes what is there. Exact values live in [`app/ui/index.css`](../app/ui/index.css)
+and win over this page. What a screen shows and how it behaves is set by the
+[UX spec](ux/spec.md); where a rule there says otherwise, the spec wins.
 
 ## Person and agent
 
@@ -17,13 +17,14 @@ is needed. Start every design, and every review of one, by listing each step and
 does it.
 
 1. **The person says what it is for, judges what is good, and OKs what deletes,
-   publishes or gives access.** Every other step is the agent's or Wenlan's: collect,
-   describe, sort, link, find, keep up to date.
+   publishes or gives access.** Beyond that they only look. Every other step is the
+   agent's or Wenlan's: collect, describe, sort, link, find, keep up to date.
 2. **Never ask for what a file, the chat or Wenlan already knows.** Read it, or work it
-   out, and say what was assumed so it can be corrected.
+   out, and say what was assumed so it can be corrected. When nothing says, show "not
+   known": never invent a fact, and never ask for it up front.
 3. **Screens are for looking and deciding.** No form to fill in and no upkeep to do. A
    fix is said in words to an agent or made on the page itself.
-4. **An agent gets the thing, its state and past decisions about it in one step, and
+4. **An agent gets the thing, its state and past decisions about it in one call, and
    records what came of it without being told.** It is sent what this step needs, not
    everything there is.
 
@@ -34,13 +35,17 @@ does it.
 | Find | Says what they want | Brings the few that fit, with where each was used |
 | Choose | Picks | Lays the choices side by side |
 | Remember why | Says it once, in passing | Saves it with the thing |
-| Keep it right | OKs a delete | Notices what moved, changed or went out of date |
+| Keep it right | OKs what deletes for good | Notices what moved, changed or went out of date |
 
-So a step left to a person needs one of four reasons: `intent` (only they know what
-they want), `judge` (only they can say it is good), `permission` (it deletes, publishes
-or gives access) or `look` (they are opening, searching or filtering what they read). "The agent
-might get it wrong" is not one: go ahead, say so and offer Undo. A step with no reason
-moves to the agent or goes away.
+So a step left to a person needs one of four reasons:
+
+- `intent`: only they know what they want, or two things they decided disagree.
+- `judge`: only they can say it is good.
+- `permission`: it deletes for good, publishes, gives access or changes what they locked.
+- `look`: they are opening, searching or filtering what they read, or undoing.
+
+"The agent might get it wrong" is not one: go ahead, say so and offer Undo. A step with
+no reason moves to the agent or goes away.
 
 What checks this: the pull request's "Person and agent" section, which CI compares with
 the change (`scripts/person_agent_check.py`), and the independent reviewer's question of the

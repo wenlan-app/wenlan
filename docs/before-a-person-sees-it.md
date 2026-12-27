@@ -56,7 +56,7 @@ the spec wins.
 - Person and agent: list each step the design leaves to a person. Is each one theirs by
   [the four reasons](DESIGN.md#person-and-agent), and is nothing asked that a file, the
   chat or Wenlan already knows? Does an agent get the thing, its state and past decisions
-  in one step, and record the outcome untold? Judge the design, not what the PR says.
+  in one call, and record the outcome untold? Judge the design, not what the PR says.
 - Remove: can a person remove, undo or hide each item they or an AI tool added, from
   where it is shown? An outdated tile, card or row that cannot be removed is a bug.
 - Duplicates: is each thing shown and asked once? Check on the real-setup copy

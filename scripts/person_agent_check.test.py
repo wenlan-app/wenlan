@@ -45,12 +45,22 @@ class PersonAgentCheck(unittest.TestCase):
 
     def test_an_ai_tool_change_says_what_the_agent_gets(self):
         self.assertEqual(len(check.problems(body("Nothing new to ask."), [TOOL])), 1)
+        self.assertEqual(len(check.problems(body("Agent:\n\nsomething else"), [TOOL])), 1)
         self.assertEqual(check.problems(body("- Agent: the card and past picks in one read."), [TOOL]), [])
 
     def test_a_terminal_question_counts_and_its_definition_does_not(self):
         cli = {"filename": "crates/wenlan-cli/src/commands/a.rs", "changes": 1}
         self.assertEqual(check.new_asks({**cli, "patch": '+    let y = prompt_line("Kind? ")?;'}), ["a question"])
+        self.assertEqual(check.new_asks({**cli, "patch": '+    if ask("Track it?")? {'}), ["a question"])
         self.assertEqual(check.new_asks({**cli, "patch": "+fn prompt_line(p: &str) {}"}), [])
+        self.assertEqual(check.new_asks({**cli, "patch": "@@ -9,1 +9,2 @@ mod share_tests {\n+  ask_to_change(x);"}), [])
+
+    def test_the_apps_own_question_and_field_components_count(self):
+        ui = {"filename": "app/ui/components/A.tsx", "changes": 1}
+        for tag, label in [("ConfirmDialog", "a question"), ("InlineConfirm", "a question"),
+                           ("ConfirmActionButton", "a question"), ("InlineTextField", "a field")]:
+            with self.subTest(tag=tag):
+                self.assertEqual(check.new_asks({**ui, "patch": f"+<{tag} x={{1}} />"}), [label])
 
     def test_a_change_without_a_diff_is_not_waved_through(self):
         big = {"filename": "app/ui/components/Big.tsx", "status": "modified", "changes": 9000}

@@ -487,6 +487,8 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - 'scripts/person_agent_check.py'
+              - 'scripts/person_agent_check.test.py'
               - 'scripts/pr_open_overlaps.py'
               - 'scripts/pr_open_overlaps.test.py'
               - 'scripts/release_files_check.py'

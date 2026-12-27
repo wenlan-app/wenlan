@@ -13,9 +13,9 @@ reports each line; a line this PR breaks shows there. -->
 ## Person and agent
 <!-- For a change to a screen, the CLI, an AI tool or a skill (docs/DESIGN.md, "Person and agent"); otherwise "none".
 Each question, field or button this adds for a person, one line each, with the file and one reason:
-  - `BackupCard.tsx`: OK before a backup is deleted (permission)
-Reasons: intent, judge, permission, look (open, search or filter), or moved (the same step was elsewhere before).
-For an AI tool or skill also: "Agent: what it gets in one step, and what it records untold". Nothing new to ask? Say so. -->
+  - `BackupCard.tsx`: OK before a backup is deleted for good (permission)
+Reasons: intent, judge, permission, look (open, search, filter or undo), or moved (the same step was elsewhere before).
+For an AI tool or skill also: "Agent: what it gets in one call, and what it records untold". Nothing new to ask? Say so. -->
 
 ## How verified
 <!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
