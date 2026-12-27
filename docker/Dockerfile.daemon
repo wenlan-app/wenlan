@@ -22,6 +22,8 @@ FROM node:24-trixie-slim AS web
 WORKDIR /src
 RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
 COPY package.json pnpm-lock.yaml ./
+# `pnpm install` runs this script (package.json, postinstall).
+COPY scripts/install-git-hooks.mjs ./scripts/
 RUN pnpm install --frozen-lockfile
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY tooling ./tooling
