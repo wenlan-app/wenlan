@@ -147,6 +147,14 @@ pub trait LlmProvider: Send + Sync {
     fn is_available(&self) -> bool;
     fn name(&self) -> &str;
     fn backend(&self) -> LlmBackend;
+    /// Whether this model may change single sentences of the person's pages
+    /// that a decision contradicts ([`crate::contradiction_fix`]). Only one
+    /// that was seen to tell those apart from the rest: on real pages the
+    /// on-device model named mostly sentences nothing contradicted. So no,
+    /// unless a provider says otherwise.
+    fn corrects_sentences(&self) -> bool {
+        false
+    }
     /// Max input tokens this model can effectively synthesize (not just read).
     /// Used by distillation to cap cluster sizes per model capability.
     /// Override per provider — default 8000 is conservative for unknown models.
@@ -230,6 +238,9 @@ impl LlmProvider for BackgroundModel {
     }
     fn backend(&self) -> LlmBackend {
         self.inner.backend()
+    }
+    fn corrects_sentences(&self) -> bool {
+        self.inner.corrects_sentences()
     }
     fn synthesis_token_limit(&self) -> usize {
         self.inner.synthesis_token_limit()
@@ -1421,6 +1432,10 @@ impl LlmProvider for ApiProvider {
         LlmBackend::Api
     }
 
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+
     fn synthesis_token_limit(&self) -> usize {
         // Model-specific effective synthesis limits (research-calibrated).
         // Context windows: Opus/Haiku 1M, Sonnet 200K (1M beta).
@@ -1693,6 +1708,10 @@ impl LlmProvider for ClaudeCliProvider {
         LlmBackend::Api
     }
 
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+
     fn synthesis_token_limit(&self) -> usize {
         32000
     }
@@ -1905,6 +1924,17 @@ impl LlmProvider for CannedLlmProvider {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_claude_and_the_persons_own_ai_tool_correct_sentences() {
+        let claude = std::sync::Arc::new(ApiProvider::new("key".into(), "claude".into()));
+        assert!(claude.corrects_sentences());
+        assert!(BackgroundModel::wrap(claude).corrects_sentences());
+        // Often a small model on this computer.
+        let own =
+            OpenAICompatibleProvider::new_with_key("http://127.0.0.1:1".into(), "m".into(), None);
+        assert!(!own.corrects_sentences());
+    }
+
     #[test]
     fn refresh_context_guard_reserves_output_in_real_window() {
         for model in crate::on_device_models::MODELS {

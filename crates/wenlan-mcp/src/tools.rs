@@ -3650,6 +3650,9 @@ struct RecallHit<'a> {
     /// sentences waits for the person's answer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     waiting_for_update: bool,
+    /// For a memory hit: only asked or left open, not a fact.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    open_question: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     memory_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3696,6 +3699,7 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             score: hit.score,
             updated: crate::query_output::updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
+            open_question: hit.open_question,
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
@@ -4823,6 +4827,12 @@ impl WenlanMcpServer {
                  Narrow the query, or pass memory_type or space, to see others.",
                 shown.len(),
                 all_hits.len()
+            ));
+        }
+        if shown.iter().any(|hit| hit.open_question) {
+            output.push_str(&format!(
+                "\n\n`open_question: true`: {}",
+                wenlan_types::memory::OPEN_QUESTION_NOTE
             ));
         }
         if shown.iter().any(|hit| hit.shortened) {
@@ -7266,6 +7276,12 @@ impl WenlanMcpServer {
             )]));
         };
         let mut output = format!("{}\n\n{}", memory.title, memory.content);
+        if response.open_question {
+            output.push_str(&format!(
+                "\n\nOpen question: {}",
+                wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
         // A tool's own note is read only for a caller on this computer; over
         // a network connection Wenlan's copy is all that is sent.
         if let Some(note) = response
@@ -15004,6 +15020,45 @@ mod tests {
         // No Space chosen: nothing is hidden, so there is nothing to say.
         let text = text_of(&server.recall_impl(params(None)).await.unwrap());
         assert!(!text.contains("Other Spaces"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn ux_find_11_recall_says_which_memory_is_only_a_question() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let recall = |asked: bool| async move {
+            let mock = MockServer::start().await;
+            let hit = wenlan_types::SearchResult {
+                source: "memory".into(),
+                source_id: "mem_1".into(),
+                open_question: asked,
+                ..Default::default()
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "results": [hit], "took_ms": 1.0 })),
+                )
+                .mount(&mock)
+                .await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                "claude".into(),
+                None,
+            );
+            let params = serde_json::from_value(serde_json::json!({ "query": "tram" })).unwrap();
+            text_of(&server.recall_impl(params).await.unwrap())
+        };
+        let note = wenlan_types::memory::OPEN_QUESTION_NOTE;
+        let text = recall(true).await;
+        assert!(
+            text.contains("\"open_question\": true") && text.contains(note),
+            "{text}"
+        );
+        assert!(!recall(false).await.contains("open_question"));
     }
 
     #[test]

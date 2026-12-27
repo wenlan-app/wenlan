@@ -187,6 +187,10 @@ impl LlmProvider for AgentCliProvider {
     fn backend(&self) -> LlmBackend {
         LlmBackend::Api
     }
+
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
 }
 
 /// One answer from the tool, asked for only if `go_on` still says yes once

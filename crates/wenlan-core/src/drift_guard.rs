@@ -3018,7 +3018,7 @@ fn ci_routing_contract_violations(
         }
     }
     let m5_step = job_step(&ci, "test", "M5 bench platform controls");
-    let m5_condition = "(matrix.os == 'macos-15' || matrix.os == 'windows-2022') && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.m5-platform == 'true')";
+    let m5_condition = "matrix.os == 'windows-2022' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.m5-platform == 'true')";
     if m5_step.and_then(|step| step["if"].as_str()) != Some(m5_condition)
         || m5_step.and_then(|step| step["run"].as_str())
             != Some("cargo nextest run -p wenlan-core --features eval-harness --test m5_bench")
@@ -3213,38 +3213,22 @@ fn ci_routing_contract_violations(
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect::<Vec<_>>();
     let expected_matrix_lines = [
-        r#"macos='{"os":"macos-15","label":"macos-15"}'"#,
+        // No macOS leg: its own jobs run the macOS tests, once a night.
         r#"windows='{"os":"windows-2022","label":"windows-2022"}'"#,
         r#"if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then"#,
-        r#"include="${macos},${windows}""#,
+        r#"include="$windows""#,
         r#"elif [ "${{ steps.release-candidate-trust.outputs.trusted-release-candidate }}" = "true" ]; then"#,
         r#"include="""#,
         r#"elif [ "${{ startsWith(github.head_ref, 'release-please--branches--') }}" = "true" ]; then"#,
-        r#"include="${macos},${windows}""#,
-        r#"elif [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ steps.filter.outputs.macos }}" = "true" ] && [ "${{ steps.filter.outputs.windows }}" = "true" ]; then"#,
-        r#"include="${macos},${windows}""#,
-        r#"elif [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ steps.filter.outputs.macos }}" = "true" ]; then"#,
-        r#"include="$macos""#,
-        r#"elif [ "${{ steps.filter.outputs.m5-platform }}" = "true" ] || [ "${{ steps.filter.outputs.nextest-config }}" = "true" ]; then"#,
-        r#"if [ "${{ steps.filter.outputs.windows }}" = "true" ]; then"#,
-        r#"include="${macos},${windows}""#,
-        "else",
-        r#"include="$macos""#,
-        "fi",
+        r#"include="$windows""#,
         r#"elif [ "${{ steps.filter.outputs.windows }}" = "true" ]; then"#,
         r#"include="$windows""#,
         "else",
         r#"include="""#,
         "fi",
-        // PR pushes and the merge queue leave macOS to the main push (`macos-allowed`).
-        r#"if [ "${{ steps.macos-lane.outputs.allowed }}" != "true" ]; then"#,
-        r#"include="${include//${macos},/}""#,
-        r#"include="${include//${macos}/}""#,
-        "fi",
         // Frontend or ci.yml-only queue entries skip Windows (`windows-allowed`).
         r#"if [ "${{ steps.windows-lane.outputs.allowed }}" != "true" ]; then"#,
-        r#"include="${include//,${windows}/}""#,
-        r#"include="${include//${windows}/}""#,
+        r#"include="""#,
         "fi",
         r#"echo "json={\"include\":[${include}]}" >> "$GITHUB_OUTPUT""#,
         r#"if [ -n "$include" ]; then"#,
@@ -3255,8 +3239,8 @@ fn ci_routing_contract_violations(
     ];
     if matrix_lines != expected_matrix_lines {
         violations.push(
-            "dynamic OS matrix does not reserve direct macOS PR runners for M5/nextest owners \
-             while preserving Windows routing and non-PR platform backstops"
+            "dynamic OS matrix does not run Windows for its own files, manual runs and the \
+             Release PR, and nothing else"
                 .into(),
         );
     }
@@ -3496,7 +3480,7 @@ fn ci_routing_contract_violations(
         .and_then(|step| step["run"].as_str())
         .unwrap_or_default();
     let mcp_rust_cache = job_step_using(&ci, "mcp-platform", "Swatinem/rust-cache");
-    let test_owner_formula = "${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (matrix.os == 'macos-15' && (needs.detect-changes.outputs.macos == 'true' || needs.detect-changes.outputs.workspace-platform == 'true')) || (matrix.os == 'windows-2022' && needs.detect-changes.outputs.windows == 'true') }}";
+    let test_owner_formula = "${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (matrix.os == 'windows-2022' && needs.detect-changes.outputs.windows == 'true') }}";
     let mcp_windows_linker = job_step(
         &ci,
         "mcp-platform",
@@ -3809,8 +3793,8 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
             1,
         )
         .replacen(
-            "elif [ \"${{ github.event_name }}\" != \"pull_request\" ] && [ \"${{ steps.filter.outputs.macos }}\" = \"true\" ] && [ \"${{ steps.filter.outputs.windows }}\" = \"true\" ]; then",
-            "elif [ \"${{ steps.filter.outputs.macos }}\" = \"true\" ] && [ \"${{ steps.filter.outputs.windows }}\" = \"true\" ]; then",
+            "elif [ \"${{ steps.filter.outputs.windows }}\" = \"true\" ]; then",
+            "elif [ \"${{ steps.filter.outputs.macos }}\" = \"true\" ]; then",
             1,
         )
         .replacen(
@@ -3884,7 +3868,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
         "macos routes test-only drift_guard.rs into a native runner",
         "windows routes test-only drift_guard.rs into a native runner",
         "release-preflight is not isolated to release-sensitive changes",
-        "reserve direct macOS PR runners for M5/nextest owners",
+        "dynamic OS matrix does not run Windows for its own files",
         "macos-m4 focused-owner allowlist has unreviewed path",
         "macos-m4 focused source crates/wenlan-core/src/db.rs acquired macos-specific cfg",
         "focused M5 platform owners",
@@ -4446,7 +4430,7 @@ fn archive_server_binary_path_violations(
 fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<String> {
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let mut violations = Vec::new();
-    // PR pushes and the merge queue leave macOS to the main push (`macos-allowed`).
+    // PR pushes and the merge queue leave macOS to the nightly run (`macos-allowed`).
     let condition = "needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--'))";
     let archive_plan = "${{ (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true') && needs.detect-changes.outputs.test-plan || needs.detect-changes.outputs.platform-test-plan }}";
     let m4_required = "${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.macos-m4 == 'true' }}";

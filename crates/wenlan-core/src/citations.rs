@@ -2002,9 +2002,9 @@ fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
 }
 
 /// Whether a write corrects a page that already has too few matching
-/// citations: it may leave no more of them unmatched than there were. Without
-/// this, not even a wrong sentence could be taken off such a page. A page above
-/// the bar has to stay above it.
+/// citations: it may leave no more of them unmatched than there were, nor take
+/// off the last one that matches. Without this, not even a wrong sentence could
+/// be taken off such a page. A page above the bar has to stay above it.
 fn corrects_a_weak_page(
     content: &str,
     numbered: &[NumberedSource],
@@ -2038,7 +2038,10 @@ fn corrects_a_weak_page(
     }
     let (_, _, had) = process_with_chunks(&old_body, &old, chunks);
     let (_, _, has) = process_with_chunks(content, numbered, chunks);
-    had.insufficient_support() && has.stripped == 0 && has.unverified <= had.unverified
+    had.insufficient_support()
+        && has.stripped == 0
+        && has.unverified <= had.unverified
+        && (has.verified > 0 || had.verified == 0)
 }
 
 /// Which cited paragraphs of a write are carried over unchanged from the

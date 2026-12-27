@@ -860,7 +860,8 @@ pub async fn database_file_is_sound(file: &std::path::Path) -> bool {
 }
 
 /// Gives `to` the settings that `from` holds: which tools are on, how far each
-/// is trusted, and the team whose rules a project gets. Both are databases
+/// is trusted, the team whose rules a project gets, and whether AI tools'
+/// memories are read and which tools the person stopped. Both are databases
 /// nothing has open; `from` is only read. False when it can't be, and `to` is
 /// then as it was.
 pub async fn keep_settings(
@@ -885,6 +886,10 @@ pub async fn keep_settings(
             ),
             (
                 "SELECT key, value FROM app_metadata WHERE key LIKE 'rulesync.project.team:%'",
+                2,
+            ),
+            (
+                "SELECT key, value FROM app_metadata WHERE key = 'ai_memory_import_v1'",
                 2,
             ),
         ] {
@@ -914,6 +919,17 @@ pub async fn keep_settings(
                     updated_at = MAX(updated_at, excluded.updated_at)",
             "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            // Turned off stays off. While both read, only which tools are
+            // stopped is a setting: the rest of the record counts what the
+            // older library holds.
+            "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value =
+                CASE WHEN json_valid(value) AND json_valid(excluded.value)
+                      AND json_extract(value, '$.at') IS NOT NULL
+                      AND json_extract(excluded.value, '$.at') IS NOT NULL
+                     THEN json_set(value, '$.stopped',
+                          json(COALESCE(json_extract(excluded.value, '$.stopped'), '[]')))
+                     ELSE excluded.value END",
         ];
         for (upsert, rows) in upserts.into_iter().zip(today) {
             for row in rows {
