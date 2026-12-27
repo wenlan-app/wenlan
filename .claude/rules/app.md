@@ -1,6 +1,14 @@
 ---
 paths:
-  - "app/**"
+  - "app/*"
+  - "app/capabilities/**"
+  - "app/eval/**"
+  - "app/icons/**"
+  - "app/resources/**"
+  - "app/src/**"
+  - "app/tests/**"
+  - "app/vendor/**"
+  - "app/windows/**"
 ---
 
 Before editing files here, read `app/AGENTS.md`. It holds the instructions for the Tauri desktop app.

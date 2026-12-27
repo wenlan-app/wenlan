@@ -6,7 +6,7 @@
 //! (`parsePageDraftError`) parses the error bodies for a top-level `code`.
 //! These tests pin the wire shapes at the daemon boundary — paths, envelopes,
 //! status codes, and the code-tagged conflict bodies — against the executable
-//! spec in `e2e/tauriMock/runtime.ts`.
+//! spec in `app/e2e/tauriMock/runtime.ts`.
 mod common;
 
 use axum::body::Body;

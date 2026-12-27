@@ -45,6 +45,7 @@ function externalizeWebBootstrap(): Plugin {
 }
 
 export default defineConfig({
+  publicDir: "app/public",
   plugins: [externalizeWebBootstrap(), react(), tailwindcss(), pdfAssets()],
   define: {
     __WENLAN_REVIEW__: "false",

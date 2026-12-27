@@ -503,6 +503,7 @@ pub async fn handle_get_page(
                 linked_changed,
                 sentences_waiting: wenlan_core::sentences::sentences_waiting_if_read(&db, &id)
                     .await,
+                update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
@@ -1770,7 +1771,7 @@ async fn handle_create_page_inner(
 ///
 /// The desktop editor (`src/lib/tauri.ts` `parsePageDraftError`) parses a JSON
 /// object with a `code` field out of the error text; the codes and messages
-/// here mirror `e2e/tauriMock/runtime.ts`, the executable spec the UI is
+/// here mirror `app/e2e/tauriMock/runtime.ts`, the executable spec the UI is
 /// tested against. Anything uncoded (validation, internal) falls through to
 /// the plain `ServerError` mapping.
 fn page_draft_error(err: wenlan_core::WenlanError) -> ServerError {

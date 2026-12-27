@@ -1,6 +1,6 @@
 # wenlan-cli
 
-Wenlan's command line. Wenlan holds the docs, skills and rules your AI tools keep current and work from; the CLI is how you capture, recall, hand off, and keep the pages healthy from a terminal, plus set up and check the local runtime.
+Wenlan's command line. Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. The CLI is how you capture, recall, hand off, and keep the pages healthy from a terminal, plus set up and check the local runtime.
 
 License: Apache-2.0.
 
@@ -282,7 +282,7 @@ wenlan steep run
 ```
 
 While automatic Steep does not update your pages, your next Claude Code or Codex
-conversation does, after your own request: it says which sentences a changed
+conversation does, just before it answers your first request: it says which sentences a changed
 decision made wrong, and Wenlan changes only those. `in-chat off` stops that;
 `status` says how much waits.
 

@@ -474,6 +474,8 @@ and wait for evidence that people need them.
   `ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it`,
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_current`,
+  `ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
   `ux_hand_7_a_long_page_is_checked_over_several_turns` and
@@ -490,8 +492,10 @@ and wait for evidence that people need them.
   transcript boundary.
 - **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
   changed decision: the person's next Claude Code or Codex conversation does the
-  check of UX-HAND-7, after the person's own request, and says in one line what
-  changed, or nothing when nothing did. It gets one question at a time, with the
+  check of UX-HAND-7 as the last step of the person's first request, before it
+  writes the answer, so the answer comes once, with one line under it on what
+  changed, or nothing when nothing did. One page after a short request, at
+  most three after a long one, so the answer is not held up long. It gets one question at a time, with the
   decision and the sentences of one page. Wenlan writes the change, so the
   conversation can touch only a sentence it was shown, under the same rules for
   the person's own sentences, locked pages, shared Spaces and undo. One that
@@ -1546,14 +1550,16 @@ and wait for evidence that people need them.
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
   source it was written from changed or was removed, or because a
-  suggestion to correct an outdated sentence waits for your answer; an AI tool
-  that reads the page is told which sentence. AI tools are told to trust
+  suggestion to correct an outdated sentence, or to update the whole page from
+  its changed sources, waits for your answer; an AI tool that reads the page is
+  told which sentence, or that the whole page waits. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
-  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered`,
+  `ux_find_10_a_page_waits_until_its_suggested_update_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
 - **UX-FIND-11** `shipped` What you only asked or left open is not a fact or a
@@ -1590,12 +1596,17 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   newest pages under "New in your brain", one line each with title and when
   it last changed ("5 min. ago", "Yesterday", a date), then how many
   memories were first saved today, which opens Memories (no row for none), and
-  nothing about work Wenlan does by itself. Who changed a page is in the
+  nothing about work Wenlan does by itself, unless it is stuck: no page changed
+  for a day, though automatic Steep was on with something to write from, or with every
+  try failing, for eight hours of it. Then one line says so and opens Activity, which says why. Who changed a page is in the
   page's own history.
   Search sits at the top with a Quick capture button beside it, not a second
   row, each with the keys that open it, and only the keys that work right now.
   Test `UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user`,
-  `saved_today_counts_only_memories_first_saved_since_then`.
+  `saved_today_counts_only_memories_first_saved_since_then`,
+  `pages_are_stalled_only_after_a_day_with_material_waiting`,
+  `a_writer_that_fails_every_time_is_a_stall`,
+  `a_model_that_never_answers_is_a_stall_and_its_items_come_back`.
   原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）；「sth still added for each page? Or sth like memories missing?」（07:55Z）；「Quick capture need extra row」（08:02Z），選「Yes, one line」（08:15Z）
 
 ## What AI tools made (HTML, images)
@@ -1835,8 +1846,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 - **UX-MEM-14** `shipped` What Claude Code and Codex remember reaches the other
   tools with no background AI too: the next Claude Code or Codex conversation
-  reads the new notes, after the person's own request, and says in one line how
-  many. The conversation is asked when it starts by the Wenlan plugin or hooks,
+  reads the new notes as the last step of the person's first request, as in
+  UX-HAND-9, and says in one line how many. The conversation is asked when it starts by the Wenlan plugin or hooks,
   or with the Brief when the tool is connected without them. It answers the
   same questions a background AI would, under the same rules: it is on by
   itself, off stays off, a tool the person stopped is not read, a note that

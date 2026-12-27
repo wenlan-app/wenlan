@@ -30,12 +30,14 @@ import argparse
 import datetime
 import glob
 import hashlib
+import http.server
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -127,6 +129,9 @@ LINES = [
     {"id": "page-catches-up", "promise": "pages-current",
      "text": "When a decision changes, a page that cites it is updated or flagged.",
      "checks": ["page_catches_up"]},
+    {"id": "background-page", "promise": "by-itself",
+     "text": "Related notes become a page in the background, with nobody asking.",
+     "checks": ["background_page"]},
     {"id": "weak-source", "promise": "weak-marked",
      "text": "A sentence its source does not support is marked.",
      "checks": ["weak_source"]},
@@ -1832,6 +1837,95 @@ def page_catches_up(s):
     return NOT_YET, "A page kept the old answer, unflagged, after its decision was replaced.", proof
 
 
+class StandInWriter(http.server.BaseHTTPRequestHandler):
+    """Answers as a careful page writer would."""
+    topic, grouped = "", False
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        system, asked = "\n".join(m["content"] for m in sent["messages"][:-1]), sent["messages"][-1]["content"]
+        text = "{}"
+        if "TOPIC:" in system and "ITEMS:" in system:
+            ids = [l.split()[2] for l in asked.splitlines() if l.startswith("- id ") and self.topic in l]
+            type(self).grouped |= len(ids) == 2
+            text = "TOPIC: %s\nITEMS: %s" % (self.topic, ", ".join(ids))
+        elif "SOURCES:" in system:
+            text = "SOURCES: 1, 2"
+        elif self.topic in asked and "[1]" in asked:
+            said = re.findall(r"The %s [^\n]*?\." % re.escape(self.topic), asked)
+            text = "\n\n".join("%s [%d]" % (x, n) for n, x in enumerate(dict.fromkeys(said), 1))
+        reply = json.dumps({"id": "x", "object": "chat.completion", "model": "stand-in", "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+
+def no_page(grouped, gates):
+    """Why no page came. `gates`: sample time -> whether background work could start, from
+    when the notes were due. Busy only when the background itself said so."""
+    if grouped:
+        return NOT_YET, "The background picked up two related notes but never saved their page."
+    if sum(gates.values()) < 3 and not all(gates.values()):
+        return UNCHECKED, "Not tried: the background waits while the computer is in use or busy, and it was for 20 minutes."
+    return NOT_YET, "Nothing held the background back, but it never started on two related notes."
+
+
+def background_page(s):
+    """Two related notes and a stand-in model: once nothing is saved for ten minutes, the
+    background must turn them into a page. Runs last: it changes which model Wenlan uses."""
+    name = "%s kiln" % PROBE
+    StandInWriter.topic, StandInWriter.grouped = name, False
+    gates = {}
+    model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandInWriter)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    try:
+        config = {"external_llm_endpoint": "http://127.0.0.1:%d/v1" % model.server_port,
+                  "external_llm_model": "stand-in", "everyday_source": "external",
+                  "synthesis_source": "external", "background_ai_enabled": True}
+        ask = urllib.request.Request(s.env["WENLAN_HOST"] + "/api/config", json.dumps(config).encode(),
+                                     {"Content-Type": "application/json"}, method="PUT")
+        urllib.request.urlopen(ask, timeout=60).close()
+        m = Mcp(s, "claude-code")
+        try:
+            for fact in ("fires at nine hundred degrees for the first load.", "cools for a full day before it opens."):
+                text, err = m.call("capture", {"content": "The %s %s" % (name, fact)})
+                if err or "source_memory_id" not in (text or ""):
+                    raise RuntimeError("a note was not saved: %s" % (text or "no reply")[:200])
+        finally:
+            m.close()
+
+        quiet_from = time.time() + 11 * 60
+
+        def read(path):
+            with urllib.request.urlopen(s.env["WENLAN_HOST"] + path, timeout=30) as got:
+                return json.load(got)
+
+        def written():
+            gate = read("/api/ambient/status")
+            if (gate.get("idle_gate_sampled_at_epoch") or 0) > quiet_from:
+                gates[gate["idle_gate_sampled_at_epoch"]] = gate["idle_gate_admitted"]
+            return [p for p in read("/api/pages")["pages"] if p["title"] == name]
+
+        page = wait_until(written, 20 * 60)
+    finally:
+        model.shutdown()
+        model.server_close()
+    proof = ["two related notes from Claude Code, a stand-in model, then nothing saved for up to 20 minutes"]
+    if page and len(page[0].get("source_memory_ids") or []) == 2:
+        return TRUE, "Two related notes became one page in the background, citing both.", proof
+    if page:
+        return PARTLY, "The background wrote a page, but it does not cite both notes.", proof
+    return no_page(StandInWriter.grouped, gates) + (proof,)
+
+
+
 def page_back(s):
     """An AI tool spoils a page: the change is named, the earlier version comes back
     with its source, and once locked the page keeps its text."""
@@ -2015,13 +2109,13 @@ JOURNEYS = {
     "web_counts_once": web_counts_once, "web_skills_loading": web_skills_loading,
     "memory_private": memory_private, "confirm_in_tool": confirm_in_tool,
     "team_reach": team_reach, "team_lock": team_lock,
-    "first_day": first_day, "real_answers": real_answers, "weak_source": weak_source, "page_catches_up": page_catches_up,
+    "first_day": first_day, "real_answers": real_answers, "weak_source": weak_source, "page_catches_up": page_catches_up, "background_page": background_page,
     "page_back": page_back,
 }
 # Only on a fresh setup with a scratch teammate: a copy of a real setup never gets a team.
 TEAM_ONLY = ("team_reach", "team_lock")
 # Tried on one setup only: a new install, or the copy the questions belong to.
-ONE_SETUP = {"first_day": "fresh", "real_answers": "your-setup"}
+ONE_SETUP = {"first_day": "fresh", "background_page": "fresh", "real_answers": "your-setup"}
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
@@ -2041,7 +2135,7 @@ def links_outside(home, root):
 RUN_ORDER = ["need_you", "first_day", "real_answers", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "team_reach", "team_lock"]
+             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "team_reach", "team_lock", "background_page"]
 
 
 def run(args):
@@ -2151,6 +2245,14 @@ def fell(before, now):
     return lower
 
 
+def was_busy(check, result):
+    """The background waits while someone uses the computer or it is busy: that says nothing
+    about Wenlan, so it is shown, but is not worse and stops no release. A check that
+    itself failed still counts."""
+    return (check == "background_page" and result["status"] == UNCHECKED
+            and result.get("summary", "").startswith("Not tried: the background waits"))
+
+
 def got_worse(runs, out):
     """Checks that did better the last time a posted night tried them, that the night
     before still ran, or that count more misses or leaks: the ids of their lines."""
@@ -2158,6 +2260,8 @@ def got_worse(runs, out):
     worse = set()
     for r in runs:
         for c, j in r["journeys"].items():
+            if was_busy(c, j):
+                continue
             before = last.get(r["setup"], {}).get(c)
             if c in ran.get(r["setup"], ()) if j["status"] == UNCHECKED else before and fell(before, j):
                 worse.add(c)
@@ -2180,6 +2284,8 @@ def since_release(runs, expected, before, nights):
             if ONE_SETUP.get(c, setup) != setup or (c in TEAM_ONLY and setup != "fresh"):
                 continue
             j = now.get(setup, {}).get(c)
+            if j and was_busy(c, j):
+                continue
             b = old.get(c)
             if not j or j["status"] == UNCHECKED:
                 # A setup may lack what a check needs (two AI tools, say): then the last

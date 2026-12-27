@@ -204,6 +204,24 @@ pub struct ActivityResponse {
     /// build still reads a daemon from before the field existed.
     #[serde(default)]
     pub refinement: ActivityRefinement,
+    /// No page changed for a day, though Automatic ran for eight hours of it
+    /// with material waiting. Absent when pages keep up, on demand, on a
+    /// computer that does not write pages, and on older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_stalled: Option<ActivityPagesStalled>,
+}
+
+/// Saved items wait for a page and none has changed for a day or more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityPagesStalled {
+    /// Unix seconds of the newest page change.
+    pub since: i64,
+    /// Every waiting item, new ones too, without those Automatic tried and
+    /// set aside or an AI tool holds.
+    pub waiting: u64,
+    /// Items set aside because the writer itself failed, again and again.
+    #[serde(default)]
+    pub failed: u64,
 }
 
 #[cfg(test)]
@@ -310,6 +328,7 @@ mod tests {
                     },
                 ],
             },
+            pages_stalled: None,
         };
         let json = serde_json::to_string(&response).unwrap();
         assert!(json.contains("\"pinned_unavailable\""));

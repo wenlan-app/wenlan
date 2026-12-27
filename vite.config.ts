@@ -14,6 +14,7 @@ const cachePrefix = normalizePath(resolve(cacheDir)).replace(/[.*+?^${}()|[\]\\]
 export default defineConfig(async () => ({
   // Linked node_modules can be shared by worktrees; optimizer state must not be.
   cacheDir,
+  publicDir: "app/public",
   plugins: [react({ exclude: [/\/node_modules\//, new RegExp(`^${cachePrefix}/`)] }), tailwindcss(), pdfAssets()],
   define: {
     __WENLAN_REVIEW__: "false",
@@ -25,7 +26,7 @@ export default defineConfig(async () => ({
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: devPort + 1 } : undefined,
     watch: {
-      ignored: ["**/app/**"],
+      ignored: ["**/app/{src,vendor,eval,target,binaries,icons,resources,tests,capabilities,gen,windows,.fastembed_cache}/**", "**/app/*.{json,toml,rs,plist,md}"],
     },
   },
 }));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { TauriMockRuntime } from "../../../e2e/tauriMock/runtime";
-import { createSpacesNavigationFixture } from "../../../e2e/fixtures/spacesNavigation";
+import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
+import { createSpacesNavigationFixture } from "../../../app/e2e/fixtures/spacesNavigation";
 import type { OrganizeRun, OrganizeRules } from "../../../src/lib/researchApi";
 import type { PageExportBundle } from "../../../src/lib/pageExportApi";
 const runtime = () => new TauriMockRuntime({ ...createSpacesNavigationFixture(), documents: [{ file: { source: "file", source_id: "paper-0", title: "Paper", space: "Wenlan", chunk_count: 1, last_modified: 1 }, content: "Indexed paper text" }] });

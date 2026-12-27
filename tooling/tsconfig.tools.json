@@ -6,7 +6,7 @@
     "allowJs": true
   },
   "include": [
-    "../e2e",
+    "../app/e2e",
     ".",
     "../scripts/**/*.ts",
     "../vite.config.ts",

@@ -5,8 +5,8 @@ import { liveInvoke } from "../../../src/web/live-invoke";
 import { invoke as devInvoke } from "./dev-live-core";
 import { invoke as firstUseInvoke } from "./first-use-live-core";
 import { invoke as reviewInvoke, resetReviewRuntime } from "../../review/tauri-core";
-import { TauriMockRuntime } from "../../../e2e/tauriMock/runtime";
-import { createReviewDecisionFixture } from "../../../e2e/fixtures/reviewDecisions";
+import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
+import { createReviewDecisionFixture } from "../../../app/e2e/fixtures/reviewDecisions";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 

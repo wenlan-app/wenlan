@@ -44,7 +44,7 @@ describe("community read schema version", () => {
 
     expect(
       declaredVersion(
-        "e2e/tauriMock/baseResponses.ts",
+        "app/e2e/tauriMock/baseResponses.ts",
         /const COMMUNITY_READ_SCHEMA_VERSION = "([^"]+)";/,
       ),
     ).toBe(daemon);

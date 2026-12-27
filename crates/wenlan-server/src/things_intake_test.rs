@@ -2114,12 +2114,18 @@ async fn an_ai_sentence_with_citations_is_replaced_and_the_others_keep_theirs() 
     let after = db.get_page(&note).await.unwrap().unwrap();
     assert_eq!(
         after.content,
-        "The release ships on Wednesday. The team reviews on Monday.[2]"
+        "The release ships on Wednesday [3]. The team reviews on Monday.[2]"
     );
-    assert_eq!(after.citations.len(), 1, "{:?}", after.citations);
-    assert_eq!(after.citations[0].locator, "second");
-    assert!(!after.citations[0].historical);
-    assert_eq!(after.citations[0].occurrence, 1);
+    let [new, kept] = &after.citations[..] else {
+        panic!("{:?}", after.citations)
+    };
+    // The new one names the decision, and is not shown as checked.
+    assert_eq!(new.locator, after.source_memory_ids[2]);
+    assert_eq!((new.occurrence, new.marker), (1, 3));
+    assert_ne!(new.status, "verified");
+    assert_eq!(kept.locator, "second");
+    assert!(!kept.historical);
+    assert_eq!(kept.occurrence, 2);
 }
 
 /// 2026-12-26: a small model answered without a replacement, and 29 sentences
