@@ -167,7 +167,8 @@ describe("IntelligenceSection", () => {
   it("says where text goes in Automatic", async () => {
     mocks.getResolvedRouting.mockResolvedValue(pinnedRouting({
       everyday: { source: "on_device", model: "qwen3-4b-instruct-2507", mode: "pinned" },
-      synthesis: { source: "anthropic", model: "claude-sonnet-4-6", mode: "pinned" },
+      // Unavailable now, and sends again once it is back.
+      synthesis: { source: "none", model: null, mode: "pinned_unavailable", pin: "anthropic" },
     }));
     renderSection();
     expect(await screen.findByTestId("steep-trust")).toHaveTextContent("In Automatic, Wenlan can send your Claude Code and Codex chats and memories, and some of your pages, to Anthropic or OpenAI. Synthesis sends its text to Anthropic.");
@@ -214,7 +215,7 @@ describe("IntelligenceSection", () => {
       synthesis: { source: "anthropic", model: "claude-sonnet-4-6", mode: "pinned", pin: "anthropic" },
     }));
     renderSection();
-    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("to Anthropic");
+    expect(await screen.findByTestId("steep-trust")).toHaveTextContent(/their text to Anthropic\./);
     expect(screen.queryByRole("button", { name: "Let chats correct pages" })).not.toBeInTheDocument();
   });
 

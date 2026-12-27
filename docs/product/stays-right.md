@@ -38,7 +38,7 @@ banner says one brain for you."
 | 10 | You put the old text back | It is back exactly, and the same decision does not change it again | test `ux_hand_7_a_change_that_was_undone_is_not_made_again` |
 | 11 | You settle a new banner on claude.ai, then take it back | It is saved without asking; after you take it back, the old one counts again | test `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back` |
 | 12 | An AI tool looks up a page whose suggestion waits for you | The answer says the page waits, and reading it names the old sentence | test `ux_find_10_a_page_waits_until_its_suggestion_is_answered` |
-| 13 | Background AI is off, and you settle the new banner | After your next request in Claude Code or Codex, that conversation says which sentence is wrong; Wenlan changes only that one | test `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts` |
+| 13 | Background AI is off, and you settle the new banner | During your next request in Claude Code or Codex, that conversation says which sentence is wrong; Wenlan changes only that one | test `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts` |
 | 14 | The AI says to drop a sentence, or cannot quote what the decision says otherwise | The page stays as it is | test `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed` |
 | 15 | Automatic Steep uses a model on your computer | It changes no sentence; the page waits, marked, until you run Steep in an AI tool or let chats correct pages | test `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence` |
 
