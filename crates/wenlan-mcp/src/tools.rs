@@ -2764,8 +2764,8 @@ fn format_attach_file_success(resp: &wenlan_types::responses::AttachFileResponse
 
 fn attach_file_refusal(code: &str) -> String {
     let reason = match code {
-        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic) and videos (mp4, m4v, mov, webm) can be attached",
-        "attachment_content_mismatch" => "the file's contents are not the image or video its name says",
+        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic), videos (mp4, m4v, mov, webm) and sounds (mp3, m4a, wav, flac, ogg, aac) can be attached",
+        "attachment_content_mismatch" => "the file's contents are not the image, video or sound its name says",
         "attachment_not_found" => "no file at that path",
         "attachment_too_large" => "the file is too large (images up to 50 MB, videos up to 2 GB)",
         "attachment_empty" => "the file is empty",
@@ -7584,8 +7584,6 @@ impl WenlanMcpServer {
                     })?,
                 );
             }
-            // Images and videos the page shows. A local tool gets each file's
-            // path so it can open the file itself.
             let to_check = self
                 .page_files_to_check(&client, page_id, &page.page.page.content)
                 .await;
@@ -7608,6 +7606,8 @@ impl WenlanMcpServer {
                     }),
                 );
             }
+            // Images, videos and sounds the page shows. A local tool gets each
+            // file's path so it can open the file itself.
             let attachments = self
                 .page_attachments(&client, &page.page.page.content)
                 .await;
@@ -8958,7 +8958,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Copy an image or video on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) to put in write_page content; set alt to what it shows.",
+        description = "Copy an image, video or sound on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) for write_page content; set alt to what it is.",
         annotations(
             title = "Attach File",
             read_only_hint = false,

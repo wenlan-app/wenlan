@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { attachBytesToPage, attachImageUrlToPage, pageAttachmentsDir, resolvePageEmbed, type AttachedFile } from "./tauri";
 
 /**
- * Images and videos placed in pages live in the pages folder's
+ * Images, videos and sounds placed in pages live in the pages folder's
  * `_attachments/` and are linked as `![alt](_attachments/name.png)`, the
  * vault-root link Obsidian also reads. This module turns that link into a URL
  * the webview can load and uploads pasted or dropped files.
@@ -13,8 +13,9 @@ export const ATTACHMENTS_PREFIX = "_attachments/";
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic"]);
 const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "mov", "webm"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "wav", "flac", "ogg", "aac"]);
 
-export type AttachmentKind = "image" | "video";
+export type AttachmentKind = "image" | "video" | "audio";
 
 let attachmentsDir: string | null = null;
 let pending: Promise<string | null> | null = null;
@@ -92,7 +93,15 @@ export function attachmentKind(name: string): AttachmentKind | null {
   const extension = extensionOf(name);
   if (IMAGE_EXTENSIONS.has(extension)) return "image";
   if (VIDEO_EXTENSIONS.has(extension)) return "video";
+  if (AUDIO_EXTENSIONS.has(extension)) return "audio";
   return null;
+}
+
+/** The name shown with a sound, which looks like any other: its own words, or its file name without what Wenlan added. */
+export function soundName(alt: string, file: string): string {
+  const base = file.split("/").pop() ?? file;
+  if (alt && alt !== base) return alt;
+  return base.replace(/\.[^.]*$/, "").replace(/-[0-9a-f]{10}$/, "").replace(/[-_]+/g, " ").trim() || base;
 }
 
 /** The webview URL for an `_attachments/` link, or null when it is not one. */
@@ -119,6 +128,12 @@ function mimeExtension(type: string): string {
     case "image/jpeg": return "jpg";
     case "image/svg+xml": return "svg";
     case "video/quicktime": return "mov";
+    case "audio/mpeg": return "mp3";
+    case "audio/mp4":
+    case "audio/x-m4a": return "m4a";
+    case "audio/x-wav":
+    case "audio/wave": return "wav";
+    case "audio/x-flac": return "flac";
     default: return type.split("/")[1] ?? "";
   }
 }
@@ -126,7 +141,7 @@ function mimeExtension(type: string): string {
 /** A name with an extension the daemon accepts, for pasted files named "image.png" or nothing. */
 export function uploadName(file: File): string {
   if (file.name && attachmentKind(file.name)) return file.name;
-  const stem = file.type.startsWith("video/") ? "video" : "pasted-image";
+  const stem = file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "sound" : "pasted-image";
   return `${stem}.${mimeExtension(file.type)}`;
 }
 
@@ -141,7 +156,7 @@ export function uploadImageUrl(url: string): Promise<AttachedFile> {
   return attachImageUrlToPage(url);
 }
 
-/** An Obsidian embed, `![[name]]` or `![[name|300]]`, that shows an image or video. */
+/** An Obsidian embed, `![[name]]` or `![[name|300]]`, that shows an image, video or sound. */
 export interface MediaEmbed {
   /** The file as written, without `|size` or `#anchor`; may carry a folder. */
   readonly name: string;
@@ -152,7 +167,7 @@ export interface MediaEmbed {
   readonly alt: string;
 }
 
-/** Reads the inside of `![[...]]`; null when it is not an image or video. */
+/** Reads the inside of `![[...]]`; null when it is not an image, video or sound. */
 export function parseMediaEmbed(inner: string): MediaEmbed | null {
   const [target, ...rest] = inner.split("|");
   const name = target.split("#")[0].trim();

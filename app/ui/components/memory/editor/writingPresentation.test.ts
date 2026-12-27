@@ -482,6 +482,20 @@ describe("writingPresentation", () => {
     resetAttachmentsDirForTest(null);
   });
 
+  it("shows a sound as a player that keeps its own clicks", () => {
+    resetAttachmentsDirForTest("/pages/_attachments");
+    const source = "![Lake](_attachments/lake-1.mp3)\naway";
+    const view = makeView(source, { selection: EditorSelection.single(source.length) });
+    const sound = view.contentDOM.querySelector<HTMLAudioElement>(".page-attachment-audio audio")!;
+    expect(sound).toHaveAttribute("src", "asset://localhost//pages/_attachments/lake-1.mp3");
+    expect(sound).toHaveAttribute("aria-label", "Lake");
+    expect(sound.controls).toBe(true);
+    sound.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    expect(view.contentDOM.querySelector("audio")).not.toBeNull();
+    expect(view.state.doc.toString()).toBe(source);
+    resetAttachmentsDirForTest(null);
+  });
+
   it("shows an Obsidian image embed as the image, outside code only", () => {
     resetAttachmentsDirForTest("/vault/_attachments");
     const source = "Look ![[shot.png|240]] here.\n\n`![[code.png]]`\naway";

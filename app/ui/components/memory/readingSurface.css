@@ -126,7 +126,7 @@
   letter-spacing: -0.01em;
 }
 
-/* Images and videos a page shows from the pages folder's `_attachments/`. */
+/* Images, videos and sounds a page shows from the pages folder's `_attachments/`. */
 .content-renderer .page-attachment {
   display: block;
   box-sizing: border-box;
@@ -143,6 +143,23 @@
   width: 100%;
   background: var(--mem-detail-surface);
 }
+
+.page-attachment-audio {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.35em;
+  width: min(100%, 24rem);
+  vertical-align: middle;
+}
+
+.content-renderer .page-attachment-audio { margin: 0.75em 0; }
+.page-attachment-audio audio { width: 100%; }
+
+/* The card's own title names it. */
+.material-card__cover .page-attachment-audio > span { display: none; }
+
+/* The browser draws the player itself; without this it is a white bar on a dark page. */
+html[data-theme="dark"] .page-attachment-audio { color-scheme: dark; }
 
 .content-renderer .page-attachment-pending {
   color: var(--mem-text-tertiary);
