@@ -11,8 +11,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'tooling/preview/**/*.test.ts'],
+    setupFiles: ['./app/ui/test/setup.ts'],
+    include: ['app/ui/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'tooling/preview/**/*.test.ts'],
     passWithNoTests: true,
     // The suite includes several jsdom-heavy CodeMirror and graph files.
     // Vitest otherwise uses every available core in run mode, which can
@@ -24,12 +24,12 @@ export default defineConfig({
       include: [
         // Only enforce coverage on modules that have tests.
         // Expand this list as component tests are added.
-        'src/lib/tauri.ts',
-        'src/lib/graph/**',
-        'src/hooks/useSearch.ts',
+        'app/ui/lib/tauri.ts',
+        'app/ui/lib/graph/**',
+        'app/ui/hooks/useSearch.ts',
       ],
       exclude: [
-        'src/test/**',
+        'app/ui/test/**',
       ],
       thresholds: {
         lines: 90,

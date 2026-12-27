@@ -2,8 +2,8 @@
 import { test, expect } from "@playwright/test";
 import { installTauriMock, collectBrowserErrors } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { resources } from "../../src/i18n/resources";
-import type { ThingSummary } from "../../src/lib/tauri";
+import { resources } from "../ui/i18n/resources";
+import type { ThingSummary } from "../ui/lib/tauri";
 
 // UX-HOME-5: a thing quiet for a week leaves "what you're working on";
 // there is no cap, "See all" opens the rest in place without a count, and

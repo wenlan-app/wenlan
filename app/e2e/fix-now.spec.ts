@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
-import type { Page as WenlanPage } from "../../src/lib/tauri";
+import type { Page as WenlanPage } from "../ui/lib/tauri";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { openActivity, openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openWikiNote } from "./helpers/wikiWorkspace";

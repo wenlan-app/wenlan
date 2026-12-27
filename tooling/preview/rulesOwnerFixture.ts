@@ -14,7 +14,7 @@
 import type {
   HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
   SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, TeamSkillsShared, ToolRulesDelivery,
-} from "../../src/lib/tauri";
+} from "../../app/ui/lib/tauri";
 
 const TOOLS = [
   ["claude-code", "Claude Code"], ["codex", "Codex"], ["copilot-cli", "GitHub Copilot CLI"], ["cursor", "Cursor"],

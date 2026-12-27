@@ -7,7 +7,7 @@ import type {
   BasisRef,
   BasisState,
   Page as KnowledgePage,
-} from "../../../src/lib/tauri";
+} from "../../ui/lib/tauri";
 
 /** One "this note relies on that note" row, as the daemon stores it. */
 export type MockBasisRow = {

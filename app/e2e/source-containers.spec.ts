@@ -3,8 +3,8 @@ import { test, expect } from "@playwright/test";
 import { installTauriMock, collectBrowserErrors } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { openSourceLibrary, sourceLibraryLabels } from "./helpers/primaryNavigation";
-import { resources } from "../../src/i18n/resources";
-import type { RegisteredSource, IndexedFileInfo } from "../../src/lib/tauri";
+import { resources } from "../ui/i18n/resources";
+import type { RegisteredSource, IndexedFileInfo } from "../ui/lib/tauri";
 
 for (const cfg of [
   { locale: "en", theme: "light", width: 1440 },

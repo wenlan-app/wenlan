@@ -35,7 +35,7 @@ from pathlib import Path
 # push still runs the Windows lane for them after merge. The rest of tooling/ is
 # NOT here: its Vite configs decide where the Tauri and Review bundles are written.
 NATIVE_IRRELEVANT_DIRS = (
-    "src/",
+    "app/ui/",
     "app/e2e/",
     "app/public/",
     "tooling/preview/",

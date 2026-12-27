@@ -2,7 +2,7 @@
 //! HTTP-surface contract for the page-draft routes.
 //!
 //! The desktop editor's autosave/publish/discard chain calls these four
-//! endpoints through `app/src/search.rs`, and `src/lib/tauri.ts`
+//! endpoints through `app/src/search.rs`, and `app/ui/lib/tauri.ts`
 //! (`parsePageDraftError`) parses the error bodies for a top-level `code`.
 //! These tests pin the wire shapes at the daemon boundary — paths, envelopes,
 //! status codes, and the code-tagged conflict bodies — against the executable

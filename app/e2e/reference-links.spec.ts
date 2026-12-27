@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import type { MemoryItem } from "../../src/lib/tauri";
+import type { MemoryItem } from "../ui/lib/tauri";
 import { installTauriMock } from "./tauriMock";
 import { openMemoryFromPage } from "./helpers/primaryNavigation";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";

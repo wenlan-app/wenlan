@@ -343,7 +343,7 @@ fn accept_manual_check(state: &SharedLifecycleState) -> bool {
 /// covers webview-load timing: UpdateWatcher emits one ready event after its
 /// listeners register, and the backend re-emits availability if the prompt
 /// predates it. The offer is shown as a row in the sidebar's service status
-/// (see `src/components/UpdateWatcher.tsx` and `src/lib/appUpdate.ts`).
+/// (see `app/ui/components/UpdateWatcher.tsx` and `app/ui/lib/appUpdate.ts`).
 async fn prompt_via_overlay(app: &AppHandle, version: &str) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
     let tx = Arc::new(Mutex::new(Some(tx)));

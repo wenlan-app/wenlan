@@ -564,7 +564,7 @@ class AppFrontendJobTests(unittest.TestCase):
         commands = (
             "pnpm exec tsc -b", "pnpm exec tsc -p tooling/tsconfig.tools.json",
             "pnpm test:i18n", "pnpm test",
-            "pnpm build && pnpm vitest run src/__tests__/firstPaint.test.ts",
+            "pnpm build && pnpm vitest run app/ui/__tests__/firstPaint.test.ts",
             "bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium",
             "pnpm test:e2e:review",
         )
@@ -1562,7 +1562,7 @@ class AppOwnerTests(unittest.TestCase):
         self.assertNotIn("wenlan-app", plan["workspace_lib"]["packages"])
 
     def test_app_only_diff_has_no_rust_suites(self) -> None:
-        plan = plan_for("app/src/main.rs", "src/App.tsx", "package.json")
+        plan = plan_for("app/src/main.rs", "app/ui/App.tsx", "package.json")
 
         self.assertEqual(plan["mode"], "differential")
         self.assertEqual(plan["workspace_lib"], {"mode": "skip"})

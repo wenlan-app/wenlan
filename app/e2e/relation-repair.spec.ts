@@ -2,7 +2,7 @@
 import { test, expect } from "@playwright/test";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { installTauriMock, collectBrowserErrors } from "./tauriMock";
-import { resources, supportedAppLocales } from "../../src/i18n/resources";
+import { resources, supportedAppLocales } from "../ui/i18n/resources";
 import { openPrimaryDestination } from "./helpers/primaryNavigation";
 
 // Browser rendering/selection proof only. Durable apply is covered by the

@@ -1,7 +1,7 @@
 import {test,expect,type Page} from "@playwright/test";
 import {installTauriMock,collectBrowserErrors} from "./tauriMock";
 import {openWikiNote} from "./helpers/wikiWorkspace";
-import {resources} from "../../src/i18n/resources";
+import {resources} from "../ui/i18n/resources";
 const group=(p:Page,id="primary")=>p.locator(`[data-note-group-id="${id}"]`);
 async function start(page:Page,locale:"en"|"zh-Hant"|"zh-Hans"="en",width=1440,mode="normal"){
  const errors=collectBrowserErrors(page);await page.setViewportSize({width,height:960});

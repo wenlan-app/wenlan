@@ -118,6 +118,39 @@ MCP_BIN="$MACOS/wenlan-mcp" MCP_ARGS='[]' EXPECT_TOOL_COUNT=78 MCP_TOOLS=capture
     python3 "$HELPERS/mcp-roundtrip.py"
 check_output doctor "Daemon: running on" -- "$MACOS/wenlan" doctor
 
+# ── Part C: the menu bar panel and the editor, used with real clicks and keys ─
+UI="$DL/app-ui"
+PAGE_TITLE="Gauntlet heron page"
+PAGE_TEXT="The heron stands by the river."
+TYPED="Typed in the installed app."
+shot() { screencapture -x "$GAUNTLET_OUT/logs/$1.png" 2>/dev/null || true; }
+check ui-driver-builds -- swiftc -O -o "$UI" "$HELPERS/app-ui.swift"
+check page-created -- bash -c 'curl -fsS --max-time 20 -H "content-type: application/json" -d "{\"title\":\"$2\",\"content\":\"$3\"}" "$1/api/pages" -o "$4"' \
+    _ "${HEALTH%/api/health}" "$PAGE_TITLE" "$PAGE_TEXT" "$DL/page.json"
+PAGE_ID="$(python3 -c 'import json, sys; page = json.load(open(sys.argv[1])); print(page.get("id") or page["page"]["id"])' "$DL/page.json" 2>/dev/null || true)"
+info page-id "${PAGE_ID:-none}"
+# A person's first start: the welcome screen covers the app until they pick a way in.
+shot ui-1-welcome
+check welcome-shows -- "$UI" wait main 60 "Where do you want to start?"
+check welcome-start-empty -- "$UI" click main 10 "Start empty"
+check welcome-leaves -- "$UI" gone main 60 "Where do you want to start?"
+shot ui-2-started
+check panel-icon-click-sent -- "$UI" icon
+check panel-opens -- "$UI" wait panel 20 "New in your brain"
+check panel-says-running -- "$UI" wait panel 20 "Running"
+shot ui-3-panel
+"$UI" dump >"$GAUNTLET_OUT/logs/app-ui-panel.txt" 2>&1 || true
+check panel-page-click-sent -- "$UI" click panel 20 "Open $PAGE_TITLE"
+check panel-page-opens -- "$UI" wait main 30 "$PAGE_TEXT" "Page editor"
+shot ui-4-page
+check page-text-click-sent -- "$UI" click main 10 "$PAGE_TEXT" "Page editor"
+check page-typing-sent -- "$UI" type "$TYPED"
+# The editor saves by itself; the daemon must have the words, not only the screen.
+check_eventually page-edit-saved 30 -- bash -c 'curl -fsS --max-time 5 "$1/api/pages/$2" | grep -qF "$3"' \
+    _ "${HEALTH%/api/health}" "$PAGE_ID" "$TYPED"
+shot ui-5-edited
+"$UI" dump >"$GAUNTLET_OUT/logs/app-ui-page.txt" 2>&1 || true
+
 sleep 60
 check app-alive-after-60s -- pgrep -x wenlan-app
 if screencapture -x "$GAUNTLET_OUT/logs/macos-app.png" 2>/dev/null; then

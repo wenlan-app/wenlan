@@ -726,7 +726,7 @@ Long-term memory. 夜間整理 is on macOS. ChatGPT too.";
     for name in [
         "EXIT CODE",
         "dream_with",
-        "src/lib",
+        "app/ui/lib",
         "main.rs",
         "foo()",
         "#1150",

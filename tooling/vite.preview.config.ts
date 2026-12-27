@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 const mock = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const stubs = mock("../src/web/tauri-stubs.ts");
+const stubs = mock("../app/ui/web/tauri-stubs.ts");
 
 // Verification must never run against the shared prod daemon on :7878 (dev and
 // prod share the platform data dir). Point this at an isolated instance with
@@ -83,7 +83,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@tauri-apps/api/core": mock("./preview/mocks/core.ts"),
-      "@tauri-apps/plugin-shell": mock("../src/web/shell.ts"),
+      "@tauri-apps/plugin-shell": mock("../app/ui/web/shell.ts"),
       "@tauri-apps/api/event": stubs,
       "@tauri-apps/api/app": stubs,
       "@tauri-apps/api/window": stubs,

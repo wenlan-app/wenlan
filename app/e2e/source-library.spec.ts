@@ -2,7 +2,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { installTauriMock, collectBrowserErrors } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import type { IndexedFileInfo } from "../../src/lib/tauri";
+import type { IndexedFileInfo } from "../ui/lib/tauri";
 import { openSourceLibrary, sourceLibraryLabels, openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openWikiNote } from "./helpers/wikiWorkspace";
 

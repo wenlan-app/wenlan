@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { pdfAssets } from "./vite.pdf";
 
 const local = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-const stubs = local("../src/web/tauri-stubs.ts");
+const stubs = local("../app/ui/web/tauri-stubs.ts");
 
 /**
  * The desktop shell needs the first-paint bootstrap inline, before the module
@@ -53,8 +53,8 @@ export default defineConfig({
     __WENLAN_SOURCE_PREVIEW__: "true",
   },
   resolve: { alias: {
-    "@tauri-apps/api/core": local("../src/web/core.ts"),
-    "@tauri-apps/plugin-shell": local("../src/web/shell.ts"),
+    "@tauri-apps/api/core": local("../app/ui/web/core.ts"),
+    "@tauri-apps/plugin-shell": local("../app/ui/web/shell.ts"),
     "@tauri-apps/api/event": stubs,
     "@tauri-apps/api/app": stubs,
     "@tauri-apps/api/window": stubs,

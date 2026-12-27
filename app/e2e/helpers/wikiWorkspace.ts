@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, type Locator, type Page } from "@playwright/test";
-import { resources } from "../../../src/i18n/resources";
+import { resources } from "../../ui/i18n/resources";
 
 const SECTION_LABELS = {
   docs: Object.values(resources).map(({ translation: t }) => t.sidebar.notes),

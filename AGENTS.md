@@ -15,7 +15,7 @@ of these rules: read it when you reach the moment it is named for.
 |Desktop app and frontend|`app/AGENTS.md` or the closest nested `AGENTS.md`|
 |Anything that changes what a person sees or how an AI tool behaves for them|`docs/ux/spec.md` (read its first page; then agreed UX rules with ids and tests)|
 |Security review|`docs/threat-model.md`|
-|React frontend (Tauri UI)|`src/AGENTS.md`|
+|React frontend (Tauri UI)|`app/ui/AGENTS.md`|
 |Browser e2e tests|`app/e2e/AGENTS.md`|
 |Browser-only preview harness|`tooling/preview/AGENTS.md`|
 |Release, sidecar, and repo-inventory scripts|`scripts/AGENTS.md`|

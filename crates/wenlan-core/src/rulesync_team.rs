@@ -1728,7 +1728,7 @@ fn decide_locked(
 /// A group of rules as a tile on the Rules page shows it: the text under
 /// one `##` heading (or before the first heading), with comments left out.
 /// The same reading as `ruleGroups` in
-/// `src/components/memory/skills/RulesStoreList.tsx`; both are held to
+/// `app/ui/components/memory/skills/RulesStoreList.tsx`; both are held to
 /// `tests/fixtures/rule_groups/cases.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleGroup {

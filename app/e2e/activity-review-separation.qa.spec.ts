@@ -4,7 +4,7 @@ import {installTauriMock,collectBrowserErrors} from './tauriMock';
 import {createSpacesNavigationFixture} from './fixtures/spacesNavigation';
 import {openWikiNote} from './helpers/wikiWorkspace';
 import {openActivity as openActivityRow,openBackground} from './helpers/primaryNavigation';
-import {resources} from '../../src/i18n/resources';
+import {resources} from '../ui/i18n/resources';
 const baseActivity={state:'blocked',last_activity_at:null,assets:[{kind:'memories',state:'blocked',done:0,total:7,blocked:7,steps:[{name:'store',state:'idle',done:7,total:7,failed:0,job:null},{name:'summarize',state:'blocked',done:0,total:7,failed:0,job:'everyday'}]}],everyday:{job:'everyday',lane:'none',model:null,mode:'unconfigured',available:false},synthesis:{job:'synthesis',lane:'none',model:null,mode:'unconfigured',available:false},refinement:{ready_for_review:1,not_ready: 0, found_not_applied: 0,groups:[]}};
 async function start(page:Page,{locale='en',theme='light',width=1440,mode='blocked',revision=false}:{locale?:'en'|'zh-Hant'|'zh-Hans',theme?:string,width?:number,mode?:string,revision?:boolean}={}){
  await page.setViewportSize({width,height:960});const errors=collectBrowserErrors(page);const base=createSpacesNavigationFixture();

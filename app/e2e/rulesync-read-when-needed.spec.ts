@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import { resources } from "../../src/i18n/resources";
-import type { AppLocale } from "../../src/i18n/locales";
+import { resources } from "../ui/i18n/resources";
+import type { AppLocale } from "../ui/i18n/locales";
 import { openSection } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 

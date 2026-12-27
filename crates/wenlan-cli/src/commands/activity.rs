@@ -566,7 +566,7 @@ fn same_change(change: &Change, what: &str) -> bool {
 }
 
 /// Wenlan's own workers, shown as "Wenlan". Keep in step with
-/// `WENLAN_WORKER_IDS` in `src/lib/agents.ts`; `origin-…` names count too.
+/// `WENLAN_WORKER_IDS` in `app/ui/lib/agents.ts`; `origin-…` names count too.
 pub(super) const WENLAN_WORKERS: &[&str] = &[
     "wenlan",
     "wenlan-app",
@@ -770,7 +770,7 @@ fn nothing(days: u32, kind: Option<Kind>) -> String {
 mod tests {
     #[test]
     fn every_wenlan_worker_shows_as_wenlan() {
-        // The same entries as WENLAN_WORKER_IDS in the web app (src/lib/agents.ts).
+        // The same entries as WENLAN_WORKER_IDS in the web app (app/ui/lib/agents.ts).
         assert_eq!(
             super::WENLAN_WORKERS,
             &[

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { RestorePageErrorCode, RestorePageResponse } from "../../../src/lib/tauri";
+import type { RestorePageErrorCode, RestorePageResponse } from "../../ui/lib/tauri";
 
 type RestoreFields = {
   id: string; title: string; version: number; status: string;

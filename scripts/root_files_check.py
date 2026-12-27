@@ -27,7 +27,7 @@ ALLOWED = {
     "people's AI tools install from it, or it says what those folders hold": """
         plugin plugin-codex plugin-contract.json""",
     "source folder": """
-        app crates docker docs relay scripts src tooling""",
+        app crates docker docs relay scripts tooling""",
 }
 ALLOWED_NAMES = frozenset(name for names in ALLOWED.values() for name in names.split())
 

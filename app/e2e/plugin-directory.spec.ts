@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { installTauriMock } from "./tauriMock";
-import { resources } from "../../src/i18n/resources";
+import { resources } from "../ui/i18n/resources";
 
 for (const locale of ["en", "zh-Hant", "zh-Hans"] as const) {
   test(`UX-SKILL-42: one directory tab at a time, including after refresh (${locale})`, async ({ page }) => {

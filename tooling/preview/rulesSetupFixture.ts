@@ -2,7 +2,7 @@
 import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
   RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, TeamSkillsShared, ToolRulesDelivery,
-} from "../../src/lib/tauri";
+} from "../../app/ui/lib/tauri";
 import { createOwnerRulesFixture, HOSTED_SKILLS_TEAM_STATUS, HOSTED_TEAM_STATUS, hostedLockableRules, LOCKS_TEAM_STATUS, hostedTeamRules, hostedTeamSkills, ownerOffers, ownerOwnChange, teammateReceivedRules, teammateReceivedSkills } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [

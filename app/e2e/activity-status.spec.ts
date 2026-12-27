@@ -2,7 +2,7 @@
 // The Activity row in the sidebar, and what Activity says when no AI is set
 // or pages kept their last version.
 import { expect, test, type Page } from "@playwright/test";
-import type { ActivityResponse } from "../../src/lib/tauri";
+import type { ActivityResponse } from "../ui/lib/tauri";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { openActivity, openBackground, openPrimaryDestination } from "./helpers/primaryNavigation";
 

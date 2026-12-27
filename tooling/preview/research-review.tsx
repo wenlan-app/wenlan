@@ -2,13 +2,13 @@
 // Browser fixture: all daemon responses come from the test, never live data.
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { initializeI18n } from "../../src/i18n";
-import SourceDocumentPreview from "../../src/components/memory/sources/SourceDocumentPreview";
-import ReviewDialog from "../../src/components/memory/ReviewDialog";
-import NoteReviewNotice from "../../src/components/memory/page/NoteReviewNotice";
-import type { Page } from "../../src/lib/tauri";
-import type { ResearchDisputePayload } from "../../src/lib/disputeApi";
-import "../../src/index.css";
+import { initializeI18n } from "../../app/ui/i18n";
+import SourceDocumentPreview from "../../app/ui/components/memory/sources/SourceDocumentPreview";
+import ReviewDialog from "../../app/ui/components/memory/ReviewDialog";
+import NoteReviewNotice from "../../app/ui/components/memory/page/NoteReviewNotice";
+import type { Page } from "../../app/ui/lib/tauri";
+import type { ResearchDisputePayload } from "../../app/ui/lib/disputeApi";
+import "../../app/ui/index.css";
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const digest = "a".repeat(64);
 const lifecycle = {state:"active" as const, revision:0, reason:""};

@@ -4156,7 +4156,7 @@ fn skill_update_changes(plan: &wenlan_types::rulesync::SkillUpdatePlan) -> Strin
 }
 
 /// Why a tool needs review, in the web app's words (`rulesSetup.messages` in
-/// `src/i18n/resources.ts`; a test keeps the two in step).
+/// `app/ui/i18n/resources.ts`; a test keeps the two in step).
 fn tool_reason_text(code: RulesSetupCode) -> Option<&'static str> {
     use RulesSetupCode as C;
     Some(match code {
@@ -4507,7 +4507,7 @@ mod tests {
             waiting.contains("3 rules wait: a tool's rule file needs your review first.  Undo:"),
             "{waiting}"
         );
-        let web = include_str!("../../../../src/i18n/resources.ts");
+        let web = include_str!("../../../../app/ui/i18n/resources.ts");
         assert!(web.contains(
             "appliedWaiting_other: \"{{count}} rules wait: a tool's rule file needs your review first\""
         ));
@@ -4575,7 +4575,7 @@ mod tests {
 
     #[test]
     fn ux_skill_52_status_names_why_a_tool_needs_review_in_the_web_apps_words() {
-        let web = include_str!("../../../../src/i18n/resources.ts");
+        let web = include_str!("../../../../app/ui/i18n/resources.ts");
         for (code, key) in [
             (RulesSetupCode::KeyShareChanged, "key_share_changed"),
             (RulesSetupCode::WriteInterrupted, "write_interrupted"),
@@ -4639,7 +4639,7 @@ mod tests {
             "To review\n\nspaces  New rules from your pages\n  Reading and Design have 3 new rules. Rules apply only in their own Space.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
         );
         // The same words as the web app's Spaces card.
-        let web = include_str!("../../../../src/i18n/resources.ts");
+        let web = include_str!("../../../../app/ui/i18n/resources.ts");
         for words in [
             "spacesCardTitle: \"New rules from your pages\"",
             "spacesLine_manySpaces_manyRules: \"{{names}} have {{rules}} new rules.\"",
@@ -4702,7 +4702,7 @@ mod tests {
             }),
             "Wenlan won't take these 2 rules out.\n"
         );
-        let web = include_str!("../../../../src/i18n/resources.ts");
+        let web = include_str!("../../../../app/ui/i18n/resources.ts");
         assert!(web.contains(
             "appliedUndoneWaitingTakeOut_other: \"Wenlan won't take these {{count}} rules out.\""
         ));

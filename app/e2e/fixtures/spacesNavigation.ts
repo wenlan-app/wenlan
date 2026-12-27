@@ -11,7 +11,7 @@ import type {
   Space,
   IndexedFileInfo,
   SpaceBriefView,
-} from "../../../src/lib/tauri";
+} from "../../ui/lib/tauri";
 
 export type SpacesNavigationFixture = {
   readonly documents?: readonly { readonly file: IndexedFileInfo; readonly content: string }[];

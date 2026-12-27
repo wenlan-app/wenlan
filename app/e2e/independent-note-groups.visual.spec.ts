@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import { openWikiNote } from './helpers/wikiWorkspace';
 import { createReviewDecisionFixture } from './fixtures/reviewDecisions';
 import { installTauriMock, collectBrowserErrors } from './tauriMock';
-import { resources } from '../../src/i18n/resources';
+import { resources } from '../ui/i18n/resources';
 for(const locale of ['en'] as const) for(const theme of ['light']) for(const width of [1440,375]) {
  test(`independent groups ${locale} ${theme} ${width}`,async({page},info)=>{
   const copy=resources[locale].translation;

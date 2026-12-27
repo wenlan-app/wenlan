@@ -4,8 +4,9 @@
 
 Tauri 2 Rust crate and desktop runtime boundary. This directory owns app
 startup, Tauri plugins, sidecar declarations, macOS lifecycle helpers, daemon
-HTTP calls, and eval fixtures used by the app crate. The browser tests in
-`app/e2e/` are not covered here: read `app/e2e/AGENTS.md`.
+HTTP calls, and eval fixtures used by the app crate. The frontend in
+`app/ui/`, `app/public/` and `app/e2e/` is not covered here: read
+`app/ui/AGENTS.md` or `app/e2e/AGENTS.md`.
 
 ## WHERE TO LOOK
 

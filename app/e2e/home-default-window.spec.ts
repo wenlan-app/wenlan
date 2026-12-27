@@ -9,7 +9,7 @@
 // a screenshot assertion here would be unrunnable for most of the people who
 // need it. Rects and scrollWidth are platform-independent.
 import { expect, test, type Page as BrowserPage } from "@playwright/test";
-import type { Page as KnowledgePage } from "../../src/lib/tauri";
+import type { Page as KnowledgePage } from "../ui/lib/tauri";
 import {
   createSpacesNavigationFixture,
   type SpacesNavigationFixture,

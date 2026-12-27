@@ -46,12 +46,12 @@ or queuing a save while the daemon is down. None of them touch the database.
 | `crates/wenlan-remote-link` | Lets web and phone AI apps reach this computer. The app uses it for pairing and consent | Open the connection from anywhere but the daemon |
 | `crates/wenlan-tray` | The menu bar or tray icon, started by the daemon | |
 | `app/` | The desktop shell: windows, updater, native features | Talk to the daemon except through `app/src/api.rs` |
-| `src/` | The React interface | Call app commands with raw `invoke`; add a wrapper in `src/lib/tauri.ts` |
+| `app/ui/` | The React interface | Call app commands with raw `invoke`; add a wrapper in `app/ui/lib/tauri.ts` |
 | `relay/` | The Cloudflare Worker at the other end of the remote link | |
 | `plugin*/` | Skills and hooks for Claude Code, Codex and other tools | |
 
 The desktop app and the browser run the same React code. The app sends commands
-through Tauri. In the browser build, `src/web/` answers the same commands with
+through Tauri. In the browser build, `app/ui/web/` answers the same commands with
 HTTP calls, and the daemon serves that build itself. A new screen has to work in
 both, unless it is about a native feature such as the updater.
 

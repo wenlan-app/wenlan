@@ -23,7 +23,7 @@ import type {
   PageSessionEntry,
   KnowledgeGraph,
   ThingNightPoints,
-} from "../../src/lib/tauri";
+} from "../../app/ui/lib/tauri";
 
 const cite = (
   occurrence: number,

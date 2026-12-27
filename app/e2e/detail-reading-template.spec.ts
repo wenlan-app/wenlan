@@ -4,7 +4,7 @@ import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { openWikiNote } from "./helpers/wikiWorkspace";
 import { openMemoryFromPage, openPrimaryDestination } from "./helpers/primaryNavigation";
-import { resources } from "../../src/i18n/resources";
+import { resources } from "../ui/i18n/resources";
 
 // A design token changed once must reach every detail page. This catches pages
 // silently returning to their own typography or sidebar spacing after a refactor.

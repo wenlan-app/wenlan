@@ -24,7 +24,7 @@ use wenlan_types::theme::{
 };
 
 /// Token names a theme's `advanced` block may set, generated from
-/// `src/index.css` by `scripts/gen-theme-tokens.mjs`.
+/// `app/ui/index.css` by `scripts/gen-theme-tokens.mjs`.
 const KNOWN_TOKENS: &str = include_str!("known_tokens.txt");
 
 const THEME_FILE: &str = "theme.json";
@@ -63,7 +63,7 @@ pub const ALLOWED_FONTS: &[&str] = &[
 struct Slot {
     name: &'static str,
     tokens: &'static [&'static str],
-    /// Built-in values (dark, light) from `src/index.css`, used when the theme
+    /// Built-in values (dark, light) from `app/ui/index.css`, used when the theme
     /// leaves the slot out and for contrast checks.
     dark: &'static str,
     light: &'static str,

@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
 import { createSpacesNavigationFixture } from "../../../app/e2e/fixtures/spacesNavigation";
-import type { OrganizeRun, OrganizeRules } from "../../../src/lib/researchApi";
-import type { PageExportBundle } from "../../../src/lib/pageExportApi";
+import type { OrganizeRun, OrganizeRules } from "../../../app/ui/lib/researchApi";
+import type { PageExportBundle } from "../../../app/ui/lib/pageExportApi";
 const runtime = () => new TauriMockRuntime({ ...createSpacesNavigationFixture(), documents: [{ file: { source: "file", source_id: "paper-0", title: "Paper", space: "Wenlan", chunk_count: 1, last_modified: 1 }, content: "Indexed paper text" }] });
 describe("Review research fixture state", () => {
     it("persists rules with revision conflicts and rejects unknown Spaces", async () => {
