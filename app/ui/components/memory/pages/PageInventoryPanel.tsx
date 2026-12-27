@@ -95,6 +95,7 @@ export type SidebarList = {
   readonly onPageRenamed?: (id: string, title: string) => void;
 };
 const NO_SPACES: readonly Space[] = [];
+const NO_PAGES: readonly Page[] = [];
 
 type PageInventoryPanelProps = {
   /** Set when the tree is the sidebar's list of Spaces, folders and pages. */
@@ -497,16 +498,23 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   };
   // The sidebar's list: Spaces and top-level folders, in the person's order.
   const sideFolders = useMemo(() => folders.data && !folders.data.truncated ? folders.data.folders.filter(folder => folder.path && folderShown(folder.path)) : [], [folders.data, folderShown]);
-  const loosePages = (list: readonly Page[]) => list.filter(page => {
+  const inNoFolder = (list: readonly Page[]) => list.filter(page => {
     const path = pageFolderPath(page);
     return folderUnavailable || !path || !folders.data?.folders.some(folder => folder.path === path);
   });
   const arrangeable = !!sidebar && !exampleWiki && !member;
   const list = useSidebarRows({
     enabled: arrangeable, side, spaces: sidebar?.spaces ?? NO_SPACES, folders: sideFolders, pages, listRef: scrollRef,
-    loose: sidebar ? loosePages(pages).length : 0,
+    loose: sidebar ? inNoFolder(pages) : NO_PAGES,
     ready: !!sidebar?.ready && !active.isPending && !drafts.isPending && !folders.isPending,
   });
+  // In the sidebar a Space's pages stand in its row, also where Spaces keep no folders.
+  const loosePages = (from: readonly Page[]) => inNoFolder(from).filter(page => !sidebar || !list.bareSpaceOf(page));
+  const pagesOfBareSpace = (row: SidebarRow, from: readonly Page[]) => inNoFolder(from).filter(page => list.bareSpaceOf(page)?.key === row.key);
+  const openBareSpace = sidebar && selectedPage && inNoFolder([selectedPage]).length > 0 ? list.bareSpaceOf(selectedPage)?.key : undefined;
+  useEffect(() => {
+    if (openBareSpace) setExpanded(previous => new Set([...previous, openBareSpace]));
+  }, [openBareSpace]);
   const childFolders = (parent: string) => {
     const children = (folders.data?.folders ?? []).filter(item => item.path !== parent && item.parent_path === parent && folderShown(item.path));
     return sidebar ? list.inside(parent, children.filter(item => !list.hasRow(item.path))) : children;
@@ -619,17 +627,21 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
       {open && <ul id={listId} className="notes-inventory-collections">{children.map(child => renderFolder(child, depth + 1, filter))}{noteChildren.length > 0 && <li><ul className="notes-page-list notes-inventory-pages" style={{ paddingLeft: depth * 14 }}>{noteChildren.map(renderPage)}</ul></li>}</ul>}
     </li>;
   };
-  /** One row of the sidebar's own list. A Space with no folder of its own has nothing to open here but its page. */
+  /** One row of the sidebar's own list. A Space with no folder of its own opens to its pages. */
   const renderRow = (row: SidebarRow, filter: typeof treeFilter = null) => {
     if (row.folder) return renderFolder(row.folder, 0, filter, row);
     const space = row.space!;
     const current = space.id === sidebar?.activeSpaceId;
+    const inside = pagesOfBareSpace(row, filter?.pages ?? pages);
+    const open = inside.length > 0 && (!!filter || expanded.has(row.key));
+    const listId = `${id}-${row.key}`;
     return <li key={row.key} data-row={row.key} data-row-parent="" data-no-page-drop data-drop-line={dropLine("", row.key)} data-dragging={rowDrag.dragging === `\n${row.key}` || undefined}>
       <div className="notes-inventory-collection-row" data-active={current ? "true" : undefined} {...rowDrag.headProps("", row.key)}>
-        <span className="notes-inventory-disclosure-spacer" aria-hidden="true"/>
-        <button type="button" className="notes-inventory-scope" data-active={current ? "true" : undefined} aria-current={current ? "page" : undefined} aria-keyshortcuts={list.canArrange ? "Alt+ArrowUp Alt+ArrowDown" : undefined} title={row.name} onClick={() => sidebar?.onOpenSpace(space.id, space.name)}><SpaceMark active={false} inheritColor/><span>{row.name}</span></button>
+        {inside.length > 0 ? <button type="button" className="notes-inventory-disclosure" aria-label={t(open ? "pages.inventory.collapse" : "pages.inventory.expand", { name: row.name })} aria-expanded={open} aria-controls={listId} onClick={() => toggleFolder(row.key)}><CaretRight aria-hidden="true" size={12}/></button> : <span className="notes-inventory-disclosure-spacer" aria-hidden="true"/>}
+        <button type="button" className="notes-inventory-scope" data-active={current ? "true" : undefined} aria-current={current ? "page" : undefined} aria-keyshortcuts={list.canArrange ? "Alt+ArrowUp Alt+ArrowDown" : undefined} title={row.name} onClick={() => { if (inside.length > 0 && !expanded.has(row.key)) toggleFolder(row.key); sidebar?.onOpenSpace(space.id, space.name); }}><SpaceMark active={false} inheritColor/><span>{row.name}</span>{!open && inside.some(pageFailed) && failedDot(t("pages.inventory.markFailedInside"))}</button>
         {!exampleWiki && <>{newPageButton(row.name, undefined, space.name)}{rowMenu({ path: "", rowKey: row.key }).length > 0 && menuButton("", row.name, undefined, row.key)}</>}
       </div>
+      {open && <ul id={listId} className="notes-page-list notes-inventory-pages">{inside.map(renderPage)}</ul>}
     </li>;
   };
   const create = async (event: React.FormEvent) => {
@@ -662,13 +674,14 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   const moreOpen = !moreFolded;
   const hasArchived = useHasArchived(!!sidebar?.onOpenArchived);
   const looseInMore = !list.looseShown;
-  const currentRow = selectedPage && currentPageId ? list.rowHolding(pageFolderPath(selectedPage)) : undefined;
+  const currentRow = selectedPage && currentPageId ? openBareSpace ?? list.rowHolding(pageFolderPath(selectedPage))?.key : undefined;
   const currentInMore = !!sidebar && (sidebar.allSpacesOpen
-    || list.hidden.some(row => row.space && row.space.id === sidebar.activeSpaceId || row.key === currentRow?.key)
+    || list.hidden.some(row => row.space && row.space.id === sidebar.activeSpaceId || row.key === currentRow)
     || looseInMore && !!selectedPage && loosePages([selectedPage]).length > 0);
+  const holdsMatch = (row: SidebarRow) => !!treeFilter && (row.folder ? treeFilter.folders.has(row.folder.path) : pagesOfBareSpace(row, treeFilter.pages).length > 0);
   const sidebarList = () => {
     // The filter looks through the whole list, so while it is in use every match stands below it.
-    const hidden = !treeFilter ? list.hidden : list.all.filter(row => matchesQuery(treeQuery, row.name) || row.folder && treeFilter.folders.has(row.folder.path));
+    const hidden = !treeFilter ? list.hidden : list.all.filter(row => matchesQuery(treeQuery, row.name) || holdsMatch(row));
     const loose = looseInMore || treeFilter ? loosePages(shownPages) : [];
     return <>
       {folderFormParentPath === "" && folderCreateForm}
@@ -679,7 +692,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
         <button type="button" className="notes-page-button notes-inventory-page notes-inventory-more" aria-expanded={moreOpen} aria-current={currentInMore && !moreOpen ? "true" : undefined} data-active={currentInMore && !moreOpen ? "true" : undefined} onClick={() => { setMoreFolded(moreOpen); setTreeQuery(""); }}><DotsThree aria-hidden="true" size={16}/><span className="notes-page-title">{list.hidden.length > 0 ? t("sidebar.moreSpaces", { count: list.hidden.length }) : t("sidebar.more")}</span></button>
         {moreOpen && <>
           {list.all.length + loose.length > 0 || treeFilter ? <TileSearch value={treeQuery} onChange={setTreeQuery} label={t("pages.folders.filterTree")} /> : null}
-          <ul className="notes-inventory-collections">{hidden.map(row => renderRow(row, row.folder && treeFilter?.folders.has(row.folder.path) ? treeFilter : null))}</ul>
+          <ul className="notes-inventory-collections">{hidden.map(row => renderRow(row, holdsMatch(row) ? treeFilter : null))}</ul>
           {loose.length > 0 && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loose.map(renderPage)}</ul>}
           {treeFilter && hidden.length + loose.length === 0 && <p className="notes-list-state">{t("pages.folders.filterNothing")}</p>}
           {!treeFilter && <ul className="notes-page-list notes-inventory-root-pages">

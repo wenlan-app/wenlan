@@ -51,7 +51,7 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     await userEvent.click(within(container.querySelector<HTMLElement>('[data-row="space:id-Travel"]')!).getByRole("button", { name: "Travel" }));
     expect(list.onOpenSpace).toHaveBeenCalledExactlyOnceWith("id-Travel", "Travel");
     expect(screen.getByRole("button", { name: "Open Trip" })).toBeVisible();
-    // A Space with no folder of its own has nothing to open.
+    // A Space with no folder and no pages has nothing to open.
     expect(screen.queryByRole("button", { name: "Expand Empty" })).toBeNull();
   });
 
@@ -215,6 +215,32 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     await userEvent.click(screen.getByRole("button", { name: "More actions for Notes" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Move out of More" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Notes" })).toHaveFocus());
+  });
+
+  it("opens a Space to its pages where Spaces keep no folders, and lists those nowhere else", async () => {
+    active.mockResolvedValue([page("Trip", "trip.md", { space: "Travel" }), page("Loose", "loose.md"), page("Plan", "Notes/Plan.md", { space: "Travel" })]);
+    vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [folder("Notes")], truncated: false });
+    const list = sidebar();
+    const { container, rerender } = render(shell({ sidebar: list }));
+    await waitFor(() => expect(rows()).toEqual(LIST));
+    expect(screen.queryByRole("button", { name: "Open Trip" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open Loose" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Travel" }));
+    expect(list.onOpenSpace).toHaveBeenCalledExactlyOnceWith("id-Travel", "Travel");
+    const travel = within(container.querySelector<HTMLElement>('[data-row="space:id-Travel"]')!);
+    expect(travel.getByRole("button", { name: "Open Trip" })).toBeVisible();
+    // A page the person put in a folder stays in that folder.
+    expect(travel.queryByRole("button", { name: "Open Plan" })).toBeNull();
+    await userEvent.click(travel.getByRole("button", { name: "Collapse Travel" }));
+    await userEvent.click(more());
+    await userEvent.type(screen.getByRole("searchbox"), "trip");
+    await waitFor(() => expect(rows()).toEqual(["space:id-Travel"]));
+    expect(screen.getByRole("button", { name: "Open Trip" })).toBeVisible();
+    // Opened from elsewhere, the page shows where it stands.
+    await userEvent.clear(screen.getByRole("searchbox"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open Trip" })).toBeNull());
+    rerender(shell({ sidebar: list, currentPageId: "Trip" }));
+    expect(await screen.findByRole("button", { name: "Open Trip" })).toHaveAttribute("aria-current", "page");
   });
 
   it("looks through the whole list with the filter under More, also what stands above it", async () => {

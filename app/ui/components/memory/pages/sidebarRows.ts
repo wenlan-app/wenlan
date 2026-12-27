@@ -29,6 +29,11 @@ export function sidebarRows(spaces: readonly Space[], folders: readonly Knowledg
   return rows.sort((left, right) => compareNames(left.name, right.name));
 }
 
+/** The Spaces with no folder of their own, by name: every Space, where Spaces keep no folders. */
+export function folderlessSpaces(rows: readonly SidebarRow[]): Map<string, SidebarRow> {
+  return new Map(rows.flatMap(row => row.space && !row.folder ? [[row.space.name, row] as const] : []));
+}
+
 /** The row whose folder holds `path`, the innermost when a Space's lies in a team's. */
 export function rowHolding(rows: readonly SidebarRow[], path: string | null): SidebarRow | undefined {
   if (!path) return undefined;
