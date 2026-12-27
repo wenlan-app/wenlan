@@ -95,6 +95,8 @@ describe("Settings › Account", () => {
   it("UX-SIGN-1 ux_sign_1_signing_in_leads_to_the_library: one step at a time, and makes its place on GitHub", async () => {
     now({ signIn: { state: "signed_out" }, library: PAGES });
     show();
+    // Signing in and a cloud folder read as two ways to one thing.
+    expect(await screen.findByText("Or keep it in Google Drive or iCloud")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
     expect(within(screen.getByRole("dialog")).getByText("Your library, on every computer")).toBeVisible();
     press("Continue with GitHub");

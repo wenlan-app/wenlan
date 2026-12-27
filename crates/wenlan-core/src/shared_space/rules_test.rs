@@ -447,3 +447,16 @@ fn blocks_keep_a_rule_and_its_lines_together() {
         ]
     );
 }
+
+#[test]
+fn a_second_folder_google_drive_made_of_the_rules_is_read_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "me").with("- Be brief.\n");
+    mac.sync();
+    let rules = dir.path().join("members/me/rules");
+    std::fs::rename(&rules, rules.with_file_name("rules (1)")).unwrap();
+    std::fs::create_dir(&rules).unwrap();
+    let mut pc = Computer::new(dir.path(), "me");
+    pc.sync();
+    assert_eq!(pc.shared(), "- Be brief.\n");
+}

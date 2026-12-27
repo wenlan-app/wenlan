@@ -149,7 +149,6 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "list_folders_on_github",
   "connect_folder_to_github",
   "sync_folder_with_github",
-  "github_sign_in",
   "github_sign_in_start",
   "github_sign_in_check",
   "github_sign_out",

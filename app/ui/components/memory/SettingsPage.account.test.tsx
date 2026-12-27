@@ -44,7 +44,7 @@ describe("Settings > Account", () => {
     renderPage();
     expect(within(screen.getByRole("banner")).getByRole("heading", { name: "Account" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
-    expect(await screen.findByText("Sync to other computers and phone")).toBeInTheDocument();
+    expect(await screen.findByText("Or keep it in Google Drive or iCloud")).toBeInTheDocument();
   });
 
   it("comes first in the sidebar", () => {
