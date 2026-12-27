@@ -141,8 +141,8 @@ pub struct SettledPoint {
 struct Contradiction<'a> {
     sentence: &'a PageSentence,
     point: &'a SettledPoint,
-    /// The replacement sentence, never empty.
-    text: String,
+    /// The replacement sentence, never empty; `None` when the model gave nothing to put in its place.
+    text: Option<String>,
 }
 
 /// What came of checking pages.
@@ -1011,8 +1011,13 @@ async fn check_page(
             };
             asked = true;
             for item in answer {
-                if !found.iter().any(|f| f.sentence.idx == item.sentence.idx) {
-                    found.push(item);
+                match found
+                    .iter_mut()
+                    .find(|f| f.sentence.idx == item.sentence.idx)
+                {
+                    None => found.push(item),
+                    Some(named) if named.text.is_none() => *named = item,
+                    Some(_) => {}
                 }
             }
             let last = part.last().map_or(0, |s| s.idx);
@@ -1029,6 +1034,7 @@ async fn check_page(
     let mut in_place = Vec::new();
     for item in found {
         let (sentence, point) = (item.sentence, item.point);
+        let new_text = item.text;
         let stands = match standing.get(point.memory_id.as_str()) {
             Some(stands) => *stands,
             None => {
@@ -1045,15 +1051,21 @@ async fn check_page(
             );
             continue;
         }
+        // Wrong, with nothing to put in its place: it stays, and so does the
+        // page's outdated mark.
+        let Some(text) = new_text else {
+            report.left += 1;
+            continue;
+        };
         let ai_unlocked =
             sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required;
         if ai_unlocked {
-            in_place.push((sentence, point, item.text));
+            in_place.push((sentence, point, text));
             continue;
         }
         let request = SentenceProposeRequest {
             sentence_hash: sentence.hash.clone(),
-            text: item.text,
+            text,
             why: None,
             reason: None,
             expected_version: Some(sentences.version),
@@ -1405,8 +1417,9 @@ fn quotes(text: &str, words: &str) -> bool {
     !words.is_empty() && plain(text).contains(&words)
 }
 
-/// The contradictions the answer names that hold up. Dropped: a heading, one
-/// with no replacement (the sentence stays), one that does not quote what it
+/// The contradictions the answer names that hold up. One with no replacement
+/// is kept without a text, unless another gives that sentence one. Dropped: a
+/// heading, one that does not quote what it
 /// corrects from the sentence and from the point, a replacement that reads as
 /// the sentence already does, and a second change to the same sentence. A
 /// citation marker in a replacement is taken out: nothing the note cites backs
@@ -1441,24 +1454,30 @@ fn parse<'a>(
     };
     let mut taken = HashSet::new();
     let mut out = Vec::new();
+    let mut unanswered = Vec::new();
     for item in parsed.contradicted {
         let point = *points.get(number(&item.point)?)?;
         // The number is the sentence's own `idx`, as the prompt printed it.
         let wanted = number(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
         let text = crate::citations::strip_markers(&item.text.unwrap_or_default());
-        if !text.contains(char::is_alphanumeric)
-            || !quotes(&sentence.text, &item.was.unwrap_or_default())
+        if !quotes(&sentence.text, &item.was.unwrap_or_default())
             || !quotes(&point.text, &item.now.unwrap_or_default())
         {
             log::info!(
-                "[contradiction-fix] sentence {wanted} stays: the model named no replacement, or not what it corrects"
+                "[contradiction-fix] sentence {wanted} stays: the model did not quote what it corrects"
             );
             continue;
         }
-        if sentence.text.starts_with('#')
-            || crate::authorship::normalize_sentence(&text)
-                == crate::authorship::normalize_sentence(&sentence.text)
+        if sentence.text.starts_with('#') {
+            continue;
+        }
+        if !text.contains(char::is_alphanumeric) {
+            unanswered.push((sentence, point));
+            continue;
+        }
+        if crate::authorship::normalize_sentence(&text)
+            == crate::authorship::normalize_sentence(&sentence.text)
             || !taken.insert(sentence.idx)
         {
             continue;
@@ -1466,8 +1485,17 @@ fn parse<'a>(
         out.push(Contradiction {
             sentence,
             point,
-            text,
+            text: Some(text),
         });
+    }
+    for (sentence, point) in unanswered {
+        if taken.insert(sentence.idx) {
+            out.push(Contradiction {
+                sentence,
+                point,
+                text: None,
+            });
+        }
     }
     Some(out)
 }

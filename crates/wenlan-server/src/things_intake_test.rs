@@ -582,7 +582,8 @@ async fn ux_chat_5_a_nights_reading_keeps_what_the_work_settled() {
             {"text": "Nothing backs this.", "points": []}
         ]}"#,
         r#"{"points": [
-            {"text": "The site gets no pricing page for now.", "settled": true, "from": "C0", "replaces": "P1"}
+            {"text": "The site gets no pricing page for now.", "settled": true, "from": "C0", "replaces": "P1"},
+            {"text": "Should the site tagline change?", "settled": false, "from": "C0", "replaces": "P0"}
         ]}"#,
         "not json",
     ]);
@@ -712,7 +713,7 @@ async fn ux_chat_5_a_nights_reading_keeps_what_the_work_settled() {
     )
     .await
     .unwrap();
-    assert_eq!(done, (1, 1));
+    assert_eq!(done, (1, 2));
     let asked = group.prompts.lock().unwrap()[3].clone();
     assert!(asked.contains("P1 (open): Whether the site gets a pricing page is still open."));
     let kept: Vec<String> = db
@@ -722,16 +723,18 @@ async fn ux_chat_5_a_nights_reading_keeps_what_the_work_settled() {
         .into_iter()
         .map(|p| p.text)
         .collect();
+    // Asking about the tagline leaves the decided one standing.
     assert_eq!(
         kept,
         [
             "The site tagline is \"You do the thinking\".",
-            "The site gets no pricing page for now."
+            "The site gets no pricing page for now.",
+            "Should the site tagline change?"
         ]
     );
     // The replacement is the same point on the map, now settled.
     let map = db.get_thing_map(&thing.id).await.unwrap();
-    assert_eq!(map.nodes.len(), 3);
+    assert_eq!(map.nodes.len(), 4);
     let same = map.nodes.iter().find(|n| n.id == pricing_node.id).unwrap();
     assert_eq!(same.label, "The site gets no pricing page for now.");
     assert_eq!(same.state, Some(wenlan_types::ThingMapState::Decided));

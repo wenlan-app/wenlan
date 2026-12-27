@@ -285,6 +285,7 @@ async fn ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_cor
 /// the decision, and gives the new sentence.
 #[tokio::test]
 async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed() {
+    let quoted = r#""was": "the living library", "now": "one brain""#;
     for answer in [
         // The replacement empty, left out, or only a marker.
         r#"{"contradicted": [{"sentence": 0, "point": 0, "text": ""}]}"#,
@@ -310,6 +311,13 @@ async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_change
         let after = db.get_page("page_a").await.unwrap().unwrap();
         assert_eq!(after.content, BODY, "{answer}");
         assert!(proposals(&db).await.is_empty(), "{answer}");
+        // Shown to be wrong, with no new sentence: the page still says it, so
+        // it stays marked. An answer that shows nothing marks nothing.
+        assert_eq!(
+            after.stale_reason.is_some(),
+            answer.contains(quoted),
+            "{answer}"
+        );
     }
 }
 
@@ -396,6 +404,21 @@ async fn ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it() {
         None,
     )
     .await;
+    // A question still open settles nothing, whatever it replaced.
+    db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "asked".into(),
+        title: "asked".into(),
+        content: "Should the banner say one brain for you?".into(),
+        last_modified: chrono::Utc::now().timestamp(),
+        memory_type: Some("fact".into()),
+        space: Some("wenlan".into()),
+        supersedes: Some("idea".into()),
+        metadata: [("_wenlan_is_open_question".to_string(), "true".to_string())].into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
     assert!(refresh(&db, ANSWER).await.is_empty());
 
     save(
