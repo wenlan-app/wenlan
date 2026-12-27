@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bash tests for session-pages.sh: the SessionStart hook asks the conversation
+# Bash tests for session-pages.sh (UX-HAND-13): the SessionStart hook asks the conversation
 # to write a few waiting pages only when steeping is On demand and material is
 # waiting that no other run holds. A stand-in daemon on a free loopback port
 # answers; the real daemon's port is never used.
