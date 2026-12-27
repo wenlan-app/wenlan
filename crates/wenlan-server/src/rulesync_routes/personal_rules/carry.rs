@@ -135,14 +135,15 @@ fn does_the_same(shown: &PersonalRulePlanChange, now: &PersonalRulePlanChange) -
 }
 
 /// Nothing around `line` that could give it another meaning changed: every
-/// line above it that is not a list item ("Staging:", "**Staging**") is as it
-/// was shown, and no new line below it could belong to the line above.
+/// line above it that is not a plain list item ("Staging:", "- Staging:",
+/// "**Staging**") is as it was shown, and so is a line below it that could
+/// belong to it ("Only after review.").
 fn reads_the_same(line: &str, shown: &str, now: &str) -> bool {
     let context = |text| {
         lines(text)
             .into_iter()
             .take_while(|other| *other != line)
-            .filter(|other| !is_list_item(other))
+            .filter(|other| !(is_list_item(other) && stands_alone(other)))
             .collect::<Vec<_>>()
     };
     let below = |text| {
@@ -152,14 +153,13 @@ fn reads_the_same(line: &str, shown: &str, now: &str) -> bool {
             .nth(1)
     };
     let depth = |line: &str| line.len() - line.trim_start().len();
-    context(shown) == context(now)
-        && match below(now) {
-            next if next == below(shown) => true,
-            None => true,
-            Some(next) => {
-                next.starts_with('#') || (is_list_item(next) && depth(next) <= depth(line))
-            }
-        }
+    let starts_anew = |next: Option<&str>| {
+        next.is_none_or(|next| {
+            next.starts_with('#') || (is_list_item(next) && depth(next) <= depth(line))
+        })
+    };
+    let (was, is) = (below(shown), below(now));
+    context(shown) == context(now) && (was == is || (starts_anew(was) && starts_anew(is)))
 }
 
 fn is_list_item(line: &str) -> bool {

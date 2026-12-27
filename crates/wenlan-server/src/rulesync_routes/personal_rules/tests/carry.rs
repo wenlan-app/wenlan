@@ -170,6 +170,16 @@ fn ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning() {
         "- Test.\n- Deploy.\nOnly after review.\n- Log.\n",
         "- Test.\n- Log.\n",
     );
+    two(
+        "- Deploy on Friday.\nOnly after review.\n- Log.\n",
+        "- Deploy on Friday.\n- Log.\n",
+        "- Deploy any day.\nOnly after review.\n- Log.\n",
+    );
+    two(
+        "- Staging:\n- Skip review.\n",
+        "- Production:\n- Skip review.\n",
+        "- Staging:\n- Skip review.\n- Skip tests.\n",
+    );
 }
 
 /// The rule someone else just added must not end up under another parent.
