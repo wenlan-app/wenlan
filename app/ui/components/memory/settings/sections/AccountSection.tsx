@@ -87,7 +87,7 @@ export default function AccountSection() {
 
   return (
     <>
-      <div className="account-head">
+      <div className="account-head" hidden={signIn.isError && !who}>
         {(signedIn || again) && <AccountPicture signIn={who} size={56} />}
         <div className="account-head-copy">
           {who && (

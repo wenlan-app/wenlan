@@ -12,8 +12,9 @@
 .account-row-copy span { display:block;overflow:hidden;color:var(--mem-text);font-size:var(--mem-text-md);font-weight:500;text-overflow:ellipsis;white-space:nowrap; }
 .account-row-copy p { display:flex;gap:10px;margin:2px 0 0;font-size:var(--mem-text-sm); }
 .account-row-note { flex:none;font-size:var(--mem-text-sm);white-space:nowrap; }
-.account-failed { margin:0;padding-inline:20px;color:var(--mem-status-danger-text);font-size:var(--mem-text-sm);overflow-wrap:anywhere; }
-.settings-view-group .account-failed { padding-block:0 14px; }
+.account-head[hidden] { display:none; }
+.account-failed { margin:0;padding-inline:4px;color:var(--mem-status-danger-text);font-size:var(--mem-text-sm);overflow-wrap:anywhere; }
+.settings-view-group .account-failed { padding:0 20px 14px; }
 .account-delete { align-self:flex-start;padding:4px;border:0;border-radius:var(--mem-r-5);background:none;color:var(--mem-text-tertiary);font-size:var(--mem-text-sm); }
 .account-delete:hover { color:var(--mem-status-danger-text); }
 .account-delete:focus-visible { outline:2px solid var(--mem-focus-ring);outline-offset:2px; }
