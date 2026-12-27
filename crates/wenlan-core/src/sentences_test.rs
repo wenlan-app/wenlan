@@ -1985,10 +1985,10 @@ async fn ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page() {
     assert_eq!(body, "Tea is hot [1]. Launch is in April.");
 }
 
-/// UX-WHO-2: a yes in the AI tool's question box lands the exact change it
+/// UX-CHAT-24: a yes in the AI tool's question box lands the exact change it
 /// showed, once. A page that changed since is not asked about.
 #[tokio::test]
-async fn ux_who_2_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once() {
+async fn ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once() {
     use wenlan_types::page_ask::AiToolPageAbout;
     let (db, _dir) = test_db().await;
     let before = page_with_my_line(&db, "p").await;
@@ -2003,6 +2003,8 @@ async fn ux_who_2_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once()
     assert_eq!((ask.id.as_str(), ask.title.as_str()), (&*card, "Tokio"));
     assert_eq!(ask.about, AiToolPageAbout::HoldsYourSentences);
     assert_eq!(ask.changes.len(), 2, "{ask:?}");
+    // What the card holds, and so what the box shows, is what lands.
+    let staged = db.staged_card_body(&card).await.unwrap().unwrap();
 
     let accept = async |token: &str| crate::page_ask::accept(&db, "p", &card, token, None).await;
     assert!(matches!(
@@ -2015,7 +2017,7 @@ async fn ux_who_2_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once()
     );
     assert_eq!(accept(&ask.token).await.unwrap(), 2);
     let after = db.get_page("p").await.unwrap().unwrap();
-    assert_eq!(after.content, REBUILT);
+    assert_eq!(after.content, staged);
     assert!(matches!(
         accept(&ask.token).await,
         Err(WenlanError::NotFound(_))
@@ -2034,7 +2036,7 @@ async fn ux_who_2_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once()
 }
 
 #[tokio::test]
-async fn ux_who_2_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences() {
+async fn ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences() {
     use wenlan_types::page_ask::{AiToolPageAbout, SENTENCE_SUGGESTIONS};
     let (db, _dir) = test_db().await;
     let before = page_with_my_unsupported_line(&db, "p").await;

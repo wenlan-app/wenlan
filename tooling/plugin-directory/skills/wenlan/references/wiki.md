@@ -222,7 +222,7 @@ new lines; call `page_code_basis` with `action: "remove"` for each old entry.
 Leave `pending` entries on that page alone: steep handles them.
 
 A `gated` result means the user edited that page: report it as staged for
-review. A refusal saying the page moved means someone edited it after your
+review, unless the result says the user already answered in the question box. A refusal saying the page moved means someone edited it after your
 read: read it again and redo the edit once.
 
 ## 6. Report

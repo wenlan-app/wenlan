@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The page changes that wait for the person and that their AI tool's own
-//! question box can show whole (UX-WHO-2), and the yes to one of them.
+//! question box can show whole (UX-CHAT-24), and the yes to one of them.
 //!
 //! A change the box cannot show honestly is not listed, and is answered in
-//! Wenlan: too long for one question, hidden characters, a change that shows
-//! no words (only source numbers moved), or a page that changed since.
+//! Wenlan: too long for one question, hidden characters, a link or an HTML
+//! tag, a change that shows no words (only source numbers moved), or a page
+//! that changed since.
 
 use crate::authorship::{align, sentence_units, AlignOp, SentenceUnit};
 use crate::db::MemoryDB;
@@ -177,7 +178,14 @@ fn ask(
 ) -> Option<AiToolPageChange> {
     let texts = || changes.iter().flat_map(|c| [&c.now, &c.new]).flatten();
     let length: usize = texts().map(|t| LINE_WORDS + t.chars().count()).sum();
-    let hidden = |text: &str| text.chars().any(|c| c.is_control() || is_invisible(c));
+    // A box that draws Markdown would hide a link's address or an HTML tag.
+    let hidden = |text: &str| {
+        let next = |(at, _): (usize, &str)| text[at + 1..].chars().next();
+        text.chars().any(|c| c.is_control() || is_invisible(c))
+            || text.contains("](")
+            || (text.match_indices('<').filter_map(next))
+                .any(|c| c.is_alphabetic() || matches!(c, '!' | '/' | '?'))
+    };
     if changes.is_empty() || length > MOST_ASKED_TEXT || hidden(title) || texts().any(|t| hidden(t))
     {
         return None;
@@ -212,28 +220,26 @@ fn page_changes(before: &str, after: &str) -> Option<Vec<AiToolPageLine>> {
     if signs(before) != signs(after) {
         return None;
     }
-    let (old, new) = (sentence_units(before), sentence_units(after));
-    let norms = |units: &[SentenceUnit]| units.iter().map(|u| u.norm.clone()).collect::<Vec<_>>();
-    let (old, new) = (norms(&old), norms(&new));
-    let refs = |norms: &'_ [String]| norms.iter().map(String::as_str).collect::<Vec<_>>();
+    let units = (sentence_units(before), sentence_units(after));
+    let (old, new) = (norms(&units.0), norms(&units.1));
     let mut out = Vec::new();
     let (mut removed, mut added) = (Vec::new(), Vec::new());
     // A sentence rewritten past recognition is one change, as in the page's
     // history: removals and additions in one place pair up in order.
     let flush = |out: &mut Vec<_>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
         for at in 0..removed.len().max(added.len()) {
-            let now = removed.get(at).map(|&o| old[o].as_str());
-            out.push(line(now, added.get(at).map(|&n| new[n].as_str())));
+            let now = removed.get(at).map(|&o| old[o]);
+            out.push(line(now, added.get(at).map(|&n| new[n])));
         }
         removed.clear();
         added.clear();
     };
-    for op in align(&refs(&old), &refs(&new)) {
+    for op in align(&old, &new) {
         match op {
             AlignOp::Equal(..) => flush(&mut out, &mut removed, &mut added),
             AlignOp::Replace(o, n) => {
                 flush(&mut out, &mut removed, &mut added);
-                out.push(line(Some(&old[o]), Some(&new[n])));
+                out.push(line(Some(old[o]), Some(new[n])));
             }
             AlignOp::Delete(o) => removed.push(o),
             AlignOp::Insert(n) => added.push(n),
@@ -241,6 +247,10 @@ fn page_changes(before: &str, after: &str) -> Option<Vec<AiToolPageLine>> {
     }
     flush(&mut out, &mut removed, &mut added);
     Some(out)
+}
+
+fn norms(units: &[SentenceUnit]) -> Vec<&str> {
+    units.iter().map(|unit| unit.norm.as_str()).collect()
 }
 
 /// One change as the person reads it, without source numbers.

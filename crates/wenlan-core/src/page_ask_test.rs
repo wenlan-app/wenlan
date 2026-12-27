@@ -37,13 +37,21 @@ fn a_change_is_shown_sentence_by_sentence_without_source_numbers() {
 }
 
 #[test]
-fn a_change_too_long_or_with_hidden_characters_is_answered_in_wenlan() {
+fn a_change_too_long_or_that_a_box_may_hide_is_answered_in_wenlan() {
     let asked = |title: &str, new: &str| {
         let changes = vec![line(Some("One."), Some(new))];
         ask("mem_1", title, AiToolPageAbout::Page, changes, 1, &[new]).is_some()
     };
     assert!(asked("Plan", "Two."));
-    assert!(!asked("Plan", "Two\u{202e}."));
+    assert!(asked("Plan", "Two < three, **now**."));
+    for hidden in [
+        "Two\u{202e}.",
+        "Two <!-- three -->.",
+        "Two <b>three</b>.",
+        "See [two](https://example.com).",
+    ] {
+        assert!(!asked("Plan", hidden), "{hidden}");
+    }
     assert!(!asked("Pl\u{200b}an", "Two."));
     assert!(!asked("Plan", &"a".repeat(MOST_ASKED_TEXT)));
 }

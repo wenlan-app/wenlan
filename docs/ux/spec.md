@@ -714,8 +714,9 @@ and wait for evidence that people need them.
   sentences: it proposes, one sentence at a time, with accept or no under that
   sentence. When you ask for a whole page to be rebuilt and it holds a
   sentence you wrote, edited or accepted, the page stays as it is and the
-  rebuild waits as one card for that page; only you accept it, in the Wenlan
-  app, and an AI write that could not land on your sentences says which ones.
+  rebuild waits as one card for that page; only you accept it, on the page in
+  Wenlan or, right when an AI tool makes the change, in that tool (UX-CHAT-24).
+  An AI write that could not land on your sentences says which ones.
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place
   and yours stay, with a proposal only when their facts changed. A page that
@@ -731,7 +732,7 @@ and wait for evidence that people need them.
   history lists it as asked by you, with your words, and restoring an earlier
   version undoes it. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits for your yes.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1428,6 +1429,33 @@ and wait for evidence that people need them.
   原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
   should be answerable from the chat card, not only at the moment it is
   proposed."）。
+- **UX-CHAT-24** `shipped` When an AI tool on this computer changes a page with
+  `write_page` and the change needs your yes (a locked page, a page that holds
+  your sentences, or one of your sentences), that tool's own question box asks
+  you right there, once for the whole page: "You locked “Spring launch plan”.
+  Change it?" or "You wrote this sentence in “…”. Change it?" Under it, each
+  sentence that changes: "Now: “…”" and "New: “…”", "Add:" or "Take out:",
+  numbered when there are several, and "Only you can answer this." You pick
+  "Yes" or "Not now"; neither is picked for you. A yes lands exactly what the
+  box showed, once, as accepting it on the page does, and the AI tool says so:
+  "Done. Both lines are changed. The old version is in the page's history."
+  Anything else leaves it waiting on the page in Wenlan, and the AI tool does
+  not ask again by itself. Only the box's answer counts, relayed only from
+  Wenlan's own connection on this computer, with the risk named in UX-CHAT-17.
+  Answered on the page only: a change too long to read whole (about 4,000
+  characters), one with hidden characters, a link or an HTML tag in a changed
+  sentence, one that changes lines without words (a table rule, a code fence)
+  or only source numbers, a page that changed since, a page AI tools read
+  rules from, and a change made in the background or by an AI tool with no
+  question box. Tests
+  `ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once`,
+  `ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences`,
+  `ux_chat_24_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed`,
+  `ux_chat_24_a_yes_in_the_question_box_lands_the_page_change`,
+  `ux_chat_24_only_a_picked_yes_changes_the_page` and
+  `ux_chat_24_codex_shows_the_changes_inside_its_form`.
+  原文：Qi-Xuan 2026-12-27（chose "Yes, all three" for the three sketches; this
+  is the second, "yes in the chat"）。
 
 ## The big map
 

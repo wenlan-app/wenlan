@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A change to a page that waits for the person's yes, as their AI tool's own
-//! question box shows it, and the yes it relays (UX-WHO-2).
+//! question box shows it, and the yes it relays (UX-CHAT-24).
 
 use crate::personal_rules::AiToolAnswerSource;
 use serde::{Deserialize, Serialize};

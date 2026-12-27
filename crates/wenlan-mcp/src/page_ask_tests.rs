@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! UX-WHO-2: a page change that waits for the person is asked about in the AI
+//! UX-CHAT-24: a page change that waits for the person is asked about in the AI
 //! tool's own question box, and only its "Yes" is relayed.
 
 use serde_json::{json, Value};
@@ -94,7 +94,7 @@ async fn write_from(tool: &str, daemon: &MockServer, answer: Value) -> (String, 
 }
 
 #[tokio::test]
-async fn ux_who_2_a_yes_in_the_question_box_lands_the_page_change() {
+async fn ux_chat_24_a_yes_in_the_question_box_lands_the_page_change() {
     let daemon = locked_page(1).await;
     let yes = json!({"action": "accept", "content": {"answer": "Yes"}});
 
@@ -116,7 +116,7 @@ async fn ux_who_2_a_yes_in_the_question_box_lands_the_page_change() {
 }
 
 #[tokio::test]
-async fn ux_who_2_only_a_picked_yes_changes_the_page() {
+async fn ux_chat_24_only_a_picked_yes_changes_the_page() {
     for answer in [
         json!({"action": "accept", "content": {"answer": "Not now"}}),
         json!({"action": "accept", "content": {}}),
@@ -137,7 +137,7 @@ async fn ux_who_2_only_a_picked_yes_changes_the_page() {
 /// Codex scrolls its form, not the message above it, so the changes go in the
 /// form; a changed text there is not a yes to what waits.
 #[tokio::test]
-async fn ux_who_2_codex_shows_the_changes_inside_its_form() {
+async fn ux_chat_24_codex_shows_the_changes_inside_its_form() {
     let changes = QUESTION
         .strip_prefix("You locked “Spring launch plan”. Change it?\n\n")
         .and_then(|rest| rest.strip_suffix("\n\nOnly you can answer this."))

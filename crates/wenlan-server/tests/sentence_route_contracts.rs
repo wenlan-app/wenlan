@@ -788,10 +788,10 @@ async fn a_flag_that_asks_the_ai_with_no_model_is_just_a_flag() {
     assert!(view.proposals.is_empty());
 }
 
-/// UX-WHO-2: the person's yes in their AI tool's question box lands exactly
+/// UX-CHAT-24: the person's yes in their AI tool's question box lands exactly
 /// what it showed, once. Only `wenlan-mcp` on this computer can relay it.
 #[tokio::test]
-async fn ux_who_2_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed() {
+async fn ux_chat_24_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed() {
     const HERE: Caller = Caller::AiTool("127.0.0.1:50000");
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();

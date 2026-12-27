@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The person's yes to a waiting page change, given in their AI tool
-//! (UX-WHO-2), beside the rule and skill ones
+//! (UX-CHAT-24), beside the rule and skill ones
 //! (`rulesync_routes::personal_rules::ai_tool`, `rulesync_skill_ai_tool`) and
 //! behind the same door ([`require_ai_tool`]), whose module says what that
 //! door does and does not stop.

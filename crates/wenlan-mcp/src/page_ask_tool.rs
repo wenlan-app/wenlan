@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The person's yes to a page change `write_page` left waiting, asked in
-//! their AI tool's own question box (UX-WHO-2). The box shows every change;
+//! their AI tool's own question box (UX-CHAT-24). The box shows every change;
 //! only its "Yes" is relayed, for exactly what it showed.
 
 use rmcp::service::{Peer, RoleServer};
