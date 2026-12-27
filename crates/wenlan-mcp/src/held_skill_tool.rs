@@ -20,7 +20,7 @@ const SKILL_FILE: &str = "SKILL.md";
 const FILE_UNKNOWN: &str =
     "No such file in that skill. Call read_skill with the skill's name to see its files.";
 
-fn builtin_skill() -> HeldSkillSummary {
+pub(super) fn builtin_skill() -> HeldSkillSummary {
     let description = BUILTIN_SKILL_TEXT
         .strip_prefix("---\n")
         .and_then(|text| text.split_once("\n---"))
@@ -123,7 +123,9 @@ fn put_back_step(skill: &mut HeldSkillSummary) {
     });
 }
 
-fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare) -> String {
+pub(super) fn share_receipt_notice(
+    receipt: &wenlan_types::held_skills::HeldSkillsAutoShare,
+) -> String {
     if receipt.complete {
         format!(
             "Now in every tool: {}. To undo, the person runs `wenlan skills undo-share {}` in their own terminal.",

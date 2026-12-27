@@ -778,7 +778,7 @@ async fn ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills() {
     assert!(web.web_write_refusal("read_skill").is_none());
     let instructions = web.get_info().instructions.unwrap();
     assert!(
-        instructions.contains("call read_skill with no name"),
+        instructions.contains("call read_personal_rules (shared) once"),
         "{instructions}"
     );
 
@@ -939,7 +939,7 @@ async fn ux_skill_49_the_owners_web_ai_app_gets_the_shared_rules_when_it_connect
     assert!(instructions.starts_with(&format!(
         "{OWNER_RULES_FOLLOW_LINE}\n\nKeep answers short.\nNo emoji.\nUse pnpm.\n\n{OWNER_RULES_PROVENANCE}\n\nWenlan gives this app the user"
     )));
-    assert!(instructions.contains("call read_skill with no name"));
+    assert!(instructions.contains("call read_personal_rules (shared) once"));
     assert!(!instructions.contains(POINTER), "{instructions}");
     assert!(!instructions.contains("Claude"), "{instructions}");
     assert_eq!(instructions.matches("Keep answers short.").count(), 1);
@@ -1065,7 +1065,7 @@ async fn ux_skill_49_rules_ride_only_when_the_whole_instructions_fit() {
     let instructions = opened_instructions(&web_owner(mock.uri())).await;
     assert!(!instructions.contains("bbbb"), "rules must not be cut");
     assert_eq!(first_line(&instructions), OWNER_RULES_READ_LINE);
-    assert!(instructions.contains("call read_skill with no name"));
+    assert!(instructions.contains("call read_personal_rules (shared) once"));
     assert!(instructions.chars().count() <= OWNER_INSTRUCTIONS_MAX_CHARS);
 }
 

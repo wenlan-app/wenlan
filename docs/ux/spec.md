@@ -534,6 +534,17 @@ and wait for evidence that people need them.
   contradicts a sentence is UX-HAND-7's work. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` and
   `grow_page_keeps_every_byte_the_page_had`.
+- **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
+  the person's shared rules also gives the names of the rules read only when
+  they fit, the names of the skills, and the current work: the last session and
+  the newest open items of this Space, or the Space names when none is set.
+  Each comes with one line on when to use it; the text stays one read away by
+  name, and the whole stays short enough to show. When a part cannot be read,
+  the rules still come. The rule text was written by AI. Owner words: "Yes, all
+  three" (2026-12-27, on the sketch "one read for agents").
+  Tests `ux_hand_14_one_read_brings_rules_skills_and_current_work`,
+  `ux_hand_14_the_rules_come_even_when_nothing_else_does` and
+  `ux_hand_14_every_skill_is_named_within_the_budget`.
 
 ## Home
 
