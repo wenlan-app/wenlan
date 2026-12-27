@@ -526,6 +526,14 @@ and wait for evidence that people need them.
   pages, to Anthropic or OpenAI, whatever AI is chosen for everyday work and
   pages. It never says that everything stays on this computer. Test
   `UX-HAND-11: says chats, memories and pages can leave even when every job runs on this computer`.
+- **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
+  only adds text: a short passage that cites that memory, after the paragraph it
+  fits best. Every sentence, heading and source mark the page had stays as it
+  was, whichever AI writes. A memory the page already covers changes nothing,
+  and an answer the memory does not back is not used. A newer decision that
+  contradicts a sentence is UX-HAND-7's work. Tests
+  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` and
+  `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home
 
