@@ -487,7 +487,7 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
     await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
     cleanup();
     mountList(answer, client);
-    await waitFor(() => expect(removedLine("last30days")).toHaveTextContent(/^Removed last30days\. A changed copy stays in Claude Code and Codex\. · Undo$/));
+    await waitFor(() => expect(removedLine("last30days")).toHaveTextContent(/^Removed last30days\. Your own copy stays in Claude Code and Codex\. · Undo$/));
   });
 
   it("UX-SKILL-42: a skill removed from one tool keeps its Undo line while another tool still has it", async () => {
