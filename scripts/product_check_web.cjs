@@ -143,6 +143,16 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
           out.screens.push({ name: "skill " + s, error: clean(e) });
         }
       }
+      // One skill, one tile: a tile's name is not a heading, so look() misses a second one. Not the
+      // "Open" buttons: pages listed below, and teammates' offers, may share a name.
+      const list = out.screens.find((x) => x.name === "Skills" && x.repeated);
+      if (list) {
+        await nav(page, "Skills");
+        await page.waitForSelector(tiles, { timeout: 20000 }).catch(() => {});
+        const shown = await page.$$eval("main li.skills-list-tile[data-skill]:not([data-team])",
+          (els) => els.map((e) => e.getAttribute("data-skill")));
+        list.repeated.push(...new Set(shown.filter((n, i) => shown.indexOf(n) !== i)));
+      }
     } catch (e) {
       out.skills = { error: clean(e) };
     }
