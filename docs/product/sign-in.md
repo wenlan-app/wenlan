@@ -20,7 +20,7 @@ whole library, with Google, GitHub or iCloud, follows the same shape later.
 7. Signing out stops it on this computer and leaves every note where it is.
 8. All of it works from the terminal too.
 
-Rules in full: [UX-SIGN-1 to 6](../ux/spec.md#signing-in-to-sync).
+Rules in full: [UX-SIGN-1 to 7](../ux/spec.md#signing-in-to-sync).
 
 ## Examples
 
@@ -42,14 +42,16 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 12 | Alex takes a note with a password in it back out of the GitHub history | Wenlan does not send it again; it stops and says why | test `what_was_taken_back_on_github_is_not_sent_again` |
 | 13 | Alex types `wenlan github connect` in the folder | They sign in if needed, read what goes where, say yes, and the folder is the same on both sides | test `ux_sign_6_the_question_names_both_places_and_what_is_sent` |
 | 14 | An AI tool runs `wenlan github connect` | Refused; it can only see how the folders stand | test `ux_sign_6_an_ai_tool_cannot_connect_a_folder` |
+| 15 | Alex presses Connect beside `journal` in Settings › Sync | They see what goes where, type the code once, pick the repository on GitHub, and the line says Synced | test `ux_sign_7_connect_shows_one_step_at_a_time` |
 
 ## Where it falls short today
 
-- There is no screen for it yet, only the terminal.
+- A folder shows in Settings › Sync only once it is linked in Wenlan. From the
+  terminal, connecting links it too.
 - When both sides changed more than 20 files, a settings file whose name starts
   with a dot, or a link to another file, or when a file on one side has the name
-  of a folder on the other, Wenlan stops and names them. Nothing is lost, but the person
-  must settle it with Git.
+  of a folder on the other, Wenlan stops and names them. Nothing is lost, but
+  the person must settle it with Git.
 - Tried with a stand-in for GitHub, not yet with the real one, and not on
   Windows.
 - Taken back on GitHub (example 12), the person must bring the folder to it with

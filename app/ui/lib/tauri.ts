@@ -6236,6 +6236,54 @@ export interface LinkedVault {
   kept_pages?: KeptNotes;
   /** Notes whose pages are gone, kept in the vault for the same reason. */
   kept_notes?: KeptNotes;
+  /** Its GitHub repository, when the person connected it. */
+  github?: GithubFolderStatus;
+}
+
+/** Why a connected folder waits for the person; `why` is the daemon's code. */
+export interface GithubFolderProblem {
+  why: string;
+  count?: number;
+  on_github?: boolean;
+  files?: string[];
+  file?: string;
+  said?: string;
+}
+
+/** Where a connected folder stands. */
+export interface GithubFolderStatus {
+  /** `owner/name` on GitHub. */
+  repository: string;
+  state: "not_yet" | "synced" | "later" | "stopped";
+  problem?: GithubFolderProblem;
+  /** Second versions of files both sides had changed, while they are there. */
+  kept_both?: string[];
+  synced_at?: number;
+}
+
+/** How many files may go on each side, because that many went on the other. */
+export interface MayDelete {
+  in_folder?: number;
+  on_github?: number;
+}
+
+/** A linked folder that belongs to a repository on GitHub, connected or not. */
+export interface FolderOnGithub {
+  path: string;
+  repository: string;
+}
+
+/** The person's GitHub sign-in. It never holds a token. */
+export interface GithubSignIn {
+  state: "signed_out" | "waiting" | "signed_in" | "sign_in_again";
+  login?: string;
+  /** While waiting: the short code, and the GitHub page to type it on. */
+  code?: string;
+  open?: string;
+  /** While waiting: seconds to leave between two checks. */
+  check_every?: number;
+  /** Why the last code did not work. */
+  problem?: "code_expired" | "declined" | "refused";
 }
 
 export interface LinkedVaults {
@@ -6257,6 +6305,45 @@ export async function listLinkedVaults(): Promise<LinkedVaults> {
 /** Answer "may the AI change this vault's notes directly?" (asked once). */
 export async function setLinkedVaultAiEdits(path: string, allow: boolean): Promise<LinkedVaults> {
   return invoke("set_linked_vault_ai_edits", { path, allow });
+}
+
+/** The linked folders that belong to a repository on GitHub. */
+export async function listFoldersOnGithub(): Promise<FolderOnGithub[]> {
+  const answer = await invoke<{ folders: FolderOnGithub[] }>("list_folders_on_github");
+  return answer.folders;
+}
+
+/** Keep a linked folder the same as its GitHub repository, or stop. */
+export async function connectFolderToGithub(path: string, on: boolean): Promise<LinkedVaults> {
+  return invoke("connect_folder_to_github", { path, on });
+}
+
+/**
+ * Look at a connected folder now; the first time can take minutes.
+ * `mayDelete` is what the person said may go although it is many.
+ */
+export async function syncFolderWithGithub(path: string, mayDelete: MayDelete = {}): Promise<LinkedVaults> {
+  return invoke("sync_folder_with_github", { path, mayDelete });
+}
+
+/** Who is signed in to GitHub. */
+export async function githubSignIn(): Promise<GithubSignIn> {
+  return invoke("github_sign_in");
+}
+
+/** A new short code to type on GitHub. */
+export async function githubSignInStart(): Promise<GithubSignIn> {
+  return invoke("github_sign_in_start");
+}
+
+/** Whether the code was used yet. */
+export async function githubSignInCheck(): Promise<GithubSignIn> {
+  return invoke("github_sign_in_check");
+}
+
+/** Forget the sign-in on this computer. */
+export async function githubSignOut(): Promise<GithubSignIn> {
+  return invoke("github_sign_out");
 }
 
 /** Restart the daemon so it moves the pages folder. Rejects with a typed restart error. */

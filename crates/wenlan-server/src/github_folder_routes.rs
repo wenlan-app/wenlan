@@ -19,13 +19,13 @@ use wenlan_core::error::WenlanError;
 use wenlan_core::github_folder::{self, Folder, Pass};
 use wenlan_core::linked_vault::LinkedVault;
 use wenlan_types::github_folder::{
-    ConnectFolderRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, MayDelete,
-    SyncFolderRequest,
+    ConnectFolderRequest, FolderOnGithub, FolderSyncProblem, FolderSyncState, FolderSyncStatus,
+    FoldersOnGithubResponse, MayDelete, SyncFolderRequest,
 };
 use wenlan_types::responses::LinkedVaultsResponse;
 
 use crate::error::ServerError;
-use crate::route_registry::{post, TrackedRouter};
+use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::SharedState;
 
 /// How often the connected folders are looked at.
@@ -128,7 +128,7 @@ impl Last {
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
-        .route("/api/linked-vaults/github", post(connect))
+        .route("/api/linked-vaults/github", get(on_github).post(connect))
         .route("/api/linked-vaults/github/sync", post(sync_now))
 }
 
@@ -254,6 +254,24 @@ pub async fn connect(
         path,
     )
     .await
+}
+
+/// GET /api/linked-vaults/github: the linked folders that could be connected
+/// or are, read from the folders themselves.
+pub async fn on_github() -> Result<Json<FoldersOnGithubResponse>, ServerError> {
+    let folders = tokio::task::spawn_blocking(|| {
+        let links = wenlan_core::config::load_config().linked_vaults;
+        let found = links.into_iter().filter_map(|link| {
+            Some(FolderOnGithub {
+                repository: repository_of(&link.path).ok()?,
+                path: link.path.to_string_lossy().into_owned(),
+            })
+        });
+        found.collect()
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?;
+    Ok(Json(FoldersOnGithubResponse { folders }))
 }
 
 /// The repository on GitHub a folder already belongs to.

@@ -21,6 +21,7 @@ mod desktop_codex;
 mod dock_quit;
 pub mod error;
 pub mod events;
+mod github;
 pub mod global_shortcuts;
 #[cfg(target_os = "macos")]
 mod handover;
@@ -2237,6 +2238,13 @@ pub fn run() {
             search::link_obsidian_vault,
             search::list_linked_vaults,
             search::set_linked_vault_ai_edits,
+            github::list_folders_on_github,
+            github::connect_folder_to_github,
+            github::sync_folder_with_github,
+            github::github_sign_in,
+            github::github_sign_in_start,
+            github::github_sign_in_check,
+            github::github_sign_out,
             search::get_note_ai_changes,
             search::set_note_ai_changes,
             search::list_note_proposals,

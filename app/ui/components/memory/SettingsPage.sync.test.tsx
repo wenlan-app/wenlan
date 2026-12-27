@@ -19,6 +19,9 @@ vi.mock("../../lib/tauri", () => ({
   shareLibrary: vi.fn(),
   stopSharingLibrary: vi.fn(),
   setLibraryMainDevice: vi.fn(),
+  listFoldersOnGithub: vi.fn(() => Promise.resolve([])),
+  listLinkedVaults: vi.fn(() => Promise.resolve({ vaults: [] })),
+  githubSignIn: vi.fn(() => Promise.resolve({ state: "signed_out" })),
 }));
 
 function renderPage() {

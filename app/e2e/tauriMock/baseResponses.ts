@@ -177,6 +177,8 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     // No Obsidian vaults on a fixture computer and none linked yet.
     case "detect_obsidian_vaults": return [];
     case "list_linked_vaults": return { vaults: [] };
+    case "list_folders_on_github": return { folders: [] };
+    case "github_sign_in": return { state: "signed_out" };
     default: throw new UnknownTauriCommandError(command);
   }
 }

@@ -86,6 +86,21 @@ pub struct FolderSyncStatus {
     pub synced_at: Option<i64>,
 }
 
+/// A linked folder that belongs to a repository on GitHub, connected or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderOnGithub {
+    /// The linked vault's folder, as `GET /api/linked-vaults` lists it.
+    pub path: String,
+    /// `owner/name` on GitHub.
+    pub repository: String,
+}
+
+/// The answer of `GET /api/linked-vaults/github`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoldersOnGithubResponse {
+    pub folders: Vec<FolderOnGithub>,
+}
+
 /// `POST /api/linked-vaults/github`: connect a linked folder to the GitHub
 /// repository it already belongs to, or stop.
 #[derive(Debug, Clone, Serialize, Deserialize)]

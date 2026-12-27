@@ -14,8 +14,12 @@ const CONNECT: &str = "/api/linked-vaults/github";
 const SYNC: &str = "/api/linked-vaults/github/sync";
 
 async fn ask(path: &str, body: Value, agent: Option<&str>) -> (StatusCode, Value) {
+    send("POST", path, body, agent).await
+}
+
+async fn send(method: &str, path: &str, body: Value, agent: Option<&str>) -> (StatusCode, Value) {
     let mut request = HttpRequest::builder()
-        .method("POST")
+        .method(method)
         .uri(path)
         .header("content-type", "application/json")
         .header(CALLER_HEADER, PERSON_CALLER_VALUE)
@@ -86,7 +90,15 @@ async fn ux_sign_2_only_the_person_connects_a_folder_and_it_says_where_it_stands
     let (status, _) = ask(SYNC, json!({"path": vault}), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    let (status, answer) = send("GET", CONNECT, Value::Null, None).await;
+    assert_eq!((status, answer), (StatusCode::OK, json!({"folders": []})));
+
     git(&["remote", "add", "origin", "git@github.com:alex/journal.git"]);
+    let (_, answer) = send("GET", CONNECT, Value::Null, None).await;
+    assert_eq!(
+        answer["folders"],
+        json!([{"path": vault, "repository": "alex/journal"}])
+    );
     let (status, answer) = ask(CONNECT, on, None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(

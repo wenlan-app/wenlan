@@ -612,6 +612,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | links a vault; returns vault folders and a count only |
 | `DELETE` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | unlinks a vault; returns vault folders only |
 | `POST` | `/api/linked-vaults/ai-edits` | main | no | not_applicable | `none` | — | locks or unlocks a vault's pages; returns vault folders only |
+| `GET` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | linked folders that belong to a GitHub repository, and its name; no page text |
 | `POST` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
 | `POST` | `/api/linked-vaults/github/sync` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
 | `GET` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |

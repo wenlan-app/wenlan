@@ -1451,6 +1451,13 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   link_obsidian_vault: (a) => post("/api/linked-vaults", { path: a?.path }),
   list_linked_vaults: () => get("/api/linked-vaults"),
   set_linked_vault_ai_edits: (a) => post("/api/linked-vaults/ai-edits", { path: a?.path, allow: a?.allow }, AS_PERSON),
+  list_folders_on_github: () => get("/api/linked-vaults/github"),
+  connect_folder_to_github: (a) => post("/api/linked-vaults/github", { path: a?.path, on: a?.on }, AS_PERSON),
+  sync_folder_with_github: (a) => post("/api/linked-vaults/github/sync", { path: a?.path, may_delete: a?.mayDelete }, AS_PERSON),
+  github_sign_in: () => get("/api/github/sign-in", AS_PERSON),
+  github_sign_in_start: () => post("/api/github/sign-in/start", {}, AS_PERSON),
+  github_sign_in_check: () => post("/api/github/sign-in/check", {}, AS_PERSON),
+  github_sign_out: () => post("/api/github/sign-out", {}, AS_PERSON),
   // The browser preview cannot restart the daemon: the move waits for a restart by hand.
   restart_daemon_to_move_pages: async (): Promise<never> => {
     throw "daemon-restart:isolated";

@@ -76,6 +76,7 @@ path security crates/wenlan-server/src/remote_link_routes.rs
 path security crates/wenlan-remote-link/src/*
 path security crates/wenlan-mcp/src/auth.rs
 path security crates/wenlan-mcp/src/token.rs
+path security app/src/github.rs
 path security app/src/pairing_link.rs
 path security app/src/remote_access.rs
 added security crates/* api_key

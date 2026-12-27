@@ -5799,6 +5799,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   work from the terminal: `wenlan github`. Before the first send it says what
   goes where and waits for the person's yes.
   原文：同 UX-SIGN-1 的選擇卡。
+- **UX-SIGN-7** `shipped` Settings › Sync shows each linked notes folder that
+  belongs to a GitHub repository as one line with one button. Connecting shows
+  one step at a time: what is sent and where, the short code once, picking the
+  repository on GitHub. A person who must sign in again is asked once, not on
+  every folder.
+  原文：「text heavy and multi lines of isnt the design style I like」（2026-12-27 06:09Z）；選擇卡「Yes, plan the build」（2026-12-27 06:38Z，對象：sign-in 草圖 4）
 
 ## History
 
