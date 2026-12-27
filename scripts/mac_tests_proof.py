@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 MAX_AGE = timedelta(hours=48)
@@ -48,6 +49,8 @@ MAC_PATH = re.compile(
     r"macos|darwin|\.(swift|plist|mm?|entitlements)$"
     r"|^crates/wenlan-cli/src/commands/(service|service_binding|icon)\.rs$"
     r"|^app/src/(handover|native_edit_history)\.rs$", re.I)
+# Runs against a published release, never in the macOS tests or the app.
+NOT_PRODUCT = "scripts/first-run/"
 MAC_LINE = re.compile(r"""target_os\s*=\s*"macos"|target_vendor\s*=\s*"apple"|launchctl|launchd""", re.I)
 
 
@@ -71,6 +74,8 @@ def mac_changes(diff):
     found = []
     for part in re.split(r"^diff --git ", diff, flags=re.M)[1:]:
         path = part.split("\n", 1)[0].rsplit(" b/", 1)[-1]
+        if path.startswith(NOT_PRODUCT):
+            continue
         if MAC_PATH.search(path) or (path.endswith((".rs", ".toml")) and MAC_LINE.search(
                 "\n".join(re.split(r"^@@", part, maxsplit=1, flags=re.M)[1:]))):
             found.append(path)
@@ -105,8 +110,13 @@ def decide(runs, jobs_of, in_release, changed_since, now):
 
 
 def gh(path, query):
-    out = subprocess.run(["gh", "api", path, "--jq", query], check=True, capture_output=True, text=True).stdout
-    return [json.loads(line) for line in out.splitlines() if line.strip()]
+    for wait in (2, 10, None):  # GitHub now and then fails one call
+        done = subprocess.run(["gh", "api", path, "--jq", query], capture_output=True, text=True)
+        if done.returncode == 0:
+            return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+        if wait is not None:
+            time.sleep(wait)
+    sys.exit("No answer from GitHub for %s: %s" % (path, done.stderr.strip()))
 
 
 def main(argv=None):
