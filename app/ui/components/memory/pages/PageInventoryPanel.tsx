@@ -438,7 +438,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   };
   // The renamed row appears a render or two later, once the folder list has its new path.
   const refocusPath = useRef<string | null>(null);
-  const focusPageRow = (pageId: string) => requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(pageId)}"] .notes-inventory-page`)?.focus());
+  const focusPageRow = (pageId: string) => requestAnimationFrame(() => (scrollRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(pageId)}"] .notes-inventory-page`) ?? scrollRef.current)?.focus());
   const closePageRename = (refocus: boolean) => {
     const pageId = renamingPageId;
     setRenamingPageId(null);
@@ -500,7 +500,8 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   const sideFolders = useMemo(() => folders.data && !folders.data.truncated ? folders.data.folders.filter(folder => folder.path && folderShown(folder.path)) : [], [folders.data, folderShown]);
   const inNoFolder = (list: readonly Page[]) => list.filter(page => {
     const path = pageFolderPath(page);
-    return folderUnavailable || !path || !folders.data?.folders.some(folder => folder.path === path);
+    // After a refresh that failed, the folders read before still have their rows.
+    return !path || !folders.data || folders.data.truncated || !folders.data.folders.some(folder => folder.path === path);
   });
   const arrangeable = !!sidebar && !exampleWiki && !member;
   const list = useSidebarRows({

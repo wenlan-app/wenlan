@@ -1447,9 +1447,10 @@ and wait for evidence that people need them.
   holds the most used Spaces and folders that fit the window, A to Z; which
   ones change only when the app opens again or the window's height changes. The
   last row, More, has their number and opens in place: the other Spaces and
-  folders, a filter over the whole list, pages in no folder, Archived pages when
-  there are any, and All Spaces. When everything fits, pages in no folder stand in the list. The
-  folders Rules and Skills keep have no row here: their own rows are above.
+  folders, a filter over the whole list, the pages in no row, Archived pages
+  when there are any, and All Spaces. When everything fits, the pages in no row
+  stand in the list. The folders Rules and Skills keep have no row here: their
+  own rows are above.
   The person's own order: dragging a Space or folder shows a line between two
   rows, and it lands there; only a page goes into a folder. A drop on More, or
   "Move to More", puts a row away, and dragging it out, or "Move out of More",
