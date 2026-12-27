@@ -1864,6 +1864,7 @@ mod tests {
     /// tests can assert on input hygiene (e.g. that a stale marker never
     /// reached the LLM) as well as the fixed output it returns.
     struct CapturingStubProvider {
+        /// What it adds to the page, after the word that says there is something.
         response: String,
         captured_prompt: std::sync::Mutex<Option<String>>,
     }
@@ -1875,7 +1876,7 @@ mod tests {
             request: crate::llm_provider::LlmRequest,
         ) -> Result<String, crate::llm_provider::LlmError> {
             *self.captured_prompt.lock().unwrap() = Some(request.user_prompt.clone());
-            Ok(self.response.clone())
+            Ok(format!("NEW\n{}", self.response))
         }
         fn is_available(&self) -> bool {
             true
@@ -1941,7 +1942,7 @@ mod tests {
                         .unwrap());
                 }
             }
-            Ok(self.response.clone())
+            Ok(format!("NEW\n{}", self.response))
         }
 
         fn is_available(&self) -> bool {
@@ -2191,6 +2192,11 @@ mod tests {
             .record_enrichment_step_at_version(prior, "entity_extract", "ok", None, 2)
             .await
             .unwrap());
+        let stub = Arc::new(CapturingStubProvider {
+            response: "Revised work evidence.".into(),
+            captured_prompt: std::sync::Mutex::new(None),
+        });
+        let llm: Arc<dyn LlmProvider> = stub.clone();
         let report = run_page_growth_slice(&db, &llm, &prompts, -1.0, None)
             .await
             .unwrap();
