@@ -74,6 +74,14 @@ fn client_info() -> Value {
     json!({"name": "claude-code", "version": "1.0.0"})
 }
 
+/// The person's answer in the box; a yes is picked in the form.
+fn answered(action: &str) -> Value {
+    match action {
+        "accept" => json!({"action": "accept", "content": {"answer": "Yes"}}),
+        other => json!({"action": other}),
+    }
+}
+
 fn text_of(reply: &Value) -> String {
     reply["result"]["content"]
         .as_array()
@@ -120,7 +128,7 @@ async fn ask_with_host_prompt(daemon: &MockServer, action: Option<&str>) -> (Val
             |request| {
                 assert_eq!(request["method"], "elicitation/create");
                 shown = request["params"].clone();
-                action.map(|action| json!({"action": action}))
+                action.map(answered)
             },
         )
         .await;
@@ -223,7 +231,7 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     );
     assert_eq!(
         shown["message"],
-        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+        "Send your 3 rules to Claude Code and Codex and keep them in sync? Only you can answer this."
     );
     daemon.verify().await;
 }
@@ -303,7 +311,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
             json!({"name": ASK_TOOL_NAME, "arguments": {}}),
             |request| {
                 asked.push(request["method"].clone());
-                Some(json!({"action": "accept"}))
+                Some(answered("accept"))
             },
         )
         .await;
@@ -336,7 +344,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     );
     assert_eq!(
         shown["message"],
-        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+        "Send your 3 rules to Claude Code and Codex and keep them in sync? Only you can answer this."
     );
     local.verify().await;
 }
@@ -555,7 +563,7 @@ async fn propose_answering(daemon: &MockServer, action: Option<&str>) -> (Value,
         .request_answering("tools/call", propose_args(), |request| {
             assert_eq!(request["method"], "elicitation/create");
             shown = request["params"].clone();
-            action.map(|action| json!({"action": action}))
+            action.map(answered)
         })
         .await;
     (reply, shown)
@@ -567,53 +575,47 @@ fn card_waits(reply: &Value) -> bool {
     card.items.iter().all(|item| item.waiting)
 }
 
+/// One Enter must approve nothing: a yes is picked in the form, and "Not now"
+/// is what it starts on (Codex would start on "Yes").
 #[tokio::test]
-async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
-    let diff = "Change:\nWas: “Old shared rule.”\nNow: “New shared rule.”";
-    for (answer, applies) in [
-        (json!({"action":"accept","content":{"changes":diff}}), true),
+async fn ux_chat_19_only_a_picked_yes_approves() {
+    for (client_name, answer, applies) in [
+        ("claude-code", answered("accept"), true),
+        ("codex-mcp-client", answered("accept"), true),
+        ("claude-code", json!({"action": "accept"}), false),
         (
-            json!({"action":"decline","content":{"changes":diff}}),
+            "claude-code",
+            json!({"action": "accept", "content": {}}),
             false,
         ),
         (
-            json!({"action":"accept","content":{"changes":"Edited"}}),
+            "claude-code",
+            json!({"action": "accept", "content": {"answer": "Not now"}}),
             false,
         ),
+        ("codex-mcp-client", json!({"action": "accept"}), false),
         (
-            json!({"action":"accept","content":{"confirmed":true}}),
+            "codex-mcp-client",
+            json!({"action": "decline", "content": {"answer": "Yes"}}),
             false,
         ),
-        (json!({"action":"accept"}), false),
-        (json!({"action":"cancel"}), false),
     ] {
         let daemon = daemon_with_proposed_change(u64::from(applies)).await;
         let (mut client, _, _task) = McpTestClient::connect_with(
             server(daemon.uri()),
-            json!({"name":"codex-mcp-client","version":"1.0"}),
-            json!({"elicitation":{"form":{}}}),
+            json!({"name": client_name, "version": "1.0"}),
+            json!({"elicitation": {"form": {}}}),
         )
         .await;
         let mut asked = 0;
         let reply = client
             .request_answering("tools/call", propose_args(), |request| {
-                assert_eq!(request["method"], "elicitation/create");
                 asked += 1;
-                let params = &request["params"];
-                assert!(params["_meta"]["openai/confirmation"].is_null());
-                assert_eq!(
-                    params["message"],
-                    "Change 1 shared rule?\nClaude Code asked for this. Every tool that uses your shared rules gets it.\n\nYes changes it. Decline changes nothing for now."
-                );
-                let schema = &params["requestedSchema"];
-                assert_eq!(schema["required"], json!(["changes"]));
-                let fields = &schema["properties"];
-                assert_eq!(fields["changes"]["type"], "string");
-                assert_eq!(
-                    fields["changes"]["title"],
-                    "1 rule to change. Review without editing."
-                );
-                assert_eq!(fields["changes"]["default"], diff);
+                let schema = &request["params"]["requestedSchema"];
+                assert_eq!(schema["required"], json!(["answer"]));
+                let field = &schema["properties"]["answer"];
+                assert_eq!(field["enum"], json!(["Yes", "Not now"]));
+                assert_eq!(field["default"], "Not now");
                 Some(answer.clone())
             })
             .await;
@@ -623,15 +625,96 @@ async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
     }
 }
 
+/// A change the box would cut is not asked there: it waits, and the reply
+/// says so.
+#[tokio::test]
+async fn ux_chat_19_a_change_the_box_would_cut_is_not_asked() {
+    let long = "a rule with many words ".repeat(12);
+    let cases = [
+        ("One.\nTwo.\nThree.".to_string(), "Three.".to_string()),
+        (format!("Keep.\n{long}"), "Keep.".to_string()),
+    ];
+    for (before, after) in cases {
+        let daemon = MockServer::start().await;
+        let mut plan = proposed_plan_body();
+        plan["changes"][0]["before"] = json!(before);
+        plan["changes"][0]["after"] = json!(after);
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(plan.clone()))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": CHANGE_ID,
+                "expires_at": 4_102_444_800_i64,
+                "rule_count": 1,
+                "tools": ["Claude Code"],
+                "fingerprint": FINGERPRINT,
+                "kind": "change",
+                "changes": plan["changes"],
+            }])))
+            .mount(&daemon)
+            .await;
+        let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
+        assert_eq!(shown, Value::Null, "no question is asked");
+        assert!(card_waits(&reply));
+        assert!(text_of(&reply).contains("Answer it on"), "{reply}");
+    }
+}
+
+#[test]
+fn ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps() {
+    let fits = crate::tools::rule_answer_tool::shows_whole;
+    assert!(fits("One\n\nThree\nFour"));
+    assert!(!fits("One\n\nThree\nFour\nFive"));
+    assert!(fits(&"a".repeat(288)));
+    assert!(!fits(&"a".repeat(289)));
+    // Long words leave much of each row empty.
+    let paths = |n: usize| vec!["a".repeat(40); n].join(" ");
+    assert!(fits(&paths(4)));
+    assert!(!fits(&paths(5)));
+    assert!(!fits("A tab\tcan take eight columns"));
+    assert!(!fits(&format!(
+        "Push after tests.{}Except on Fridays.",
+        " ".repeat(200)
+    )));
+    assert!(!fits(&format!("One\n{}", "a".repeat(73))));
+    assert!(fits(&format!("One\n{}", "字".repeat(36))));
+    assert!(!fits(&format!("One\n{}", "字".repeat(37))));
+}
+
+#[test]
+fn ux_chat_19_a_long_rule_is_asked_in_one_line() {
+    let rule = "Say what you checked and what you did not check, in plain words, at the end.";
+    let question = gemini_change(&format!("Keep.\n{rule}\n"), "Keep.\n")
+        .unwrap()
+        .for_the_box("")
+        .unwrap();
+    assert_eq!(
+        question,
+        format!("Remove 1 rule from Gemini CLI? Claude Code asked for this. “{rule}”")
+    );
+    // Its own quote marks could blur where it ends.
+    let rule = format!("{rule} Say “done” last.");
+    let quoted = gemini_change(&format!("Keep.\n{rule}\n"), "Keep.\n").unwrap();
+    assert_eq!(quoted.for_the_box(""), None);
+}
+
 #[tokio::test]
 async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes() {
     let daemon = daemon_with_proposed_change(1).await;
     let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
     assert_eq!(
         shown["message"],
-        "Change 1 shared rule?\nClaude Code asked for this. Every tool that uses your shared rules gets it.\n\nChange:\nWas: “Old shared rule.”\nNow: “New shared rule.”\n\nYes changes it. Decline changes nothing for now."
+        "Change 1 shared rule? Claude Code asked for this.\nWas: “Old shared rule.”\nNow: “New shared rule.”"
     );
     assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_APPLIED));
+    // Claude Code and Codex hand the model only this part.
+    let read = &reply["result"]["structuredContent"];
+    assert_eq!(read["told"], crate::tools::rule_answer_tool::CHANGE_APPLIED);
+    assert_eq!(read["applied"], true);
     assert!(
         !card_waits(&reply),
         "an applied change is not shown as waiting"
@@ -790,35 +873,26 @@ fn yes() -> Value {
 
 #[tokio::test]
 async fn ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own() {
-    let daemon = daemon_with_each_waiting(0, 1).await;
+    let daemon = daemon_with_each_waiting(1, 0).await;
     expect_answer(&daemon, 0).await;
     let no = json!({"action": "accept", "content": {"answer": "Not now"}});
-    let (reply, shown) = go_through_waiting(
-        &daemon,
-        json!({}),
-        vec![json!({"action": "decline"}), no, yes()],
-    )
-    .await;
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![no, yes()]).await;
     assert!(
-        shown[0].starts_with("1 of 3 waiting for you.\n\nSend your 3 rules to"),
+        shown[0].starts_with("1 of 2. Send your 3 rules to"),
         "{}",
         shown[0]
     );
-    assert!(
-        shown[1].starts_with("2 of 3 waiting for you.\n\nChange 1 shared rule?"),
-        "{}",
-        shown[1]
-    );
-    assert!(
-        shown[2].starts_with("3 of 3 waiting for you.\n\nAdd the skill run-tests"),
-        "{}",
-        shown[2]
+    assert_eq!(
+        shown[1],
+        "2 of 2. Change 1 shared rule? Claude Code asked for this.\nWas: “Old shared rule.”\nNow: “New shared rule.”"
     );
     assert!(!is_error(&reply), "{reply}");
     let said = text_of(&reply);
-    assert!(said.contains("2 of 3: Left waiting."), "{said}");
+    assert!(said.contains("1 of 2: Left waiting."), "{said}");
+    assert!(said.contains("2 of 2: Changed."), "{said}");
+    // The box would cut a skill, so it is counted and not asked about.
     assert!(
-        said.contains("3 of 3: Saved. Your AI tools get the skill."),
+        said.contains("1 change still waits that can't be shown whole here."),
         "{said}"
     );
     daemon.verify().await;
@@ -830,14 +904,11 @@ async fn ux_chat_23_a_yes_must_be_picked_in_the_box() {
     for content in [json!({}), json!({"answer": "Not now"}), Value::Null] {
         let daemon = daemon_with_each_waiting(0, 0).await;
         let accept = json!({"action": "accept", "content": content});
-        for id in [CHANGE_ID, SKILL_ID] {
-            let (reply, _) =
-                go_through_waiting(&daemon, json!({"id": id}), vec![accept.clone()]).await;
-            assert_eq!(
-                text_of(&reply),
-                crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING
-            );
-        }
+        let (reply, _) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![accept]).await;
+        assert_eq!(
+            text_of(&reply),
+            crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING
+        );
         daemon.verify().await;
     }
 }
@@ -1002,21 +1073,26 @@ async fn ux_chat_23_tool_sync_off_reads_as_no_skill_waiting() {
 /// Wenlan stops answering between two boxes: the second still waits.
 #[tokio::test]
 async fn ux_chat_23_a_change_that_could_not_be_reached_still_counts() {
-    let daemon = daemon_with_proposed_change(0).await;
-    for (body, status, times) in [(json!([waiting_skill()]), 200, 1), (json!({}), 422, 9)] {
+    let daemon = MockServer::start().await;
+    let mut listed = waiting_body();
+    listed.as_array_mut().unwrap().push(json!({
+        "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+        "tools": ["Codex"], "fingerprint": FINGERPRINT, "kind": "change",
+        "changes": proposed_plan_body()["changes"],
+    }));
+    for (body, status, times) in [(listed, 200, 1), (json!({}), 422, 9)] {
         Mock::given(method("GET"))
-            .and(path(SKILL_WAITING))
+            .and(path(WAITING))
             .respond_with(ResponseTemplate::new(status).set_body_json(body))
             .up_to_n_times(times)
             .mount(&daemon)
             .await;
     }
     let decline = json!({"action": "decline"});
-    let answers = vec![decline.clone(), decline];
-    let (reply, _) = go_through_waiting(&daemon, json!({}), answers).await;
+    let (reply, _) = go_through_waiting(&daemon, json!({}), vec![decline]).await;
     let said = text_of(&reply);
     assert!(
-        said.contains("3 of 3: Wenlan could not be reached"),
+        said.contains("2 of 2: Wenlan could not be reached"),
         "{said}"
     );
     assert!(!said.contains("no longer waiting"), "{said}");
@@ -1053,7 +1129,7 @@ async fn ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change()
     let (reply, shown) = go_through_waiting(
         &daemon,
         json!({}),
-        vec![json!({"action": "accept"}), json!({"action": "decline"})],
+        vec![yes(), json!({"action": "decline"})],
     )
     .await;
     assert!(shown[0].contains("Send your 3 rules to"), "{}", shown[0]);
@@ -1153,7 +1229,8 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
          Codex is not changed by this: it has something to review. Your other tools get the change.\n\n\
          Yes adds it. Decline adds nothing for now."
     );
-    assert_eq!(question.label, "1 rule to add. Review without editing.");
+    // The skipped tool would be cut, so it is not asked in the box.
+    assert_eq!(question.for_the_box(""), None);
 
     // A second layer must be shown whole or the person gets no question.
     plan.skipped_tools.clear();
@@ -1174,16 +1251,20 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
          In your Codex rules:\n\nChange 2 of 2:\nWas: “Old rule.”\nNow: “New rule.”\n\n\
          Yes changes both. Decline changes nothing for now."
     );
-    assert_eq!(
-        question.label,
-        "1 rule to add, 1 rule to change. Review without editing."
-    );
+    assert_eq!(question.for_the_box(""), None);
     plan.changes[1].after = "Intro.\nNew rule.\n".into();
     assert!(copy::change_question(&plan).is_none());
 }
 
 /// The question for one change to Gemini CLI's own rules, asked by Claude Code.
 fn gemini_question(before: &str, after: &str) -> Option<String> {
+    gemini_change(before, after).map(|question| question.whole())
+}
+
+fn gemini_change(
+    before: &str,
+    after: &str,
+) -> Option<crate::tools::rule_answer_tool::ChangeQuestion> {
     use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
     let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
         id: CHANGE_ID.into(),
@@ -1205,7 +1286,7 @@ fn gemini_question(before: &str, after: &str) -> Option<String> {
         also_does: Vec::new(),
         proposed_by: Some("claude-code".into()),
     };
-    crate::tools::rule_answer_tool::change_question(&plan).map(|question| question.whole())
+    crate::tools::rule_answer_tool::change_question(&plan)
 }
 
 /// The box Qi-Xuan could not review on 2026-12-27: it said "geminicli rules"
@@ -1437,53 +1518,25 @@ fn save_skill_args() -> Value {
     })
 }
 
-/// Save with a client that offers the host's box, answering it with
-/// `action`. Returns the reply and what the box showed.
-async fn save_skill_answering(daemon: &MockServer, action: Option<&str>) -> (Value, Value) {
+/// The box shows three rows and a skill always has more, so its text would
+/// be hidden: it waits in Wenlan.
+#[tokio::test]
+async fn ux_chat_20_a_skill_the_box_would_cut_is_not_asked() {
+    let daemon = daemon_with_proposed_skill(0).await;
     let (mut client, _, _task) = McpTestClient::connect_with(
         server(daemon.uri()),
         client_info(),
         json!({"elicitation": {}}),
     )
     .await;
-    let mut shown = Value::Null;
     let reply = client
         .request_answering("tools/call", save_skill_args(), |request| {
-            assert_eq!(request["method"], "elicitation/create");
-            shown = request["params"].clone();
-            action.map(|action| json!({"action": action}))
+            panic!("asked: {request}")
         })
         .await;
-    (reply, shown)
-}
-
-#[tokio::test]
-async fn ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes() {
-    let daemon = daemon_with_proposed_skill(1).await;
-    let (reply, shown) = save_skill_answering(&daemon, Some("accept")).await;
-    assert_eq!(
-        shown["message"],
-        "Add the skill run-tests to Claude Code and Codex?\n\nSKILL.md (new):\n  | ---\n  | name: run-tests\n  | description: \"Run the tests.\"\n  | ---\n  | # Run tests\n  |\n  | Before you push:\n  |\n  | ```sh\n  | cargo test --workspace\n  | ```\nOnly you can answer this."
-    );
     assert!(!is_error(&reply), "{reply}");
-    assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::SKILL_SAVED));
-    assert!(!card_waits(&reply), "a saved skill is not shown as waiting");
+    assert!(card_waits(&reply));
     daemon.verify().await;
-}
-
-#[tokio::test]
-async fn ux_chat_20_declining_a_proposed_skill_leaves_it_waiting() {
-    for action in ["decline", "cancel"] {
-        let daemon = daemon_with_proposed_skill(0).await;
-        let (reply, _) = save_skill_answering(&daemon, Some(action)).await;
-        assert!(
-            text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING),
-            "{action}: {}",
-            text_of(&reply)
-        );
-        assert!(card_waits(&reply));
-        daemon.verify().await;
-    }
 }
 
 #[tokio::test]
@@ -1593,7 +1646,7 @@ async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
                 json!({"name":"ai_memory", "arguments":args}),
                 |request| {
                     assert_eq!(request["method"], "elicitation/create");
-                    Some(json!({"action":"accept"}))
+                    Some(answered("accept"))
                 },
             )
             .await;
@@ -1682,8 +1735,8 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
             }),
             |request| {
                 let shown = request["params"]["message"].as_str().unwrap();
-                if shown.starts_with("Forgot it. Undo? It comes back on hold.\n") {
-                    Some(json!({"action":"accept"}))
+                if shown.starts_with("Forgot it. Undo? It comes back on hold. ") {
+                    Some(answered("accept"))
                 } else if shown.contains("Run on Wednesday.") {
                     // A note too long to offer is not a choice on the form.
                     let form = request["params"]["requestedSchema"].to_string();
@@ -1708,6 +1761,43 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     assert_eq!(text, format!("Decided 1. 2 left for later.\n{refusal}"));
     assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
     daemon.verify().await;
+}
+
+/// A memory the box would cut is not asked about, and the reply does not say
+/// the person left it.
+#[tokio::test]
+async fn ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"memories": [{
+                "source_id": "mem_long", "source": "memory", "title": "Schedule",
+                "content": "The weekly release goes out ".repeat(5),
+                "chunk_count": 1, "last_modified": 1, "pinned": false,
+                "on_hold": "Codex remembers it differently: Run on Friday.",
+            }]})),
+        )
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {}}),
+            |request| panic!("asked: {request}"),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(
+        said.starts_with("Decided 0.\n1 memory was not asked about here"),
+        "{said}"
+    );
 }
 
 #[tokio::test]

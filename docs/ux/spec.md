@@ -1274,7 +1274,18 @@ and wait for evidence that people need them.
   plain list of lines, each after the kept line it follows (the only line that
   reads so) or at the very top. It ends with what each answer does ("Yes
   removes both. Decline keeps both for now."); the header and the button names
-  are the AI tool's own. A text sent
+  are the AI tool's own. The box never hides what it asks about (2026-12-27:
+  Claude Code showed three lines and folded the rest, and one Enter took out
+  six rules nobody saw): a change of one rule is asked in a few lines ("Change
+  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  question longer than four rows of an 80-column window is not asked in the box
+  but waits in Wenlan. So today only a change of one rule comes up there; the
+  longer form above is for an AI tool whose box shows it whole, and none is
+  known yet. This holds for every box: the sync offer, skills,
+  rule-file reviews and memories on hold. In every box the person picks the
+  answer in the form, and it starts on the one that changes nothing ("Not now",
+  "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
+  the AI tool is told it was done. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1290,6 +1301,11 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_only_a_picked_yes_approves`,
+  `ux_chat_19_a_change_the_box_would_cut_is_not_asked`,
+  `ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps`,
+  `ux_chat_19_a_long_rule_is_asked_in_one_line`,
+  `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
@@ -1325,8 +1341,9 @@ and wait for evidence that people need them.
   uiux when reviewing the changes?", then chose "Yes, both, box first"）。
   Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
-  the person (`save_skill`) and that AI tool has its own question box, the box
-  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  the person (`save_skill`) and that AI tool has its own question box that can
+  show it whole (none is known to: a skill is longer than the box, UX-CHAT-19,
+  so today it waits in Wenlan), the box asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
   skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
   and then every line after "  |", front matter, headings, blank lines and
   code blocks included. A changed file is shown by name and then every line
@@ -1352,8 +1369,7 @@ and wait for evidence that people need them.
   opened with more than one word; and in a changed file anything UX-CHAT-19
   cannot show safely (a heading, blank line or code fence among others).
   Tests
-  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
-  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_a_skill_the_box_would_cut_is_not_asked`,
   `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
   `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
   `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
@@ -1400,12 +1416,10 @@ and wait for evidence that people need them.
   their AI tool what is waiting, and it opens its own question box for each one
   in turn (`ask_to_sync_rules`): the sync offer, each rule change, each skill,
   then the first rule-file review; or for one of them by its id. With more than
-  one, the box opens with "2 of 3 waiting for you." Each box shows what
+  one, the box opens with "2 of 3." Each box shows what
   UX-CHAT-17, 19, 20 or 21 shows and is answered on its own; there is no
-  answer for all. For a rule change or skill the person also picks "Yes" or
-  "Not now" in the box, with neither picked for them, so pressing Enter as the
-  next box comes up approves nothing (Codex, which shows the rules in a form
-  field, keeps its own buttons). A no goes on to the next; closing the box
+  answer for all. The person picks "Yes" in the box, which starts on "Not
+  now", and what the box would cut is not asked there (UX-CHAT-19). A no goes on to the next; closing the box
   stops, and the AI tool says how many still wait. A change the box can't show
   whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
   `wenlan rules review`. A yes to a change that no longer fits today's rules
