@@ -288,7 +288,7 @@ const PREAMBLE_OPENERS: &[&str] = &[
     "當然",
 ];
 
-fn starts_with_preamble(body: &str) -> bool {
+pub(crate) fn starts_with_preamble(body: &str) -> bool {
     let Some(first) = body.lines().map(str::trim).find(|l| !l.is_empty()) else {
         return false;
     };
