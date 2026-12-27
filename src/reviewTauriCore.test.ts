@@ -6,8 +6,8 @@ import {
   resetReviewRuntime,
 } from "../tooling/review/tauri-core";
 import { isKnowledgePage } from "./components/memory/pages/listAllPages";
-import { createReviewDecisionFixture } from "../e2e/fixtures/reviewDecisions";
-import { TauriMockRuntime } from "../e2e/tauriMock/runtime";
+import { createReviewDecisionFixture } from "../app/e2e/fixtures/reviewDecisions";
+import { TauriMockRuntime } from "../app/e2e/tauriMock/runtime";
 import type { Page, RefinementProposalSummary, PageSourceWithMemory } from "./lib/tauri";
 
 describe("Review fixture IPC", () => {
@@ -504,7 +504,7 @@ describe("Review fixture IPC", () => {
     // renders `HomeEmptyState` — the one component that reads the provider —
     // only when the library has no knowledge page, so a fixture that lost its
     // pages would put those three rejections back on the Home screen and break
-    // `e2e/review-flavor.review.spec.ts`. Fail here first, with the reason.
+    // `app/e2e/review-flavor.review.spec.ts`. Fail here first, with the reason.
     const pages = await invoke("list_pages", {
       status: "active",
       limit: 500,

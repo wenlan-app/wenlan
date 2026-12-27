@@ -46,7 +46,7 @@ sources, settings, remote access, imports, profile, and review surfaces.
   higher. Home also renders in the fixture-only Review flavor, whose command
   contract (`tooling/review/commandCapabilities.ts`) fails closed on settings commands,
   so a hoisted read rejects on every Review home and breaks
-  `e2e/review-flavor.review.spec.ts`.
+  `app/e2e/review-flavor.review.spec.ts`.
 - Do not put a retrieval list ("Where AI looked") on home. Agents reading from
   the library are the Activity view's subject (`ActivityFeed.tsx`, route kind
   `activity`); home stays the library's own surface.

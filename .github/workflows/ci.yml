@@ -236,7 +236,7 @@ jobs:
             impact:
               - '**'
             # Desktop app (Tauri + React). Most frontend lives at repo ROOT
-            # (src/, e2e/, vite/tsconfig/package.json), not under app/. Without
+            # (src/, vite/tsconfig/package.json), not under app/. Without
             # this filter an app-only PR matches no filter and every job skips,
             # so `conclusion` reports green with zero jobs run (silent-green).
             native-contracts:
@@ -289,11 +289,6 @@ jobs:
             app:
               - 'app/**'
               - 'src/**'
-              - 'e2e/**'
-              # Vite serves public/ verbatim, and the app's fonts live there.
-              # Without this a font change matches no filter at all, which is
-              # the silent-green case described above.
-              - 'public/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
@@ -360,8 +355,19 @@ jobs:
             # against. app-linux-compile builds the app and its tests on
             # Linux from these, so a change to a shared type or to core that
             # breaks the app fails the PR, not a run after the merge.
+            # The frontend folders (app/public, app/e2e) hold no Rust, so
+            # every other folder is named here: a frontend-only PR must not
+            # compile the app. A new Rust folder under app/ needs a line.
             app-rust:
-              - 'app/**'
+              - 'app/*'
+              - 'app/capabilities/**'
+              - 'app/eval/**'
+              - 'app/icons/**'
+              - 'app/resources/**'
+              - 'app/src/**'
+              - 'app/tests/**'
+              - 'app/vendor/**'
+              - 'app/windows/**'
               - 'crates/wenlan-types/**'
               - 'crates/wenlan-core/**'
               - 'crates/wenlan-remote-link/**'
@@ -3882,7 +3888,7 @@ jobs:
   # Rust and unit steps, and the suite is sharded across runners. Each shard
   # keeps playwright.config.ts's single worker, so no two specs ever share a
   # runner. Linux, not macOS: the suite is Chromium against mocked Tauri IPC
-  # with no native code, Latin fonts ship in public/fonts, and the one pixel
+  # with no native code, Latin fonts ship in app/public/fonts, and the one pixel
   # comparison (spaces-navigation.visual) is skipped for every surface it
   # captures, so no assertion depends on a macOS render. macOS runners are the
   # queue bottleneck. Same gate as app-check.

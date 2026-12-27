@@ -826,7 +826,7 @@ impl MemoryDB {
 
     /// Publish a draft as an active Page if the caller still holds its version.
     ///
-    /// Editor contract (mirrored by `e2e/tauriMock/runtime.ts`): an exact retry
+    /// Editor contract (mirrored by `app/e2e/tauriMock/runtime.ts`): an exact retry
     /// of a publish that already landed replays the published Page while its
     /// publication version is current. Other version mismatches are a
     /// `VersionConflict`. An active Page in the same scope whose

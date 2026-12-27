@@ -68,6 +68,7 @@ function previewPersonKey(): string | null {
 }
 
 export default defineConfig({
+  publicDir: "app/public",
   ...(process.env.WENLAN_VITE_CACHE_DIR ? { cacheDir: process.env.WENLAN_VITE_CACHE_DIR } : {}),
   plugins: [react(), tailwindcss(), pdfAssets()],
   clearScreen: false,
@@ -114,6 +115,6 @@ export default defineConfig({
       },
     },
     // Polling: edits from the sandboxed agent don't emit fsevents.
-    watch: { ignored: ["**/app/**", "**/target/**", "**/crates/**", "**/scripts/**", "**/*.test.ts", "**/*.test.tsx"], usePolling: true, interval: 400 },
+    watch: { ignored: ["**/app/{src,vendor,eval,target,binaries,icons,resources,tests,capabilities,gen,windows,.fastembed_cache}/**", "**/app/*.{json,toml,rs,plist,md}", "**/target/**", "**/crates/**", "**/scripts/**", "**/*.test.ts", "**/*.test.tsx"], usePolling: true, interval: 400 },
   },
 });

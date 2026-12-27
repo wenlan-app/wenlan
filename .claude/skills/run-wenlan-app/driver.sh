@@ -159,7 +159,8 @@ case "${1:-}" in
       echo "BUILD WRONG: cargo metadata listed no workspace packages" >&2
       exit 1
     }
-    git ls-files -z -co --exclude-standard -- "${dirs[@]}" Cargo.toml Cargo.lock | xargs -0 touch -c # -c: skip dangling fixture symlinks
+    git ls-files -z -co --exclude-standard -- "${dirs[@]}" Cargo.toml Cargo.lock \
+      ':(top,exclude)app/public' ':(top,exclude)app/e2e' | xargs -0 touch -c # -c: skip dangling fixture symlinks
     bash scripts/prepare-sidecars.sh --force-build
     TAURI_CONFIG="$(tauri_config)" cargo build --manifest-path app/Cargo.toml
     mkdir -p "$APP_DIR"
