@@ -159,6 +159,7 @@ const HOW_I_WORK_SUGGESTION = {
 let graphObsSeq = 0;
 let fixtureBackgroundAiEnabled = false;
 let fixturePagesInChat = true;
+let fixturePagesInChatBesideModel = false;
 type PreviewPageUpdateRequest = {
   readonly id: string;
   readonly content: string;
@@ -241,6 +242,11 @@ export async function invoke(
   if (cmd === "get_pages_in_chat") return fixturePagesInChat;
   if (cmd === "set_pages_in_chat") {
     fixturePagesInChat = args?.on === true;
+    return;
+  }
+  if (cmd === "get_pages_in_chat_beside_model") return fixturePagesInChatBesideModel;
+  if (cmd === "set_pages_in_chat_beside_model") {
+    fixturePagesInChatBesideModel = args?.on === true;
     return;
   }
   if (cmd === "set_background_ai_enabled") {

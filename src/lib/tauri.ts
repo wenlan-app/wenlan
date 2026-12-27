@@ -754,6 +754,16 @@ export async function setPagesInChat(on: boolean): Promise<void> {
   return invoke("set_pages_in_chat", { on });
 }
 
+/** The same beside a background AI that may not correct sentences, off at
+ * first (UX-HAND-10). */
+export async function getPagesInChatBesideModel(): Promise<boolean | null> {
+  return invoke("get_pages_in_chat_beside_model");
+}
+
+export async function setPagesInChatBesideModel(on: boolean): Promise<void> {
+  return invoke("set_pages_in_chat_beside_model", { on });
+}
+
 /** Each Space's pages in a folder of its own. `null` = not asked yet. */
 export async function getSpaceFolders(): Promise<boolean | null> {
   return invoke("get_space_folders");

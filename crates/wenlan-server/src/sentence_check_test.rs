@@ -247,14 +247,31 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     }
     assert_eq!(changed, 1);
 
-    // With a model of its own for pages, Wenlan asks no conversation: with one
-    // on this computer, the person may not want their text to leave it.
+    // With Claude chosen for pages, Wenlan asks no conversation.
     switch(|config| {
         config.background_ai_enabled = Some(true);
-        config.synthesis_source = Some("on_device".into());
+        config.synthesis_source = Some("anthropic".into());
     });
     let automatic = call("codex", None).await.unwrap().0;
     assert_eq!(automatic.state, AiMemorySessionState::Automatic);
+
+    // ux_hand_10: with a model that may not correct sentences, or none, only once the
+    // person turned that on, whatever the switch for On demand says.
+    for own in [Some("on_device"), Some("external"), None] {
+        switch(|config| {
+            config.synthesis_source = own.map(Into::into);
+            config.pages_in_chat = Some(true);
+            config.pages_in_chat_beside_model = None;
+        });
+        let off = waits("codex").await.unwrap().0;
+        assert_eq!(off.state, AiMemorySessionState::Off);
+        assert_eq!(call("codex", None).await.unwrap().0.state, off.state);
+        switch(|config| {
+            config.pages_in_chat = Some(false);
+            config.pages_in_chat_beside_model = Some(true);
+        });
+        assert_ne!(waits("codex").await.unwrap().0.state, off.state);
+    }
 }
 
 #[test]

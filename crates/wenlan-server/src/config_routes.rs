@@ -55,6 +55,7 @@ fn config_to_response(cfg: &config::Config) -> ConfigResponse {
         synthesis_source: cfg.synthesis_source.clone(),
         background_ai_enabled: Some(cfg.background_ai_enabled()),
         pages_in_chat: Some(cfg.pages_in_chat()),
+        pages_in_chat_beside_model: Some(cfg.pages_in_chat_beside_model()),
         ui_language: cfg.ui_language.clone(),
         page_map_auto_suggest: cfg.page_map_auto_suggest,
         chat_check_enabled: cfg.chat_check_enabled,
@@ -193,6 +194,9 @@ pub async fn handle_update_config(
         }
         if let Some(on) = req.pages_in_chat {
             cfg.pages_in_chat = Some(on);
+        }
+        if let Some(on) = req.pages_in_chat_beside_model {
+            cfg.pages_in_chat_beside_model = Some(on);
         }
         if let Some(language) = req.ui_language.as_deref() {
             let language: String = language.trim().chars().take(35).collect();

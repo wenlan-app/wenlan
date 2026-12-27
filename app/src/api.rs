@@ -3243,6 +3243,22 @@ impl WenlanClient {
         Ok(())
     }
 
+    /// The same beside a background model that may not correct sentences
+    /// (UX-HAND-10).
+    pub async fn pages_in_chat_beside_model(&self) -> Result<Option<bool>, String> {
+        Ok(self.get_config().await?.pages_in_chat_beside_model)
+    }
+
+    pub async fn set_pages_in_chat_beside_model(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.pages_in_chat_beside_model = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.pages_in_chat_beside_model != Some(on) {
+            return Err("The daemon does not support this setting yet".into());
+        }
+        Ok(())
+    }
+
     /// One switch for library-derived working rules (UX-SKILL-1). Turning it
     /// back on after a "no" counts as the one yes for the whole library.
     pub async fn set_skills_from_library(&self, on: bool) -> Result<(), String> {
@@ -3603,6 +3619,7 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         synthesis_source: None,
         background_ai_enabled: None,
         pages_in_chat: None,
+        pages_in_chat_beside_model: None,
         open_in: None,
         ui_language: None,
         page_map_auto_suggest: None,

@@ -2045,6 +2045,8 @@ pub fn run() {
             search::get_background_ai_enabled,
             search::get_pages_in_chat,
             search::set_pages_in_chat,
+            search::get_pages_in_chat_beside_model,
+            search::set_pages_in_chat_beside_model,
             search::get_space_folders,
             search::set_space_folders,
             search::set_background_ai_enabled,
