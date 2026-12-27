@@ -41,8 +41,9 @@ pub(crate) use rule_change_question::{change_question, ChangeQuestion};
 /// `with_skipped` asks for the tools a change leaves alone, `with_changes`
 /// for changes an AI tool proposed, `with_also` for changes with steps under
 /// "Also does". We can show unchanged blank lines between paragraphs too,
-/// and `with_proposer` who proposed a change. A daemon from before these options ignores them.
-const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true";
+/// `with_proposer` who proposed a change, and `with_unshown` changes to count
+/// though the box can't show them (they come with no text). A daemon from before these options ignores them.
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true&with_unshown=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -84,6 +85,9 @@ const GONE: &str =
      `wenlan rules review` in a terminal.";
 const CHANGED: &str =
     "The change waiting is not the one that was shown. Ask again to see the current one.";
+const OUT_OF_DATE: &str =
+    "Your rules changed since this was proposed, so it no longer fits and nothing changed. It is \
+     off the list. If it is still wanted, propose it again.";
 const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
@@ -106,9 +110,9 @@ pub(crate) const CHANGE_LEFT_WAITING: &str =
 const NOT_CHANGED: &str =
     "Wenlan could not make the change, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
-/// The proposed skills the question box can show; a daemon from before it
+/// The proposed skills, those the question box can't show without files; a daemon from before it
 /// has no such route, and nothing is asked.
-const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
+const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting?with_unshown=true";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
@@ -118,7 +122,12 @@ const SKILL_NOT_SAVED: &str =
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AskToSyncRulesParams {}
+pub struct AskToSyncRulesParams {
+    /// Ask about this one waiting rule change or skill only, by its id.
+    /// Leave out to ask about each one waiting.
+    #[serde(default)]
+    pub id: Option<String>,
+}
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -327,7 +336,7 @@ fn refusal(message: &str) -> CallToolResult {
 
 /// Ask through the host's own prompt. `None` when no answer came.
 pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
-    ask_form(peer, format!("{question}\n{ONLY_YOU}"), None).await
+    ask_form(peer, format!("{question}\n{ONLY_YOU}"), None, false).await
 }
 
 /// Ask about a proposed rule change. Codex puts the message above its
@@ -337,22 +346,136 @@ async fn ask_change(
     peer: &Peer<RoleServer>,
     question: ChangeQuestion,
     codex: bool,
+    turn: Option<&Turn>,
 ) -> Option<HostAnswer> {
+    let opens = turn.map(Turn::opens).unwrap_or_default();
     if codex {
-        let message = question.without_review();
-        ask_form(peer, message, Some((question.label, question.review))).await
+        let message = format!("{opens}{}", question.without_review());
+        let review = Some((question.label, question.review));
+        ask_form(peer, message, review, false).await
     } else {
-        ask_form(peer, question.whole(), None).await
+        let message = format!("{opens}{}", question.whole());
+        ask_form(peer, message, None, turn.is_some()).await
     }
 }
 
-/// `review` is a label and the text shown in a form field.
+/// Which of the waiting changes a question is about.
+struct Turn {
+    nth: usize,
+    total: usize,
+}
+
+impl Turn {
+    fn opens(&self) -> String {
+        if self.total == 1 {
+            return String::new();
+        }
+        format!("{} of {} waiting for you.\n\n", self.nth, self.total)
+    }
+}
+
+const CHOOSE_YES: &str = "Yes";
+const CHOOSE_NO: &str = "Not now";
+
+/// What waits for the person, as `ask_to_sync_rules` goes through it.
+enum Waiting<'a> {
+    Offer(&'a AiToolWaitingPlan),
+    Change(&'a str),
+    Skill(&'a str),
+}
+
+impl Waiting<'_> {
+    fn id(&self) -> &str {
+        match self {
+            Waiting::Offer(plan) => &plan.id,
+            Waiting::Change(id) | Waiting::Skill(id) => id,
+        }
+    }
+}
+
+/// What the AI tool is told about one answer.
+struct Told {
+    words: String,
+    refused: bool,
+    /// The person is not answering now, so no further box comes up.
+    stops: bool,
+}
+
+fn waits(count: usize) -> String {
+    if count == 1 {
+        "1 change still waits".to_string()
+    } else {
+        format!("{count} changes still wait")
+    }
+}
+
+fn still_waiting(count: usize) -> String {
+    format!(
+        "{} for the person's yes. {ONLY_YOU} Ask again, or answer on the Rules screen in the \
+         Wenlan app or in a terminal with `wenlan rules review`.",
+        waits(count)
+    )
+}
+
+fn cannot_ask_here(count: usize) -> String {
+    format!(
+        "{} that can't be shown whole here. {ONLY_YOU} Answer on the Rules screen in the Wenlan \
+         app or in a terminal with `wenlan rules review`.",
+        waits(count)
+    )
+}
+
+/// How the question box about one waiting change ended.
+enum Asked {
+    Done(&'static str),
+    Refused(&'static str),
+    /// The person said no: it stays waiting.
+    LeftWaiting,
+    /// The person closed the box.
+    Closed,
+    NoAnswer,
+}
+
+impl Asked {
+    fn said(self) -> Result<&'static str, &'static str> {
+        match self {
+            Asked::Done(words) => Ok(words),
+            Asked::Refused(words) => Err(words),
+            Asked::LeftWaiting | Asked::Closed => Ok(CHANGE_LEFT_WAITING),
+            Asked::NoAnswer => Ok(NO_ANSWER),
+        }
+    }
+
+    fn told(self) -> Told {
+        let refused = matches!(self, Asked::Refused(_));
+        let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
+        let (Ok(words) | Err(words)) = self.said();
+        Told {
+            words: words.to_string(),
+            refused,
+            stops,
+        }
+    }
+
+    fn unanswered(answer: Option<HostAnswer>) -> Self {
+        match answer {
+            None => Asked::NoAnswer,
+            Some(HostAnswer::Cancel) => Asked::Closed,
+            Some(_) => Asked::LeftWaiting,
+        }
+    }
+}
+
+/// `review` is a label and the text shown in a form field. With `choose` the
+/// person must also pick "Yes" in the form: these boxes come up one after the
+/// other, so a stray Enter on the box alone must not approve the next one.
 async fn ask_form(
     peer: &Peer<RoleServer>,
     message: String,
     review: Option<(String, String)>,
+    choose: bool,
 ) -> Option<HostAnswer> {
-    use rmcp::model::{PrimitiveSchemaDefinition, StringSchema};
+    use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition, StringSchema};
     let mut schema = ElicitationSchema::new(BTreeMap::new());
     if let Some((label, shown)) = &review {
         schema.properties.insert(
@@ -364,6 +487,19 @@ async fn ask_form(
             ),
         );
         schema.required = Some(vec!["changes".into()]);
+    }
+    if choose {
+        let answers = vec![CHOOSE_YES.to_string(), CHOOSE_NO.to_string()];
+        schema.properties.insert(
+            "answer".into(),
+            PrimitiveSchemaDefinition::Enum(
+                EnumSchema::builder(answers).title("Your answer").build(),
+            ),
+        );
+        schema
+            .required
+            .get_or_insert_default()
+            .push("answer".into());
     }
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
@@ -385,6 +521,13 @@ async fn ask_form(
             {
                 Some(HostAnswer::Decline)
             }
+            ElicitationAction::Accept
+                if choose
+                    && result.content.as_ref().and_then(|v| v["answer"].as_str())
+                        != Some(CHOOSE_YES) =>
+            {
+                Some(HostAnswer::Decline)
+            }
             ElicitationAction::Accept => Some(HostAnswer::Accept),
             ElicitationAction::Decline => Some(HostAnswer::Decline),
             _ => Some(HostAnswer::Cancel),
@@ -401,16 +544,6 @@ impl WenlanMcpServer {
         self.client
             .get_with_header(WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
             .await
-    }
-
-    async fn waiting_rule_plan(&self) -> Result<Option<AiToolWaitingPlan>, WenlanError> {
-        Ok(self
-            .waiting_plans()
-            .await?
-            .into_iter()
-            .filter(|plan| plan.kind == AiToolPlanKind::SyncOffer)
-            .filter(reaches_a_tool)
-            .max_by_key(|plan| plan.expires_at))
     }
 
     /// Relay the person's yes. Only called once `plan_answer_source` said
@@ -461,6 +594,23 @@ impl WenlanMcpServer {
         peer: &Peer<RoleServer>,
         plan_id: &str,
     ) -> Option<Result<&'static str, &'static str>> {
+        self.ask_change_in_box(peer, plan_id, None)
+            .await
+            .map(Asked::said)
+    }
+
+    async fn still_waits(&self, plan_id: &str) -> bool {
+        self.waiting_plans()
+            .await
+            .map_or(true, |plans| plans.iter().any(|plan| plan.id == plan_id))
+    }
+
+    async fn ask_change_in_box(
+        &self,
+        peer: &Peer<RoleServer>,
+        plan_id: &str,
+        turn: Option<&Turn>,
+    ) -> Option<Asked> {
         if !self.host_prompt_reaches_the_person(peer) {
             return None;
         }
@@ -476,32 +626,22 @@ impl WenlanMcpServer {
                 "codex" | "codex-mcp-client" | "codexcli"
             )
         });
-        let answer = ask_change(peer, change_question(&plan)?, codex).await;
-        let Some(answer) = answer else {
-            return Some(Ok(NO_ANSWER));
+        let answer = ask_change(peer, change_question(&plan)?, codex, turn).await;
+        let Ok(source) = plan_answer_source(ASK_TOOL_NAME, None, answer) else {
+            return Some(Asked::unanswered(answer));
         };
-        Some(
-            match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
-                Ok(source) => self
-                    .relay_answer(source, plan.id, plan.fingerprint)
-                    .await
-                    .map(|reply| {
-                        if reply.team_copy_left {
-                            CHANGE_APPLIED_TEAM_LEFT
-                        } else {
-                            CHANGE_APPLIED
-                        }
-                    })
-                    .map_err(|refused| {
-                        if refused == NOT_TURNED_ON {
-                            NOT_CHANGED
-                        } else {
-                            refused
-                        }
-                    }),
-                Err(_) => Ok(CHANGE_LEFT_WAITING),
-            },
-        )
+        let answered = self.relay_answer(source, plan.id, plan.fingerprint).await;
+        Some(match answered {
+            Ok(reply) if reply.team_copy_left => Asked::Done(CHANGE_APPLIED_TEAM_LEFT),
+            Ok(_) => Asked::Done(CHANGE_APPLIED),
+            Err(refused) if refused == NOT_TURNED_ON => Asked::Refused(NOT_CHANGED),
+            // A change that no longer fits today's rules is taken off the
+            // list, so "ask again" would send the person in a circle.
+            Err(refused) if refused == CHANGED && !self.still_waits(plan_id).await => {
+                Asked::Refused(OUT_OF_DATE)
+            }
+            Err(refused) => Asked::Refused(refused),
+        })
     }
 
     /// Ask the person, in the host's own question box on this computer,
@@ -514,27 +654,37 @@ impl WenlanMcpServer {
         peer: &Peer<RoleServer>,
         id: &str,
     ) -> Option<Result<&'static str, &'static str>> {
+        self.ask_skill_in_box(peer, id, None).await.map(Asked::said)
+    }
+
+    /// The skills an AI tool proposed that the question box can ask about.
+    /// None from a daemon that can't list them.
+    async fn waiting_skills(&self) -> Vec<AiToolWaitingSkill> {
+        self.client
+            .get_with_header(SKILL_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn ask_skill_in_box(
+        &self,
+        peer: &Peer<RoleServer>,
+        id: &str,
+        turn: Option<&Turn>,
+    ) -> Option<Asked> {
         if !self.host_prompt_reaches_the_person(peer) {
             return None;
         }
         let skill = self
-            .client
-            .get_with_header::<Vec<AiToolWaitingSkill>>(
-                SKILL_WAITING_PATH,
-                AI_TOOL_MARKER.0,
-                AI_TOOL_MARKER.1,
-            )
+            .waiting_skills()
             .await
-            .ok()?
             .into_iter()
             .find(|skill| skill.id == id)?;
-        let question = skill_question(&skill)?;
-        let Some(answer) = ask_host(peer, &question).await else {
-            return Some(Ok(NO_ANSWER));
-        };
-        let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, Some(answer))
-        else {
-            return Some(Ok(CHANGE_LEFT_WAITING));
+        let opens = turn.map(Turn::opens).unwrap_or_default();
+        let question = format!("{opens}{}\n{ONLY_YOU}", skill_question(&skill)?);
+        let answer = ask_form(peer, question, None, turn.is_some()).await;
+        let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, answer) else {
+            return Some(Asked::unanswered(answer));
         };
         tracing::debug!("Relaying the person's answer to a proposed skill");
         let request = AiToolSkillAnswerRequest {
@@ -542,26 +692,24 @@ impl WenlanMcpServer {
             token: skill.token,
             source: AiToolAnswerSource::HostPrompt,
         };
-        Some(
-            match self
-                .client
-                .post_with_header::<_, SaveSkillResult>(
-                    SKILL_ANSWER_PATH,
-                    &request,
-                    AI_TOOL_MARKER.0,
-                    AI_TOOL_MARKER.1,
-                )
-                .await
-            {
-                Ok(SaveSkillResult::Saved { .. }) => Ok(SKILL_SAVED),
-                Ok(_) => Err(SKILL_NOT_SAVED),
-                Err(WenlanError::Api {
-                    status: 404 | 422, ..
-                }) => Err(GONE),
-                Err(WenlanError::Api { status: 409, .. }) => Err(CHANGED),
-                Err(_) => Err(SKILL_NOT_SAVED),
-            },
-        )
+        let answered = self
+            .client
+            .post_with_header::<_, SaveSkillResult>(
+                SKILL_ANSWER_PATH,
+                &request,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await;
+        Some(match answered {
+            Ok(SaveSkillResult::Saved { .. }) => Asked::Done(SKILL_SAVED),
+            Ok(_) => Asked::Refused(SKILL_NOT_SAVED),
+            Err(WenlanError::Api {
+                status: 404 | 422, ..
+            }) => Asked::Refused(GONE),
+            Err(WenlanError::Api { status: 409, .. }) => Asked::Refused(CHANGED),
+            Err(_) => Asked::Refused(SKILL_NOT_SAVED),
+        })
     }
 
     fn this_tool_name(&self, peer: &Peer<RoleServer>) -> String {
@@ -586,117 +734,229 @@ impl WenlanMcpServer {
                 .contains(&ElicitationMode::Form)
     }
 
+    /// Put what waits for the person in front of them, one question at a
+    /// time: Wenlan's sync offer, each rule change and skill an AI tool
+    /// proposed, then the first rule review. With `id`, only that one.
     pub(super) async fn ask_to_sync_rules_impl(
         &self,
         peer: &Peer<RoleServer>,
+        params: AskToSyncRulesParams,
     ) -> Result<CallToolResult, McpError> {
-        let plan = match self.waiting_rule_plan().await {
-            Ok(Some(plan)) => plan,
-            Ok(None) => {
-                let plans = match self.waiting_plans().await {
-                    Ok(plans) => plans,
-                    Err(_) => return Ok(refusal(NOT_REACHED)),
-                };
-                if let Some(plan) = plans
-                    .iter()
-                    .find(|plan| plan.kind == AiToolPlanKind::Change)
-                {
-                    if let Some(answer) = self.ask_about_proposed_change(peer, &plan.id).await {
-                        return Ok(match answer {
-                            Ok(message) => text(message),
-                            Err(message) => refusal(message),
-                        });
-                    }
-                }
-                let waiting = match self
-                    .client
-                    .get_with_header::<AiToolRuleReviews>(
-                        REVIEW_WAITING_PATH,
-                        AI_TOOL_MARKER.0,
-                        AI_TOOL_MARKER.1,
-                    )
-                    .await
-                {
-                    Ok(waiting) => waiting,
-                    Err(WenlanError::Api { status: 404, .. }) => AiToolRuleReviews {
-                        count: 0,
-                        first_reason: None,
-                        first_askable: false,
-                        cards: Vec::new(),
-                    },
-                    Err(_) => return Ok(refusal(NOT_REACHED)),
-                };
-                if waiting.count == 0 {
-                    if plans.iter().any(|plan| plan.kind == AiToolPlanKind::Change) {
-                        return Ok(text(&format!("1 rule question waits. A proposed rule change needs your review. {ONLY_YOU} Answer on the Rules screen in Wenlan or run `wenlan rules review`.")));
-                    }
-                    return Ok(text(NOTHING_WAITING));
-                }
-                if !self.host_prompt_reaches_the_person(peer)
-                    || !waiting.first_askable
-                    || waiting.cards.is_empty()
-                {
-                    return Ok(text(&review_not_asked(&waiting)));
-                }
-                let card = &waiting.cards[0];
-                let Some(choice) = ask_review(peer, card).await else {
-                    return Ok(text(CHANGE_LEFT_WAITING));
-                };
-                let request = AiToolRuleReviewAnswer {
-                    id: card.id.clone(),
-                    token: card.token.clone(),
-                    choice,
-                    source: AiToolAnswerSource::HostPrompt,
-                };
-                return Ok(
-                    match self
-                        .client
-                        .post_with_header::<_, RulesSyncReport>(
-                            REVIEW_ANSWER_PATH,
-                            &request,
-                            AI_TOOL_MARKER.0,
-                            AI_TOOL_MARKER.1,
-                        )
-                        .await
-                    {
-                    Ok(report) if !report.blocked.is_empty() => text(
-                        "Answered, but some tools need attention. Check the Rules screen in Wenlan or run `wenlan rules review`.",
-                    ),
-                    Ok(_) => text("Answered. Your rule review was applied."),
-                        Err(WenlanError::Api { status: 409, .. }) => refusal(CHANGED),
-                        Err(_) => refusal(NOT_CHANGED),
-                    },
-                );
-            }
-            Err(_) => return Ok(refusal(NOT_REACHED)),
+        let Ok(plans) = self.waiting_plans().await else {
+            return Ok(refusal(NOT_REACHED));
         };
-        let question = question(&plan, &self.this_tool_name(peer));
+        let offer = plans
+            .iter()
+            .filter(|plan| plan.kind == AiToolPlanKind::SyncOffer && reaches_a_tool(plan))
+            .max_by_key(|plan| plan.expires_at);
         if !self.host_prompt_reaches_the_person(peer) {
-            // Over the web the in-tool card is shown and asks the person itself.
-            let said = if crate::serve::is_connector_profile(self.tool_profile) {
-                CARD_ASKS
-            } else {
-                NOT_ASKED_YET
+            return match offer {
+                Some(offer) if params.id.as_ref().is_none_or(|id| *id == offer.id) => {
+                    self.offer_not_asked(peer, offer)
+                }
+                _ => self.changes_not_asked(&plans).await,
             };
-            let mut result = text(&format!("{question} {ONLY_YOU} {said}"));
-            crate::updated::attach_waiting_plan(
-                &mut result,
-                WaitingPlanQuestion {
-                    question,
-                    plan_id: plan.id,
-                    fingerprint: plan.fingerprint,
-                    answer_tool: CARD_ANSWER_TOOL_NAME.to_string(),
-                },
-            )?;
-            return Ok(result);
         }
-        let Some(answer) = ask_host(peer, &question).await else {
-            return Ok(text(NO_ANSWER));
+
+        let mut waiting: Vec<Waiting> = offer.into_iter().map(Waiting::Offer).collect();
+        waiting.extend(
+            plans
+                .iter()
+                .filter(|plan| plan.kind == AiToolPlanKind::Change)
+                .map(|plan| Waiting::Change(&plan.id)),
+        );
+        let skills = self.waiting_skills().await;
+        waiting.extend(skills.iter().map(|skill| Waiting::Skill(&skill.id)));
+        if let Some(id) = &params.id {
+            waiting.retain(|one| one.id() == id);
+            if waiting.is_empty() {
+                return Ok(refusal(GONE));
+            }
+        }
+
+        let total = waiting.len();
+        let (mut said, mut unasked, mut any_done) = (Vec::new(), 0, false);
+        for (at, one) in waiting.iter().enumerate() {
+            let turn = Turn { nth: at + 1, total };
+            let asked = match one {
+                Waiting::Offer(offer) => Some(self.ask_offer(peer, offer, &turn).await),
+                Waiting::Change(id) => self
+                    .ask_change_in_box(peer, id, Some(&turn))
+                    .await
+                    .map(|asked| asked.told()),
+                Waiting::Skill(id) => self
+                    .ask_skill_in_box(peer, id, Some(&turn))
+                    .await
+                    .map(|asked| asked.told()),
+            };
+            let Some(told) = asked else {
+                unasked += 1;
+                continue;
+            };
+            any_done |= !told.refused;
+            said.push(if total == 1 {
+                told.words
+            } else {
+                format!("{} of {total}: {}", at + 1, told.words)
+            });
+            if told.stops {
+                unasked += total - at - 1;
+                if unasked > 0 {
+                    said.push(still_waiting(unasked));
+                }
+                return Ok(text(&said.join("\n")));
+            }
+        }
+        if unasked > 0 {
+            said.push(cannot_ask_here(unasked));
+        }
+        if params.id.is_none() {
+            if let Some((words, refused)) = self.ask_first_review(peer).await {
+                any_done |= !refused;
+                said.push(words);
+            }
+        }
+        if said.is_empty() {
+            return Ok(text(NOTHING_WAITING));
+        }
+        let said = said.join("\n");
+        Ok(if any_done || unasked > 0 {
+            text(&said)
+        } else {
+            refusal(&said)
+        })
+    }
+
+    async fn ask_offer(
+        &self,
+        peer: &Peer<RoleServer>,
+        offer: &AiToolWaitingPlan,
+        turn: &Turn,
+    ) -> Told {
+        let question = question(offer, &self.this_tool_name(peer));
+        let answer = ask_host(peer, &format!("{}{question}", turn.opens())).await;
+        let (words, refused) = match plan_answer_source(ASK_TOOL_NAME, None, answer) {
+            Ok(source) => {
+                self.answered(source, offer.id.clone(), offer.fingerprint.clone())
+                    .await
+            }
+            Err(_) if answer.is_none() => (NO_ANSWER.to_string(), false),
+            Err(_) => (LEFT_WAITING_HERE.to_string(), false),
         };
-        match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
-            Ok(source) => Ok(self.answered(source, plan.id, plan.fingerprint).await),
-            Err(_) => Ok(text(LEFT_WAITING_HERE)),
+        Told {
+            words,
+            refused,
+            stops: matches!(answer, None | Some(HostAnswer::Cancel)),
         }
+    }
+
+    /// The first rule-file review, asked in the box when it can show it whole
+    /// and otherwise named. `None` when none waits; `true` when it failed.
+    async fn ask_first_review(&self, peer: &Peer<RoleServer>) -> Option<(String, bool)> {
+        let waiting = match self.waiting_reviews().await {
+            Ok(waiting) if waiting.count == 0 => return None,
+            Ok(waiting) => waiting,
+            Err(_) => return Some((NOT_REACHED.to_string(), true)),
+        };
+        let card = match waiting.cards.first() {
+            Some(card) if waiting.first_askable => card,
+            _ => return Some((review_not_asked(&waiting), false)),
+        };
+        let Some(choice) = ask_review(peer, card).await else {
+            return Some((CHANGE_LEFT_WAITING.to_string(), false));
+        };
+        let request = AiToolRuleReviewAnswer {
+            id: card.id.clone(),
+            token: card.token.clone(),
+            choice,
+            source: AiToolAnswerSource::HostPrompt,
+        };
+        let answered = self
+            .client
+            .post_with_header::<_, RulesSyncReport>(
+                REVIEW_ANSWER_PATH,
+                &request,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await;
+        let (words, refused) = match answered {
+            Ok(report) if !report.blocked.is_empty() => (
+                "Answered, but some tools need attention. Check the Rules screen in Wenlan or run `wenlan rules review`.",
+                false,
+            ),
+            Ok(_) => ("Answered. Your rule review was applied.", false),
+            Err(WenlanError::Api { status: 409, .. }) => (CHANGED, true),
+            Err(_) => (NOT_CHANGED, true),
+        };
+        Some((words.to_string(), refused))
+    }
+
+    async fn waiting_reviews(&self) -> Result<AiToolRuleReviews, WenlanError> {
+        match self
+            .client
+            .get_with_header(REVIEW_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
+            .await
+        {
+            Err(WenlanError::Api { status: 404, .. }) => Ok(AiToolRuleReviews {
+                count: 0,
+                first_reason: None,
+                first_askable: false,
+                cards: Vec::new(),
+            }),
+            reviews => reviews,
+        }
+    }
+
+    /// Without the box, say what waits and where the person answers it.
+    async fn changes_not_asked(
+        &self,
+        plans: &[AiToolWaitingPlan],
+    ) -> Result<CallToolResult, McpError> {
+        let mut said = Vec::new();
+        let changes = plans
+            .iter()
+            .filter(|plan| plan.kind == AiToolPlanKind::Change)
+            .count()
+            + self.waiting_skills().await.len();
+        if changes > 0 {
+            said.push(still_waiting(changes));
+        }
+        match self.waiting_reviews().await {
+            Ok(waiting) if waiting.count > 0 => said.push(review_not_asked(&waiting)),
+            Ok(_) => {}
+            Err(_) if said.is_empty() => return Ok(refusal(NOT_REACHED)),
+            Err(_) => {}
+        }
+        if said.is_empty() {
+            said.push(NOTHING_WAITING.to_string());
+        }
+        Ok(text(&said.join("\n")))
+    }
+
+    fn offer_not_asked(
+        &self,
+        peer: &Peer<RoleServer>,
+        offer: &AiToolWaitingPlan,
+    ) -> Result<CallToolResult, McpError> {
+        let question = question(offer, &self.this_tool_name(peer));
+        // Over the web the in-tool card is shown and asks the person itself.
+        let said = if crate::serve::is_connector_profile(self.tool_profile) {
+            CARD_ASKS
+        } else {
+            NOT_ASKED_YET
+        };
+        let mut result = text(&format!("{question} {ONLY_YOU} {said}"));
+        crate::updated::attach_waiting_plan(
+            &mut result,
+            WaitingPlanQuestion {
+                question,
+                plan_id: offer.id.clone(),
+                fingerprint: offer.fingerprint.clone(),
+                answer_tool: CARD_ANSWER_TOOL_NAME.to_string(),
+            },
+        )?;
+        Ok(result)
     }
 
     pub(super) async fn answer_rule_plan_impl(
@@ -714,9 +974,14 @@ impl WenlanMcpServer {
                             plan.id == params.plan_id && plan.kind == AiToolPlanKind::SyncOffer
                         }) =>
                     {
-                        Ok(self
+                        let (words, refused) = self
                             .answered(source, params.plan_id, params.fingerprint)
-                            .await)
+                            .await;
+                        Ok(if refused {
+                            refusal(&words)
+                        } else {
+                            text(&words)
+                        })
                     }
                     Ok(_) => Ok(refusal(GONE)),
                     Err(_) => Ok(refusal(NOT_REACHED)),
@@ -726,12 +991,13 @@ impl WenlanMcpServer {
         }
     }
 
+    /// What the sync offer's yes did, and whether it was refused.
     async fn answered(
         &self,
         source: AnswerSource,
         plan_id: String,
         fingerprint: String,
-    ) -> CallToolResult {
+    ) -> (String, bool) {
         match self.relay_answer(source, plan_id, fingerprint).await {
             Ok(reply) => {
                 let mut message = if reply.team_copy_left {
@@ -744,9 +1010,9 @@ impl WenlanMcpServer {
                     message.push('\n');
                     message.push_str(&notice);
                 }
-                text(&message)
+                (message, false)
             }
-            Err(refused) => refusal(refused),
+            Err(refused) => (refused.to_string(), true),
         }
     }
 }

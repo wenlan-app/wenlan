@@ -731,18 +731,233 @@ async fn ux_chat_19_the_card_button_never_answers_a_proposed_change() {
     assert!(is_error(&reply), "{reply}");
 }
 
+/// Ask about what waits, answering each box in turn. Returns the reply and
+/// each box's message.
+async fn go_through_waiting(
+    daemon: &MockServer,
+    arguments: Value,
+    mut answers: Vec<Value>,
+) -> (Value, Vec<String>) {
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Vec::new();
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": arguments}),
+            |request| {
+                let message = request["params"]["message"].as_str().unwrap().to_string();
+                shown.push(message);
+                assert!(!answers.is_empty(), "one box too many: {shown:?}");
+                Some(answers.remove(0))
+            },
+        )
+        .await;
+    assert!(answers.is_empty(), "not asked: {answers:?}");
+    (reply, shown)
+}
+
+/// A sync offer, a rule change and a skill all wait.
+async fn daemon_with_each_waiting(changes: u64, skills: u64) -> MockServer {
+    let daemon = daemon_with_proposed_change(changes).await;
+    Mock::given(method("GET"))
+        .and(path(SKILL_WAITING))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([waiting_skill()])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SKILL_ANSWER))
+        .and(body_json(
+            json!({"id": SKILL_ID, "token": SKILL_TOKEN, "source": "host_prompt"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "saved", "name": "run-tests", "delivery": null,
+        })))
+        .expect(skills)
+        .mount(&daemon)
+        .await;
+    daemon
+}
+
+fn yes() -> Value {
+    json!({"action": "accept", "content": {"answer": "Yes"}})
+}
+
 #[tokio::test]
-async fn ux_chat_19_the_sync_question_never_picks_a_proposed_change() {
-    // The proposed change expires no later than the offer; the question
-    // asked must still be the sync offer's own.
-    let daemon = daemon_with_proposed_change(0).await;
-    expect_answer(&daemon, 1).await;
-    let (reply, shown) = ask_with_host_prompt(&daemon, Some("accept")).await;
-    assert_eq!(
-        shown["message"],
-        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+async fn ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own() {
+    let daemon = daemon_with_each_waiting(0, 1).await;
+    expect_answer(&daemon, 0).await;
+    let no = json!({"action": "accept", "content": {"answer": "Not now"}});
+    let (reply, shown) = go_through_waiting(
+        &daemon,
+        json!({}),
+        vec![json!({"action": "decline"}), no, yes()],
+    )
+    .await;
+    assert!(
+        shown[0].starts_with("1 of 3 waiting for you.\n\nSend your 3 rules to"),
+        "{}",
+        shown[0]
+    );
+    assert!(
+        shown[1].starts_with("2 of 3 waiting for you.\n\nChange 1 shared rule?"),
+        "{}",
+        shown[1]
+    );
+    assert!(
+        shown[2].starts_with("3 of 3 waiting for you.\n\nAdd the skill run-tests"),
+        "{}",
+        shown[2]
     );
     assert!(!is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(said.contains("2 of 3: Left waiting."), "{said}");
+    assert!(
+        said.contains("3 of 3: Saved. Your AI tools get the skill."),
+        "{said}"
+    );
+    daemon.verify().await;
+}
+
+/// Enter on the box alone, with no "Yes" picked, approves nothing.
+#[tokio::test]
+async fn ux_chat_23_a_yes_must_be_picked_in_the_box() {
+    for content in [json!({}), json!({"answer": "Not now"}), Value::Null] {
+        let daemon = daemon_with_each_waiting(0, 0).await;
+        let accept = json!({"action": "accept", "content": content});
+        for id in [CHANGE_ID, SKILL_ID] {
+            let (reply, _) =
+                go_through_waiting(&daemon, json!({"id": id}), vec![accept.clone()]).await;
+            assert_eq!(
+                text_of(&reply),
+                crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING
+            );
+        }
+        daemon.verify().await;
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_23_one_waiting_change_can_be_asked_about_by_its_id() {
+    let daemon = daemon_with_each_waiting(1, 0).await;
+    let (reply, shown) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![yes()]).await;
+    assert!(
+        shown[0].starts_with("Change 1 shared rule?"),
+        "{}",
+        shown[0]
+    );
+    assert_eq!(
+        text_of(&reply),
+        crate::tools::rule_answer_tool::CHANGE_APPLIED
+    );
+    daemon.verify().await;
+    let (reply, _) = go_through_waiting(&daemon, json!({"id": "gone"}), vec![]).await;
+    assert!(is_error(&reply), "{reply}");
+}
+
+#[tokio::test]
+async fn ux_chat_23_closing_the_box_asks_nothing_more() {
+    let daemon = daemon_with_each_waiting(0, 0).await;
+    let (reply, shown) =
+        go_through_waiting(&daemon, json!({}), vec![json!({"action": "cancel"})]).await;
+    assert_eq!(shown.len(), 1);
+    let said = text_of(&reply);
+    assert!(
+        said.contains("2 changes still wait for the person's yes."),
+        "{said}"
+    );
+    daemon.verify().await;
+}
+
+/// What the box can't show is counted, never left out.
+#[tokio::test]
+async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .and(query_param("with_unshown", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": [], "fingerprint": "", "kind": "change",
+        }])))
+        .mount(&daemon)
+        .await;
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![]).await;
+    assert!(shown.is_empty());
+    assert!(!is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(
+        said.starts_with("1 change still waits that can't be shown whole here."),
+        "{said}"
+    );
+}
+
+/// A yes to a change that no longer fits today's rules says so; "ask again"
+/// would find nothing.
+#[tokio::test]
+async fn ux_chat_23_a_change_that_no_longer_fits_says_so() {
+    let daemon = MockServer::start().await;
+    let listed = |body: Value, times: u64| {
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(times)
+    };
+    let change = json!([{
+        "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+        "tools": ["Codex"], "fingerprint": FINGERPRINT, "kind": "change",
+        "changes": proposed_plan_body()["changes"],
+    }]);
+    listed(change, 2).mount(&daemon).await;
+    listed(json!([]), 1).mount(&daemon).await;
+    Mock::given(method("POST"))
+        .and(path(ANSWER))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "stale"})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (reply, _) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![yes()]).await;
+    assert!(is_error(&reply), "{reply}");
+    assert!(
+        text_of(&reply).contains("it no longer fits and nothing changed"),
+        "{}",
+        text_of(&reply)
+    );
+    daemon.verify().await;
+}
+
+/// Without the box the AI tool never says nothing waits when something does.
+#[tokio::test]
+async fn ux_chat_23_without_the_box_waiting_changes_are_counted() {
+    let daemon = daemon_with_proposed_skill(0).await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let said = text_of(&client.call_tool(ASK_TOOL_NAME, json!({})).await);
+    assert!(said.starts_with("1 change still waits"), "{said}");
+}
+
+#[tokio::test]
+async fn ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change() {
+    let daemon = daemon_with_proposed_change(0).await;
+    expect_answer(&daemon, 1).await;
+    let (reply, shown) = go_through_waiting(
+        &daemon,
+        json!({}),
+        vec![json!({"action": "accept"}), json!({"action": "decline"})],
+    )
+    .await;
+    assert!(shown[0].contains("Send your 3 rules to"), "{}", shown[0]);
+    assert!(!is_error(&reply), "{reply}");
+    daemon.verify().await;
 }
 
 /// UX-SKILL-39: the question never claims a tool the change leaves alone,
