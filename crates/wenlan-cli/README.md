@@ -1,6 +1,6 @@
 # wenlan-cli
 
-Wenlan's command line. Wenlan holds the docs, skills and rules your AI tools keep current and work from; the CLI is how you capture, recall, hand off, and keep the pages healthy from a terminal, plus set up and check the local runtime.
+Wenlan's command line. Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. The CLI is how you capture, recall, hand off, and keep the pages healthy from a terminal, plus set up and check the local runtime.
 
 License: Apache-2.0.
 
