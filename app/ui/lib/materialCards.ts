@@ -62,7 +62,8 @@ function linesOf(children: readonly CardNode[]): CardNode[][] {
 
 /** What starts a card's `Dropped` line, up to its reason, as `dropped_line` in wenlan-core reads it. */
 const DROPPED = /^\s*(?:dropped(?: for [^:：]+)?|(?:弃用|棄用)(?:[，,]?改用[^:：]+)?)\s*(?:[:：]|[.。]?\s*$)/i;
-const wordsOf = (node: CardNode): string => node.value ?? (node.children ?? []).map(wordsOf).join("");
+/** Its words, without the paths. */
+const wordsOf = (node: CardNode): string => isPath(node) ? "" : node.value ?? (node.children ?? []).map(wordsOf).join("");
 
 /** The line with what it starts with set in bold. */
 function droppedLine(line: CardNode[]): CardNode[] {
@@ -87,7 +88,7 @@ function fileNode(path: string, card: ShownCard, inLink = false): CardNode {
 function withFiles(node: CardNode, card: ShownCard, inLink = false): CardNode {
   if (isPath(node)) return fileNode(node.value!.trim(), card, inLink);
   if (!node.children) return node;
-  const link = inLink || node.type === "link";
+  const link = inLink || node.type === "link" || node.type === "linkReference";
   return { ...node, children: node.children.map((child) => withFiles(child, card, link)) };
 }
 
@@ -97,7 +98,8 @@ function withFiles(node: CardNode, card: ShownCard, inLink = false): CardNode {
  */
 function shownPart(node: CardNode, card: ShownCard): CardNode | null {
   if (!node.children) return node;
-  if (node.type === "heading") {
+  // These hold words directly, with no paragraph around them.
+  if (node.type === "heading" || node.type === "tableCell") {
     card.paths.push(...pathsIn(node));
     return withFiles(node, card);
   }
@@ -116,7 +118,7 @@ function shownPart(node: CardNode, card: ShownCard): CardNode | null {
       continue;
     }
     if (kept.length) kept.push({ type: "break" });
-    const dropped = DROPPED.test(line.filter((part) => !isPath(part)).map(wordsOf).join(""));
+    const dropped = DROPPED.test(line.map(wordsOf).join(""));
     card.dropped ||= dropped;
     const drawn = line.map((part) => withFiles(part, card));
     kept.push(...(dropped ? droppedLine(drawn) : drawn));
@@ -141,7 +143,8 @@ const element = (className: string, children: CardNode[], properties: Record<str
 /** Draw one card from its title and what the callout holds below it. */
 export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
   const card: ShownCard = { cover: null, paths: [], files: [], dropped: false };
-  title.filter(isPath).forEach((path) => card.paths.push((path.value ?? "").trim()));
+  card.paths.push(...title.flatMap(pathsIn));
+  const titleShown = title.filter((node) => !isOnlyPaths(node)).map((node) => withFiles(node, card));
   const shown: CardNode[] = [];
   // Where the names go: after the lines the first bare path is in, or before its list.
   let filesAt: number | undefined;
@@ -163,7 +166,7 @@ export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
   const heading: CardNode = {
     type: "paragraph",
     data: { hProperties: { className: ["material-card__title"] } },
-    children: title.filter((node) => !isPath(node)),
+    children: titleShown,
   };
   return element(
     "material-card",

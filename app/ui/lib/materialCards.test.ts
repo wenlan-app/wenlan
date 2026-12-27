@@ -41,6 +41,27 @@ describe("materialCards", () => {
     expect(fileNames(["/a/one/Mix.flac", "/b/one/Mix.flac"])).toEqual(["a/one/Mix.flac", "b/one/Mix.flac"]);
   });
 
+  it("finds a path wherever a card holds one", () => {
+    const text = (value: string) => ({ type: "text", value });
+    const path = (value: string) => ({ type: "inlineCode", value });
+    const cell = (value: string) => ({ type: "tableCell", children: [path(value)] });
+    const drawn = materialCard(
+      [text("Songs "), { type: "strong", children: [path("/f/a.m4a")] }],
+      [
+        { type: "table", children: [{ type: "tableRow", children: [cell("/f/b.m4a"), cell("/f/c.m4a")] }] },
+        { type: "paragraph", children: [{ type: "linkReference", children: [text("Take "), path("/f/d.m4a")] }] },
+        { type: "paragraph", children: [text("Dropped "), { type: "strong", children: [path("/f/e.m4a")] }] },
+      ],
+    );
+    const card = JSON.parse(drawn.data!.hProperties!.dataMaterial as string);
+    expect(card.paths).toEqual(["/f/a.m4a", "/f/b.m4a", "/f/c.m4a", "/f/d.m4a", "/f/e.m4a"]);
+    expect(card.dropped).toBe(true);
+    const shown = JSON.stringify(drawn.children);
+    for (const name of "abcde") expect(shown).toContain(`"value":"${name}.m4a"`);
+    expect(shown).not.toContain('"value":"/f/');
+    expect(JSON.stringify(drawn).match(/"linkReference".*?d\.m4a"/)![0]).not.toContain("dataMaterialFile");
+  });
+
   it("knows a card by its title however the line is marked up", () => {
     for (const line of ["> [!material] Hall", "  >[!Material]- **Hall** "]) expect(cardSectionOf(line)?.toLowerCase()).toBe(cardSection("hall"));
     expect(cardSectionOf("> [!material] shot_01")).toBe(cardSection("shot_01"));
