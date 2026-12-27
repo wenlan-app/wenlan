@@ -10,11 +10,12 @@ use crate::{
     check_routes, code_basis_routes, community_routes, config_routes, decisions_routes,
     entity_graph_routes, import_routes, indexed_files_routes, ingest_routes, knowledge_routes,
     lint_routes, memory_detail_routes, memory_revision_routes, memory_routes, onboarding_routes,
-    outbox_routes, page_basis_routes, page_map_routes, page_routes, palace_routes,
-    pinned_memory_routes, profile_agents_routes, profile_narrative_routes, refinery_routes,
-    repair_read_routes, repair_routes, repo_wiki_routes, routes, security, session_routes,
-    skill_grow, snapshot_routes, source_annotation_routes, source_routes, spaces_routes,
-    steep_new_routes, steep_routes, telemetry_routes, things_routes, truth_guard, websocket,
+    outbox_routes, page_basis_routes, page_files_routes, page_map_routes, page_routes,
+    palace_routes, pinned_memory_routes, profile_agents_routes, profile_narrative_routes,
+    refinery_routes, repair_read_routes, repair_routes, repo_wiki_routes, routes, security,
+    session_routes, skill_grow, snapshot_routes, source_annotation_routes, source_routes,
+    spaces_routes, steep_new_routes, steep_routes, telemetry_routes, things_routes, truth_guard,
+    websocket,
 };
 use axum::response::IntoResponse;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
@@ -66,6 +67,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = page_basis_routes::register(router);
     let router = crate::sentence_routes::register(router);
     let router = code_basis_routes::register(router);
+    let router = page_files_routes::register(router);
     let router = crate::original_routes::register(router);
     let router = crate::page_look_routes::register(router);
     let router = repo_wiki_routes::register(router);
