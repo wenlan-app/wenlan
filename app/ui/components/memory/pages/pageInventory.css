@@ -252,7 +252,7 @@
 /* Where a dragged Space or folder would land: a line between two rows, or More. */
 .notes-inventory-panel--sidebar [data-row] { position: relative; }
 .notes-inventory-panel--sidebar [data-dragging="true"] > .notes-inventory-collection-row { opacity: .45; }
-.notes-inventory-panel--sidebar [data-drop-line]::after { position: absolute; right: 0; left: 0; height: 2px; border-radius: 1px; background: var(--mem-accent-page); content: ""; pointer-events: none; }
+.notes-inventory-panel--sidebar [data-drop-line]::after { position: absolute; right: 0; left: 0; height: 2px; background: var(--mem-accent-page); content: ""; pointer-events: none; }
 .notes-inventory-panel--sidebar [data-drop-line="before"]::after { top: -1px; }
 .notes-inventory-panel--sidebar [data-drop-line="after"]::after { bottom: -1px; }
 .notes-inventory-panel--sidebar [data-sidebar-more][data-drop="true"] > .notes-inventory-more { outline: 1px solid var(--mem-accent-page); outline-offset: -1px; background: var(--mem-indigo-bg); }
