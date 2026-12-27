@@ -67,7 +67,7 @@ banner says one brain for you."
   tool or turn on Let chats correct pages. A
   page that never cited it is not checked.
 - A sentence that is simply no longer true, with nothing said in its place, stays
-  until you or an AI tool you ask takes it out. The page is marked as out of date.
+  until you or an AI tool you ask takes it out. A page that cites the old decision stays marked as out of date.
 
 ## Left out
 
