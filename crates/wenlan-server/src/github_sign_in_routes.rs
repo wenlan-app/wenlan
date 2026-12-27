@@ -64,7 +64,8 @@ pub async fn check(
     let sign_in = for_the_person(&state, &headers).await?;
     only_on_this_computer()?;
     let answer = sign_in.check().await.map_err(refusal)?;
-    if answer.state == GithubSignInState::SignedIn {
+    // With a problem, it is an older sign-in: this code brought none.
+    if answer.state == GithubSignInState::SignedIn && answer.problem.is_none() {
         crate::account_routes::signed_in(&state).await;
     }
     Ok(Json(answer))

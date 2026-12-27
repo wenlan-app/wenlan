@@ -91,9 +91,7 @@ pub async fn github_sign_out(state: tauri::State<'_, State>) -> Result<GithubSig
 
 /// Where the library is kept on GitHub, and where it could be.
 #[tauri::command]
-pub async fn library_on_github(
-    state: tauri::State<'_, State>,
-) -> Result<LibraryOnGithub, String> {
+pub async fn library_on_github(state: tauri::State<'_, State>) -> Result<LibraryOnGithub, String> {
     let client = state.read().await.client.clone();
     client.get_json_as_person("/api/library/github").await
 }

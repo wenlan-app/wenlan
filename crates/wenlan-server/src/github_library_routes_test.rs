@@ -128,6 +128,8 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     assert_eq!(problem().await, Value::Null);
     *ended_with() = worth_saying(&Err(ServerError::Upstream("no answer".into())));
     assert_eq!(problem().await, "keeps_failing");
+    *ended_with() = worth_saying(&Err(ServerError::Internal("disk full".into())));
+    assert_eq!(problem().await, "keeps_failing");
     *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::NotAllowed)));
     assert_eq!(problem().await, Value::Null, "a step the person is taking");
 }

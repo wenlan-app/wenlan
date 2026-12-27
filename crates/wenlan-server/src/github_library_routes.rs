@@ -60,10 +60,14 @@ fn worth_saying(
     match ended {
         Ok(Some(FolderSyncProblem::NotAllowed | FolderSyncProblem::SignInAgain)) => None,
         Ok(problem) => problem.clone(),
+        // The screen shows that other way by itself.
+        Err(ServerError::ValidationError(said)) if said == LIBRARY_SYNCS_ELSEWHERE => None,
         Err(ServerError::Upstream(said)) => {
             Some(FolderSyncProblem::KeepsFailing { said: said.clone() })
         }
-        Err(_) => None,
+        Err(error) => Some(FolderSyncProblem::KeepsFailing {
+            said: error.to_string(),
+        }),
     }
 }
 
