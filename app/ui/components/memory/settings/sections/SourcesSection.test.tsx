@@ -5,7 +5,7 @@ import SourcesSection from "./SourcesSection";
 
 vi.mock("../../sources/SourcesSection", () => ({ default: () => <div data-testid="sources-list" /> }));
 
-// Past AI chats and memories come in through the one "Add your material"
+// Past AI chats and memories come in through the one "Add to Wenlan"
 // dialog now, so this section keeps only the sources and the library.
 describe("SourcesSection", () => {
   it("lists sources and opens the library, with no separate import blocks", () => {

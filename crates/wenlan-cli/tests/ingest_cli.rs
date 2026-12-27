@@ -184,6 +184,57 @@ fn ingest_registers_source_then_syncs_and_renders_stats() {
     assert!(reg < sync, "register must precede sync: {reqs:?}");
 }
 
+fn page_json(link: &str, title: &str, text: &str, sign_in: bool) -> String {
+    serde_json::json!({"url": link, "final_url": link, "title": title, "content": text,
+        "content_type": "text/html", "extraction": "html_semantic", "sign_in": sign_in, "untrusted": true})
+    .to_string()
+}
+
+#[test]
+fn ux_add_2_adding_a_link_saves_the_page_with_its_text() {
+    let link = "https://example.com/post";
+    let saved = serde_json::json!({"chunks_created": 1, "document_id": link}).to_string();
+    let (base, recorded) = spawn_stub(vec![
+        page_json(link, "Why small teams ship", "The whole post.", false),
+        saved.clone(),
+    ]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["--format", "table", "sources", "add", link])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Saved \"Why small teams ship\" with its text.",
+        ));
+    let reqs = recorded.lock().unwrap().clone();
+    let save = reqs
+        .iter()
+        .find(|r| r.path == "/api/ingest/webpage/create")
+        .expect("saved without replacing an earlier copy");
+    let body: serde_json::Value = serde_json::from_str(&save.body).unwrap();
+    assert_eq!(body["content"], "The whole post.");
+    assert_eq!(body["url"], link);
+
+    // A sign-in page's text is not the page's, so only the link is kept, and
+    // the person is told how to add the text.
+    let (base, recorded) = spawn_stub(vec![
+        page_json(link, "Sign in", "Enter your password.", true),
+        saved,
+    ]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["--format", "table", "sources", "add", link])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("the page needs a sign-in"))
+        .stdout(predicates::str::contains("wenlan sources save --url"));
+    let reqs = recorded.lock().unwrap().clone();
+    assert!(
+        reqs.iter().all(|r| !r.body.contains("Enter your password")),
+        "{reqs:?}"
+    );
+}
+
 #[test]
 fn ingest_accepts_a_single_file_path() {
     let dir = tempfile::tempdir().expect("tempdir");

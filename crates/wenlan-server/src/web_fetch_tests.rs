@@ -652,3 +652,31 @@ async fn redirect_credentials_port_and_protocol_are_rejected_before_second_resol
         );
     }
 }
+
+#[test]
+fn a_redirect_to_a_sign_in_page_is_said_and_an_ordinary_one_is_not() {
+    let sign_in = |original: &str, final_url: &str| {
+        extract(
+            "Enter your email to go on to the page you asked for.",
+            "text/plain",
+            original,
+            final_url,
+        )
+        .unwrap()
+        .sign_in
+    };
+    assert!(sign_in(
+        "https://docs.example.com/d/1",
+        "https://accounts.example.com/v3/start?next=1"
+    ));
+    assert!(sign_in(
+        "https://acme.com/pricing",
+        "https://acme.com/users/sign_in"
+    ));
+    // Moved, or an article about signing in that the link itself names.
+    assert!(!sign_in("http://acme.com/a", "https://www.acme.com/a/"));
+    assert!(!sign_in(
+        "https://acme.com/docs/login",
+        "https://www.acme.com/docs/login"
+    ));
+}

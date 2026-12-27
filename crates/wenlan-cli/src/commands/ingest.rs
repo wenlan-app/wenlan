@@ -28,9 +28,10 @@ pub enum SourcesCommand {
     Read(super::page_tools::ReadSourceArgs),
     /// Add a folder or file source and sync it now. A ChatGPT or Claude export
     /// (.zip) brings in its chats instead; chats already
-    /// in get only their new messages.
+    /// in get only their new messages. A web link is saved with the page's text.
     Add {
-        /// Path to a directory or file to add as a source, or to a chat export ZIP.
+        /// Path to a directory or file to add as a source, or to a chat export
+        /// ZIP; or an http(s) link to a public page.
         path: PathBuf,
         /// Kind of source. `okf` imports an OKF bundle (for example an
         /// OpenWiki folder). Pass --space to put the pages in one Space.
@@ -207,6 +208,13 @@ pub async fn run_sources(
         SourcesCommand::Read(_) => {
             unreachable!("sources read returns before a daemon client is made")
         }
+        SourcesCommand::Add { path, source_type } if link_in(&path).is_some() => {
+            if source_type == SourceKind::Okf {
+                anyhow::bail!("An OKF bundle is a folder, not a link.");
+            }
+            let link = link_in(&path).unwrap_or_default();
+            add_link(client, format, quiet, link, space).await
+        }
         SourcesCommand::Add { path, source_type } if is_zip(&path) => {
             if source_type == SourceKind::Okf {
                 anyhow::bail!(
@@ -278,6 +286,75 @@ pub async fn run_sources(
             Ok(())
         }
     }
+}
+
+/// The web link given where a path could be.
+fn link_in(path: &std::path::Path) -> Option<&str> {
+    let text = path.to_str()?.trim();
+    let (scheme, rest) = text.split_once("://")?;
+    let is_web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+    (is_web && !rest.is_empty()).then_some(text)
+}
+
+/// Save a public page with its text. A page Wenlan cannot read is saved as a
+/// link only, and the answer says so and how to add the text. A link saved
+/// before is left as it is.
+async fn add_link(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    link: &str,
+    space: Option<&str>,
+) -> Result<()> {
+    let read = client.fetch_webpage(link).await;
+    let page = read
+        .as_ref()
+        .ok()
+        .filter(|page| !page.sign_in && !page.content.trim().is_empty());
+    let (title, content) = match page {
+        Some(page) => (page.title.trim(), page.content.as_str()),
+        // The link stands in for the text, as it does for a link pasted in a page.
+        None => (link, link),
+    };
+    let mut req = save_request(
+        link.to_string(),
+        title.to_string(),
+        None,
+        content.to_string(),
+        true,
+    )?;
+    if let Some(space) = space {
+        req.space = wenlan_types::WriteSpaceTarget::Named(space.to_string());
+    }
+    let saved = client.save_source(&req).await.map_err(|error| {
+        if is_conflict(&error) {
+            anyhow::anyhow!("Already saved: {link}. Nothing was changed. `wenlan sources save` replaces its text.")
+        } else {
+            error
+        }
+    })?;
+    if quiet {
+        return Ok(());
+    }
+    if let ResolvedFormat::Json = format {
+        return print_json(&serde_json::json!({
+            "document_id": saved.document_id,
+            "space": saved.space,
+            "title": title,
+            "text_saved": page.is_some(),
+        }));
+    }
+    match (&read, page) {
+        (_, Some(_)) => println!("Saved \"{title}\" with its text."),
+        (Ok(_), None) => println!("Link saved without its text: the page needs a sign-in."),
+        (Err(_), None) => println!("Link saved without its text: Wenlan could not read the page."),
+    }
+    if page.is_none() {
+        println!(
+            "Add the text with: wenlan sources save --url '{link}' --title \"...\" --file <path>"
+        );
+    }
+    Ok(())
 }
 
 /// Validate `sources save` input. The link becomes the document's identity,

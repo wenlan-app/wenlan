@@ -139,7 +139,7 @@ describe("full local source layout", () => {
 });
 
 describe("deleting an uploaded file", () => {
-  it("offers delete only for a file added with Add your material, and leaves after deleting it", async () => {
+  it("offers delete only for a file added with Add to Wenlan, and leaves after deleting it", async () => {
     vi.mocked(uploadsFolder).mockResolvedValue("/Users/me/.wenlan/sources");
     vi.mocked(confirmAction).mockResolvedValue(true);
     vi.mocked(deleteUploadedFile).mockResolvedValue(undefined);

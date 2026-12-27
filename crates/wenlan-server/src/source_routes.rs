@@ -476,6 +476,33 @@ pub async fn handle_add_source(
     Ok(Json(source))
 }
 
+/// The uploads folder as a connected folder, connecting it the first time.
+pub(crate) async fn ensure_uploads_source(
+    state: SharedState,
+    dir: &std::path::Path,
+) -> Result<Source, ServerError> {
+    let registered = || {
+        wenlan_core::config::load_config()
+            .sources
+            .into_iter()
+            .find(|source| source.path == dir)
+    };
+    if let Some(source) = registered() {
+        return Ok(source);
+    }
+    let Json(source) = handle_add_source(
+        State(state),
+        SpaceHeader(None),
+        Json(AddSourceRequest {
+            source_type: "directory".to_string(),
+            path: dir.to_string_lossy().into_owned(),
+            follow_changes: None,
+        }),
+    )
+    .await?;
+    Ok(source)
+}
+
 /// Why `path` cannot be added next to the sources already registered.
 fn add_source_conflict(
     path: &std::path::Path,
@@ -1510,7 +1537,7 @@ async fn sync_and_prepare_folder(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[tokio::test]
@@ -1721,13 +1748,17 @@ mod tests {
     use wenlan_core::events::NoopEmitter;
     use wenlan_core::sources::SyncStatus;
 
-    pub(super) struct DataDirGuard {
+    pub(crate) struct DataDirGuard {
         previous: Option<std::ffi::OsString>,
         _tmp: tempfile::TempDir,
     }
 
     impl DataDirGuard {
-        pub(super) fn new() -> Self {
+        pub(crate) fn path(&self) -> &std::path::Path {
+            self._tmp.path()
+        }
+
+        pub(crate) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let previous = std::env::var_os("WENLAN_DATA_DIR");
             std::env::set_var("WENLAN_DATA_DIR", tmp.path());
@@ -2330,7 +2361,7 @@ mod tests {
         .unwrap();
     }
 
-    pub(super) async fn new_test_db() -> (Arc<wenlan_core::db::MemoryDB>, tempfile::TempDir) {
+    pub(crate) async fn new_test_db() -> (Arc<wenlan_core::db::MemoryDB>, tempfile::TempDir) {
         let db_dir = tempfile::tempdir().unwrap();
         let db = Arc::new(
             wenlan_core::db::MemoryDB::new(db_dir.path(), Arc::new(NoopEmitter))

@@ -8,7 +8,7 @@
 //! names the folder that a later step would really use.
 
 use std::path::{Component, Path, PathBuf};
-use wenlan_types::responses::FolderCheckResponse;
+use wenlan_types::responses::{FolderCheckResponse, NotesApp};
 
 /// Why a typed path is not checked at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +65,7 @@ pub fn check_folder(
             is_dir: false,
             path: None,
             readable: false,
+            notes_app: None,
         });
     };
     let is_dir = resolved.is_dir();
@@ -76,6 +77,15 @@ pub fn check_folder(
         is_dir,
         path: Some(display_path(&resolved)),
         readable,
+        notes_app: if !is_dir {
+            None
+        } else if crate::sources::obsidian::is_obsidian_vault(&resolved) {
+            Some(NotesApp::Obsidian)
+        } else if crate::sources::logseq::is_logseq_graph(&resolved) {
+            Some(NotesApp::Logseq)
+        } else {
+            None
+        },
     })
 }
 
@@ -155,7 +165,8 @@ mod tests {
                 exists: false,
                 is_dir: false,
                 path: None,
-                readable: false
+                readable: false,
+                notes_app: None,
             }
         );
 
@@ -163,6 +174,18 @@ mod tests {
         assert!(folder.exists && folder.is_dir && folder.readable);
         let expected = display_path(&std::fs::canonicalize(&dir).unwrap());
         assert_eq!(folder.path.as_deref(), Some(expected.as_str()));
+
+        assert_eq!(folder.notes_app, None);
+        std::fs::create_dir_all(dir.join("logseq")).unwrap();
+        std::fs::create_dir_all(dir.join("pages")).unwrap();
+        let app = || {
+            check_folder(&dir.to_string_lossy(), None)
+                .unwrap()
+                .notes_app
+        };
+        assert_eq!(app(), Some(NotesApp::Logseq));
+        std::fs::create_dir(dir.join(".obsidian")).unwrap();
+        assert_eq!(app(), Some(NotesApp::Obsidian));
 
         let not_folder = check_folder(&file.to_string_lossy(), None).unwrap();
         assert!(not_folder.exists && !not_folder.is_dir);

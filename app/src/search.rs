@@ -8410,7 +8410,8 @@ pub async fn add_source(
     if !path_buf.exists() {
         return Err(format!("Path does not exist: {}", path));
     }
-    if !path_buf.is_dir() {
+    // One file can be followed where it is, like a folder of documents.
+    if !path_buf.is_dir() && source_type != "directory" {
         return Err(format!("Path is not a directory: {}", path));
     }
 
@@ -8925,7 +8926,37 @@ pub async fn upload_source_files(
     Ok(outcome)
 }
 
-/// Where files added with "Add your material" are kept, so the app can offer
+/// Keep one dropped file. The window gets its bytes, never its path, so they
+/// are written to a folder of their own first and staged like a picked file.
+#[tauri::command]
+pub async fn upload_dropped_file(
+    state: tauri::State<'_, State>,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<crate::sources::uploads::UploadOutcome, String> {
+    let name = std::path::Path::new(&name)
+        .file_name()
+        .ok_or("This file has no name.")?
+        .to_owned();
+    let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = folder.path().join(name);
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    upload_source_files(state, vec![path.to_string_lossy().into_owned()]).await
+}
+
+/// What is at a path the person pasted: a folder, a vault, a graph, a file or
+/// nothing. The browser asks `GET /api/fs/folder-check` for the same answer.
+#[tauri::command]
+pub async fn check_folder(path: String) -> Result<responses::FolderCheckResponse, String> {
+    tokio::task::spawn_blocking(move || {
+        wenlan_core::folder_check::check_folder(&path, dirs::home_dir().as_deref())
+            .map_err(|refusal| refusal.message().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Where files a person added to Wenlan are kept, so the app can offer
 /// to delete exactly those (and never a file in one of the person's folders).
 #[tauri::command]
 pub fn uploads_folder() -> String {

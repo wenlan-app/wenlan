@@ -217,11 +217,11 @@ export function pageFileUrl(name: string, pageId?: string): string {
 const MAX_CHAT_EXPORT_BYTES = 512 * 1024 * 1024;
 
 /** Send one file's bytes as they are, however big. */
-async function sendFile(path: string, file: Blob): Promise<any> {
+async function sendFile(path: string, file: Blob, headers?: Record<string, string>): Promise<any> {
   if (isTeamMemberMode()) throw new TeamCallUnavailable(`POST ${path.split("?")[0]}`);
   const res = await fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/octet-stream" },
+    headers: { "content-type": "application/octet-stream", ...headers },
     body: file,
   });
   const text = await res.text();
@@ -2043,7 +2043,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
 export const DEFAULTS: Record<string, unknown> = {
   // Adding files copies them into the app's uploads folder; preview has none,
   // so a pick adds nothing and no document offers to delete its file.
-  upload_source_files: { added: [], already: [], skipped: [], chatExports: [] },
+  upload_source_files: { added: [], already: [], skipped: [], chatExports: [], paths: [] },
+  upload_dropped_file: { added: [], already: [], skipped: [], chatExports: [], paths: [] },
+  take_back_upload: null,
   uploads_folder: "",
   delete_uploaded_file: null,
   disconnect_client: null,
@@ -2244,6 +2246,15 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     if (a.file.size > MAX_CHAT_EXPORT_BYTES) throw new Error("This file is too big. The most Wenlan takes here is 512 MB.");
     return daemonSentence(() => sendFile(`/api/import/chat-export/upload${qs({ name: a.file.name })}`, a.file));
   },
+  // app/src/search.rs `add_source`: the daemon reads a folder or file where it is.
+  add_source: (a) => daemonSentence(() => post("/api/sources", {
+    source_type: a.sourceType, path: a.path, follow_changes: optional(a.followChanges),
+  }, AS_PERSON)),
+  upload_dropped_file: async (a) => {
+    if (a.file.size > MAX_CHAT_EXPORT_BYTES) throw new Error("This file is too big. The most Wenlan takes here is 512 MB.");
+    return daemonSentence(() => sendFile(`/api/uploads${qs({ name: a.file.name })}`, a.file, AS_PERSON));
+  },
+  take_back_upload: (a) => daemonSentence(() => del(`/api/uploads${qs({ path: a.path })}`, AS_PERSON)).then(() => undefined),
   page_attachments_dir: async () => (isTeamMemberMode() ? null : "_attachments"),
   resolve_page_embed: async (a) => {
     const name = String(a?.name ?? "");

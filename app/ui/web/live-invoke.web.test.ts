@@ -298,6 +298,20 @@ describe("owner web settings mappings", () => {
     expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
+  it("adds a pasted folder and a dropped file, and takes the file back, as the person", async () => {
+    const outcome = { added: ["a.pdf"], already: [], skipped: [], chatExports: [], paths: ["a.pdf"] };
+    stubDaemon(outcome);
+    const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit][];
+    await liveInvoke("add_source", { sourceType: "directory", path: "/Users/me/Notes", followChanges: true });
+    expect(calls[calls.length - 1]).toMatchObject(["/api/sources", { method: "POST", headers: { "x-wenlan-caller": "person" } }]);
+    expect(JSON.parse(String(calls[calls.length - 1]?.[1].body))).toEqual({ source_type: "directory", path: "/Users/me/Notes", follow_changes: true });
+    const file = new File(["a"], "a b.pdf");
+    await expect(liveInvoke("upload_dropped_file", { file })).resolves.toEqual(outcome);
+    expect(calls[calls.length - 1]).toMatchObject(["/api/uploads?name=a%20b.pdf", { method: "POST", body: file, headers: { "x-wenlan-caller": "person" } }]);
+    await liveInvoke("take_back_upload", { path: "a.pdf" });
+    expect(calls[calls.length - 1]).toMatchObject(["/api/uploads?path=a.pdf", { method: "DELETE", headers: { "x-wenlan-caller": "person" } }]);
+  });
+
   it("checks a typed folder path as the person, with the key", async () => {
     sessionStorage.setItem("wenlan-person-key", "ab".repeat(32));
     try {

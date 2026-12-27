@@ -1779,6 +1779,8 @@ pub fn run() {
             search::daemon_version,
             problem_report::problem_report,
             search::upload_source_files,
+            search::upload_dropped_file,
+            search::check_folder,
             search::uploads_folder,
             search::delete_uploaded_file,
             search::list_watch_paths,

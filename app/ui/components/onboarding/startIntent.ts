@@ -2,7 +2,7 @@
 /**
  * What a new user picked on the welcome screen, carried into the app they
  * land in: open the folder picker, the past-chats choice, a new page, or
- * (leaving the example wiki to start your own) "Add your material".
+ * (leaving the example wiki to start your own) "Add to Wenlan".
  * Taken once, so a later visit to the Wiki opens nothing on its own. An intent
  * that opens a dialog is only looked at until that dialog closes, so a Wiki
  * home that is replaced while the dialog is up opens it again.

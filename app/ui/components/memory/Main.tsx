@@ -1512,7 +1512,7 @@ export default function Main({
       // The example is a wiki to browse, so it opens on its pages; leaving it
       // comes back Home.
       showView(active ? { kind: "pages" } : { kind: "home" }, false);
-      // Starting your own opens "Add your material" on the way back.
+      // Starting your own opens "Add to Wenlan" on the way back.
       if (startOwn) setStartIntent("material");
       if (active) exampleWikiSwitch.open(); else exampleWikiSwitch.close();
       settled();

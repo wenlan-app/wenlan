@@ -836,6 +836,15 @@ impl WenlanClient {
         self.post_json(path, req).await
     }
 
+    /// POST /api/webpage/fetch — a public page's title and text, not saved.
+    pub async fn fetch_webpage(
+        &self,
+        url: &str,
+    ) -> Result<wenlan_types::responses::FetchWebpageResponse> {
+        let req = serde_json::json!({ "url": url });
+        self.post_json("/api/webpage/fetch", &req).await
+    }
+
     /// GET /api/steep/new — how many items of material in the caller's scope
     /// no page uses yet.
     pub async fn new_material_total(&self) -> Result<u32> {
