@@ -94,6 +94,24 @@ impl MemoryDB {
         Ok(())
     }
 
+    /// Follow a stopped file again from how it was last seen; false when it was not stopped.
+    pub(crate) async fn follow_page_file(
+        &self,
+        page_id: &str,
+        path: &str,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let followed = conn
+            .execute(
+                "UPDATE page_files SET stopped = 0
+                 WHERE page_id = ?1 AND path = ?2 AND stopped = 1",
+                libsql::params![page_id, path],
+            )
+            .await
+            .map_err(sql)?;
+        Ok(followed > 0)
+    }
+
     pub(crate) async fn stop_page_file(
         &self,
         page_id: &str,

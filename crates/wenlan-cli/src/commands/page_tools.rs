@@ -456,7 +456,7 @@ fn files_as_text(files: &[PageFile]) -> String {
     }
     let mut out = String::new();
     let mut fine = 0;
-    let (mut changed, mut missing) = (false, false);
+    let (mut changed, mut missing, mut unseen) = (false, false, false);
     for file in files {
         let word = match file.state {
             PageFileState::Ok => {
@@ -471,6 +471,10 @@ fn files_as_text(files: &[PageFile]) -> String {
         };
         changed |= file.state == PageFileState::Changed;
         missing |= file.state == PageFileState::Missing;
+        unseen |= matches!(
+            file.state,
+            PageFileState::NotHere | PageFileState::Unreadable
+        );
         out.push_str(&format!("{word}: {}\n  {}\n", file.card, file.path));
         if !file.changed_files.is_empty() {
             out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
@@ -489,7 +493,23 @@ fn files_as_text(files: &[PageFile]) -> String {
     if missing {
         out.push_str("Look for a missing file with --find <FILE>, or stop following it with --stop <FILE>.\n");
     }
+    if unseen {
+        out.push_str(
+            "If a file should be here, connect its disk or correct its path on the card.\n",
+        );
+    }
     out
+}
+
+/// What `--fine` did: a stopped file that is still gone is followed, but not fine.
+fn followed_as_text(file: &PageFile) -> String {
+    if file.state == PageFileState::Ok {
+        return "Done. Wenlan follows the file as it is now.".into();
+    }
+    format!(
+        "Wenlan follows this file again.\n{}",
+        files_as_text(std::slice::from_ref(file)).trim_end()
+    )
 }
 
 fn show(format: ResolvedFormat, quiet: bool, text: &str) -> Result<()> {
@@ -684,7 +704,10 @@ pub fn run_pages(
                 return show(format, quiet, &text);
             }
             let line = match action {
-                "fine" => "Done. Wenlan follows the file as it is now.".to_owned(),
+                "fine" => {
+                    let file: PageFile = serde_json::from_value(super::tool::json_in(&text)?)?;
+                    followed_as_text(&file)
+                }
                 "stop" => {
                     "Wenlan no longer follows this file. To follow it again use --fine.".to_owned()
                 }
@@ -1774,6 +1797,16 @@ pub(crate) mod tests {
              Look for a missing file with --find <FILE>, or stop following it with --stop <FILE>.\n"
         );
         assert_eq!(files_as_text(&files[..1]), "The file is fine.\n");
+        assert_eq!(
+            followed_as_text(&files[0]),
+            "Done. Wenlan follows the file as it is now."
+        );
+        let gone = files
+            .iter()
+            .find(|file| file.state == PageFileState::Missing)
+            .unwrap();
+        assert!(followed_as_text(gone)
+            .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
         assert!(files_as_text(&[]).contains("no material cards"));
     }
 

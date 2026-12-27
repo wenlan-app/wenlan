@@ -159,6 +159,7 @@ const en = {
     newPath: "Full path of the file",
     use: "Use this file",
     failed: "That didn't work. Try again.",
+    nothingThere: "There's no file at that path. Paste its full path.",
   },
   codeBasis: {
     changedLine: "The code this page relies on changed: {{file}} lines {{from}}\u2013{{to}}",
@@ -5039,6 +5040,7 @@ const zhHans = {
     newPath: "文件的完整路径",
     use: "用这个文件",
     failed: "没有成功，请再试一次。",
+    nothingThere: "那个路径没有文件，请贴上完整路径。",
   },
   codeBasis: {
     changedLine: "这一页靠的代码变了：{{file}} 第 {{from}}\u2013{{to}} 行",
@@ -9855,6 +9857,7 @@ const zhHant = {
     newPath: "檔案的完整路徑",
     use: "用這個檔案",
     failed: "沒有成功，請再試一次。",
+    nothingThere: "那個路徑沒有檔案，請貼上完整路徑。",
   },
   codeBasis: {
     changedLine: "這一頁靠的代碼變了：{{file}} 第 {{from}}\u2013{{to}} 行",

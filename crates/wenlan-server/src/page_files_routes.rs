@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Routes for the original files a page's material cards name. The rules live
-//! in `wenlan_core::page_files`; only a path the page's own cards name is ever
-//! looked at, and only for the person's own library.
+//! in `wenlan_core::page_files`; only what the page's own cards name is looked at
+//! or shown, and only for the person's own library. Beyond that, `find` with `at`
+//! says whether a file is at the place the person typed.
 
 use std::sync::Arc;
 
@@ -98,7 +99,9 @@ pub async fn handle_find_page_file(
     Json(request): Json<FindPageFileRequest>,
 ) -> Result<Json<FindPageFileResponse>, ServerError> {
     let (db, content) = page_text(&state, space, &headers, &id).await?;
-    let found = page_files::find_page_file(&db, &id, &content, &request.path).await?;
+    let found =
+        page_files::find_page_file(&db, &id, &content, &request.path, request.at.as_deref())
+            .await?;
     Ok(Json(FindPageFileResponse { found }))
 }
 
@@ -130,5 +133,8 @@ pub async fn handle_show_page_file(
     let (_, content) = page_text(&state, space, &headers, &id).await?;
     let (disk, mime) =
         page_files::showable(&content, &query.path, query.name.as_deref()).ok_or_else(not_found)?;
+    if !page_files::is_plain_file(&disk).await {
+        return Err(not_found());
+    }
     crate::file_bytes::serve_media(&disk, mime, request).await
 }

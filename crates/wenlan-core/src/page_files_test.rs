@@ -91,6 +91,14 @@ async fn a_file_that_was_here_goes_missing_and_one_never_seen_is_only_not_here()
         .unwrap();
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Stopped);
 
+    // Following again while it is still gone says so, instead of failing.
+    let again = settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine).await;
+    assert_eq!(again.unwrap().state, PageFileState::Missing);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Missing);
+    settle_page_file(&db, "page_1", &page, path, PageFileAction::Stop)
+        .await
+        .unwrap();
+
     // Following again starts from the file as it is.
     std::fs::write(&film, b"new film").unwrap();
     settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
@@ -136,7 +144,7 @@ async fn a_moved_or_renamed_file_is_found_nearby_by_its_content() {
     states(&db, &page).await;
     std::fs::write(new.join("a.mp4"), b"not it!!").unwrap();
     std::fs::rename(&film, new.join("final.mp4")).unwrap();
-    let found = find_page_file(&db, "page_1", &page, film.to_str().unwrap())
+    let found = find_page_file(&db, "page_1", &page, film.to_str().unwrap(), None)
         .await
         .unwrap();
     assert_eq!(found, [new.join("final.mp4").to_str().unwrap()]);
@@ -190,4 +198,57 @@ fn only_media_the_page_names_can_be_shown() {
     ] {
         assert!(showable(&page, path, name).is_none(), "{path} {name:?}");
     }
+}
+
+#[test]
+fn a_network_share_is_never_a_full_path_however_its_slashes_are_written() {
+    for share in [
+        r"\\server\share\x.png",
+        "//server/share/x.png",
+        r"/\server\share\x.png",
+        r"~/\\server\share\x.png",
+        "~//server/share/x.png",
+    ] {
+        assert!(!is_full_path(share), "{share}");
+    }
+    for full in ["/f/x.png", "~/Movies/x.png", r"C:\f\x.png", "D:/f/x.png"] {
+        assert!(is_full_path(full), "{full}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_file_in_a_very_big_folder_pushes_no_remembered_one_out() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    for frame in 0..FOLDER_ENTRIES {
+        std::fs::write(folder.path().join(format!("f{frame:05}.png")), "").unwrap();
+    }
+    let page = card("Frames", &[folder.path()]);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    std::fs::write(folder.path().join("a-first.png"), "").unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    std::fs::remove_file(folder.path().join("f04999.png")).unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
+}
+
+#[tokio::test]
+async fn a_typed_place_is_checked_and_only_a_full_path_counts() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    let here = folder.path().join("here.png");
+    std::fs::write(&here, "x").unwrap();
+    let gone = folder.path().join("gone.png");
+    let page = card("Hall", &[&gone]);
+    let at = |place: String| {
+        let (db, page, gone) = (&db, &page, gone.to_str().unwrap());
+        async move {
+            find_page_file(db, "page_1", page, gone, Some(&place))
+                .await
+                .unwrap()
+        }
+    };
+    let here = here.to_str().unwrap().to_owned();
+    assert_eq!(at(here.clone()).await, [here]);
+    assert!(at(gone.to_str().unwrap().into()).await.is_empty());
+    assert!(at("Cargo.toml".into()).await.is_empty());
 }

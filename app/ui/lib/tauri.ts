@@ -4823,9 +4823,9 @@ export async function settlePageFile(pageId: string, path: string, action: "fine
   return invoke("settle_page_file", { pageId, path, action });
 }
 
-/** Where a missing original is now, best match first. */
-export async function findPageFile(pageId: string, path: string): Promise<string[]> {
-  return (await invoke<{ found: string[] }>("find_page_file", { pageId, path })).found;
+/** Where a missing original is now, best match first; with `at`, that place when a file is there. */
+export async function findPageFile(pageId: string, path: string, at: string | null = null): Promise<string[]> {
+  return (await invoke<{ found: string[] }>("find_page_file", { pageId, path, at })).found;
 }
 
 /** What the webview can load for an original, or null; `name` picks one file of a folder. */

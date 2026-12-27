@@ -84,6 +84,9 @@ pub struct SettlePageFileRequest {
 #[serde(deny_unknown_fields)]
 pub struct FindPageFileRequest {
     pub path: String,
+    /// Only check whether a file is at this full path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// Reply of `POST /api/pages/{id}/files/find`: where the same file is now,

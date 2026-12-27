@@ -35,16 +35,19 @@ const page = { id: "page_m", version: 3, content } as Page;
 const file = (card: string, path: string, state: PageFile["state"], more: Partial<PageFile> = {}): PageFile =>
   ({ card, path, state, kind: "image", ...more });
 
-const show = (onEdit?: () => void, text = content) => render(
-  <QueryClientProvider client={new QueryClient()}>
-    <PageFiles page={{ ...page, content: text }} onEdit={onEdit}>
+const client = new QueryClient();
+const view = (onEdit?: () => void, text = content, more: Partial<Page> = {}, beforeChange?: () => Promise<boolean>) => (
+  <QueryClientProvider client={client}>
+    <PageFiles page={{ ...page, ...more, content: text }} onEdit={onEdit} beforeChange={beforeChange}>
       <ContentRenderer content={text} variant="detail" preserveMarkdown />
     </PageFiles>
-  </QueryClientProvider>,
+  </QueryClientProvider>
 );
+const show = (...args: Parameters<typeof view>) => render(view(...args));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  client.clear();
   api.showPageFile.mockResolvedValue(null);
   api.settlePageFile.mockResolvedValue({});
   api.listPageFiles.mockResolvedValue([
@@ -83,7 +86,10 @@ describe("material cards", () => {
     const dialog = screen.getByRole("dialog", { name: "Gorge paintings" });
     expect(within(dialog).getByText("1 of 2")).toBeInTheDocument();
     expect(within(dialog).getByText("b.png")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Still fine" }));
+    const fine = within(dialog).getByRole("button", { name: "Still fine" });
+    fine.focus();
+    fireEvent.click(fine);
+    expect(dialog).toHaveFocus();
     await waitFor(() => expect(api.settlePageFile).toHaveBeenCalledWith("page_m", "/f/gorge/", "fine"));
 
     expect(await screen.findByRole("dialog", { name: "Hall" })).toBeInTheDocument();
@@ -97,7 +103,7 @@ describe("material cards", () => {
   });
 
   it("asks where a missing file is when it is not nearby, and says when saving failed", async () => {
-    api.findPageFile.mockResolvedValue([]);
+    api.findPageFile.mockImplementation(async (_page, _path, at) => (at === "/g/hall.png" ? [at] : []));
     api.getPage.mockResolvedValue(page);
     api.updatePage.mockResolvedValue({ outcome: "conflict" });
     show(() => {});
@@ -105,10 +111,38 @@ describe("material cards", () => {
     const input = await screen.findByLabelText("Full path of the file");
     const use = screen.getByRole("button", { name: "Use this file" });
     expect(use).toBeDisabled();
-    fireEvent.change(input, { target: { value: "/g/hall.png" } });
+    fireEvent.change(input, { target: { value: "/g/hal.png" } });
     fireEvent.click(use);
-    expect(await screen.findByRole("alert")).toHaveTextContent("That didn't work");
+    expect(await screen.findByRole("alert")).toHaveTextContent("There's no file at that path.");
+    expect(api.updatePage).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '"/g/hall.png"' } });
+    await waitFor(() => expect(use).toBeEnabled());
+    fireEvent.click(use);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("That didn't work"));
+    expect(api.updatePage).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Hall" })).toBeInTheDocument();
+  });
+
+  it("changes nothing while the person's own typing could not be saved", async () => {
+    api.findPageFile.mockResolvedValue(["/f/moved/hall.png"]);
+    show(() => {}, content, {}, async () => false);
+    fireEvent.click(await screen.findByRole("button", { name: "Find it" }));
+    await screen.findByText("/f/moved/hall.png");
+    fireEvent.click(screen.getByRole("button", { name: "Use this file" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That didn't work");
+    expect(api.updatePage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the notice while typing, not for a page without cards or another page", async () => {
+    const { rerender } = show(() => {});
+    await screen.findByText("2 files need a look");
+    api.listPageFiles.mockReturnValue(new Promise(() => {}));
+    rerender(view(() => {}, `${content}\n\nMore`, { version: 4 }));
+    expect(screen.getByText("2 files need a look")).toBeInTheDocument();
+    rerender(view(() => {}, "The cards are gone.", { version: 5 }));
+    expect(screen.queryByText("2 files need a look")).toBeNull();
+    rerender(view(() => {}, content, { id: "page_other", version: 1 }));
+    expect(screen.queryByText("2 files need a look")).toBeNull();
   });
 
   it("shows the states without buttons to a reader who cannot change the page", async () => {

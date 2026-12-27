@@ -144,18 +144,19 @@ pub async fn settle_page_file(
         .await
 }
 
-/// Where a missing original is now, best match first.
+/// Where a missing original is now, best match first; with `at`, whether it is there.
 #[tauri::command]
 pub async fn find_page_file(
     state: tauri::State<'_, State>,
     page_id: String,
     path: String,
+    at: Option<String>,
 ) -> Result<FindPageFileResponse, String> {
     client(&state)
         .await
         .post_json(
             &format!("{}/find", page_files_path(&page_id)),
-            &FindPageFileRequest { path },
+            &FindPageFileRequest { path, at },
         )
         .await
 }
@@ -181,7 +182,7 @@ pub async fn show_page_file(
     let Some((file, _)) = wenlan_core::page_files::shown_file(&path, name.as_deref()) else {
         return Ok(None);
     };
-    if !file.is_file() {
+    if !wenlan_core::page_files::is_plain_file(&file).await {
         return Ok(None);
     }
     tauri::Manager::asset_protocol_scope(&app)

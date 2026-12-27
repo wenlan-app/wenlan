@@ -15,7 +15,7 @@ interface CardNode {
 
 /** A full path on this computer, as `is_full_path` in wenlan-core reads it. */
 export function isFullPath(text: string): boolean {
-  return /^(?:\/(?!\/).|~\/.|[A-Za-z]:[\\/].)/.test(text);
+  return /^(?:~?\/[^\\/]|[A-Za-z]:[\\/].)/.test(text);
 }
 
 const EMBED_LINE = /^!\[\[[^\]\n]+\]\]$/;
@@ -112,16 +112,23 @@ export function hasMaterialCards(content: string): boolean {
   return /\[!material\]/i.test(content);
 }
 
+/** The page with each card's Markdown put through `change`. */
+function eachCard(content: string, change: (card: string) => string): string {
+  return content.split(/\n(?!\s{0,3}>)/).map((block) => {
+    if (!hasMaterialCards(block)) return block;
+    // Two cards with only a `>` line between them are one callout; a new mark starts the next.
+    return block.split(/(?=^\s{0,3}>\s*\[!)/m).map((part) => (hasMaterialCards(part) ? change(part) : part)).join("");
+  }).join("\n");
+}
+
 /** The Markdown of the card that names `path`. */
 function cardOf(content: string, path: string): string | null {
-  for (const block of content.split(/\n(?!\s{0,3}>)/)) {
-    if (!hasMaterialCards(block) || !block.includes(`\`${path}\``)) continue;
-    // Two cards with only a `>` line between them are one callout; a new mark starts the next.
-    for (const card of block.split(/(?=^\s{0,3}>\s*\[!)/m)) {
-      if (card.includes(`\`${path}\``)) return card;
-    }
-  }
-  return null;
+  let found: string | null = null;
+  eachCard(content, (card) => {
+    if (card.includes(`\`${path}\``)) found ??= card;
+    return card;
+  });
+  return found;
 }
 
 /** The first line of the card that names `path`, as written after its `>`. */
@@ -138,9 +145,14 @@ export function coverOf(content: string, path: string): { src?: string; embed?: 
   return link ? { src: link[1] ?? link[2] } : null;
 }
 
-/** The page with an original's new place, or null when the page does not name the old one. */
+/** A path as the person typed or pasted it; Windows copies one in quotes. */
+export function typedPath(text: string): string {
+  return text.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+}
+
+/** The page with an original's new place on its cards, or null when none names the old one. */
 export function withNewPath(content: string, from: string, to: string): string | null {
-  const next = to.trim();
-  if (!isFullPath(next) || /[`\n]/.test(next) || !content.includes(`\`${from}\``)) return null;
-  return content.split(`\`${from}\``).join(`\`${next}\``);
+  if (!isFullPath(to) || /[`\n]/.test(to)) return null;
+  const moved = eachCard(content, (card) => card.split(`\`${from}\``).join(`\`${to}\``));
+  return moved === content ? null : moved;
 }

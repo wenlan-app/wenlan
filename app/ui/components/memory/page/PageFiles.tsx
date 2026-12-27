@@ -12,7 +12,7 @@ import {
   type Page,
   type PageFile,
 } from "../../../lib/tauri";
-import { coverOf, hasMaterialCards, withNewPath } from "../../../lib/materialCards";
+import { coverOf, hasMaterialCards, isFullPath, typedPath, withNewPath } from "../../../lib/materialCards";
 import { MarkdownImage } from "../ContentRenderer";
 import type { MaterialGrids } from "../editor/materialCardsEditing";
 import { Button } from "../settings/primitives";
@@ -30,8 +30,8 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
   page: Page;
   /** Edit the card that names this path; absent when the reader cannot change this page. */
   onEdit?: (path: string) => void;
-  /** Save what is still being typed, before a card gets its file's new place. */
-  beforeChange?: () => Promise<unknown>;
+  /** Save what is still being typed, before a card gets its file's new place; false when that failed. */
+  beforeChange?: () => Promise<boolean>;
   /** The cards the open editor shows, drawn here so they share this page's files. */
   grids?: MaterialGridStore;
   renderCards?: (markdown: string) => React.ReactNode;
@@ -39,16 +39,19 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const files = useQuery({
+  const hasCards = hasMaterialCards(page.content);
+  const { data } = useQuery({
     queryKey: ["page-files", page.id, page.version],
     queryFn: () => listPageFiles(page.id),
-    enabled: hasMaterialCards(page.content),
+    enabled: hasCards,
     // The person may have just changed a file in another window.
     staleTime: 0,
     refetchOnWindowFocus: true,
-    placeholderData: (before) => before,
+    // Typing on this page keeps the states shown; another page starts without any.
+    placeholderData: (before, query) => (query?.queryKey[1] === page.id ? before : undefined),
     retry: false,
   });
+  const files = hasCards ? data : undefined;
   // The files as they stood when the dialog opened, so settling one does not move the step.
   const [queue, setQueue] = useState<PageFile[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -57,7 +60,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
 
   const value = useMemo<PageFilesValue>(() => ({
     pageId: page.id,
-    files: new Map((files.data ?? []).map((file) => [file.path, file])),
+    files: new Map((files ?? []).map((file) => [file.path, file])),
     ...(canSettle ? {
       onOpen: setQueue,
       onTrackAgain: (stopped) => {
@@ -67,8 +70,8 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
           .finally(() => { void queryClient.invalidateQueries({ queryKey: ["page-files", page.id] }); });
       },
     } : {}),
-  }), [files.data, page.id, canSettle, queryClient]);
-  const toSettle = (files.data ?? []).filter(needsALook);
+  }), [files, page.id, canSettle, queryClient]);
+  const toSettle = (files ?? []).filter(needsALook);
 
   return <PageFilesContext.Provider value={value}>
     {canSettle && toSettle.length > 0 && <div className="note-review-notice note-review-notice--attention" role="status">
@@ -123,11 +126,13 @@ function EditorCards({ grids, renderCards }: { grids: MaterialGridStore; renderC
   return <>{[...shown].map(([container, markdown]) => createPortal(renderCards(markdown), container, keyOf(container)))}</>;
 }
 
+class NothingThere extends Error {}
+
 function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose }: {
   page: Page;
   queue: PageFile[];
   onChanged: () => Promise<unknown>;
-  beforeChange?: () => Promise<unknown>;
+  beforeChange?: () => Promise<boolean>;
   onEdit: (path: string) => void;
   onClose: () => void;
 }) {
@@ -137,7 +142,7 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
   const panelRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
   const [doing, setDoing] = useState<"fine" | "stop" | "use" | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"work" | "nothingThere" | null>(null);
   const [typed, setTyped] = useState("");
   const file = queue[index];
   const missing = file.state === "missing";
@@ -161,8 +166,10 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
   }, []);
 
   const run = async (what: "fine" | "stop" | "use", work: () => Promise<unknown>) => {
+    // The pressed button turns off, and keys must keep reaching the dialog.
+    panelRef.current?.focus();
     setDoing(what);
-    setFailed(false);
+    setFailed(null);
     try {
       await work();
       if (index + 1 >= queue.length) onClose();
@@ -170,8 +177,8 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
         setIndex(index + 1);
         setTyped("");
       }
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(error instanceof NothingThere ? "nothingThere" : "work");
     } finally {
       setDoing(null);
       void onChanged();
@@ -179,7 +186,8 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
   };
   const settle = (action: "fine" | "stop") => run(action, () => settlePageFile(page.id, file.path, action));
   const use = (path: string) => run("use", async () => {
-    await beforeChange?.();
+    if (!isFullPath(path) || !(await findPageFile(page.id, file.path, path)).length) throw new NothingThere();
+    if (beforeChange && !await beforeChange()) throw new Error("the person's own text is not saved yet");
     const latest = await getPage(page.id, "explicit");
     const content = latest && withNewPath(latest.content, file.path, path);
     if (!latest || !content) throw new Error("the page does not name the file");
@@ -273,7 +281,9 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
                   onChange={(event) => setTyped(event.target.value)}
                 />
               </>)}
-        {failed && <p className="basis-diff__status" role="alert">{t("pageFiles.failed")}</p>}
+        {failed && <p className="basis-diff__status" role="alert">
+          {t(failed === "nothingThere" ? "pageFiles.nothingThere" : "pageFiles.failed")}
+        </p>}
         <div className="basis-diff__actions">
           <Button variant="ghost" loading={doing === "stop"} disabled={doing !== null} onClick={() => void settle("stop")}>
             {t("pageFiles.stop")}
@@ -286,7 +296,7 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
                 variant="primary"
                 loading={doing === "use"}
                 disabled={doing !== null || !(place ?? typed.trim())}
-                onClick={() => void use(place ?? typed)}
+                onClick={() => void use(place ?? typedPath(typed))}
               >{t("pageFiles.use")}</Button>
             : <Button variant="primary" loading={doing === "fine"} disabled={doing !== null} onClick={() => void settle("fine")}>
                 {t("pageFiles.stillFine")}

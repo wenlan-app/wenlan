@@ -92,7 +92,7 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
     let _data = ScratchData::new();
     let (router, _tmp, _db) = common::test_app_no_gate().await;
     let originals = tempfile::tempdir().unwrap();
-    let root = originals.path().canonicalize().unwrap();
+    let root = originals.path().to_owned();
     let clip = root.join("glints.mp4");
     std::fs::write(&clip, b"first take").unwrap();
     let secret = root.join("secret.mp4");
@@ -143,7 +143,10 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
     assert_eq!(look().await[0].state, PageFileState::Ok);
 
     // The file itself, and nothing the page's cards do not name.
-    let show = |path: &str| format!("{files}/show?path={}", path.replace('/', "%2F"));
+    let show = |path: &str| {
+        let query = path.bytes().map(|byte| format!("%{byte:02X}"));
+        format!("{files}/show?path={}", query.collect::<String>())
+    };
     let shown = call(&router, Method::GET, &show(clip_path), None, None).await;
     assert_eq!(shown, (StatusCode::OK, b"second take, regraded".to_vec()));
     let (status, _) = call(
@@ -165,6 +168,11 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
         None,
     )
     .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A page that is not there.
+    let missing = "/api/pages/page_none/files";
+    let (status, _) = call(&router, Method::GET, missing, None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Moved: missing, found nearby, and there is no file to call fine.

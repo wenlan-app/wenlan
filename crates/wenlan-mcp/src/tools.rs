@@ -6844,7 +6844,7 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, FindPageFileResponse>(
                     &format!("{route}/find"),
-                    &FindPageFileRequest { path },
+                    &FindPageFileRequest { path, at: None },
                 )
                 .await
                 .map(|found| {

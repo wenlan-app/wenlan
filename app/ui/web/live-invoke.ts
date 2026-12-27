@@ -1248,7 +1248,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // The original files a page's material cards name.
   list_page_files: (a) => get(`/api/pages/${enc(a.pageId)}/files`),
   settle_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files`, { path: a.path, action: a.action }),
-  find_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files/find`, { path: a.path }),
+  find_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files/find`, { path: a.path, ...(a.at ? { at: a.at } : {}) }),
   show_page_file: async (a) => `/api/pages/${enc(a.pageId)}/files/show${qs({ path: a.path, name: a.name })}`,
   get_page_revisions: (a) => get(`/api/pages/${enc(a.pageId)}/revisions${a.includeText ? "?include=text" : ""}`),
   get_page_version: (a) => get(`/api/pages/${enc(a.page_id)}/revisions?include=text&version=${enc(a.version)}`),

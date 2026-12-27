@@ -19,14 +19,15 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashSet, VecDeque};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use wenlan_types::page_files::{PageFile, PageFileAction, PageFileKind, PageFileState};
 
 const BLOCK: u64 = 64 * 1024;
 const SAMPLE_BLOCKS: u64 = 64;
-/// Files of one folder that are remembered.
+/// Files of one folder that are remembered, so a folder of frames cannot fill the
+/// library. A change to a file past these is not noticed.
 const FOLDER_ENTRIES: usize = 5_000;
 /// How long one page's files may take before they read as not looked at.
 const LOOK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,16 +59,20 @@ pub enum Seen {
 }
 
 /// A full path on this computer: `/…`, `~/…` or `C:\…`. A network share
-/// (`\\server`, `//server`) is not one: only looking at it would sign in there.
+/// (`\\server`, `//server`, and Windows also takes `/\server`) is not one: only
+/// looking at it would sign in there.
 fn is_full_path(text: &str) -> bool {
     let bytes = text.as_bytes();
     let drive = bytes.len() > 3
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/');
-    (text.starts_with('/') && !text.starts_with("//") && text.len() > 1)
-        || (text.starts_with("~/") && text.len() > 2)
-        || drive
+    // What follows the one slash of `/…` and `~/…` may not be another.
+    let below = |start: &str| {
+        text.strip_prefix(start)
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
+    };
+    below("/") || below("~/") || drive
 }
 
 fn on_disk(path: &str) -> Option<PathBuf> {
@@ -75,6 +80,24 @@ fn on_disk(path: &str) -> Option<PathBuf> {
         Some(rest) => Some(dirs::home_dir()?.join(rest)),
         None => Some(PathBuf::from(path)),
     }
+}
+
+/// Whether there is a file or a folder at a full path now.
+async fn is_there(path: &str) -> bool {
+    let Some(disk) = Some(path)
+        .filter(|path| is_full_path(path))
+        .and_then(on_disk)
+    else {
+        return false;
+    };
+    off_thread(FIND_TIME, move || disk.exists()).await == Some(true)
+}
+
+/// Whether a file can be opened and read to its end: a pipe, or a disk that does
+/// not answer, cannot.
+pub async fn is_plain_file(path: &Path) -> bool {
+    let path = path.to_owned();
+    off_thread(FIND_TIME, move || path.is_file()).await == Some(true)
 }
 
 /// The originals the material cards of `content` name, each once per page, in
@@ -237,7 +260,6 @@ fn see(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<Seen> {
             entries.push((name, len));
         }
         entries.sort();
-        entries.truncate(FOLDER_ENTRIES);
         return Ok(Seen::Folder { entries });
     }
     if !metadata.is_file() {
@@ -253,6 +275,17 @@ fn see(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<Seen> {
             Some(digest(path, len)?)
         },
     })
+}
+
+impl Seen {
+    /// What is kept: the first files of a very big folder. They are compared with
+    /// all that is there, so files added later do not push one out of sight.
+    fn without_excess(mut self) -> Self {
+        if let Self::Folder { entries } = &mut self {
+            entries.truncate(FOLDER_ENTRIES);
+        }
+        self
+    }
 }
 
 struct Look {
@@ -303,7 +336,7 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
     };
     match (before, &now) {
         (None, _) => Look {
-            remember: Some(now),
+            remember: Some(now.without_excess()),
             ..Look::just(PageFileState::Ok)
         },
         (
@@ -381,34 +414,34 @@ pub async fn look_at_page_files(
             None => (file.path.clone(), None, false),
         })
         .collect();
-    let looks = {
-        let asked = asked.clone();
+    // Files looked at in time count, so a slow disk gets further each time.
+    let done: Arc<Mutex<Vec<Look>>> = Arc::default();
+    {
+        let (asked, done) = (asked.clone(), done.clone());
+        let until = Instant::now() + LOOK_TIMEOUT;
         off_thread(LOOK_TIMEOUT, move || {
-            asked
-                .iter()
-                .map(|(path, seen, stopped)| {
-                    if *stopped {
-                        Look::just(PageFileState::Stopped)
-                    } else {
-                        look(path, seen.as_ref())
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .await
-    };
-    let looks = looks.unwrap_or_else(|| {
-        asked
-            .iter()
-            .map(|(_, _, stopped)| {
-                Look::just(if *stopped {
-                    PageFileState::Stopped
+            for (path, seen, stopped) in &asked {
+                if Instant::now() >= until {
+                    break;
+                }
+                let found = if *stopped {
+                    Look::just(PageFileState::Stopped)
                 } else {
-                    PageFileState::Unreadable
-                })
-            })
-            .collect()
-    });
+                    look(path, seen.as_ref())
+                };
+                done.lock().unwrap_or_else(|e| e.into_inner()).push(found);
+            }
+        })
+        .await;
+    }
+    let mut looks = std::mem::take(&mut *done.lock().unwrap_or_else(|e| e.into_inner()));
+    for (_, _, stopped) in asked.iter().skip(looks.len()) {
+        looks.push(Look::just(if *stopped {
+            PageFileState::Stopped
+        } else {
+            PageFileState::Unreadable
+        }));
+    }
     let mut files = Vec::with_capacity(named.len());
     for ((file, (_, seen, _)), look) in named.into_iter().zip(asked).zip(looks) {
         let kind = kind_of(&file.path, look.remember.as_ref().or(seen.as_ref()));
@@ -460,6 +493,14 @@ pub async fn settle_page_file(
         Some(now) => {
             db.settle_page_file_as(page_id, path, &now).await?;
             Ok(answer(kind_of(path, Some(&now)), PageFileState::Ok))
+        }
+        // A stopped file that is still gone is followed again, and says it is gone.
+        None if db.follow_page_file(page_id, path).await? => {
+            look_at_page_files(db, page_id, content)
+                .await?
+                .into_iter()
+                .find(|file| file.path == path)
+                .ok_or_else(not_named)
         }
         None => Err(WenlanError::Conflict(
             "the file cannot be found or read now, so there is nothing to follow".into(),
@@ -536,15 +577,24 @@ fn find_near(path: &Path, seen: &Seen, home: Option<&Path>, until: Instant) -> V
     found
 }
 
-/// Where a missing original is now, best match first.
+/// Where a missing original is now, best match first. With `at`, whether it is
+/// there: that place, or nothing.
 pub async fn find_page_file(
     db: &MemoryDB,
     page_id: &str,
     content: &str,
     path: &str,
+    at: Option<&str>,
 ) -> Result<Vec<String>, WenlanError> {
     if !named_files(content).iter().any(|file| file.path == path) {
         return Err(not_named());
+    }
+    if let Some(at) = at {
+        return Ok(if is_there(at).await {
+            vec![at.to_owned()]
+        } else {
+            Vec::new()
+        });
     }
     let seen = db
         .page_file_rows(page_id)
