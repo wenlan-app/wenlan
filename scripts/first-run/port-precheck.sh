@@ -126,7 +126,7 @@ else
       ;;
     hidden)
       st=FAIL
-      detail="BUSY: a process lsof does not show holds $port; run=$run_token"
+      detail="BUSY: a process lsof does not show holds $port, or a connection on it closed moments ago; run=$run_token"
       ;;
     *)
       st=FAIL
