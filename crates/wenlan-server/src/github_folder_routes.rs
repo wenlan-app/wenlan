@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Keeping connected notes folders the same as their GitHub repositories: the
+//! background loop, and the person's own steps. The work on one folder lives
+//! in `wenlan_core::github_folder`.
+//!
+//! The loop is apart from the scheduler's, which copies notes between a
+//! linked folder and the pages: a slow network must not hold that up.
+//! Connecting, stopping and looking now are the person's own.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::Json;
+use wenlan_core::error::WenlanError;
+use wenlan_core::github_folder::{self, Folder, Pass};
+use wenlan_core::linked_vault::LinkedVault;
+use wenlan_types::github_folder::{
+    ConnectFolderRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, MayDelete,
+    SyncFolderRequest,
+};
+use wenlan_types::responses::LinkedVaultsResponse;
+
+use crate::error::ServerError;
+use crate::route_registry::{post, TrackedRouter};
+use crate::state::SharedState;
+
+/// How often the connected folders are looked at.
+const TICK: Duration = Duration::from_secs(60);
+/// After Git failed this many times in a row the person is told why.
+const TELL_AFTER: u32 = 3;
+/// After a file changed just before each look this many times in a row, too.
+const TELL_BUSY_AFTER: u32 = 30;
+/// A transfer that fails each time can be a large one, so the looks grow
+/// apart: twice as far each time, up to this.
+const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// The refusal for anyone but the person.
+pub(crate) const SYNC_NEEDS_THE_PERSON: &str =
+    "Only you can connect a folder to GitHub or stop it. An AI tool cannot do it for you.";
+
+/// What the last look at each folder found. Not kept across a restart: the
+/// first look comes within a minute.
+static LAST: Mutex<BTreeMap<PathBuf, Last>> = Mutex::new(BTreeMap::new());
+/// One folder at a time, and never the same one twice at once.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(Debug, Clone)]
+struct Last {
+    repository: String,
+    state: FolderSyncState,
+    problem: Option<FolderSyncProblem>,
+    synced_at: Option<i64>,
+    /// How often in a row Git failed, here or at GitHub, and how often a file
+    /// was being written.
+    failed: u32,
+    busy: u32,
+    /// Not looked at by itself before this.
+    next: Option<Instant>,
+}
+
+impl Last {
+    fn new(repository: String) -> Self {
+        Self {
+            repository,
+            state: FolderSyncState::NotYet,
+            problem: None,
+            synced_at: None,
+            failed: 0,
+            busy: 0,
+            next: None,
+        }
+    }
+
+    fn after(&mut self, pass: Pass, folder: &str) {
+        self.problem = None;
+        self.next = None;
+        match &pass {
+            Pass::Failed(_) | Pass::Stopped(FolderSyncProblem::SendRefused { .. }) => {
+                self.failed = self.failed.saturating_add(1);
+                let wait = TICK * 2u32.saturating_pow(self.failed.min(10));
+                self.next = Some(Instant::now() + wait.min(LONGEST_WAIT));
+            }
+            Pass::Busy(_) => self.busy = self.busy.saturating_add(1),
+            // Offline says nothing about either.
+            Pass::Later(_) => {}
+            Pass::Same { .. } | Pass::Stopped(_) => (self.failed, self.busy) = (0, 0),
+        }
+        let problem = match pass {
+            Pass::Same { sent, received } => {
+                if sent + received > 0 {
+                    tracing::info!("[github-folder] {folder}: sent {sent}, received {received}");
+                }
+                self.state = FolderSyncState::Synced;
+                self.synced_at = Some(chrono::Utc::now().timestamp());
+                return;
+            }
+            Pass::Stopped(problem) => problem,
+            Pass::Failed(said) if self.failed >= TELL_AFTER => {
+                FolderSyncProblem::KeepsFailing { said }
+            }
+            Pass::Busy(file) if self.busy >= TELL_BUSY_AFTER => {
+                FolderSyncProblem::KeepsChanging { file }
+            }
+            Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
+                tracing::debug!("[github-folder] {folder}: later: {why}");
+                self.state = FolderSyncState::Later;
+                return;
+            }
+        };
+        if self.state != FolderSyncState::Stopped {
+            tracing::info!("[github-folder] {folder} waits for the person");
+        }
+        self.state = FolderSyncState::Stopped;
+        self.problem = Some(problem);
+    }
+}
+
+pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
+    router
+        .route("/api/linked-vaults/github", post(connect))
+        .route("/api/linked-vaults/github/sync", post(sync_now))
+}
+
+/// Where a linked folder stands with GitHub; `None` when it is not connected.
+pub(crate) fn status_of(link: &LinkedVault) -> Option<FolderSyncStatus> {
+    let repository = link.github.clone()?;
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let last = last
+        .get(&link.path)
+        .filter(|last| last.repository == repository);
+    Some(FolderSyncStatus {
+        state: last.map_or(FolderSyncState::NotYet, |last| last.state),
+        problem: last.and_then(|last| last.problem.clone()),
+        synced_at: last.and_then(|last| last.synced_at),
+        repository,
+    })
+}
+
+/// Start looking at the connected folders every minute.
+pub fn keep_folders_the_same(
+    shared: SharedState,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(TICK) => {}
+                _ = shutdown.changed() => {}
+            }
+            if *shutdown.borrow() {
+                return;
+            }
+            for link in connected().await {
+                if !waits(&link) {
+                    look(&shared, &link.path, MayDelete::default()).await;
+                }
+            }
+        }
+    });
+}
+
+/// Whether the last look failed so recently that the next one can wait.
+fn waits(link: &LinkedVault) -> bool {
+    let all = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(&link.path)
+        .filter(|last| Some(&last.repository) == link.github.as_ref())
+        .and_then(|last| last.next)
+        .is_some_and(|next| Instant::now() < next)
+}
+
+async fn connected() -> Vec<LinkedVault> {
+    let links = tokio::task::spawn_blocking(|| wenlan_core::config::load_config().linked_vaults)
+        .await
+        .unwrap_or_default();
+    links
+        .into_iter()
+        .filter(|link| link.github.is_some())
+        .collect()
+}
+
+/// One pass over a folder, and what it found.
+async fn look(shared: &SharedState, path: &Path, may_delete: MayDelete) {
+    let _turn = TURN.lock().await;
+    // Read only now: the person may have stopped it while this waited.
+    let Some(link) = connected().await.into_iter().find(|link| link.path == path) else {
+        return;
+    };
+    let Some(repository) = link.github else {
+        return;
+    };
+    let sign_in = shared.read().await.github_sign_in.clone();
+    let pass = match sign_in {
+        Some(sign_in) => {
+            let folder = Folder {
+                path: link.path.clone(),
+                repository: repository.clone(),
+                may_delete,
+            };
+            github_folder::sync_folder(&folder, &sign_in).await
+        }
+        None => Pass::Stopped(FolderSyncProblem::SignInAgain),
+    };
+    let mut all = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let last = all
+        .entry(link.path)
+        .or_insert_with(|| Last::new(repository.clone()));
+    if last.repository != repository {
+        *last = Last::new(repository);
+    }
+    last.after(pass, &link.folder);
+}
+
+fn only_the_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    if crate::memory_routes::caller_is_person(headers) {
+        return Ok(());
+    }
+    Err(ServerError::ValidationError(SYNC_NEEDS_THE_PERSON.into()))
+}
+
+/// POST /api/linked-vaults/github: connect a linked folder to the repository
+/// it already belongs to, or stop. Stopping leaves both sides as they are; a
+/// transfer already under way still finishes.
+pub async fn connect(
+    headers: HeaderMap,
+    Json(request): Json<ConnectFolderRequest>,
+) -> Result<Json<LinkedVaultsResponse>, ServerError> {
+    only_the_person(&headers)?;
+    let path = PathBuf::from(request.path.trim());
+    changed(
+        move |link| {
+            link.github = if request.on {
+                Some(repository_of(&link.path)?)
+            } else {
+                None
+            };
+            Ok(())
+        },
+        path,
+    )
+    .await
+}
+
+/// The repository on GitHub a folder already belongs to.
+fn repository_of(folder: &Path) -> Result<String, WenlanError> {
+    wenlan_core::repo_wiki::origin_url(folder)
+        .and_then(|url| wenlan_core::repo_wiki::github_slug(&url))
+        .ok_or_else(|| WenlanError::Validation("folder_is_not_on_github".into()))
+}
+
+/// Change one linked folder in the settings, and answer with all of them.
+async fn changed(
+    change: impl FnOnce(&mut LinkedVault) -> Result<(), WenlanError> + Send + 'static,
+    path: PathBuf,
+) -> Result<Json<LinkedVaultsResponse>, ServerError> {
+    let response = tokio::task::spawn_blocking(move || {
+        wenlan_core::config::update_config(|cfg| {
+            let link = cfg
+                .linked_vaults
+                .iter_mut()
+                .find(|link| link.path == path)
+                .ok_or_else(|| WenlanError::NotFound("linked_vault_not_found".into()))?;
+            change(link)?;
+            Ok(crate::knowledge_routes::linked_vaults_response(cfg, None))
+        })
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
+    Ok(Json(response))
+}
+
+/// POST /api/linked-vaults/github/sync: look at a connected folder now, and
+/// answer with where it stands.
+pub async fn sync_now(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<SyncFolderRequest>,
+) -> Result<Json<LinkedVaultsResponse>, ServerError> {
+    only_the_person(&headers)?;
+    let path = PathBuf::from(request.path.trim());
+    let link = connected()
+        .await
+        .into_iter()
+        .find(|link| link.path == path)
+        .ok_or_else(|| ServerError::NotFound("linked_vault_not_connected".into()))?;
+    // On its own, so that a page closed meanwhile does not end the turn while
+    // Git is still at work on the folder.
+    tokio::spawn(async move { look(&state, &link.path, request.may_delete).await })
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    changed(|_| Ok(()), path).await
+}
+
+#[cfg(test)]
+#[path = "github_folder_routes_test.rs"]
+mod github_folder_routes_test;

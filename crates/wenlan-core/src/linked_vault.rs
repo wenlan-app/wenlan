@@ -93,6 +93,10 @@ pub struct LinkedVault {
     /// changes from the next day on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_at: Option<i64>,
+    /// The GitHub repository (`owner/name`) this folder is kept the same as,
+    /// once the person connected it (`crate::github_folder`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<String>,
 }
 
 impl LinkedVault {

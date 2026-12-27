@@ -1737,6 +1737,9 @@ pub struct LinkedVaultEntry {
     /// Notes whose pages are gone, kept in the vault for the same reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_notes: Option<KeptNotes>,
+    /// Its GitHub repository, when the person connected it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<crate::github_folder::FolderSyncStatus>,
 }
 
 /// Notes a linked vault keeps on one side after many went from the other.

@@ -32,18 +32,26 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 2 | Alex presses Cancel on GitHub, or the code runs out | Wenlan says which, and offers a new code | test `ux_sign_1_a_code_not_used_says_why` |
 | 3 | An AI tool tries to sign in, or to read the code | Refused | test `ux_sign_2_only_the_person_can_sign_in_or_out` |
 | 4 | Alex takes Wenlan's access away on GitHub | Wenlan stops and says to sign in again | test `ux_sign_1_a_refused_sign_in_asks_to_sign_in_again` |
-| 5 | A note changes on the laptop, another on the desktop | Both computers have both changes | Not checked |
+| 5 | A note changes on the laptop, another on the desktop | Both computers have both changes | test `ux_sign_3_an_edit_on_each_computer_reaches_the_other` |
 | 6 | The same note changes on both | Both versions are kept, the second as its own page | Not checked |
-| 7 | The repository is made public | Nothing more is sent, and Wenlan says why | Not checked |
-| 8 | Hundreds of notes disappear from the folder at once | None is deleted on GitHub until Alex says so | Not checked |
-| 9 | The computer is offline, or stops in the middle | The folder is as Alex left it, and syncing goes on later | Not checked |
-| 10 | Alex already syncs the folder with the Obsidian Git plugin | Wenlan leaves the folder alone and says why | Not checked |
+| 7 | The repository is made public | Nothing more is sent, and Wenlan says why | test `ux_sign_3_nothing_is_sent_unless_github_says_private_each_time` |
+| 8 | Hundreds of notes disappear from the folder at once | None is deleted on GitHub until Alex says so | test `ux_sign_4_many_files_gone_at_once_deletes_none_until_the_person_says_so` |
+| 9 | The computer is offline, or stops in the middle | The folder is as Alex left it, and syncing goes on later | test `ux_sign_4_a_pass_cut_off_anywhere_is_finished_by_the_next` |
+| 10 | Alex already syncs the folder with the Obsidian Git plugin | Wenlan leaves the folder alone and says why | test `ux_sign_4_folders_wenlan_must_not_touch_say_why` |
 | 11 | Alex signs out | Syncing stops; the notes stay on the computer and on GitHub | Not checked |
+| 12 | Alex takes a note with a password in it back out of the GitHub history | Wenlan does not send it again; it stops and says why | test `what_was_taken_back_on_github_is_not_sent_again` |
 
 ## Where it falls short today
 
-- Only signing in is built, without a screen or a command yet. No folder is
-  synced.
+- There is no screen and no command for it yet.
+- Example 6: when both sides changed the same file, Wenlan stops and names it.
+  Nothing is lost, but the person must settle it with Git.
+- Tried with a stand-in for GitHub, not yet with the real one, and not on
+  Windows.
+- Taken back on GitHub (example 12), the person must bring the folder to it with
+  Git before syncing goes on.
+- Git LFS, a repository inside the folder and submodules are not handled:
+  Wenlan leaves such a folder alone and says so.
 - Signing out on one computer cannot end the sign-in at GitHub. What was saved
   is deleted, and the access ends by itself within eight hours. Removing Wenlan
   in GitHub's settings ends it at once.

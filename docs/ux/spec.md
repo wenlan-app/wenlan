@@ -264,7 +264,8 @@ removes that too.
 Pages are Markdown files and memories a database. The ways out are the person's
 choice: a team or shared folder (only what they share there), a folder that
 syncs their whole library to their own other computers, a code host such as
-GitHub (pages published to a repository), an AI tool or web app they connect, a cloud model
+GitHub (pages published to a repository, or a notes folder kept the same as
+their private one), an AI tool or web app they connect, a cloud model
 they pick, automatic Steep, and usage counts, never content, if they turn those
 on. A cloud AI tool sends what it reads to its provider, and we say so.
 
@@ -5780,12 +5781,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   neither, and is not shown the code. What GitHub gave is kept in a file only
   the person's account can read, and is never shown.
   原文：同 UX-SIGN-1 的選擇卡。
-- **UX-SIGN-3** `planned` A connected notes folder and its private GitHub
-  repository stay the same by themselves. Notes go only to that repository, and
-  only while GitHub says it is private.
+- **UX-SIGN-3** `shipped` A connected notes folder and its private GitHub
+  repository stay the same by themselves. Notes and attachments go only to that
+  repository, and only while GitHub says it is private. Files whose name starts
+  with a dot, such as Obsidian's settings, are not sent.
   原文：選擇卡「Yes, notes folder first」（2026-12-26 19:48Z）
-- **UX-SIGN-4** `planned` When Wenlan cannot sync a folder safely, it changes
-  nothing on either side and says why in one line.
+- **UX-SIGN-4** `shipped` When Wenlan cannot sync a folder safely, it changes
+  nothing on either side and says why in one line. When many files went at
+  once, a yes to deleting them on the other side covers only the number shown.
   原文：同 UX-SIGN-1 的選擇卡。
 - **UX-SIGN-5** `planned` When both sides changed the same note, both versions
   are kept.

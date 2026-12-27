@@ -566,6 +566,8 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // The person's yes or no to AI changes in a linked vault; locks or
     // unlocks its notes' pages and returns vault folders only.
     "/api/linked-vaults/ai-edits",
+    // Connecting one to its GitHub repository: person only, no note text.
+    "/api/linked-vaults/github", "/api/linked-vaults/github/sync",
     // Writes one note the person accepted; returns only its path.
     "/api/notes/proposals/{id}/accept",
     // Copies one named media file into the pages folder; returns its path only.

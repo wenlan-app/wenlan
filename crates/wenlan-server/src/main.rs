@@ -951,6 +951,10 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         things_intake::start(shared.clone(), shutdown.subscribe());
         files_mirror::start(shared.clone(), shutdown.subscribe());
         daily_backup::start(shared.clone(), shutdown.subscribe());
+        wenlan_server::github_folder_routes::keep_folders_the_same(
+            shared.clone(),
+            shutdown.subscribe(),
+        );
         icon_supervisor::start(
             &resolve_wenlan_root(),
             wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?),
