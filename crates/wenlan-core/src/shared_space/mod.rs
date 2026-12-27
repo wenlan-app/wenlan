@@ -91,6 +91,7 @@
 
 mod follow;
 pub mod library;
+mod linked_notes;
 mod member_import;
 mod memories;
 pub mod merge;
@@ -2886,6 +2887,9 @@ async fn pass(
     };
     forget_held_of_other_folder(db, &held_key(&key), &ctx.folder).await?;
     let mut held = read_held(db, &key).await?;
+    if ctx.library {
+        ctx.leave_vault_notes(&mut local, &mut read, &held).await?;
+    }
 
     let ids: BTreeSet<&str> = local
         .keys()
