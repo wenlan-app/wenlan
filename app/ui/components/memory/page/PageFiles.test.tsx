@@ -150,6 +150,15 @@ describe("material cards", () => {
     expect(container.querySelector("audio")!.autoplay).toBe(false);
   });
 
+  it("ends a title at its line, also after bold or a path", () => {
+    const { container } = show(() => {}, "> [!material] **Hall** at dusk\n> Dropped: too dark\n> ![](_attachments/hall.png)\n> `/f/hall.png`\n\n> [!material] Lake `/f/lake.png`\n> Two *quiet* views");
+    expect([...container.querySelectorAll(".material-card__title")].map((title) => title.textContent)).toEqual(["Hall at dusk", "Lake "]);
+    const [hall, lake] = [...container.querySelectorAll(".material-card")];
+    expect(hall).toHaveAttribute("data-dropped", "here");
+    expect(hall.querySelector(".material-card__cover")).not.toBeNull();
+    expect(lake).toHaveTextContent("Two quiet views");
+  });
+
   it("UX-MATERIAL-6 fades a dropped card, and says so on another page that uses it", async () => {
     const on = { page_id: "page_l", title: "Library", card: "First try" };
     api.listPageFiles.mockResolvedValue([

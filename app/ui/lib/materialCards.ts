@@ -43,7 +43,7 @@ export function fileNames(paths: readonly string[]): string[] {
 }
 
 /** A paragraph's children, one list per line. */
-function linesOf(children: readonly CardNode[]): CardNode[][] {
+export function linesOf(children: readonly CardNode[]): CardNode[][] {
   const lines: CardNode[][] = [[]];
   for (const child of children) {
     if (child.type === "break") {

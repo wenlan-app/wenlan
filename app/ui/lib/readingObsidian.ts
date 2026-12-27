@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { groupMaterialCards, materialCard } from "./materialCards";
+import { groupMaterialCards, linesOf, materialCard } from "./materialCards";
 import { MEDIA_EMBED, parseMediaEmbed } from "./pageAttachments";
 
 /**
@@ -88,13 +88,13 @@ export function remarkCallouts() {
     const bodyStart = newline < 0 ? "" : rest.slice(newline + 1);
     const others = (paragraph.children ?? []).slice(1);
     if (type === "material") {
-      return materialCard(
-        [...(title.trim() ? [{ type: "text", value: title.trim() }] : []), ...(newline < 0 ? others : [])],
-        [
-          ...(newline < 0 ? [] : [{ type: "paragraph", children: [{ type: "text", value: bodyStart }, ...others] }]),
-          ...(quote.children ?? []).slice(1),
-        ],
-      );
+      // The title is the whole first line, whatever bold, code or link it holds.
+      const [heading, ...lines] = linesOf([{ type: "text", value: rest.trimStart() }, ...others]);
+      const below = lines.flatMap((line, index) => (index ? [{ type: "text", value: "\n" }, ...line] : line));
+      return materialCard(heading, [
+        ...(below.length ? [{ type: "paragraph", children: below }] : []),
+        ...(quote.children ?? []).slice(1),
+      ]);
     }
     // The first line is the box's heading: its type, then any title.
     const heading: MarkdownNode = {
