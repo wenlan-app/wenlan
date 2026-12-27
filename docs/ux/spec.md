@@ -517,11 +517,15 @@ and wait for evidence that people need them.
   Codex conversation correct them as in UX-HAND-9: "Let chats correct pages" in
   Settings, under the AI chosen for pages, or `wenlan steep in-chat on`. Both
   say, before and after it is turned on, that the pages those chats check go to
-  Anthropic or OpenAI, and Settings no longer says that everything stays on
-  this computer. It is apart from the switch of UX-HAND-9: a yes given with no
+  Anthropic or OpenAI. It is apart from the switch of UX-HAND-9: a yes given with no
   AI of one's own does not count here. Test
   `ux_hand_10: beside a model of their own, chats correct pages only once switched on, and the screen says where the text goes`.
   選擇："Add a switch, off at first"（2026-12-26 23:22Z，問題：May Claude Code and Codex correct pages when the background AI runs on-device?）；原文："Off by default for the users but on for me"（2026-12-26 23:22Z）
+- **UX-HAND-11** `shipped` With automatic Steep on, Settings says that Wenlan
+  sends your Claude Code and Codex chats and memories to Anthropic or OpenAI,
+  whatever AI is chosen for everyday work and pages. No screen says that
+  everything stays on this computer while that is so. Test
+  `UX-HAND-11: says chats and memories leave even when every job runs on this computer`.
 
 ## Home
 

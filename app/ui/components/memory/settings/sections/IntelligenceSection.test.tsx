@@ -170,7 +170,7 @@ describe("IntelligenceSection", () => {
       synthesis: { source: "anthropic", model: "claude-sonnet-4-6", mode: "pinned" },
     }));
     renderSection();
-    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("Synthesis sends its text to Anthropic. Everything else stays on this computer.");
+    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("Wenlan sends your Claude Code and Codex chats and memories to Anthropic or OpenAI to save points from them. Synthesis sends its text to Anthropic.");
   });
 
   it("counts a cloud vendor behind the external slot as leaving the computer", async () => {
@@ -179,16 +179,16 @@ describe("IntelligenceSection", () => {
       synthesis: { source: "on_device", model: "qwen3-4b-instruct-2507", mode: "pinned" },
     }));
     renderSection();
-    expect(await screen.findByTestId("steep-trust")).toHaveTextContent(/^Everyday work sends its text to OpenAI/);
+    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("Everyday work sends its text to OpenAI");
   });
 
-  it("says nothing leaves when every job runs on this computer", async () => {
+  it("UX-HAND-11: says chats and memories leave even when every job runs on this computer", async () => {
     mocks.getResolvedRouting.mockResolvedValue(pinnedRouting({
       everyday: { source: "on_device", model: "qwen3-4b-instruct-2507", mode: "pinned" },
       synthesis: { source: "on_device", model: "qwen3-4b-instruct-2507", mode: "pinned" },
     }));
     renderSection();
-    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("Everything stays on this computer.");
+    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("Wenlan sends your Claude Code and Codex chats and memories to Anthropic or OpenAI to save points from them. Everyday work and Synthesis stay on this computer.");
   });
 
   it("ux_hand_10: beside a model of their own, chats correct pages only once switched on, and the screen says where the text goes", async () => {
@@ -206,7 +206,7 @@ describe("IntelligenceSection", () => {
     expect(screen.getByText(/then go to Anthropic or OpenAI\./)).toBeInTheDocument();
     await userEvent.click(toggle);
     expect(mocks.setPagesInChatBesideModel).toHaveBeenCalledWith(true);
-    await waitFor(() => expect(screen.getByTestId("steep-trust")).toHaveTextContent("Checked pages and their decisions go to Anthropic or OpenAI. Everyday work and Synthesis stay on this computer."));
+    await waitFor(() => expect(screen.getByTestId("steep-trust")).toHaveTextContent("Wenlan sends your Claude Code and Codex chats and memories, and the pages those chats check, to Anthropic or OpenAI. Everyday work and Synthesis stay on this computer."));
     cleanup();
 
     // Claude corrects them by itself.

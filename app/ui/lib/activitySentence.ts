@@ -403,78 +403,21 @@ export function routeSentence(route: ActivityRoute): Phrase {
     : { key: "activityStatus.route", params: { model: route.model } };
 }
 
-/**
- * Whether each lane sends text to a vendor. A table rather than a list of the
- * cloud ones, so a lane added to the wire type fails `tsc` here until someone
- * decides which side it is on.
- */
-const LANE_IS_CLOUD: Readonly<Record<KnownActivityLane, boolean>> = {
-  on_device: false,
-  external: false,
+/** A table, so a lane added to the wire type fails `tsc` until it is here. */
+const KNOWN_LANES: Readonly<Record<KnownActivityLane, true>> = {
+  on_device: true,
+  external: true,
   anthropic: true,
-  basic: false,
-  none: false,
+  basic: true,
+  none: true,
 };
 
 /** The lane, or undefined when a newer daemon named one this app predates. */
 export function knownLane(lane: ActivityLane): KnownActivityLane | undefined {
-  return has(LANE_IS_CLOUD, lane) ? lane : undefined;
+  return has(KNOWN_LANES, lane) ? lane : undefined;
 }
 
 /** Lane chip copy for a resolved route. */
 export function laneKey(lane: KnownActivityLane): ParseKeys {
   return `activityStatus.lane.${lane}`;
-}
-
-export function isCloud(lane: KnownActivityLane): boolean {
-  return LANE_IS_CLOUD[lane];
-}
-
-/**
- * The trust sentence, as keys rather than a Phrase.
- *
- * The cloud case interpolates a LIST of job names, and a list of keys cannot
- * ride inside `params` without being flattened to a string and losing its
- * types. So it travels as an array and the component joins it with the
- * locale's own separator.
- */
-export type TrustPhrase =
-  | { readonly kind: "local"; readonly key: "activityStatus.trustLocal" }
-  | {
-      readonly kind: "cloud";
-      readonly key: "activityStatus.trustCloud";
-      readonly jobKeys: readonly ParseKeys[];
-      readonly vendorKey: ParseKeys;
-    };
-
-/**
- * "Nothing leaves your device" is claimed only when NO resolved lane is a
- * cloud vendor. `external` is a local server the user runs, so it stays local;
- * `basic` and `none` run no model at all. Any cloud lane names its vendor and
- * says which work leaves the device, because claiming local while sending text
- * to a vendor is the one thing this sentence must never do.
- *
- * So a lane this build does not know gets no sentence at all (undefined): it
- * may be a vendor this app has never heard of, and "nothing leaves your
- * device" would then be the false claim.
- *
- * Job names come from the field carrying each route, not from `route.job`,
- * which a newer daemon could fill with a word this build cannot name.
- */
-export function trustSentence(activity: ActivityResponse): TrustPhrase | undefined {
-  const cloud: { job: ActivityRouteJob; lane: KnownActivityLane }[] = [];
-  for (const job of ROUTE_JOBS) {
-    const lane = knownLane(activity[job].lane);
-    if (lane === undefined) return undefined;
-    if (isCloud(lane)) cloud.push({ job, lane });
-  }
-  if (cloud.length === 0)
-    return { kind: "local", key: "activityStatus.trustLocal" };
-
-  return {
-    kind: "cloud",
-    key: "activityStatus.trustCloud",
-    jobKeys: cloud.map(({ job }) => `activityStatus.job.${job}` as const),
-    vendorKey: laneKey(cloud[0].lane),
-  };
 }

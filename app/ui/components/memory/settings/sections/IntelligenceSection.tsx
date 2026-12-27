@@ -155,10 +155,10 @@ function SteepTrustRow({ jobs, externalEndpoint, chats }: {
   const chatsSend = chats && chatsQuery.data === true;
   return (
     <p className="settings-row settings-steep-trust px-5 py-3" data-testid="steep-trust" style={metaLineStyle}>
-      {chatsSend && `${t("intelligence.steepTrustChats")} `}
+      {t(chatsSend ? "intelligence.steepTrustNotesAndPages" : "intelligence.steepTrustNotes")}{" "}
       {sending.length === 0
-        ? t(chatsSend ? "intelligence.steepTrustWork" : "intelligence.steepTrustLocal")
-        : t(chatsSend ? "intelligence.steepTrustSends" : "intelligence.steepTrustCloud", { count: sending.length, jobs: sending.join(separator), vendor: vendors.join(separator) })}
+        ? t("intelligence.steepTrustWork")
+        : t("intelligence.steepTrustSends", { count: sending.length, jobs: sending.join(separator), vendor: vendors.join(separator) })}
     </p>
   );
 }
