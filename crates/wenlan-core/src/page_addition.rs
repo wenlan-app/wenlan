@@ -201,7 +201,8 @@ fn verdict(answer: &str) -> Option<(bool, &str)> {
     if !alone && word != word.to_uppercase() {
         return None;
     }
-    let signs = |c: char| c.is_whitespace() || "*:：.。`)]-–—".contains(c);
+    let rest = rest.strip_prefix('`').unwrap_or(rest);
+    let signs = |c: char| c.is_whitespace() || "*:：.。)]-–—".contains(c);
     match word.to_uppercase().as_str() {
         "NEW" => Some((true, rest.trim_start_matches(signs))),
         "SAME" | "OTHER" | "NOTHING" => Some((false, rest)),

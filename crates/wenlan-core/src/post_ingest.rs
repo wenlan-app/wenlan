@@ -893,8 +893,6 @@ pub(crate) async fn enrich_title(
     }
 }
 
-/// The smallest share of a page's length a page-growth rewrite may keep.
-///
 /// How long one page-growth answer may take. The default on-device cap is
 /// 30 s including the prompt read, and a 9B model reading a full 8K prompt
 /// used most of it.
@@ -905,8 +903,7 @@ const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
 
 fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
     format!(
-        "## Page\nTitle: {}\n\n{}\n\n## New memory\n{memory}",
-        page.title,
+        "## Page\n{}\n\n## New memory\n{memory}",
         crate::citations::strip_markers(&page.content),
     )
 }
