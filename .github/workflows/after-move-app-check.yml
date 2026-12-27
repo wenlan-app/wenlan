@@ -74,3 +74,16 @@ jobs:
           ./dev-ui wait main 60 "a"; rc=$?
           pkill -x wenlan-app
           exit $rc
+  docker-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: docker build -f docker/Dockerfile.daemon -t wenlan-check .
+      - name: Start it and open its web page
+        run: |
+          docker run -d --name w -p 17878:7878 wenlan-check
+          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:17878/api/health && break; sleep 2; done
+          docker logs w | tail -20
+          curl -fsS http://127.0.0.1:17878/api/health
+          docker exec w sh -c 'curl -fsS http://127.0.0.1:7878/' | head -c 600 || curl -sS -i http://127.0.0.1:17878/ | head -c 900
