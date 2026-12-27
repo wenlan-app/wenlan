@@ -109,6 +109,35 @@ fn save(f: &Fixture, agent: &str, body: &str) {
 }
 
 #[test]
+fn ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something()
+{
+    use super::held_skills::skills_for_library;
+    use wenlan_types::rulesync_skill::VersionMaker;
+    let f = held();
+    let registry = tempfile::tempdir().unwrap();
+    let travels = || skills_for_library(&f.setup, registry.path()).unwrap();
+    let arrives = |name: &str, body: &str| {
+        let text = skill_md_for(name, body).into_bytes();
+        let files = [("SKILL.md".into(), text)].into();
+        crate::rulesync_registry::offer_from_library(&f.setup, name, files).unwrap();
+    };
+    assert_eq!(travels()[NAME]["SKILL.md"], skill_md(FIRST));
+
+    let new = "Hand small jobs to a helper, one at a time.\n";
+    arrives(NAME, new);
+    assert_eq!(pending(&f)[0].made_by(), VersionMaker::OtherComputer);
+    assert!(flow(&f));
+    assert!(copy(&f).ends_with(new));
+    assert_eq!(travels()[NAME]["SKILL.md"], skill_md(new));
+    assert_eq!(lines(&f).len(), 1);
+
+    arrives("brand-new", "/opt/x/run --now\n");
+    assert!(!flow(&f));
+    assert_eq!(pending(&f)[0].name, "brand-new");
+    assert!(!travels().contains_key("brand-new"));
+}
+
+#[test]
 fn ux_skill_50_new_skill_with_extra_files_waits() {
     for path in ["notes.md", "run.vbs"] {
         let f = held();

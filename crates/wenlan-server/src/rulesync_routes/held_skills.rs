@@ -1456,6 +1456,38 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     gather_in(&setup, &registry, with_disk, false).map(|(held, tools, _)| (held, tools))
 }
 
+/// The person's own skills that go along to their other computers: the ones
+/// every tool gets, as text. An installed one, one that holds a file that is
+/// not text, and one that looks like it holds a key stay here.
+pub(super) fn skills_for_library(
+    setup: &Setup,
+    registry: &Path,
+) -> anyhow::Result<BTreeMap<String, BTreeMap<String, String>>> {
+    let (held, _, _) = gather_in(setup, registry, false, true)?;
+    let travels = |skill: &HeldSkill| {
+        let summary = &skill.summary;
+        summary.scope == HeldSkillScope::Every
+            && matches!(
+                summary.store,
+                HeldSkillStore::Personal | HeldSkillStore::Saved
+            )
+            && !summary.withheld
+            && !skill.wenlan_owned
+    };
+    Ok(held
+        .into_iter()
+        .filter(travels)
+        .filter_map(|skill| {
+            let texts = skill
+                .bytes
+                .into_iter()
+                .map(|(path, bytes)| Some((path, String::from_utf8(bytes).ok()?)))
+                .collect::<Option<_>>()?;
+            Some((skill.summary.name, texts))
+        })
+        .collect())
+}
+
 /// With `for_team`, an adopted skill given to every tool `wenlan rules
 /// share` reaches counts as kept for every tool, so the owner can share it
 /// with the team; the person's own lists keep naming its tools.

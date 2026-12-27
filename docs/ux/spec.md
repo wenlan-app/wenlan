@@ -5864,6 +5864,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that text is not sent or taken, and a computer that suddenly has no rules
   deletes none elsewhere.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-13** `shipped` The skills the person gives every AI tool come along
+  with the library, and so does a change to one. A plain skill goes to the AI
+  tools on the other computer by itself, listed with Undo, and one that can run
+  something asks there first, the same as when an AI tool saves it
+  (UX-SKILL-50). The newest change wins. Two different skills that already had
+  the same name both stay until one of them is changed, and a skill taken out on
+  one computer stays on the others.
+  原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 
 ## History
 

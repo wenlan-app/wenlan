@@ -63,6 +63,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 27 | Alex changes a rule on the laptop, and another on the desktop | Both computers' AI tools follow both | test `ux_sign_12_rules_changed_on_both_computers_come_together` |
 | 28 | Alex asks an AI tool whether the library is synced | It can say which repository the library is in and what is wrong, and cannot change it | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 | 29 | Alex signs in and never set a name | People they share with see the name from GitHub | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
+| 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
 
 ## Where it falls short today
 
@@ -76,10 +77,13 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   both directions, and both versions kept. Deleting, a restart while signed in
   and Windows were not tried. The library was tried only with a stand-in for
   GitHub.
-- With the library, pages, memories and rules come along, but not those of a Space
-  or page you share on its own, nor a linked notes folder's. Skills and settings
+- With the library, pages, memories, rules and skills come along, but not those of
+  a Space or page you share on its own, nor a linked notes folder's. Settings
   stay on each computer, and so do the files you imported.
-- Rules come along only where Wenlan writes your AI tools' rules (`wenlan rules
+- A skill stays on its computer when it is only for some tools, was installed
+  from elsewhere, holds a file that is not text, or looks like it holds a key.
+  Taking a skill out is not carried to the other computers.
+- Rules and skills come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you
   have not answered. A set of rules with something that looks like a key stays

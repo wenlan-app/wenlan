@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The person's rules on their other computers, through the library's folder
-//! (`wenlan_core::shared_space::rules`).
+//! The person's rules and skills on their other computers, through the library's folder
+//! (`wenlan_core::shared_space::{rules, skills}`).
 //!
 //! What another computer changed is written here the way every other change
 //! to the rules is: into Wenlan's copy, a history version, and each tool's
@@ -8,11 +8,15 @@
 //! whose file waits for a review is left out, as when the person changes a
 //! rule here. The lines keep no record of who wrote them, so Wenlan never
 //! takes one out by itself.
+//!
+//! A skill can run something, so it comes in the way an AI tool's save does:
+//! a plain one goes to the tools with Undo, any other waits for the person.
 
 use std::sync::Mutex;
 use std::time::Instant;
 
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
+use wenlan_core::shared_space::skills as shared_skills;
 
 use super::applied::AutoUpdate;
 use super::*;
@@ -23,13 +27,16 @@ static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
 
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
-pub(crate) async fn library_rules_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
+pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
     // A step already changing the rules goes first.
     let Ok(_serial) = crate::skill_grow::SKILLS_MUTATION_LOCK.try_lock() else {
         return;
     };
     if let Err(error) = pass(state, db).await {
         tracing::warn!("[rules] the library's rules wait for the next pass: {error:#}");
+    }
+    if let Err(error) = skills_pass(db).await {
+        tracing::warn!("[skills] the library's skills wait for the next pass: {error:#}");
     }
 }
 
@@ -56,6 +63,44 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
     // Remember what arrived at once: a line the person deletes next is
     // deleted, not still to come.
     exchange(db).await.map(|_| ())
+}
+
+async fn skills_pass(db: &wenlan_core::db::MemoryDB) -> Result<()> {
+    let settings = wenlan_core::shared_space::settings_path();
+    let exchange = || async {
+        let mine = tokio::task::spawn_blocking(|| {
+            let registry = wenlan_core::skill_registry::default_wenlan_root();
+            crate::rulesync_routes::held_skills::skills_for_library(&pages_setup()?, &registry)
+        })
+        .await??;
+        anyhow::Ok(shared_skills::exchange(db, &settings, &mine).await?)
+    };
+    let mut passed_on = false;
+    for offer in exchange().await? {
+        let taking = offer.clone();
+        let taken = tokio::task::spawn_blocking(move || {
+            let files = taking.files.into_iter();
+            let files = files.map(|(path, text)| (PathBuf::from(path), text.into_bytes()));
+            crate::rulesync_registry::offer_from_library(
+                &pages_setup().map_err(server_error)?,
+                &taking.name,
+                files.collect(),
+            )
+        })
+        .await?;
+        match taken {
+            Ok(_) => {
+                shared_skills::offered(db, &offer).await?;
+                passed_on = true;
+            }
+            Err(error) => tracing::info!("[skills] {} waits: {error}", offer.name),
+        }
+    }
+    // What was just taken is not later mistaken for a change made here.
+    if passed_on {
+        exchange().await?;
+    }
+    Ok(())
 }
 
 /// The person's rules here and the library folder put in step: what the

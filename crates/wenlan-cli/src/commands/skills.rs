@@ -1171,6 +1171,13 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
         );
     }
     let what = match &proposal.origin {
+        SkillProposalOrigin::Agent { .. } if proposal.made_by() == VersionMaker::OtherComputer => {
+            if proposal.changes.is_some() {
+                "change from your other computer".to_owned()
+            } else {
+                "new skill from your other computer".to_owned()
+            }
+        }
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
                 proposal.changes.is_some(),
@@ -1231,6 +1238,7 @@ fn version_maker_words(version: &SkillProposal) -> String {
         VersionMaker::Tool(tool) => format!("Saved by {}", tool.display_name()),
         VersionMaker::AiTool => "Saved by an AI tool on this computer".into(),
         VersionMaker::WebApp => "Saved from a web AI app".into(),
+        VersionMaker::OtherComputer => "From your other computer".into(),
     }
 }
 
@@ -1479,6 +1487,11 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                     .map(|tool| tool_display_name(tool))
                     .collect();
                 format!("added by you in {}", and_list(&names))
+            }
+            SkillSetBy::Saved { by: Some(tool) }
+                if tool == wenlan_types::rulesync_skill::FROM_LIBRARY =>
+            {
+                "from your other computer".to_owned()
             }
             SkillSetBy::Saved { by: Some(tool) } => {
                 let name = wenlan_core::rulesync_personal::PERSONAL_TARGETS

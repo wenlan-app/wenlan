@@ -67,7 +67,7 @@ mod key_shares;
 mod new_tool_skills;
 mod personal_files;
 pub(crate) mod personal_rules;
-pub(crate) use personal_rules::library::library_rules_tick;
+pub(crate) use personal_rules::library::library_tick;
 mod personal_settings;
 mod read_when_needed;
 #[cfg(test)]

@@ -292,7 +292,7 @@ function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
  *  each with Undo. They need nothing from the person, so they sit under the
  *  rows that do and are never counted with them. */
-export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly from_ai_tool?: boolean; readonly added?: boolean; readonly answer?: "accepted" | "added" | "dismissed" };
+export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly from_ai_tool?: boolean; readonly from_library?: boolean; readonly added?: boolean; readonly answer?: "accepted" | "added" | "dismissed" };
 
 function daysSince(at: number): number {
   const now = new Date();
@@ -322,7 +322,7 @@ export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readon
   }
   const days = daysSince(line.at);
   const answerText = line.answer === "dismissed" ? t(otherWaiting ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent", { name: line.name }) : line.answer === "added" ? t("rulesSetup.skillList.answer_added", { name: line.name }) : undefined;
-  const undoLabel = line.answer === "dismissed" ? "rulesSetup.skillList.undoDismissed" : line.answer === "added" ? "rulesSetup.skillList.undoAdded" : line.answer === "accepted" ? "rulesSetup.need.undoUpdateNamed" : line.from_ai_tool ? (line.added ? "rulesSetup.need.undoAiAddedNamed" : "rulesSetup.need.undoAiSaveNamed") : line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed";
+  const undoLabel = line.answer === "dismissed" ? "rulesSetup.skillList.undoDismissed" : line.answer === "added" ? "rulesSetup.skillList.undoAdded" : line.answer === "accepted" || line.from_library ? "rulesSetup.need.undoUpdateNamed" : line.from_ai_tool ? (line.added ? "rulesSetup.need.undoAiAddedNamed" : "rulesSetup.need.undoAiSaveNamed") : line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed";
   const separator = line.answer === "dismissed" ? " " : " · ";
   return <div className="skills-tile-state" data-updated={raw.name}>
       <span>{answerText ?? (line.from_ai_tool ? t(line.added ? "rulesSetup.skillList.answer_added" : "rulesSetup.skillList.aiUpdated", { name: line.name }) : days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days }))}{separator}</span>

@@ -256,6 +256,29 @@ pub(super) fn read_versions<K: Ord + Clone>(
     Ok(read)
 }
 
+/// Write one text of `kind` that the person changed on this computer. `None`
+/// when it is too long to travel.
+pub(super) fn write_text(
+    settings: &ShareSettings,
+    folder: &Path,
+    kind: &str,
+    id: &str,
+    parents: Vec<String>,
+    text: String,
+) -> Result<Option<String>, WenlanError> {
+    if text.len() > MAX_BYTES {
+        log::warn!("[shared_space] {id} of {kind} is too long for the library");
+        return Ok(None);
+    }
+    let file = serde_json::to_string(&Written {
+        parents,
+        text,
+        at: now_ts(),
+        from: settings.device_id.clone(),
+    })?;
+    write_version_under(folder, kind, &settings.member_id, id, &file).map(|(sha, _)| Some(sha))
+}
+
 // ===== Putting two texts together =====
 
 /// The text in blocks that stand by themselves: a list item with the lines

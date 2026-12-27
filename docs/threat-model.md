@@ -72,7 +72,8 @@ no AI session around it.
   its place must be the person's alone: Wenlan checks that a GitHub repository is
   private, not whom the person let in, nor who can open a cloud folder.
   Hidden characters and saved keys are refused
-  (`crates/wenlan-core/src/shared_space/rules.rs`).
+  (`crates/wenlan-core/src/shared_space/rules.rs`). A skill that can run
+  something waits for the person on each computer; a plain one does not.
 - **A Web access app goes past what was allowed**: another Space, writing with a
   search-only grant, or working after it was removed or the key was renewed.
 - **A team member or outsider reaches a Space their key does not cover**, or

@@ -334,6 +334,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             tool: sent.tool.display_name().to_owned(),
             tools: names(&sent.tools),
             from_ai_tool: false,
+            from_library: false,
             added: false,
             answer: None,
             at: sent.at,
@@ -365,6 +366,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     tool: String::new(),
                     tools: names(&flowed.tools),
                     from_ai_tool: true,
+                    from_library: flowed.agent == wenlan_types::rulesync_skill::FROM_LIBRARY,
                     added: flowed.answer.is_none() && flowed.before.is_empty(),
                     answer: flowed.answer.as_ref().map(|answer| {
                         if answer.dismissed {

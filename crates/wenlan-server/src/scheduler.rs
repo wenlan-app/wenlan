@@ -1906,7 +1906,7 @@ pub fn spawn_scheduler(
                         .sum(),
                 );
                 if wenlan_core::rulesync_personal::enabled() {
-                    crate::rulesync_routes::library_rules_tick(&shared, &db).await;
+                    crate::rulesync_routes::library_tick(&shared, &db).await;
                     crate::skill_grow::sync_rules_files_quietly(
                         &db,
                         Some(knowledge_path.as_path()),
