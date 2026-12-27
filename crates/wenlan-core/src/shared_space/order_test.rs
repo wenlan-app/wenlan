@@ -1,179 +1,176 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::sync_tests::{library_pair, Member};
 use super::*;
+use std::path::PathBuf;
 
-/// One of the person's computers: its own ids for the same Spaces.
-struct Computer {
-    name: &'static str,
-    folder: std::path::PathBuf,
-    spaces: Vec<&'static str>,
-    order: SidebarOrder,
-    held: Held,
-}
+impl Member {
+    async fn ids(&self) -> Spaces {
+        let spaces = self.db.list_spaces().await.unwrap().into_iter();
+        Spaces::new(spaces.map(|space| (space.id, space.name)))
+    }
 
-impl Computer {
-    fn new(folder: &Path, name: &'static str, spaces: &[&'static str]) -> Self {
-        Self {
-            name,
-            folder: folder.to_path_buf(),
-            spaces: spaces.to_vec(),
-            order: SidebarOrder::default(),
-            held: None,
+    /// The person drags the rows into this order, Spaces by name.
+    async fn arrange(&self, shown: &[&str], more: &[&str]) {
+        let rows = |rows: &[&str]| rows.iter().map(|row| row.to_string()).collect();
+        let order = SidebarOrder {
+            shown: Some(rows(shown)),
+            more: rows(more),
+            ..Default::default()
+        };
+        let order = looked_up(&order, &self.ids().await.ids);
+        sidebar_order::save(&self.db, &order).await.unwrap();
+    }
+
+    /// The rows as the person sees them, then the ones under More.
+    async fn rows(&self) -> (Vec<String>, Vec<String>) {
+        let order = sidebar_order::load(&self.db).await.unwrap();
+        let order = looked_up(&order, &self.ids().await.names);
+        (order.shown.unwrap_or_default(), order.more)
+    }
+
+    async fn shows(&self) -> Vec<String> {
+        self.rows().await.0
+    }
+
+    async fn add_spaces(&self, names: &[&str]) {
+        for name in names {
+            self.db.create_space(name, None, false).await.unwrap();
         }
     }
+}
 
-    /// `rows` as the person sees them, Spaces by name.
-    fn arrange(&mut self, rows: &[&str]) {
-        let own = |row: &&str| match row.strip_prefix(SPACE) {
-            Some(space) => format!("{SPACE}{}-{space}", self.name),
-            None => row.to_string(),
-        };
-        self.order.shown = Some(rows.iter().map(own).collect());
-    }
+/// Two computers of one person with the Spaces A, B and C.
+async fn computers(folder: &Path) -> (Member, Member) {
+    let (mac, pc) = library_pair(folder).await;
+    mac.add_spaces(&["A", "B", "C"]).await;
+    pc.add_spaces(&["C", "B", "A"]).await;
+    (mac, pc)
+}
 
-    fn shows(&self) -> Vec<String> {
-        let own = format!("{SPACE}{}-", self.name);
-        let rows = self.order.shown.iter().flatten();
-        rows.map(|row| row.replace(&own, SPACE)).collect()
-    }
+async fn pass(one: &Member, folder: &Path) {
+    let me = one.library_member_id();
+    one.lib_sync(folder, Some(&me)).await.unwrap();
+}
 
-    /// A pass; `true` when the order here changed.
-    fn sync(&mut self) -> bool {
-        let settings: ShareSettings = serde_json::from_value(serde_json::json!({
-            "member_id": self.name, "member_name": self.name, "folder": self.folder,
-            "device_id": self.name,
-        }))
-        .unwrap();
-        let ids = self.spaces.iter();
-        let spaces =
-            Spaces::new(ids.map(|space| (format!("{}-{space}", self.name), space.to_string())));
-        let take = pass(
-            &settings,
-            &self.folder,
-            &spaces,
-            &self.order,
-            &mut self.held,
+/// The files of the order in the folder.
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let members = super::super::library::engine_folder(folder).join("members");
+    let inside = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    inside(members)
+        .flat_map(|member| inside(member.path().join("order/sidebar")))
+        .map(|file| file.path())
+        .collect()
+}
+
+#[tokio::test]
+async fn ux_sign_14_an_order_made_on_one_computer_shows_on_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    pass(&mac, folder).await;
+    assert!(files(folder).is_empty(), "nothing was moved yet");
+
+    mac.arrange(&["space:B", "folder:Recipes", "space:A"], &["space:C"])
+        .await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    assert_eq!(pc.rows().await, mac.rows().await);
+    assert_eq!(pc.shows().await, ["space:B", "folder:Recipes", "space:A"]);
+
+    pc.arrange(&["space:A", "space:C", "space:B"], &["folder:Recipes"])
+        .await;
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    assert_eq!(mac.rows().await, pc.rows().await);
+    assert_eq!(mac.shows().await, ["space:A", "space:C", "space:B"]);
+    pass(&pc, folder).await;
+    assert_eq!(files(folder).len(), 2, "in step, nothing is written");
+}
+
+#[tokio::test]
+async fn the_newest_move_wins_whichever_computer_syncs_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.arrange(&["space:A", "space:B", "space:C"], &[]).await;
+    pc.arrange(&["space:C", "space:B", "space:A"], &[]).await;
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    let newest = ["space:C", "space:B", "space:A"];
+    assert_eq!(
+        (mac.shows().await, pc.shows().await),
+        (
+            newest.map(String::from).to_vec(),
+            newest.map(String::from).to_vec()
         )
+    );
+}
+
+#[tokio::test]
+async fn a_space_deleted_or_renamed_on_one_computer_undoes_no_move_on_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.arrange(&["space:A", "space:B", "folder:Recipes"], &["space:C"])
+        .await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+
+    // Both before the other computer's next pass.
+    mac.arrange(&["folder:Recipes", "space:B", "space:A"], &["space:C"])
+        .await;
+    pass(&mac, folder).await;
+    pc.db.delete_space("B", "keep").await.unwrap();
+    sidebar_order::follow_folder(&pc.db, "Recipes", Some("Cooking"))
+        .await
         .unwrap();
-        let changed = take.is_some();
-        self.order = take.unwrap_or_else(|| self.order.clone());
-        changed
-    }
-}
-
-fn versions(folder: &Path) -> usize {
-    let known = |id: &str| (id == SIDEBAR).then_some(());
-    let read = read_versions(folder, ORDER_DIR, known).unwrap();
-    read.parts.get(&()).map_or(0, Vec::len)
-}
-
-#[test]
-fn ux_sign_14_an_order_made_on_one_computer_shows_on_the_other() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac", &["Work", "Home"]);
-    let mut pc = Computer::new(dir.path(), "pc", &["Home", "Work"]);
-    // Never arranged: nothing to send.
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    assert_eq!(mac.shows().await, ["folder:Recipes", "space:B", "space:A"]);
+    // The folder's own name here keeps the place it had.
     assert_eq!(
-        (mac.sync(), pc.sync(), versions(dir.path())),
-        (false, false, 0)
-    );
-
-    mac.arrange(&["space:Work", "folder:Recipes", "space:Home"]);
-    mac.sync();
-    assert!(pc.sync());
-    assert_eq!(pc.shows(), ["space:Work", "folder:Recipes", "space:Home"]);
-
-    pc.arrange(&["folder:Recipes", "space:Home"]);
-    pc.order.more = vec!["space:pc-Work".into()];
-    pc.sync();
-    assert!(mac.sync());
-    assert_eq!(mac.shows(), ["folder:Recipes", "space:Home"]);
-    assert_eq!(mac.order.more, ["space:mac-Work"]);
-    // In step: nothing more moves or is written.
-    assert_eq!(
-        (mac.sync(), pc.sync(), versions(dir.path())),
-        (false, false, 2)
+        pc.shows().await,
+        ["folder:Recipes", "space:A", "folder:Cooking"]
     );
 }
 
-#[test]
-fn a_space_still_to_arrive_keeps_its_place_even_when_the_list_is_moved_before_that() {
+#[tokio::test]
+async fn a_space_still_to_arrive_keeps_its_place_also_when_a_row_is_moved_before_that() {
     let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac", &["A", "B", "C"]);
-    let mut pc = Computer::new(dir.path(), "pc", &["A", "C"]);
-    mac.arrange(&["space:A", "space:B", "space:C"]);
-    mac.sync();
-    pc.sync();
-    assert_eq!(pc.shows(), ["space:A", "space:C"]);
-    assert_eq!((pc.sync(), versions(dir.path())), (false, 1));
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.add_spaces(&["New"]).await;
+    mac.arrange(&["space:A", "space:New", "space:B", "space:C"], &[])
+        .await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    assert_eq!(pc.shows().await, ["space:A", "space:B", "space:C"]);
 
-    pc.arrange(&["space:C", "space:A"]);
-    pc.sync();
-    mac.sync();
-    assert_eq!(mac.shows(), ["space:C", "space:A", "space:B"]);
-    pc.spaces.push("B");
-    assert!(pc.sync());
-    assert_eq!(pc.shows(), ["space:C", "space:A", "space:B"]);
+    pc.arrange(&["space:C", "space:A", "space:B"], &[]).await;
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    let all = ["space:C", "space:A", "space:New", "space:B"];
+    assert_eq!(mac.shows().await, all);
+    pc.add_spaces(&["New"]).await;
+    pass(&pc, folder).await;
+    assert_eq!(pc.shows().await, all);
 }
 
-#[test]
-fn a_computer_that_joins_takes_the_librarys_order_and_the_last_to_arrive_wins() {
+#[tokio::test]
+async fn a_damaged_file_and_a_second_folder_from_google_drive_lose_no_order() {
     let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac", &["A", "B"]);
-    let mut pc = Computer::new(dir.path(), "pc", &["A", "B"]);
-    mac.arrange(&["space:A", "space:B"]);
-    mac.sync();
-    pc.arrange(&["space:B", "space:A"]);
-    assert!(pc.sync());
-    assert_eq!(pc.shows(), ["space:A", "space:B"]);
-
-    mac.arrange(&["space:B", "space:A"]);
-    pc.arrange(&["folder:X", "space:A", "space:B"]);
-    mac.sync();
-    pc.sync();
-    assert!(mac.sync());
-    assert_eq!(mac.shows(), pc.shows());
-    assert_eq!(mac.shows(), ["folder:X", "space:A", "space:B"]);
-}
-
-#[test]
-fn a_renamed_space_keeps_its_place_and_a_deleted_one_goes() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac", &["A", "B"]);
-    mac.arrange(&["space:B", "space:A"]);
-    mac.sync();
-    let mut pc = Computer::new(dir.path(), "pc", &["A", "B", "C"]);
-    pc.sync();
-    // The same Space, renamed from B to C: its id stays.
-    let spaces = Spaces::new([("1".to_owned(), "C".to_owned())].into_iter());
-    let order = SidebarOrder {
-        shown: Some(vec!["space:1".into(), "space:gone".into()]),
-        ..Default::default()
-    };
-    assert_eq!(spaces.as_library(&order).shown.unwrap(), ["space:C"]);
-
-    pc.spaces.retain(|space| *space != "A");
-    pc.sync();
-    // The one deleted on one computer is still on the other, and stays there.
-    assert!(!mac.sync());
-    assert_eq!(mac.shows(), ["space:B", "space:A"]);
-}
-
-#[test]
-fn an_order_waits_while_a_version_is_not_whole() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac", &["A", "B"]);
-    mac.arrange(&["space:B", "space:A"]);
-    mac.sync();
-    let kept = dir.path().join("members/mac/order/sidebar");
-    let file = std::fs::read_dir(&kept)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    std::fs::write(&file, "{").unwrap();
-    let mut pc = Computer::new(dir.path(), "pc", &["A", "B"]);
-    pc.arrange(&["space:A", "space:B"]);
-    assert!(!pc.sync());
-    assert_eq!(pc.shows(), ["space:A", "space:B"]);
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.arrange(&["space:B", "space:A"], &["space:C"]).await;
+    pass(&mac, folder).await;
+    // Drive kept what the Mac wrote in a second folder.
+    let sidebar = files(folder)[0].parent().unwrap().to_path_buf();
+    let order = sidebar.parent().unwrap();
+    std::fs::rename(order, order.with_file_name("order (1)")).unwrap();
+    std::fs::create_dir_all(&sidebar).unwrap();
+    let damaged = format!("{}.wlv", "0".repeat(64));
+    std::fs::write(sidebar.join(damaged), "{").unwrap();
+    pass(&pc, folder).await;
+    assert_eq!(pc.shows().await, ["space:B", "space:A"]);
 }

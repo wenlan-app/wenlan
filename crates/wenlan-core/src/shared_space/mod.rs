@@ -95,7 +95,7 @@ mod linked_notes;
 mod member_import;
 mod memories;
 pub mod merge;
-pub mod order;
+mod order;
 mod received_rules;
 pub mod remote;
 pub mod rules;
@@ -2199,6 +2199,12 @@ async fn run_pass(
     )
     .await?;
     if matches!(scope, Scope::Library) {
+        if !settings.read_only {
+            let engine = library::engine_folder(Path::new(&settings.folder));
+            if let Err(error) = order::exchange(db, &settings, &engine).await {
+                log::warn!("[sidebar-order] the library's waits for the next pass: {error}");
+            }
+        }
         library::main_jobs(db, settings_path, &settings, &counts).await;
     }
     if let Some((host, listed)) = listed {

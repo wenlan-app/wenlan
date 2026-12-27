@@ -3,29 +3,71 @@
 //! the library, so it does not belong to one window.
 
 use crate::{db::MemoryDB, error::WenlanError};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
+use tokio::sync::Mutex;
 use wenlan_types::sidebar_order::SidebarOrder;
 
 const KEY: &str = "sidebar_order_v1";
-/// Far above a real library; keeps one bad caller from filling the row.
-const MAX_BYTES: usize = 1 << 20;
+/// Far above a real library; keeps one bad caller from filling the row, and
+/// lets the order go along with the library.
+const MAX_BYTES: usize = 1 << 18;
+
+/// One change at a time, so none is made on an order that is replaced.
+static CHANGING: Mutex<()> = Mutex::const_new(());
+
+/// An order, and when the person last moved something in it (milliseconds
+/// since 1970, 0 for never). Following a renamed or deleted folder is no move.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Moved {
+    #[serde(default)]
+    pub(crate) at: i64,
+    #[serde(flatten)]
+    pub(crate) order: SidebarOrder,
+}
 
 /// The saved order; the default when none is saved, or when what is there is
 /// no order at all, which no release writes.
 pub async fn load(db: &MemoryDB) -> Result<SidebarOrder, WenlanError> {
+    Ok(load_moved(db).await?.order)
+}
+
+pub(crate) async fn load_moved(db: &MemoryDB) -> Result<Moved, WenlanError> {
     let Some(raw) = db.get_app_metadata(KEY).await? else {
-        return Ok(SidebarOrder::default());
+        return Ok(Moved::default());
     };
     Ok(serde_json::from_str(&raw).unwrap_or_else(|error| {
         log::warn!("[sidebar-order] the saved order cannot be read, starting over: {error}");
-        SidebarOrder::default()
+        Moved::default()
     }))
 }
 
-/// Saves the whole order; the last write wins.
+/// Saves the whole order the person made; the last write wins.
 pub async fn save(db: &MemoryDB, order: &SidebarOrder) -> Result<(), WenlanError> {
+    let _one = CHANGING.lock().await;
+    let before = load_moved(db).await?;
+    if before.at != 0 && before.order == *order {
+        return Ok(());
+    }
+    // After the move it follows, also when another computer's clock is ahead.
+    let at = chrono::Utc::now().timestamp_millis().max(before.at + 1);
+    let order = order.clone();
+    write(db, &Moved { at, order }).await
+}
+
+/// Saves the order another computer made, unless the one here is no longer
+/// `seen`.
+pub(crate) async fn take(db: &MemoryDB, seen: &Moved, order: &Moved) -> Result<(), WenlanError> {
+    let _one = CHANGING.lock().await;
+    if load_moved(db).await? != *seen {
+        return Ok(());
+    }
+    write(db, order).await
+}
+
+async fn write(db: &MemoryDB, moved: &Moved) -> Result<(), WenlanError> {
     let mut seen = HashSet::new();
-    for key in order.shown.iter().flatten().chain(&order.more) {
+    for key in moved.order.shown.iter().flatten().chain(&moved.order.more) {
         let named = ["space:", "folder:"]
             .iter()
             .any(|kind| key.strip_prefix(kind).is_some_and(|rest| !rest.is_empty()));
@@ -40,7 +82,7 @@ pub async fn save(db: &MemoryDB, order: &SidebarOrder) -> Result<(), WenlanError
             )));
         }
     }
-    let raw = serde_json::to_string(order)?;
+    let raw = serde_json::to_string(moved)?;
     if raw.len() > MAX_BYTES {
         return Err(WenlanError::Validation("The order is too long.".into()));
     }
@@ -104,13 +146,14 @@ pub async fn follow_folder(db: &MemoryDB, from: &str, to: Option<&str>) -> Resul
     if to == Some(from) {
         return Ok(());
     }
-    let before = load(db).await?;
-    let mut order = before.clone();
-    move_folder(&mut order, from, to);
-    if order == before {
+    let _one = CHANGING.lock().await;
+    let before = load_moved(db).await?;
+    let mut moved = before.clone();
+    move_folder(&mut moved.order, from, to);
+    if moved == before {
         return Ok(());
     }
-    save(db, &order).await
+    write(db, &moved).await
 }
 
 #[cfg(test)]
