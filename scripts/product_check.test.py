@@ -109,6 +109,22 @@ class ProductInventoryTest(unittest.TestCase):
         self.data["tools"].remove("claudecode")
         self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
 
+    def test_a_newer_copy_is_tried_on_a_skill_wenlan_can_hold(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.home, self.root, self.review_items = home, os.path.realpath(home), lambda: []
+            for name in ("a-large-one", "small-one"):
+                for tool in (".claude", ".agents"):
+                    os.makedirs(os.path.join(home, tool, "skills", name))
+                    with open(os.path.join(home, tool, "skills", name, "SKILL.md"), "w") as f:
+                        f.write("Same words.\n")
+            self.scan = [{"name": "a-large-one", "tooLarge": True}, {"name": "small-one", "tooLarge": False}]
+            with mock.patch.object(pc, "spreads", lambda s, stale: ([], False)):
+                status, _, proof = pc.differ_skill(self)
+            self.assertEqual(status, pc.TRUE)
+            self.assertIn("skill `small-one`", proof[0])
+            with open(os.path.join(home, ".agents", "skills", "a-large-one", "SKILL.md")) as f:
+                self.assertEqual(f.read(), "Same words.\n")
+
     def test_equal_or_rising_counts_can_hide_the_wrong_skills(self):
         self.shared["delivered"] = ["codexcli"]
         self.data["skills"].append(dict(self.shared, name="other", delivered=["claudecode"]))
