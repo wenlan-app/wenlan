@@ -26,12 +26,12 @@ Config files:
 
 ## Small and big releases
 
-The maintainer agreed to this on 2026-12-27. Every release passes the same checks, whatever its size; a big one passes more.
+The maintainer agreed to this table on 2026-12-27. Every release passes the same checks, whatever its size; a big one passes more.
 
 | | Small, such as 0.24.5 | Big, such as 0.25.0 |
 |---|---|---|
 | What is in it | Fixes and small improvements | One finished feature people would notice, such as GitHub sign-in and sync |
-| Checks | All tests pass, [no promise got worse](#the-release-stop) than in the last version, and the published app installs and opens | The same, and the feature is tried start to finish on a real Mac and a real Windows PC, the maintainer tries it, and the website and release notes are ready |
+| Checks | All tests pass, [no promise got worse](#the-release-stop) than in the last version, and, once it is out, the published app installs and opens on a clean machine | The same, and an agent tries the feature start to finish on a real Mac and a real Windows PC, the maintainer tries it, and the website and release notes are ready |
 | The maintainer approves | A short list of what changed | The feature after trying it, and the list |
 
 - Ship a small release whenever it is ready. Never hold fixes for a big one: the unfinished feature stays switched off and the fixes go out.
