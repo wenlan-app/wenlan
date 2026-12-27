@@ -532,8 +532,8 @@ and wait for evidence that people need them.
   was, whichever AI writes. The passage is in the memory's language. A
   memory the page already covers, or one that is about something else, should
   change nothing (a small model still lets one in now and then, with its
-  source), and an answer the memory does not back is not used. A newer decision that
-  contradicts a sentence is UX-HAND-7's work. Tests
+  source), and an answer the memory does not back is not used. A newer
+  decision that contradicts a sentence is UX-HAND-7's work. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
   `grow_page_keeps_every_byte_the_page_had`.

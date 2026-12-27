@@ -168,7 +168,16 @@ fn the_verdict_is_read_however_the_model_writes_it() {
         ("**new**\n\nText.", Some((true, "Text."))),
         ("NEW：文字。", Some((true, "文字。"))),
         ("(NEW) - Text.", Some((true, "Text."))),
-        ("Same.", Some((false, "."))),
+        ("NEW\n**Price:** $9.", Some((true, "**Price:** $9."))),
+        (
+            "NEW\n-5 °C is the limit.",
+            Some((true, "-5 °C is the limit.")),
+        ),
+        (
+            "NEW: -5 °C is the limit.",
+            Some((true, "-5 °C is the limit.")),
+        ),
+        ("Same.", Some((false, ""))),
         ("New evidence shows it.", None),
         ("Same as before.", None),
     ] {

@@ -201,10 +201,13 @@ fn verdict(answer: &str) -> Option<(bool, &str)> {
     if !alone && word != word.to_uppercase() {
         return None;
     }
-    let rest = rest.strip_prefix('`').unwrap_or(rest);
-    let signs = |c: char| c.is_whitespace() || "*:：.。)]-–—".contains(c);
+    // Only what closes the word goes, on its own line: the text after it may
+    // open with a sign of its own ("-5 °C", "**Price**").
+    let rest = rest.trim_start_matches(|c: char| "`*:：.。)] \t".contains(c));
+    let dash = rest.trim_start_matches(['-', '–', '—']);
+    let rest = if dash.starts_with(' ') { dash } else { rest };
     match word.to_uppercase().as_str() {
-        "NEW" => Some((true, rest.trim_start_matches(signs))),
+        "NEW" => Some((true, rest.trim())),
         "SAME" | "OTHER" | "NOTHING" => Some((false, rest)),
         _ => None,
     }
