@@ -1,0 +1,14 @@
+# Throwaway: never merged.
+name: After-move Docker check
+on:
+  push:
+    branches: [claude/after-move-docker-check]
+permissions:
+  contents: read
+jobs:
+  docker-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: bash scripts/smoke-linux.sh
