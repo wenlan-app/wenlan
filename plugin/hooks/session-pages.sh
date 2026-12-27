@@ -65,8 +65,8 @@ limit = min(3, waiting)
 print(
     f"[wenlan] {waiting} item(s) in Wenlan are not in any page yet, and the user "
     f"leaves writing pages to you. Write at most {limit} of them into pages with "
-    "the Wenlan steep workflow for new material: in a background agent if you can, "
-    "otherwise as the last step of the user’s first request, when only your answer "
+    "the Wenlan steep workflow for new material: in this conversation, not in a background "
+    "agent, whose report would come after your answer, as the last step of the user’s first request, when only your answer "
     "is left to write, and only one if that request was short. Then answer their request in full, with which pages you wrote "
     "in one short line under it. Skip it if the user asks you not to."
 )

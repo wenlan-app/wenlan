@@ -74,6 +74,9 @@ case "$out" in
     *) got="$out" ;;
 esac
 check "On demand with waiting material asks for at most three pages" yes "$got"
+# A background agent reports after the answer, so its report would be the last thing the person reads.
+case "$out" in *"in this conversation, not in a background agent"*"answer their request in full"*) got=yes ;; *) got="$out" ;; esac
+check "the answer comes last, not a report about pages" yes "$got"
 
 printf '{"items": [], "total": 2, "held": 0}' >"$tmpbase/new.json"
 out="$(run)"
