@@ -135,7 +135,8 @@ build cold. The nextest slices still skip; the archive they would use is then
 just unused.
 
 **Runner shortages re-run themselves.** `ci-runner-retry.yml` watches finished
-CI runs. When every failed job is one GitHub never gave a runner (no steps, a
+CI runs. GitHub does not announce the end of the nightly one, because a workflow
+started it, so every other finished run looks after it. When every failed job is one GitHub never gave a runner (no steps, a
 "was not acquired by Runner" annotation), it re-runs the failed jobs of a PR,
 main or manual run, at most twice, and of the Release PR or a manual run on
 `main`, at most five times. GitHub allows a re-run only once the whole run has finished, so a job

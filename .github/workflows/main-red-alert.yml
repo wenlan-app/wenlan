@@ -17,6 +17,12 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  # For the nightly full run, whose end GitHub does not announce (ci-runner-retry.yml).
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: A finished CI run on main
+        required: true
 
 permissions:
   actions: read
@@ -31,11 +37,12 @@ jobs:
   alert:
     name: keep the main-is-red issue current
     if: >-
-      (github.event.workflow_run.event == 'push' ||
-       github.event.workflow_run.event == 'workflow_dispatch') &&
-      github.event.workflow_run.head_branch == 'main' &&
-      (github.event.workflow_run.conclusion == 'failure' ||
-       github.event.workflow_run.conclusion == 'success')
+      github.event_name == 'workflow_dispatch' ||
+      ((github.event.workflow_run.event == 'push' ||
+        github.event.workflow_run.event == 'workflow_dispatch') &&
+       github.event.workflow_run.head_branch == 'main' &&
+       (github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -56,8 +63,20 @@ jobs:
           RUN_TITLE: ${{ github.event.workflow_run.display_title }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           RUN_CREATED: ${{ github.event.workflow_run.created_at }}
+          DISPATCHED_RUN: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
+          if [ -n "$DISPATCHED_RUN" ]; then
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DISPATCHED_RUN")"
+            field() { jq -r ".$1 // empty" <<<"$run"; }
+            RUN_ID="$DISPATCHED_RUN" RUN_ATTEMPT="$(field run_attempt)" RUN_URL="$(field html_url)"
+            CONCLUSION="$(field conclusion)" HEAD_SHA="$(field head_sha)" RUN_TITLE="$(field display_title)"
+            RUN_EVENT="$(field event)" RUN_CREATED="$(field created_at)"
+            if [ "$(field head_branch)" != main ] || { [ "$CONCLUSION" != success ] && [ "$CONCLUSION" != failure ]; }; then
+              echo "Run $RUN_ID says nothing about main."
+              exit 0
+            fi
+          fi
           title="Main is red"
           if [ "$RUN_EVENT" = "workflow_dispatch" ]; then title="The full test of main is red"; fi
           # A manual run without the macOS tests (ci.yml, run-name) can open the full

@@ -18,13 +18,12 @@ permissions:
   actions: write
   contents: read
 
-concurrency:
-  group: ci-runner-retry-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
-  cancel-in-progress: false
-
 jobs:
   retry:
     name: retry runner-starved CI
+    concurrency:
+      group: ci-runner-retry-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+      cancel-in-progress: false
     if: >-
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.event != 'merge_group'
@@ -43,3 +42,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: python3 scripts/ci_runner_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID"
+
+  # GitHub tells no workflow when a run that another workflow started ends, so
+  # nobody restarted the nightly full run or reported it red (run 52057464760).
+  # Every other finished CI run looks after the newest one instead.
+  nightly:
+    name: look after the nightly full run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: ci-runner-retry-nightly
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Restart it, or report how it ended
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflows="repos/$GITHUB_REPOSITORY/actions/workflows"
+          read -r id ended < <(gh api "$workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
+            --jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]" and .display_title != "CI without Macs")][0]
+              | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure")) | "\(.id) \(.updated_at)"') || true
+          if [ -z "${id:-}" ]; then echo "No nightly run has just ended."; exit 0; fi
+          reported="$(gh api "$workflows/main-red-alert.yml/runs?event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].created_at // ""')"
+          if [[ "$reported" > "$ended" ]]; then echo "Run $id was reported at $reported."; exit 0; fi
+          result="$(python3 scripts/ci_runner_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$id")"
+          printf '%s\n' "$result"
+          if [[ "$result" == *"re-running the failed jobs"* ]]; then exit 0; fi
+          gh api -X POST "$workflows/main-red-alert.yml/dispatches" -f ref=main -f "inputs[run_id]=$id"
