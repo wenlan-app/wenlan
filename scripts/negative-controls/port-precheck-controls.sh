@@ -115,7 +115,7 @@ run_case() { # name, script_under_test, mode, expect_rc, expect_row, expect_stde
   local name="$1" subject="$2" mode="$3" want_rc="$4" want_row="$5" want_err="$6"
   local case_dir="$work/case-$RANDOM$RANDOM"
   local bin="$case_dir/bin" out="$case_dir/out" rc=0 row="" stderr_text=""
-  local token="$RUN_TOKEN"
+  local token="$RUN_TOKEN" holder=""
   mkdir -p "$bin"
 
   case "$mode" in
@@ -130,9 +130,22 @@ run_case() { # name, script_under_test, mode, expect_rc, expect_row, expect_stde
       ;;
     unmeasurable)
       # A listener table that cannot run at all. This is the state the old
-      # `|| true` spelled as "free".
+      # `|| true` spelled as "free". On POSIX the second question, taking the port,
+      # has to be unanswerable as well.
       write_stubs "$bin" 'exit 1' 'exit 1'
+      printf '#!/usr/bin/env bash\nexit 1\n' >"$bin/python3"
+      chmod 0755 "$bin/python3"
       mkdir -p "$out"
+      ;;
+    held-unseen)
+      # lsof lists nothing, as it does for another user's process, and the port is held.
+      write_stubs "$bin" "$(emit "$table_with_port")" 'exit 1'
+      mkdir -p "$out" "$case_dir"
+      python3 -c 'import socket, sys, time
+held = socket.socket(); held.bind(("127.0.0.1", int(sys.argv[1]))); held.listen()
+open(sys.argv[2], "w").close(); time.sleep(30)' "$PORT" "$case_dir/held" &
+      holder=$!
+      for _ in $(seq 50); do [[ -e "$case_dir/held" ]] && break; sleep 0.1; done
       ;;
     ledger-unwritable)
       write_stubs "$bin" "$(emit "$table_without_port")" 'exit 1'
@@ -171,6 +184,7 @@ run_case() { # name, script_under_test, mode, expect_rc, expect_row, expect_stde
       env -u GAUNTLET_RUN_TOKEN \
       bash "$subject" "$PORT" >"$case_dir/stdout" 2>"$err_file" || rc=$?
   fi
+  if [[ -n "$holder" ]]; then kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; fi
   stderr_text="$(cat "$err_file" 2>/dev/null || true)"
   if [[ -f "$out/findings.tsv" ]]; then row="$(cat "$out/findings.tsv")"; fi
 
@@ -210,6 +224,7 @@ CASES=(
   "free|free|0|	PASS	0	measured free; run=control-run-77|"
   "busy|busy|1|	FAIL	0	BUSY: pid 4242|"
   "unmeasurable|unmeasurable|1|	FAIL	0	could not measure|"
+  "held-unseen|held-unseen|1|	FAIL	0	BUSY:|"
   "no-run-token|no-run-token|1|	FAIL	0	no run token to bind this precheck to|"
   "ledger-unwritable|ledger-unwritable|3||was measured and LOST"
   "out-uncreatable|out-uncreatable|3||cannot create"
@@ -388,6 +403,20 @@ control nc-busy-is-informational \
       detail="BUSY: pid $LISTENER_PROBE_PID is listening on $port; run=$run_token"' \
   busy -- free unmeasurable no-run-token ledger-unwritable out-uncreatable
 
+if [[ "$(uname -s)" != MINGW* && "$(uname -s)" != MSYS* ]]; then
+  control nc-unseen-listener-is-free \
+    'a port held by a process lsof does not show is recorded as free' \
+    '      3) state=hidden ;;' \
+    '      3) state=none ;;' \
+    held-unseen -- free busy unmeasurable no-run-token ledger-unwritable out-uncreatable
+
+  control nc-only-lsof-is-asked \
+    'a clean runner, where lsof lists nothing, cannot start any macOS or Linux channel' \
+    '[ "$HOST_IS_WINDOWS" = 0 ] && [ "$state" != found ]' \
+    'false' \
+    free held-unseen -- busy unmeasurable no-run-token ledger-unwritable out-uncreatable
+fi
+
 control nc-ledger-loss-is-not-fatal \
   'the measured verdict row is lost and the script still exits 0' \
   '  echo "[LEDGER] exiting 3 rather than letting an unrecorded FAIL read as a pass" >&2
@@ -402,7 +431,7 @@ control nc-verdict-swallowed-at-exit \
   'the measured verdict is recorded and then thrown away by an unconditional exit 0' \
   '[ "$st" = PASS ]' \
   'exit 0' \
-  busy unmeasurable no-run-token -- free ledger-unwritable out-uncreatable
+  busy unmeasurable held-unseen no-run-token -- free ledger-unwritable out-uncreatable
 
 control nc-outdir-unchecked \
   'the output directory cannot be created and the script says the wrong thing' \
