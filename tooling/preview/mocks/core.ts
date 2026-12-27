@@ -34,15 +34,15 @@ import {
   MEMORY_SAID,
   SAID_CONVERSATION,
 } from "../fixtures";
-import { TauriMockRuntime } from "../../../e2e/tauriMock/runtime";
-import { archiveFixturePage, restoreFixturePage } from "../../../e2e/tauriMock/pageRestore";
-import { createReviewDecisionFixture } from "../../../e2e/fixtures/reviewDecisions";
+import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
+import { archiveFixturePage, restoreFixturePage } from "../../../app/e2e/tauriMock/pageRestore";
+import { createReviewDecisionFixture } from "../../../app/e2e/fixtures/reviewDecisions";
 const folderRuntime = new TauriMockRuntime(createReviewDecisionFixture("wiki-folders"), [], [], { projectionPendingOnce: new URLSearchParams(window.location.search).get("pending") === "1" });
 import {
   createSpaceProjectFixture,
   SPACE_PROJECT_SOURCE_FOLDER_ID,
   SPACE_PROJECT_SOURCE_FOLDER_PATH,
-} from "../../../e2e/fixtures/spaceProject";
+} from "../../../app/e2e/fixtures/spaceProject";
 const projectState = new URLSearchParams(window.location.search).get("state");
 const projectRuntime = new TauriMockRuntime(createSpaceProjectFixture(projectState === "empty"), projectState === "error" ? [{ command: "list_indexed_files", message: "Fixture source read unavailable", times: 1 }] : [], [], {}, projectState === "loading" ? { list_indexed_files: 60_000 } : {});
 const projectSourceFolder = {

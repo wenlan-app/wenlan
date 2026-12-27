@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSpacesNavigationFixture } from "../../../../e2e/fixtures/spacesNavigation";
+import { createSpacesNavigationFixture } from "../../../../app/e2e/fixtures/spacesNavigation";
 import { classifyPage, pageSpaceContext } from "./pagePresentation";
 
 describe("Spaces navigation fixture Wiki coverage", () => {

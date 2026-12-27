@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke as fixtureInvoke } from "./core";
 import { liveInvoke } from "../../../src/web/live-invoke";
 import { invoke as devInvoke } from "./dev-live-core";
-import { TauriMockRuntime } from "../../../e2e/tauriMock/runtime";
-import { restoreFixturePage } from "../../../e2e/tauriMock/pageRestore";
-import { createReviewDecisionFixture } from "../../../e2e/fixtures/reviewDecisions";
+import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
+import { restoreFixturePage } from "../../../app/e2e/tauriMock/pageRestore";
+import { createReviewDecisionFixture } from "../../../app/e2e/fixtures/reviewDecisions";
 import { PAGES, PRISTINE } from "../fixtures";
 import { parseRestorePageError } from "../../../src/lib/tauri";
 

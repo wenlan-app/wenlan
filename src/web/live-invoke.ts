@@ -4,7 +4,7 @@
 
 import { daemonMeetsFloor } from "../lib/daemonVersion";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
-import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
+import { archiveFixturePage, restoreFixturePage } from "../../app/e2e/tauriMock/pageRestore";
 import { readableBriefText } from "../components/memory/space-detail/briefText";
 import { isWebBuild } from "./runtime";
 import { MEMBER_THEME_COMMANDS } from "./memberThemes";

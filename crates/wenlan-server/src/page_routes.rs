@@ -1771,7 +1771,7 @@ async fn handle_create_page_inner(
 ///
 /// The desktop editor (`src/lib/tauri.ts` `parsePageDraftError`) parses a JSON
 /// object with a `code` field out of the error text; the codes and messages
-/// here mirror `e2e/tauriMock/runtime.ts`, the executable spec the UI is
+/// here mirror `app/e2e/tauriMock/runtime.ts`, the executable spec the UI is
 /// tested against. Anything uncoded (validation, internal) falls through to
 /// the plain `ServerError` mapping.
 fn page_draft_error(err: wenlan_core::WenlanError) -> ServerError {

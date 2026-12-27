@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, HANDLERS, liveInvoke } from "../../../src/web/live-invoke";
 import { createOwnerRulesFixture } from "../rulesOwnerFixture";
-import { SkillsFixture } from "../../../e2e/tauriMock/skills";
+import { SkillsFixture } from "../../../app/e2e/tauriMock/skills";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TAURI_TS_PATH = resolve(__dirname, "../../../src/lib/tauri.ts");

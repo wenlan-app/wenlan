@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { expect, test } from '@playwright/test';
+import { installTauriMock, collectBrowserErrors } from './tauriMock';
+import { createSpaceProjectFixture } from './fixtures/spaceProject';
+import { openPrimaryDestination } from './helpers/primaryNavigation';
+import { resources } from '../../src/i18n/resources';
+const configs = [{locale:'en',theme:'light',width:1440},{locale:'zh-Hant',theme:'dark',width:1280},{locale:'zh-Hant',theme:'light',width:375}] as const;
+for (const cfg of configs) test(`Space direct edits ${cfg.locale} ${cfg.theme} ${cfg.width}`, async ({page}, info) => {
+ const t = resources[cfg.locale].translation;
+ await page.setViewportSize({width:cfg.width,height:900});
+ const errors=collectBrowserErrors(page);
+ const controller=await installTauriMock(page,{fixture:createSpaceProjectFixture(),locale:cfg.locale,rawActions:[],localStorage:{'wenlan-theme':cfg.theme,'wenlan-spaces-view-mode':'rows','wenlan-navigation-v1':JSON.stringify({version:2,visible:['pages','spaces','sources','memories','entities','graph'],sidebar:{visible:true,mode:'labels',width:240}})}});
+ await page.goto('/');
+ await openPrimaryDestination(page,t.sidebar.spaces);
+ await page.getByTestId('space-row-project-wenlan').getByRole('button',{name:'Wenlan',exact:true}).click();
+ const title=page.getByRole('textbox',{name:t.spaces.overview.nameLabel,exact:true}), description=page.getByRole('textbox',{name:t.spaceDetail.editDescription,exact:true});
+ await expect(title).toHaveValue('Wenlan');await expect(description).toHaveValue('Pages and references for a simpler writing experience.');
+ await expect(page.getByRole('button',{name:t.spaces.overview.editSpace,exact:true})).toHaveCount(0);
+ await expect(page.locator('.space-dossier-identity-editor')).toHaveCount(0);
+ await expect(page.locator('[data-navigation-icon=wiki-stack]')).toHaveCount(1);
+ // A stored Sources pin no longer shows: the list of added files opens from Settings.
+ await expect(page.locator('[data-navigation-icon=sources-library]')).toHaveCount(0);
+ const create=page.getByRole('main').getByRole('button',{name:t.pages.overview.newPage,exact:true}), menu=page.locator('.space-dossier-overflow-trigger');
+ const cb=(await create.boundingBox())!,mb=(await menu.boundingBox())!;
+ expect(mb.x).toBeGreaterThan(cb.x+cb.width);
+ const capture=async(name:string)=>{await page.mouse.move(0,0);await page.evaluate(()=>document.fonts.ready);await expect(page.locator('vite-error-overlay')).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await page.screenshot({path:info.outputPath(name)});};
+ await capture('space-reading.png');
+ const originalBox=(await title.boundingBox())!;
+ await title.click();await expect(title).toBeFocused();
+ expect((await title.boundingBox())!.x).toBeCloseTo(originalBox.x,0);
+ await description.fill('先讀一小段，再記下自己的理解。');
+ await expect.poll(()=>controller.calls().filter(c=>c.command==='update_space').at(-1)?.args).toMatchObject({name:'Wenlan',newName:'Wenlan',description:'先讀一小段，再記下自己的理解。'});
+ await title.fill('讀書會 · 本週閱讀');await title.press('Enter');
+ await expect.poll(()=>controller.calls().filter(c=>c.command==='update_space').at(-1)?.args).toMatchObject({name:'Wenlan',newName:'讀書會 · 本週閱讀'});
+ await expect(page.locator('.space-dossier')).toBeVisible();await expect(title).toHaveValue('讀書會 · 本週閱讀');await expect(title).toBeFocused();
+ await description.fill('這是一份隨時可修改的簡短說明。');await description.press('Tab');
+ await expect.poll(()=>controller.calls().filter(c=>c.command==='update_space').at(-1)?.args).toMatchObject({name:'讀書會 · 本週閱讀',newName:'讀書會 · 本週閱讀',description:'這是一份隨時可修改的簡短說明。'});
+ await capture('space-edited.png');
+ controller.failNext('update_space','Save unavailable');
+ await description.fill('失敗時這段文字要留下。');await description.press('Tab');
+ await expect(page.getByRole('alert')).toContainText(t.spaceDetail.mutationError);await expect(description).toHaveValue('失敗時這段文字要留下。');
+ await page.getByRole('button',{name:t.spaces.overview.retry,exact:true}).click();await expect(page.getByRole('alert')).toHaveCount(0);await expect(description).toHaveValue('失敗時這段文字要留下。');
+ await menu.click();await expect(page.getByRole('menu')).toBeVisible();await description.click();await expect(page.getByRole('menu')).toHaveCount(0);
+ await menu.click();await page.keyboard.press('Escape');await expect(menu).toBeFocused();await expect(page.getByRole('menu')).toHaveCount(0);
+ expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
+});

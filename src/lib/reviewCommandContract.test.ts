@@ -349,7 +349,7 @@ describe("review command contract", () => {
     expect(
       unaccounted,
       "Add each command to REVIEW_COMMAND_CAPABILITIES in tooling/review/commandCapabilities.ts "
-        + "and give it an answer in e2e/tauriMock/runtime.ts, or list it in "
+        + "and give it an answer in app/e2e/tauriMock/runtime.ts, or list it in "
         + "OUTSIDE_THE_REVIEW_SURFACE if the Review fixture surface should not answer it.",
     ).toEqual([]);
   });

@@ -777,7 +777,7 @@ mod tests {
             ("scripts/dev-sync.sh", Reason::FilesystemPath),
             ("preview/mocks/core.ts", Reason::FilesystemPath),
             (
-                "e2e/spaces-navigation.visual.spec.ts",
+                "app/e2e/spaces-navigation.visual.spec.ts",
                 Reason::FilesystemPath,
             ),
             ("skills/claude-profile/SKILL.md", Reason::FilesystemPath),
