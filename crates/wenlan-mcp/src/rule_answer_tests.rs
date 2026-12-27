@@ -639,6 +639,9 @@ async fn ux_chat_19_a_change_the_box_would_cut_is_not_asked() {
         let mut plan = proposed_plan_body();
         plan["changes"][0]["before"] = json!(before);
         plan["changes"][0]["after"] = json!(after);
+        plan["told"] = json!(
+            "This waits for the person: it takes out lines. They can answer it on the Rules page."
+        );
         Mock::given(method("POST"))
             .and(path("/api/rules/personal/propose"))
             .respond_with(ResponseTemplate::new(200).set_body_json(plan.clone()))
@@ -661,6 +664,14 @@ async fn ux_chat_19_a_change_the_box_would_cut_is_not_asked() {
         assert_eq!(shown, Value::Null, "no question is asked");
         assert!(card_waits(&reply));
         assert!(text_of(&reply).contains("Answer it on"), "{reply}");
+        let told = reply["result"]["structuredContent"]["told"]
+            .as_str()
+            .unwrap();
+        assert!(told.contains("on the Rules page."), "{told}");
+        assert!(
+            told.ends_with("a yes typed in this chat approves nothing."),
+            "{told}"
+        );
     }
 }
 
