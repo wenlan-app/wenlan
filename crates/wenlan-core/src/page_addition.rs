@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! What page growth writes: a new memory adds a passage to a page and changes
 //! nothing else. Until 2026-12-27 the model wrote the whole page out again,
 //! and an on-device model dropped sentences, headings and citations that had
