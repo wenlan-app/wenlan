@@ -145,6 +145,7 @@ case "\$1" in
     esac ;;
   log) echo "change \$last" ;;
   cat-file) exit 0 ;;
+  diff) cat "$st/files-\${last##*...}" 2>/dev/null ;;
   show) f=\${2#*:}; [ -f "\$dir/\$f" ] || exit 128; cat "\$dir/\$f" ;;
 esac
 EOF
@@ -558,6 +559,17 @@ check "a PR turned draft loses its preview" '[ ! -e "$pr/52" ]'
 check "a draft tried by hand keeps its copy" '[ -d "$pr/57" ]'
 check "the real library is untouched by previews" \
   '[ "$(db "$root")" = "real db" ] && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key" && [ "$(served_by "$root")" = "$STABLE_EXE" ]'
+
+# 14b. A PR with nothing to look at is not built, and leaves its turn to the next one.
+root=$(make_fixture previews_nothing)
+echo abcdabcd77 >"$root/state/pr_sha"
+printf 'scripts/product_check.py\ndocs/ux/spec.md\nAGENTS.md\napp/ui/App.test.tsx\ncrates/wenlan-core/AGENTS.md\n' >"$root/state/files-eeeeeeee58"
+printf 'scripts/product_check.py\nplugin/skills/brief/SKILL.md\n' >"$root/state/files-abcdabcd77"
+printf '[%s,%s]\n' "$(pr_json 58 eeeeeeee58 wenlan-app/wenlan feat/s false)" \
+  "$(pr_json 59 abcdabcd77 wenlan-app/wenlan feat/t false)" >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a PR of only scripts, tests and docs gets no preview" '[ ! -e "$(dev "$root")/pr/58" ] && [ ! -s "$root/state/7958" ]'
+check "a PR that also changes the product is built in the same round" '[ -s "$root/state/7959" ]'
 
 # 15. A PR that does not build is not built again until it gets a new commit.
 root=$(make_fixture previews_fail)
