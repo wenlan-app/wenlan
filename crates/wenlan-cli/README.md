@@ -246,6 +246,8 @@ wenlan status
 wenlan status --format json
 ```
 
+The JSON lists what Wenlan holds back under `waiting` (`text`, `files`, `folder`), left out when nothing is. `waiting_unknown` means it could not check.
+
 **`wenlan setup`**
 
 Configure Wenlan's runtime mode.

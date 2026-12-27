@@ -26,9 +26,10 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
             Ok(health) => {
                 // An AI tool reads this: what waits, in the same call.
                 let mut status = serde_json::to_value(&health)?;
-                let waiting = super::held::waiting(client).await;
-                if !waiting.is_empty() {
-                    status["waiting"] = serde_json::to_value(waiting)?;
+                match super::held::waiting(client).await {
+                    Some(waiting) if waiting.is_empty() => {}
+                    Some(waiting) => status["waiting"] = serde_json::to_value(waiting)?,
+                    None => status["waiting_unknown"] = true.into(),
                 }
                 print_json(&status)?
             }
