@@ -23,7 +23,15 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
     }
     match format {
         ResolvedFormat::Json => match client.health().await {
-            Ok(health) => print_json(&health)?,
+            Ok(health) => {
+                // An AI tool reads this: what waits, in the same call.
+                let mut status = serde_json::to_value(&health)?;
+                let waiting = super::held::waiting(client).await;
+                if !waiting.is_empty() {
+                    status["waiting"] = serde_json::to_value(waiting)?;
+                }
+                print_json(&status)?
+            }
             Err(err) => {
                 // Keep the machine-readable error useful without exposing
                 // reqwest's transport internals.

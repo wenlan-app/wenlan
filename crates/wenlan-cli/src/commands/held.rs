@@ -7,10 +7,24 @@ use wenlan_types::sources::PAGE_WAITS_FOR_MODEL;
 
 use crate::client::WenlanClient;
 
-/// Prints nothing when nothing is held, or the daemon cannot say.
-pub async fn print_status_lines(client: &WenlanClient) {
+/// One thing that waits, for a person to read or an AI tool to act on.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Waits {
+    /// What waits, which files, and what to do.
+    pub text: String,
+    /// The folder the files are in, for a linked vault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+
+/// Nothing when nothing is held, or the daemon cannot say.
+pub async fn waiting(client: &WenlanClient) -> Vec<Waits> {
+    let mut out = Vec::new();
     for vault in client.linked_vaults().await.unwrap_or_default().vaults {
-        print!("{}", vault_lines(&vault));
+        out.extend(vault_lines(&vault).into_iter().map(|text| Waits {
+            text,
+            folder: Some(vault.path.clone()),
+        }));
     }
     for source in client.list_sources().await.unwrap_or_default() {
         let files = client
@@ -22,7 +36,14 @@ pub async fn print_status_lines(client: &WenlanClient) {
             .filter(|file| file.reason == PAGE_WAITS_FOR_MODEL)
             .map(|file| file.path)
             .collect();
-        print!("{}", waiting_lines(&waiting));
+        out.extend(waiting_line(&waiting).map(|text| Waits { text, folder: None }));
+    }
+    out
+}
+
+pub async fn print_status_lines(client: &WenlanClient) {
+    for waits in waiting(client).await {
+        println!("{}", waits.text);
     }
 }
 
@@ -30,12 +51,12 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn vault_lines(vault: &LinkedVaultEntry) -> String {
-    let mut out = String::new();
+fn vault_lines(vault: &LinkedVaultEntry) -> Vec<String> {
+    let mut out = Vec::new();
     if let Some(kept) = &vault.kept_pages {
-        out.push_str(&format!(
+        out.push(format!(
             "Linked vault {}: kept {} gone from it, because many, or all, went at once. \
-             Put the notes back in the folder, or delete the pages too.\n  {}\n",
+             Put the notes back in the folder, or delete the pages too.\n  {}",
             vault.folder,
             counted(
                 kept.notes.len(),
@@ -46,9 +67,9 @@ fn vault_lines(vault: &LinkedVaultEntry) -> String {
         ));
     }
     if let Some(kept) = &vault.kept_notes {
-        out.push_str(&format!(
+        out.push(format!(
             "Linked vault {}: kept {} gone from Wenlan, because many, or all, went at once. \
-             Edit a note in the folder to bring its page back, or delete the note too.\n  {}\n",
+             Edit a note in the folder to bring its page back, or delete the note too.\n  {}",
             vault.folder,
             counted(
                 kept.notes.len(),
@@ -59,9 +80,9 @@ fn vault_lines(vault: &LinkedVaultEntry) -> String {
         ));
     }
     if let Some(waiting) = &vault.conflicts {
-        out.push_str(&format!(
+        out.push(format!(
             "Linked vault {}: Git left a conflict in {}, not copied either way until settled. \
-             Keep the text you want and delete the <<<<<<<, ======= and >>>>>>> lines.\n  {}\n",
+             Tell an AI tool which version to keep, or delete the <<<<<<< and >>>>>>> parts yourself.\n  {}",
             vault.folder,
             counted(waiting.notes.len(), "note", "notes"),
             waiting.notes.join(", ")
@@ -70,20 +91,20 @@ fn vault_lines(vault: &LinkedVaultEntry) -> String {
     out
 }
 
-fn waiting_lines(files: &[String]) -> String {
+fn waiting_line(files: &[String]) -> Option<String> {
     if files.is_empty() {
-        return String::new();
+        return None;
     }
-    format!(
-        "{} read, but without a page until an AI model is ready to make one (`wenlan steep status`).\n  {}\n",
+    Some(format!(
+        "{} read, but without a page until an AI model is ready to make one (`wenlan steep status`).\n  {}",
         counted(files.len(), "file", "files"),
         files.join(", ")
-    )
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{vault_lines, waiting_lines};
+    use super::{vault_lines, waiting_line};
     use wenlan_types::responses::LinkedVaultEntry;
 
     #[test]
@@ -97,17 +118,19 @@ mod tests {
         .unwrap();
         assert_eq!(
             vault_lines(&vault),
-            "Linked vault travel: kept 2 pages whose notes are gone from it, because many, or all, went at once. \
-             Put the notes back in the folder, or delete the pages too.\n  Japan.md, Trips/Rome.md\n\
-             Linked vault travel: kept 1 note whose page file is gone from Wenlan, because many, or all, went at once. \
-             Edit a note in the folder to bring its page back, or delete the note too.\n  Oslo.md\n\
-             Linked vault travel: Git left a conflict in 1 note, not copied either way until settled. \
-             Keep the text you want and delete the <<<<<<<, ======= and >>>>>>> lines.\n  Bern.md\n"
+            [
+                "Linked vault travel: kept 2 pages whose notes are gone from it, because many, or all, went at once. \
+                 Put the notes back in the folder, or delete the pages too.\n  Japan.md, Trips/Rome.md",
+                "Linked vault travel: kept 1 note whose page file is gone from Wenlan, because many, or all, went at once. \
+                 Edit a note in the folder to bring its page back, or delete the note too.\n  Oslo.md",
+                "Linked vault travel: Git left a conflict in 1 note, not copied either way until settled. \
+                 Tell an AI tool which version to keep, or delete the <<<<<<< and >>>>>>> parts yourself.\n  Bern.md",
+            ]
         );
         assert_eq!(
-            waiting_lines(&["/notes/a.md".into()]),
-            "1 file read, but without a page until an AI model is ready to make one (`wenlan steep status`).\n  /notes/a.md\n"
+            waiting_line(&["/notes/a.md".into()]).as_deref(),
+            Some("1 file read, but without a page until an AI model is ready to make one (`wenlan steep status`).\n  /notes/a.md")
         );
-        assert_eq!(waiting_lines(&[]), "");
+        assert_eq!(waiting_line(&[]), None);
     }
 }

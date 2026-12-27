@@ -35,7 +35,10 @@ the three checks in order; only a failed connection check stops early.
      reach it, and run the **setup** workflow (step 3). Setup asks before it
      installs anything; do not skip its consent.
 3. Waiting items: call `list_pending_revisions(limit=10)`. If exactly 10 come
-   back, say "at least 10".
+   back, say "at least 10". Also run `wenlan --format json status`; its
+   `waiting`, when there, names files Wenlan holds back and what to do. Say so in
+   one line, and offer to do what needs only the person's choice. Skip it
+   when the command is missing.
 
 **New user.** When `brief` ends with a "Getting started" line, the person is
 new to Wenlan: answer with that instead of the usual status. In one or two
