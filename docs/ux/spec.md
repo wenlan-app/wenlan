@@ -1446,7 +1446,7 @@ and wait for evidence that people need them.
   Space's name also opens the Space. Until the person moves a row, the list
   holds the most used Spaces and folders that fit the window, A to Z; which
   ones change only when the app opens again or the window's height changes. The
-  last row, More, has their number and opens in place: the other Spaces and
+  last row, More, has their number and opens in place, scrolled into view: the other Spaces and
   folders, a filter over the whole list, the pages in no row, Archived pages
   when there are any, and All Spaces. When everything fits, the pages in no row
   stand in the list. The folders Rules and Skills keep have no row here: their

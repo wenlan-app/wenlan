@@ -84,7 +84,8 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
       windowHeight = window.innerHeight;
       const row = list.querySelector(".notes-inventory-collection-row")?.getBoundingClientRect().height || 30;
       const top = list.getBoundingClientRect().top - sidebar.getBoundingClientRect().top + sidebar.scrollTop;
-      setRoom(Math.max(FEWEST_ROWS, Math.floor((height - top) / (row + 1)) - 1));
+      const foot = parseFloat(getComputedStyle(sidebar).paddingBottom) || 0;
+      setRoom(Math.max(FEWEST_ROWS, Math.floor((height - top - foot) / (row + 1)) - 1));
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
