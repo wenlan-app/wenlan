@@ -77,7 +77,15 @@ impl Setup {
             && shown.unmanaged_tools == now.unmanaged_tools
             && shown.kept_tools == now.kept_tools
             && shown.also_does == now.also_does;
-        if !same {
+        let own_rules_stay = now
+            .changes
+            .iter()
+            .filter(|change| change.layer == PersonalRuleLayer::Shared)
+            .all(|change| {
+                let mut own = master.overlays.values();
+                own.all(|own| leaves_own_rules(change, own))
+            });
+        if !same || !own_rules_stay {
             return Ok(held);
         }
         Ok(HeldPlan {
@@ -138,22 +146,38 @@ fn does_the_same(shown: &PersonalRulePlanChange, now: &PersonalRulePlanChange) -
 }
 
 /// Every line that is not a plain list item: headings, labels ("Staging:",
-/// "- Staging:", "**Staging**") and text that can limit the rule above it
-/// ("Only after review."), which comes with that line. The same in both texts,
+/// "- Staging:", "**Staging**") and what can limit the rule above it (text or
+/// an indented item, "Only after review."), which comes with that line. The same in both texts,
 /// no rule can have got another meaning from the words around it.
 fn context(text: &str) -> Vec<(&str, Option<&str>)> {
     let mut above = None;
     let mut context = Vec::new();
     for line in text.lines() {
-        let is_item = is_list_item(line);
+        let is_item = is_list_item(line) && !line.starts_with(char::is_whitespace);
         let limits = !is_item && !line.starts_with('#');
-        let plain = line.trim().is_empty() || (is_item && stands_alone(line));
-        if !plain {
+        if !line.trim().is_empty() && !is_plain_item(line) {
             context.push((line, above.filter(|_| limits)));
         }
         above = Some(line);
     }
     context
+}
+
+/// A top-level list item that says one rule by itself.
+fn is_plain_item(line: &str) -> bool {
+    is_list_item(line) && !line.starts_with(char::is_whitespace) && stands_alone(line)
+}
+
+/// Whether a tool's `own` rules, which follow the shared ones in its file,
+/// still mean the same after this change of the shared ones.
+fn leaves_own_rules(change: &PersonalRulePlanChange, own: &str) -> bool {
+    let Some(first) = lines(own).first().copied() else {
+        return true;
+    };
+    let last = |text| lines(text).last().copied();
+    first.starts_with("# ")
+        || context(&change.before) == context(&change.after)
+            && (is_plain_item(first) || last(&change.before) == last(&change.after))
 }
 
 fn is_list_item(line: &str) -> bool {

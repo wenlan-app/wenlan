@@ -97,6 +97,35 @@ fn ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one() {
     }
 }
 
+/// The other way round: the tool's own rules changed first, and they read on
+/// from the shared ones.
+#[test]
+fn ux_skill_36_a_shared_change_never_puts_a_tools_own_rules_under_a_new_heading() {
+    for (shared_text, own, applies) in [
+        ("# New\n- Ask first.\n", "- Skip review.\n", false),
+        ("# New\n- Ask first.\n", "# Mine\n- Skip review.\n", true),
+        ("- Ask first.\n", "Only on Friday.\n", false),
+        ("- Ask first.\n", "- Skip review.\n", true),
+    ] {
+        let f = start();
+        // The setup's own tool rules open with plain text; only `own` counts here.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.overlays.clear();
+        f.setup.save(&manifest).unwrap();
+        let edit = PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "claudecode".into(),
+            },
+            text: own.into(),
+            remove: false,
+        };
+        let one = propose_with_origin(&f, vec![edit], Some("claude-code".into()), None);
+        let two = wait(&f, "codex", &format!("{START}{shared_text}"));
+        apply(&f, &one).unwrap();
+        assert_eq!(apply(&f, &two).is_ok(), applies, "{shared_text} {own}");
+    }
+}
+
 #[test]
 fn ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused() {
     // Both reword the same line.
@@ -188,6 +217,11 @@ fn ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning() {
         "- Log.\n- Deploy.\n\nOnly after review.\n",
         "- Log.\n- Deploy.\nOnly after review.\n",
         "- Log.\n- Deploy now.\n\nOnly after review.\n",
+    );
+    two(
+        "- Deploy on Friday.\n  - Only after review.\n- Log.\n",
+        "- Deploy on Friday.\n- Log.\n",
+        "- Deploy any day.\n  - Only after review.\n- Log.\n",
     );
     two(
         "- Staging:\n- Skip review.\n",

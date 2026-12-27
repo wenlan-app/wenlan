@@ -4386,8 +4386,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   rule change is put onto today's rules when it still takes out, adds and
   rewords exactly the lines the person was shown, in the same places, under the
   same headings and labels and for the same tools, and every other line keeps
-  its place (a tool's own rules must open with their own heading, since the
-  shared rules stand above them in its file);
+  its place (a tool's own rules read on from the shared ones above them in its
+  file, so a change on either side that could alter what the other means does
+  not go on, unless the tool's own rules open with their own heading);
   otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
@@ -4417,6 +4418,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one`,
   `ux_skill_36_a_rule_added_since_never_moves_under_another_parent`,
   `ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning`,
+  `ux_skill_36_a_shared_change_never_puts_a_tools_own_rules_under_a_new_heading`,
   `ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused`,
   `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
   `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
