@@ -239,18 +239,21 @@ impl Pass<'_> {
 
         // One the library brought before the vault was linked here is a
         // second page of the note: the vault's stays, once both say the same.
+        // Not one the person locked while the vault's is open to AI changes:
+        // the lock would go with it.
         for (id, same) in &now.same {
             let Some(page) = local.get(id).filter(|page| page.status == "active") else {
                 continue;
             };
-            let same_text = here.contains_key(&same.own)
-                && local
-                    .get(&same.own)
-                    .is_some_and(|own| own.content.trim() == page.content.trim());
+            let stays_as_is = here.contains_key(&same.own)
+                && local.get(&same.own).is_some_and(|own| {
+                    own.content.trim() == page.content.trim()
+                        && (own.review_required || !page.review_required)
+                });
             let untouched = held
                 .get(id)
                 .is_some_and(|held| held.version == Some(page.version));
-            if same_text && untouched && !now.put_away.contains(id) {
+            if stays_as_is && untouched && !now.put_away.contains(id) {
                 // Remembered first: an archive that is not known to be this
                 // one would be shared, and the others would lose the page.
                 now.put_away.insert(id.clone());

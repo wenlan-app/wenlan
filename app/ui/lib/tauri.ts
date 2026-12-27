@@ -6236,6 +6236,8 @@ export interface LinkedVault {
   kept_pages?: KeptNotes;
   /** Notes whose pages are gone, kept in the vault for the same reason. */
   kept_notes?: KeptNotes;
+  /** Notes Git left a conflict in, which wait until the person settles it. */
+  conflicts?: KeptNotes;
 }
 
 export interface LinkedVaults {

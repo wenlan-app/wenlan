@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What Wenlan holds back, for `wenlan status`: notes a linked vault keeps
-//! because many, or all, went at once, and files that wait for a model to get a page.
+//! because many, or all, went at once or Git left a conflict in them, and files that wait for a model to get a page.
 
 use wenlan_types::responses::LinkedVaultEntry;
 use wenlan_types::sources::PAGE_WAITS_FOR_MODEL;
@@ -58,6 +58,15 @@ fn vault_lines(vault: &LinkedVaultEntry) -> String {
             kept.notes.join(", ")
         ));
     }
+    if let Some(waiting) = &vault.conflicts {
+        out.push_str(&format!(
+            "Linked vault {}: Git left a conflict in {}, so nothing is copied from there until you settle it. \
+             Keep the text you want and delete the lines with <<<<<<<, ======= and >>>>>>>.\n  {}\n",
+            vault.folder,
+            counted(waiting.notes.len(), "note", "notes"),
+            waiting.notes.join(", ")
+        ));
+    }
     out
 }
 
@@ -83,6 +92,7 @@ mod tests {
             "path": "/v", "folder": "travel",
             "kept_pages": {"notes": ["Japan.md", "Trips/Rome.md"], "since": 1},
             "kept_notes": {"notes": ["Oslo.md"], "since": 1},
+            "conflicts": {"notes": ["Bern.md"], "since": 1},
         }))
         .unwrap();
         assert_eq!(
@@ -90,7 +100,9 @@ mod tests {
             "Linked vault travel: kept 2 pages whose notes are gone from it, because many, or all, went at once. \
              Put the notes back in the folder, or delete the pages too.\n  Japan.md, Trips/Rome.md\n\
              Linked vault travel: kept 1 note whose page file is gone from Wenlan, because many, or all, went at once. \
-             Edit a note in the folder to bring its page back, or delete the note too.\n  Oslo.md\n"
+             Edit a note in the folder to bring its page back, or delete the note too.\n  Oslo.md\n\
+             Linked vault travel: Git left a conflict in 1 note, so nothing is copied from there until you settle it. \
+             Keep the text you want and delete the lines with <<<<<<<, ======= and >>>>>>>.\n  Bern.md\n"
         );
         assert_eq!(
             waiting_lines(&["/notes/a.md".into()]),

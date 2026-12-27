@@ -969,6 +969,9 @@ fn in_chat_key(beside: bool) -> &'static str {
 async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
     let beside = page_model_leaves_sentences(&get_json("/api/config").await?);
     let key = in_chat_key(beside);
+    if on {
+        println!("The pages these conversations check go to Anthropic or OpenAI.");
+    }
     let saved = put_json("/api/config", &serde_json::json!({ key: on })).await?;
     anyhow::ensure!(
         saved[key].as_bool() == Some(on),
@@ -979,7 +982,7 @@ async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
         if !on {
             "Off. Your Claude Code and Codex conversations no longer work on your pages by themselves."
         } else if beside {
-            "On. When a newer decision makes a sentence wrong, your next Claude Code or Codex conversation corrects it, just before it answers your first request. The pages it checks go to Anthropic or OpenAI."
+            "On. When a newer decision makes a sentence wrong, your next Claude Code or Codex conversation corrects it, just before it answers your first request."
         } else {
             "On. While automatic Steep does not update your pages, your next Claude Code or Codex conversation does, just before it answers your first request."
         }
@@ -996,7 +999,7 @@ fn in_chat_line(cfg: &serde_json::Value, waiting: Option<serde_json::Value>) -> 
         return "Sentences that a newer decision made wrong wait, because only Claude or Codex corrects them. `wenlan steep in-chat on` lets your next Claude Code or Codex conversation do it; the pages it checks then go to Anthropic or OpenAI.".into();
     }
     if on == Some(false) {
-        return "Your conversations do not work on your pages by themselves; turn that on with `wenlan steep in-chat on`.".into();
+        return "Your conversations do not work on your pages by themselves; turn that on with `wenlan steep in-chat on`. The pages they check then go to Anthropic or OpenAI.".into();
     }
     let count = |key: &str, one: &str| {
         let n = waiting.as_ref().map_or(0, |w| w[key].as_u64().unwrap_or(0));
@@ -1017,12 +1020,7 @@ fn in_chat_line(cfg: &serde_json::Value, waiting: Option<serde_json::Value>) -> 
         }
         Some(_) => format!("{} to check", waits.join(" and ")),
     };
-    let sent = if beside {
-        " The pages it checks go to Anthropic or OpenAI."
-    } else {
-        ""
-    };
-    format!("Your next Claude Code or Codex conversation corrects sentences that a newer decision made wrong ({waits}).{sent} Turn that off with `wenlan steep in-chat off`.")
+    format!("Your next Claude Code or Codex conversation corrects sentences that a newer decision made wrong ({waits}). The pages it checks go to Anthropic or OpenAI. Turn that off with `wenlan steep in-chat off`.")
 }
 
 async fn disable_enrichment() -> anyhow::Result<()> {

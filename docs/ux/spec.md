@@ -600,8 +600,9 @@ and wait for evidence that people need them.
   last night's steep with Replay, an AI's suggested note edit, the linked-vault
   question, the writing-pages line and the "how I work" line; when one of them
   waits for you, Activity's sidebar row carries a small amber dot. The notes a
-  linked vault kept because many went at once show there too, without a dot. The way
-  back to archived pages sits at the foot of the Docs folder tree.
+  linked vault kept because many went at once, and those Git left a conflict
+  in, show there too, without a dot, and on Home while it stays. The way back
+  to archived pages sits at the foot of the Docs folder tree.
   原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
 ## Sorting conversations into things

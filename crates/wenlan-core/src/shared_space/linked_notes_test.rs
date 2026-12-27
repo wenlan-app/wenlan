@@ -109,6 +109,29 @@ async fn a_note_the_library_brought_first_is_put_away_only_here() {
 }
 
 #[tokio::test]
+async fn a_page_the_person_locked_is_not_put_away_for_an_open_one() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    link(Some("brain"));
+    let on_a = vault_note(&a, "Launch in March.").await;
+    lib_settle(&a, &b, chosen.path()).await;
+    b.db.set_page_review_required(&on_a, true).await.unwrap();
+
+    let on_b = vault_note(&b, "Launch in March.").await;
+    lib_settle(&a, &b, chosen.path()).await;
+    let kept = b.page(&on_a).await.unwrap();
+    assert_eq!(
+        (kept.status.as_str(), kept.review_required),
+        ("active", true)
+    );
+
+    // With the vault's page locked too, one page is enough.
+    b.db.set_page_review_required(&on_b, true).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    assert_eq!(b.page(&on_a).await.unwrap().status, "archived");
+}
+
+#[tokio::test]
 async fn different_notes_at_one_path_are_both_kept() {
     let chosen = tempfile::tempdir().unwrap();
     let (a, b) = library_pair(chosen.path()).await;
