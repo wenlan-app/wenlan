@@ -57,13 +57,15 @@ done
 # an hour: one HTTP 503 there failed a build on 2026-12-26 in the 0.24.4 release and
 # again in PR #2074. It uses the copies in its cache folder when they are there (names
 # and addresses: tauri-bundler, bundle/linux/appimage/linuxdeploy.rs). If they can't be
-# fetched here either, Tauri still tries for itself.
+# fetched here either, Tauri still tries for itself. Five minutes at most in all, since
+# one caller only compiles and has 30 minutes.
 tools="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
 mkdir -p "$tools"
+stop_at=$((SECONDS + 180))
 while read -r name url; do
   [[ ! -s "$tools/$name" ]] || continue
-  if curl --proto '=https' --fail --silent --show-error --location --retry 6 --retry-all-errors \
-    --connect-timeout 20 --max-time 120 --output "$tools/$name.part" "$url"; then
+  if ((SECONDS < stop_at)) && curl --proto '=https' --fail --silent --show-error --location --retry 6 --retry-all-errors \
+    --retry-max-time 60 --connect-timeout 10 --max-time 45 --output "$tools/$name.part" "$url"; then
     chmod 755 "$tools/$name.part"
     mv "$tools/$name.part" "$tools/$name"
   else
