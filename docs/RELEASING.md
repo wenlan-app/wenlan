@@ -24,6 +24,20 @@ Config files:
 - `.github/workflows/release-please.yml` — revalidates successful main CI and creates a tag only for a receipt-validated Release PR merge; it never touches the Release PR branch
 - `.github/workflows/release.yml` — publishes the exact validated standalone archives on the receipt-derived `v*` tag; desktop app bundles still compile before signing and packaging
 
+## Small and big releases
+
+The maintainer agreed to this on 2026-12-27. Every release passes the same checks, whatever its size; a big one passes more.
+
+| | Small, such as 0.24.5 | Big, such as 0.25.0 |
+|---|---|---|
+| What is in it | Fixes and small improvements | One finished feature people would notice, such as GitHub sign-in and sync |
+| Checks | All tests pass, [no promise got worse](#the-release-stop) than in the last version, and the published app installs and opens | The same, and the feature is tried start to finish on a real Mac and a real Windows PC, the maintainer tries it, and the website and release notes are ready |
+| The maintainer approves | A short list of what changed | The feature after trying it, and the list |
+
+- Ship a small release whenever it is ready. Never hold fixes for a big one: the unfinished feature stays switched off and the fixes go out.
+- Agreeing to this standard approved no version. Each release still waits for the maintainer's own yes.
+- A release goes up by the last number by itself. A big one needs the [version-steering](#version-steering-policy) change first.
+
 ## Before the Release PR
 
 A release takes what is on `main`. Merging stays open while it is prepared; the time to a release is spent waiting, so do these side by side:
