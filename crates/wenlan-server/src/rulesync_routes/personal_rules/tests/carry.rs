@@ -139,6 +139,39 @@ fn ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused() {
     );
 }
 
+/// A label above it or a qualifier below it gives a rule its meaning too.
+#[test]
+fn ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning() {
+    let two = |start: &str, first: &str, second: &str| {
+        let f = adopted_fixture();
+        apply(&f, &wait(&f, "setup", start)).unwrap();
+        let one = wait(&f, "claude-code", first);
+        let two = wait(&f, "codex", second);
+        apply(&f, &one).unwrap();
+        apply(&f, &two).expect_err(second);
+        assert_eq!(shared(&f), first);
+    };
+    for (was, now) in [
+        ("Staging:\n", "Production:\n"),
+        ("**Staging**\n\nRules:\n", "**Production**\n\nRules:\n"),
+        ("Staging\n---\n", "Production\n---\n"),
+        ("Staging only.\n\n", ""),
+    ] {
+        let rules = |above: &str, more: &str| format!("# Code\n{above}- Four.\n- Five.\n{more}");
+        two(&rules(was, ""), &rules(now, ""), &rules(was, "- Seven.\n"));
+    }
+    two(
+        "- Deploy.\n- Log.\n",
+        "- Deploy.\nOnly after review.\n- Log.\n",
+        "- Deploy.\n- Force push.\n- Log.\n",
+    );
+    two(
+        "- Test.\n- Deploy.\n- Log.\n",
+        "- Test.\n- Deploy.\nOnly after review.\n- Log.\n",
+        "- Test.\n- Log.\n",
+    );
+}
+
 /// The rule someone else just added must not end up under another parent.
 #[test]
 fn ux_skill_36_a_rule_added_since_never_moves_under_another_parent() {

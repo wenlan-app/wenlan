@@ -126,6 +126,50 @@ fn does_the_same(shown: &PersonalRulePlanChange, now: &PersonalRulePlanChange) -
         && keeps_places(&now.before, &now.after)
         && under_the_same(&gone, &shown.before, &now.before)
         && under_the_same(&put_in, &shown.after, &now.after)
+        && gone
+            .iter()
+            .all(|line| reads_the_same(line, &shown.before, &now.before))
+        && put_in
+            .iter()
+            .all(|line| reads_the_same(line, &shown.after, &now.after))
+}
+
+/// Nothing around `line` that could give it another meaning changed: every
+/// line above it that is not a list item ("Staging:", "**Staging**") is as it
+/// was shown, and no new line below it could belong to the line above.
+fn reads_the_same(line: &str, shown: &str, now: &str) -> bool {
+    let context = |text| {
+        lines(text)
+            .into_iter()
+            .take_while(|other| *other != line)
+            .filter(|other| !is_list_item(other))
+            .collect::<Vec<_>>()
+    };
+    let below = |text| {
+        lines(text)
+            .into_iter()
+            .skip_while(|other| *other != line)
+            .nth(1)
+    };
+    let depth = |line: &str| line.len() - line.trim_start().len();
+    context(shown) == context(now)
+        && match below(now) {
+            next if next == below(shown) => true,
+            None => true,
+            Some(next) => {
+                next.starts_with('#') || (is_list_item(next) && depth(next) <= depth(line))
+            }
+        }
+}
+
+fn is_list_item(line: &str) -> bool {
+    let line = line.trim_start();
+    let after_number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    ["- ", "* ", "+ "]
+        .iter()
+        .any(|bullet| line.starts_with(bullet))
+        || after_number.len() < line.len()
+            && (after_number.starts_with(". ") || after_number.starts_with(") "))
 }
 
 /// Every one of `changed` sits under the same headings, list opening and
