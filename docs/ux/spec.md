@@ -1417,6 +1417,8 @@ and wait for evidence that people need them.
   `ux_chat_23_closing_the_box_asks_nothing_more`,
   `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
   `ux_chat_23_a_change_that_no_longer_fits_says_so`,
+  `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting`,
   `ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text`,
   `ux_chat_23_a_skill_the_box_cannot_show_is_listed_without_its_files` and
   `ux_chat_23_without_the_box_waiting_changes_are_counted`.

@@ -868,7 +868,7 @@ async fn ux_chat_23_closing_the_box_asks_nothing_more() {
     assert_eq!(shown.len(), 1);
     let said = text_of(&reply);
     assert!(
-        said.contains("2 changes still wait for the person's yes."),
+        said.contains("3 changes still wait for the person's yes."),
         "{said}"
     );
     daemon.verify().await;
@@ -943,6 +943,57 @@ async fn ux_chat_23_without_the_box_waiting_changes_are_counted() {
     let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
     let said = text_of(&client.call_tool(ASK_TOOL_NAME, json!({})).await);
     assert!(said.starts_with("1 change still waits"), "{said}");
+    assert!(!said.contains("Ask again"), "no box would open: {said}");
+}
+
+/// A skill list that fails is told, never read as nothing waiting; so is a
+/// review list that fails after a yes went through.
+#[tokio::test]
+async fn ux_chat_23_what_could_not_be_checked_is_said() {
+    let daemon = daemon_with_proposed_change(1).await;
+    for failing in [SKILL_WAITING, "/api/rules/review/ai-tool/waiting"] {
+        Mock::given(method("GET"))
+            .and(path(failing))
+            .respond_with(ResponseTemplate::new(422).set_body_json(json!({"error": "no"})))
+            .mount(&daemon)
+            .await;
+    }
+    let decline = json!({"action": "decline"});
+    let (reply, _) = go_through_waiting(&daemon, json!({}), vec![decline, yes()]).await;
+    assert!(!is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(said.contains("2 of 2: Changed."), "{said}");
+    assert!(said.contains("could not check whether a skill"), "{said}");
+    assert!(
+        said.contains("could not check whether a rule review"),
+        "{said}"
+    );
+    assert!(!said.contains("nothing changed"), "{said}");
+    daemon.verify().await;
+}
+
+/// Answered in the app while an earlier box was open.
+#[tokio::test]
+async fn ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting() {
+    let daemon = MockServer::start().await;
+    let change = json!([{
+        "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+        "tools": ["Codex"], "fingerprint": FINGERPRINT, "kind": "change",
+        "changes": proposed_plan_body()["changes"],
+    }]);
+    for (body, times) in [(change, 1), (json!([]), 9)] {
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(times)
+            .mount(&daemon)
+            .await;
+    }
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![]).await;
+    assert!(shown.is_empty());
+    let said = text_of(&reply);
+    assert!(said.contains("no longer waiting here"), "{said}");
+    assert!(!said.contains("still waits"), "{said}");
 }
 
 #[tokio::test]

@@ -85,6 +85,12 @@ const GONE: &str =
      `wenlan rules review` in a terminal.";
 const CHANGED: &str =
     "The change waiting is not the one that was shown. Ask again to see the current one.";
+const SKILLS_UNCHECKED: &str =
+    "Wenlan could not check whether a skill is waiting here. Check the Skills screen in the \
+     Wenlan app, or run `wenlan skills review` in a terminal.";
+const REVIEWS_UNCHECKED: &str =
+    "Wenlan could not check whether a rule review is waiting. Check the Rules screen in the \
+     Wenlan app, or run `wenlan rules review` in a terminal.";
 const OUT_OF_DATE: &str =
     "Your rules changed since this was proposed, so it no longer fits and nothing changed. It is \
      off the list. If it is still wanted, propose it again.";
@@ -380,15 +386,24 @@ const CHOOSE_NO: &str = "Not now";
 /// What waits for the person, as `ask_to_sync_rules` goes through it.
 enum Waiting<'a> {
     Offer(&'a AiToolWaitingPlan),
-    Change(&'a str),
-    Skill(&'a str),
+    Change(&'a AiToolWaitingPlan),
+    Skill(&'a AiToolWaitingSkill),
 }
 
 impl Waiting<'_> {
     fn id(&self) -> &str {
         match self {
-            Waiting::Offer(plan) => &plan.id,
-            Waiting::Change(id) | Waiting::Skill(id) => id,
+            Waiting::Offer(plan) | Waiting::Change(plan) => &plan.id,
+            Waiting::Skill(skill) => &skill.id,
+        }
+    }
+
+    /// Whether the question box can show it whole.
+    fn fits_the_box(&self) -> bool {
+        match self {
+            Waiting::Offer(_) => true,
+            Waiting::Change(plan) => change_question(plan).is_some(),
+            Waiting::Skill(skill) => skill_question(skill).is_some(),
         }
     }
 }
@@ -397,6 +412,8 @@ impl Waiting<'_> {
 struct Told {
     words: String,
     refused: bool,
+    /// It stays waiting for the person.
+    waits: bool,
     /// The person is not answering now, so no further box comes up.
     stops: bool,
 }
@@ -425,6 +442,15 @@ fn cannot_ask_here(count: usize) -> String {
     )
 }
 
+/// For an AI tool with no question box: asking again would open none.
+fn waits_in_wenlan(count: usize) -> String {
+    format!(
+        "{} for the person's yes. {ONLY_YOU} Answer on the Rules screen in the Wenlan app or in \
+         a terminal with `wenlan rules review`.",
+        waits(count)
+    )
+}
+
 /// How the question box about one waiting change ended.
 enum Asked {
     Done(&'static str),
@@ -449,10 +475,12 @@ impl Asked {
     fn told(self) -> Told {
         let refused = matches!(self, Asked::Refused(_));
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
+        let waits = stops || matches!(self, Asked::LeftWaiting);
         let (Ok(words) | Err(words)) = self.said();
         Told {
             words: words.to_string(),
             refused,
+            waits,
             stops,
         }
     }
@@ -657,13 +685,17 @@ impl WenlanMcpServer {
         self.ask_skill_in_box(peer, id, None).await.map(Asked::said)
     }
 
-    /// The skills an AI tool proposed that the question box can ask about.
-    /// None from a daemon that can't list them.
-    async fn waiting_skills(&self) -> Vec<AiToolWaitingSkill> {
-        self.client
+    /// The waiting skills an AI tool proposed. None from a daemon from before
+    /// this route.
+    async fn waiting_skills(&self) -> Result<Vec<AiToolWaitingSkill>, WenlanError> {
+        match self
+            .client
             .get_with_header(SKILL_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
             .await
-            .unwrap_or_default()
+        {
+            Err(WenlanError::Api { status: 404, .. }) => Ok(Vec::new()),
+            skills => skills,
+        }
     }
 
     async fn ask_skill_in_box(
@@ -678,6 +710,7 @@ impl WenlanMcpServer {
         let skill = self
             .waiting_skills()
             .await
+            .ok()?
             .into_iter()
             .find(|skill| skill.id == id)?;
         let opens = turn.map(Turn::opens).unwrap_or_default();
@@ -749,70 +782,79 @@ impl WenlanMcpServer {
             .iter()
             .filter(|plan| plan.kind == AiToolPlanKind::SyncOffer && reaches_a_tool(plan))
             .max_by_key(|plan| plan.expires_at);
-        if !self.host_prompt_reaches_the_person(peer) {
-            return match offer {
-                Some(offer) if params.id.as_ref().is_none_or(|id| *id == offer.id) => {
-                    self.offer_not_asked(peer, offer)
-                }
-                _ => self.changes_not_asked(&plans).await,
-            };
-        }
-
+        let (skills, unchecked) = match self.waiting_skills().await {
+            Ok(skills) => (skills, false),
+            Err(_) => (Vec::new(), true),
+        };
         let mut waiting: Vec<Waiting> = offer.into_iter().map(Waiting::Offer).collect();
         waiting.extend(
             plans
                 .iter()
                 .filter(|plan| plan.kind == AiToolPlanKind::Change)
-                .map(|plan| Waiting::Change(&plan.id)),
+                .map(Waiting::Change),
         );
-        let skills = self.waiting_skills().await;
-        waiting.extend(skills.iter().map(|skill| Waiting::Skill(&skill.id)));
+        waiting.extend(skills.iter().map(Waiting::Skill));
         if let Some(id) = &params.id {
             waiting.retain(|one| one.id() == id);
             if waiting.is_empty() {
-                return Ok(refusal(GONE));
+                return Ok(refusal(if unchecked { SKILLS_UNCHECKED } else { GONE }));
             }
         }
+        let unchecked = unchecked && params.id.is_none();
+        let with_reviews = params.id.is_none();
+        if !self.host_prompt_reaches_the_person(peer) {
+            return self
+                .nobody_asked(peer, &waiting, unchecked, with_reviews)
+                .await;
+        }
 
-        let total = waiting.len();
-        let (mut said, mut unasked, mut any_done) = (Vec::new(), 0, false);
-        for (at, one) in waiting.iter().enumerate() {
+        let (askable, unshown): (Vec<_>, Vec<_>) =
+            waiting.into_iter().partition(Waiting::fits_the_box);
+        let total = askable.len();
+        let mut open = total + unshown.len();
+        let (mut said, mut any_done, mut any_refused) = (Vec::new(), false, false);
+        for (at, one) in askable.iter().enumerate() {
             let turn = Turn { nth: at + 1, total };
             let asked = match one {
                 Waiting::Offer(offer) => Some(self.ask_offer(peer, offer, &turn).await),
-                Waiting::Change(id) => self
-                    .ask_change_in_box(peer, id, Some(&turn))
+                Waiting::Change(plan) => self
+                    .ask_change_in_box(peer, &plan.id, Some(&turn))
                     .await
-                    .map(|asked| asked.told()),
-                Waiting::Skill(id) => self
-                    .ask_skill_in_box(peer, id, Some(&turn))
+                    .map(Asked::told),
+                Waiting::Skill(skill) => self
+                    .ask_skill_in_box(peer, &skill.id, Some(&turn))
                     .await
-                    .map(|asked| asked.told()),
+                    .map(Asked::told),
             };
-            let Some(told) = asked else {
-                unasked += 1;
-                continue;
-            };
+            // Answered elsewhere, or expired, while an earlier box was open.
+            let told = asked.unwrap_or_else(|| Asked::Refused(GONE).told());
             any_done |= !told.refused;
+            any_refused |= told.refused;
+            if !told.waits {
+                open -= 1;
+            }
             said.push(if total == 1 {
                 told.words
             } else {
                 format!("{} of {total}: {}", at + 1, told.words)
             });
             if told.stops {
-                unasked += total - at - 1;
-                if unasked > 0 {
-                    said.push(still_waiting(unasked));
+                if open > 1 {
+                    said.push(still_waiting(open));
                 }
                 return Ok(text(&said.join("\n")));
             }
         }
-        if unasked > 0 {
-            said.push(cannot_ask_here(unasked));
+        if !unshown.is_empty() {
+            said.push(cannot_ask_here(unshown.len()));
         }
-        if params.id.is_none() {
+        if unchecked {
+            said.push(SKILLS_UNCHECKED.to_string());
+        }
+        if with_reviews {
             if let Some((words, refused)) = self.ask_first_review(peer).await {
                 any_done |= !refused;
+                any_refused |= refused;
                 said.push(words);
             }
         }
@@ -820,10 +862,10 @@ impl WenlanMcpServer {
             return Ok(text(NOTHING_WAITING));
         }
         let said = said.join("\n");
-        Ok(if any_done || unasked > 0 {
-            text(&said)
-        } else {
+        Ok(if any_refused && !any_done {
             refusal(&said)
+        } else {
+            text(&said)
         })
     }
 
@@ -846,6 +888,7 @@ impl WenlanMcpServer {
         Told {
             words,
             refused,
+            waits: answer != Some(HostAnswer::Accept),
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),
         }
     }
@@ -856,7 +899,7 @@ impl WenlanMcpServer {
         let waiting = match self.waiting_reviews().await {
             Ok(waiting) if waiting.count == 0 => return None,
             Ok(waiting) => waiting,
-            Err(_) => return Some((NOT_REACHED.to_string(), true)),
+            Err(_) => return Some((REVIEWS_UNCHECKED.to_string(), true)),
         };
         let card = match waiting.cards.first() {
             Some(card) if waiting.first_askable => card,
@@ -909,24 +952,35 @@ impl WenlanMcpServer {
     }
 
     /// Without the box, say what waits and where the person answers it.
-    async fn changes_not_asked(
+    async fn nobody_asked(
         &self,
-        plans: &[AiToolWaitingPlan],
+        peer: &Peer<RoleServer>,
+        waiting: &[Waiting<'_>],
+        unchecked: bool,
+        with_reviews: bool,
     ) -> Result<CallToolResult, McpError> {
+        let offer = waiting.iter().find_map(|one| match one {
+            Waiting::Offer(offer) => Some(*offer),
+            _ => None,
+        });
         let mut said = Vec::new();
-        let changes = plans
-            .iter()
-            .filter(|plan| plan.kind == AiToolPlanKind::Change)
-            .count()
-            + self.waiting_skills().await.len();
+        let changes = waiting.len() - usize::from(offer.is_some());
         if changes > 0 {
-            said.push(still_waiting(changes));
+            said.push(waits_in_wenlan(changes));
         }
-        match self.waiting_reviews().await {
-            Ok(waiting) if waiting.count > 0 => said.push(review_not_asked(&waiting)),
-            Ok(_) => {}
-            Err(_) if said.is_empty() => return Ok(refusal(NOT_REACHED)),
-            Err(_) => {}
+        if unchecked {
+            said.push(SKILLS_UNCHECKED.to_string());
+        }
+        if let Some(offer) = offer {
+            return self.offer_not_asked(peer, offer, said);
+        }
+        if with_reviews {
+            match self.waiting_reviews().await {
+                Ok(reviews) if reviews.count > 0 => said.push(review_not_asked(&reviews)),
+                Ok(_) => {}
+                Err(_) if said.is_empty() => return Ok(refusal(NOT_REACHED)),
+                Err(_) => said.push(REVIEWS_UNCHECKED.to_string()),
+            }
         }
         if said.is_empty() {
             said.push(NOTHING_WAITING.to_string());
@@ -938,6 +992,7 @@ impl WenlanMcpServer {
         &self,
         peer: &Peer<RoleServer>,
         offer: &AiToolWaitingPlan,
+        others: Vec<String>,
     ) -> Result<CallToolResult, McpError> {
         let question = question(offer, &self.this_tool_name(peer));
         // Over the web the in-tool card is shown and asks the person itself.
@@ -946,7 +1001,9 @@ impl WenlanMcpServer {
         } else {
             NOT_ASKED_YET
         };
-        let mut result = text(&format!("{question} {ONLY_YOU} {said}"));
+        let mut lines = vec![format!("{question} {ONLY_YOU} {said}")];
+        lines.extend(others);
+        let mut result = text(&lines.join("\n"));
         crate::updated::attach_waiting_plan(
             &mut result,
             WaitingPlanQuestion {
