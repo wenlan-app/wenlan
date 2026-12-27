@@ -54,28 +54,37 @@ async function look(page) {
   });
 }
 
-// Waits until the main area shows no loading line for a moment, and throws if it never
-// stops: a screen still loading was not looked at. Every loading line in the app starts with
-// one of these words. After one full wait the same screen gets a short one, so a screen that
-// never finishes cannot use up the night.
+// Waits until the main area is no longer loading or busy for a moment, and throws if that
+// never comes: a screen still loading was not looked at. Skills can load with no line that
+// says so, so it also needs a tile or a line in their place. All waits share ten minutes, and
+// a screen that ran out once gets a short wait, so a slow library cannot use up the night.
 const stuck = new Set();
+let patience = 600000;
 async function settled(page, what) {
-  const end = Date.now() + (stuck.has(what) ? 3000 : 60000);
+  const start = Date.now();
+  const most = stuck.has(what) || patience <= 0 ? 3000 : 60000;
   for (let calm = 0; calm < 3;) {
-    if (Date.now() > end) {
+    if (Date.now() - start > most) {
       stuck.add(what);
+      patience -= Date.now() - start;
       throw new Error("still loading");
     }
     await page.waitForTimeout(200);
-    const line = await page.evaluate(() => [...(document.querySelector("main") || document.body)
-      .querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
-      if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
-      const text = (e.innerText || "").trim();
-      return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text)
-        || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
-    }));
-    calm = line ? 0 : calm + 1;
+    const waiting = await page.evaluate((skills) => {
+      const main = document.querySelector("main") || document.body;
+      if (main.querySelector(".section-list[aria-busy=true]")) return true;
+      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .section-list-state")
+        && !/No skills yet/.test(main.innerText || "")) return true;
+      return [...main.querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
+        if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
+        const text = (e.innerText || "").trim();
+        return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text) || /^Wenlan is (still )?busy\. /.test(text)
+          || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
+      });
+    }, what === "Skills");
+    calm = waiting ? 0 : calm + 1;
   }
+  patience -= Date.now() - start;
 }
 
 // Opens a screen from the sidebar and waits until it is really there: its row is
