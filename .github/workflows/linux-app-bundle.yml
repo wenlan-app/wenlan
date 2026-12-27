@@ -16,6 +16,8 @@ on:
       - '.github/workflows/release.yml'
       - 'app/**'
       - '!app/eval/**'
+      - '!app/public/**'
+      - '!app/e2e/**'
       - 'crates/**/Cargo.toml'
       - 'crates/**/build.rs'
       - 'rust-toolchain.toml'

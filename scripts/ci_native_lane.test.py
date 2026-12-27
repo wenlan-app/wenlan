@@ -20,11 +20,11 @@ class NativeLaneTests(unittest.TestCase):
             ".github/workflows/ci.yml",
             "src/components/Home.tsx",
             "src/web/main.tsx",
-            "e2e/page-canvas-drag.spec.ts",
+            "app/e2e/page-canvas-drag.spec.ts",
             "tooling/preview/main.tsx",
             "tooling/review/tauri-core.ts",
             "tooling/tsconfig.tools.json",
-            "public/fonts/x.woff2",
+            "app/public/fonts/x.woff2",
             "vite.config.ts",
             "tsconfig.json",
         ]:

@@ -164,7 +164,7 @@ acceptance checklist.
 - MCP: `read_source` tests plus the full MCP library/tool-surface suite.
 - Frontend: source selection, Zotero import, PDF links, review adjustment and
   immutable-version export tests; TypeScript and localization checks.
-- Renderer: `E2E_PORT=14336 pnpm exec playwright test e2e/pdf-reader.spec.ts`.
+- Renderer: `E2E_PORT=14336 pnpm exec playwright test app/e2e/pdf-reader.spec.ts`.
   This uses a repository public-paper fixture and bundled PDF.js without remote
   asset requests; it checks search, navigation, zoom and reading-position restore.
 - Live browser preview: set `WENLAN_PREVIEW_SOURCE_WRITES=1` and explicitly set

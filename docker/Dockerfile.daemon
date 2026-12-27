@@ -26,8 +26,8 @@ RUN pnpm install --frozen-lockfile
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY tooling ./tooling
 COPY src ./src
-COPY public ./public
-COPY e2e ./e2e
+COPY app/public ./app/public
+COPY app/e2e ./app/e2e
 RUN pnpm build:web
 
 # wenlan-server links the GNU OpenMP runtime for its CPU inference path, so it

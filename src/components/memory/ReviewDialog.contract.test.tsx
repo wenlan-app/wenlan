@@ -7,7 +7,7 @@ import { i18n } from "../../i18n";
 import * as api from "../../lib/tauri";
 import ReviewDialog, { reviewApproveBlocked, reviewKindLabel, useReviewItemSummary } from "./ReviewDialog";
 import { reviewItemId, type ReviewItem } from "./useReviewQueue";
-import { createSpacesNavigationFixture } from "../../../e2e/fixtures/spacesNavigation";
+import { createSpacesNavigationFixture } from "../../../app/e2e/fixtures/spacesNavigation";
 
 vi.mock("../../lib/tauri", async (original) => ({
   ...(await original<typeof import("../../lib/tauri")>()),
