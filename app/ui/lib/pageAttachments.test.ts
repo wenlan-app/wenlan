@@ -43,6 +43,7 @@ describe("page attachments", () => {
     expect(soundName("Lake at dusk", "lake-a2225f82a8.mp3")).toBe("Lake at dusk");
     expect(soundName("", "lake-a2225f82a8.mp3")).toBe("lake");
     expect(soundName("Rain_on-roof.wav", "sounds/Rain_on-roof.wav")).toBe("Rain on roof");
+    expect(soundName("", "voice-1766800000.m4a")).toBe("voice 1766800000");
   });
 
   it("names pasted files so the daemon accepts them", () => {

@@ -141,14 +141,18 @@ fn content_matches(extension: &str, head: &[u8]) -> bool {
                 && head.len() >= 8
                 && matches!(&head[4..8], b"moov" | b"wide" | b"mdat" | b"free"))
         }
-        // An MPEG frame starts with eleven set bits, then its layer: 0 is AAC.
+        // An MPEG frame starts with eleven set bits; two bits on, its layer is
+        // 0 for AAC, 1 for layer three and 2 for layer two.
         "mp3" | "aac" => {
             let layer = head
                 .first_chunk::<2>()
                 .filter(|start| start[0] == 0xFF && start[1] & 0xE0 == 0xE0)
                 .map(|start| start[1] >> 1 & 0b11);
             head.starts_with(b"ID3")
-                || layer.is_some_and(|layer| (layer == 0) == (extension == "aac"))
+                || match extension {
+                    "mp3" => matches!(layer, Some(1 | 2)),
+                    _ => layer == Some(0),
+                }
         }
         "wav" => head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WAVE",
         "flac" => head.starts_with(b"fLaC") || head.starts_with(b"ID3"),
@@ -387,6 +391,7 @@ mod tests {
         }
         for (name, bytes) in [
             ("page.mp3", b"<html>not a sound".as_slice()),
+            ("utf16.mp3", b"\xFF\xFEh\0i\0"),
             ("aac.mp3", &[0xFF, 0xF1, 0x50, 0x80]),
             ("picture.wav", b"RIFF\x24\0\0\0WEBPVP8 "),
         ] {

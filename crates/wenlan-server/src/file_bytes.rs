@@ -77,7 +77,7 @@ async fn receive(
 
 /// POST /api/attachments/upload?name=
 ///
-/// `POST /api/attachments` for bytes: checks that they are a real image or
+/// `POST /api/attachments` for bytes: checks that they are a real image, sound or
 /// video and keeps them in the pages folder's `_attachments/`.
 pub async fn handle_upload_attachment(
     State(state): State<SharedState>,

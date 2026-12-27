@@ -101,7 +101,7 @@ export function attachmentKind(name: string): AttachmentKind | null {
 export function soundName(alt: string, file: string): string {
   const base = file.split("/").pop() ?? file;
   if (alt && alt !== base) return alt;
-  return base.replace(/\.[^.]*$/, "").replace(/-[0-9a-f]{10}$/, "").replace(/[-_]+/g, " ").trim() || base;
+  return base.replace(/\.[^.]*$/, "").replace(/-(?=\d*[a-f])[0-9a-f]{10}$/, "").replace(/[-_]+/g, " ").trim() || base;
 }
 
 /** The webview URL for an `_attachments/` link, or null when it is not one. */

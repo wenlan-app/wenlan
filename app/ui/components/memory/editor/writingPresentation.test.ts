@@ -491,7 +491,9 @@ describe("writingPresentation", () => {
     expect(sound).toHaveAttribute("aria-label", "Lake");
     expect(sound.controls).toBe(true);
     sound.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    expect(view.contentDOM.querySelector("audio")).not.toBeNull();
+    sound.click();
+    expect(view.state.selection.main.head).toBe(source.length);
+    expect(view.contentDOM.querySelector(".cm-writing-media-source")).toBeNull();
     expect(view.state.doc.toString()).toBe(source);
     resetAttachmentsDirForTest(null);
   });

@@ -155,6 +155,15 @@
 .content-renderer .page-attachment-audio { margin: 0.75em 0; }
 .page-attachment-audio audio { width: 100%; }
 
+.content-renderer .material-card__cover .page-attachment-audio {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 16px 12px 0;
+}
+
+.material-card__cover .page-attachment-audio audio { height: 38px; }
+
 /* The card's own title names it. */
 .material-card__cover .page-attachment-audio > span { display: none; }
 

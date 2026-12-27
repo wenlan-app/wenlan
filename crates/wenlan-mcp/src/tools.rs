@@ -2107,7 +2107,7 @@ pub struct ProposeNoteChangeParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AttachFileParams {
     #[schemars(
-        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) or video (mp4, m4v, mov, webm) on this computer."
+        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) video (mp4, m4v, mov, webm) or sound (mp3, m4a, wav, flac, ogg, aac) on this computer."
     )]
     pub path: String,
     #[schemars(
@@ -2767,7 +2767,7 @@ fn attach_file_refusal(code: &str) -> String {
         "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic), videos (mp4, m4v, mov, webm) and sounds (mp3, m4a, wav, flac, ogg, aac) can be attached",
         "attachment_content_mismatch" => "the file's contents are not the image, video or sound its name says",
         "attachment_not_found" => "no file at that path",
-        "attachment_too_large" => "the file is too large (images up to 50 MB, videos up to 2 GB)",
+        "attachment_too_large" => "the file is too large (images up to 50 MB, videos and sounds up to 2 GB)",
         "attachment_empty" => "the file is empty",
         "attachment_not_a_file" => "the path is not a file",
         "attachment_path_not_absolute" => "the path must be absolute",
