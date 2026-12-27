@@ -38,6 +38,9 @@ pub enum PageToolAction {
         /// One-sentence summary.
         #[arg(long)]
         summary: Option<String>,
+        /// Add a saved source an existing page relies on, by its id (a saved link's id is its address). Repeat for more.
+        #[arg(long = "source", value_name = "ID", requires = "page")]
+        sources: Vec<String>,
     },
     /// Change a page's title; links to it follow (the rename_page tool).
     Rename {
@@ -370,6 +373,18 @@ fn text_input(file: Option<&PathBuf>) -> Result<String> {
     Ok(text)
 }
 
+/// The page's sources with the new ones after them, so `[n]` numbers in its
+/// text keep their meaning.
+fn with_sources(current: Option<&Vec<Value>>, added: Vec<String>) -> Value {
+    let mut sources = current.cloned().unwrap_or_default();
+    for source in added.into_iter().map(Value::from) {
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    Value::Array(sources)
+}
+
 /// One line for a person from the write_page tool's reply, which is written
 /// for an AI tool (an id and `key: value` lines). A reply in any other shape
 /// is shown as it is.
@@ -589,7 +604,19 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
             {
                 continue;
             }
-            out.push_str(&format!("\nWarning: {}", super::skills::one_line(warning)));
+            // Name the terminal's own way to add a source, not the AI tool's.
+            let warning = match warning.split_once(" If the page relies on them, ") {
+                Some((links, how)) => {
+                    let when = if how.starts_with("wait until") {
+                        "To add one once this text is accepted"
+                    } else {
+                        "To add one"
+                    };
+                    format!("{links} {when}, write this page again with --source and its id.")
+                }
+                None => warning.to_owned(),
+            };
+            out.push_str(&format!("\nWarning: {}", super::skills::one_line(&warning)));
         } else if let Some(n) = line.strip_prefix("sentence_proposals: ").and_then(count) {
             out.push_str(&format!("\nSentence changes waiting for your OK: {n}."));
         } else if let Some(n) = line.strip_prefix("edits_not_applied: ").and_then(count) {
@@ -639,6 +666,7 @@ pub fn run_pages(
             title,
             file,
             summary,
+            sources,
         } => {
             let content = text_input(file.as_ref())?;
             let mut arguments = json!({ "content": content });
@@ -655,10 +683,10 @@ pub fn run_pages(
                     arguments["page_id"] = json!(id);
                     arguments["expected_version"] = json!(version_of(&current)?);
                     // A page built from sources refuses a write that drops them.
-                    arguments["source_memory_ids"] = current
-                        .get("source_memory_ids")
-                        .cloned()
-                        .unwrap_or_else(|| json!([]));
+                    arguments["source_memory_ids"] = with_sources(
+                        current.get("source_memory_ids").and_then(Value::as_array),
+                        sources,
+                    );
                 }
                 None => {
                     let title = title.ok_or_else(|| anyhow!("A new page needs --title."))?;
@@ -1838,6 +1866,22 @@ pub(crate) mod tests {
         assert_eq!(
             write_receipt(text, None),
             "Nothing changed yet.\nChanges not applied: 1. Your sentences were kept.\n- kept \"old\"; you wanted \"new\". Waiting for your OK."
+        );
+    }
+
+    #[test]
+    fn a_link_left_out_of_the_sources_is_named_with_the_flag_that_adds_it() {
+        let text = "Created page page_1\nspace: Films\nwarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). If the page relies on them, write it again with those ids in source_memory_ids. A [n] in the text then means the n-th id.";
+        assert_eq!(
+            write_receipt(text, None),
+            "Created the page in Films.\nWarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). To add one, write this page again with --source and its id."
+        );
+        assert_eq!(
+            with_sources(
+                Some(&vec![json!("mem_a")]),
+                vec!["mem_b".into(), "mem_a".into()]
+            ),
+            json!(["mem_a", "mem_b"])
         );
     }
 

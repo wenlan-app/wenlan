@@ -317,6 +317,11 @@ class PageTest(unittest.TestCase):
         self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))
         self.assertEqual(pc.release_mark(["keys"], ["asks"], "v1.0.0"),
                          (False, "1 worse: keys; 1 not checked: asks since v1.0.0"))
+        self.assertEqual(pc.release_mark([], [], "v1.0.0", screens=False),
+                         (True, "nothing worse (no screen looked at) since v1.0.0"))
+        run = {"journeys": {"keys": {"status": pc.TRUE}, "web_back_once": {"status": pc.UNCHECKED}}}
+        self.assertFalse(pc.screens_seen([run]))
+        self.assertTrue(pc.screens_seen([run, {"journeys": {"web_back_once": {"status": pc.PARTLY}}}]))
         many = ["a-long-line-id-%d" % i for i in range(12)]
         texts = {pc.release_mark(many[:11] + [x], [], "v1.0.0")[1] for x in many[10:]}
         self.assertEqual(len(texts), 2)
