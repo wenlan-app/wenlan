@@ -1341,3 +1341,30 @@ the same authority class, namespace and storage contract. Do not delete storage
 or forward new authenticated requests through the old unauthenticated service
 as an outage workaround. A code rollback does not restore KV or authority data.
 See [Cloudflare rollback limits](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/#bindings).
+
+## The Wenlan account
+
+`src/account/` is a second Worker, `wenlan-account`, with its own database. It
+is here to share this folder's tools and tests, and shares no data with the
+relay. It knows how a person signs in, where they keep their library, and which
+computers they use. It never gets a page, a memory, a rule, or a key to the
+person's files. **It is not live**: deploying it needs the maintainer's yes.
+
+| Call | Does |
+|---|---|
+| `POST /v1/sign-in` | takes a GitHub token once, asks GitHub whose it is, and answers with a session for this computer |
+| `GET /v1/account` | the sign-ins, the library's place and the computers |
+| `POST /v1/identities`, `DELETE /v1/identities/{provider}` | adds or removes a way to sign in, never the last one |
+| `PUT /v1/library` | where the library is, such as `github:alex/wenlan` |
+| `DELETE /v1/devices/{id}`, `POST /v1/sign-out` | signs another computer or this one out |
+| `DELETE /v1/account` | deletes all it knows about the person |
+
+A GitHub token is used for one question and not kept. Of a session, only its
+hash is kept; it ends after 180 days without use. Two sign-ins are never joined
+because they share an email address.
+
+Going live, each step with the maintainer's yes: make the database
+(`wrangler d1 create wenlan-accounts`) and put its id in
+`wrangler.account.toml`, apply `migrations/account`, save the GitHub app's
+client secret with `wrangler secret put GITHUB_CLIENT_SECRET`, then deploy with
+`--config wrangler.account.toml`.

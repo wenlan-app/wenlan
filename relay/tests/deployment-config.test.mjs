@@ -90,6 +90,23 @@ for (const expected of runtimeConfigs) {
   });
 }
 
+test('the account shares nothing with the relay and logs no request', () => {
+  const { parsed, rawConfig } = loadConfig('wrangler.account.toml');
+  assert.equal(parsed.name, 'wenlan-account');
+  assert.equal(parsed.main, 'src/account/worker.ts');
+  assert.deepEqual(parsed.routes, [{ pattern: 'account.wenlan.app', custom_domain: true }]);
+  assert.equal(parsed.workers_dev, false);
+  assert.equal(parsed.preview_urls, false);
+  assert.deepEqual(parsed.services, []);
+  assert.deepEqual(parsed.kv_namespaces, []);
+  assert.deepEqual(parsed.durable_objects?.bindings ?? [], []);
+  assert.deepEqual(parsed.d1_databases.map(({ binding }) => binding), ['ACCOUNTS']);
+  assert.deepEqual(Object.keys(parsed.vars), ['GITHUB_CLIENT_ID'], 'the secret is never in this file');
+  assert.equal(parsed.observability?.logs?.invocation_logs, false);
+  assert.equal(parsed.observability?.traces?.enabled ?? false, false);
+  assert.deepEqual(Object.keys(rawConfig.env ?? {}), []);
+});
+
 test('production and staging use independent worker identities and OAuth KV namespaces', () => {
   const [production, staging] = runtimeConfigs.map(({ file }) => loadConfig(file).parsed);
   assert.notEqual(production.name, staging.name);
