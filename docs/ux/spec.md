@@ -1239,12 +1239,19 @@ and wait for evidence that people need them.
   ends with the receipt's Undo line (UX-CLI-19), the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
-  (a change that takes out the person's lines with nothing in their place:
-  a line counts as reworded, and goes on, only when it sits in a diff hunk
+  (a change that takes out more than 5 of the person's lines, or every line
+  a rule had, with nothing in their place: up to 5 go on, and the reply and
+  the result line show each one as "Took out: …"; a line counts as reworded
+  only when it sits in a diff hunk
   with exactly one line out and one in, so ten lines replaced by ten others
-  wait with "it would take out 10 of the person's lines"; lines Wenlan added
-  from pages wait too, because one can hold words the person told a tool, but
-  the reply calls them "lines Wenlan added from pages"; a line with hidden
+  wait with "it would take out 10 of the person's lines"; taking out lines
+  Wenlan added from pages waits too, because one can hold words the person told a tool, but
+  the reply calls them "lines Wenlan added from pages"; taking out a heading, a line
+  that opens a list or a parent item, or turning a heading or an opening line into a rule, or moving another rule at the
+  same time, waits even
+  when it is one line, because the rules under it would mean something else, and so
+  does any line taken out when Wenlan cannot tell (tabs, two headings that read
+  the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was
@@ -1254,12 +1261,21 @@ and wait for evidence that people need them.
   line instead of a plan when the change went on, and after the plan when it
   waits. The Rules page names the tool as the person knows it ("Claude Code"),
   and then, when that AI tool has its own
-  question box, the box asks "Change your rules?" and shows every
-  line the change removes and adds, in place under its full heading path,
-  the line that introduces its list ("Prod:") and every list item it belongs
-  to, after the kept line it follows (the only line that reads so) or at the
-  very top, for each rules it touches, with
-  "Only you can answer this." A rule moved elsewhere shows as removed there
+  question box, the box opens with what the change does and to which rules, by
+  the tool's own name ("Remove 2 rules from Gemini CLI?"), then who asked and
+  whether other tools change ("Claude Code asked for this. Your other tools
+  keep theirs."). A tool Wenlan does not know is "An AI tool", never the
+  name it gives itself. Each rule then stands on its own: "Remove 1 of 2:",
+  "Add 1 of 2, after “…”:" or "Change 1 of 2:" with "Was:" and "Now:", with
+  its full heading path, the line that introduces its list ("Prod:") and every
+  list item it belongs to. A removed or reworded rule names no neighbour when
+  the rules hold it once, since its own words say which it is; when they hold
+  it twice, or the words above cannot name one exact result, the box keeps the
+  plain list of lines, each after the kept line it follows (the only line that
+  reads so) or at the very top. It ends with what each answer does ("Yes
+  removes both. Decline keeps both for now."); the header and the button names
+  are the AI tool's own. A text sent
+  without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
   Wenlan, and the AI tool says so. The model cannot answer it, and the web
@@ -1276,12 +1292,21 @@ and wait for evidence that people need them.
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
+  `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
+  `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
   `ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_layer`,
   `ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_waiting`,
+  `ux_chat_19_the_question_says_what_it_does_who_asked_and_what_each_answer_does`,
+  `ux_chat_19_each_rule_says_where_it_sits_when_that_matters`,
+  `ux_chat_19_a_rule_held_twice_keeps_the_list_with_its_place`,
+  `ux_chat_19_a_missing_last_line_break_is_no_change`,
+  `ux_chat_19_rewording_either_of_two_look_alikes_asks_differently`,
+  `ux_chat_19_a_tools_own_name_cannot_speak_in_the_question`,
+  `ux_chat_19_taking_out_what_other_rules_sit_under_waits`,
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
-  `ux_chat_19_the_sync_question_never_picks_a_proposed_change`,
+  `ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change`,
   `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
   `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
@@ -1295,7 +1320,9 @@ and wait for evidence that people need them.
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
-  told you you can change it directly (AI)?"; "unless it truly need human?"）。
+  told you you can change it directly (AI)?"; "unless it truly need human?"）；
+  Qi-Xuan 2026-12-27（chose "Yes, up to 5 lines, with Undo"; "It's not a good
+  uiux when reviewing the changes?", then chose "Yes, both, box first"）。
   Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
   the person (`save_skill`) and that AI tool has its own question box, the box
@@ -1368,6 +1395,39 @@ and wait for evidence that people need them.
   The card links the item when there is a web address.
   The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
   Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
+- **UX-CHAT-23** `shipped` A rule change or skill that is already waiting can
+  be answered from the chat, not only when it is proposed. The person asks
+  their AI tool what is waiting, and it opens its own question box for each one
+  in turn (`ask_to_sync_rules`): the sync offer, each rule change, each skill,
+  then the first rule-file review; or for one of them by its id. With more than
+  one, the box opens with "2 of 3 waiting for you." Each box shows what
+  UX-CHAT-17, 19, 20 or 21 shows and is answered on its own; there is no
+  answer for all. For a rule change or skill the person also picks "Yes" or
+  "Not now" in the box, with neither picked for them, so pressing Enter as the
+  next box comes up approves nothing (Codex, which shows the rules in a form
+  field, keeps its own buttons). A no goes on to the next; closing the box
+  stops, and the AI tool says how many still wait. A change the box can't show
+  whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
+  `wenlan rules review`. A yes to a change that no longer fits today's rules
+  changes nothing and says so. Who may answer is unchanged: only the person, in the
+  box. Tests
+  `ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own`,
+  `ux_chat_23_a_yes_must_be_picked_in_the_box`,
+  `ux_chat_23_one_waiting_change_can_be_asked_about_by_its_id`,
+  `ux_chat_23_closing_the_box_asks_nothing_more`,
+  `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
+  `ux_chat_23_a_change_that_no_longer_fits_says_so`,
+  `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
+  `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
+  `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
+  `ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting`,
+  `ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text`,
+  `ux_chat_23_a_skill_the_box_cannot_show_is_listed_without_its_files` and
+  `ux_chat_23_without_the_box_waiting_changes_are_counted`.
+  原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
+  should be answerable from the chat card, not only at the moment it is
+  proposed."）。
 
 ## The big map
 
@@ -4345,16 +4405,24 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   exactly one line out and one in; the result line shows it as "was: …", and
   the old line is not kept as a line of the change. Team copies left as they
   were are told after in the reply. These still wait as a card for the person,
-  and the reply says why: a change that takes out lines of the person's with
-  nothing in their place (a one-line text replacing the whole layer, or ten
-  lines replaced by ten different ones), an added line with hidden characters
+  and the reply says why: a change that takes out more than 5 lines of the
+  person's, or every line a rule had, with nothing in their place (a one-line
+  text replacing the whole layer, or ten lines replaced by ten different ones;
+  up to 5 go on and are told after, UX-CHAT-19), an added line with hidden characters
   (also at a line's edge), a change that would replace Wenlan's newer lines, a
   tool's rule file that needs review first, and any change while Wenlan
   listens beyond this computer. A text that looks like a key or password is
   refused, as is a text the person declined or undid: on the web it is refused
   with the reason, never filed as a card. A plain skill suggestion goes on
   by itself as in UX-SKILL-50; other skill suggestions wait as cards. The AI never approves a card, and there
-  is no approve-all. Approved, a card reaches every connected AI tool and the
+  is no approve-all. Approving one card does not void the next: a waiting
+  rule change is put onto today's rules when it still takes out, adds and
+  rewords exactly the lines the person was shown, in the same places, under the
+  same headings and labels and for the same tools, and every other line keeps
+  its place (a tool's own rules read on from the shared ones above them in its
+  file, so a change on either side that could alter what the other means does
+  not go on, unless the tool's own rules open with their own heading);
+  otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that
@@ -4379,7 +4447,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   edit was replaced after a decline. A
   teammate's AI tool, a web connection limited to one Space and the
   query-only connection never read or suggest.
-  Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
+  Tests `ux_skill_36_approving_one_waiting_change_does_not_void_the_next`,
+  `ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one`,
+  `ux_skill_36_a_rule_added_since_never_moves_under_another_parent`,
+  `ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning`,
+  `ux_skill_36_a_shared_change_never_puts_a_tools_own_rules_under_a_new_heading`,
+  `ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused`,
+  `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
   `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
   `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
   `ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused`,
@@ -5550,8 +5624,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   piped output gets the list whole. `wenlan rules review <id>` with no
   answer, run by the person in their own terminal, shows that item whole
   and exits zero (it used to stop with an error that named the answers); an
-  item nobody can answer yet still says so.
+  item nobody can answer yet still says so. The ID of a rule change that was
+  already applied says "Already applied on Dec 27 at 08:00. Nothing is left to
+  answer." The JSON list gives each waiting rule change's `diff`, not the
+  whole rules before and after it, and `wenlan rules shared propose --format
+  json` prints the plan as JSON.
   Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  `ux_cli_11_the_json_list_shows_what_changes_not_the_whole_rules`,
+  `ux_cli_11_an_applied_id_says_it_was_applied`,
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
   `ux_cli_11_status_lists_the_tools_that_get_rules_on_request`,
   `heading_card_can_be_kept_from_the_terminal`,

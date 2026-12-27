@@ -107,6 +107,13 @@ pub(crate) struct WaitingQuery {
     pub(super) with_also: bool,
     #[serde(default)]
     pub(super) with_kept_blanks: bool,
+    /// An older client refuses the unknown `proposed_by` field.
+    #[serde(default)]
+    pub(super) with_proposer: bool,
+    /// Also list each waiting change the question can't show, with no text:
+    /// the AI tool says it waits and the person answers it in Wenlan.
+    #[serde(default)]
+    pub(super) with_unshown: bool,
 }
 
 pub(crate) async fn waiting(
@@ -125,11 +132,17 @@ pub(crate) async fn waiting(
     if let Err(error) = merge_preview(&state).await {
         tracing::debug!(%error, "Page-rule move preview is unavailable");
     }
-    tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(|plans| Json(for_caller(plans, &query)))
-        .map_err(server_error)
+    tokio::task::spawn_blocking(move || {
+        let setup = pages_setup()?;
+        let mut listed = for_caller(relayable_plans(&setup)?, &query);
+        if query.with_unshown {
+            listed.extend(unshown_plans(&setup)?);
+        }
+        anyhow::Ok(Json(listed))
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
 }
 
 pub(crate) async fn answer(
@@ -217,8 +230,11 @@ pub(super) fn fingerprint(plan: &PersonalRulePlan) -> Result<String> {
 /// The most characters the question about a proposed change may show:
 /// the person must be able to read all of it in one question box.
 pub(crate) const MOST_ASKED_TEXT: usize = 4_000;
-/// Generous room for the words the question puts around each shown line
-/// ("  remove: ") and each rules' title, counted toward [`MOST_ASKED_TEXT`].
+/// Room for the words a rule change's question puts around each line
+/// ("Remove 1 of 2:"), counted toward [`MOST_ASKED_TEXT`].
+const SHOWN_RULE_WORDS: usize = 48;
+/// The same for the plain line lists of a skill or a tool's edit
+/// ("  remove: "), and room for each rules' title, counted toward [`MOST_ASKED_TEXT`].
 pub(crate) const SHOWN_LINE_WORDS: usize = 12;
 pub(crate) const SHOWN_LAYER_WORDS: usize = 40;
 
@@ -246,11 +262,17 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
         if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
         }
-        text += SHOWN_LAYER_WORDS
-            + lines
-                .iter()
-                .map(|line| SHOWN_LINE_WORDS + line.text().chars().count())
-                .sum::<usize>();
+        text += SHOWN_LAYER_WORDS;
+        // The question names the place again with each rule it holds.
+        let mut place = 0;
+        for line in &lines {
+            let long = line.text().chars().count();
+            if matches!(line, ShownRuleLine::Under(_)) {
+                place = long;
+            }
+            let named = if line.is_change() { place } else { 0 };
+            text += SHOWN_RULE_WORDS + long + named;
+        }
     }
     (held.pages.is_none()
         && held.restore.is_none()
@@ -299,9 +321,35 @@ pub(super) fn for_caller(
             if !query.with_skipped {
                 plan.skipped_tools.clear();
             }
+            if !query.with_proposer {
+                plan.proposed_by = None;
+            }
             plan
         })
         .collect()
+}
+
+/// The waiting changes the person answers in Wenlan only, as an id and an
+/// expiry: no text, and no fingerprint an answer could name.
+pub(super) fn unshown_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (plans, _) = load_plans(setup)?;
+    Ok(plans
+        .values()
+        .filter(|held| relayable(held).is_none())
+        .map(|held| AiToolWaitingPlan {
+            id: held.response.id.clone(),
+            expires_at: held.response.expires_at,
+            rule_count: held.response.changes.len(),
+            tools: Vec::new(),
+            fingerprint: String::new(),
+            kind: AiToolPlanKind::Change,
+            changes: Vec::new(),
+            skipped_tools: Vec::new(),
+            also_does: Vec::new(),
+            proposed_by: None,
+        })
+        .collect())
 }
 
 pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
@@ -339,6 +387,11 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
                     .iter()
                     .map(|step| step.line.clone())
                     .collect(),
+                proposed_by: held
+                    .response
+                    .proposer
+                    .clone()
+                    .filter(|_| kind == AiToolPlanKind::Change),
             })
         })
         .collect()
