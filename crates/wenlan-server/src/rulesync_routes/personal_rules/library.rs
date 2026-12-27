@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The person's rules on their other computers, through the library's folder
+//! (`wenlan_core::shared_space::rules`).
+//!
+//! What another computer changed is written here the way every other change
+//! to the rules is: into Wenlan's copy, a history version, and each tool's
+//! file. It asks nothing, because the person made the change already. A tool
+//! whose file waits for a review is left out, as when the person changes a
+//! rule here. The lines keep no record of who wrote them, so Wenlan never
+//! takes one out by itself.
+
+use std::sync::Mutex;
+use std::time::Instant;
+
+use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
+
+use super::applied::AutoUpdate;
+use super::pages::data_only_setup;
+use super::*;
+
+/// A change that could not be written is tried again after this long.
+const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
+static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
+
+/// One pass with the library's folder. The caller has seen that Wenlan
+/// writes the tools' rules on this computer.
+pub(crate) async fn library_rules_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
+    // A step already changing the rules goes first.
+    let Ok(_serial) = crate::skill_grow::SKILLS_MUTATION_LOCK.try_lock() else {
+        return;
+    };
+    if let Err(error) = pass(state, db).await {
+        tracing::warn!("[rules] the library's rules wait for the next pass: {error:#}");
+    }
+}
+
+async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {
+    let settings = wenlan_core::shared_space::settings_path();
+    let Some((mine, kept)) =
+        tokio::task::spawn_blocking(|| rules_here(&data_only_setup())).await??
+    else {
+        return Ok(());
+    };
+    let Some(take) = shared::exchange(db, &settings, mine.as_ref(), &kept).await? else {
+        return Ok(());
+    };
+    if take.is_empty() || waited_too_little(&take) {
+        return Ok(());
+    }
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
+    let taking = take.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let setup = rendering_setup()?;
+        let session = RenderSession::new(&setup.binary);
+        setup.take_library_rules(taking, &generated, &|tool, text| {
+            setup.render_member_rule(&session, tool, text)
+        })
+    })
+    .await?;
+    *COULD_NOT.lock().unwrap_or_else(|error| error.into_inner()) =
+        result.is_err().then(|| (take, Instant::now()));
+    result
+}
+
+fn waited_too_little(take: &Texts) -> bool {
+    COULD_NOT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+        .is_some_and(|(same, at)| same == take && at.elapsed() < TRY_AGAIN)
+}
+
+/// The person's rules as they are here, and the parts that stay as they are:
+/// a tool that keeps its own version of its rules. The rules are `None` when
+/// Wenlan has none here yet; the answer is `None` while a change to them is
+/// not finished.
+#[allow(clippy::type_complexity)]
+pub(super) fn rules_here(setup: &Setup) -> Result<Option<(Option<Texts>, BTreeSet<Part>)>> {
+    let Some(manifest) = setup.load_if_present()? else {
+        return Ok(Some((None, BTreeSet::new())));
+    };
+    if settled(&manifest).is_err() {
+        return Ok(None);
+    }
+    let master = materialize_confirmed_tool_overrides(&manifest, &setup.home);
+    let tool = |tool: &String| Part::Layer(PersonalRuleLayer::Tool { tool: tool.clone() });
+    let kept: BTreeSet<Part> = master.kept_own_rule_files.iter().map(tool).collect();
+    let mut texts = Texts::from([(
+        Part::Layer(PersonalRuleLayer::Shared),
+        master.shared.clone(),
+    )]);
+    for (id, text) in &master.overlays {
+        texts.insert(tool(id), text.clone());
+    }
+    for (name, item) in &master.read_when_needed {
+        let layer = PersonalRuleLayer::ReadWhenNeeded { name: name.clone() };
+        texts.insert(Part::Layer(layer), item.document());
+    }
+    if !manifest.adopted && texts.values().all(|text| text.trim().is_empty()) {
+        return Ok(Some((None, kept)));
+    }
+    let undone = manifest
+        .auto_undone
+        .iter()
+        .map(|entry| format!("{entry}\n"));
+    texts.insert(Part::Undone, undone.collect());
+    texts.retain(|part, _| !kept.contains(part));
+    Ok(Some((Some(texts), kept)))
+}
+
+impl Setup {
+    /// Write what another computer changed.
+    pub(super) fn take_library_rules(
+        &self,
+        mut take: Texts,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        if let Some(undone) = take.remove(&Part::Undone) {
+            let before = manifest.auto_undone.len();
+            for entry in undone.lines() {
+                if manifest.auto_undone.len() < MAX_UNDONE && plain_entry(entry) {
+                    manifest.auto_undone.insert(entry.to_owned());
+                }
+            }
+            if manifest.auto_undone.len() != before {
+                self.save(&manifest)?;
+            }
+        }
+        let edits: Vec<PersonalRuleEdit> = take
+            .into_iter()
+            .filter_map(|(part, text)| match part {
+                Part::Undone => None,
+                Part::Layer(layer) => {
+                    let item = matches!(layer, PersonalRuleLayer::ReadWhenNeeded { .. });
+                    if item && !text.is_empty() {
+                        // One written wrong leaves the others to be taken.
+                        ReadWhenNeeded::parse_document(&text).ok()?;
+                    }
+                    Some(PersonalRuleEdit {
+                        layer,
+                        remove: item && text.is_empty(),
+                        text,
+                    })
+                }
+            })
+            .collect();
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let prepared = self.prepare_plan(
+            &manifest,
+            PlanEdits {
+                edits: &edits,
+                pages: None,
+                restore: None,
+                skip_also: false,
+                by_wenlan: true,
+            },
+            generated,
+            None,
+            render,
+        )?;
+        ensure!(
+            prepared.plan.blocked_tools.is_empty(),
+            "a tool's rule file needs a review first"
+        );
+        let plan = remember_plan(self, prepared, edits, None, None, true)?;
+        let mut held = find_plan(self, &plan.id, false)?;
+        held.auto = Some(AutoUpdate {
+            by_wenlan: true,
+            from_library: true,
+            record: None,
+            undo: None,
+            undo_kept: BTreeSet::new(),
+        });
+        let result = self.commit_rule_plan(&held, generated, Answer::default(), render);
+        self.settle_plan(&plan.id, false, result)?;
+        Ok(())
+    }
+}

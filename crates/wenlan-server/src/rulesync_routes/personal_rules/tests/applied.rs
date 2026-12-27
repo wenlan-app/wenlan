@@ -1191,6 +1191,7 @@ fn undo_refuses_when_a_line_became_the_persons_after_the_read() {
     // The read saw the line as Wenlan's: nothing expected to stay.
     let stale = applied::AutoUpdate {
         by_wenlan: false,
+        from_library: false,
         record: None,
         undo: Some(change.id.clone()),
         undo_kept: BTreeSet::new(),

@@ -1618,7 +1618,7 @@ carrying the authority of agreement.
 | `core/repair_plan/deterministic.rs::target_still_actionable` | `pub(super)` | no | no | — | `core/repair_plan/deterministic.rs::renamed_page_title_still_actionable`, `core/repair_plan/deterministic.rs::resolve_orphan_links`, `core/repair_plan/deterministic.rs::resolve_source_pages` |
 | `core/shared_space/mod.rs::export_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::export_tombstone` | `private` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
-| `core/shared_space/mod.rs::pass` | `private` | no | no | `server/conversation_model.rs::start` | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
+| `core/shared_space/mod.rs::pass` | `private` | yes | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
 | `core/shared_space/mod.rs::rename_holder` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/mod.rs::sync_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::taken_titles` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
@@ -1846,7 +1846,6 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::apply_sources` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/mod.rs::free_title` | `private` | no | no | — | `core/shared_space/mod.rs::rename_holder`, `core/shared_space/mod.rs::taken_titles` |
 | `core/shared_space/mod.rs::keep_as_second_page` | `private` | no | no | — | `core/shared_space/mod.rs::taken_titles` |
-| `core/shared_space/mod.rs::run_pass` | `private` | no | no | — | `core/shared_space/mod.rs::pass` |
 | `core/shared_space/mod.rs::take_merged_lock` | `private` | no | no | — | `core/db/member_sync.rs::take_lock` |
 | `core/shared_space/mod.rs::write_merged` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/review.rs::decide` | `private` | yes | no | — | `core/db/member_sync.rs::publish_current_review` |
@@ -1878,7 +1877,6 @@ carrying the authority of agreement.
 | `server/activity_routes.rs::handle_activity` | `pub` | no | no | — | `server/activity_routes.rs::add_review_waiting` |
 | `server/ai_memory_import.rs::candidates` | `private` | yes | no | — | `core/db.rs::search_memory` |
 | `server/brief_routes.rs::handle_read_brief` | `pub` | no | **yes** | `server/routes.rs::handle_context` | `core/db.rs::search_memory` |
-| `server/conversation_model.rs::start` | `pub(crate)` | yes | no | — | `core/shared_space/mod.rs::pass` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |
 | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `pub` | no | no | — | `core/db/scoped_entities.rs::get_knowledge_graph_scoped`, `core/db/scoped_entities.rs::get_page_graph_scoped` |
 | `server/main.rs::run_daemon` | `private` | no | no | `server/main.rs::daemon_main` | `server/main/startup.rs::prepare_startup_state` |
@@ -2059,8 +2057,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::reload` | `private` | yes | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::stop_page_shares_in` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
-| `core/shared_space/mod.rs::sync_shared_spaces` | `pub` | no | **yes** | `server/scheduler.rs::spawn_scheduler` | `core/shared_space/mod.rs::run_pass` |
-| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page`, `core/shared_space/mod.rs::run_pass` |
+| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |

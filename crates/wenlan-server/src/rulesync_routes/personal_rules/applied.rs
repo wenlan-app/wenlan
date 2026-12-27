@@ -35,6 +35,10 @@ use super::*;
 pub(in crate::rulesync_routes) struct AutoUpdate {
     /// Wenlan applied the lines itself: their records say `wenlan`.
     pub by_wenlan: bool,
+    /// The change came from another of the person's computers
+    /// ([`super::library`]): nothing is said here of who made its lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_library: bool,
     /// The change to keep. One with the same id replaces it (a waiting change
     /// that was applied).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -337,6 +341,15 @@ impl Setup {
         request: AutoRequest,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<AutoOutcome> {
+        if wenlan_core::shared_space::rules::left_to_main_at(
+            &wenlan_core::shared_space::settings_path(),
+        ) {
+            // The library's main computer does this, and its rules come here.
+            if let Some(id) = &request.waiting_id {
+                self.drop_waiting(id)?;
+            }
+            return Ok(AutoOutcome::Nothing);
+        }
         if matches!(request.target, AutoTarget::ReadWhenNeeded { .. }) {
             return self.apply_to_item_blocking(generated, request, render);
         }
@@ -383,6 +396,7 @@ impl Setup {
             let _lock = setup.lock()?;
             setup.record_auto(AutoUpdate {
                 by_wenlan: true,
+                from_library: false,
                 record: Some(waiting),
                 undo: None,
                 undo_kept: BTreeSet::new(),
@@ -431,6 +445,7 @@ impl Setup {
                 merge: false,
                 auto: Some(AutoUpdate {
                     by_wenlan: true,
+                    from_library: false,
                     record: Some(change.clone()),
                     undo: None,
                     undo_kept: BTreeSet::new(),
@@ -450,6 +465,7 @@ impl Setup {
                     let _lock = self.lock()?;
                     self.record_auto(AutoUpdate {
                         by_wenlan: true,
+                        from_library: false,
                         record: Some(change.clone()),
                         undo: None,
                         undo_kept: BTreeSet::new(),
@@ -537,6 +553,7 @@ impl Setup {
             let _lock = self.lock()?;
             self.record_auto(AutoUpdate {
                 by_wenlan: true,
+                from_library: false,
                 record: Some(waiting),
                 undo: None,
                 undo_kept: BTreeSet::new(),
@@ -573,6 +590,7 @@ impl Setup {
             Extras {
                 auto: Some(AutoUpdate {
                     by_wenlan: true,
+                    from_library: false,
                     record: Some(change.clone()),
                     undo: None,
                     undo_kept: BTreeSet::new(),
@@ -592,6 +610,7 @@ impl Setup {
                     let _lock = self.lock()?;
                     self.record_auto(AutoUpdate {
                         by_wenlan: true,
+                        from_library: false,
                         record: Some(change.clone()),
                         undo: None,
                         undo_kept: BTreeSet::new(),
@@ -607,6 +626,7 @@ impl Setup {
                 let _lock = self.lock()?;
                 self.record_auto(AutoUpdate {
                     by_wenlan: true,
+                    from_library: false,
                     record: Some(change),
                     undo: None,
                     undo_kept: BTreeSet::new(),
@@ -706,6 +726,7 @@ impl Setup {
         };
         let mut undo = AutoUpdate {
             by_wenlan: false,
+            from_library: false,
             record: None,
             undo: Some(change.id.clone()),
             undo_kept: BTreeSet::new(),
@@ -880,6 +901,7 @@ impl Setup {
         record.at = at;
         self.record_auto(AutoUpdate {
             by_wenlan: true,
+            from_library: false,
             record: Some(record),
             undo: None,
             undo_kept: BTreeSet::new(),
@@ -933,6 +955,7 @@ impl Setup {
         if let Some(record) = record {
             AutoUpdate {
                 by_wenlan: true,
+                from_library: false,
                 record: Some(record),
                 undo: None,
                 undo_kept: BTreeSet::new(),
@@ -1158,6 +1181,7 @@ impl Setup {
         let id = Uuid::new_v4().simple().to_string();
         held.auto = Some(AutoUpdate {
             by_wenlan: true,
+            from_library: false,
             record: Some(AutoChange {
                 id: id.clone(),
                 at: now(),
@@ -1646,6 +1670,7 @@ impl Setup {
                 merge: true,
                 auto: Some(AutoUpdate {
                     by_wenlan: true,
+                    from_library: false,
                     record,
                     undo: None,
                     undo_kept: BTreeSet::new(),

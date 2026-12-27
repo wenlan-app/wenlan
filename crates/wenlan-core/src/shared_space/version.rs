@@ -64,6 +64,8 @@ pub const MEMBERS_DIR: &str = "members";
 pub const PAGES_DIR: &str = "pages";
 /// `members/<member_id>/memories/<memory_id>/<sha256>.wlv` (the library only).
 pub const MEMORIES_DIR: &str = "memories";
+/// `members/<member_id>/rules/<part>/<sha256>.wlv` (the library only).
+pub const RULES_DIR: &str = "rules";
 /// `members/<member_id>/proposals/<page_id>/<sha256>.wlv`: an AI tool's change
 /// to a locked page, waiting for a member to take it. A version file with
 /// `proposal: true`; it never takes part in picking a page's head.
@@ -735,7 +737,7 @@ pub(super) fn long_path_folder(dir: &Path) -> PathBuf {
 }
 
 /// [`write_version`] into `kind` (one of [`KIND_DIRS`], or the library's
-/// [`MEMORIES_DIR`]).
+/// [`MEMORIES_DIR`] and [`RULES_DIR`]).
 pub fn write_file(
     folder: &Path,
     member: &str,
@@ -744,7 +746,7 @@ pub fn write_file(
     text: &str,
 ) -> Result<(String, bool), WenlanError> {
     use std::io::Write;
-    if !KIND_DIRS.contains(&kind) && kind != MEMORIES_DIR {
+    if !KIND_DIRS.contains(&kind) && kind != MEMORIES_DIR && kind != RULES_DIR {
         return Err(invalid(format!("{kind} is not a shared folder kind")));
     }
     if !is_safe_id(member) || !is_safe_id(id) {

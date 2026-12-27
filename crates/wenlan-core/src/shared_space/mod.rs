@@ -97,6 +97,7 @@ mod memories;
 pub mod merge;
 mod received_rules;
 pub mod remote;
+pub mod rules;
 mod team_offer;
 mod team_skill_offer;
 #[cfg(any(test, feature = "scratch-config"))]

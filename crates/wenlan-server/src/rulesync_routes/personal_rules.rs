@@ -3,6 +3,7 @@
 
 pub(crate) mod ai_tool;
 pub(crate) mod applied;
+pub(crate) mod library;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -2887,6 +2888,14 @@ fn safe_page_origins(origin: &PersonalRuleOrigin) -> bool {
 
 /// Personal metadata is persisted alongside the master. Reject invented or
 /// unsafe journal contents before they can be displayed or used in recovery.
+/// The most entries of what the person undid.
+const MAX_UNDONE: usize = 20_000;
+
+/// Text a record of a change may hold.
+fn plain_entry(text: &str) -> bool {
+    text.len() <= 4_000 && !text.chars().any(char::is_control)
+}
+
 pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
     let mut layers = BTreeSet::new();
     for record in &manifest.personal_rule_origins {
@@ -2925,10 +2934,10 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
                 })
                 .count()
                 <= wenlan_core::rule_auto::KEEP_CHANGES
-            && manifest.auto_undone.len() <= 20_000,
+            && manifest.auto_undone.len() <= MAX_UNDONE,
         "Invalid saved rule changes."
     );
-    let plain = |text: &str| text.len() <= 4_000 && !text.chars().any(char::is_control);
+    let plain = plain_entry;
     let mut change_ids = BTreeSet::new();
     for change in &manifest.auto_changes {
         ensure!(
@@ -3693,13 +3702,20 @@ fn next_origins(
                 lines: restored.origins.clone(),
             }
         } else {
-            confirmed_personal_rule_origins(
+            let mut record = confirmed_personal_rule_origins(
                 &change.layer,
                 &change.before,
                 &change.after,
                 old,
                 &confirmed,
-            )?
+            )?;
+            if held.auto.as_ref().is_some_and(|auto| auto.from_library) {
+                // The other computer knows who wrote them; here nobody does.
+                for line in &mut record.lines {
+                    line.take_if(|origin| *origin == confirmed);
+                }
+            }
+            record
         };
         records.retain(|old| old.layer != change.layer);
         // A removed item has no lines left to account for.

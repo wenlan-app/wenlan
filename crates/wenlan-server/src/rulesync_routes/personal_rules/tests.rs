@@ -7,6 +7,7 @@ use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
 mod applied;
+mod library;
 mod real_shapes;
 mod stuck_tool;
 
