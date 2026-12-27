@@ -167,6 +167,7 @@ export class TauriMockRuntime {
   private pageSequence: number;
   private backgroundAiEnabled = false;
   private pagesInChat = true;
+  private pagesInChatBesideModel = false;
   private projectionFailureIssued = false;
 
   constructor(
@@ -230,6 +231,11 @@ export class TauriMockRuntime {
     if (command === "get_pages_in_chat") return this.pagesInChat;
     if (command === "set_pages_in_chat") {
       this.pagesInChat = requiredBoolean(command, args, "on");
+      return null;
+    }
+    if (command === "get_pages_in_chat_beside_model") return this.pagesInChatBesideModel;
+    if (command === "set_pages_in_chat_beside_model") {
+      this.pagesInChatBesideModel = requiredBoolean(command, args, "on");
       return null;
     }
     if (command === "set_background_ai_enabled") {

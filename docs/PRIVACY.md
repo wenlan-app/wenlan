@@ -74,6 +74,8 @@ This is on by default. Claude Code and Codex each keep notes about your work on 
 
 This is on by default, and only used while automatic Steep does not update your pages. After you save something that replaces an earlier memory, or settle a decision (one you confirmed or said yourself), your next Claude Code or Codex conversation checks up to three pages closest to it in the same Space, and every page written from what it replaced. It also goes back to pages an earlier update could not finish. It receives what you saved, what that replaced, and the sentences of those pages (for an unfinished page, also the memories behind it that changed since, and up to eight later decisions), whichever of your Spaces they are in, so that tool's provider (Anthropic or OpenAI) receives them. A conversation limited to one Space checks none. Turn it off with `wenlan steep in-chat off`.
 
+With automatic Steep on, and an AI on your computer or at your own address chosen for pages, or none, this is off by default, because that text would leave your computer or the AI you chose. Turn it on with `wenlan steep in-chat on`, or with **Let chats correct pages** in Settings.
+
 ## Sending your content somewhere
 
 These are off until you turn them on. Aside from the remote images, your AI tools' notes and the pages described above, which need nothing turned on, they are the ways your captured content leaves your machine that we know of.

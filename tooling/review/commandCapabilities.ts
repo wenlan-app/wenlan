@@ -125,6 +125,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
   backgroundAi: [
     // Fixture-only preference state; this never starts a background service.
     "set_background_ai_enabled", "get_pages_in_chat", "set_pages_in_chat",
+    "get_pages_in_chat_beside_model", "set_pages_in_chat_beside_model",
   ],
   wikiAndPages: [
     // Isolated in-memory folders; these never touch a native knowledge root.

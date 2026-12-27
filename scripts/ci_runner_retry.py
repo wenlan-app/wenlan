@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Retry a CI run that failed only because GitHub never gave a job a runner.
+"""Retry a CI or Release run that failed only because GitHub never gave a job a runner.
 
 Hosted runner pools (macOS arm64 most often) can be short. A queued job that
 no runner picks up is cancelled after about 15 minutes with "The job was not
 acquired by Runner of type hosted", and the run fails although no code ran.
-`.github/workflows/ci-runner-retry.yml` calls this after every finished CI run:
+`.github/workflows/ci-runner-retry.yml` calls this after every finished CI or Release run:
 
 - PR, main-push and manual runs: re-run the failed jobs, at most twice per run.
 - Release PR runs and manual runs on main (the full run before a release): the
   same, at most five times. A release waits for these, and from
   2026-12-23 to 2026-12-25 about half of the macOS jobs (150 of 288) got no
   runner, so two retries still left about one job in seven without a machine.
+- Release runs (publishing, on a release tag): also at most five times. 0.24.0, 0.24.1
+  and 0.24.2 each waited for someone to restart a macOS job that got no runner. What
+  may run again is narrower, see below.
 - Merge-queue runs are not retried. The queue has already dropped the entry,
   and a PR this workflow puts back in the queue gets no CI run: GitHub starts
   no workflow for an event made with the workflow's own token, so the entry
@@ -23,7 +26,13 @@ A job whose runner died mid-step counts the same: GitHub says "The hosted
 runner lost communication with the server" and no step of the job reported a
 failure of its own, or a step was killed (exit 143) and the job log ends with
 the runner's "received a shutdown signal" line.
-Any job that ran and failed, or hit its own time limit, blocks the retry. A cancelled job that never got
+Any job that ran and failed, or hit its own time limit, blocks the retry. A Release
+run differs in two ways, because a second try must not submit to Apple or publish again:
+- A job whose runner died is retried only when it is a desktop app job that was still
+  fetching or compiling. Up to there it has published and submitted nothing.
+- The first try is also retried when such a job failed by itself in that part, a time
+  limit included (0.24.4: the Linux packages, on a server error).
+A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (matrix fail-fast), not a failure of its own.
 A main run is left alone while a newer one waits to start: main keeps one
@@ -42,6 +51,7 @@ from datetime import datetime, timedelta
 
 MAX_RETRIES = 2
 MAX_RELEASE_RETRIES = 5
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
 RELEASE_BRANCH = "release-please--branches--main"
 RETRIED_EVENTS = frozenset({"pull_request", "push", "workflow_dispatch"})
 STARVED_MIN_WAIT = timedelta(minutes=10)
@@ -53,6 +63,8 @@ UNREADABLE = "annotations could not be read"
 KILLED = re.compile(r"exit code 143\b")
 # An aggregate fails because another job did.
 AGGREGATE_JOBS = frozenset({"conclusion"})
+# Release jobs that only build files. The step that compiles has the job's own name.
+BUILD_JOBS = frozenset(f"Build {system} desktop app bundle" for system in ("macOS", "Windows", "Linux"))
 OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
 
 
@@ -60,7 +72,7 @@ def max_retries(run: dict) -> int:
     """How often one run may be retried: more when a release waits for it."""
 
     release_runs = {("workflow_dispatch", "main"), ("pull_request", RELEASE_BRANCH)}
-    waits = (run["event"], run.get("head_branch")) in release_runs
+    waits = (run["event"], run.get("head_branch")) in release_runs or run.get("path") == RELEASE_WORKFLOW
     return MAX_RELEASE_RETRIES if waits else MAX_RETRIES
 
 
@@ -102,17 +114,35 @@ def is_starved(job: dict, annotations: list[str]) -> bool:
     return started is not None and completed is not None and completed - started >= STARVED_MIN_WAIT
 
 
-def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool, str]:
-    """Return (retry, reason) for one run attempt's jobs."""
+def stopped_while_building(job: dict) -> bool:
+    """A desktop app job that ended before its compile step was done."""
+
+    if job.get("name") not in BUILD_JOBS or job.get("conclusion") != "failure":
+        return False
+    compiled = [step.get("conclusion") for step in job.get("steps") or [] if step.get("name") == job["name"]]
+    return bool(compiled) and compiled[0] != "success"
+
+
+def classify(
+    jobs: list[dict], annotations: dict[int, list[str]], *, release_try: int = 0
+) -> tuple[bool, str]:
+    """Return (retry, reason) for one run attempt's jobs.
+
+    `release_try` is the attempt number of a Release run, and 0 for any other run.
+    """
 
     starved = [job for job in jobs if is_starved(job, annotations.get(job.get("id"), []))]
-    if not starved:
+    if release_try:
+        never_ran = [job for job in starved if not job.get("runner_name") and not job.get("steps")]
+        starved = [job for job in starved if job in never_ran or stopped_while_building(job)]
+    builds = [job for job in jobs if release_try == 1 and job not in starved and stopped_while_building(job)]
+    if not starved and not builds:
         return False, "no job was starved of a runner"
-    first_starved = min(_time(job["completed_at"]) for job in starved)
-    starved_ids = {job.get("id") for job in starved}
+    first_starved = min((_time(job["completed_at"]) for job in starved), default=None)
+    retried_ids = {job.get("id") for job in starved + builds}
     real = []
     for job in jobs:
-        if job.get("id") in starved_ids or job.get("name") in AGGREGATE_JOBS:
+        if job.get("id") in retried_ids or job.get("name") in AGGREGATE_JOBS:
             continue
         conclusion = job.get("conclusion")
         if conclusion in OK_CONCLUSIONS:
@@ -120,16 +150,19 @@ def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool,
         # Unread annotations could hide a timeout, so they block as one does.
         messages = annotations.get(job.get("id"), [])
         timed_out = any(m == UNREADABLE or TIMED_OUT.search(m) for m in messages)
-        if conclusion == "cancelled" and not timed_out:
+        if conclusion == "cancelled" and not timed_out and first_starved:
             completed = _time(job.get("completed_at"))
             never_ran = not job.get("runner_name") and not job.get("steps")
-            if never_ran or (completed is not None and completed >= first_starved):
+            if never_ran or (not release_try and completed is not None and completed >= first_starved):
                 continue
         real.append(job.get("name", "?"))
     if real:
         return False, "jobs failed on their own: " + ", ".join(sorted(real))
-    names = ", ".join(sorted(job.get("name", "?") for job in starved))
-    return True, f"no runner picked up, or the runner died under: {names}"
+    reasons = []
+    for why, which in (("no runner picked up, or the runner died under", starved), ("failed while building", builds)):
+        if which:
+            reasons.append(f"{why}: " + ", ".join(sorted(job.get("name", "?") for job in which)))
+    return True, "; ".join(reasons)
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +252,8 @@ def _main(argv: list[str]) -> int:
 
     jobs = _run_jobs(args.repo, args.run_id, attempt)
     annotations = {job["id"]: _annotations(args.repo, job) for job in jobs}
-    retry, reason = classify(jobs, annotations)
+    release_try = attempt if run.get("path") == RELEASE_WORKFLOW else 0
+    retry, reason = classify(jobs, annotations, release_try=release_try)
     print(f"{event} run {args.run_id} attempt {attempt}: {reason}")
     if not retry:
         return 0
@@ -227,7 +261,7 @@ def _main(argv: list[str]) -> int:
     if attempt > max_retries(run):
         print(f"already retried {attempt - 1} times; leaving it red")
         return 0
-    if event == "push" and newer_waiting_main_runs(args.repo, args.run_id):
+    if event == "push" and run["head_branch"] == "main" and newer_waiting_main_runs(args.repo, args.run_id):
         print("a newer main run is waiting to start; not retried")
         return 0
     if args.dry_run:

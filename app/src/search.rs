@@ -310,6 +310,25 @@ pub async fn set_pages_in_chat(state: tauri::State<'_, State>, on: bool) -> Resu
     client.set_pages_in_chat(on).await
 }
 
+/// The same beside a background model that may not correct sentences
+/// (UX-HAND-10).
+#[tauri::command]
+pub async fn get_pages_in_chat_beside_model(
+    state: tauri::State<'_, State>,
+) -> Result<Option<bool>, String> {
+    let client = { state.read().await.client.clone() };
+    client.pages_in_chat_beside_model().await
+}
+
+#[tauri::command]
+pub async fn set_pages_in_chat_beside_model(
+    state: tauri::State<'_, State>,
+    on: bool,
+) -> Result<(), String> {
+    let client = { state.read().await.client.clone() };
+    client.set_pages_in_chat_beside_model(on).await
+}
+
 /// Each Space's pages in a folder of its own: `None` = not asked yet.
 #[tauri::command]
 pub async fn get_space_folders(state: tauri::State<'_, State>) -> Result<Option<bool>, String> {
