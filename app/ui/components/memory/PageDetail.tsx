@@ -148,7 +148,8 @@ import { leadingMarkdownH1, leadingMarkdownH1MatchesTitle, withoutLeadingTitleH1
 import { MovePageDialog } from "./pages/MovePageDialog";
 import { useKnowledgeFolders } from "./pages/useKnowledgeFolders";
 import { PageProjectionNotice } from "./pages/PageProjectionNotice";
-import { finishRenameLinks } from "./pages/renameLinksNotice";
+import { pageRenamed, pageRenameRefusal } from "./pages/pageRenamed";
+import { canRename } from "./pages/PageRenameForm";
 import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewrite";
 import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInventory";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
@@ -1677,30 +1678,7 @@ export default function PageDetail({
       renamePage(input.id, input.title, input.expectedVersion),
     onSuccess: (renamed, input) => {
       if (renamed.id !== input.id) return;
-      queryClient.setQueryData<Page | null>(["page", input.id], (current) =>
-        current?.id === renamed.id && current.version > renamed.version
-          ? current
-          : current?.id === renamed.id
-            ? { ...current, title: renamed.title, version: renamed.version }
-            : current,
-      );
-      for (const queryKey of [
-        ["pages"],
-        ["searchPages"],
-        ["search"],
-        ["knowledge-graph"],
-        ["constellation-cartography"],
-        ["recent-pages"],
-        ["space-pages"],
-        ["spaces-page-counts"],
-        ["sidebar-space-page-counts"],
-        ["page-links"],
-        ["page-revisions", input.id],
-        ["page", input.id],
-      ]) {
-        void queryClient.invalidateQueries({ queryKey });
-      }
-      finishRenameLinks(t, queryClient, renamed, input.previousTitle);
+      pageRenamed(t, queryClient, renamed, input.previousTitle);
       if (activePageIdRef.current !== input.id) return;
       renameAttemptRef.current += 1;
       setRenaming(false);
@@ -1712,7 +1690,7 @@ export default function PageDetail({
     },
     onError: (error, input) => {
       if (activePageIdRef.current !== input.id) return;
-      const refused = String(error).includes("page title already exists") ? "pages.archive.titleTaken" : null;
+      const refused = pageRenameRefusal(error);
       // Renamed from the page's first line: there is no form to answer in.
       if (!renaming) {
         titleLineRefusedRef.current = true;
@@ -2910,9 +2888,7 @@ export default function PageDetail({
   // not disable this page's toggle.
   const reviewLockPending = reviewRequiredMutation.isPending && reviewRequiredMutation.variables?.id === page.id;
   const hasRail = pageEntities.length > 0 || outboundLinks.length > 0;
-  const canRenamePage = !howIWorkPage && !exampleWiki && !teamAccess.member && page.status === "active" &&
-    page.creation_kind !== "entity" && page.creation_kind !== "source" &&
-    page.creation_kind !== "imported";
+  const canRenamePage = !exampleWiki && !teamAccess.member && canRename(page);
   const canSaveMine = canonicalPage !== null && conflictLatest.kind === "loaded" && conflictLatest.page.status === "active";
   const renameDisabled = storedActionPending || canvasSwitchPending || editing || editDirty || saveState.phase !== "idle" ||
     !!editorStatus?.compositionActive || renameMutation.isPending;

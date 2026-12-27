@@ -42,7 +42,6 @@ test("loads the whole app without a single request leaving the origin", async ({
     await openPrimaryDestination(page, destination);
     if (destination === "Docs") {
       await expect(page.locator(".wiki-workspace")).toBeVisible();
-      await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
     } else {
       await expect(page.getByRole("heading", { level: 1, name: destination, exact: true })).toBeVisible();
     }

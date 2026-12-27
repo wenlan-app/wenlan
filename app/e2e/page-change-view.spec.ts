@@ -61,7 +61,7 @@ async function openChange(page: Page, theme: "light" | "dark", width: number, te
     };
   }, { ...texts, at });
   await page.goto("/");
-  // The new sidebar has no page list of its own: Home leads to every page, at any width.
+  // Home leads to every page: listed in the sidebar, or in the main area while the sidebar is away.
   await page.getByRole("button", { name: "All pages", exact: true }).click();
   await page.getByRole("button", { name: "Open History semantics", exact: true }).click();
   await page.getByRole("button", { name: "See what changed", exact: true }).click();

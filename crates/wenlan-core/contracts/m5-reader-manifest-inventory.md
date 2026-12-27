@@ -797,6 +797,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/things/{id}/map` | main | no | not_applicable | `none` | — | ThingMapResponse: point labels written for the map and conversation ids, no page prose |
 | `GET` | `/api/conversations/search` | main | no | not_applicable | `none` | — | ConversationSearchResponse: sentences from AI tool transcripts with conversation and thing titles, no page prose |
 | `GET` | `/api/sessions/{id}/lines` | main | no | not_applicable | `none` | — | ConversationLinesResponse: one AI tool transcript's lines with its conversation and thing titles, no page prose |
+| `GET` | `/api/sidebar/order` | main | no | not_applicable | `none` | — | no prose fields |
+| `PUT` | `/api/sidebar/order` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/skills/refresh` | main | no | not_applicable | `none` | — | SkillsRefreshResponse contains counts only |
 | `GET` | `/api/skills/rules` | main | yes | automatic | `none` | `handle_read_rules` | approved Space rule lines and source page titles; only accepted, eligible rules are returned |
 | `GET` | `/api/skills/delivery` | main | no | not_applicable | `none` | — | RulesDeliveryResponse: AI tool names, file paths, states, a time and a count; no rule or page text |

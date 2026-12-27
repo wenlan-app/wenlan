@@ -215,6 +215,10 @@ pub(crate) fn register_extended(router: TrackedRouter<SharedState>) -> TrackedRo
         .route("/api/spaces/{name}/pin", post(handle_pin_space))
         .route("/api/spaces/{name}/confirm", post(handle_confirm_space))
         .route("/api/spaces/reorder", post(handle_reorder_space))
+        .route(
+            "/api/sidebar/order",
+            get(handle_get_sidebar_order).put(handle_set_sidebar_order),
+        )
         .route("/api/spaces/{name}/star", post(handle_toggle_space_starred))
         .route("/api/spaces/{name}/shared/sync", post(handle_shared_sync))
         .route(
@@ -844,6 +848,43 @@ pub async fn handle_reorder_space(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
+}
+
+/// GET /api/sidebar/order
+///
+/// The person's own order for the app's list of Spaces and folders. A caller
+/// limited to one Space gets none: the order names the other folders.
+pub async fn handle_get_sidebar_order(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
+) -> Result<Json<wenlan_types::sidebar_order::SidebarOrder>, ServerError> {
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    if limited.is_some() {
+        return Ok(Json(Default::default()));
+    }
+    Ok(Json(wenlan_core::sidebar_order::load(&db).await?))
+}
+
+/// PUT /api/sidebar/order
+pub async fn handle_set_sidebar_order(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
+    Json(order): Json<wenlan_types::sidebar_order::SidebarOrder>,
+) -> Result<Json<wenlan_types::sidebar_order::SidebarOrder>, ServerError> {
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    if limited.is_some() {
+        return Err(ServerError::ValidationError(
+            "this caller is limited to one Space, so it cannot arrange the whole list".into(),
+        ));
+    }
+    wenlan_core::sidebar_order::save(&db, &order).await?;
+    Ok(Json(order))
 }
 
 /// POST /api/spaces/{name}/star — toggle starred state

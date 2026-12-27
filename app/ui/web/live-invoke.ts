@@ -1679,6 +1679,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   create_space: (a) => { requireSourcePreview(); return post("/api/spaces", { name: a.name, description: a.description }); },
   delete_space: (a) => http("DELETE", `/api/spaces/${encodeURIComponent(a.name)}`, undefined, AS_PERSON).then(() => undefined),
   confirm_space: (a) => post(`/api/spaces/${encodeURIComponent(a.name)}/confirm`, {}).then(() => undefined),
+  get_sidebar_order: () => get("/api/sidebar/order"),
+  set_sidebar_order: (a) => put("/api/sidebar/order", a.order),
   reorder_space: (a) => post("/api/spaces/reorder", { name: a.name, new_order: a.newOrder }).then(() => undefined),
   toggle_space_starred: async (a) => Boolean((await post(`/api/spaces/${encodeURIComponent(a.name)}/star`, {})).starred),
   patch_document_tag: (a) => { requireSourcePreview(); return post(`/api/documents/${enc(a.sourceId)}/tags`, { source: a.source, tag: a.tag, action: a.action }); },

@@ -5521,6 +5521,27 @@ pub async fn reorder_space(
 }
 
 #[tauri::command]
+pub async fn get_sidebar_order(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::sidebar_order::SidebarOrder, String> {
+    daemon_client(&state)
+        .await
+        .get_json("/api/sidebar/order")
+        .await
+}
+
+#[tauri::command]
+pub async fn set_sidebar_order(
+    state: tauri::State<'_, State>,
+    order: wenlan_types::sidebar_order::SidebarOrder,
+) -> Result<wenlan_types::sidebar_order::SidebarOrder, String> {
+    daemon_client(&state)
+        .await
+        .put_json("/api/sidebar/order", &order)
+        .await
+}
+
+#[tauri::command]
 pub async fn toggle_space_starred(
     state: tauri::State<'_, State>,
     name: String,

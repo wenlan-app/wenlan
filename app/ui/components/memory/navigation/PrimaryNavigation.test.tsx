@@ -69,11 +69,16 @@ describe("PrimaryNavigation", () => {
     const toggle = screen.getByRole("button", { name: "Starred" });
     const recent = screen.getByRole("group", { name: "Recent" });
     expect(screen.getByRole("group", { name: "Starred" })).toContainElement(screen.getByTitle("Pinned page"));
-    expect([...recent.querySelectorAll("button")].map(button => button.textContent)).toEqual(["One", "Two", "Three"]);
+    const recentTitles = () => [...recent.querySelectorAll("button[title]")].map(button => button.textContent);
+    expect(recentTitles()).toEqual(["One", "Two", "Three"]);
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTitle("Pinned page")).toBeNull();
     expect(recent).toHaveTextContent("Three");
+    // Recent folds the same way, and stays folded.
+    await user.click(screen.getByRole("button", { name: "Recent" }));
+    expect(recentTitles()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Recent" }));
     await user.click(toggle);
     await user.click(screen.getByRole("button", { name: "Unpin Pinned page" }));
     expect(unpin).toHaveBeenCalledWith("1");
@@ -85,22 +90,27 @@ describe("PrimaryNavigation", () => {
     expect(screen.queryByText(/^(Starred|Recent|Spaces)$/)).toBeNull();
   });
 
-  it("keeps only the open page current when a visit moves it to the top of Recent", async () => {
+  it("UX-FIND-4: Recent leaves out pages open in a tab, but keeps the row just clicked until the person moves on", async () => {
     const open = vi.fn();
-    const navigation = (current: string, titles: string[]) => (
+    const navigation = (current: string | null, titles: string[], tabs: string[]) => (
       <PrimaryNavigation {...SECTIONS} newSidebar active="pages" activePinnedPageId={current}
-        labels={{ ...labels, recent: "Recent" }} onOpenPinnedPage={open} onNavigateSpaces={vi.fn()}
+        labels={{ ...labels, recent: "Recent" }} onOpenPinnedPage={open} onNavigateSpaces={vi.fn()} isPageOpen={id => tabs.includes(id)}
         recentPages={titles.map(title => ({ id: title, title, section: "docs" }))} />
     );
-    const { rerender } = render(navigation("One", ["One", "Two"]));
+    const titles = () => screen.queryAllByTitle(/./).filter(row => row.className.includes("notes-recent-page")).map(row => row.title);
+    const { rerender } = render(navigation("One", ["One", "Two", "Three"], ["One"]));
+    expect(titles()).toEqual(["Two", "Three"]);
     await userEvent.click(screen.getByTitle("Two"));
     expect(open).toHaveBeenCalledWith("Two");
-    rerender(navigation("Two", ["Two", "One"]));
+    // Now open in a tab, and still where it was clicked, lit.
+    rerender(navigation("Two", ["Two", "One", "Three"], ["One", "Two"]));
+    expect(titles()).toContain("Two");
     expect(screen.getByRole("button", { current: "page" })).toBe(screen.getByTitle("Two"));
-    expect(screen.getByTitle("One")).not.toHaveAttribute("data-active");
-    // A page with no row of its own leaves its section lit.
-    rerender(navigation("Three", ["Two", "One"]));
-    expect(screen.getByRole("button", { current: "page" })).toHaveAccessibleName("Docs");
+    rerender(navigation("One", ["One", "Two", "Three"], ["One", "Two"]));
+    expect(titles()).toEqual(["Three"]);
+    // With nothing left to show, the heading goes too.
+    rerender(navigation("One", ["One", "Two"], ["One", "Two"]));
+    expect(screen.queryByText("Recent")).toBeNull();
   });
 
   it("UX-FIND-4: shows the same rows in the same order, with no More menu, Topics, Memories or Sources", () => {

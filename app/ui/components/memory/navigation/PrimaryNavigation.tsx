@@ -1,11 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CaretDown, CaretRight, House, ListChecks, Pulse, PuzzlePiece, Stack, X } from "@phosphor-icons/react";
 import { TopicIcon } from "../entities/TopicIcon";
 import type { GlobalNavigation } from "./viewState";
 import { SpaceMark } from "./SpaceMark";
 import { NAVIGATION_DESTINATION_ORDER } from "./navigationPreferences";
 import type { PinnedPage } from "./pinnedPages";
+import { useFolded } from "../pages/sidebarPlace";
 import type { PageSection } from "../pages/pageSections";
+import { PageIcon } from "../assets/PageIcon";
 
 /** Something the person opened lately, with the part of the left side it
  *  belongs to: a page (in its section), a Space, or a skill or rule that
@@ -21,7 +23,10 @@ export type RecentNavigationPage = {
  *  under the rows on an ordinary window and still reads at a glance; on a
  *  short window the left side scrolls. */
 export const SIDEBAR_RECENT_LISTED = 8;
-export const NEW_SIDEBAR_ORDER = ["activity", "pages", "rules", "skills"] as const;
+export const NEW_SIDEBAR_ORDER = ["activity", "rules", "skills"] as const;
+/** Shrunk to icons there is no list, so Pages has a row that brings it back. */
+const NEW_SIDEBAR_ICONS = ["activity", "pages", "rules", "skills"] as const;
+const SIDEBAR_RECENT_SHOWN = 3;
 
 type PrimaryNavigationLabels = {
   readonly entities: string;
@@ -68,7 +73,10 @@ type PrimaryNavigationProps = {
   readonly newSidebar?: boolean;
   readonly onNavigateActivity?: () => void;
   readonly activityNeedsYou?: boolean;
-  readonly spacesSection?: ReactNode;
+  /** The new sidebar's list of Spaces, folders and pages, under Recent. */
+  readonly pagesSection?: ReactNode;
+  /** Whether a page is open in a tab; Recent leaves it out. */
+  readonly isPageOpen?: (pageId: string) => boolean;
   readonly pageChange?: (pageId: string) => ReactNode;
 };
 
@@ -128,11 +136,19 @@ export function PrimaryNavigation({
   newSidebar = false,
   onNavigateActivity,
   activityNeedsYou = false,
-  spacesSection,
+  pagesSection,
+  isPageOpen,
   pageChange,
 }: PrimaryNavigationProps) {
   const [draggedPin, setDraggedPin] = useState<string | null>(null);
   const [starredOpen, setStarredOpen] = useState(true);
+  const [recentFolded, setRecentFolded] = useFolded("recent");
+  // Recent as it stood when one of its pages was clicked. That page is now
+  // open in a tab, yet its row stays, lit, until the person moves to another.
+  const [clicked, setClicked] = useState<{ readonly id: string; readonly rows: readonly string[] } | null>(null);
+  useEffect(() => {
+    if (activePinnedPageId) setClicked(current => current?.id === activePinnedPageId ? current : null);
+  }, [activePinnedPageId]);
   const options = {
     activity: {
       icon: <span className="notes-new-sidebar-activity-icon">
@@ -150,16 +166,18 @@ export function PrimaryNavigation({
     entities: { icon: entityIcon, onClick: onNavigateEntities },
   };
   const destinations = newSidebar
-    ? NEW_SIDEBAR_ORDER.map(key => ({ key, label: labels[key] ?? "", ...options[key] }))
+    ? (compact ? NEW_SIDEBAR_ICONS : NEW_SIDEBAR_ORDER).map(key => ({ key, label: labels[key] ?? "", ...options[key] }))
     : NAVIGATION_DESTINATION_ORDER
       .filter((key) => key !== "entities" && (key !== "home" || onNavigateHome !== undefined))
       .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
-  const recent = compact ? [] : newSidebar
-    ? recentPages.filter(page => (page.kind ?? "page") === "page" && !pinnedPages.some(pin => pin.id === page.id)).slice(0, 3)
-    : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
-  // An open page lights its own row; with no row on screen, its section stays lit.
-  const openPageListed = newSidebar && !compact
-    && [...recent, ...(starredOpen ? pinnedPages : [])].some(page => page.id === activePinnedPageId);
+  const newRecent = () => {
+    const listed = recentPages.filter(page => !pinnedPages.some(pin => pin.id === page.id));
+    return clicked ? clicked.rows.flatMap(id => listed.find(page => page.id === id) ?? [])
+      : listed.filter(page => !isPageOpen?.(page.id)).slice(0, SIDEBAR_RECENT_SHOWN);
+  };
+  const recent = compact ? [] : newSidebar ? newRecent() : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
+  // An open page is lit in the list of pages, where it has a row or a folder.
+  const openPageListed = newSidebar && !compact && activePinnedPageId !== null;
   const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
   const sectionIcon: Record<PageSection | "spaces", ReactNode> = {
     docs: pageIcon,
@@ -168,11 +186,10 @@ export function PrimaryNavigation({
     spaces: <SpaceMark active={false} inheritColor />,
   };
 
-  const starredHeading = (
-    <button className="notes-rail-heading notes-starred-toggle" aria-expanded={starredOpen}
-      onClick={() => setStarredOpen(!starredOpen)} type="button">
-      {labels.pinned}
-      {starredOpen ? <CaretDown aria-hidden="true" /> : <CaretRight aria-hidden="true" />}
+  const foldHeading = (label: string | undefined, open: boolean, toggle: () => void) => (
+    <button className="notes-rail-heading notes-starred-toggle" aria-expanded={open} onClick={toggle} type="button">
+      {label}
+      {open ? <CaretDown aria-hidden="true" /> : <CaretRight aria-hidden="true" />}
     </button>
   );
 
@@ -184,7 +201,7 @@ export function PrimaryNavigation({
       ))}
       {onOpenPinnedPage && (!newSidebar || !compact) && pinnedPages.length > 0 && (
         <div aria-label={labels.pinned} className="notes-pinned-pages" role="group">
-          {newSidebar ? starredHeading : !compact && labels.pinned && <p aria-hidden="true" className="notes-rail-heading">{labels.pinned}</p>}
+          {newSidebar ? foldHeading(labels.pinned, starredOpen, () => setStarredOpen(!starredOpen)) : !compact && labels.pinned && <p aria-hidden="true" className="notes-rail-heading">{labels.pinned}</p>}
           {(!newSidebar || starredOpen) && pinnedPages.map((page) => (
             <div
               className="notes-pinned-page"
@@ -214,6 +231,7 @@ export function PrimaryNavigation({
                     <span className="notes-pinned-page-initial">{[...page.title.trim()][0] ?? ""}</span>
                   </span>
                 )}
+                {!compact && newSidebar && <PageIcon size={16} />}
                 {!compact && <span className="notes-pinned-page-title">{page.title}</span>}
               </button>
               {!compact && onUnpinPage && labels.unpin && (
@@ -233,8 +251,8 @@ export function PrimaryNavigation({
       )}
       {onOpenPinnedPage && recent.length > 0 && (
         <div aria-label={labels.recent} className="notes-recent-pages" role="group">
-          {labels.recent && <p aria-hidden="true" className="notes-rail-heading">{labels.recent}</p>}
-          {recent.map((page) => {
+          {newSidebar ? foldHeading(labels.recent, !recentFolded, () => setRecentFolded(!recentFolded)) : labels.recent && <p aria-hidden="true" className="notes-rail-heading">{labels.recent}</p>}
+          {!(newSidebar && recentFolded) && recent.map((page) => {
             const isPage = (page.kind ?? "page") === "page";
             const current = isPage ? activePinnedPageId === page.id : !!activeRecentTile && activeRecentTile.kind === page.kind && activeRecentTile.id === page.id;
             return <button
@@ -245,18 +263,21 @@ export function PrimaryNavigation({
               data-active={current ? "true" : undefined}
               data-section={page.section}
               key={`${page.kind ?? "page"}:${page.id}`}
-              onClick={() => isPage ? onOpenPinnedPage(page.id) : onOpenRecent?.(page)}
+              onClick={() => {
+                if (newSidebar) setClicked({ id: page.id, rows: recent.map(row => row.id) });
+                if (isPage) onOpenPinnedPage(page.id); else onOpenRecent?.(page);
+              }}
               title={page.title}
               type="button"
             >
-              {!newSidebar && <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>}
-              <span className="notes-pinned-page-title">{page.title}</span>
-              {newSidebar && pageChange?.(page.id)}
+              {newSidebar ? <PageIcon size={16} /> : <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>}
+              {newSidebar ? <span className="notes-recent-lines"><span className="notes-pinned-page-title">{page.title}</span>{pageChange?.(page.id)}</span>
+                : <span className="notes-pinned-page-title">{page.title}</span>}
             </button>;
           })}
         </div>
       )}
-      {newSidebar && spacesSection}
+      {newSidebar && !compact && pagesSection}
     </nav>
   );
 }

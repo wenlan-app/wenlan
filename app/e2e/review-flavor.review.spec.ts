@@ -71,12 +71,9 @@ test("keeps every enabled primary destination inside the Review command contract
   await installRejectedCommandAudit(page);
   await page.goto("/");
 
-  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  await openPrimaryDestination(page, "Docs");
 
-  await navigation.getByRole("button", { name: "Pages", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
-
-  await navigation.getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
 
   await openPrimaryDestination(page, "Graph");
@@ -89,9 +86,6 @@ test("keeps every enabled primary destination inside the Review command contract
   // which is outside this Review command contract. source-library.spec covers it.
 
   await openPrimaryDestination(page, "Docs");
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
-  await expect(navigation.getByRole("button", { name: "Pages", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
 
   await page.waitForTimeout(250);
   expect(await rejectedCommands(page)).toEqual([]);
@@ -232,10 +226,7 @@ test("creates a Space and navigates to its rendered detail", async ({ page }) =>
   const browserErrors = collectBrowserErrors(page);
   await page.goto("/");
 
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
-    .click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
 
   await page.getByRole("button", { name: "New", exact: true }).click();

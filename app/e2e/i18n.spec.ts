@@ -16,7 +16,6 @@ const localeCases: Record<Exclude<AppLocale, "en">, {
   navigation: string;
   activity: string;
   action: string;
-  spaces: string;
   actionLabels: string[];
 }> = {
   "zh-Hans": {
@@ -65,8 +64,7 @@ test.describe("Chinese interface localization", () => {
       const header = page.getByRole("banner");
       const primaryNavigation = page.getByRole("navigation", { name: labels.navigation });
       await expect(primaryNavigation.getByRole("button", { name: labels.activity, exact: true })).toBeVisible();
-      await expect(primaryNavigation.getByRole("button", { name: labels.pages, exact: true })).toBeVisible();
-      await expect(primaryNavigation.getByRole("region", { name: labels.spaces, exact: true })).toBeVisible();
+      await expect(primaryNavigation.locator(".wiki-sidebar-directory").getByText(labels.pages, { exact: true })).toBeVisible();
       await expect(header.getByRole("button", { name: labels.activity })).toHaveCount(0);
       await expect(page.getByText("Wenlan 文瀾", { exact: true })).toHaveCount(0);
       await expect(page.getByText("SPACES", { exact: true })).toHaveCount(0);
@@ -75,7 +73,7 @@ test.describe("Chinese interface localization", () => {
 
       await openActivity(page);
 
-      const actionFilter = page.getByLabel(labels.action);
+      const actionFilter = page.getByLabel(labels.action, { exact: true });
       await expect(actionFilter).toBeVisible();
       await expect(actionFilter.locator("option")).toHaveText([
         labels.action,
