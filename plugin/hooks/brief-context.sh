@@ -161,7 +161,7 @@ if work:
     ).rstrip()
 if up:
     out = (
-        "[wenlan] When the user settles or changes a decision, a plan or a lasting fact, even in "
+        "[wenlan] When the user settles or changes a decision, a plan or a fact that will still matter in a later chat, even in "
         "passing while they ask for something else, keep each such point, also after you saved another: "
         "look it up with recall, then save it once with capture, with the id of what it replaces in `supersedes`. Never save something they only "
         "consider, or anything private or sensitive. The user may see only your last message: give the "
