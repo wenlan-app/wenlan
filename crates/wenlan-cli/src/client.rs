@@ -812,6 +812,86 @@ impl WenlanClient {
             .await
     }
 
+    /// GET /api/github/sign-in, as the person: who is signed in to GitHub.
+    pub async fn github_sign_in(&self) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.get_local_as_person("/api/github/sign-in").await
+    }
+
+    /// POST /api/github/sign-in/start: a short code to type on GitHub.
+    pub async fn github_sign_in_start(
+        &self,
+    ) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.post_json_as_person(
+            "/api/github/sign-in/start",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/github/sign-in/check: whether the code was used.
+    pub async fn github_sign_in_check(
+        &self,
+    ) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.post_json_as_person(
+            "/api/github/sign-in/check",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/github/sign-out.
+    pub async fn github_sign_out(
+        &self,
+    ) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.post_json_as_person("/api/github/sign-out", &serde_json::json!({}), None, true)
+            .await
+    }
+
+    /// POST /api/linked-vaults: make a folder's notes pages.
+    pub async fn link_vault(
+        &self,
+        path: &str,
+    ) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        let request = wenlan_types::requests::LinkVaultRequest {
+            path: path.to_owned(),
+        };
+        self.post_json_as_person("/api/linked-vaults", &request, None, true)
+            .await
+    }
+
+    /// POST /api/linked-vaults/github: connect a linked folder, or stop.
+    pub async fn connect_folder_to_github(
+        &self,
+        path: &str,
+        on: bool,
+    ) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        let request = wenlan_types::github_folder::ConnectFolderRequest {
+            path: path.to_owned(),
+            on,
+        };
+        self.post_json_as_person("/api/linked-vaults/github", &request, None, true)
+            .await
+    }
+
+    /// POST /api/linked-vaults/github/sync: look at a connected folder now.
+    /// The first time can take as long as sending all of it.
+    pub async fn sync_folder_with_github(
+        &self,
+        path: &str,
+        may_delete: wenlan_types::github_folder::MayDelete,
+    ) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        let request = wenlan_types::github_folder::SyncFolderRequest {
+            path: path.to_owned(),
+            may_delete,
+        };
+        self.post_json_as_person("/api/linked-vaults/github/sync", &request, None, true)
+            .await
+    }
+
     /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
     pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
         self.get_json("/api/linked-vaults", true).await
@@ -2215,6 +2295,12 @@ impl WenlanClient {
     /// Whether this process told the daemon it is an AI tool.
     pub fn names_an_agent(&self) -> bool {
         self.headers.contains_key("x-agent-name")
+    }
+
+    /// Whether an AI tool runs this: one that named itself, or one whose chat
+    /// this is. Codex gives the chat and not its name.
+    pub fn runs_for_an_ai_tool(&self) -> bool {
+        self.names_an_agent() || self.session().is_some()
     }
 
     /// GET `path` with query parameters, each value encoded.

@@ -29,6 +29,8 @@ const CLIENT_ID: &str = "Iv23lilRN6qFB93QJ29m";
 /// The page where the person types the short code. Fixed here, so an answer
 /// can never send the person to another address.
 const CODE_PAGE: &str = "https://github.com/login/device";
+/// Where the person picks the repositories Wenlan may use.
+pub const ALLOW_PAGE: &str = "https://github.com/apps/wenlan-app/installations/new";
 /// The file in the data folder.
 pub const FILE_NAME: &str = "github-sign-in.json";
 /// A token with less time left than this is renewed before it is handed out,

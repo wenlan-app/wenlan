@@ -2086,6 +2086,74 @@ Arguments:
 
 - `<TOOL>` Possible values: `claude-code`, `codex`.
 
+### `wenlan github`
+
+Keep a notes folder the same as its private GitHub repository.
+
+```text
+wenlan github [OPTIONS] [COMMAND]
+```
+
+#### `wenlan github status`
+
+Show who is signed in and how each connected folder stands (the default).
+
+```text
+wenlan github status [OPTIONS]
+```
+
+#### `wenlan github connect`
+
+Keep a notes folder the same as its private GitHub repository. Signs in first when needed.
+
+```text
+wenlan github connect [OPTIONS] [FOLDER]
+```
+
+Arguments:
+
+- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
+
+#### `wenlan github sync`
+
+Look at a connected folder now instead of within a minute.
+
+```text
+wenlan github sync [OPTIONS] [FOLDER]
+```
+
+Arguments:
+
+- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
+
+#### `wenlan github stop`
+
+Stop keeping a folder the same. The notes stay on both sides.
+
+```text
+wenlan github stop [OPTIONS] [FOLDER]
+```
+
+Arguments:
+
+- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
+
+#### `wenlan github sign-in`
+
+Sign in to GitHub with a short code.
+
+```text
+wenlan github sign-in [OPTIONS]
+```
+
+#### `wenlan github sign-out`
+
+Sign out on this computer. The notes stay on both sides.
+
+```text
+wenlan github sign-out [OPTIONS]
+```
+
 ### `wenlan follow`
 
 Make a page or a repo file follow a page, so it keeps up when that page changes.

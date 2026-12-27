@@ -5793,8 +5793,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-SIGN-5** `planned` When both sides changed the same note, both versions
   are kept.
   原文：同 UX-SIGN-1 的選擇卡。
-- **UX-SIGN-6** `planned` Connecting, seeing where it stands and stopping all
-  work from the terminal.
+- **UX-SIGN-6** `shipped` Connecting, seeing where it stands and stopping all
+  work from the terminal: `wenlan github`. Before the first send it says what
+  goes where and waits for the person's yes.
   原文：同 UX-SIGN-1 的選擇卡。
 
 ## History
