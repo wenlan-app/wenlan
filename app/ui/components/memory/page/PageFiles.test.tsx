@@ -157,6 +157,11 @@ describe("material cards", () => {
     expect(hall).toHaveAttribute("data-dropped", "here");
     expect(hall.querySelector(".material-card__cover")).not.toBeNull();
     expect(lake).toHaveTextContent("Two quiet views");
+    // A card without a title keeps its lines below.
+    const untitled = show(() => {}, "> [!material]\n> Dropped: too dark\n> ![](_attachments/hall.png)\n> `/f/hall.png`").container.querySelector(".material-card")!;
+    expect(untitled).toHaveAttribute("data-dropped", "here");
+    expect(untitled.querySelector(".material-card__title")).toBeEmptyDOMElement();
+    expect(untitled.querySelector(".material-card__cover")).not.toBeNull();
   });
 
   it("UX-MATERIAL-6 fades a dropped card, and says so on another page that uses it", async () => {

@@ -89,7 +89,7 @@ export function remarkCallouts() {
     const others = (paragraph.children ?? []).slice(1);
     if (type === "material") {
       // The title is the whole first line, whatever bold, code or link it holds.
-      const [heading, ...lines] = linesOf([{ type: "text", value: rest.trimStart() }, ...others]);
+      const [heading, ...lines] = linesOf([{ type: "text", value: rest }, ...others]);
       const below = lines.flatMap((line, index) => (index ? [{ type: "text", value: "\n" }, ...line] : line));
       return materialCard(heading, [
         ...(below.length ? [{ type: "paragraph", children: below }] : []),
