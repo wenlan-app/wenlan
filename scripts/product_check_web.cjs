@@ -73,7 +73,7 @@ async function settled(page, what) {
     const waiting = await page.evaluate((skills) => {
       const main = document.querySelector("main") || document.body;
       if (main.querySelector(".section-list[aria-busy=true]")) return true;
-      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .section-list-state")
+      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-pages, .section-list-state")
         && !/No skills yet/.test(main.innerText || "")) return true;
       return [...main.querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
         if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
