@@ -169,9 +169,11 @@ function anotherBrowser() {
       const list = out.screens.find((x) => x.name === "Skills" && x.repeated);
       if (list) {
         await nav(page, "Skills");
-        await page.waitForSelector(tiles, { timeout: 20000 }).catch(() => {});
-        const shown = await page.$$eval("main li.skills-list-tile[data-skill]:not([data-team])",
-          (els) => els.map((e) => e.getAttribute("data-skill")));
+        const own = "main li.skills-list-tile[data-skill]:not([data-team])";
+        await page.waitForSelector(own, { timeout: 20000 }).catch(() => {});
+        const shown = await page.$$eval(own, (els) => els.map((e) => e.getAttribute("data-skill")));
+        // No tile seen is no proof that none is there twice.
+        if (held && !shown.length) out.screens.push({ name: "skill tiles", error: "no skill tile was shown" });
         list.repeated.push(...new Set(shown.filter((n, i) => shown.indexOf(n) !== i)));
       }
     } catch (e) {
