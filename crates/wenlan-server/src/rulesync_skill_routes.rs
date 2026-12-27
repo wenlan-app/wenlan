@@ -124,7 +124,10 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
     crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|name| {
-            !name.is_empty() && name.len() <= 128 && skill_registry::printable(name) == *name
+            !name.is_empty()
+                && name.len() <= 128
+                && skill_registry::printable(name) == *name
+                && *name != wenlan_types::rulesync_skill::FROM_LIBRARY
         })
         .map(|name| Submitter::Agent(name.into()))
         .ok_or_else(|| {

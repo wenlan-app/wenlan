@@ -1378,8 +1378,14 @@ pub(crate) fn flow_agent_save_where(
         .position(|old| old.name == name && old.answer.is_none())
         .map(|index| store.state.flowed.remove(index))
         // Several saves in a row undo as one, to the text before the first.
+        // What came from another computer undoes by itself.
         .filter(|old| {
-            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &old.after)
+            let from_library = wenlan_types::rulesync_skill::FROM_LIBRARY;
+            old.agent != from_library
+                && agent != from_library
+                && crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(
+                    &before, &old.after,
+                )
         });
     let added = before.is_empty();
     let id = format!("{ID}save:{name}");

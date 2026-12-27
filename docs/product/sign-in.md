@@ -81,8 +81,15 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   a Space or page you share on its own, nor a linked notes folder's. Settings
   stay on each computer, and so do the files you imported.
 - A skill stays on its computer when it is only for some tools, was installed
-  from elsewhere, holds a file that is not text, or looks like it holds a key.
-  Taking a skill out is not carried to the other computers.
+  from elsewhere, holds a file that is not text, looks like it holds a key, or
+  holds something an AI tool's save could not hold, such as an invisible
+  character (some emoji have one). Wenlan does not say so yet.
+  Taking a skill out is not carried to the other computers, and it comes back
+  when it changes there.
+- A library that ever held more than 500 skills, or 500 sets of rules, stops
+  taking them along.
+- When two computers changed the same skill, the change that reached the library
+  last stays, also when it was made earlier on a computer that was offline.
 - Rules and skills come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you

@@ -121,20 +121,27 @@ fn ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_
         let files = [("SKILL.md".into(), text)].into();
         crate::rulesync_registry::offer_from_library(&f.setup, name, files).unwrap();
     };
-    assert_eq!(travels()[NAME]["SKILL.md"], skill_md(FIRST));
+    assert_eq!(travels().travel[NAME]["SKILL.md"], skill_md(FIRST));
 
     let new = "Hand small jobs to a helper, one at a time.\n";
     arrives(NAME, new);
     assert_eq!(pending(&f)[0].made_by(), VersionMaker::OtherComputer);
     assert!(flow(&f));
     assert!(copy(&f).ends_with(new));
-    assert_eq!(travels()[NAME]["SKILL.md"], skill_md(new));
+    assert_eq!(travels().travel[NAME]["SKILL.md"], skill_md(new));
     assert_eq!(lines(&f).len(), 1);
+
+    // Undo takes back this one change, not the one before it as well.
+    let newer = "Hand small jobs to a helper, two at a time.\n";
+    arrives(NAME, newer);
+    assert!(flow(&f));
+    skills::undo_sent_edit(&f.setup, &lines(&f)[0].id, fixture_skill_renderer).unwrap();
+    assert_eq!(travels().travel[NAME]["SKILL.md"], skill_md(new));
 
     arrives("brand-new", "/opt/x/run --now\n");
     assert!(!flow(&f));
     assert_eq!(pending(&f)[0].name, "brand-new");
-    assert!(!travels().contains_key("brand-new"));
+    assert!(!travels().travel.contains_key("brand-new"));
 }
 
 #[test]

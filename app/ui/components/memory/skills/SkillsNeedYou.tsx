@@ -312,7 +312,7 @@ export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readon
     setBusy(true);
     try {
       await undoRulesSkillUpdate(line.id);
-      onNote({ failed: false, waitingSkill: line.answer ? raw.name : undefined, message: line.answer ? t("rulesSetup.skillList.answerUndone", { name: line.name }) : line.from_ai_tool ? t(line.added ? "rulesSetup.need.undoneAiAdded" : "rulesSetup.need.undoneAiSave", { name: line.name }) : line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
+      onNote({ failed: false, waitingSkill: line.answer ? raw.name : undefined, message: line.answer ? t("rulesSetup.skillList.answerUndone", { name: line.name }) : line.from_library ? t(line.added ? "rulesSetup.need.undoneLibraryAdded" : "rulesSetup.need.undoneLibraryChange", { name: line.name }) : line.from_ai_tool ? t(line.added ? "rulesSetup.need.undoneAiAdded" : "rulesSetup.need.undoneAiSave", { name: line.name }) : line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
       await refreshRulesSetup(client, true);
     } catch (error) {
       onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });

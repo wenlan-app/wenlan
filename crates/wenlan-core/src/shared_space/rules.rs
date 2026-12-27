@@ -99,7 +99,7 @@ pub type Texts = BTreeMap<Part, String>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Written {
     /// The versions this one replaces, in order.
-    parents: Vec<String>,
+    pub(super) parents: Vec<String>,
     /// The whole text; empty when the part was removed.
     pub(super) text: String,
     /// When it was written, RFC 3339.
@@ -380,31 +380,32 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> String {
     if theirs.is_empty() || mine.is_empty() {
         return format!("{theirs}{mine}");
     }
-    let text = match merge_rule_text(base, theirs, mine) {
-        Ok(text) if !base.is_empty() => text,
-        _ => joined_by_blocks(part, base, theirs, mine),
-    };
+    if !part.has_header() {
+        return joined_texts(base, theirs, mine);
+    }
+    // When it applies is one answer: the one that changed, and the other
+    // computer's when both did.
+    let parted = |text| str::split_once(text, "\n\n").unwrap_or((text, ""));
+    let ((base_when, base), (when, theirs_text), (my_when, mine)) =
+        (parted(base), parted(theirs), parted(mine));
+    let when = if when == base_when { my_when } else { when };
+    let text = joined_texts(base, theirs_text, mine);
+    if text.trim().is_empty() {
+        return String::new();
+    }
     // As the rules here keep it, or the two sides never say the same.
-    match part {
-        Part::Layer(PersonalRuleLayer::ReadWhenNeeded { .. }) => {
-            match ReadWhenNeeded::parse_document(&text) {
-                Ok(rule) => rule.document(),
-                // Each side took out what the other left: nothing is left.
-                Err(_) if text.split_once('\n').is_some_and(only_header) => String::new(),
-                Err(_) => theirs.to_owned(),
-            }
-        }
-        _ => text,
+    ReadWhenNeeded::parse_document(&format!("{when}\n\n{text}"))
+        .map_or_else(|_| theirs.to_owned(), |rule| rule.document())
+}
+
+fn joined_texts(base: &str, theirs: &str, mine: &str) -> String {
+    match merge_rule_text(base, theirs, mine) {
+        Ok(text) if !base.is_empty() => text,
+        _ => joined_by_blocks(base, theirs, mine),
     }
 }
 
-/// Whether nothing follows the lines that say when a rule applies.
-fn only_header((_, rest): (&str, &str)) -> bool {
-    rest.lines()
-        .all(|line| line.trim().is_empty() || line.starts_with("Only:"))
-}
-
-fn joined_by_blocks(part: &Part, base: &str, theirs: &str, mine: &str) -> String {
+fn joined_by_blocks(base: &str, theirs: &str, mine: &str) -> String {
     let untitled = titles_agree(theirs, mine);
     // The same words under other headings are another rule.
     let key = |under: &[&str], block: &str| {
@@ -429,8 +430,7 @@ fn joined_by_blocks(part: &Part, base: &str, theirs: &str, mine: &str) -> String
     let in_theirs = keys(&text);
     for (under, block) in placed(mine, untitled) {
         let key = key(&under, block);
-        let header = part.has_header() && mine.find(block) == Some(0) && block.starts_with("When:");
-        if is_heading(block) || header || in_base.contains(&key) || in_theirs.contains(&key) {
+        if is_heading(block) || in_base.contains(&key) || in_theirs.contains(&key) {
             continue;
         }
         text = put_under(&text, &under, block, untitled);

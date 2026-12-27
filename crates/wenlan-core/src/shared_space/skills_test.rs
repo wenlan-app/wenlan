@@ -5,7 +5,7 @@ use super::*;
 struct Computer {
     settings: ShareSettings,
     folder: std::path::PathBuf,
-    skills: BTreeMap<String, SkillTexts>,
+    skills: Mine,
     seen: AllSeen,
 }
 
@@ -17,18 +17,20 @@ impl Computer {
             }))
             .unwrap(),
             folder: folder.to_path_buf(),
-            skills: BTreeMap::new(),
+            skills: Mine::default(),
             seen: AllSeen::new(),
         }
     }
 
     fn save(&mut self, name: &str, text: &str) {
         let files = SkillTexts::from([("SKILL.md".to_owned(), text.to_owned())]);
-        self.skills.insert(name.into(), files);
+        self.skills.travel.insert(name.into(), files);
     }
 
     fn look(&mut self) -> Vec<Offer> {
-        pass(&self.settings, &self.folder, &self.skills, &mut self.seen).unwrap()
+        pass(&self.settings, &self.folder, &self.skills, &mut self.seen)
+            .unwrap()
+            .offers
     }
 
     /// A pass; the person's list or the tools get what is offered, and a
@@ -38,7 +40,9 @@ impl Computer {
         for offer in &offers {
             self.seen.get_mut(&offer.name).unwrap().there = offer.version.clone();
             if takes {
-                self.skills.insert(offer.name.clone(), offer.files.clone());
+                self.skills
+                    .travel
+                    .insert(offer.name.clone(), offer.files.clone());
             }
         }
         assert!(self.look().is_empty());
@@ -46,7 +50,7 @@ impl Computer {
     }
 
     fn text(&self, name: &str) -> &str {
-        &self.skills[name]["SKILL.md"]
+        &self.skills.travel[name]["SKILL.md"]
     }
 }
 
@@ -94,7 +98,7 @@ fn a_skill_taken_out_here_stays_on_the_other_computer_and_does_not_come_back() {
     mac.save("notes", "one");
     mac.sync(true);
     pc.sync(true);
-    pc.skills.clear();
+    pc.skills.travel.clear();
     assert_eq!((pc.sync(true), pc.sync(true)), (0, 0));
     assert_eq!(mac.sync(true), 0);
     assert_eq!(mac.text("notes"), "one");
@@ -117,6 +121,67 @@ fn two_skills_of_one_name_both_stay_until_one_changes() {
 }
 
 #[test]
+fn two_skills_of_one_name_written_before_the_folders_met_both_stay_too() {
+    let (drive, late) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut mac = Computer::new(drive.path(), "mac");
+    let mut pc = Computer::new(late.path(), "pc");
+    mac.save("notes", "on the Mac");
+    mac.sync(true);
+    pc.save("notes", "on the PC");
+    pc.sync(true);
+    // The PC's cloud folder catches up.
+    let from = late.path().join("members/pc/skills/notes");
+    let to = drive.path().join("members/pc/skills/notes");
+    std::fs::create_dir_all(&to).unwrap();
+    for file in std::fs::read_dir(from).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
+    }
+    pc.folder = drive.path().to_path_buf();
+    assert_eq!((mac.sync(true), pc.sync(true), mac.sync(true)), (0, 0, 0));
+    assert_eq!(mac.text("notes"), "on the Mac");
+    assert_eq!(pc.text("notes"), "on the PC");
+}
+
+#[test]
+fn a_skill_that_stays_here_is_neither_replaced_nor_taken_for_one_taken_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.save("notes", "one");
+    mac.sync(true);
+    pc.sync(true);
+    // A new AI tool on the PC does not have it yet.
+    let held = pc.skills.travel.remove("notes").unwrap();
+    pc.skills.stay.insert("notes".into());
+    mac.save("notes", "two");
+    mac.sync(true);
+    assert_eq!(pc.sync(true), 0);
+    pc.skills = Mine::default();
+    pc.skills.travel.insert("notes".into(), held);
+    assert_eq!(pc.sync(true), 1);
+    assert_eq!((pc.text("notes"), mac.sync(true)), ("two", 0));
+}
+
+#[test]
+fn an_offer_the_other_computer_took_back_is_settled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.save("run", "one");
+    mac.sync(true);
+    pc.sync(true);
+    mac.save("run", "two");
+    mac.sync(true);
+    pc.sync(false);
+    mac.save("run", "one");
+    mac.sync(true);
+    let mut settled = || pass(&pc.settings, &pc.folder, &pc.skills, &mut pc.seen);
+    assert_eq!(settled().unwrap().settled, ["run"]);
+    assert!(settled().unwrap().settled.is_empty());
+}
+
+#[test]
 fn both_changed_comes_to_rest_on_one() {
     let dir = tempfile::tempdir().unwrap();
     let mut mac = Computer::new(dir.path(), "mac");
@@ -131,6 +196,6 @@ fn both_changed_comes_to_rest_on_one() {
         pc.sync(true);
     }
     assert_eq!(mac.text("notes"), "from the PC");
-    assert_eq!(mac.skills, pc.skills);
+    assert_eq!(mac.skills.travel, pc.skills.travel);
     assert_eq!((mac.sync(true), pc.sync(true)), (0, 0));
 }

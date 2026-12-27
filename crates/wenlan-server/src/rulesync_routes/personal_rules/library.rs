@@ -75,8 +75,21 @@ async fn skills_pass(db: &wenlan_core::db::MemoryDB) -> Result<()> {
         .await??;
         anyhow::Ok(shared_skills::exchange(db, &settings, &mine).await?)
     };
+    let found = exchange().await?;
+    if !found.settled.is_empty() {
+        tokio::task::spawn_blocking(move || {
+            let from = wenlan_types::rulesync_skill::FROM_LIBRARY;
+            crate::rulesync_registry::withdraw_ai_skills(
+                &pages_setup()?,
+                from,
+                false,
+                &found.settled,
+            )
+        })
+        .await??;
+    }
     let mut passed_on = false;
-    for offer in exchange().await? {
+    for offer in found.offers {
         let taking = offer.clone();
         let taken = tokio::task::spawn_blocking(move || {
             let files = taking.files.into_iter();

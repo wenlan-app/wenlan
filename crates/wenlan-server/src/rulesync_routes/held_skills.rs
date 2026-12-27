@@ -1456,36 +1456,60 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     gather_in(&setup, &registry, with_disk, false).map(|(held, tools, _)| (held, tools))
 }
 
-/// The person's own skills that go along to their other computers: the ones
-/// every tool gets, as text. An installed one, one that holds a file that is
-/// not text, and one that looks like it holds a key stay here.
+/// The person's own skills, for the library: the ones every tool gets go
+/// along to the other computers. One for some tools, one from an author, one
+/// with a file that is not text, one another computer would refuse to show,
+/// and one that looks like it holds a key stay here.
 pub(super) fn skills_for_library(
     setup: &Setup,
     registry: &Path,
-) -> anyhow::Result<BTreeMap<String, BTreeMap<String, String>>> {
-    let (held, _, _) = gather_in(setup, registry, false, true)?;
+) -> anyhow::Result<wenlan_core::shared_space::skills::Mine> {
+    let (held, _, key_like) = gather_in(setup, registry, false, true)?;
+    let manifest = setup.load_if_present()?;
+    let from_author: BTreeSet<&str> = manifest
+        .iter()
+        .flat_map(|manifest| &manifest.master.skills)
+        .filter(|skill| skill.upstream.is_some())
+        .map(|skill| skill.name.as_str())
+        .collect();
     let travels = |skill: &HeldSkill| {
         let summary = &skill.summary;
+        let own = matches!(
+            summary.store,
+            HeldSkillStore::Personal | HeldSkillStore::Saved
+        );
+        let files: SkillFiles = skill
+            .bytes
+            .iter()
+            .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
+            .collect();
         summary.scope == HeldSkillScope::Every
-            && matches!(
-                summary.store,
-                HeldSkillStore::Personal | HeldSkillStore::Saved
-            )
+            && own
             && !summary.withheld
             && !skill.wenlan_owned
+            && !from_author.contains(summary.name.as_str())
+            && wenlan_core::rulesync_skill::preview(&summary.name, &files).is_ok()
     };
-    Ok(held
-        .into_iter()
-        .filter(travels)
-        .filter_map(|skill| {
-            let texts = skill
-                .bytes
-                .into_iter()
-                .map(|(path, bytes)| Some((path, String::from_utf8(bytes).ok()?)))
-                .collect::<Option<_>>()?;
-            Some((skill.summary.name, texts))
-        })
-        .collect())
+    let mut mine = wenlan_core::shared_space::skills::Mine {
+        stay: key_like,
+        ..Default::default()
+    };
+    for skill in held {
+        let texts = travels(&skill)
+            .then(|| {
+                skill
+                    .bytes
+                    .into_iter()
+                    .map(|(path, bytes)| Some((path, String::from_utf8(bytes).ok()?)))
+                    .collect::<Option<_>>()
+            })
+            .flatten();
+        match texts {
+            Some(texts) => drop(mine.travel.insert(skill.summary.name, texts)),
+            None => drop(mine.stay.insert(skill.summary.name)),
+        }
+    }
+    Ok(mine)
 }
 
 /// With `for_team`, an adopted skill given to every tool `wenlan rules

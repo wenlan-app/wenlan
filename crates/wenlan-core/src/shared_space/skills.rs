@@ -14,8 +14,8 @@
 //! on each computer.
 //!
 //! A skill is one text to the person, so two edits are never put together:
-//! the newest wins. Two that already differed when the computers met both
-//! stay, until one of them changes. Taking a skill out here leaves it on the other computers,
+//! the one that reached the folder last wins. Two that already differed when
+//! the computers met both stay, until one of them changes. Taking a skill out here leaves it on the other computers,
 //! and it does not come back until it changes there.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,28 +63,48 @@ async fn load(db: &MemoryDB) -> Result<AllSeen, WenlanError> {
     })
 }
 
+/// The skills this computer has.
+#[derive(Debug, Clone, Default)]
+pub struct Mine {
+    /// The ones that travel.
+    pub travel: BTreeMap<String, SkillTexts>,
+    /// The names of the ones that stay on this computer: nothing goes out or
+    /// comes in under them.
+    pub stay: BTreeSet<String>,
+}
+
+/// What a pass found.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// Skills that changed on another computer. [`offered`] says which were
+    /// passed on; the others are found again on the next pass.
+    pub offers: Vec<Offer>,
+    /// Skills whose newest version is again the one here, so an earlier offer
+    /// that still waits is out of date.
+    pub settled: Vec<String>,
+}
+
 /// Put the skills here into the library folder where they changed, and answer
-/// with the ones that changed there. [`offered`] says which were passed on;
-/// the others are answered again on the next pass.
+/// with what changed there.
 pub async fn exchange(
     db: &MemoryDB,
     settings_path: &Path,
-    mine: &BTreeMap<String, SkillTexts>,
-) -> Result<Vec<Offer>, WenlanError> {
+    mine: &Mine,
+) -> Result<Found, WenlanError> {
     let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
-        return Ok(Vec::new());
+        return Ok(Found::default());
     };
     let folder = super::library::engine_folder(Path::new(&settings.folder));
     if settings.read_only || !matches!(super::read_space_file(&folder), Ok(Some(_))) {
-        return Ok(Vec::new());
+        return Ok(Found::default());
     }
     super::forget_held_of_other_folder(db, &seen_key(), &folder).await?;
     let mut seen = load(db).await?;
     let before = seen.clone();
     let mine = mine.clone();
-    let (seen, offers) = tokio::task::spawn_blocking(move || {
-        let offers = pass(&settings, &folder, &mine, &mut seen);
-        (seen, offers)
+    let (seen, found) = tokio::task::spawn_blocking(move || {
+        let found = pass(&settings, &folder, &mine, &mut seen);
+        (seen, found)
     })
     .await
     .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
@@ -92,7 +112,7 @@ pub async fn exchange(
         db.set_app_metadata(&seen_key(), &serde_json::to_string(&seen)?)
             .await?;
     }
-    offers
+    found
 }
 
 /// The person's list has this offer now, or the tools do. Look once more with
@@ -108,15 +128,15 @@ pub async fn offered(db: &MemoryDB, offer: &Offer) -> Result<(), WenlanError> {
 fn pass(
     settings: &ShareSettings,
     folder: &Path,
-    mine: &BTreeMap<String, SkillTexts>,
+    mine: &Mine,
     seen: &mut AllSeen,
-) -> Result<Vec<Offer>, WenlanError> {
+) -> Result<Found, WenlanError> {
     let name = |id: &str| skill_name(id).then(|| id.to_owned());
     let read = read_versions(folder, SKILLS_DIR, name)?;
-    let mut offers = Vec::new();
-    let names: BTreeSet<&String> = mine.keys().chain(read.parts.keys()).collect();
+    let mut found = Found::default();
+    let names: BTreeSet<&String> = mine.travel.keys().chain(read.parts.keys()).collect();
     for name in names {
-        if read.unread.contains(name) {
+        if read.unread.contains(name) || mine.stay.contains(name) {
             continue;
         }
         let versions = read.parts.get(name).map(Vec::as_slice).unwrap_or_default();
@@ -130,7 +150,7 @@ fn pass(
             },
             None => None,
         };
-        let here = mine.get(name);
+        let here = mine.travel.get(name);
         let digest = match here {
             Some(files) => sha256_hex(serde_json::to_string(files)?.as_bytes()),
             None => String::new(),
@@ -139,7 +159,12 @@ fn pass(
         let changed_here = before.as_ref().is_some_and(|before| before.here != digest);
         let there = match (here, head) {
             // The same on both sides.
-            (Some(here), Some((version, files))) if *here == files => version.sha.clone(),
+            (Some(here), Some((version, files))) if *here == files => {
+                if before.is_some_and(|before| before.there != version.sha) {
+                    found.settled.push(name.clone());
+                }
+                version.sha.clone()
+            }
             // Taken out here: that is all the person said.
             (None, None) => continue,
             (Some(here), head) if head.is_none() || changed_here => {
@@ -150,12 +175,17 @@ fn pass(
                     None => continue,
                 }
             }
-            // Two of the same name: nobody said which one is meant.
-            (Some(_), Some((version, _))) if before.is_none() => version.sha.clone(),
+            // Two of the same name that never met, here or there: nobody said
+            // which one is meant.
+            (Some(_), Some((version, _)))
+                if before.is_none() || version.file.parents.is_empty() =>
+            {
+                version.sha.clone()
+            }
             (_, Some((version, files))) => {
                 let known = before.map(|before| before.there).unwrap_or_default();
                 if known != version.sha {
-                    offers.push(Offer {
+                    found.offers.push(Offer {
                         name: name.clone(),
                         files,
                         version: version.sha.clone(),
@@ -173,7 +203,7 @@ fn pass(
             },
         );
     }
-    Ok(offers)
+    Ok(found)
 }
 
 /// Every version nothing replaced yet: the one written now replaces them.
