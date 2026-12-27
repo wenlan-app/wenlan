@@ -54,6 +54,30 @@ async function look(page) {
   });
 }
 
+// Waits until the main area shows no loading line for a moment, and throws if it never
+// stops: a screen still loading was not looked at. Every loading line in the app starts with
+// one of these words. After one full wait the same screen gets a short one, so a screen that
+// never finishes cannot use up the night.
+const stuck = new Set();
+async function settled(page, what) {
+  const end = Date.now() + (stuck.has(what) ? 3000 : 60000);
+  for (let calm = 0; calm < 3;) {
+    if (Date.now() > end) {
+      stuck.add(what);
+      throw new Error("still loading");
+    }
+    await page.waitForTimeout(200);
+    const line = await page.evaluate(() => [...(document.querySelector("main") || document.body)
+      .querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
+      if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
+      const text = (e.innerText || "").trim();
+      return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text)
+        || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
+    }));
+    calm = line ? 0 : calm + 1;
+  }
+}
+
 // Opens a screen from the sidebar and waits until it is really there: its row is
 // the current one, the network is quiet and the main area shows text. Throws if
 // not. Plugins and Connectors are tabs beside Skills, Spaces is the last row
@@ -79,6 +103,7 @@ async function nav(page, label) {
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
+  await settled(page, label);
 }
 
 // Errors never carry the one-time pass.
@@ -156,6 +181,7 @@ function anotherBrowser() {
           await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
           // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
           await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
+          await settled(page, "a skill");
           await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
           out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
           out.skills.walked += 1;
@@ -186,6 +212,7 @@ function anotherBrowser() {
           await nav(page, "Pages");
           await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
           await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
+          await settled(page, "a page");
         }
         await shot("recent");
         const listed = await page.evaluate(() => {
