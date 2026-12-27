@@ -5,23 +5,21 @@ Hosted macOS runs at most five jobs at once and GitHub's arm64 pool is often
 short: a queued macOS job that waits 15 minutes for a runner is cancelled
 ("not acquired by Runner"), and the merge queue drops the entry. So:
 
-- Ordinary PR pushes and the merge queue never run macOS. Nothing that lands
-  waits for a macOS runner.
-- The main push after merge runs every macOS job (and every Windows job) as
-  the backstop. A macOS break found there is fixed forward before the next
-  release; the Release PR runs every native lane, including the darwin
-  release preflight, before it can merge.
+- Only a manual run has the macOS tests. One is started on main every night
+  (nightly-full-test.yml), and a release needs a recent one that passed
+  (scripts/mac_tests_proof.py). A manual run with `macos` off has none.
+- PR pushes, the merge queue and main pushes never run macOS. Nothing that
+  lands waits for a macOS runner.
+- The Release PR builds the macOS download and checks that it starts
+  (`darwin-preflight`), and runs no other macOS job.
+- The main push runs every Windows job its files wake.
 - Windows runs on a PR push and in the merge queue only when native code
   changed: the desktop app shell, Windows packaging and scripts, or C-family
   and build-script sources. Shared Rust, the CLI, the MCP server, the web UI
   and this workflow are proved on Linux; a Windows-only break in them shows
   on the main push and is fixed forward before the next release.
 
-Every other event keeps the lane: main push, manual runs and release-please.
-
-`darwin-preflight` is the darwin release preflight alone. It follows the
-macOS lane: off on PR pushes and in the merge queue, on for release-please
-and manual runs.
+Main pushes, manual runs and release-please keep the Windows lane.
 """
 
 from __future__ import annotations
@@ -34,12 +32,12 @@ from pathlib import Path
 
 # Paths that never need a macOS or Windows runner. They are covered by the
 # Linux frontend, browser e2e, web build and workflow-contract jobs; the main
-# push still runs the native lanes for them after merge. The rest of tooling/ is
+# push still runs the Windows lane for them after merge. The rest of tooling/ is
 # NOT here: its Vite configs decide where the Tauri and Review bundles are written.
 NATIVE_IRRELEVANT_DIRS = (
     "src/",
-    "e2e/",
-    "public/",
+    "app/e2e/",
+    "app/public/",
     "tooling/preview/",
     "tooling/review/",
 )
@@ -57,7 +55,7 @@ NATIVE_IRRELEVANT_FILES = frozenset(
 
 
 # Paths whose change can only be proved on a native runner. Everything else is
-# proved on Linux for a PR and on every native lane after merge.
+# proved on Linux for a PR, on Windows after merge and on macOS every night.
 NATIVE_ONLY_DIRS = ("app/", "crates/wenlan-remote-link/", "crates/wenlan-tray/")
 # The background-service code is different code on each system.
 NATIVE_ONLY_FILES = frozenset(
@@ -102,20 +100,20 @@ def lane_allowed(
     event_name: str,
     head_ref: str,
     files: list[str],
+    macos_input: bool = True,
 ) -> bool:
     if platform not in ("macos", "windows", "darwin-preflight"):
         raise LaneError(f"unknown platform {platform!r}")
-    if event_name == "pull_request" and head_ref.startswith("release-please--branches--"):
-        return True
-    if event_name in ("pull_request", "merge_group"):
-        # macOS and the darwin preflight wait for the main push and the
-        # Release PR; nothing that lands waits for a macOS runner.
-        if platform in ("macos", "darwin-preflight"):
-            return False
+    if event_name not in ("pull_request", "merge_group", "push", "workflow_dispatch"):
+        raise LaneError(f"unsupported event {event_name!r}")
+    release_pr = event_name == "pull_request" and head_ref.startswith("release-please--branches--")
+    if platform in ("macos", "darwin-preflight"):
+        if event_name == "workflow_dispatch":
+            return macos_input
+        return release_pr and platform == "darwin-preflight"
+    if event_name in ("pull_request", "merge_group") and not release_pr:
         return any(native_only(path) for path in files)
-    if event_name in ("push", "workflow_dispatch"):
-        return True
-    raise LaneError(f"unsupported event {event_name!r}")
+    return True
 
 
 def _load_files(raw_values: list[str]) -> list[str]:
@@ -133,6 +131,8 @@ def _main(argv: list[str]) -> int:
     parser.add_argument("--platform", required=True)
     parser.add_argument("--event-name", required=True)
     parser.add_argument("--head-ref", default="")
+    # A manual run's `macos` input: empty on every other event.
+    parser.add_argument("--macos-input", choices=["true", "false", ""], default="")
     parser.add_argument("--files-json", action="append", default=[])
     parser.add_argument("--github-output")
     parser.add_argument("--output-name", default="allowed")
@@ -144,6 +144,7 @@ def _main(argv: list[str]) -> int:
             event_name=args.event_name,
             head_ref=args.head_ref,
             files=files,
+            macos_input=args.macos_input != "false",
         )
     except (LaneError, json.JSONDecodeError) as error:
         print(f"ci_native_lane: {error}", file=sys.stderr)

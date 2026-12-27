@@ -16,7 +16,7 @@ of these rules: read it when you reach the moment it is named for.
 |Anything that changes what a person sees or how an AI tool behaves for them|`docs/ux/spec.md` (read its first page; then agreed UX rules with ids and tests)|
 |Security review|`docs/threat-model.md`|
 |React frontend (Tauri UI)|`src/AGENTS.md`|
-|Browser e2e tests|`e2e/AGENTS.md`|
+|Browser e2e tests|`app/e2e/AGENTS.md`|
 |Browser-only preview harness|`tooling/preview/AGENTS.md`|
 |Release, sidecar, and repo-inventory scripts|`scripts/AGENTS.md`|
 |Eval fixtures and artifacts|`app/eval/AGENTS.md`|
@@ -174,8 +174,11 @@ reviewed UI lands switched on; only half-done work hides behind an off switch.
 Revert or fix a merged change the maintainer calls wrong the same day.
 
 Before enqueueing, run `gh api repos/wenlan-app/wenlan/labels/merge-hold --jq .description`.
-"Held until <time>", not yet passed: a release is going out; enqueue after, unless the
-release thread named your PR. If reads keep failing, enqueue and say so.
+"Held until <time>", not yet passed: the last part of a release is running; enqueue
+after it, unless the release thread named your PR. If reads keep failing, enqueue and say so.
+
+When you stop a PR's test run on purpose, make the PR a draft in the same step: the
+maintainer's list shows a stopped run as "Checks failed". Mark it ready once a new run is green.
 
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
 never update a branch and rerun CI by hand to land it. Queue the Release PR alone and

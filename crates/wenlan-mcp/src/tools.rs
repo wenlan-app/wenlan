@@ -3650,6 +3650,9 @@ struct RecallHit<'a> {
     /// sentences waits for the person's answer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     waiting_for_update: bool,
+    /// For a memory hit: only asked or left open, not a fact.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    open_question: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     memory_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3696,6 +3699,7 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             score: hit.score,
             updated: crate::query_output::updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
+            open_question: hit.open_question,
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
@@ -4825,6 +4829,12 @@ impl WenlanMcpServer {
                 all_hits.len()
             ));
         }
+        if shown.iter().any(|hit| hit.open_question) {
+            output.push_str(&format!(
+                "\n\n`open_question: true`: {}",
+                wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
         if shown.iter().any(|hit| hit.shortened) {
             output.push_str(
                 "\n\n`content` is an excerpt (`shortened: true` when cut). read_page with a \
@@ -4842,8 +4852,8 @@ impl WenlanMcpServer {
                  not confirmed or edited. `content` is the part of the page that matched, cut \
                  short when `shortened` is true; read_page with the page's source_id reads all of \
                  it. `waiting_for_update: true` marks a page whose sources changed since it was \
-                 written, or with a sentence that waits for the user's answer, so it may be out \
-                 of date: trust a memory that disagrees with it, \
+                 written, or with a suggested correction that waits for the user's answer, so it \
+                 may be out of date: trust a memory that disagrees with it, \
                  whichever day is later. A page can also \
                  come along because a memory above is one of its sources.\n{}",
                 pages_json
@@ -7266,6 +7276,12 @@ impl WenlanMcpServer {
             )]));
         };
         let mut output = format!("{}\n\n{}", memory.title, memory.content);
+        if response.open_question {
+            output.push_str(&format!(
+                "\n\nOpen question: {}",
+                wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
         // A tool's own note is read only for a caller on this computer; over
         // a network connection Wenlan's copy is all that is sent.
         if let Some(note) = response
@@ -7390,6 +7406,14 @@ impl WenlanMcpServer {
                                  answer for each on this page. Until then use recall and trust \
                                  the newer memory.",
                     }),
+                );
+            }
+            if page.update_waiting {
+                object.insert(
+                    "update_waiting".into(),
+                    "This page may be out of date: its sources changed, and a suggested update \
+                     waits for the user's answer. Until then use recall and trust the newer memory."
+                        .into(),
                 );
             }
             if !page.linked_changed.is_empty() {
@@ -15006,6 +15030,45 @@ mod tests {
         assert!(!text.contains("Other Spaces"), "{text}");
     }
 
+    #[tokio::test]
+    async fn ux_find_11_recall_says_which_memory_is_only_a_question() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let recall = |asked: bool| async move {
+            let mock = MockServer::start().await;
+            let hit = wenlan_types::SearchResult {
+                source: "memory".into(),
+                source_id: "mem_1".into(),
+                open_question: asked,
+                ..Default::default()
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "results": [hit], "took_ms": 1.0 })),
+                )
+                .mount(&mock)
+                .await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                "claude".into(),
+                None,
+            );
+            let params = serde_json::from_value(serde_json::json!({ "query": "tram" })).unwrap();
+            text_of(&server.recall_impl(params).await.unwrap())
+        };
+        let note = wenlan_types::memory::OPEN_QUESTION_NOTE;
+        let text = recall(true).await;
+        assert!(
+            text.contains("\"open_question\": true") && text.contains(note),
+            "{text}"
+        );
+        assert!(!recall(false).await.contains("open_question"));
+    }
+
     #[test]
     fn ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how() {
         let mut resp = StoreMemoryResponse {
@@ -17900,7 +17963,8 @@ mod tests {
                     basis_ref_json("page_c", "ok", 2, 2),
                 ],
                 "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}],
-                "sentences_waiting": ["The launch is in March."]
+                "sentences_waiting": ["The launch is in March."],
+                "update_waiting": true
             })))
             .mount(&mock)
             .await;
@@ -17924,6 +17988,10 @@ mod tests {
             value["sentences_waiting"]["sentences"],
             serde_json::json!(["The launch is in March."])
         );
+        assert!(value["update_waiting"]
+            .as_str()
+            .unwrap()
+            .contains("out of date"));
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

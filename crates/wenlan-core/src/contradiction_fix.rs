@@ -27,6 +27,15 @@
 //! automatic refresh uses; a sentence the person wrote (or of unknown origin,
 //! or imported), and any sentence on a locked page, only gets a proposal the
 //! person decides.
+//!
+//! No sentence is ever deleted here, nor proposed for deletion: a small model
+//! that finds nothing to say in its place has usually misjudged it. And a
+//! change has to quote the words it corrects and the ones of the point that say
+//! otherwise; one that cannot is dropped ([`parse`]).
+//!
+//! Only a model that tells contradicted sentences apart does any of this
+//! ([`LlmProvider::corrects_sentences`]). With another one chosen for pages,
+//! what waits stays marked outdated until the person runs Steep in an AI tool.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -132,7 +141,7 @@ pub struct SettledPoint {
 struct Contradiction<'a> {
     sentence: &'a PageSentence,
     point: &'a SettledPoint,
-    /// The replacement sentence; empty deletes it.
+    /// The replacement sentence, never empty.
     text: String,
 }
 
@@ -245,6 +254,9 @@ pub async fn settle_page(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
+    if !model.corrects_sentences() {
+        return leave_for_an_ai_tool(db, page_id, model).await;
+    }
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
     };
@@ -376,6 +388,11 @@ pub async fn settle_page(
             try_again(db, page_id, again).await?;
         } else {
             finished(db, page_id).await?;
+            // The change wrote the file while the page still counted as
+            // outdated, and the file says so.
+            if let Some(path) = knowledge_path {
+                crate::post_write::project_latest_page(db, page_id, path).await;
+            }
         }
     } else {
         if page.stale_reason.is_some() {
@@ -385,6 +402,38 @@ pub async fn settle_page(
         finished(db, page_id).await?;
     }
     Ok(Some(report))
+}
+
+/// What [`settle_page`] does with a model that may not correct sentences: a
+/// page whose sources were only replaced stays as it is, marked outdated, until
+/// the person's AI tool brings it up to date. Rewriting it whole would change
+/// sentences nothing contradicts. Any other page gets its ordinary refresh.
+async fn leave_for_an_ai_tool(
+    db: &MemoryDB,
+    page_id: &str,
+    model: &dyn LlmProvider,
+) -> Result<Option<FixReport>, WenlanError> {
+    let Some(page) = db.get_page(page_id).await? else {
+        return Ok(None);
+    };
+    if !waits_for_an_ai_tool(db, &page, model).await? {
+        return Ok(None);
+    }
+    db.set_page_refresh_blocked_reason(page_id, HELD).await?;
+    Ok(Some(FixReport::default()))
+}
+
+/// Whether this model has to leave the page as it is, because only sentences a
+/// replaced memory contradicts are outdated and it may not correct those.
+pub(crate) async fn waits_for_an_ai_tool(
+    db: &MemoryDB,
+    page: &Page,
+    model: &dyn LlmProvider,
+) -> Result<bool, WenlanError> {
+    Ok(!model.corrects_sentences()
+        && page.stale_reason.as_deref() == Some("source_updated")
+        && (page.refresh_blocked_reason.as_deref() == Some(HELD)
+            || only_replaced(db, page).await?))
 }
 
 /// The page's sources that changed since it was compiled.
@@ -401,6 +450,7 @@ async fn changed_sources(db: &MemoryDB, page: &Page) -> Result<ChangedSources, W
     let facts = space_facts().await?;
     let mut points = Vec::new();
     let mut only_replaced = true;
+    let mut replacements = 0;
     let mut unreadable = false;
     for id in &page.source_memory_ids {
         let Some(memory) = db.get_memory_detail(id).await? else {
@@ -416,12 +466,16 @@ async fn changed_sources(db: &MemoryDB, page: &Page) -> Result<ChangedSources, W
             unreadable = true;
             continue;
         }
-        only_replaced &= db.replaced_another_since(id, compiled).await?;
+        let times = db.replacements_since(id, compiled).await?;
+        // One saved in the second the page was written may be unchanged; the
+        // count of changes below tells.
+        only_replaced &= times > 0 || memory.last_modified == compiled;
+        replacements += times;
         points.push(point(db, memory).await?);
     }
     // More changes than replacements: one also changed in its own words.
     let changes = usize::try_from(page.sources_updated_count).unwrap_or(0);
-    only_replaced &= !points.is_empty() && !unreadable && changes <= points.len();
+    only_replaced &= replacements > 0 && !unreadable && changes <= replacements;
     Ok(ChangedSources {
         points,
         only_replaced,
@@ -587,6 +641,9 @@ pub async fn settle_next_replaced_page(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
+    if !model.corrects_sentences() {
+        return Ok(None);
+    }
     for page in db.list_stale_pages("source_updated").await? {
         if !only_replaced(db, &page).await? {
             continue;
@@ -611,6 +668,9 @@ pub async fn settle_next_unfinished_page(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
+    if !model.corrects_sentences() {
+        return Ok(None);
+    }
     let now = chrono::Utc::now().timestamp();
     let waiting = unfinished_pages(db).await?;
     let all = all_unfinished(db).await?;
@@ -685,6 +745,9 @@ pub async fn fix_pages_for_next_decision(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
+    if !model.corrects_sentences() {
+        return Ok(None);
+    }
     let Some(cursor) = decision_cursor(db).await? else {
         return Ok(None);
     };
@@ -866,6 +929,9 @@ pub async fn fix_page(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<FixReport, WenlanError> {
+    if !model.corrects_sentences() {
+        return Ok(FixReport::default());
+    }
     check_page(db, page, points, None, model, knowledge_path).await
 }
 
@@ -1231,12 +1297,13 @@ async fn change_in_place(
     if current.version != expected_version || current.space != page.space {
         return Ok(InPlace::Moved);
     }
-    let (content, citations) = crate::sentences::body_with_replaced_sentence(&current, hash, text)
-        .map_err(|e| e.to_string())?;
     let mut sources = current.source_memory_ids.clone();
     if !sources.iter().any(|id| id == memory_id) {
         sources.push(memory_id.to_string());
     }
+    let (content, citations) =
+        crate::sentences::body_with_replaced_sentence(&current, hash, text, &sources, memory_id)
+            .map_err(|e| e.to_string())?;
     // Boxed: a page write is deep, and the refresh that gets here is too. On a
     // worker thread's 2 MB stack a debug build ran out.
     let result = Box::pin(crate::post_write::update_page(
@@ -1303,11 +1370,14 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint]) -> String {
          point says the opposite, or a different value for the same thing. Do not list a \
          sentence a point merely adds to, rewords, or does not mention. A point that only \
          considers, asks or suggests something contradicts nothing, and a sentence that \
-         tells what was so at an earlier date stays true. When unsure, list nothing.\n\nFor each, give the sentence number, the point number, and the sentence \
-         as it should now read: one sentence, in the language of the original, with no \
-         [1]-style markers. Use an empty string when the sentence is simply no longer true \
-         and should go.\n\nAnswer with JSON only: \
-         {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"text\": \"...\"}]}. \
+         tells what was so at an earlier date stays true. When unsure, list nothing.\n\nFor each, give the sentence number, the point number, `was`: the words of the \
+         sentence that are now wrong, copied exactly from the sentence, `now`: the words of \
+         the point that say otherwise, copied exactly from the point, and `text`: the whole \
+         sentence as it should now read, one sentence, in the language of the original, with \
+         no [1]-style markers. Leave out a sentence for which the point does not say what is \
+         true instead.\n\nAnswer with JSON only: \
+         {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"was\": \"...\", \
+         \"now\": \"...\", \"text\": \"...\"}]}. \
          Answer {\"contradicted\": []} when nothing is contradicted.\n\nNew points:\n",
     );
     for (i, point) in points.iter().enumerate() {
@@ -1323,11 +1393,25 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint]) -> String {
     out
 }
 
-/// The contradictions the answer names that hold up. Dropped: a heading, a
-/// replacement that reads as the sentence already does, and a second change to
-/// the same sentence. A citation marker in a replacement is taken out: nothing
-/// the note cites backs it. `None` when the answer cannot be read, or names a
-/// sentence or point the model was not shown.
+/// Whether `words` stand in `text`, whatever the spacing, case or punctuation.
+fn quotes(text: &str, words: &str) -> bool {
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let words = plain(words);
+    !words.is_empty() && plain(text).contains(&words)
+}
+
+/// The contradictions the answer names that hold up. Dropped: a heading, one
+/// with no replacement (the sentence stays), one that does not quote what it
+/// corrects from the sentence and from the point, a replacement that reads as
+/// the sentence already does, and a second change to the same sentence. A
+/// citation marker in a replacement is taken out: nothing the note cites backs
+/// it. `None` when the answer cannot be read, or names a sentence or point the
+/// model was not shown.
 fn parse<'a>(
     answer: &str,
     shown: &[&'a PageSentence],
@@ -1337,8 +1421,9 @@ fn parse<'a>(
     struct Item {
         sentence: serde_json::Value,
         point: serde_json::Value,
-        #[serde(default)]
-        text: String,
+        was: Option<String>,
+        now: Option<String>,
+        text: Option<String>,
     }
     #[derive(serde::Deserialize)]
     struct Answer {
@@ -1361,7 +1446,16 @@ fn parse<'a>(
         // The number is the sentence's own `idx`, as the prompt printed it.
         let wanted = number(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
-        let text = crate::citations::strip_markers(&item.text);
+        let text = crate::citations::strip_markers(&item.text.unwrap_or_default());
+        if !text.contains(char::is_alphanumeric)
+            || !quotes(&sentence.text, &item.was.unwrap_or_default())
+            || !quotes(&point.text, &item.now.unwrap_or_default())
+        {
+            log::info!(
+                "[contradiction-fix] sentence {wanted} stays: the model named no replacement, or not what it corrects"
+            );
+            continue;
+        }
         if sentence.text.starts_with('#')
             || crate::authorship::normalize_sentence(&text)
                 == crate::authorship::normalize_sentence(&sentence.text)

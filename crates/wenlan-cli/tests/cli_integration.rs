@@ -1143,7 +1143,7 @@ fn top_level_help() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "docs, skills and rules your AI tools keep current and work from",
+            "Tell one agent, and the others know it.",
         ))
         .stdout(predicate::str::contains("\nStart:\n"))
         .stdout(predicate::str::contains("\nDaily:\n"))

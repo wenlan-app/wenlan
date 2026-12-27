@@ -3,7 +3,7 @@
 // and a rules page, with the names of the sidebar sketch. Fixture data only;
 // nothing here says what a daemon does.
 import type { KnowledgeFolder, Page, PageChangelogEntry, SkillLine, ToolRulesDelivery } from "../../src/lib/tauri";
-import { SkillsFixture } from "../../e2e/tauriMock/skills";
+import { SkillsFixture } from "../../app/e2e/tauriMock/skills";
 import { PAGES } from "./fixtures";
 
 type Copy = {

@@ -20,11 +20,11 @@ class NativeLaneTests(unittest.TestCase):
             ".github/workflows/ci.yml",
             "src/components/Home.tsx",
             "src/web/main.tsx",
-            "e2e/page-canvas-drag.spec.ts",
+            "app/e2e/page-canvas-drag.spec.ts",
             "tooling/preview/main.tsx",
             "tooling/review/tauri-core.ts",
             "tooling/tsconfig.tools.json",
-            "public/fonts/x.woff2",
+            "app/public/fonts/x.woff2",
             "vite.config.ts",
             "tsconfig.json",
         ]:
@@ -120,19 +120,28 @@ class NativeLaneTests(unittest.TestCase):
                     (event, files),
                 )
 
-    def test_pull_request_defers_macos_and_the_release_pr_keeps_every_lane(self):
-        self.assertFalse(
-            lane_allowed(platform="macos", event_name="pull_request", head_ref="x", files=["app/a.rs"])
-        )
-        for platform in ("macos", "windows"):
-            self.assertTrue(
-                lane_allowed(
-                    platform=platform,
-                    event_name="pull_request",
-                    head_ref="release-please--branches--main",
-                    files=[],
-                )
-            )
+    def test_only_a_manual_run_has_the_macos_tests(self):
+        release = "release-please--branches--main"
+        for event, head_ref, macos_input, macos, darwin, windows in (
+            ("pull_request", "x", True, False, False, True),
+            ("merge_group", "", True, False, False, True),
+            ("push", "", True, False, False, True),
+            ("pull_request", release, True, False, True, True),
+            ("workflow_dispatch", "", True, True, True, True),
+            ("workflow_dispatch", "", False, False, False, True),
+        ):
+            for platform, wanted in (("macos", macos), ("darwin-preflight", darwin), ("windows", windows)):
+                with self.subTest(event=event, head_ref=head_ref, macos_input=macos_input, platform=platform):
+                    self.assertEqual(
+                        lane_allowed(
+                            platform=platform,
+                            event_name=event,
+                            head_ref=head_ref,
+                            files=["app/a.rs"],
+                            macos_input=macos_input,
+                        ),
+                        wanted,
+                    )
 
     def test_tray_changes_run_windows_pr_lane(self):
         for path in (
@@ -150,12 +159,11 @@ class NativeLaneTests(unittest.TestCase):
                     )
                 )
 
-    def test_backstop_events_keep_every_lane(self):
+    def test_backstop_events_keep_windows(self):
         for event in ("push", "workflow_dispatch"):
-            for platform in ("macos", "windows"):
-                self.assertTrue(
-                    lane_allowed(platform=platform, event_name=event, head_ref="", files=[])
-                )
+            self.assertTrue(
+                lane_allowed(platform="windows", event_name=event, head_ref="", files=[])
+            )
 
     def test_unknown_inputs_fail_closed(self):
         with self.assertRaises(LaneError):

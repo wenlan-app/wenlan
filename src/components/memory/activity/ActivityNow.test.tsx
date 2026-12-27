@@ -38,6 +38,42 @@ beforeEach(async () => {
 });
 
 describe("ActivityNow", () => {
+  it("says how long pages stood still and what waits, beside what holds the work", async () => {
+    const since = new Date(2026, 11, 24, 12).getTime() / 1000;
+    renderNow(activity({ state: "waiting_for_idle", pages_stalled: { since, waiting: 82 } }));
+    expect(await screen.findByTestId("activity-now-stalled"))
+      .toHaveTextContent("No page has changed since Dec 24. 82 saved items are waiting for one.");
+    expect(screen.getByTestId("activity-now-waiting")).toHaveTextContent("Waiting for your computer to be idle.");
+  });
+
+  it("names why pages stand still when no other line does", async () => {
+    const since = new Date(2026, 11, 24, 12).getTime() / 1000;
+    const everyday = { job: "everyday", lane: "on_device", model: "m", mode: "pinned", available: true } as const;
+    const stalled = { everyday, pages_stalled: { since, waiting: 2 } };
+    const writer = (mode: string, available: boolean) => ({ ...everyday, job: "synthesis", mode, available }) as ActivityResponse["synthesis"];
+    for (const [synthesis, why] of [
+      [writer("pinned", true), "Wenlan can work now and keeps trying."],
+      [writer("pinned_unavailable", false), "Page updates are paused because their model is unavailable."],
+      [writer("unconfigured", false), "Pages update when your AI tools write them"],
+    ] as const) {
+      const { unmount } = renderNow(activity({ ...stalled, synthesis }));
+      expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent(why);
+      unmount();
+    }
+    // A writer that failed on everything has nothing left to try.
+    const failed = renderNow(activity({ ...stalled, pages_stalled: { since, waiting: 0, failed: 9 }, synthesis: writer("pinned", true) }));
+    expect(await screen.findByTestId("activity-now-stalled"))
+      .toHaveTextContent("9 saved items are waiting for one. Wenlan tried to write pages, but it failed each time.");
+    failed.unmount();
+    // Waiting for idle would never help without a writer.
+    const waiting = renderNow(activity({ ...stalled, state: "waiting_for_idle", synthesis: writer("pinned_unavailable", false) }));
+    expect(await screen.findByTestId("activity-now-stalled")).toHaveTextContent("Page updates are paused");
+    waiting.unmount();
+    // Blocked says why itself, and Wenlan may not be able to work now.
+    renderNow(activity({ ...stalled, state: "blocked", everyday: { ...everyday, mode: "pinned_unavailable", available: false }, synthesis: writer("pinned", true) }));
+    expect(await screen.findByTestId("activity-now-stalled")).not.toHaveTextContent("can work now");
+  });
+
   it("does not call an unconfigured blocked system idle", async () => {
     renderNow(activity({
       state: "blocked",

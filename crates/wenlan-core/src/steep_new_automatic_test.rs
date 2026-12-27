@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::{release_set_aside, set_aside_groups, write_one_new_page, NewPageOutcome};
+use super::{
+    look_for_stall, pages_stalled, release_set_aside, set_aside_groups, write_one_new_page,
+    NewPageOutcome, STALL_LOOK_SECS,
+};
 use crate::db::code_basis_test::test_db;
 use crate::db::MemoryDB;
 use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
@@ -101,6 +104,21 @@ async fn question_row(db: &MemoryDB, id: &str, content: &str, at: i64) {
         "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source, is_open_question) \
          VALUES (?1, ?1, ?1, ?2, 0, 'text', 'fact', 'test', 'claude-code', ?3, ?3, 1, 'confirmed', 'memory', 1)",
         libsql::params![id, content, at],
+    )
+    .await
+    .unwrap();
+}
+
+/// The one page of a library, last changed at `at`.
+async fn page_changed_at(db: &MemoryDB, at: i64) {
+    let when = chrono::DateTime::from_timestamp(at, 0)
+        .unwrap()
+        .to_rfc3339();
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "INSERT OR REPLACE INTO pages (id, title, content, source_memory_ids, version, status, created_at, last_compiled, last_modified) \
+         VALUES ('page_stall', 'Tea', 'Tea.', '[]', 1, 'active', ?1, ?1, ?1)",
+        libsql::params![when],
     )
     .await
     .unwrap();
@@ -848,4 +866,205 @@ fn a_subject_reply_may_name_ranges_or_none_and_nothing_loose() {
     assert_eq!(parse("1, 2, 4"), Some(vec![1, 2, 4]));
     assert_eq!(parse("SOURCES: 9"), None);
     assert_eq!(parse("I would keep them all."), None);
+}
+
+/// The scheduler's looks from `from`, for `hours` with the computer awake.
+async fn look_through(db: &MemoryDB, from: i64, hours: i64) -> i64 {
+    let looks = hours * 3600 / STALL_LOOK_SECS;
+    for look in 0..=looks {
+        look_for_stall(db, true, from + look * STALL_LOOK_SECS)
+            .await
+            .unwrap();
+    }
+    from + looks * STALL_LOOK_SECS
+}
+
+/// The panel says pages stand still only after a day with none changed, eight
+/// hours of it with Automatic running and material waiting.
+#[tokio::test]
+async fn pages_are_stalled_only_after_a_day_with_material_waiting() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "st_1", BREAD_1, "claude-code", now).await;
+    look_through(&db, now, 25).await;
+    let later = now + 25 * 3600;
+    // A new library has no page yet.
+    assert_eq!(pages_stalled(&db, later).await.unwrap(), None);
+
+    page_changed_at(&db, now).await;
+    // A busy day: nothing written yet, but not for a day.
+    let busy = look_through(&db, now, 23).await;
+    assert_eq!(pages_stalled(&db, busy).await.unwrap(), None);
+    let late = look_through(&db, busy, 2).await;
+    let stalled = pages_stalled(&db, late).await.unwrap().unwrap();
+    assert_eq!((stalled.since, stalled.waiting), (now, 1));
+    // A page changed since the last look: no longer stalled.
+    page_changed_at(&db, late).await;
+    assert_eq!(pages_stalled(&db, late + 60).await.unwrap(), None);
+}
+
+/// Monday morning, a fresh import of old memories, or Automatic just turned
+/// on: Wenlan has not had its chance yet.
+#[tokio::test]
+async fn time_automatic_could_not_run_is_not_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let day = 24 * 60 * 60;
+    page_changed_at(&db, now - 3 * day).await;
+    row(&db, "ti_1", BREAD_1, "claude-code", now - 400 * day).await;
+    look_for_stall(&db, true, now - 3 * day).await.unwrap();
+    let morning = look_through(&db, now, 7).await;
+    assert_eq!(pages_stalled(&db, morning).await.unwrap(), None);
+    let evening = look_through(&db, morning, 1).await;
+    assert!(pages_stalled(&db, evening).await.unwrap().is_some());
+
+    look_for_stall(&db, false, evening + 60).await.unwrap();
+    assert_eq!(pages_stalled(&db, evening + 60).await.unwrap(), None);
+}
+
+/// Old pages are fine when Automatic tried what waits and set it aside for what
+/// it says, however often.
+#[tokio::test]
+async fn set_aside_material_is_not_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    for n in 0..3 {
+        let (a, b) = (format!("sn_{n}_a"), format!("sn_{n}_b"));
+        row(&db, &a, BREAD_1, "claude-code", now).await;
+        row(&db, &b, BREAD_2, "claude-code", now).await;
+        let group = format!("TOPIC: Sourdough {n}\nITEMS: {a}, {b}");
+        turn(&db, &Scripted::new(&group, "Bread is food.")).await;
+    }
+    for n in 0..3 {
+        row(&db, &format!("ts_{n}"), "A short line.", "claude-code", now).await;
+        turn(&db, &Scripted::new("I am not sure.", BODY)).await;
+    }
+    let reasons: Vec<_> = set_aside_groups(&db, &ReadScope::Global)
+        .await
+        .unwrap()
+        .iter()
+        .map(|group| group.reason)
+        .collect();
+    let count = |reason| reasons.iter().filter(|r| **r == reason).count();
+    assert_eq!(count(SteepSetAsideReason::SourcesDidNotMatch), 3);
+    assert_eq!(count(SteepSetAsideReason::TooShort), 3);
+    let late = look_through(&db, now, 10).await;
+    assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
+}
+
+/// A paid writer that wrote its pages for the day is waiting on purpose.
+#[tokio::test]
+async fn the_daily_limit_of_a_paid_writer_is_not_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    row(&db, "dl_1", BREAD_1, "claude-code", now).await;
+    super::note_paid_new_pages(&db, &super::local_day(), super::PAID_NEW_PAGES_PER_DAY)
+        .await
+        .unwrap();
+    let late = look_through(&db, now, 10).await;
+    assert_eq!(pages_stalled(&db, late).await.unwrap(), None);
+}
+
+/// With every call failing, short items are not "too short": nobody read them.
+#[tokio::test]
+async fn a_model_that_never_answers_is_a_stall_and_its_items_come_back() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    for n in 0..3 {
+        // The last one is long enough to stand alone, so writing it is tried.
+        let text = if n == 2 {
+            BREAD_1.to_string() + &" It also slows down in a cold kitchen.".repeat(30)
+        } else {
+            BREAD_1.to_string()
+        };
+        row(&db, &format!("na_{n}"), &text, "claude-code", now + n).await;
+    }
+    while turn(&db, &Scripted::new("", "")).await.is_some() {}
+    let late = look_through(&db, now, 9).await;
+    let seen = pages_stalled(&db, late).await.unwrap().unwrap();
+    assert_eq!((seen.waiting, seen.failed), (0, 3));
+    // It answers again: a new item brings the others back, the long one too.
+    row(&db, "na_new", BREAD_2, "claude-code", now + 9).await;
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: na_2, na_new", BODY);
+    let done = turn(&db, &model).await.unwrap();
+    assert!(matches!(done.outcome, NewPageOutcome::Written { .. }));
+}
+
+/// A broken writer sets everything aside, so nothing is left untried. That is
+/// the stall the person most needs to hear about; one failure is not.
+#[tokio::test]
+async fn a_writer_that_fails_every_time_is_a_stall() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    let mut at = now;
+    for (tries, stalled) in [(1, None), (2, Some((0, 6)))] {
+        for n in 0..tries {
+            let (a, b) = (format!("fw_{tries}{n}_a"), format!("fw_{tries}{n}_b"));
+            row(&db, &a, BREAD_1, "claude-code", now).await;
+            row(&db, &b, BREAD_2, "claude-code", now).await;
+            // An empty page text is what a refused or timed out call leaves.
+            let model = Scripted::new(&format!("TOPIC: Bread {n}\nITEMS: {a}, {b}"), "");
+            let done = turn(&db, &model).await.unwrap();
+            assert_eq!(done.outcome, NewPageOutcome::Failed);
+        }
+        // Too little to say in between does not show that writing works.
+        row(
+            &db,
+            &format!("fw_s{tries}"),
+            "A short line.",
+            "claude-code",
+            now,
+        )
+        .await;
+        turn(&db, &Scripted::new("I am not sure.", BODY)).await;
+        at = look_through(&db, at, 9).await;
+        let seen = pages_stalled(&db, at).await.unwrap();
+        assert_eq!(seen.map(|s| (s.waiting, s.failed)), stalled);
+    }
+}
+
+/// A text refused for its sources was written, so the writer works.
+#[tokio::test]
+async fn a_written_text_ends_a_run_of_failures() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+    let mut at = now;
+    for (n, body) in ["", "", "", "Bread is food."].into_iter().enumerate() {
+        let (a, b) = (format!("wt_{n}_a"), format!("wt_{n}_b"));
+        row(&db, &a, BREAD_1, "claude-code", now).await;
+        row(&db, &b, BREAD_2, "claude-code", now).await;
+        let group = format!("TOPIC: Bread {n}\nITEMS: {a}, {b}");
+        turn(&db, &Scripted::new(&group, body)).await;
+        if n >= 2 {
+            at = look_through(&db, at, 9).await;
+            let stalled = pages_stalled(&db, at).await.unwrap().is_some();
+            assert_eq!(stalled, n == 2, "after {} turns", n + 1);
+        }
+    }
+}
+
+/// Any answer shows the model reads again, so what it never read no longer
+/// counts: neither one failed text nor one short item is a stall.
+#[tokio::test]
+async fn a_model_that_answers_again_ends_the_stall() {
+    for reply in ["TOPIC: Bread\nITEMS: aa_new, aa_0", "I am not sure."] {
+        let (db, _dir) = test_db().await;
+        let now = chrono::Utc::now().timestamp();
+        page_changed_at(&db, now - 3 * 24 * 60 * 60).await;
+        for n in 0..3 {
+            row(&db, &format!("aa_{n}"), BREAD_1, "claude-code", now + n).await;
+        }
+        while turn(&db, &Scripted::new("", "")).await.is_some() {}
+        let late = look_through(&db, now, 9).await;
+        assert!(pages_stalled(&db, late).await.unwrap().is_some());
+        row(&db, "aa_new", BREAD_2, "claude-code", now + 5).await;
+        turn(&db, &Scripted::new(reply, "")).await;
+        let later = look_through(&db, late, 9).await;
+        assert_eq!(pages_stalled(&db, later).await.unwrap(), None, "{reply}");
+    }
 }

@@ -983,6 +983,10 @@ pub struct PageReadResponse {
     /// answered yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sentences_waiting: Vec<String>,
+    /// A suggested update of the whole page from its changed sources waits for
+    /// the person's answer, so the page may be out of date.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_waiting: bool,
     /// The body in its three layers (short, the part for people, the details
     /// for AI), so a reader need not parse `page.content`. Older daemons omit
     /// it.
@@ -1522,6 +1526,9 @@ pub struct MemoryWholeResponse {
     /// Why the memory is on hold, when it is kept from this caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_hold: Option<String>,
+    /// The memory only says what the person asked or left open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_question: bool,
     pub note: Option<ToolNote>,
 }
 

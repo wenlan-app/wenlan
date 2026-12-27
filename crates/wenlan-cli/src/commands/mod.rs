@@ -66,9 +66,19 @@ pub(crate) fn format_search_titles(results: &[wenlan_types::memory::SearchResult
                     .to_string()
             });
         push_day(&mut output, day.as_deref(), result.waiting_for_update);
+        output.push_str(asked(result));
         output.push('\n');
     }
     output
+}
+
+/// What follows the title of one that only says what the person asked (UX-FIND-11).
+pub(crate) fn asked(result: &wenlan_types::memory::SearchResult) -> &'static str {
+    if result.open_question {
+        " (open question)"
+    } else {
+        ""
+    }
 }
 
 /// The day a result last changed and whether it waits, after its title.
@@ -89,6 +99,7 @@ mod tests {
     pub(super) fn page(title: &str, source_id: &str) -> SearchResult {
         SearchResult {
             waiting_for_update: false,
+            open_question: false,
             on_hold: None,
             matched_section: None,
             basis: Vec::new(),
@@ -147,6 +158,17 @@ mod tests {
         assert_eq!(
             format_search_titles(&[old, waiting]),
             "Positioning (2025-11-16)\nPositioning (2025-11-16, waiting for an update)\n"
+        );
+    }
+
+    #[test]
+    fn ux_find_11_a_title_says_it_is_only_a_question() {
+        let mut asked = page("Tram 28 at night", "mem_1");
+        asked.last_modified = 1_763_294_400;
+        asked.open_question = true;
+        assert_eq!(
+            format_search_titles(&[asked]),
+            "Tram 28 at night (2025-11-16) (open question)\n"
         );
     }
 

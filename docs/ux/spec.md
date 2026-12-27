@@ -452,8 +452,14 @@ and wait for evidence that people need them.
   something only considered changes nothing. Wenlan checks it against the pages
   that cited what it replaced and the few closest pages in the same Space, and
   changes only a sentence it contradicts; every other sentence stays letter for
-  letter. A change someone undid is not made again for the same decision. Wenlan
-  does this check before it rewrites other outdated pages. A page whose
+  letter. Wenlan never deletes a sentence by itself, nor suggests deleting it: a
+  change needs a new sentence, and must quote the words it corrects and the words
+  of the decision that say otherwise. Only Claude, or the person's own Claude Code
+  or Codex, makes these changes. A model on this computer or behind an address of
+  the person's own changes none: a page outdated only because a decision it cites
+  was replaced then stays as it is, marked, until the person runs Steep in an AI
+  tool. A change someone undid is not made again for
+  the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which
   only get a proposal: UX-WHO-2. A replacement that waits for the person's OK
@@ -462,8 +468,14 @@ and wait for evidence that people need them.
   its own, and the closest pages of a Space shared with other people, are not
   touched unless they cite it. With automatic organizing off, a conversation
   does it (UX-HAND-9). Tests
+  `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed`,
+  `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence`,
+  `ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_again`,
+  `ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it`,
   `ux_hand_7_handoff_writes_no_memory_rows`,
   `ux_hand_7_a_replaced_decision_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_current`,
+  `ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
   `ux_hand_7_a_long_page_is_checked_over_several_turns` and
@@ -480,8 +492,10 @@ and wait for evidence that people need them.
   transcript boundary.
 - **UX-HAND-9** `shipped` With automatic Steep off, pages still catch up with a
   changed decision: the person's next Claude Code or Codex conversation does the
-  check of UX-HAND-7, after the person's own request, and says in one line what
-  changed, or nothing when nothing did. It gets one question at a time, with the
+  check of UX-HAND-7 as the last step of the person's first request, before it
+  writes the answer, so the answer comes once, with one line under it on what
+  changed, or nothing when nothing did. One page after a short request, at
+  most three after a long one, so the answer is not held up long. It gets one question at a time, with the
   decision and the sentences of one page. Wenlan writes the change, so the
   conversation can touch only a sentence it was shown, under the same rules for
   the person's own sentences, locked pages, shared Spaces and undo. One that
@@ -703,7 +717,8 @@ and wait for evidence that people need them.
   citations as they were, and only what it changed is checked against its
   sources. A page most of whose citations don't match their source can be
   corrected too, as long as the change leaves no more of them unmatched than
-  before and every source the page cites can be read; those stay marked. A
+  before, keeps at least one that matches if there was one, and every source
+  the page cites can be read; those stay marked. A
   changed sentence citing an unreadable source is
   still refused, and so is a page citing a source too long to read in full. One
   case is let through: the page already has that source, it is saved in another Space, the
@@ -767,6 +782,9 @@ and wait for evidence that people need them.
   confirmed" also needs a second reading that names what is wrong; without
   one the sentence stays "not checked yet". Test
   `a_sentence_that_says_the_opposite_of_its_source_is_never_checked`.
+  The page's own "Not checked" goes away once an AI has read the source of every
+  citation, also when Steep runs only on demand. Test
+  `leaves out Not checked once every source was read (UX-WHO-11)`.
   Public copy never says every sentence has a source. Test
   `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
   原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
@@ -1532,16 +1550,29 @@ and wait for evidence that people need them.
   terminal, says the day each memory and page last changed (a page the results
   link to as well), and marks a page that is waiting for an update because a
   source it was written from changed or was removed, or because a
-  suggestion to correct an outdated sentence waits for your answer; an AI tool
-  that reads the page is told which sentence. AI tools are told to trust
+  suggestion to correct an outdated sentence, or to update the whole page from
+  its changed sources, waits for your answer; an AI tool that reads the page is
+  told which sentence, or that the whole page waits. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
   connection shows no mark yet. Tests
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
-  `ux_find_10_a_page_waits_until_its_suggestion_is_answered` and
+  `ux_find_10_a_page_waits_until_its_suggestion_is_answered`,
+  `ux_find_10_a_page_waits_until_its_suggested_update_is_answered` and
   `ux_find_7_a_memory_hit_brings_the_page_built_from_it`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第一項「Search shows dates and marks outdated pages.」）
+- **UX-FIND-11** `shipped` What you only asked or left open is not a fact or a
+  decision. A lookup marks it as an open question, in your AI tools and in the
+  terminal, and so does reading that memory whole; the reminder with your
+  prompt leaves it out, and Wenlan writes no page from it. Two open questions Wenlan merges
+  are still one, those kept before the mark existed get it too, and one you
+  rewrite yourself is what you say, no longer a question. Tests
+  `ux_find_11_a_question_the_person_asked_comes_back_as_one`,
+  `ux_find_11_recall_says_which_memory_is_only_a_question`,
+  `ux_find_11_a_merge_of_two_open_questions_stays_open`,
+  `ux_find_11_open_points_from_older_versions_are_marked_once` and
+  `ux_find_11_a_title_says_it_is_only_a_question`.
 
 ## Activity
 
@@ -1565,12 +1596,17 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   newest pages under "New in your brain", one line each with title and when
   it last changed ("5 min. ago", "Yesterday", a date), then how many
   memories were first saved today, which opens Memories (no row for none), and
-  nothing about work Wenlan does by itself. Who changed a page is in the
+  nothing about work Wenlan does by itself, unless it is stuck: no page changed
+  for a day, though automatic Steep was on with something to write from, or with every
+  try failing, for eight hours of it. Then one line says so and opens Activity, which says why. Who changed a page is in the
   page's own history.
   Search sits at the top with a Quick capture button beside it, not a second
   row, each with the keys that open it, and only the keys that work right now.
   Test `UX-ACT-7 shows recent pages, one line each, and stays quiet when nothing needs the user`,
-  `saved_today_counts_only_memories_first_saved_since_then`.
+  `saved_today_counts_only_memories_first_saved_since_then`,
+  `pages_are_stalled_only_after_a_day_with_material_waiting`,
+  `a_writer_that_fails_every_time_is_a_stall`,
+  `a_model_that_never_answers_is_a_stall_and_its_items_come_back`.
   原文：「Quick capture as better way than now to show and the shortcut?」（2026-12-26 06:37Z）；「New positioing as the brain, anything to update for the panel as well?」（06:39Z）；「New would be a little complicated?」（07:43Z）；「What's the time on the right of each page」（07:53Z）；「sth still added for each page? Or sth like memories missing?」（07:55Z）；「Quick capture need extra row」（08:02Z），選「Yes, one line」（08:15Z）
 
 ## What AI tools made (HTML, images)
@@ -1810,8 +1846,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文："title Overview really is a nonsense... And there probably more weird like this"（2026-12-24 19:00Z）；選擇卡「Yes, in this order」（2026-12-24 19:43Z，問「Build these five trust improvements in this order?」）。
 - **UX-MEM-14** `shipped` What Claude Code and Codex remember reaches the other
   tools with no background AI too: the next Claude Code or Codex conversation
-  reads the new notes, after the person's own request, and says in one line how
-  many. The conversation is asked when it starts by the Wenlan plugin or hooks,
+  reads the new notes as the last step of the person's first request, as in
+  UX-HAND-9, and says in one line how many. The conversation is asked when it starts by the Wenlan plugin or hooks,
   or with the Brief when the tool is connected without them. It answers the
   same questions a background AI would, under the same rules: it is on by
   itself, off stays off, a tool the person stopped is not read, a note that
@@ -5664,7 +5700,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and an AI tool is told the command to pass on. What was there is kept, and the
   receipt names the command that undoes it. Saved keys, sign-ins and settings are
   in no backup and stay as they are: rules sync that was turned off stays off,
-  and so does a tool that was turned off. That goes back only in an undo, or
+  and so does a tool that was turned off, or whose notes Wenlan was told not to
+  read; memories from those notes that the backup holds come back with it.
+  Those settings go back only in an undo, or
   when the library that was there can't be read; the receipt says so. A backup that can't be used changes nothing
   and says why, and a restore that stopped part way keeps the library closed
   until the same command finishes it. Seven are kept, plus any that hold more
@@ -5673,6 +5711,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   try failed when it did. Tests
   `ux_cli_22_a_damaged_library_comes_back_whole_and_the_restore_can_be_undone`,
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
+  `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,

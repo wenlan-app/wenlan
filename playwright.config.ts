@@ -26,7 +26,7 @@ const macOSUserAgent = desktopChromeUserAgent.replace(
 );
 
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: "./app/e2e",
   testIgnore: "**/*.review.spec.ts",
   fullyParallel: false,
   workers: 1,

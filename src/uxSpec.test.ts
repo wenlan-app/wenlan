@@ -18,7 +18,7 @@ const RUST_ID_RE = /\bux_([a-z]+)_(\d+)(?![0-9])/g;
 // every .rs file counts. Build output and dependencies are skipped.
 const ROOTS: ReadonlyArray<{ dir: string; isTest: (name: string) => boolean }> = [
   { dir: "src", isTest: (name) => /\.test\.tsx?$/.test(name) },
-  { dir: "e2e", isTest: (name) => /\.spec\.ts$/.test(name) },
+  { dir: "app/e2e", isTest: (name) => /\.spec\.ts$/.test(name) },
   { dir: "tooling/preview", isTest: (name) => /\.test\.ts$/.test(name) },
   { dir: "scripts", isTest: (name) => /\.test\.m?[jt]s$/.test(name) },
   { dir: "plugin/hooks", isTest: (name) => /^test-.*\.sh$/.test(name) },

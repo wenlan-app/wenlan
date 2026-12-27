@@ -1214,6 +1214,8 @@ crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::memory|TestDbSess
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::memory|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::set_page_space|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::set_page_space|test_primary_session|1
+crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_changed_at|TestDbSession::execute|1
+crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_changed_at|test_primary_session|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_count|TestDbRow::get|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_count|TestDbRows::next|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_count|TestDbSession::query|1
@@ -1241,6 +1243,8 @@ crates/wenlan-core/src/page_history_test.rs|crate::page_history::tests::exec|Tes
 crates/wenlan-core/src/page_history_test.rs|crate::page_history::tests::exec|test_primary_session|1
 crates/wenlan-core/src/chat_check_test.rs|crate::chat_check::tests::insert_decision|TestDbSession::execute|1
 crates/wenlan-core/src/chat_check_test.rs|crate::chat_check::tests::insert_decision|test_primary_session|1
+crates/wenlan-core/src/chat_check_test.rs|crate::chat_check::tests::ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forgotten|TestDbSession::execute|1
+crates/wenlan-core/src/chat_check_test.rs|crate::chat_check::tests::ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forgotten|test_primary_session|1
 crates/wenlan-core/src/citations.rs|crate::citations::tests::timeout_give_ups_are_re_armed_once|TestDbSession::execute|1
 crates/wenlan-core/src/citations.rs|crate::citations::tests::timeout_give_ups_are_re_armed_once|TestDbSession::execute|2
 crates/wenlan-core/src/citations.rs|crate::citations::tests::timeout_give_ups_are_re_armed_once|test_primary_session|1

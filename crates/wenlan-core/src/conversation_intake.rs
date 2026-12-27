@@ -610,9 +610,10 @@ pub fn read_codex(path: &Path) -> Option<FoundConversation> {
                 branch = text_of(&p["git"]["branch"]);
                 let origin = text_of(&p["originator"]);
                 let source = text_of(&p["source"]);
-                // Run by a program (`codex exec`) or a sub-agent another
-                // conversation started: its prompt is not the person's.
-                if origin.as_deref() == Some("codex_exec")
+                // Run by a program (`codex exec`, or `acpx`, which one agent
+                // uses to brief another) or a sub-agent another conversation
+                // started: its prompt is not the person's.
+                if matches!(origin.as_deref(), Some("codex_exec" | "acpx"))
                     || source.as_deref() == Some("exec")
                     || p["source"].get("subagent").is_some()
                 {
@@ -1590,6 +1591,8 @@ out: steps the assistant took, chores, greetings; approving a merge, a review, a
 where files are; how the person wants AI tools to work and problems with tools (those go in \
 \"working\", below); and details nobody could follow without the conversation. Agreeing to go on is not an open \
 question. A question answered or done later in the same conversations is settled, not open. \
+Write an open one as the question itself, ending in a question mark, and never as if what it asks \
+or takes for granted were true. \
 One short sentence each, at most 15 words, that someone who did not read the conversation \
 understands (name what it is about), in {language}. {KEEP_NAMES} Leave out anything already \
 kept above. When a kept point no longer holds (it was decided differently, or what was open is now \

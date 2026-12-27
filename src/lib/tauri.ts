@@ -975,6 +975,8 @@ export interface ActivityResponse {
   everyday: ActivityRoute;
   synthesis: ActivityRoute;
   refinement: ActivityRefinement;
+  /** No page changed for a day while saved items wait. `since` in Unix seconds. */
+  pages_stalled?: { since: number; waiting: number; failed?: number } | null;
 }
 
 /** `/api/activity` as sent: a daemon from before `refinement` omits it. */
@@ -3851,6 +3853,8 @@ export interface PageCitation {
   /** "verified" only after a model read the source and found the words that back the sentence. */
   status: "verified" | "unverified" | "unevaluated";
   scope: "sentence" | "paragraph";
+  /** The model that read the source. Absent when none did; "unread/…" when none could settle it. */
+  checked_by?: string;
 }
 
 /**

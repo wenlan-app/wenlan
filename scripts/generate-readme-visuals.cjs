@@ -14,7 +14,7 @@ const {
 
 const ROOT = path.resolve(__dirname, "..");
 const ASSET_DIR = path.join(ROOT, "docs", "assets");
-const FONT_DIR = path.join(ROOT, "public", "fonts");
+const FONT_DIR = path.join(ROOT, "app", "public", "fonts");
 const TOOL_DIR = path.join(__dirname, "readme-visuals");
 const visualRequire = createRequire(path.join(TOOL_DIR, "package.json"));
 

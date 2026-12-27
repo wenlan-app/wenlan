@@ -884,11 +884,15 @@ async fn propose_as(
 /// of the body is kept, and the citation records of the sentences that stay
 /// are renumbered to their markers' new places, so a machine write can carry
 /// the change as it is. `after` carries no citation marker of its own: what
-/// it says is not backed by the sources the old sentence cited.
+/// it says is not backed by the sources the old sentence cited. When that one
+/// cited something, the new one cites `backed_by`, one of the page's `sources`,
+/// unless its number may already mean another source.
 pub fn body_with_replaced_sentence(
     page: &Page,
     hash: &str,
     after: &str,
+    sources: &[String],
+    backed_by: &str,
 ) -> Result<(String, Option<(String, String)>), WenlanError> {
     let units = authorship::sentence_units(&page.content);
     let idx = units
@@ -901,24 +905,85 @@ pub fn body_with_replaced_sentence(
             "a replacement sentence carries no citation marker".into(),
         ));
     }
-    let content = body_with(&page.content, &units[idx], after);
+    let unit = &units[idx];
+    let by_occurrence: HashMap<u32, &PageCitation> =
+        page.citations.iter().map(|c| (c.occurrence, c)).collect();
+    // What the other sentences cite, each record at its marker's new place.
+    let mut kept: Vec<PageCitation> = Vec::new();
+    let mut others = Vec::new();
+    let mut own = Vec::new();
+    let mut before = 0;
+    for (k, (start, end)) in crate::citations::marker_spans(&page.content)
+        .into_iter()
+        .enumerate()
+    {
+        let written = &page.content[start..end];
+        if (unit.start..unit.end).contains(&start) {
+            own.push(written);
+            continue;
+        }
+        let record = by_occurrence.get(&u32::try_from(k + 1).unwrap_or(u32::MAX));
+        others.push((written, record.map(|r| r.locator.as_str())));
+        let place = u32::try_from(others.len()).unwrap_or(u32::MAX);
+        if start < unit.start {
+            before = place;
+        }
+        if let Some(record) = record {
+            let mut record = (*record).clone();
+            record.occurrence = place;
+            kept.push(record);
+        }
+    }
+    // `[n]` is the n-th source. Where the text uses that number for another
+    // one, or nothing says which one it means, the sentence cites nothing.
+    let marker = crate::citations::source_ids_in_marker_order(sources, &kept)
+        .iter()
+        .position(|id| id == backed_by)
+        .and_then(|at| u32::try_from(at + 1).ok())
+        .filter(|n| {
+            let number = format!("[{n}]");
+            let same = own.iter().any(|written| written.trim() == number);
+            !own.is_empty()
+                && !after.ends_with('|')
+                && others
+                    .iter()
+                    .filter(|(written, _)| written.trim() == number)
+                    .all(|(_, source)| source.map_or(same, |source| source == backed_by))
+        });
+    let content = match marker {
+        Some(n) => {
+            let words = after.trim_end_matches(['.', '!', '?', '。', '！', '？']);
+            let after = format!("{words} [{n}]{}", &after[words.len()..]);
+            body_with(&page.content, unit, &after)
+        }
+        None => body_with(&page.content, unit, after),
+    };
     if page.citations.is_empty() {
         return Ok((content, None));
     }
-    let by_occurrence: HashMap<u32, &PageCitation> =
-        page.citations.iter().map(|c| (c.occurrence, c)).collect();
-    let kept: Vec<PageCitation> = occurrence_units(&page.content, &units)
-        .into_iter()
-        .enumerate()
-        .filter(|(_, at)| *at != Some(idx))
-        .filter_map(|(k, _)| by_occurrence.get(&u32::try_from(k + 1).unwrap_or(u32::MAX)))
-        .enumerate()
-        .map(|(i, record)| {
-            let mut record = (*record).clone();
-            record.occurrence = u32::try_from(i + 1).unwrap_or(u32::MAX);
-            record
-        })
-        .collect();
+    if let Some(marker) = marker {
+        for record in kept.iter_mut().filter(|r| r.occurrence > before) {
+            record.occurrence += 1;
+        }
+        kept.push(PageCitation {
+            occurrence: before + 1,
+            marker,
+            source_kind: "memory".into(),
+            locator: backed_by.into(),
+            score: 0.0,
+            // Not read yet, so it is not shown as checked.
+            status: "unevaluated".into(),
+            scope: "sentence".into(),
+            cited_version: None,
+            cited_digest: None,
+            checked_by: None,
+            words: None,
+            disproven: false,
+            pdf_target: None,
+            historical: false,
+        });
+        kept.sort_by_key(|record| record.occurrence);
+    }
     let json = serde_json::to_string(&kept)?;
     Ok((
         content,
@@ -969,12 +1034,26 @@ pub async fn sentences_waiting_if_read(db: &MemoryDB, page_id: &str) -> Vec<Stri
         })
 }
 
-/// Mark each page hit with such a sentence as waiting (UX-FIND-10).
+/// Whether a suggested update of the whole page from its changed sources waits
+/// for the person's answer. One that can't be read counts as none.
+pub async fn update_waiting_if_read(db: &MemoryDB, page_id: &str) -> bool {
+    db.page_update_waits(page_id).await.unwrap_or_else(|error| {
+        log::warn!("[sentences] the suggested update of page {page_id} can't be read: {error}");
+        false
+    })
+}
+
+/// Whether the page still says something old because a suggestion waits for
+/// the person's answer: for one sentence, or for the whole page.
+pub(crate) async fn waits_for_an_answer(db: &MemoryDB, page_id: &str) -> bool {
+    update_waiting_if_read(db, page_id).await
+        || !sentences_waiting_if_read(db, page_id).await.is_empty()
+}
+
+/// Mark each such page hit as waiting (UX-FIND-10).
 pub async fn mark_hits_waiting(db: &MemoryDB, hits: &mut [crate::db::SearchResult]) {
     for hit in hits.iter_mut().filter(|hit| hit.source == "page") {
-        hit.waiting_for_update |= !sentences_waiting_if_read(db, &hit.source_id)
-            .await
-            .is_empty();
+        hit.waiting_for_update |= waits_for_an_answer(db, &hit.source_id).await;
     }
 }
 

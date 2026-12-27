@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Brain, Shapes, Check, Clock, WarningCircle, CircleNotch } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
@@ -91,6 +92,13 @@ const STATE_WORDS = {
   idle: "activityStatus.state.up_to_date",
 } as const;
 
+function stalledText(stalled: NonNullable<ActivityResponse["pages_stalled"]>, t: TFunction, locale: string): string {
+  return t("activityStatus.nowStalled", {
+    count: stalled.waiting + (stalled.failed ?? 0),
+    date: new Date(stalled.since * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" }),
+  });
+}
+
 /** The same state in a few words, for a closed fold's line. */
 export function useActivityLine(): string | undefined {
   const { t } = useTranslation();
@@ -104,7 +112,7 @@ export function useActivityLine(): string | undefined {
 }
 
 export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenIntelligence?: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const query = useActivity();
 
   if (query.isPending && query.data === undefined) {
@@ -163,6 +171,13 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
   const primaryCause = summary === "blocked" && !noModel ? causes[0] : undefined;
   // Blocked already says it in its main line; every other steep mode gets the quiet line.
   const quietNoModel = noModelUsable(activity);
+  // Why pages stand still, unless a line here says it already.
+  const writer = activity.synthesis;
+  const stalledWhy = !activity.pages_stalled || noModel || quietNoModel !== "none"
+    || causes.some((cause) => cause.key.endsWith(".synthesis")) ? undefined
+    : writer.available && activity.pages_stalled.failed ? "activityStatus.nowStalledFailed"
+    : writer.available ? (summary === "idle" ? "activityStatus.nowStalledTrying" : undefined)
+    : writer.mode === "pinned_unavailable" ? "activityStatus.blockedCauseUnavailable.synthesis" : "activityStatus.blockedCause.synthesis";
   const additionalCauses = noModel ? [] : primaryCause ? causes.slice(1) : causes;
   const shown = <S extends string>(state: S): S | "waiting" => (noModel && state === "blocked" ? "waiting" : state);
 
@@ -181,6 +196,12 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
           } as const)[summary])}
         </p>
 
+        {activity.pages_stalled && (
+          <p data-testid="activity-now-stalled">
+            {stalledText(activity.pages_stalled, t, i18n.language)}
+            {stalledWhy && ` ${t(stalledWhy)}`}
+          </p>
+        )}
         {summary === "off" && onDemandPagesWaiting(activity) > 0 && (
           <p data-testid="activity-now-on-demand">{t("activityStatus.onDemandFinish")}</p>
         )}

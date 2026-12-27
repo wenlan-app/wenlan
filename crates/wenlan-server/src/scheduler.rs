@@ -777,6 +777,10 @@ impl wenlan_core::llm_provider::LlmProvider for AmbientBudgetProvider {
         self.inner.backend()
     }
 
+    fn corrects_sentences(&self) -> bool {
+        self.inner.corrects_sentences()
+    }
+
     fn synthesis_token_limit(&self) -> usize {
         self.inner.synthesis_token_limit()
     }
@@ -1572,6 +1576,7 @@ pub fn spawn_scheduler(
             .unwrap_or(ambient_started_at);
         let mut ambient_schedule = AmbientSchedule::new(ambient_started_at);
         let mut last_derived_receipt_sweep = None;
+        let mut last_stall_look: Option<Instant> = None;
         let mut maintenance_pending = false;
         let mut maintenance_stage_ran_since_steep = false;
         let mut steep_batch: Option<AutomaticSteepBatch> = None;
@@ -2687,6 +2692,18 @@ pub fn spawn_scheduler(
             }
             if crate::lifecycle::shutdown_requested(&shutdown) {
                 break;
+            }
+
+            let look_every = Duration::from_secs(wenlan_core::steep_new::STALL_LOOK_SECS as u64);
+            if last_stall_look.is_none_or(|last| now.duration_since(last) >= look_every) {
+                last_stall_look = Some(now);
+                let look_at = chrono::Utc::now().timestamp();
+                // A computer that is not the library's main one never writes pages.
+                let on = page_writing_allowed
+                    && wenlan_core::config::load_config().background_ai_enabled();
+                if let Err(error) = wenlan_core::steep_new::look_for_stall(&db, on, look_at).await {
+                    tracing::warn!("[scheduler] stall look error: {error}");
+                }
             }
 
             if let Err(error) =

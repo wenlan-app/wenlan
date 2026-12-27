@@ -9,7 +9,7 @@ const port = Number(process.env.E2E_REVIEW_PORT ?? 14322);
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
-  testDir: `${root}/e2e`,
+  testDir: `${root}/app/e2e`,
   outputDir: `${root}/test-results`,
   testMatch: "**/*.review.spec.ts",
   fullyParallel: false,

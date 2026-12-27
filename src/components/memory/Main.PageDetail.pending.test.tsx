@@ -921,6 +921,28 @@ describe("Main published PageDetail navigation guards", () => {
     expect(screen.queryByRole("button", { name: "Review's Activity link" })).toBeNull();
   }));
 
+  it("See why opens Private also when the teams arrive after it", () => sideTest(async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    const teamsArrive = teamsLater();
+    renderMain({});
+    await waitFor(() => expect(eventListeners.has("tray-panel-navigate")).toBe(true));
+    act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
+    await teamsArrive();
+    await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+  }));
+
+  it("the panel's See why opens the background work on Private", () => sideTest(async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    const { user } = renderMain({ initialView: { kind: "activity" } });
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+    act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
+    await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+    // The team still shows the Activity it was on.
+    await pickSide(user, "Acme");
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+    expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "false", openBackground: "false" });
+  }));
+
   it("Back leaves the review list at once when Private already showed it", () => sideTest(async () => {
     const { user } = renderMain({ initialView: { kind: "distill-review" } });
     await reviewShown();

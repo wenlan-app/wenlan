@@ -2056,3 +2056,66 @@ async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
         ["kept_lesson", "kept_pref", "mcp_gotcha", "mcp_lesson"]
     );
 }
+
+/// UX-FIND-11: open points kept before the mark existed get it once, and so
+/// does one a night merged from open points only.
+#[tokio::test]
+async fn ux_find_11_open_points_from_older_versions_are_marked_once() {
+    let (db, _dir) = test_db().await;
+    let (site, _notes) = two_things(&db, chrono::Utc::now().timestamp()).await;
+    for id in ["mem_ask", "mem_ask_2", "mem_both", "mem_mixed", "mem_done"] {
+        remember(
+            &db,
+            id,
+            &format!("About the night tram: {id}."),
+            "fact",
+            None,
+        )
+        .await;
+    }
+    let tidy = |old: [&str; 2], new: &str| serde_json::json!({"kind": "tidy", "how": "merge", "old": old, "new": new, "wrote": true});
+    let night = serde_json::json!({
+        "decided": ["mem_done"],
+        "open": ["mem_ask", "mem_ask_2"],
+        "changes": [tidy(["mem_ask", "mem_ask_2"], "mem_both"), tidy(["mem_ask", "mem_done"], "mem_mixed")],
+    });
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute(
+            "INSERT INTO thing_history (ts, actor, op, thing_id, data) VALUES (1, 'ai', 'thing.dream', ?1, ?2)",
+            libsql::params![site, night.to_string()],
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(db.mark_open_questions_once().await.unwrap(), 3);
+    assert_eq!(db.mark_open_questions_once().await.unwrap(), 0);
+    let ids: Vec<String> = ["mem_ask", "mem_both", "mem_mixed", "mem_done"]
+        .map(String::from)
+        .into();
+    let mut open: Vec<String> = db
+        .open_questions_among(&ids)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    open.sort();
+    assert_eq!(open, ["mem_ask", "mem_both"]);
+    // No page grows from one.
+    let mut grows = Vec::new();
+    while let Some(next) = db.get_page_growth_candidate(3, false).await.unwrap() {
+        db.record_enrichment_step_at_version(
+            &next.source_id,
+            "page_growth",
+            "ok",
+            None,
+            next.version,
+        )
+        .await
+        .unwrap();
+        grows.push(next.source_id);
+        assert!(grows.len() < 20, "{grows:?}");
+    }
+    assert!(grows.contains(&"mem_done".to_string()), "{grows:?}");
+    assert!(!grows.iter().any(|id| open.contains(id)), "{grows:?}");
+}
