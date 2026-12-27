@@ -22,7 +22,7 @@ function fixtureWithManyNotes() {
     folder_path: null,
     last_modified: new Date(Date.UTC(2026, 0, 1) - index * 60_000).toISOString(),
   }));
-  const shadow = { ...template, id: "page-entity-shadow", title: "Entity shadow", creation_kind: "entity", entity_id: "entity-root-0", storage_path: null, folder_path: null };
+  const shadow = { ...template, id: "page-entity-shadow", title: "Entity shadow", creation_kind: "entity", space: null, entity_id: "entity-root-0", storage_path: null, folder_path: null };
   return { ...base, pages: [...base.pages, ...notes, shadow] };
 }
 

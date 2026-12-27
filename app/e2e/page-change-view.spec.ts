@@ -62,7 +62,7 @@ async function openChange(page: Page, theme: "light" | "dark", width: number, te
     };
   }, { ...texts, at });
   await page.goto("/");
-  // Home leads to every page: listed in the sidebar, or in the main area while the sidebar is away.
+  // The page is opened from the sidebar, which is brought back first where the window hides it.
   await page.getByRole("button", { name: "All pages", exact: true }).click();
   await openWikiNote(page, "History semantics");
   await page.getByRole("button", { name: "See what changed", exact: true }).click();
