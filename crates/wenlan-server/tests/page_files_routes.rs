@@ -142,6 +142,61 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
     assert_eq!(settled.state, PageFileState::Ok);
     assert_eq!(look().await[0].state, PageFileState::Ok);
 
+    // Another page with a card for the same file.
+    let film: Value = typed(
+        call(
+            &router,
+            Method::POST,
+            "/api/pages",
+            Some(json!({
+                "title": "The gorge",
+                "content": format!("> [!material] Water\n> Dropped: too dark\n> `{clip_path}`"),
+                "creation_kind": "authored",
+            })),
+            None,
+        )
+        .await,
+    );
+    let seen = &look().await[0];
+    assert_eq!(seen.also_in.len(), 1, "{seen:?}");
+    assert_eq!(seen.also_in[0].page_id, film["id"].as_str().unwrap());
+    assert_eq!(
+        seen.dropped_elsewhere().unwrap(),
+        "dropped on \"The gorge\": too dark"
+    );
+
+    // A caller held to one Space hears nothing of a page outside it.
+    let (status, _) = call(
+        &router,
+        Method::POST,
+        "/api/spaces",
+        Some(json!({ "name": "work" })),
+        None,
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+    let created: Value = typed(
+        call(
+            &router,
+            Method::POST,
+            "/api/pages",
+            Some(json!({
+                "title": "Films",
+                "content": format!("> [!material] Water\n> `{clip_path}`"),
+                "creation_kind": "authored",
+                "space": "work",
+            })),
+            None,
+        )
+        .await,
+    );
+    let held = format!("/api/pages/{}/files", created["id"].as_str().unwrap());
+    let all: PageFilesResponse = typed(call(&router, Method::GET, &held, None, None).await);
+    assert_eq!(all.files[0].also_in.len(), 2, "{all:?}");
+    let own: PageFilesResponse = typed(call(&router, Method::GET, &held, None, Some("work")).await);
+    assert!(own.files[0].also_in.is_empty(), "{own:?}");
+    assert_eq!(own.files[0].dropped, None);
+
     // The file itself, and nothing the page's cards do not name.
     let show = |path: &str| {
         let query = path.bytes().map(|byte| format!("%{byte:02X}"));

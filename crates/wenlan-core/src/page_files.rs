@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
-use wenlan_types::page_files::{PageFile, PageFileAction, PageFileKind, PageFileState};
+use wenlan_types::page_files::{
+    PageFile, PageFileAction, PageFileDropped, PageFileKind, PageFileState, PageFileUse,
+};
 
 const BLOCK: u64 = 64 * 1024;
 const SAMPLE_BLOCKS: u64 = 64;
@@ -41,6 +43,15 @@ static LOOKS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::ne
 pub struct NamedFile {
     pub card: String,
     pub path: String,
+    pub dropped: Option<PageFileDropped>,
+}
+
+/// A page with material cards, to compare another page's originals with.
+#[derive(Debug, Clone)]
+pub struct CardPage {
+    pub id: String,
+    pub title: String,
+    pub content: String,
 }
 
 /// What an original looked like when it was last fine.
@@ -100,6 +111,66 @@ pub async fn is_plain_file(path: &Path) -> bool {
     off_thread(FIND_TIME, move || path.is_file()).await == Some(true)
 }
 
+/// A card line that says the material is not used any more: `Dropped`, then
+/// maybe the card picked instead, then the reason after a colon.
+#[derive(Clone)]
+struct DroppedLine {
+    /// What follows `Dropped for`, the reason included.
+    instead: Option<String>,
+    reason: String,
+}
+
+const COLONS: [char; 2] = [':', '：'];
+
+fn dropped_line(line: &str) -> Option<DroppedLine> {
+    fn after<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+        text.get(..word.len())
+            .filter(|start| start.eq_ignore_ascii_case(word))
+            .map(|_| &text[word.len()..])
+    }
+    let rest = ["dropped", "弃用", "棄用"]
+        .iter()
+        .find_map(|word| after(line.trim(), word))?;
+    let instead = [" for ", "，改用", ",改用", "改用"]
+        .iter()
+        .find_map(|word| after(rest, word));
+    let (head, reason) = rest.split_once(COLONS).unwrap_or((rest, ""));
+    // "Dropped frames: none" is a line of detail like any other.
+    let alone = head.trim_end_matches(['.', '。']).trim().is_empty();
+    (alone || instead.is_some()).then(|| DroppedLine {
+        instead: instead.map(str::to_owned),
+        reason: reason.trim().to_owned(),
+    })
+}
+
+impl DroppedLine {
+    /// The card picked instead goes by the name it has on its page, which may
+    /// hold a colon of its own.
+    fn among(self, titles: &[String]) -> PageFileDropped {
+        let text = self.instead.unwrap_or_default();
+        let ends = text
+            .rmatch_indices(COLONS)
+            .map(|(at, colon)| (at, &text[at + colon.len()..]));
+        let named = std::iter::once((text.len(), ""))
+            .chain(ends)
+            .find_map(|(end, reason)| {
+                let wanted = text[..end]
+                    .trim()
+                    .trim_end_matches(['.', '。'])
+                    .to_lowercase();
+                let title = titles.iter().find(|title| title.to_lowercase() == wanted)?;
+                Some((title.clone(), reason.trim().to_owned()))
+            });
+        let (picked, reason) =
+            named.map_or((None, self.reason), |(title, reason)| (Some(title), reason));
+        PageFileDropped {
+            reason,
+            picked,
+            on: None,
+        }
+    }
+}
+
 /// The originals the material cards of `content` name, each once per page, in
 /// page order.
 pub fn named_files(content: &str) -> Vec<NamedFile> {
@@ -112,6 +183,11 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     // The title of the card being read; empty until its first line is known.
     let mut card: Option<String> = None;
     let mut first_line = false;
+    // The card's current line, its `Dropped` line, and that of every file.
+    let mut line = String::new();
+    let mut dropped: Option<DroppedLine> = None;
+    let mut lines: Vec<Option<DroppedLine>> = Vec::new();
+    let mut titles: Vec<String> = Vec::new();
     for event in TextMergeStream::new(Parser::new(content)) {
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
@@ -121,7 +197,8 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             Event::End(TagEnd::BlockQuote(_)) => {
                 quotes = quotes.saturating_sub(1);
                 if quotes == 0 {
-                    card = None;
+                    titles.extend(card.take().map(|title| title.trim().to_owned()));
+                    lines.resize(files.len(), dropped.take());
                 }
             }
             Event::Text(text) if first_line => {
@@ -138,16 +215,23 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                     },
                 }
             }
-            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph) => {
+            Event::Text(text) if card.is_some() => line.push_str(&text),
+            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item) => {
                 first_line = false;
+                dropped = dropped.or_else(|| dropped_line(&line));
+                line.clear();
             }
             Event::Code(code) => {
                 if let Some(title) = &card {
                     let path = code.trim();
+                    if !is_full_path(path) {
+                        line.push_str(path);
+                    }
                     if is_full_path(path) && !files.iter().any(|file| file.path == path) {
                         files.push(NamedFile {
                             card: title.trim().to_owned(),
                             path: path.to_owned(),
+                            dropped: None,
                         });
                     }
                 }
@@ -158,7 +242,64 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             _ => {}
         }
     }
+    for (file, line) in files.iter_mut().zip(lines) {
+        file.dropped = line.map(|line| line.among(&titles));
+    }
     files
+}
+
+/// The names a path goes through, from the top.
+fn steps(path: &str) -> Vec<String> {
+    let full = on_disk(path).map_or_else(|| path.to_owned(), |disk| disk.display().to_string());
+    let windows = full.as_bytes().get(1) == Some(&b':');
+    full.split(|c| c == '/' || (windows && c == '\\'))
+        .filter(|step| !step.is_empty())
+        // Windows reads a name the same in any case.
+        .map(|step| {
+            if windows {
+                step.to_lowercase()
+            } else {
+                step.to_owned()
+            }
+        })
+        .collect()
+}
+
+/// Say for each of a page's originals which `others` have a card for it too,
+/// and why one of them dropped it. A card for a folder is also for its files.
+pub fn compare_with_pages(files: &mut [PageFile], others: &[CardPage]) {
+    for page in others {
+        let named: Vec<(NamedFile, Vec<String>)> = named_files(&page.content)
+            .into_iter()
+            .map(|file| {
+                let steps = steps(&file.path);
+                (file, steps)
+            })
+            .collect();
+        let to_use = |theirs: &NamedFile| PageFileUse {
+            page_id: page.id.clone(),
+            title: page.title.clone(),
+            card: theirs.card.clone(),
+        };
+        for file in files.iter_mut() {
+            let mine = steps(&file.path);
+            let same = |theirs: &Vec<String>| mine.starts_with(theirs) || theirs.starts_with(&mine);
+            if let Some((theirs, _)) = named.iter().find(|(_, steps)| same(steps)) {
+                file.also_in.push(to_use(theirs));
+            }
+            if file.dropped.is_none() {
+                file.dropped = named
+                    .iter()
+                    .filter(|(_, steps)| mine.starts_with(steps))
+                    .find_map(|(theirs, _)| {
+                        Some(PageFileDropped {
+                            on: Some(to_use(theirs)),
+                            ..theirs.dropped.clone()?
+                        })
+                    });
+            }
+        }
+    }
 }
 
 /// The MIME type of an original a browser can show, by its extension.
@@ -455,6 +596,8 @@ pub async fn look_at_page_files(
             kind,
             state: look.state,
             changed_files: look.changed_files,
+            also_in: Vec::new(),
+            dropped: file.dropped,
         });
     }
     Ok(files)
@@ -482,6 +625,8 @@ pub async fn settle_page_file(
         kind,
         state,
         changed_files: Vec::new(),
+        also_in: Vec::new(),
+        dropped: file.dropped.clone(),
     };
     if action == PageFileAction::Stop {
         db.stop_page_file(page_id, path).await?;

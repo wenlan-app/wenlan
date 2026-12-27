@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { coverOf, headingOf, isFullPath, typedPath, withNewPath } from "./materialCards";
+import { cardSection, cardSectionOf, coverOf, headingOf, isFullPath, materialCard, typedPath, withNewPath } from "./materialCards";
 
 describe("materialCards", () => {
   it("reads the same full paths the daemon does", () => {
@@ -23,6 +23,22 @@ describe("materialCards", () => {
     expect(withNewPath(text, "/f/none", "/g/a")).toBeNull();
     const around = "See `/f/a`.\r\n\r\n> [!material] A\r\n> `/f/a`\r\n\r\n> [!note] N\r\n> `/f/a`";
     expect(withNewPath(around, "/f/a", "/g/a")).toBe(around.replace("A\r\n> `/f/a`", "A\r\n> `/g/a`"));
+  });
+
+  it("reads the same dropped lines the daemon does", () => {
+    const card = (line: string) => {
+      const drawn = materialCard([{ type: "text", value: "First try" }], [{ type: "paragraph", children: [{ type: "text", value: `Picture\n${line}` }] }]);
+      return { dropped: JSON.parse(drawn.data!.hProperties!.dataMaterial as string).dropped, bold: JSON.stringify(drawn).match(/"strong".*?"value":"([^"]*)"/)?.[1] };
+    };
+    expect(card("Dropped for Hall: the tail is cut off")).toEqual({ dropped: true, bold: "Dropped for Hall:" });
+    for (const line of ["Dropped", "dropped: old", "Dropped For Hall: x", "Dropped for Act 1: Lake: x", "弃用，改用Hall：尾巴被切掉", "棄用：尾巴被切掉"]) expect(card(line).dropped).toBe(true);
+    for (const line of ["Dropped frames: none", "Not dropped: yes", "droppedout"]) expect(card(line).dropped).toBe(false);
+  });
+
+  it("knows a card by its title however the line is marked up", () => {
+    for (const line of ["> [!material] Hall", "  >[!Material]- **Hall** "]) expect(cardSectionOf(line)?.toLowerCase()).toBe(cardSection("hall"));
+    expect(cardSectionOf("> [!material] shot_01")).toBe(cardSection("shot_01"));
+    for (const line of ["> Hall", "> [!note] Hall", "# Hall"]) expect(cardSectionOf(line)).toBeNull();
   });
 
   it("takes a path as Windows copies it, in quotes", () => {

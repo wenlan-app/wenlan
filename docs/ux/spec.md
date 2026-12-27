@@ -1670,6 +1670,12 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
   this computer (`page_files`, `wenlan pages files`). A tool connected from
   elsewhere hears nothing about files on this computer.
+- **UX-MATERIAL-5** `shipped` A card names the other pages with a card for the
+  same file, or for the folder it is in, and each name opens that page there.
+  A person links nothing by hand.
+- **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
+  <picked card>: why`, fades that card. Any other page that still uses the file
+  says it was dropped and why, with one button to the one picked.
 
 ## A page's look
 

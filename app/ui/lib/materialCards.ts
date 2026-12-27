@@ -39,11 +39,24 @@ function linesOf(children: readonly CardNode[]): CardNode[][] {
   return lines;
 }
 
+/** What starts a card's `Dropped` line, up to its reason, as `dropped_line` in wenlan-core reads it. */
+const DROPPED = /^\s*(?:dropped(?: for [^:：]+)?|(?:弃用|棄用)(?:[，,]?改用[^:：]+)?)\s*(?:[:：]|[.。]?\s*$)/i;
+const wordsOf = (node: CardNode): string => node.value ?? (node.children ?? []).map(wordsOf).join("");
+
+/** The line with what it starts with set in bold. */
+function droppedLine(line: CardNode[]): CardNode[] {
+  const [first, ...rest] = line;
+  const label = first.type === "text" ? DROPPED.exec(first.value ?? "")?.[0] : undefined;
+  if (!label) return line;
+  const after = first.value!.slice(label.length);
+  return [{ type: "strong", children: [{ type: "text", value: label }] }, ...(after ? [{ ...first, value: after }] : []), ...rest];
+}
+
 /**
  * What the card shows of one node: a line that is only paths goes, and the
  * first line that is only a picture becomes the cover.
  */
-function shownPart(node: CardNode, card: { cover: CardNode | null; paths: string[] }): CardNode | null {
+function shownPart(node: CardNode, card: ShownCard): CardNode | null {
   if (isPath(node)) card.paths.push((node.value ?? "").trim());
   if (!node.children) return node;
   if (node.type !== "paragraph") {
@@ -61,9 +74,17 @@ function shownPart(node: CardNode, card: { cover: CardNode | null; paths: string
       continue;
     }
     if (kept.length) kept.push({ type: "break" });
-    kept.push(...line);
+    const dropped = DROPPED.test(line.filter((part) => !isPath(part)).map(wordsOf).join(""));
+    card.dropped ||= dropped;
+    kept.push(...(dropped ? droppedLine(line) : line));
   }
   return kept.length ? { ...node, children: kept } : null;
+}
+
+interface ShownCard {
+  cover: CardNode | null;
+  paths: string[];
+  dropped: boolean;
 }
 
 const element = (className: string, children: CardNode[], properties: Record<string, unknown> = {}): CardNode => ({
@@ -74,7 +95,7 @@ const element = (className: string, children: CardNode[], properties: Record<str
 
 /** Draw one card from its title and what the callout holds below it. */
 export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
-  const card = { cover: null as CardNode | null, paths: [] as string[] };
+  const card: ShownCard = { cover: null, paths: [], dropped: false };
   title.filter(isPath).forEach((path) => card.paths.push((path.value ?? "").trim()));
   const shown = body.flatMap((node) => shownPart(node, card) ?? []);
   const heading: CardNode = {
@@ -88,7 +109,7 @@ export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
       ...(card.cover ? [element("material-card__cover", [card.cover])] : []),
       element("material-card__body", [heading, ...shown]),
     ],
-    { dataMaterial: JSON.stringify({ cover: card.cover !== null, paths: [...new Set(card.paths)] }) },
+    { dataMaterial: JSON.stringify({ cover: card.cover !== null, paths: [...new Set(card.paths)], dropped: card.dropped }) },
   );
 }
 
@@ -105,6 +126,18 @@ export function groupMaterialCards(children: CardNode[]): CardNode[] {
     else out.push({ ...element("material-grid", [child]), type: "materialGrid" });
   }
   return out;
+}
+
+/**
+ * What `requestPageSection` waits for to open a page at one of its cards. The
+ * title may come as drawn or as written, so Markdown marks do not count.
+ */
+export const cardSection = (title: string) => `[!material] ${title.replace(/[*_`]/g, "").trim()}`;
+
+/** The `cardSection` of a card's first line as written, or null for any other line. */
+export function cardSectionOf(line: string): string | null {
+  const title = /^ {0,3}>\s*\[!material\][+-]?(.*)$/i.exec(line)?.[1];
+  return title === undefined ? null : cardSection(title);
 }
 
 /** Whether a page has any card, so its files are worth asking about. */

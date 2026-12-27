@@ -77,6 +77,38 @@ describe("material cards", () => {
     expect(screen.getByRole("button", { name: "Find it" })).toBeInTheDocument();
   });
 
+  it("UX-MATERIAL-5 names the other pages of a card's files once and opens one there", async () => {
+    const film = { page_id: "page_f", title: "The gorge", card: "Paintings" };
+    api.listPageFiles.mockResolvedValue([file("Gorge paintings", "/f/gorge/", "ok", { also_in: [film, { ...film, page_id: "page_n", title: "Night boat" }] })]);
+    const onOpenCard = vi.fn();
+    render(<QueryClientProvider client={client}><PageFiles page={page} onOpenCard={onOpenCard}>
+      <ContentRenderer content={content} variant="detail" preserveMarkdown />
+    </PageFiles></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "The gorge" }));
+    expect(onOpenCard).toHaveBeenCalledWith("page_f", "Paintings");
+    expect(document.querySelector(".material-card__also")).toHaveTextContent("Also in The gorge, Night boat");
+    expect(document.querySelectorAll(".material-card__also")).toHaveLength(1);
+  });
+
+  it("UX-MATERIAL-6 fades a dropped card, and says so on another page that uses it", async () => {
+    const on = { page_id: "page_l", title: "Library", card: "First try" };
+    api.listPageFiles.mockResolvedValue([
+      file("First try", "/f/old.png", "ok", { dropped: { reason: "cut off", picked: "Hall" } }),
+      file("Hall", "/f/hall.png", "ok", { dropped: { reason: "too dark", picked: "Hall two", on } }),
+    ]);
+    const onOpenCard = vi.fn();
+    const text = "> [!material] First try\n> Dropped for Hall: cut off\n> `/f/old.png`\n\n> [!material] Hall\n> `/f/hall.png`";
+    render(<QueryClientProvider client={client}><PageFiles page={{ ...page, content: text }} onOpenCard={onOpenCard}>
+      <ContentRenderer content={text} variant="detail" preserveMarkdown />
+    </PageFiles></QueryClientProvider>);
+    expect(await screen.findByText("Dropped: too dark")).toBeInTheDocument();
+    const cards = [...document.querySelectorAll(".material-card")];
+    expect(cards.map((card) => card.getAttribute("data-dropped"))).toEqual(["here", "elsewhere"]);
+    expect(cards[0].querySelector(".material-card__state")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See the one picked" }));
+    expect(onOpenCard).toHaveBeenCalledWith("page_l", "Hall two");
+  });
+
   it("UX-MATERIAL-3 settles the files one after another", async () => {
     api.findPageFile.mockResolvedValue(["/f/moved/hall.png"]);
     api.getPage.mockResolvedValue({ ...page, version: 4 });

@@ -252,3 +252,91 @@ async fn a_typed_place_is_checked_and_only_a_full_path_counts() {
     assert!(at(gone.to_str().unwrap().into()).await.is_empty());
     assert!(at("Cargo.toml".into()).await.is_empty());
 }
+
+#[test]
+fn a_dropped_line_gives_the_reason_and_the_card_picked_instead() {
+    let of = |line: &str| {
+        let content = format!("> [!material] Hall\n> `/f/hall.png`\n\n> [!material] Act 1: Lake\n\n> [!material] First try\n> Picture\n> {line}\n> `/f/old.png`");
+        let files = named_files(&content);
+        assert_eq!(files[0].dropped, None, "{line}");
+        files[1].dropped.clone().map(|d| (d.picked, d.reason))
+    };
+    let hall = || Some("Hall".to_owned());
+    for (line, picked, reason) in [
+        (
+            "Dropped for hall: the tail is cut off",
+            hall(),
+            "the tail is cut off",
+        ),
+        ("**Dropped:** too dark: twice", None, "too dark: twice"),
+        ("Dropped", None, ""),
+        ("Dropped for a card that is not here: old", None, "old"),
+        ("弃用，改用Hall：尾巴被切掉", hall(), "尾巴被切掉"),
+        ("棄用：尾巴被切掉", None, "尾巴被切掉"),
+        ("dropped For `Hall`: old", hall(), "old"),
+        ("`/f/x.png` Dropped: old", None, "old"),
+        (
+            "Dropped for Act 1: Lake: too dark: twice",
+            Some("Act 1: Lake".into()),
+            "too dark: twice",
+        ),
+        ("Dropped for hall.", hall(), ""),
+    ] {
+        assert_eq!(of(line), Some((picked, reason.to_owned())), "{line}");
+    }
+    for line in ["Dropped frames: none", "Not dropped: yes", "droppedout"] {
+        assert_eq!(of(line), None, "{line}");
+    }
+}
+
+#[tokio::test]
+async fn other_pages_with_the_same_file_or_its_folder_are_named_and_say_what_was_dropped() {
+    let (db, _tmp) = test_db().await;
+    let library = CardPage {
+        id: "page_l".into(),
+        title: "Library".into(),
+        content: "> [!material] Gorge\n> `/f/gorge/`\n\n> [!material] Hall\n> `/f/hall.png`\n\n\
+                  > [!material] First try\n> Dropped for Hall: cut off\n> `/f/old.png`"
+            .into(),
+    };
+    let look = |content: &'static str, others: Vec<CardPage>| {
+        let db = &db;
+        async move {
+            let mut files = look_at_page_files(db, "page_f", content).await.unwrap();
+            compare_with_pages(&mut files, &others);
+            files
+        }
+    };
+    let film = "> [!material] A\n> `/f/gorge/1.jpg`\n\n> [!material] B\n> `/f/old.png`\n\n\
+                > [!material] C\n> `/f/gorge2/1.jpg`";
+    let files = look(film, vec![library.clone()]).await;
+    let cards = |file: &PageFile| -> Vec<String> {
+        file.also_in.iter().map(|one| one.card.clone()).collect()
+    };
+    assert_eq!(cards(&files[0]), ["Gorge"]);
+    assert_eq!(files[0].dropped, None);
+    assert_eq!(cards(&files[1]), ["First try"]);
+    assert_eq!(
+        files[1].dropped_elsewhere().unwrap(),
+        "dropped on \"Library\" for \"Hall\": cut off"
+    );
+    assert!(cards(&files[2]).is_empty(), "a folder with a longer name");
+    assert_eq!(steps("C:\\F\\a.png"), steps("c:/f/A.png"));
+    assert_ne!(steps("/F/a.png"), steps("/f/a.png"));
+
+    // Back from the library: the film, and its own line stays its own.
+    let film = CardPage {
+        id: "page_f".into(),
+        title: "Film".into(),
+        content: film.into(),
+    };
+    let files = look(
+        "> [!material] Gorge\n> `/f/gorge/`\n\n> [!material] First try\n> Dropped: cut off\n> `/f/old.png`",
+        vec![film],
+    )
+    .await;
+    assert_eq!(cards(&files[0]), ["A"]);
+    assert_eq!(cards(&files[1]), ["B"]);
+    assert_eq!(files[1].dropped.as_ref().unwrap().on, None);
+    assert_eq!(files[1].dropped_elsewhere(), None);
+}

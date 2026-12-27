@@ -117,7 +117,7 @@ export const markdownComponents = {
   div: ({ node, className, children }: { node?: { properties?: Record<string, unknown> }; className?: string; children?: React.ReactNode }) => {
     const card = node?.properties?.dataMaterial;
     return typeof card === "string"
-      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[] }}>{children}</MaterialCard>
+      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[]; dropped: boolean }}>{children}</MaterialCard>
       : <div className={className}>{children}</div>;
   },
   pre: ({ node, children }: { node?: HastNode; children?: React.ReactNode }) => {
