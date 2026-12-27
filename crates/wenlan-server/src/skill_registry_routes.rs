@@ -645,6 +645,7 @@ async fn remove_in(
     }
     let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
     on_disk(move || {
+        let mut kept = Vec::new();
         let folders = match delivery {
             Delivery::Legacy(_) if tool.is_some() => {
                 return Err(ServerError::Conflict(
@@ -707,7 +708,9 @@ async fn remove_in(
                     let managed_saved = rulesync_registry::kept_skill_names(&setup.data)
                         .map_err(internal)?
                         .contains(&name);
-                    if !managed_registry && !managed_saved {
+                    if managed_registry || managed_saved {
+                        crate::rulesync_routes::leave_own_copies(&name).map_err(removal_error)?;
+                    } else {
                         let folders = setup
                             .preview_remove_skill(&root, &name, None)
                             .map_err(removal_error)?
@@ -784,7 +787,7 @@ async fn remove_in(
                     return Err(remove_error(RegistryError::NotFound));
                 }
                 if home.is_some() {
-                    rulesync_registry::invoke_delivery()
+                    kept = crate::rulesync_routes::sync_removed_skill(&name)
                         .map_err(|error| removed_skill_error(&name, &format!("{error:#}")))?;
                     let remaining = crate::rulesync_routes::registry_pending_paths(&name)
                         .map_err(|error| removed_skill_error(&name, &format!("{error:#}")))?;
@@ -804,7 +807,7 @@ async fn remove_in(
         Ok(SkillRemoveResponse {
             removed: name,
             undo_id: None,
-            kept: Vec::new(),
+            kept,
             folders,
         })
     })
