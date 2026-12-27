@@ -1192,6 +1192,7 @@ the projection-directory reader.
 | `wenlan skills` | yes | automatic | `none` | subcommand renderer |
 | `wenlan pages` | yes | automatic | **`collection` + `named_page`** | enforce_projection_directory_invariant |
 | `wenlan github` | no | not_applicable | `none` | subcommand renderer |
+| `wenlan account` | no | not_applicable | `none` | subcommand renderer |
 | `wenlan sources` | yes | automatic | `none` | subcommand renderer |
 | `wenlan capture` | yes | automatic | `none` | subcommand renderer |
 | `wenlan memories` | yes | automatic | `none` | subcommand renderer |
