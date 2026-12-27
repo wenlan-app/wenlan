@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Check that a pull request accounts for each step it leaves to a person.
+
+docs/DESIGN.md, "Person and agent", says a person sets the intent, judges, and
+OKs what deletes, publishes or gives access; everything else is the agent's.
+This finds new questions, form fields and buttons in the diff and asks the PR
+description to name each file with one of the allowed reasons. It cannot tell
+whether a reason is true: the independent reviewer judges that
+(docs/before-a-person-sees-it.md).
+
+Usage: person_agent_check.py <body.md> <files.json>
+(files.json: gh api --paginate --slurp .../pulls/N/files)
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+from pr_body_check import section
+
+REASONS = ("intent", "judge", "permission", "look", "moved")
+UI = re.compile(r"^app/ui/(?!i18n/).*\.tsx?$")
+AGENT = re.compile(r"^crates/wenlan-mcp/src/.*\.rs$|(^|/)skills/.*SKILL\.md$|^plugin(-codex)?/hooks/")
+CLI = re.compile(r"^crates/wenlan-cli/src/.*\.rs$")
+NOT_SHIPPED = re.compile(r"\.test\.|(^|/)(tests?|__tests__)/|_tests?\.rs$|/test_|^\.claude/")
+
+# What puts a question or a field in front of a person.
+ASKS = {
+    "ui": {
+        "a question": re.compile(r"\bconfirmAction\(|\bwindow\.confirm\(|<ConfirmActionButton\b"),
+        "a field": re.compile(r"<(?:input|textarea|select|Input|Select|TextArea|Toggle)\b"),
+        # A button that starts work Wenlan could start itself is an ask too: #1766
+        # added one to sort memories, and #1769 took it out again.
+        "a button": re.compile(r"<(?:button|Button)\b"),
+    },
+    "rust": {
+        "a question": re.compile(
+            r"(?<!fn )\b(?:confirm|prompt_\w+|ask_\w+|read_line|read_secret|create_elicitation\w*)\("),
+    },
+}
+
+
+def kind(name):
+    if NOT_SHIPPED.search(name):
+        return None
+    if UI.search(name):
+        return "ui"
+    if AGENT.search(name):
+        return "agent"
+    if CLI.search(name):
+        return "cli"
+    return None
+
+
+def new_asks(f):
+    """What this file's diff adds, net of what it removes, so an edited line is not new."""
+    surface = kind(f["filename"])
+    patterns = ASKS["ui"] if surface == "ui" else ASKS["rust"] if f["filename"].endswith(".rs") else {}
+    if patterns and f.get("patch") is None and f.get("changes", 0):
+        return ["a change GitHub sent no diff for"]
+    out = []
+    for label, pattern in patterns.items():
+        net = 0
+        for line in (f.get("patch") or "").splitlines():
+            if line[:1] in "+-" and not re.match(r"[+-]\s*(//|\*|\{/\*)", line):
+                net += len(pattern.findall(line[1:])) * (1 if line[0] == "+" else -1)
+        if net > 0:
+            out.append(label)
+    return out
+
+
+def problems(body, files):
+    shown = [f for f in files if kind(f["filename"]) and f.get("status") != "removed"]
+    if not shown:
+        return []
+    text = section(body, "Person and agent")
+    if not text:
+        return ["Person and agent is missing or empty: this changes a screen, the CLI, an AI tool or a skill. "
+                "Say what it newly leaves to a person and why that is theirs, or that it leaves nothing."]
+    out = []
+    lines = text.splitlines()
+    reason = re.compile(r"\((?:" + "|".join(REASONS) + r")\)", re.I)
+    for f in shown:
+        asks = new_asks(f)
+        base = f["filename"].rsplit("/", 1)[-1]
+        named = re.compile(r"(?<![\w.-])" + re.escape(base) + r"(?![\w-])")
+        if asks and not any(named.search(line) and reason.search(line) for line in lines):
+            out.append(f"{f['filename']} adds {' and '.join(asks)} for a person, and Person and agent has no line naming "
+                       f"{base} with a reason: ({'), ('.join(REASONS)}). No reason fits? Then the step is the agent's: "
+                       "take it out.")
+    if any(kind(f["filename"]) == "agent" for f in shown) and not re.search(r"^\W*Agent\W*:\W*\w", text, re.M | re.I):
+        out.append('Person and agent has no "Agent:" line: this changes what an AI tool gets. Say what the agent gets in '
+                   "one step and what it records untold, or that neither changes.")
+    return out
+
+
+def main(argv):
+    body = Path(argv[1]).read_text()
+    data = json.loads(Path(argv[2]).read_text())
+    files = [f for page in data for f in page] if data and isinstance(data[0], list) else data
+    found = problems(body, files)
+    for p in found:
+        print(p)
+    if found:
+        print('Fix: docs/DESIGN.md, "Person and agent", says what is a person\'s to do. Change the design or edit the '
+              "PR description, then re-run the failed conclusion job. An edited description needs no push.")
+        return 1
+    print("Each step this leaves to a person has a reason.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

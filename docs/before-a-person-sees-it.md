@@ -48,11 +48,15 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
 During the walk above, the lead answers each question for every changed screen, and
 the independent reviewer answers them again. A change seen only in the terminal or an
 AI tool (MCP) gets the same questions, answered on the real command output or tool
-reply. A sketch gets Duplicates, Look and Words, judged on the drawing itself, before
+reply. A sketch gets Person and agent, Duplicates, Look and Words, judged on the drawing itself, before
 the maintainer sees it. A "no" is fixed first, or stated at the top of the report (after
 the preview link when there is one). Where a rule in `docs/ux/spec.md` says otherwise,
 the spec wins.
 
+- Person and agent: list each step the design leaves to a person. Is each one theirs by
+  [the four reasons](DESIGN.md#person-and-agent), and is nothing asked that a file, the
+  chat or Wenlan already knows? Does an agent get the thing, its state and past decisions
+  in one step, and record the outcome untold? Judge the design, not what the PR says.
 - Remove: can a person remove, undo or hide each item they or an AI tool added, from
   where it is shown? An outdated tile, card or row that cannot be removed is a bug.
 - Duplicates: is each thing shown and asked once? Check on the real-setup copy

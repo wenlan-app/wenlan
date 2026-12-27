@@ -10,6 +10,13 @@
 keys, memory-private, confirm-in-tool, first-day, real-answers, page-catches-up, weak-source, page-back, team-page, ways-out), or "none" for internal work. The nightly check
 reports each line; a line this PR breaks shows there. -->
 
+## Person and agent
+<!-- For a change to a screen, the CLI, an AI tool or a skill (docs/DESIGN.md, "Person and agent"); otherwise "none".
+Each question, field or button this adds for a person, one line each, with the file and one reason:
+  - `BackupCard.tsx`: OK before a backup is deleted (permission)
+Reasons: intent, judge, permission, look (open, search or filter), or moved (the same step was elsewhere before).
+For an AI tool or skill also: "Agent: what it gets in one step, and what it records untold". Nothing new to ask? Say so. -->
+
 ## How verified
 <!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
 (`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
