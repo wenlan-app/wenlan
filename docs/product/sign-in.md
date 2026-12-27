@@ -61,7 +61,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 25 | The account's service is down | GitHub sign-in and syncing go on | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
 | 26 | Alex looks at the bottom of the sidebar | One row: Sign in with a gear, or their picture and name | test `ux_sign_11_signed_out_one_click_signs_in_and_the_gear_opens_settings` |
 | 27 | Alex changes a rule on the laptop, and another on the desktop | Both computers' AI tools follow both | test `ux_sign_12_rules_changed_on_both_computers_come_together` |
-| 28 | Alex asks an AI tool whether the library is synced | It can say where the library is and what is wrong, not who is signed in | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
+| 28 | Alex asks an AI tool whether the library is synced | It can say which repository the library is in and what is wrong, and cannot change it | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 | 29 | Alex signs in and never set a name | People they share with see the name from GitHub | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 
 ## Where it falls short today
@@ -81,6 +81,12 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   stay on each computer, and so do the files you imported.
 - Rules come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
+- Rules from another computer wait while a tool's rule file here has an edit you
+  have not answered. A set of rules with something that looks like a key stays
+  on its computer, and Wenlan does not say so yet.
+- Rules from pages come from the library's main computer once it has written
+  rules there. If its rules are then turned off, the others still wait for it;
+  before it has written any, each adds them by itself.
 - The Wenlan account is built but its service is not live yet. Until it is, a new
   computer offers `alex/wenlan` by name, and computers cannot be removed.
 - Removing a computer works at its next look, so one that stays offline keeps its

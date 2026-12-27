@@ -5,8 +5,9 @@
 //! run keep it: the scheduler's, between the library and the folder, and
 //! [`crate::github_folder_routes`], between the folder and GitHub.
 //!
-//! Only the person may see, connect or sync it. No answer holds page text or
-//! a token.
+//! Only the person may connect or sync it, or use these routes; an AI tool
+//! sees how it stands in `GET /api/shared` ([`stands`]). No answer holds page
+//! text or a token.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

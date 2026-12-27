@@ -15,7 +15,6 @@ use std::time::Instant;
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
 
 use super::applied::AutoUpdate;
-use super::pages::data_only_setup;
 use super::*;
 
 /// A change that could not be written is tried again after this long.
@@ -35,13 +34,7 @@ pub(crate) async fn library_rules_tick(state: &SharedState, db: &wenlan_core::db
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {
-    let settings = wenlan_core::shared_space::settings_path();
-    let Some((mine, kept)) =
-        tokio::task::spawn_blocking(|| rules_here(&data_only_setup())).await??
-    else {
-        return Ok(());
-    };
-    let Some(take) = shared::exchange(db, &settings, mine.as_ref(), &kept).await? else {
+    let Some((take, seen)) = exchange(db).await? else {
         return Ok(());
     };
     if take.is_empty() || waited_too_little(&take) {
@@ -52,14 +45,28 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
     let result = tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);
-        setup.take_library_rules(taking, &generated, &|tool, text| {
+        setup.take_library_rules(taking, &seen, &generated, &|tool, text| {
             setup.render_member_rule(&session, tool, text)
         })
     })
     .await?;
     *COULD_NOT.lock().unwrap_or_else(|error| error.into_inner()) =
         result.is_err().then(|| (take, Instant::now()));
-    result
+    result?;
+    // Remember what arrived at once: a line the person deletes next is
+    // deleted, not still to come.
+    exchange(db).await.map(|_| ())
+}
+
+/// The person's rules here and the library folder put in step: what the
+/// rules here should change to, and the rules that was worked out from.
+async fn exchange(db: &wenlan_core::db::MemoryDB) -> Result<Option<(Texts, RulesHere)>> {
+    let settings = wenlan_core::shared_space::settings_path();
+    let Some(seen) = tokio::task::spawn_blocking(|| rules_here(&pages_setup()?)).await?? else {
+        return Ok(None);
+    };
+    let take = shared::exchange(db, &settings, seen.0.as_ref(), &seen.1).await?;
+    Ok(take.map(|take| (take, seen)))
 }
 
 fn waited_too_little(take: &Texts) -> bool {
@@ -70,12 +77,14 @@ fn waited_too_little(take: &Texts) -> bool {
         .is_some_and(|(same, at)| same == take && at.elapsed() < TRY_AGAIN)
 }
 
+/// The person's rules here, and the parts that stay as they are.
+pub(super) type RulesHere = (Option<Texts>, BTreeSet<Part>);
+
 /// The person's rules as they are here, and the parts that stay as they are:
 /// a tool that keeps its own version of its rules. The rules are `None` when
 /// Wenlan has none here yet; the answer is `None` while a change to them is
 /// not finished.
-#[allow(clippy::type_complexity)]
-pub(super) fn rules_here(setup: &Setup) -> Result<Option<(Option<Texts>, BTreeSet<Part>)>> {
+pub(super) fn rules_here(setup: &Setup) -> Result<Option<RulesHere>> {
     let Some(manifest) = setup.load_if_present()? else {
         return Ok(Some((None, BTreeSet::new())));
     };
@@ -109,14 +118,22 @@ pub(super) fn rules_here(setup: &Setup) -> Result<Option<(Option<Texts>, BTreeSe
 }
 
 impl Setup {
-    /// Write what another computer changed.
+    /// Write what another computer changed, unless the rules here are no
+    /// longer the ones in `seen`: the next pass works it out again.
     pub(super) fn take_library_rules(
         &self,
         mut take: Texts,
+        seen: &RulesHere,
         generated: &crate::skill_grow::ToolFileLines,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<()> {
         let _lock = self.lock()?;
+        if rules_here(self)?.as_ref() != Some(seen) {
+            tracing::info!(
+                "[rules] they changed here just now; the library's wait for the next pass"
+            );
+            return Ok(());
+        }
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         if let Some(undone) = take.remove(&Part::Undone) {
             let before = manifest.auto_undone.len();

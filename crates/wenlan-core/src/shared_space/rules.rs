@@ -10,8 +10,8 @@
 //!
 //! A part is one text the person can edit by itself ([`Part`]): the shared
 //! rules, one tool's own lines, or one rule read when needed. A version is
-//! JSON (`parents`, `text`, `at`), written once and named by the sha256 of
-//! its bytes; no text means the part was removed.
+//! JSON (`parents`, `text`, `at`, `from`), written once and named by the
+//! sha256 of its bytes; no text means the part was removed.
 //!
 //! This module works out what each side has to do and writes the folder. The
 //! rules themselves are written by the daemon, the way every other change to
@@ -37,7 +37,7 @@ use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::rulesync_personal::{
     check_read_when_needed_name, credentials::credential_line_numbers, merge_rule_text,
-    personal_target,
+    personal_target, ReadWhenNeeded,
 };
 
 /// A version larger than this is not read or written.
@@ -97,19 +97,23 @@ pub type Texts = BTreeMap<Part, String>;
 // ===== One version =====
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Written {
+pub(super) struct Written {
     /// The versions this one replaces, in order.
     parents: Vec<String>,
     /// The whole text; empty when the part was removed.
-    text: String,
+    pub(super) text: String,
     /// When it was written, RFC 3339.
     at: String,
+    /// The computer whose person changed the rules; empty when the version
+    /// only puts others together.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    from: String,
 }
 
 #[derive(Debug, Clone)]
-struct RuleVersion {
-    sha: String,
-    file: Written,
+pub(super) struct RuleVersion {
+    pub(super) sha: String,
+    pub(super) file: Written,
 }
 
 impl Versioned for RuleVersion {
@@ -143,26 +147,62 @@ fn parse(name: &str, bytes: &[u8]) -> Result<RuleVersion, WenlanError> {
 fn stays_put(text: &str) -> bool {
     text.len() > MAX_BYTES
         || !credential_line_numbers(text).is_empty()
-        || text.chars().any(crate::skill_registry::is_invisible)
+        || has_hidden_character(text)
 }
 
-#[derive(Debug, Default)]
-struct FolderRead {
-    parts: BTreeMap<Part, Vec<RuleVersion>>,
-    /// Parts with a file that is not whole yet: nothing is done with them.
-    unread: BTreeSet<Part>,
+/// Whether the person would not see everything in `text`. The two characters
+/// that only shape an emoji, right after one, are fine.
+fn has_hidden_character(text: &str) -> bool {
+    let emoji = |c: char| {
+        matches!(c, '\u{203C}'..='\u{2049}' | '\u{2122}'..='\u{2BFF}' | '\u{3030}'..='\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}' | '#' | '*' | '0'..='9' | '\u{A9}' | '\u{AE}')
+    };
+    let mut before = ' ';
+    text.chars().any(|c| {
+        let shapes = match c {
+            '\u{FE0F}' => emoji(before),
+            '\u{200D}' => before == '\u{FE0F}' || (emoji(before) && !before.is_ascii()),
+            _ => false,
+        };
+        before = c;
+        crate::skill_registry::is_invisible(c) && !shapes
+    })
 }
 
-fn read_folder(folder: &Path) -> FolderRead {
-    let mut read = FolderRead::default();
+/// What the folder holds of one kind.
+#[derive(Debug)]
+pub(super) struct FolderRead<K> {
+    pub(super) parts: BTreeMap<K, Vec<RuleVersion>>,
+    /// Parts with a file that is not whole or not there yet: nothing is done
+    /// with them.
+    pub(super) unread: BTreeSet<K>,
+}
+
+fn read_folder(folder: &Path) -> Result<FolderRead<Part>, WenlanError> {
+    read_versions(folder, RULES_DIR, Part::from_id)
+}
+
+/// Every member's versions under `kind`. `from_id` is `None` for a name no
+/// Wenlan of this version writes.
+pub(super) fn read_versions<K: Ord + Clone>(
+    folder: &Path,
+    kind: &str,
+    from_id: impl Fn(&str) -> Option<K>,
+) -> Result<FolderRead<K>, WenlanError> {
+    let mut read = FolderRead {
+        parts: BTreeMap::new(),
+        unread: BTreeSet::new(),
+    };
     let mut seen = BTreeSet::new();
     for (_, member) in sub_dirs(&folder.join(MEMBERS_DIR)) {
-        for (id, dir) in sub_dirs(&member.join(RULES_DIR)) {
-            let Some(part) = Part::from_id(&id) else {
+        for (id, dir) in sub_dirs(&member.join(kind)) {
+            let Some(part) = from_id(&id) else {
                 continue;
             };
             if read.parts.len() >= MAX_PARTS && !read.parts.contains_key(&part) {
-                continue;
+                return Err(invalid(format!(
+                    "more than {MAX_PARTS} {kind} in the library"
+                )));
             }
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 read.unread.insert(part);
@@ -202,7 +242,18 @@ fn read_folder(folder: &Path) -> FolderRead {
             }
         }
     }
-    read
+    // No version is ever deleted, so one that another replaced is on its way.
+    // Without it, what was taken out since would look new.
+    for (part, versions) in &read.parts {
+        let there = |sha: &String| versions.iter().any(|version| version.sha == *sha);
+        if !versions
+            .iter()
+            .all(|one| one.file.parents.iter().all(there))
+        {
+            read.unread.insert(part.clone());
+        }
+    }
+    Ok(read)
 }
 
 // ===== Putting two texts together =====
@@ -247,6 +298,48 @@ fn blocks(text: &str) -> Vec<&str> {
     found
 }
 
+/// [`blocks`], each with the headings it stands under, the nearest last (a
+/// heading's own is the last of its). `untitled` leaves out the title.
+fn placed(text: &str, untitled: bool) -> Vec<(Vec<&str>, &str)> {
+    let title = title(text).filter(|_| untitled);
+    let mut above: Vec<&str> = Vec::new();
+    blocks(text)
+        .into_iter()
+        .map(|block| {
+            if is_heading(block) {
+                above.retain(|heading| level(heading) < level(block));
+                above.push(block.trim());
+            }
+            let under = above.iter().filter(|heading| Some(**heading) != title);
+            (under.copied().collect(), block)
+        })
+        .collect()
+}
+
+/// The text's only heading of the first level, when it starts with it.
+fn title(text: &str) -> Option<&str> {
+    let all = blocks(text);
+    let mut first_level = all.iter().filter(|block| block.starts_with("# "));
+    let title = first_level.next()?;
+    (first_level.next().is_none() && all.first() == Some(title)).then_some(title.trim())
+}
+
+/// Whether what stands under the title of one is about the same as what
+/// stands under the other's, or under none.
+fn titles_agree(one: &str, other: &str) -> bool {
+    let without = |text: &str, title: &str| !blocks(text).iter().any(|at| at.trim() == title);
+    match (title(one), title(other)) {
+        (Some(one), Some(other)) => one == other,
+        (Some(title), None) => without(other, title),
+        (None, Some(title)) => without(one, title),
+        (None, None) => true,
+    }
+}
+
+fn level(heading: &str) -> usize {
+    heading.len() - heading.trim_start_matches('#').len()
+}
+
 fn is_heading(line: &str) -> bool {
     let rest = line.trim_start_matches('#');
     rest.len() < line.len() && rest.starts_with(' ')
@@ -264,17 +357,45 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> String {
     if theirs.is_empty() || mine.is_empty() {
         return format!("{theirs}{mine}");
     }
-    if !base.is_empty() {
-        if let Ok(text) = merge_rule_text(base, theirs, mine) {
-            return text;
+    let text = match merge_rule_text(base, theirs, mine) {
+        Ok(text) if !base.is_empty() => text,
+        _ => joined_by_blocks(part, base, theirs, mine),
+    };
+    // As the rules here keep it, or the two sides never say the same.
+    match part {
+        Part::Layer(PersonalRuleLayer::ReadWhenNeeded { .. }) => {
+            match ReadWhenNeeded::parse_document(&text) {
+                Ok(rule) => rule.document(),
+                // Each side took out what the other left: nothing is left.
+                Err(_) if text.split_once('\n').is_some_and(only_header) => String::new(),
+                Err(_) => theirs.to_owned(),
+            }
         }
+        _ => text,
     }
-    let key = |block: &str| block.split_whitespace().collect::<Vec<_>>().join(" ");
-    let keys = |text: &str| blocks(text).into_iter().map(key).collect::<HashSet<_>>();
+}
+
+/// Whether nothing follows the lines that say when a rule applies.
+fn only_header((_, rest): (&str, &str)) -> bool {
+    rest.lines()
+        .all(|line| line.trim().is_empty() || line.starts_with("Only:"))
+}
+
+fn joined_by_blocks(part: &Part, base: &str, theirs: &str, mine: &str) -> String {
+    let untitled = titles_agree(theirs, mine);
+    // The same words under other headings are another rule.
+    let key = |under: &[&str], block: &str| {
+        let words = block.split_whitespace().collect::<Vec<_>>().join(" ");
+        (under.join("\n"), words)
+    };
+    let keys = |text: &str| -> HashSet<(String, String)> {
+        let placed = placed(text, untitled).into_iter();
+        placed.map(|(under, block)| key(&under, block)).collect()
+    };
     let (in_base, in_mine) = (keys(base), keys(mine));
     let (mut text, mut at) = (String::new(), 0);
-    for block in blocks(theirs) {
-        let key = key(block);
+    for (under, block) in placed(theirs, untitled) {
+        let key = key(&under, block);
         if !is_heading(block) && in_base.contains(&key) && !in_mine.contains(&key) {
             let from = block.as_ptr() as usize - theirs.as_ptr() as usize;
             text.push_str(&theirs[at..from]);
@@ -283,45 +404,56 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> String {
     }
     text.push_str(&theirs[at..]);
     let in_theirs = keys(&text);
-    let mut under: Option<&str> = None;
-    for block in blocks(mine) {
-        if is_heading(block) {
-            under = Some(block);
-            continue;
-        }
-        let key = key(block);
+    for (under, block) in placed(mine, untitled) {
+        let key = key(&under, block);
         let header = part.has_header() && mine.find(block) == Some(0) && block.starts_with("When:");
-        if header || in_base.contains(&key) || in_theirs.contains(&key) {
+        if is_heading(block) || header || in_base.contains(&key) || in_theirs.contains(&key) {
             continue;
         }
-        text = put_under(&text, under, block);
+        text = put_under(&text, &under, block, untitled);
     }
     text
 }
 
-/// `block` after the last block under `heading` in `text`, or under a new
-/// heading of that name at the end. With no heading it goes before the first.
-fn put_under(text: &str, heading: Option<&str>, block: &str) -> String {
+/// `block` after the last block that stands right under the headings `under`
+/// in `text`. Headings that are not there are added at the end of the section
+/// they belong in. With none, it goes under the title, or else before the
+/// first heading.
+fn put_under(text: &str, under: &[&str], block: &str, untitled: bool) -> String {
+    let all = placed(text, untitled);
     let offset = |inner: &str| inner.as_ptr() as usize - text.as_ptr() as usize;
-    let all = blocks(text);
-    let from = match heading {
-        None => 0,
-        Some(heading) => match all.iter().position(|one| one.trim() == heading.trim()) {
-            Some(at) => at + 1,
-            None => {
-                let gap = if text.is_empty() { "" } else { "\n" };
-                return format!(
-                    "{}{gap}{}\n\n{}",
-                    ended(text),
-                    heading.trim_end(),
-                    ended(block)
-                );
-            }
-        },
+    let place = |path: &[&str]| {
+        let found = |(at, block): &(Vec<&str>, &str)| is_heading(block) && at == path;
+        all.iter().position(found).map(|at| at + 1)
     };
-    let last = all[from..].iter().take_while(|one| !is_heading(one)).last();
+    let (depth, from) = (0..=under.len())
+        .rev()
+        .find_map(|depth| Some((depth, place(&under[..depth])?)))
+        .unwrap_or_default();
+    if depth < under.len() {
+        let ends = |(_, block): &&(Vec<&str>, &str)| {
+            is_heading(block) && depth > 0 && level(block) <= level(under[depth - 1])
+        };
+        let at = match all[from..].iter().find(ends) {
+            Some((_, next)) => offset(next),
+            None => text.len(),
+        };
+        let (before, after) = (ended(&text[..at]), &text[at..]);
+        let gap = if before.is_empty() || before.ends_with("\n\n") {
+            ""
+        } else {
+            "\n"
+        };
+        let headings = under[depth..].join("\n\n");
+        let end = if after.is_empty() { "" } else { "\n" };
+        return format!("{before}{gap}{headings}\n\n{}{end}{after}", ended(block));
+    }
+    let last = all[from..]
+        .iter()
+        .take_while(|(_, one)| !is_heading(one))
+        .last();
     let (at, gap_before, gap_after) = match last.or(from.checked_sub(1).map(|at| &all[at])) {
-        Some(one) => {
+        Some((_, one)) => {
             let list = |text: &str| text.starts_with(['-', '*', '+']);
             let apart = !(list(one) && list(block));
             (offset(one) + one.len(), apart, false)
@@ -499,7 +631,7 @@ fn pass(
     kept: &BTreeSet<Part>,
     held: &mut AllHeld,
 ) -> Result<Texts, WenlanError> {
-    let read = read_folder(folder);
+    let read = read_folder(folder)?;
     let none = Texts::new();
     if mine.is_none() {
         held.clear();
@@ -541,7 +673,17 @@ fn pass(
                 .map(|version| version.file.at.clone())
                 .max();
             let at = newest.unwrap_or_else(now_ts);
-            let file = serde_json::to_string(&Written { parents, text, at })?;
+            let from = if only_joins {
+                String::new()
+            } else {
+                settings.device_id.clone()
+            };
+            let file = serde_json::to_string(&Written {
+                parents,
+                text,
+                at,
+                from,
+            })?;
             written =
                 Some(write_version_under(folder, RULES_DIR, &settings.member_id, &id, &file)?.0);
         }
@@ -572,11 +714,15 @@ pub fn left_to_main_at(settings_path: &Path) -> bool {
         return false;
     };
     let folder = super::library::engine_folder(Path::new(&settings.folder));
-    sub_dirs(&folder.join(MEMBERS_DIR))
-        .into_iter()
-        .any(|(member, dir)| {
-            member != settings.member_id && !sub_dirs(&dir.join(RULES_DIR)).is_empty()
-        })
+    let Ok(Some(file)) = super::read_space_file(&folder) else {
+        return false;
+    };
+    read_folder(&folder).is_ok_and(|read| {
+        read.parts
+            .values()
+            .flatten()
+            .any(|version| version.file.from == file.main_device)
+    })
 }
 
 #[cfg(test)]

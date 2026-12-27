@@ -117,7 +117,7 @@ fn a_computer_with_rules_of_its_own_keeps_them_beside_the_librarys() {
     settle(&mut mac, &mut pc);
     assert_eq!(
         mac.shared(),
-        "- No emoji\n\n# Rules\n- Reply in English\n\n## Work\n\n- Use pnpm\n- Ask before a push\n\n\
+        "# Rules\n- Reply in English\n- No emoji\n\n## Work\n\n- Use pnpm\n- Ask before a push\n\n\
          ## Home\n\n- Metric units\n\n## Windows\n\nUse PowerShell.\n"
     );
 }
@@ -156,6 +156,148 @@ fn ux_sign_12_rules_changed_on_both_computers_come_together() {
     pc.set(when("x"), "When: Now\n\nB.\n");
     settle(&mut mac, &mut pc);
     assert_eq!(mac.rules[&when("x")], "When: Now\n\nB.\n");
+}
+
+#[test]
+fn the_same_words_under_another_heading_are_another_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("# Work\n- Ask first\n");
+    let mut pc =
+        Computer::new(dir.path(), "pc").with("# Work\n- Ask first\n\n# Home\n- Ask first\n");
+    settle(&mut mac, &mut pc);
+    let text = mac.shared();
+    assert_eq!(text.matches("- Ask first").count(), 2, "{text}");
+    assert!(text.contains("# Home\n\n- Ask first\n"), "{text}");
+}
+
+#[test]
+fn a_rule_keeps_all_its_headings_and_a_title_that_says_something_else() {
+    let (work, home) = (
+        "## Repo A\n### Tests\n- pnpm test\n",
+        "\n## Repo B\n### Tests\n",
+    );
+    let mine = format!("{work}{home}- pnpm test\n- cargo test\n");
+    let text = joined(&SHARED, "", work, &mine);
+    let under_b = text.split_once("## Repo B").unwrap().1;
+    for rule in ["### Tests", "- pnpm test", "- cargo test"] {
+        assert!(under_b.contains(rule), "{rule}: {text}");
+    }
+    assert_eq!(text.matches("pnpm").count(), 2, "{text}");
+    // A missing heading goes into the section it belongs in.
+    let more = "## Repo A\n### Lint\n- clippy\n";
+    assert_eq!(
+        joined(&SHARED, "", &mine, more),
+        "## Repo A\n### Tests\n- pnpm test\n\n### Lint\n\n- clippy\n\n## Repo B\n### Tests\n\
+         - pnpm test\n- cargo test\n"
+    );
+    let text = joined(
+        &SHARED,
+        "",
+        "# On the Mac\n- zsh\n",
+        "# On Windows\n- pwsh\n",
+    );
+    assert_eq!(text, "# On the Mac\n- zsh\n\n# On Windows\n\n- pwsh\n");
+}
+
+#[test]
+fn a_rule_read_when_needed_that_each_side_emptied_by_half_is_gone() {
+    let base = "When: Now\nOnly: codexcli\n\nPX.\n\nPY.\n";
+    let (theirs, mine) = (
+        "When: Now\nOnly: codexcli\n\nPX.\n",
+        "When: Now\nOnly: codexcli\n\nPY.\n",
+    );
+    assert_eq!(joined(&when("x"), base, theirs, mine), "");
+}
+
+#[test]
+fn a_rule_read_when_needed_that_two_computers_changed_comes_to_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    mac.set(when("x"), "When: Now\n\nPX.\n\nPY.\n");
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    mac.set(when("x"), "When: Now\n\nPX on the Mac.\n\nPY.\n");
+    pc.set(when("x"), "When: Now\n\nPX on the PC.\n");
+    settle(&mut mac, &mut pc);
+    let text = &mac.rules[&when("x")];
+    let kept = ReadWhenNeeded::parse_document(text).unwrap().document();
+    assert_eq!(*text, kept, "saving it here changes nothing");
+    assert!(text.contains("the Mac") && text.contains("the PC") && !text.contains("PY"));
+}
+
+#[test]
+fn a_version_that_arrives_before_the_ones_it_replaces_waits_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- One\n- Two\n");
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    let (mut late, mut before) = (None, all_files(dir.path()));
+    for text in ["- One\n- Two, later\n", "- One\n"] {
+        mac.set(SHARED, text);
+        mac.sync();
+        let now = all_files(dir.path());
+        late.get_or_insert_with(|| now.iter().find(|f| !before.contains(f)).unwrap().clone());
+        before = now;
+    }
+    let (late, away) = (dir.path().join(late.unwrap()), dir.path().join("away"));
+    std::fs::rename(&late, &away).unwrap();
+    assert!(pc.look().is_empty());
+    assert_eq!(pc.shared(), "- One\n- Two\n");
+    std::fs::rename(&away, &late).unwrap();
+    settle(&mut mac, &mut pc);
+    assert_eq!(pc.shared(), "- One\n");
+}
+
+#[test]
+fn an_emoji_travels_and_hidden_characters_do_not() {
+    for text in ["- ⚠️ Careful\n", "- 👩🏽‍💻 1️⃣ ❤️‍🔥 ok\n"] {
+        assert!(!has_hidden_character(text), "{text}");
+    }
+    for text in [
+        "a\u{FE0F}",
+        "a\u{200D}b",
+        "1\u{200D}",
+        "⚠\u{FE0F}\u{FE0F}",
+        "x\u{200B}",
+    ] {
+        assert!(has_hidden_character(text), "{text:?}");
+    }
+}
+
+#[test]
+fn page_rules_are_left_only_to_a_main_computer_that_writes_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = super::super::library::engine_folder(dir.path());
+    std::fs::create_dir_all(&engine).unwrap();
+    let space = serde_json::json!({
+        "format": super::super::FORMAT, "space": "Library",
+        "members": [], "library": true, "main_device": "main",
+        "devices": [{ "id": "main", "name": "Mac" }, { "id": "second", "name": "PC" }],
+    });
+    std::fs::write(engine.join(super::super::SPACE_FILE), space.to_string()).unwrap();
+    let settings = dir.path().join("shared-spaces.json");
+    let share = serde_json::json!({
+        "member_id": "me", "member_name": "Me", "folder": dir.path(), "device_id": "second",
+    });
+    std::fs::write(
+        &settings,
+        serde_json::json!({ "library": share }).to_string(),
+    )
+    .unwrap();
+    let write = |from: &str| {
+        let file = Written {
+            parents: Vec::new(),
+            text: format!("- From {from}\n"),
+            at: now_ts(),
+            from: from.into(),
+        };
+        let file = serde_json::to_string(&file).unwrap();
+        write_version_under(&engine, RULES_DIR, "me", "shared", &file).unwrap();
+    };
+    write("third");
+    assert!(!left_to_main_at(&settings));
+    write("main");
+    assert!(left_to_main_at(&settings));
 }
 
 #[test]
@@ -244,6 +386,7 @@ fn a_key_or_hidden_text_goes_neither_way() {
             parents: Vec::new(),
             text: text.into(),
             at: now_ts(),
+            from: String::new(),
         })
         .unwrap();
         write_version_under(dir.path(), RULES_DIR, "other", "shared", &file).unwrap();

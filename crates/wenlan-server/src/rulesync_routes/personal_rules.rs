@@ -2886,8 +2886,6 @@ fn safe_page_origins(origin: &PersonalRuleOrigin) -> bool {
     })
 }
 
-/// Personal metadata is persisted alongside the master. Reject invented or
-/// unsafe journal contents before they can be displayed or used in recovery.
 /// The most entries of what the person undid.
 const MAX_UNDONE: usize = 20_000;
 
@@ -2896,6 +2894,8 @@ fn plain_entry(text: &str) -> bool {
     text.len() <= 4_000 && !text.chars().any(char::is_control)
 }
 
+/// Personal metadata is persisted alongside the master. Reject invented or
+/// unsafe journal contents before they can be displayed or used in recovery.
 pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
     let mut layers = BTreeSet::new();
     for record in &manifest.personal_rule_origins {
