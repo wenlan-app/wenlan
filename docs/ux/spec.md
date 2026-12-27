@@ -1643,6 +1643,26 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   shows under it.
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
 
+## Material cards on a page
+
+The original pictures, videos and sounds stay where they are. A page names them
+in cards, and Wenlan tells you when one is no longer what its card describes.
+Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
+
+- **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
+  its preview, its name and one line. Neighbouring cards sit side by side. The
+  file's path is never shown on the card, and the page stays plain Markdown.
+- **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
+  so with one button, and one line above says how many need a look. Fine cards
+  say nothing. A file never seen on this computer is only said to be not here.
+- **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
+  before and now, with "Still fine", "Edit the card" and "Stop tracking".
+  Missing: Wenlan looks nearby first and asks where it is only when it finds
+  nothing. No file is ever moved, copied or changed.
+- **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
+  this computer (`page_files`, `wenlan pages files`). A tool connected from
+  elsewhere hears nothing about files on this computer.
+
 ## A page's look
 
 - **UX-LOOK-1** `shipped` A page can have a look an AI tool drew. It shows the

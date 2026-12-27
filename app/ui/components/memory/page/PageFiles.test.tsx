@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import ContentRenderer from "../ContentRenderer";
+import { PageFiles } from "./PageFiles";
+import type { Page, PageFile } from "../../../lib/tauri";
+
+const api = vi.hoisted(() => ({
+  listPageFiles: vi.fn(),
+  settlePageFile: vi.fn(),
+  findPageFile: vi.fn(),
+  showPageFile: vi.fn(),
+  getPage: vi.fn(),
+  updatePage: vi.fn(),
+}));
+vi.mock("../../../lib/tauri", async (original) => ({ ...(await original<object>()), ...api }));
+
+const content = [
+  "Footage to reuse.",
+  "",
+  "> [!material] Gorge paintings",
+  "> 6 pictures",
+  "> ![](_attachments/gorge.png)",
+  "> `/f/gorge/`",
+  "",
+  "> [!material] Hall",
+  "> `/f/hall.png`",
+  "",
+  "> [!material] Water glints",
+  "> 30 s video",
+  "> `/f/glints.mp4`",
+].join("\n");
+const page = { id: "page_m", version: 3, content } as Page;
+const file = (card: string, path: string, state: PageFile["state"], more: Partial<PageFile> = {}): PageFile =>
+  ({ card, path, state, kind: "image", ...more });
+
+const show = (onEdit?: () => void, text = content) => render(
+  <QueryClientProvider client={new QueryClient()}>
+    <PageFiles page={{ ...page, content: text }} onEdit={onEdit}>
+      <ContentRenderer content={text} variant="detail" preserveMarkdown />
+    </PageFiles>
+  </QueryClientProvider>,
+);
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.showPageFile.mockResolvedValue(null);
+  api.settlePageFile.mockResolvedValue({});
+  api.listPageFiles.mockResolvedValue([
+    file("Gorge paintings", "/f/gorge/", "changed", { kind: "folder", changed_files: ["b.png"] }),
+    file("Hall", "/f/hall.png", "missing"),
+    file("Water glints", "/f/glints.mp4", "ok", { kind: "video" }),
+  ]);
+});
+
+describe("material cards", () => {
+  it("UX-MATERIAL-1 puts neighbouring cards in one grid and leaves the file paths out", async () => {
+    const { container } = show(() => {});
+    expect(container.querySelectorAll(".material-grid")).toHaveLength(1);
+    expect(container.querySelectorAll(".material-card")).toHaveLength(3);
+    expect(container.textContent).not.toContain("/f/");
+    expect(container.textContent).not.toContain("[!material]");
+    expect(screen.getByText("30 s video")).toBeInTheDocument();
+    expect(container.querySelectorAll(".material-card__cover")).toHaveLength(1);
+  });
+
+  it("UX-MATERIAL-2 says how many files need a look and marks only their cards", async () => {
+    const { container } = show(() => {});
+    expect(await screen.findByText("2 files need a look")).toBeInTheDocument();
+    const states = [...container.querySelectorAll(".material-card")].map((card) => card.getAttribute("data-state"));
+    expect(states).toEqual(["changed", "missing", null]);
+    expect(screen.getByRole("button", { name: "Look" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find it" })).toBeInTheDocument();
+  });
+
+  it("UX-MATERIAL-3 settles the files one after another", async () => {
+    api.findPageFile.mockResolvedValue(["/f/moved/hall.png"]);
+    api.getPage.mockResolvedValue({ ...page, version: 4 });
+    api.updatePage.mockResolvedValue({ outcome: "saved" });
+    show(() => {});
+    fireEvent.click(await screen.findByRole("button", { name: "Show them" }));
+    const dialog = screen.getByRole("dialog", { name: "Gorge paintings" });
+    expect(within(dialog).getByText("1 of 2")).toBeInTheDocument();
+    expect(within(dialog).getByText("b.png")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Still fine" }));
+    await waitFor(() => expect(api.settlePageFile).toHaveBeenCalledWith("page_m", "/f/gorge/", "fine"));
+
+    expect(await screen.findByRole("dialog", { name: "Hall" })).toBeInTheDocument();
+    expect(await screen.findByText("/f/moved/hall.png")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use this file" }));
+    await waitFor(() => expect(api.updatePage).toHaveBeenCalledWith(expect.objectContaining({
+      content: content.replace("/f/hall.png", "/f/moved/hall.png"),
+      expectedVersion: 4,
+    })));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks where a missing file is when it is not nearby, and says when saving failed", async () => {
+    api.findPageFile.mockResolvedValue([]);
+    api.getPage.mockResolvedValue(page);
+    api.updatePage.mockResolvedValue({ outcome: "conflict" });
+    show(() => {});
+    fireEvent.click(await screen.findByRole("button", { name: "Find it" }));
+    const input = await screen.findByLabelText("Full path of the file");
+    const use = screen.getByRole("button", { name: "Use this file" });
+    expect(use).toBeDisabled();
+    fireEvent.change(input, { target: { value: "/g/hall.png" } });
+    fireEvent.click(use);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That didn't work");
+    expect(screen.getByRole("dialog", { name: "Hall" })).toBeInTheDocument();
+  });
+
+  it("shows the states without buttons to a reader who cannot change the page", async () => {
+    show(undefined);
+    expect(await screen.findByText("File changed")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("follows a stopped file again and asks nothing for a page without cards", async () => {
+    api.listPageFiles.mockResolvedValue([file("Hall", "/f/hall.png", "stopped")]);
+    const { unmount } = show(() => {});
+    fireEvent.click(await screen.findByRole("button", { name: "Track again" }));
+    await waitFor(() => expect(api.settlePageFile).toHaveBeenCalledWith("page_m", "/f/hall.png", "fine"));
+    unmount();
+    api.listPageFiles.mockClear();
+    show(() => {}, "> [!note] Just a note");
+    expect(api.listPageFiles).not.toHaveBeenCalled();
+  });
+});

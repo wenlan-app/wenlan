@@ -1,0 +1,598 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The original files a page's material cards name, and whether they are still
+//! what the card describes.
+//!
+//! A card is a `> [!material] Title` callout. Each full path in backticks inside
+//! it is one original: a file or a folder that stays where it is and is never
+//! copied. `db/page_files.rs` keeps what each original looked like when it was
+//! first seen or last said to be fine; everything else is worked out when asked.
+//!
+//! A look costs one `stat` per file. Content is read only when the date changed
+//! and the size did not, and then at most [`SAMPLE_BLOCKS`] blocks, so a folder
+//! of films costs nothing to follow. A big file edited in place, to the byte,
+//! outside those blocks reads as unchanged.
+
+use crate::db::MemoryDB;
+use crate::error::WenlanError;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashSet, VecDeque};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
+use wenlan_types::page_files::{PageFile, PageFileAction, PageFileKind, PageFileState};
+
+const BLOCK: u64 = 64 * 1024;
+const SAMPLE_BLOCKS: u64 = 64;
+/// Files of one folder that are remembered.
+const FOLDER_ENTRIES: usize = 5_000;
+/// How long one page's files may take before they read as not looked at.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(10);
+const FIND_TIME: Duration = Duration::from_secs(5);
+/// Looks that may run at once. A disk that never answers holds its place, so it
+/// cannot take every worker thread.
+static LOOKS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
+
+/// An original as one card names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedFile {
+    pub card: String,
+    pub path: String,
+}
+
+/// What an original looked like when it was last fine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Seen {
+    File {
+        len: u64,
+        mtime_ns: i64,
+        /// `None` when the content was not on this disk (a cloud placeholder).
+        digest: Option<String>,
+    },
+    /// Name and size of everything directly in the folder. Files added later
+    /// are not a change to what the card describes.
+    Folder { entries: Vec<(String, u64)> },
+}
+
+/// A full path on this computer: `/…`, `~/…` or `C:\…`. A network share
+/// (`\\server`, `//server`) is not one: only looking at it would sign in there.
+fn is_full_path(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let drive = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    (text.starts_with('/') && !text.starts_with("//") && text.len() > 1)
+        || (text.starts_with("~/") && text.len() > 2)
+        || drive
+}
+
+fn on_disk(path: &str) -> Option<PathBuf> {
+    match path.strip_prefix("~/") {
+        Some(rest) => Some(dirs::home_dir()?.join(rest)),
+        None => Some(PathBuf::from(path)),
+    }
+}
+
+/// The originals the material cards of `content` name, each once per page, in
+/// page order.
+pub fn named_files(content: &str) -> Vec<NamedFile> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd, TextMergeStream};
+    if !content.to_ascii_lowercase().contains("[!material]") {
+        return Vec::new();
+    }
+    let mut files: Vec<NamedFile> = Vec::new();
+    let mut quotes = 0usize;
+    // The title of the card being read; empty until its first line is known.
+    let mut card: Option<String> = None;
+    let mut first_line = false;
+    for event in TextMergeStream::new(Parser::new(content)) {
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => {
+                quotes += 1;
+                first_line = quotes == 1;
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                quotes = quotes.saturating_sub(1);
+                if quotes == 0 {
+                    card = None;
+                }
+            }
+            Event::Text(text) if first_line => {
+                match text
+                    .get(..11)
+                    .filter(|mark| mark.eq_ignore_ascii_case("[!material]"))
+                {
+                    Some(_) if card.is_none() => {
+                        card = Some(text[11..].trim_start_matches(['+', '-']).to_owned());
+                    }
+                    _ => match card.as_mut() {
+                        Some(title) => title.push_str(&text),
+                        None => first_line = false,
+                    },
+                }
+            }
+            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph) => {
+                first_line = false;
+            }
+            Event::Code(code) => {
+                if let Some(title) = &card {
+                    let path = code.trim();
+                    if is_full_path(path) && !files.iter().any(|file| file.path == path) {
+                        files.push(NamedFile {
+                            card: title.trim().to_owned(),
+                            path: path.to_owned(),
+                        });
+                    }
+                }
+                if card.is_none() {
+                    first_line = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    files
+}
+
+/// The MIME type of an original a browser can show, by its extension.
+pub fn media_type(path: &str) -> Option<&'static str> {
+    let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "heic" => "image/heic",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" => "audio/ogg",
+        "aac" => "audio/aac",
+        _ => return None,
+    })
+}
+
+fn kind_of(path: &str, seen: Option<&Seen>) -> PageFileKind {
+    if matches!(seen, Some(Seen::Folder { .. })) || path.ends_with(['/', '\\']) {
+        return PageFileKind::Folder;
+    }
+    match media_type(path).and_then(|mime| mime.split('/').next()) {
+        Some("image") => PageFileKind::Image,
+        Some("video") => PageFileKind::Video,
+        Some("audio") => PageFileKind::Audio,
+        _ => PageFileKind::Other,
+    }
+}
+
+/// Whether reading the file would first download it from a cloud drive.
+#[cfg(target_os = "macos")]
+fn is_placeholder(metadata: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    metadata.st_flags() & SF_DATALESS != 0
+}
+#[cfg(windows)]
+fn is_placeholder(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_OFFLINE
+    metadata.file_attributes() & (0x0040_0000 | 0x1000) != 0
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+fn is_placeholder(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// A small file whole; a big one by evenly spread blocks, first and last
+/// included.
+fn digest(path: &Path, len: u64) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    if len <= BLOCK * SAMPLE_BLOCKS {
+        std::io::copy(&mut file.take(BLOCK * SAMPLE_BLOCKS), &mut hasher)?;
+    } else {
+        for block in 0..SAMPLE_BLOCKS {
+            let at = u128::from(len - BLOCK) * u128::from(block) / u128::from(SAMPLE_BLOCKS - 1);
+            file.seek(SeekFrom::Start(at as u64))?;
+            std::io::copy(&mut (&mut file).take(BLOCK), &mut hasher)?;
+        }
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+fn mtime_ns(metadata: &std::fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|age| i64::try_from(age.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
+fn see(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<Seen> {
+    if metadata.is_dir() {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            // Follows a link, like the file the person sees in the folder.
+            let len = std::fs::metadata(entry.path())
+                .map(|found| if found.is_file() { found.len() } else { 0 })
+                .unwrap_or(0);
+            entries.push((name, len));
+        }
+        entries.sort();
+        entries.truncate(FOLDER_ENTRIES);
+        return Ok(Seen::Folder { entries });
+    }
+    if !metadata.is_file() {
+        return Err(std::io::Error::from(ErrorKind::Unsupported));
+    }
+    let len = metadata.len();
+    Ok(Seen::File {
+        len,
+        mtime_ns: mtime_ns(metadata),
+        digest: if is_placeholder(metadata) {
+            None
+        } else {
+            Some(digest(path, len)?)
+        },
+    })
+}
+
+struct Look {
+    state: PageFileState,
+    changed_files: Vec<String>,
+    /// What to remember instead of what was remembered.
+    remember: Option<Seen>,
+}
+
+impl Look {
+    fn just(state: PageFileState) -> Self {
+        Self {
+            state,
+            changed_files: Vec::new(),
+            remember: None,
+        }
+    }
+}
+
+fn look(path: &str, before: Option<&Seen>) -> Look {
+    let Some(disk) = on_disk(path) else {
+        return Look::just(PageFileState::Unreadable);
+    };
+    let metadata = match std::fs::metadata(&disk) {
+        Ok(metadata) => metadata,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Look::just(if before.is_some() {
+                PageFileState::Missing
+            } else {
+                PageFileState::NotHere
+            });
+        }
+        Err(_) => return Look::just(PageFileState::Unreadable),
+    };
+    if let Some(Seen::File {
+        len, mtime_ns: at, ..
+    }) = before
+    {
+        if metadata.is_file() && metadata.len() == *len && mtime_ns(&metadata) == *at {
+            return Look::just(PageFileState::Ok);
+        }
+        if metadata.is_file() && metadata.len() != *len {
+            return Look::just(PageFileState::Changed);
+        }
+    }
+    let Ok(now) = see(&disk, &metadata) else {
+        return Look::just(PageFileState::Unreadable);
+    };
+    match (before, &now) {
+        (None, _) => Look {
+            remember: Some(now),
+            ..Look::just(PageFileState::Ok)
+        },
+        (
+            Some(Seen::File {
+                digest: Some(then), ..
+            }),
+            Seen::File {
+                digest: Some(is), ..
+            },
+        ) if then == is => {
+            // Only its date changed (it was copied or opened and saved as is).
+            Look {
+                remember: Some(now),
+                ..Look::just(PageFileState::Ok)
+            }
+        }
+        (Some(Seen::Folder { entries: then }), Seen::Folder { entries: is }) => {
+            let is: HashSet<&(String, u64)> = is.iter().collect();
+            let changed: Vec<String> = then
+                .iter()
+                .filter(|entry| !is.contains(entry))
+                .map(|(name, _)| name.clone())
+                .collect();
+            Look {
+                state: if changed.is_empty() {
+                    PageFileState::Ok
+                } else {
+                    PageFileState::Changed
+                },
+                changed_files: changed,
+                remember: None,
+            }
+        }
+        _ => Look::just(PageFileState::Changed),
+    }
+}
+
+/// Run file work off the async threads; `None` when the disk does not answer
+/// in time.
+async fn off_thread<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    tokio::time::timeout(limit, async {
+        let place = LOOKS.clone().acquire_owned().await.ok()?;
+        tokio::task::spawn_blocking(move || {
+            let done = work();
+            drop(place);
+            done
+        })
+        .await
+        .ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Look at every original the page's cards name. A file seen for the first time
+/// is remembered as it is now.
+pub async fn look_at_page_files(
+    db: &MemoryDB,
+    page_id: &str,
+    content: &str,
+) -> Result<Vec<PageFile>, WenlanError> {
+    let named = named_files(content);
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = db.page_file_rows(page_id).await?;
+    let asked: Vec<(String, Option<Seen>, bool)> = named
+        .iter()
+        .map(|file| match known.get(&file.path) {
+            Some(row) => (file.path.clone(), row.seen.clone(), row.stopped),
+            None => (file.path.clone(), None, false),
+        })
+        .collect();
+    let looks = {
+        let asked = asked.clone();
+        off_thread(LOOK_TIMEOUT, move || {
+            asked
+                .iter()
+                .map(|(path, seen, stopped)| {
+                    if *stopped {
+                        Look::just(PageFileState::Stopped)
+                    } else {
+                        look(path, seen.as_ref())
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+    };
+    let looks = looks.unwrap_or_else(|| {
+        asked
+            .iter()
+            .map(|(_, _, stopped)| {
+                Look::just(if *stopped {
+                    PageFileState::Stopped
+                } else {
+                    PageFileState::Unreadable
+                })
+            })
+            .collect()
+    });
+    let mut files = Vec::with_capacity(named.len());
+    for ((file, (_, seen, _)), look) in named.into_iter().zip(asked).zip(looks) {
+        let kind = kind_of(&file.path, look.remember.as_ref().or(seen.as_ref()));
+        if let Some(now) = &look.remember {
+            db.remember_page_file(page_id, &file.path, seen.as_ref(), now)
+                .await?;
+        }
+        files.push(PageFile {
+            card: file.card,
+            path: file.path,
+            kind,
+            state: look.state,
+            changed_files: look.changed_files,
+        });
+    }
+    Ok(files)
+}
+
+fn not_named() -> WenlanError {
+    WenlanError::NotFound("no material card on this page names that file".into())
+}
+
+/// Say the card holds for the file as it is now, or stop following it.
+pub async fn settle_page_file(
+    db: &MemoryDB,
+    page_id: &str,
+    content: &str,
+    path: &str,
+    action: PageFileAction,
+) -> Result<PageFile, WenlanError> {
+    let file = named_files(content)
+        .into_iter()
+        .find(|file| file.path == path)
+        .ok_or_else(not_named)?;
+    let answer = |kind, state| PageFile {
+        card: file.card.clone(),
+        path: file.path.clone(),
+        kind,
+        state,
+        changed_files: Vec::new(),
+    };
+    if action == PageFileAction::Stop {
+        db.stop_page_file(page_id, path).await?;
+        return Ok(answer(kind_of(path, None), PageFileState::Stopped));
+    }
+    let asked = path.to_owned();
+    let look = off_thread(LOOK_TIMEOUT, move || look(&asked, None)).await;
+    match look.and_then(|look| look.remember) {
+        Some(now) => {
+            db.settle_page_file_as(page_id, path, &now).await?;
+            Ok(answer(kind_of(path, Some(&now)), PageFileState::Ok))
+        }
+        None => Err(WenlanError::Conflict(
+            "the file cannot be found or read now, so there is nothing to follow".into(),
+        )),
+    }
+}
+
+/// Whether what is at `path` is the original that was `seen`.
+fn is_same(path: &Path, metadata: &std::fs::Metadata, seen: &Seen) -> bool {
+    match seen {
+        Seen::File {
+            len,
+            digest: Some(then),
+            ..
+        } => {
+            metadata.is_file()
+                && metadata.len() == *len
+                && !is_placeholder(metadata)
+                && digest(path, *len).is_ok_and(|now| now == *then)
+        }
+        Seen::File { .. } => false,
+        Seen::Folder { entries } => {
+            metadata.is_dir()
+                && !entries.is_empty()
+                && matches!(see(path, metadata), Ok(Seen::Folder { entries: now })
+                    if entries.iter().all(|entry| now.binary_search(entry).is_ok()))
+        }
+    }
+}
+
+/// Look for a moved or renamed original: in the nearest folder that is still
+/// there, then one folder up at a time, never the whole home folder or disk.
+fn find_near(path: &Path, seen: &Seen, home: Option<&Path>, until: Instant) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut root = path.parent();
+    while let Some(folder) = root {
+        let too_wide = folder.components().count() < 3
+            || home.is_some_and(|home| home == folder || home.starts_with(folder));
+        if too_wide {
+            break;
+        }
+        let mut queue = VecDeque::from([folder.to_path_buf()]);
+        while let Some(next) = queue.pop_front() {
+            if Instant::now() > until {
+                return found;
+            }
+            if !visited.insert(next.clone()) {
+                continue;
+            }
+            for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+                let here = entry.path();
+                // The entry itself, not where a link leads: no loops.
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if is_same(&here, &metadata, seen) {
+                    found.push(here.clone());
+                }
+                if metadata.is_dir()
+                    && !matches!(entry.file_name().to_str(), Some(".git" | "node_modules"))
+                {
+                    queue.push_back(here);
+                }
+            }
+        }
+        if !found.is_empty() {
+            break;
+        }
+        root = folder.parent();
+    }
+    // The same name first.
+    found.sort_by_key(|here| here.file_name() != path.file_name());
+    found
+}
+
+/// Where a missing original is now, best match first.
+pub async fn find_page_file(
+    db: &MemoryDB,
+    page_id: &str,
+    content: &str,
+    path: &str,
+) -> Result<Vec<String>, WenlanError> {
+    if !named_files(content).iter().any(|file| file.path == path) {
+        return Err(not_named());
+    }
+    let seen = db
+        .page_file_rows(page_id)
+        .await?
+        .remove(path)
+        .and_then(|row| row.seen);
+    let (Some(seen), Some(disk)) = (seen, on_disk(path)) else {
+        return Ok(Vec::new());
+    };
+    let folder = path.ends_with(['/', '\\']);
+    let found = off_thread(FIND_TIME * 2, move || {
+        let home = dirs::home_dir();
+        find_near(&disk, &seen, home.as_deref(), Instant::now() + FIND_TIME)
+    })
+    .await
+    .unwrap_or_default();
+    Ok(found
+        .into_iter()
+        .map(|here| {
+            let mut text = here.to_string_lossy().into_owned();
+            if folder {
+                text.push(std::path::MAIN_SEPARATOR);
+            }
+            text
+        })
+        .collect())
+}
+
+/// The file on disk behind an original `content` names, with its MIME type,
+/// when a browser can show it. `name` picks one file of a folder.
+pub fn showable(content: &str, path: &str, name: Option<&str>) -> Option<(PathBuf, &'static str)> {
+    named_files(content).iter().find(|file| file.path == path)?;
+    shown_file(path, name)
+}
+
+/// [`showable`] for a path already known to be on the page.
+pub fn shown_file(path: &str, name: Option<&str>) -> Option<(PathBuf, &'static str)> {
+    let mut disk = on_disk(path)?;
+    if let Some(name) = name {
+        if name.is_empty() || name.contains(['/', '\\', ':']) || name == ".." || name == "." {
+            return None;
+        }
+        disk.push(name);
+    }
+    let mime = media_type(disk.to_str()?)?;
+    Some((disk, mime))
+}
+
+#[cfg(test)]
+#[path = "page_files_test.rs"]
+mod tests;

@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::ipc::{InvokeBody, Request};
 use tokio::sync::RwLock;
+use wenlan_types::page_files::{
+    FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
+    SettlePageFileRequest,
+};
 use wenlan_types::requests::AttachFileRequest;
 use wenlan_types::responses::{AttachFileResponse, KnowledgePathResponse};
 
@@ -96,6 +100,88 @@ pub async fn resolve_page_embed(
         return Ok(None);
     };
     if !is_showable_embed(&file, &root) {
+        return Ok(None);
+    }
+    tauri::Manager::asset_protocol_scope(&app)
+        .allow_file(&file)
+        .map_err(|error| error.to_string())?;
+    Ok(Some(file.to_string_lossy().into_owned()))
+}
+
+fn page_files_path(page_id: &str) -> String {
+    format!(
+        "/api/pages/{}/files",
+        crate::api::percent_encode_path_segment(page_id)
+    )
+}
+
+/// The original files a page's material cards name, looked at now.
+#[tauri::command]
+pub async fn list_page_files(
+    state: tauri::State<'_, State>,
+    page_id: String,
+) -> Result<PageFilesResponse, String> {
+    client(&state)
+        .await
+        .get_json(&page_files_path(&page_id))
+        .await
+}
+
+/// The card still holds for the file as it is now, or it is not followed any more.
+#[tauri::command]
+pub async fn settle_page_file(
+    state: tauri::State<'_, State>,
+    page_id: String,
+    path: String,
+    action: PageFileAction,
+) -> Result<PageFile, String> {
+    client(&state)
+        .await
+        .post_json(
+            &page_files_path(&page_id),
+            &SettlePageFileRequest { path, action },
+        )
+        .await
+}
+
+/// Where a missing original is now, best match first.
+#[tauri::command]
+pub async fn find_page_file(
+    state: tauri::State<'_, State>,
+    page_id: String,
+    path: String,
+) -> Result<FindPageFileResponse, String> {
+    client(&state)
+        .await
+        .post_json(
+            &format!("{}/find", page_files_path(&page_id)),
+            &FindPageFileRequest { path },
+        )
+        .await
+}
+
+/// Let the webview load one original a page's card names (or, with `name`, one
+/// file of a folder it names). `None` when the daemon says no card names it, or
+/// it is not a picture, a video or a sound.
+#[tauri::command]
+pub async fn show_page_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, State>,
+    page_id: String,
+    path: String,
+    name: Option<String>,
+) -> Result<Option<String>, String> {
+    let named: PageFilesResponse = client(&state)
+        .await
+        .get_json(&page_files_path(&page_id))
+        .await?;
+    if !named.files.iter().any(|file| file.path == path) {
+        return Ok(None);
+    }
+    let Some((file, _)) = wenlan_core::page_files::shown_file(&path, name.as_deref()) else {
+        return Ok(None);
+    };
+    if !file.is_file() {
         return Ok(None);
     }
     tauri::Manager::asset_protocol_scope(&app)

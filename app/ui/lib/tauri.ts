@@ -4800,6 +4800,39 @@ export async function removePageCodeBasis(
   return invoke("remove_page_code_basis", { pageId, locator: codeBasisLocator(locator) });
 }
 
+export type PageFileState = "ok" | "changed" | "missing" | "not_here" | "unreadable" | "stopped";
+
+/** One original file a page's material card names, as it is on this computer now. */
+export interface PageFile {
+  /** The card's title. */
+  card: string;
+  /** The path exactly as the page writes it. */
+  path: string;
+  kind: "image" | "video" | "audio" | "folder" | "other";
+  state: PageFileState;
+  /** Files of a changed folder that changed or are gone, by name. */
+  changed_files?: string[];
+}
+
+export async function listPageFiles(pageId: string): Promise<PageFile[]> {
+  return (await invoke<{ files: PageFile[] }>("list_page_files", { pageId })).files;
+}
+
+/** The card still holds for the file as it is now, or it is not followed any more. */
+export async function settlePageFile(pageId: string, path: string, action: "fine" | "stop"): Promise<PageFile> {
+  return invoke("settle_page_file", { pageId, path, action });
+}
+
+/** Where a missing original is now, best match first. */
+export async function findPageFile(pageId: string, path: string): Promise<string[]> {
+  return (await invoke<{ found: string[] }>("find_page_file", { pageId, path })).found;
+}
+
+/** What the webview can load for an original, or null; `name` picks one file of a folder. */
+export async function showPageFile(pageId: string, path: string, name: string | null = null): Promise<string | null> {
+  return invoke("show_page_file", { pageId, path, name });
+}
+
 /**
  * A code basis' lines then and now, for the before and after view. The daemon
  * reads them, so a browser sees the same view as the app; `extra` lines past
