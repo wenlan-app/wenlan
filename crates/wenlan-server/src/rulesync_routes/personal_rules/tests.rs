@@ -1507,7 +1507,7 @@ fn propose(fixture: &Fixture, edits: Vec<PersonalRuleEdit>) -> PersonalRulePlan 
     propose_with_origin(fixture, edits, Some("claude-code".into()), None)
 }
 
-fn propose_with_origin(
+pub(in crate::rulesync_routes) fn propose_with_origin(
     fixture: &Fixture,
     edits: Vec<PersonalRuleEdit>,
     proposer: Option<String>,

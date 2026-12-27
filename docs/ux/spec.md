@@ -1418,6 +1418,7 @@ and wait for evidence that people need them.
   `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
   `ux_chat_23_a_change_that_no_longer_fits_says_so`,
   `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
   `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
   `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
   `ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting`,

@@ -1720,6 +1720,7 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
         .await;
     Mock::given(method("GET"))
         .and(path("/api/rules/review/ai-tool/waiting"))
+        .and(query_param("tool_edits_only", "true"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "count": 2, "first_reason": "Codex changed a shared rule in its own file.",
             "first_askable": true, "cards": [{

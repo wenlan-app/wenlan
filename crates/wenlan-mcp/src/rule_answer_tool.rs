@@ -111,8 +111,8 @@ pub(crate) const TURNED_ON_TEAM_LEFT: &str =
      was not changed: a yes in an AI tool never changes the team's Rules. To change it too, \
      share the rule again in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const CHANGE_LEFT_WAITING: &str =
-    "Left waiting. Nothing changed, and you can answer it on the Rules screen in the Wenlan \
-     app, or in a terminal with `wenlan rules review`.";
+    "Left waiting. Nothing changed. Ask here again whenever you like, or answer it on the Rules or \
+     Skills screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_CHANGED: &str =
     "Wenlan could not make the change, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
@@ -120,7 +120,7 @@ const NOT_CHANGED: &str =
 /// has no such route, and nothing is asked.
 const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting?with_unshown=true";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
-const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting";
+const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting?tool_edits_only=true";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
 const SKILL_NOT_SAVED: &str =
@@ -476,7 +476,7 @@ impl Asked {
     }
 
     fn told(self) -> Told {
-        let refused = matches!(self, Asked::Refused(_));
+        let refused = matches!(self, Asked::Refused(_) | Asked::NotReached);
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
         let waits = !matches!(self, Asked::Done(_) | Asked::Refused(GONE | OUT_OF_DATE));
         let (Ok(words) | Err(words)) = self.said();
@@ -898,9 +898,9 @@ impl WenlanMcpServer {
             Err(_) => (LEFT_WAITING_HERE.to_string(), false),
         };
         Told {
+            waits: words != GONE && (refused || answer != Some(HostAnswer::Accept)),
             words,
             refused,
-            waits: refused || answer != Some(HostAnswer::Accept),
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),
         }
     }
