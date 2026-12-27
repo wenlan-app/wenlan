@@ -205,7 +205,7 @@ async fn register_connected_tool(client: &crate::client::WenlanClient, agent: &s
 /// so a search from Cursor is recorded as Cursor's and not as the stdio
 /// default (`claude-code`). The names are the tool families the app matches
 /// presence rows against (`clientTypeFamily` and `KNOWN_CLIENT_DISPLAY_NAMES`
-/// in `src/lib/agents.ts`), the same ones the app's writer uses
+/// in `app/ui/lib/agents.ts`), the same ones the app's writer uses
 /// (`agent_name_for_client` in `app/src/mcp_config.rs`).
 fn agent_name_for_client(client: McpClient) -> &'static str {
     match client {

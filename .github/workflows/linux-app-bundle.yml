@@ -5,7 +5,7 @@ name: Linux app bundle
 # but with a throwaway updater key, and nothing here publishes. Runs only when
 # something that can change the Linux package changes: the desktop app, the
 # updater, the dependency graph or build scripts, or the packaging; or by
-# hand. Frontend source (src/**, vite) is proved by app-frontend's production
+# hand. Frontend source (app/ui/**, vite) is proved by app-frontend's production
 # build on Linux, and crate source by the Linux test and release-preflight
 # lanes, so those alone skip this 90-minute bundle.
 on:
@@ -16,6 +16,9 @@ on:
       - '.github/workflows/release.yml'
       - 'app/**'
       - '!app/eval/**'
+      - '!app/ui/**'
+      - '!app/public/**'
+      - '!app/e2e/**'
       - 'crates/**/Cargo.toml'
       - 'crates/**/build.rs'
       - 'rust-toolchain.toml'

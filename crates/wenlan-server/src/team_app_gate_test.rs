@@ -1187,12 +1187,12 @@ async fn the_graph_shows_only_the_members_pages_and_their_links() {
     );
 }
 
-/// The browser's copy of the table (`src/web/team.ts` `GATE_ROWS`) names
+/// The browser's copy of the table (`app/ui/web/team.ts` `GATE_ROWS`) names
 /// exactly these rows, so a control is never offered for a call the gate
 /// refuses, nor hidden for one it allows.
 #[test]
 fn the_browser_mirror_names_exactly_the_rows() {
-    const TEAM_TS: &str = include_str!("../../../src/web/team.ts");
+    const TEAM_TS: &str = include_str!("../../../app/ui/web/team.ts");
     let start = TEAM_TS
         .find("const GATE_ROWS")
         .expect("GATE_ROWS in team.ts");

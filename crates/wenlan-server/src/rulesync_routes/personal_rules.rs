@@ -2400,7 +2400,7 @@ fn perform_bring_in_undo(
         .filter(|receipt| receipt.previous_version == previous_id)
         .context("The Bring in Undo is no longer available.")?;
     // The web app tells this refusal apart by its first sentence
-    // (`isBringInUndoStale` in src/lib/tauri.ts); keep them the same.
+    // (`isBringInUndoStale` in app/ui/lib/tauri.ts); keep them the same.
     ensure!(
         manifest.personal_rule_history.last() == Some(&receipt.current_version),
         "Rules changed since Bring in. This Undo was not applied."

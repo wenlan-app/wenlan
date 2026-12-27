@@ -372,10 +372,9 @@ from an empty one.
   exits 1 rather than claiming success. With `sccache` as the rustc wrapper,
   `build` must run unsandboxed too (a sandboxed build dies with
   `exit status: 254` on some crate).
-- The dev updater toast covers the lower-left sidebar and its Install button
-  is live. Never click it. Suppress during verification with a TEMP
-  `if (import.meta.env.DEV) return null;` at the top of
-  `src/components/UpdaterDialog.tsx`.
+- An app update shows in the sidebar's bottom-left menu
+  (`app/ui/components/memory/IdentityCard.tsx`) and its install action is live.
+  Never click it.
 - The app owns a secondary ~500×500 window; `wincap.swift` sorts by area to
   capture the main one.
 - Full-screen `screencapture` shows whatever is frontmost — on a desktop with

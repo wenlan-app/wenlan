@@ -34,15 +34,15 @@ import {
   MEMORY_SAID,
   SAID_CONVERSATION,
 } from "../fixtures";
-import { TauriMockRuntime } from "../../../e2e/tauriMock/runtime";
-import { archiveFixturePage, restoreFixturePage } from "../../../e2e/tauriMock/pageRestore";
-import { createReviewDecisionFixture } from "../../../e2e/fixtures/reviewDecisions";
+import { TauriMockRuntime } from "../../../app/e2e/tauriMock/runtime";
+import { archiveFixturePage, restoreFixturePage } from "../../../app/e2e/tauriMock/pageRestore";
+import { createReviewDecisionFixture } from "../../../app/e2e/fixtures/reviewDecisions";
 const folderRuntime = new TauriMockRuntime(createReviewDecisionFixture("wiki-folders"), [], [], { projectionPendingOnce: new URLSearchParams(window.location.search).get("pending") === "1" });
 import {
   createSpaceProjectFixture,
   SPACE_PROJECT_SOURCE_FOLDER_ID,
   SPACE_PROJECT_SOURCE_FOLDER_PATH,
-} from "../../../e2e/fixtures/spaceProject";
+} from "../../../app/e2e/fixtures/spaceProject";
 const projectState = new URLSearchParams(window.location.search).get("state");
 const projectRuntime = new TauriMockRuntime(createSpaceProjectFixture(projectState === "empty"), projectState === "error" ? [{ command: "list_indexed_files", message: "Fixture source read unavailable", times: 1 }] : [], [], {}, projectState === "loading" ? { list_indexed_files: 60_000 } : {});
 const projectSourceFolder = {
@@ -62,11 +62,11 @@ const projectSourceText = new Map([
   ["/preview/sources/讀書會資料/閱讀札記.txt", "讀書會・閱讀札記\n\n這是虛構的文字檔範例。每次討論後，記下最有啟發的一句話，以及它讓我們想到的問題。\n\n本週摘錄：先記錄自己的理解，再回頭核對原文。"],
   ["/preview/sources/讀書會資料/每週摘錄.md", "# 每週摘錄\n\n## 本週問題\n哪一段內容改變了我們原先的想法？\n\n## 討論後記\n保留不同觀點，並連回各自引用的段落。"],
 ]);
-import { liveInvoke } from "../../../src/web/live-invoke";
+import { liveInvoke } from "../../../app/ui/web/live-invoke";
 
 /** The preview's pass over old memories was taken back. */
 let oldPassUndone = false;
-import { COMMUNITY_READ_SCHEMA_VERSION, type ThingNightPoints } from "../../../src/lib/tauri";
+import { COMMUNITY_READ_SCHEMA_VERSION, type ThingNightPoints } from "../../../app/ui/lib/tauri";
 import { invokeRemoteFixture } from "./remote-access";
 
 // `&things=1&grow=1`: this viewer has seen every night point but the newest,

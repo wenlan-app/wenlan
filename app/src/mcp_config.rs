@@ -2833,7 +2833,7 @@ fn unreadable_config_message(config_path: &std::path::Path, error: &str) -> AppE
 /// The name a client's Wenlan entry reports to the daemon, so a search from
 /// Cursor is recorded as Cursor's and not as the stdio default
 /// (`claude-code`). The names are the tool families the app matches presence
-/// rows against (`clientTypeFamily` in `src/lib/agents.ts`).
+/// rows against (`clientTypeFamily` in `app/ui/lib/agents.ts`).
 pub fn agent_name_for_client(client_type: &str) -> Option<&'static str> {
     match client_type {
         "claude_code" => Some("claude-code"),
@@ -7332,7 +7332,7 @@ args = ["-y", "wenlan-mcp"]
     }
 
     /// The wire contract the UI (`McpInstallState` / `McpEntryHealth` in
-    /// `src/lib/tauri.ts`) is written against. A rename here is a breaking
+    /// `app/ui/lib/tauri.ts`) is written against. A rename here is a breaking
     /// change to the frontend, so it fails this test first.
     #[test]
     fn the_new_fields_serialize_to_the_shape_the_frontend_expects() {

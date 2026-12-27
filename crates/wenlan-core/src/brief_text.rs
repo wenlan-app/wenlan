@@ -8,7 +8,7 @@
 //! id beats a broken sentence. Display only: the Brief text itself, and what an
 //! AI tool reads, are never changed.
 //!
-//! Keep in step with src/components/memory/space-detail/briefText.ts; both are
+//! Keep in step with app/ui/components/memory/space-detail/briefText.ts; both are
 //! tested against briefText.fixtures.json.
 
 use regex::{Captures, Regex};
@@ -695,12 +695,12 @@ mod tests {
         }
     }
 
-    /// Shared with src/components/memory/space-detail/briefText.test.ts: both
+    /// Shared with app/ui/components/memory/space-detail/briefText.test.ts: both
     /// sides must give the same text for every line.
     #[test]
     fn shared_fixture_lines_read_the_same_as_the_web_copy() {
         let cases: Vec<(String, String)> = serde_json::from_str(include_str!(
-            "../../../src/components/memory/space-detail/briefText.fixtures.json"
+            "../../../app/ui/components/memory/space-detail/briefText.fixtures.json"
         ))
         .expect("fixture list");
         let wrong: Vec<String> = cases

@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 const mock = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const stubs = mock("../src/web/tauri-stubs.ts");
+const stubs = mock("../app/ui/web/tauri-stubs.ts");
 
 // Verification must never run against the shared prod daemon on :7878 (dev and
 // prod share the platform data dir). Point this at an isolated instance with
@@ -68,6 +68,7 @@ function previewPersonKey(): string | null {
 }
 
 export default defineConfig({
+  publicDir: "app/public",
   ...(process.env.WENLAN_VITE_CACHE_DIR ? { cacheDir: process.env.WENLAN_VITE_CACHE_DIR } : {}),
   plugins: [react(), tailwindcss(), pdfAssets()],
   clearScreen: false,
@@ -82,7 +83,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@tauri-apps/api/core": mock("./preview/mocks/core.ts"),
-      "@tauri-apps/plugin-shell": mock("../src/web/shell.ts"),
+      "@tauri-apps/plugin-shell": mock("../app/ui/web/shell.ts"),
       "@tauri-apps/api/event": stubs,
       "@tauri-apps/api/app": stubs,
       "@tauri-apps/api/window": stubs,
@@ -114,6 +115,6 @@ export default defineConfig({
       },
     },
     // Polling: edits from the sandboxed agent don't emit fsevents.
-    watch: { ignored: ["**/app/**", "**/target/**", "**/crates/**", "**/scripts/**", "**/*.test.ts", "**/*.test.tsx"], usePolling: true, interval: 400 },
+    watch: { ignored: ["**/app/{src,vendor,eval,target,binaries,icons,resources,tests,capabilities,gen,windows,.fastembed_cache}/**", "**/app/*.{json,toml,rs,plist,md}", "**/target/**", "**/crates/**", "**/scripts/**", "**/*.test.ts", "**/*.test.tsx"], usePolling: true, interval: 400 },
   },
 });

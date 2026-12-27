@@ -301,7 +301,7 @@ fn format_ready_brief(
 }
 
 /// Items the short Brief lists: the number the web's "Working on" lists
-/// (`WORKING_ON_LISTED` in `src/components/memory/pages/WorkingOn.tsx`).
+/// (`WORKING_ON_LISTED` in `app/ui/components/memory/pages/WorkingOn.tsx`).
 const SHORT_LISTED: usize = 6;
 
 fn format_ready_brief_body(

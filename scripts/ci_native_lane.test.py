@@ -18,13 +18,13 @@ class NativeLaneTests(unittest.TestCase):
     def test_frontend_and_workflow_paths_never_need_native_runners(self):
         for path in [
             ".github/workflows/ci.yml",
-            "src/components/Home.tsx",
-            "src/web/main.tsx",
-            "e2e/page-canvas-drag.spec.ts",
+            "app/ui/components/Home.tsx",
+            "app/ui/web/main.tsx",
+            "app/e2e/page-canvas-drag.spec.ts",
             "tooling/preview/main.tsx",
             "tooling/review/tauri-core.ts",
             "tooling/tsconfig.tools.json",
-            "public/fonts/x.woff2",
+            "app/public/fonts/x.woff2",
             "vite.config.ts",
             "tsconfig.json",
         ]:
@@ -90,7 +90,7 @@ class NativeLaneTests(unittest.TestCase):
             "Cargo.lock",
             "package.json",
             "scripts/ci_test_plan.py",
-            "src/App.tsx",
+            "app/ui/App.tsx",
             ".github/workflows/ci.yml",
         ]:
             self.assertFalse(native_only(path), path)
@@ -103,7 +103,7 @@ class NativeLaneTests(unittest.TestCase):
         for event in ("pull_request", "merge_group"):
             for files in (
                 [],
-                [".github/workflows/ci.yml", "src/App.tsx"],
+                [".github/workflows/ci.yml", "app/ui/App.tsx"],
                 ["Cargo.lock", "crates/c/src/shared.rs"],
             ):
                 self.assertFalse(
@@ -183,7 +183,7 @@ class NativeLaneTests(unittest.TestCase):
                     "--event-name",
                     "merge_group",
                     "--files-json",
-                    '["src/a.tsx"]',
+                    '["app/ui/a.tsx"]',
                     "--files-json",
                     "",
                     "--files-json",

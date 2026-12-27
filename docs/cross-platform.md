@@ -322,8 +322,8 @@ serving when the embedding model failed to load. This does not reproduce the
 reported failure on another PC or replace a clean-machine installer test; the
 reported screenshot alone establishes an unreachable service, not its cause.
 
-Regression coverage: `src/App.test.tsx`, `src/components/SetupWizard.test.tsx`,
-`e2e/setup-offline.spec.ts`, and the `daemon_launch_failure` module in
+Regression coverage: `app/ui/App.test.tsx`, `app/ui/components/SetupWizard.test.tsx`,
+`app/e2e/setup-offline.spec.ts`, and the `daemon_launch_failure` module in
 `scripts/platform-contracts`.
 
 ## First-launch readiness and desktop-only Codex

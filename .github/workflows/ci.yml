@@ -235,8 +235,8 @@ jobs:
             # decides which tests those already-scheduled jobs execute.
             impact:
               - '**'
-            # Desktop app (Tauri + React). Most frontend lives at repo ROOT
-            # (src/, e2e/, vite/tsconfig/package.json), not under app/. Without
+            # Desktop app (Tauri + React). The frontend's config files live at the
+            # repo ROOT (vite/tsconfig/package.json), not under app/. Without
             # this filter an app-only PR matches no filter and every job skips,
             # so `conclusion` reports green with zero jobs run (silent-green).
             native-contracts:
@@ -271,7 +271,7 @@ jobs:
               - 'crates/wenlan-server/src/main/**'
               - 'crates/wenlan-server/src/main.rs'
               - 'crates/wenlan-server/src/web_static.rs'
-              - 'src/web/**'
+              - 'app/ui/web/**'
               - 'tooling/vite.web.config.ts'
               - 'package.json'
               - 'pnpm-lock.yaml'
@@ -288,12 +288,6 @@ jobs:
               - '.github/workflows/ci.yml'
             app:
               - 'app/**'
-              - 'src/**'
-              - 'e2e/**'
-              # Vite serves public/ verbatim, and the app's fonts live there.
-              # Without this a font change matches no filter at all, which is
-              # the silent-green case described above.
-              - 'public/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
@@ -360,8 +354,19 @@ jobs:
             # against. app-linux-compile builds the app and its tests on
             # Linux from these, so a change to a shared type or to core that
             # breaks the app fails the PR, not a run after the merge.
+            # The frontend folders (app/ui, app/public, app/e2e) hold no Rust, so
+            # every other folder is named here: a frontend-only PR must not
+            # compile the app. A new Rust folder under app/ needs a line.
             app-rust:
-              - 'app/**'
+              - 'app/*'
+              - 'app/capabilities/**'
+              - 'app/eval/**'
+              - 'app/icons/**'
+              - 'app/resources/**'
+              - 'app/src/**'
+              - 'app/tests/**'
+              - 'app/vendor/**'
+              - 'app/windows/**'
               - 'crates/wenlan-types/**'
               - 'crates/wenlan-core/**'
               - 'crates/wenlan-remote-link/**'
@@ -503,7 +508,7 @@ jobs:
               - 'plugin/hooks/test-*.sh'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
-            # Files src/uxSpec.test.ts reads that skip app-frontend. #2008 edited
+            # Files app/ui/uxSpec.test.ts reads that skip app-frontend. #2008 edited
             # only these, so no job ran that test and it went red on main.
             ux-spec:
               - 'docs/ux/spec.md'
@@ -3384,7 +3389,7 @@ jobs:
           cache: pnpm
       - name: UX spec rules have tests
         if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
-        run: pnpm install && pnpm vitest run src/uxSpec.test.ts
+        run: pnpm install && pnpm vitest run app/ui/uxSpec.test.ts
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
@@ -3859,13 +3864,13 @@ jobs:
       # skipping. The build on the same line is what makes the artifact current;
       # the test's own mtime check only catches a local edit-without-rebuild.
       - name: First paint survives the production bundle
-        run: pnpm build && pnpm vitest run src/__tests__/firstPaint.test.ts
+        run: pnpm build && pnpm vitest run app/ui/__tests__/firstPaint.test.ts
         env:
           WENLAN_REQUIRE_DIST: "1"
       # The daemon embeds dist/web (crates/wenlan-server/build.rs) and the
       # Tauri build hook runs this build, but the merge queue skips the native
       # jobs for frontend-only entries (scripts/ci_native_lane.py). Prove the
-      # web bundle on Linux so a src/web break cannot wait for main.
+      # web bundle on Linux so an app/ui/web break cannot wait for main.
       - name: Web bundle builds
         run: pnpm build:web
       # Lock wait + turn off the runner's unused Microsoft apt source (its 403
@@ -3882,7 +3887,7 @@ jobs:
   # Rust and unit steps, and the suite is sharded across runners. Each shard
   # keeps playwright.config.ts's single worker, so no two specs ever share a
   # runner. Linux, not macOS: the suite is Chromium against mocked Tauri IPC
-  # with no native code, Latin fonts ship in public/fonts, and the one pixel
+  # with no native code, Latin fonts ship in app/public/fonts, and the one pixel
   # comparison (spaces-navigation.visual) is skipped for every surface it
   # captures, so no assertion depends on a macOS render. macOS runners are the
   # queue bottleneck. Same gate as app-check.

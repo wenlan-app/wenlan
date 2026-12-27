@@ -67,7 +67,7 @@ fn squashed(name: &str) -> String {
 }
 
 /// The words the app prints for the terminal, the person and Wenlan itself
-/// in Traditional and Simplified Chinese (`src/i18n/resources.ts`:
+/// in Traditional and Simplified Chinese (`app/ui/i18n/resources.ts`:
 /// `howIWork.saved.fromTerminal`, the `you` and `wenlan` labels), with the
 /// near forms a tool could pick instead. A tool that named itself one of
 /// these would be listed in words that read as the terminal's own line or
@@ -515,7 +515,10 @@ mod tests {
     /// the app's own strings, so a label reworded there and not here fails.
     #[test]
     fn ux_skill_14_reserved_names_match_the_words_the_app_prints() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/i18n/resources.ts");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/ui/i18n/resources.ts"
+        );
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         // Every value written as `key: "value"` or `"key": "value"`.
         let values = |key: &str| -> Vec<String> {

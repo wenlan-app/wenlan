@@ -6,12 +6,12 @@
     "allowJs": true
   },
   "include": [
-    "../e2e",
+    "../app/e2e",
     ".",
     "../scripts/**/*.ts",
     "../vite.config.ts",
     "../vitest.config.ts",
     "../playwright.config.ts",
-    "../src/vite-env.d.ts"
+    "../app/ui/vite-env.d.ts"
   ]
 }

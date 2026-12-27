@@ -103,7 +103,7 @@ function routePathFromLiteral(value) {
 function isTestSource(file) {
   return (
     file.includes("/__tests__/") ||
-    file.includes("/src/test/") ||
+    file.includes("/app/ui/test/") ||
     /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)
   );
 }
@@ -126,7 +126,7 @@ function extractBackendRoutes(backendRoot) {
 function extractAppRoutes(appRoot) {
   const files = [
     ...readFiles(resolve(appRoot, "app/src"), [".rs"]),
-    ...readFiles(resolve(appRoot, "src"), [".ts", ".tsx"]),
+    ...readFiles(resolve(appRoot, "app/ui"), [".ts", ".tsx"]),
   ].filter((file) => !isTestSource(file));
   const routes = [];
   const routeLiteral = /["'`]([^"'`\n]*(?:\/api\/|\/ws\/)[^"'`\n]*)["'`]/g;

@@ -22,12 +22,12 @@ ALLOWED = {
     "a Rust tool reads it here": """
         .cargo .config Cargo.lock Cargo.toml clippy.toml rust-toolchain.toml""",
     "a web tool reads it here": """
-        index.html package.json playwright.config.ts pnpm-lock.yaml public tsconfig.json
+        index.html package.json playwright.config.ts pnpm-lock.yaml tsconfig.json
         vite.config.ts vitest.config.ts""",
     "people's AI tools install from it, or it says what those folders hold": """
         plugin plugin-codex plugin-contract.json""",
     "source folder": """
-        app crates docker docs e2e relay scripts src tooling""",
+        app crates docker docs relay scripts tooling""",
 }
 ALLOWED_NAMES = frozenset(name for names in ALLOWED.values() for name in names.split())
 

@@ -38,7 +38,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:review": "playwright test --config tooling/playwright.review.config.ts",
-    "test:i18n": "vitest run src/i18n/locales.test.ts src/i18n/resources.test.ts src/i18n/index.test.ts src/i18n/hardcodedCopyGuard.test.ts",
+    "test:i18n": "vitest run app/ui/i18n/locales.test.ts app/ui/i18n/resources.test.ts app/ui/i18n/index.test.ts app/ui/i18n/hardcodedCopyGuard.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:all": "pnpm test && cd app && cargo test",
