@@ -2016,12 +2016,15 @@ pub async fn sync_space(
     let was_shared = share_settings_at(target.settings_path, &scope)?.is_some();
     let run = space_run(target.settings_path, &key);
     let _pass = run.lock.lock().await;
+    // While this waited for another pass, sharing may have been stopped, or the
+    // Space deleted (and made again).
+    if was_shared && share_settings_at(target.settings_path, &scope)?.is_none() {
+        return Err(WenlanError::Conflict(
+            "Sharing was stopped meanwhile. Share it again if you still want to.".into(),
+        ));
+    }
     if let Scope::Space(space) = &scope {
-        // While this waited for another pass, the Space may have been deleted
-        // (and made again) or no longer be shared.
-        if local_space_id(db, space).await? != space_id
-            || (was_shared && share_settings_at(target.settings_path, &scope)?.is_none())
-        {
+        if local_space_id(db, space).await? != space_id {
             return Err(WenlanError::Conflict(format!(
                 "{space} changed while it was being shared. Share it again if you still want to."
             )));

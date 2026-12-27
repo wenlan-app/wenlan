@@ -344,6 +344,8 @@ async fn ux_sign_4_a_lost_copy_deletes_nothing_on_github() {
         assert_eq!(world.on_github(), before, "{lost:?}");
         assert!(laptop.folder().join(SYNC_DATA).join(SPACE_FILE).exists());
     }
+    let before = laptop.folder().with_file_name(".before-wenlan");
+    assert!(before.is_dir(), "what was there is kept once");
 }
 
 /// To take something out of the history for good, the person deletes the

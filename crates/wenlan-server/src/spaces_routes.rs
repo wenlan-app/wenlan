@@ -756,7 +756,7 @@ pub async fn handle_library_shared_main(
 pub async fn handle_library_shared_leave(
     headers: axum::http::HeaderMap,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
-    if crate::github_library_routes::connected().is_some() {
+    if crate::github_library_routes::on_or_starting() {
         crate::github_folder_routes::only_the_person(&headers)?;
         crate::github_library_routes::stop()?;
         return Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }));

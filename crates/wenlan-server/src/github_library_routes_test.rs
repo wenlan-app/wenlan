@@ -72,10 +72,18 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     let (status, _) = send("DELETE", shared, Value::Null, Some("claude-code")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let another = library::folder_for(&wenlan_core::config::data_root(), "alex/other").unwrap();
-    let body = json!({"folder": another});
-    let (status, _) = send("POST", "/api/library/shared/sync", body, None).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(library_folder().as_deref(), Some(copy.as_path()));
+    for folder in [another.clone(), scratch.path().join("anywhere")] {
+        let body = json!({"folder": folder});
+        let (status, _) = send("POST", "/api/library/shared/sync", body, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(library_folder().as_deref(), Some(copy.as_path()));
+    }
+    // Nobody is signed in, so the look stops, and the library must not write
+    // into the copy.
+    let (status, answer) = send("POST", SYNC, json!({}), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["library"]["problem"]["why"], "sign_in_again");
+    assert!(!copy.exists());
 
     let other = json!({"repository": "alex/other"});
     let (status, _) = send("POST", LIBRARY, other, None).await;
@@ -89,4 +97,21 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     library_with(&state, &copy, since).await.unwrap();
     assert_eq!(library_folder(), None);
     assert!(!copy.exists());
+    // With nothing kept there, only a first time under way can be stopped.
+    let body = json!({"folder": another});
+    let (status, _) = send("POST", "/api/library/shared/sync", body, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        send("DELETE", shared, Value::Null, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let starting = Starting::now();
+    let since = STOPS.load(Ordering::SeqCst);
+    let (status, _) = send("DELETE", shared, Value::Null, Some("claude-code")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = send("DELETE", shared, Value::Null, None).await;
+    assert_eq!(status, StatusCode::OK);
+    drop(starting);
+    library_with(&state, &copy, since).await.unwrap();
+    assert_eq!(library_folder(), None);
 }

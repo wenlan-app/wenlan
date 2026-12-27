@@ -39,6 +39,24 @@ pub(crate) const LIBRARY_SYNCS_ELSEWHERE: &str =
 /// How often the person stopped it. Bringing both sides together takes
 /// minutes, and must not turn on again what was stopped meanwhile.
 static STOPS: AtomicU64 = AtomicU64::new(0);
+/// How many first times are under way: sharing is not on yet, and can still
+/// be stopped.
+static STARTING: AtomicU64 = AtomicU64::new(0);
+
+struct Starting;
+
+impl Starting {
+    fn now() -> Self {
+        STARTING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
@@ -68,15 +86,22 @@ pub(crate) fn connected() -> Option<(PathBuf, String)> {
 }
 
 /// Only the person starts it, and only here, where the repository is looked
-/// at first.
+/// at first. Nor does another folder take its place before they stop it.
 pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
     let folder = Path::new(folder);
-    if own(folder).is_none() || library_folder().is_some_and(|now| now == folder) {
-        return Ok(());
+    match connected() {
+        Some((now, _)) if now == folder => Ok(()),
+        Some(_) => Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into())),
+        None if own(folder).is_some() => Err(ServerError::ValidationError(
+            "Run `wenlan github library` to keep your library on GitHub.".into(),
+        )),
+        None => Ok(()),
     }
-    Err(ServerError::ValidationError(
-        "Run `wenlan github library` to keep your library on GitHub.".into(),
-    ))
+}
+
+/// Whether the library is kept on GitHub, or is on its way there.
+pub(crate) fn on_or_starting() -> bool {
+    STARTING.load(Ordering::SeqCst) > 0 || connected().is_some()
 }
 
 /// Stop keeping the library on GitHub: the person signed out or stopped it.
@@ -163,6 +188,7 @@ async fn first(
         return Ok(Some(FolderSyncProblem::SignInAgain));
     };
     let since = STOPS.load(Ordering::SeqCst);
+    let _starting = Starting::now();
     let _turn = turn().await;
     let root = wenlan_core::config::data_root();
     let sync = |which| library::sync(&root, &repository, MayDelete::default(), which, &sign_in);
@@ -195,6 +221,10 @@ async fn library_with(state: &SharedState, folder: &Path, since: u64) -> Result<
     if stopped() {
         return Ok(());
     }
+    // The person may have chosen another folder meanwhile.
+    if library_folder().is_some_and(|now| now != folder) {
+        return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
+    }
     let request = SharedSyncRequest {
         folder: folder.to_string_lossy().into_owned(),
         host: None,
@@ -215,10 +245,10 @@ pub async fn sync_now(
     Json(request): Json<SyncLibraryRequest>,
 ) -> Result<Json<LibraryOnGithub>, ServerError> {
     only_the_person(&headers)?;
+    let since = STOPS.load(Ordering::SeqCst);
     let (folder, repository) =
         connected().ok_or_else(|| ServerError::NotFound("the library is not on GitHub".into()))?;
     let shared = state.clone();
-    let since = STOPS.load(Ordering::SeqCst);
     tokio::spawn(async move {
         let _turn = turn().await;
         look_in_turn(&shared, &folder, request.may_delete, Which::Here).await;
