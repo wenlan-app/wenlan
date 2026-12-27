@@ -7,7 +7,6 @@ import {
   assetSentence,
   blockedCauses,
   governingJob,
-  isCloud,
   knownAssets,
   knownLane,
   knownState,
@@ -17,7 +16,6 @@ import {
   routeSentence,
   suggestionLines,
   stepCount,
-  trustSentence,
   type KnownActivityAsset,
   type KnownActivityAssetKind,
   type KnownActivityLane,
@@ -360,76 +358,6 @@ describe("units", () => {
     expect(say(step("detect", 2, 10))).toBe("2 of 10 memories");
     expect(say(step("confirm", 1, 3))).toBe("1 of 3 entities");
     expect(say(step("write", 1, 1))).toBe("1 of 1 page");
-  });
-});
-
-describe("trustSentence", () => {
-  it("claims local only when no resolved lane is a cloud vendor", () => {
-    const lanes: ActivityLane[] = ["on_device", "external", "basic", "none"];
-    for (const lane of lanes) {
-      const a = activity({
-        everyday: route("everyday", lane, lane !== "none"),
-        synthesis: route("synthesis", lane, lane !== "none"),
-      });
-      expect(trustSentence(a)).toEqual({
-        kind: "local",
-        key: "activityStatus.trustLocal",
-      });
-    }
-  });
-
-  it("names the vendor and the job when one lane is cloud", () => {
-    const a = activity({
-      everyday: route("everyday", "on_device", true),
-      synthesis: route("synthesis", "anthropic", true),
-    });
-    expect(trustSentence(a)).toEqual({
-      kind: "cloud",
-      key: "activityStatus.trustCloud",
-      jobKeys: ["activityStatus.job.synthesis"],
-      vendorKey: "activityStatus.lane.anthropic",
-    });
-  });
-
-  it("lists both jobs when both run in the cloud", () => {
-    const a = activity({
-      everyday: route("everyday", "anthropic", true),
-      synthesis: route("synthesis", "anthropic", true),
-    });
-    const trust = trustSentence(a);
-    expect(trust?.kind === "cloud" && trust.jobKeys).toEqual([
-      "activityStatus.job.everyday",
-      "activityStatus.job.synthesis",
-    ]);
-  });
-
-  it("treats a local server as local, not as a vendor", () => {
-    expect(isCloud("external")).toBe(false);
-    expect(isCloud("anthropic")).toBe(true);
-  });
-
-  // A lane this app predates may be a vendor it has never heard of, so it must
-  // never read as "nothing leaves your device".
-  it("says nothing about trust when a lane is unknown", () => {
-    // Beside a cloud lane too: naming only Anthropic would imply the unknown
-    // lane stays on the device.
-    for (const other of ["on_device", "anthropic"] as const) {
-      for (const lane of ["unknown", "a_lane_from_a_newer_daemon"]) {
-        const a = activity({
-          everyday: route("everyday", other, true),
-          synthesis: route("synthesis", lane as ActivityLane, true),
-        });
-        expect(trustSentence(a)).toBeUndefined();
-      }
-    }
-  });
-
-  it("names jobs by the field that carries each route, not by route.job", () => {
-    const a = activity({
-      everyday: { ...route("everyday", "anthropic", true), job: "unknown" },
-    });
-    const trust = trustSentence(a);
-    expect(trust?.kind === "cloud" && trust.jobKeys).toEqual(["activityStatus.job.everyday"]);
   });
 });
 

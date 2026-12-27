@@ -368,7 +368,7 @@ const en = {
       deviceNote:
         "Local models keep inference on your machine. If you skip this now, Wenlan can still store memories and you can download a model later from Settings.",
       cloudNote:
-        "Your cloud provider API key powers page synthesis. Nothing else leaves your machine unless you also connect a local server.",
+        "Your cloud provider API key powers page synthesis. The text it works on goes to that provider.",
       localNote:
         "Point Wenlan at a local server like Ollama or LM Studio. No key, no cloud. Inference stays on your machine.",
     },
@@ -4550,13 +4550,10 @@ const en = {
     pagesInChatBesideTitle: "Let chats correct pages",
     pagesInChatBesideDescription: "When a newer decision makes a sentence wrong, your next Claude Code or Codex chat corrects it. The pages it checks then go to Anthropic or OpenAI.",
     steepCheckNote: "In On demand, new sentences are checked against their source when Steep runs. Until then, they say “source not checked yet”.",
-    steepTrustLocal: "Everything stays on this computer.",
-    steepTrustChats: "Checked pages and their decisions go to Anthropic or OpenAI.",
+    steepTrustSome: "In Automatic, Wenlan can send your Claude Code and Codex chats and memories, and some of your pages, to Anthropic or OpenAI.",
     steepTrustWork: "Everyday work and Synthesis stay on this computer.",
     steepTrustSends_one: "{{jobs}} sends its text to {{vendor}}.",
     steepTrustSends_other: "{{jobs}} send their text to {{vendor}}.",
-    steepTrustCloud_one: "{{jobs}} sends its text to {{vendor}}. Everything else stays on this computer.",
-    steepTrustCloud_other: "{{jobs}} send their text to {{vendor}}. Everything else stays on this computer.",
     cloudRow: "Cloud provider",
     cloudRowHint: "Anthropic, OpenAI, Gemini, Groq, and more: strongest quality, powers synthesis",
     localRow: "Local server",
@@ -5221,7 +5218,7 @@ const zhHans = {
       deviceNote:
         "本地模型会在你的设备上完成推理。现在跳过也没关系，文澜仍可存储记忆，稍后可在设置中下载模型。",
       cloudNote:
-        "你的云服务商 API key 用于页面整理。除非你还连接了本地服务器，否则不会有其他内容离开你的设备。",
+        "你的云服务商 API key 用于页面整理，整理用到的文字会送到该服务商。",
       localNote:
         "将文澜指向 Ollama 或 LM Studio 等本地服务器。无需密钥、不上云，推理保留在你的设备上。",
     },
@@ -9348,13 +9345,10 @@ const zhHans = {
     pagesInChatBesideTitle: "让对话更正页面",
     pagesInChatBesideDescription: "新决定推翻某个句子后，由下一次 Claude Code 或 Codex 对话更正。它检查的页面会送到 Anthropic 或 OpenAI。",
     steepCheckNote: "随叫时，AI 工具运行沉淀时会逐句核对新句子的出处。在那之前，句子标「出处还没核对」。",
-    steepTrustLocal: "全部留在这台电脑。",
-    steepTrustChats: "对话检查的页面和相关决定会送到 Anthropic 或 OpenAI。",
+    steepTrustSome: "在自动模式下，文澜可能会把你在 Claude Code 和 Codex 的对话和记忆，以及一部分页面，送到 Anthropic 或 OpenAI。",
     steepTrustWork: "日常工作和整理留在这台电脑。",
     steepTrustSends_one: "{{jobs}}会把文字送到 {{vendor}}。",
     steepTrustSends_other: "{{jobs}}会把文字送到 {{vendor}}。",
-    steepTrustCloud_one: "{{jobs}}会把文字送到 {{vendor}}，其余留在这台电脑。",
-    steepTrustCloud_other: "{{jobs}}会把文字送到 {{vendor}}，其余留在这台电脑。",
     cloudRow: "云端供应方",
     cloudRowHint: "Anthropic、OpenAI、Gemini、Groq 等：质量最佳，可用于整理",
     localRow: "本地服务器",
@@ -10011,7 +10005,7 @@ const zhHant = {
       deviceNote:
         "本機模型會在你的裝置上完成推理。現在略過也沒關係，文瀾仍可儲存記憶，稍後可在設定中下載模型。",
       cloudNote:
-        "你的雲端服務商 API key 用於頁面整理。除非你還連接了本機伺服器，否則不會有其他內容離開你的裝置。",
+        "你的雲端服務商 API key 用於頁面整理，整理用到的文字會送到該服務商。",
       localNote:
         "將文瀾指向 Ollama 或 LM Studio 等本機伺服器。無需金鑰、不上雲，推理保留在你的裝置上。",
     },
@@ -14138,13 +14132,10 @@ const zhHant = {
     pagesInChatBesideTitle: "讓對話更正頁面",
     pagesInChatBesideDescription: "新決定推翻某個句子後，由下一次 Claude Code 或 Codex 對話更正。它檢查的頁面會送到 Anthropic 或 OpenAI。",
     steepCheckNote: "隨叫時，AI 工具執行沉澱時會逐句核對新句子的出處。在那之前，句子標「出處還沒核對」。",
-    steepTrustLocal: "全部留在這台電腦。",
-    steepTrustChats: "對話檢查的頁面和相關決定會送到 Anthropic 或 OpenAI。",
+    steepTrustSome: "在自動模式下，文瀾可能會把你在 Claude Code 和 Codex 的對話和記憶，以及一部分頁面，送到 Anthropic 或 OpenAI。",
     steepTrustWork: "日常工作和整理工作留在這台電腦。",
     steepTrustSends_one: "{{jobs}}會把文字送到 {{vendor}}。",
     steepTrustSends_other: "{{jobs}}會把文字送到 {{vendor}}。",
-    steepTrustCloud_one: "{{jobs}}會把文字送到 {{vendor}}，其餘留在這台電腦。",
-    steepTrustCloud_other: "{{jobs}}會把文字送到 {{vendor}}，其餘留在這台電腦。",
     cloudRow: "雲端供應方",
     cloudRowHint: "Anthropic、OpenAI、Gemini、Groq 等：品質最佳，可驅動整理",
     localRow: "本機伺服器",

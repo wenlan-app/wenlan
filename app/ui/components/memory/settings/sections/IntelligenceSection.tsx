@@ -129,11 +129,9 @@ function externalVendor(endpoint: string): string | null {
 
 /** Says whether steeping in Automatic sends text off this computer, and which
  * work does. Built from the same routes the task rows show. */
-function SteepTrustRow({ jobs, externalEndpoint, chats }: {
+function SteepTrustRow({ jobs, externalEndpoint }: {
   jobs: { name: string; source: string | null }[];
   externalEndpoint: string | null;
-  /** Conversations correct pages beside the background AI (UX-HAND-10). */
-  chats: boolean;
 }) {
   const { t } = useTranslation();
   const sending: string[] = [];
@@ -149,16 +147,12 @@ function SteepTrustRow({ jobs, externalEndpoint, chats }: {
     if (!vendors.includes(vendor)) vendors.push(vendor);
   }
   const separator = t("activityStatus.jobSeparator");
-  const chatsQuery = useQuery({ queryKey: ["pagesInChatBesideModel"], queryFn: getPagesInChatBesideModel, enabled: chats });
-  // Nothing is claimed until that is known.
-  if (chats && chatsQuery.data === undefined) return null;
-  const chatsSend = chats && chatsQuery.data === true;
   return (
     <p className="settings-row settings-steep-trust px-5 py-3" data-testid="steep-trust" style={metaLineStyle}>
-      {chatsSend && `${t("intelligence.steepTrustChats")} `}
+      {t("intelligence.steepTrustSome")}{" "}
       {sending.length === 0
-        ? t(chatsSend ? "intelligence.steepTrustWork" : "intelligence.steepTrustLocal")
-        : t(chatsSend ? "intelligence.steepTrustSends" : "intelligence.steepTrustCloud", { count: sending.length, jobs: sending.join(separator), vendor: vendors.join(separator) })}
+        ? t("intelligence.steepTrustWork")
+        : t("intelligence.steepTrustSends", { count: sending.length, jobs: sending.join(separator), vendor: vendors.join(separator) })}
     </p>
   );
 }
@@ -424,9 +418,9 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
                 onPickSource={(source) => pickSource("synthesis", source)} onSetUp={() => setUpService("synthesis")}
               />
               {leavesSentences && <PagesInChatRow beside />}
-              {routingQuery.isSuccess && <SteepTrustRow chats={leavesSentences} jobs={[
-                { name: t("intelligence.everydayWork"), source: everydayView.connected && !everydayView.degraded ? everydayView.source : null },
-                { name: t("intelligence.synthesisWork"), source: synthesisView.connected && !synthesisView.degraded ? synthesisView.source : null },
+              {routingQuery.isSuccess && <SteepTrustRow jobs={[
+                { name: t("intelligence.everydayWork"), source: everydayView.selectedSource },
+                { name: t("intelligence.synthesisWork"), source: synthesisView.selectedSource },
               ]} externalEndpoint={routedExternal?.endpoint ?? null} />}
             </>
           )}
