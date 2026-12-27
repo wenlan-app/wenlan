@@ -95,6 +95,7 @@ mod linked_notes;
 mod member_import;
 mod memories;
 pub mod merge;
+pub mod order;
 mod received_rules;
 pub mod remote;
 pub mod rules;
