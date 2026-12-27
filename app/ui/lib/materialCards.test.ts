@@ -16,6 +16,12 @@ describe("materialCards", () => {
     expect(headingOf(text, "/f/b")).toBe("[!material] B");
   });
 
+  it("leaves out a place for a path that is not filled in", () => {
+    const drawn = materialCard([{ type: "text", value: "A" }], [{ type: "paragraph", children: [{ type: "text", value: "Low sun\n``" }] }]);
+    expect(JSON.stringify(drawn)).toContain("Low sun");
+    expect(JSON.stringify(drawn)).not.toContain("``");
+  });
+
   it("changes only the named path, and only to a full one", () => {
     const text = "> [!material] A\n> `/f/a`\n> `/f/a2`";
     expect(withNewPath(text, "/f/a", "/g/a")).toBe("> [!material] A\n> `/g/a`\n> `/f/a2`");

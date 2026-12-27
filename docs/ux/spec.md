@@ -1681,6 +1681,10 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
+- **UX-MATERIAL-8** `shipped` A card is one way to lay a page out, not the only
+  one. An AI tool keeps the page's own layout, and saves why a card was dropped
+  only when the person said why. A person can add a card by hand from the "/"
+  menu.
 
 ## A page's look
 

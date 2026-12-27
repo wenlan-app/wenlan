@@ -112,6 +112,8 @@ function shownPart(node: CardNode, card: ShownCard): CardNode | null {
     card.paths.push(...line.flatMap(pathsIn));
     const words = line.filter((part) => !isGap(part));
     if (words.every(isOnlyPaths)) continue;
+    // A place for a path that is not filled in yet, as the "/" menu leaves it.
+    if (words.length === 1 && words[0].type === "text" && words[0].value!.trim() === "``") continue;
     const only = words.length === 1 ? words[0] : null;
     if (!card.cover && only && (only.type === "image" || (only.type === "text" && EMBED_LINE.test((only.value ?? "").trim())))) {
       card.cover = only.type === "image" ? only : { ...only, value: only.value!.trim() };

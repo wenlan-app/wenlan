@@ -94,7 +94,18 @@ describe("slash editing", () => {
     expect(editor.onChange.mock.calls).toEqual([["## "]]);
   });
 
-  it.each(slashItems.filter((item) => item.id !== "pageLink"))("accepts $id as one source change with isolated undo and redo", (item) => {
+  it("[UX-MATERIAL-8] puts a material card on its own, with the caret where its name goes", () => {
+    const editor = make("Above\n\nBelow", 6);
+    editor.type("/"); editor.type("footage");
+    pressKey(editor.view.contentDOM, "Enter");
+    expect(editor.view.state.doc.toString()).toBe("Above\n\n> [!material] \n> ``\n\nBelow");
+    editor.type("Glints");
+    expect(editor.view.state.doc.toString()).toContain("> [!material] Glints\n");
+    undo(editor.view); undo(editor.view);
+    expect(editor.view.state.doc.toString()).toBe("Above\n/footage\nBelow");
+  });
+
+  it.each(slashItems.filter((item) => item.id !== "pageLink" && item.id !== "materialCard"))("accepts $id as one source change with isolated undo and redo", (item) => {
     // A table takes text right under it as a row, so it brings a blank line.
     const insert = item.id === "table" ? `${item.insert}\n` : item.insert;
     const editor = make("before\n\nafter", 7);

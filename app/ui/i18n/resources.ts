@@ -2212,6 +2212,7 @@ const en = {
     heading3: "Heading 3",
     pageLink: "Link to page",
     callout: "Callout",
+    materialCard: "Material card",
     table: "Table",
   },
   selectionMenu: {
@@ -7082,6 +7083,7 @@ const zhHans = {
     heading3: "三级标题",
     pageLink: "链接到页面",
     callout: "提示框",
+    materialCard: "素材卡片",
     table: "表格",
   },
   selectionMenu: {
@@ -11904,6 +11906,7 @@ const zhHant = {
     heading3: "三級標題",
     pageLink: "連結到頁面",
     callout: "提示框",
+    materialCard: "素材卡片",
     table: "表格",
   },
   selectionMenu: {
