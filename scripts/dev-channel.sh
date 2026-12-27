@@ -235,6 +235,10 @@ trim_target() {
 # logged and never stops an update or a preview round.
 drop_legacy_target() {
   [[ -d $SRC/target && ! -L $SRC/target ]] || return 0
+  # Only cargo output in this script's own clone, and never the folder in use.
+  [[ -d $SRC/.git ]] && trim_target_ok "$SRC/target" || return 0
+  case "${CARGO_TARGET_DIR%/}/" in "$SRC/target"/*) return 0 ;; esac
+  [[ ! $CARGO_TARGET_DIR -ef $SRC/target ]] || return 0
   { remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"; } \
     || say "could not remove $SRC/target; left it there"
   return 0

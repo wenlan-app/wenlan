@@ -917,9 +917,17 @@ mkdir -p "$root/mine/target/release"; touch "$root/mine/target/release/keep"
 ln -s "$root/mine/target" "$d/src/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "a link in place of main's old build folder is not followed" \
-  '[ -e "$root/mine/target/release/keep" ]'
-rm "$d/src/target"
-mv "$d/src" "$d/src.real"; ln -s "$root/mine" "$d/src"
+  '[ -L "$d/src/target" ] && [ -e "$root/mine/target/release/keep" ]'
+rm -f "$d/src/target"
+mkdir -p "$d/src/target/notes"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "a folder that is not cargo's build output is kept" '[ -d "$d/src/target/notes" ]'
+mkdir -p "$d/src/target/release"
+WENLAN_DEV_CARGO_TARGET="$d/src/target" run "$root" cleanup >/dev/null 2>&1 || true
+check "the build folder in use is kept" '[ -d "$d/src/target/release" ]'
+mv "$d/src/.git" "$d/src/.git.gone" && run "$root" cleanup >/dev/null 2>&1 || true
+check "a folder outside the script's own clone is kept" '[ -d "$d/src/target/release" ]'
+mv "$d/src" "$d/src.real"; mkdir -p "$root/mine/.git"; ln -s "$root/mine" "$d/src"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "a source folder that is a link out of the dev root keeps its build folder" \
   '[ -e "$root/mine/target/release/keep" ] && grep -q "a link on the way leads out of" "$d/dev-channel.log"'
