@@ -28,11 +28,12 @@ does it.
 4. **An agent gets the thing, its state and past decisions about it in one call, and
    records what came of it without being told.** It is sent what this step needs, not
    everything there is.
-5. **Help, don't force.** Wenlan never assumes one way of working. Each step is useful by
-   itself, in any order. Whatever an agent or Wenlan does for a person can also be done or
-   changed by hand, and a layout is an offer, not a requirement. Their own words, layout
-   and folders are kept as they made them. New upkeep that runs by itself starts when they
-   ask for it, and can be turned off.
+5. **Help, don't force.** Offer specific, useful help, and never assume one way of
+   working. Each step is useful by itself, in any order, and a layout is an offer, not a
+   requirement. The person can change or undo any result by hand where they see it. Their
+   own words, layout and folders are kept as they made them: Wenlan may notice and
+   suggest, but starts rearranging them by itself only when they ask, and they can turn
+   that off.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
@@ -52,7 +53,7 @@ So a step left to a person needs one of four reasons:
 
 "The agent might get it wrong" is not one: go ahead, say so and offer Undo. A step with
 no reason moves to the agent or goes away. That is about what a design asks for: a way
-to do it by hand stays (rule 5), out of the way of those who don't need it.
+to change the result by hand stays (rule 5), out of the way of those who don't need it.
 
 What checks this: the pull request's "Person and agent" section, which CI compares with
 the change (`scripts/person_agent_check.py`), and the independent reviewer's question of the
