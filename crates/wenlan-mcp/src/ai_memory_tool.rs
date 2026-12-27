@@ -142,6 +142,19 @@ pub(super) fn status_text(status: &AiMemoryImportStatus, can_prompt: bool) -> St
     }
     lines.join("\n")
 }
+/// "1 memory was not asked about here: ..."
+fn not_asked_here(too_long: usize) -> Option<String> {
+    let memories = match too_long {
+        0 => return None,
+        1 => "1 memory was".to_string(),
+        n => format!("{n} memories were"),
+    };
+    Some(format!(
+        "{memories} not asked about here: too long to show whole in this box. Only you can \
+         decide: run `wenlan memories decide` in your own terminal."
+    ))
+}
+
 fn held_schema(tool: Option<&str>, has_newer: bool) -> ElicitationSchema {
     use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
     let mut values = Vec::new();
@@ -360,6 +373,8 @@ impl WenlanMcpServer {
         let mut total = list.memories.len();
         let mut decided = 0;
         let mut skipped = false;
+        // Not asked, since the question box would cut them.
+        let mut too_long = 0;
         let mut refused: Vec<String> = Vec::new();
         for mut memory in list.memories {
             // The list contains one representative chunk. A decision must
@@ -417,7 +432,7 @@ impl WenlanMcpServer {
             question
                 .push_str("\nUntil you choose, no AI tool gets either. Only you can answer this.");
             if !super::rule_answer_tool::shows_whole(&question) {
-                skipped = true;
+                too_long += 1;
                 continue;
             }
             let response = peer
@@ -448,11 +463,9 @@ impl WenlanMcpServer {
                 .and_then(|v| v.as_str());
             let (Ok(_), Some(choice)) = (source, choice) else {
                 if decided == 0 {
-                    return Ok(result(if refused.is_empty() {
-                        "Nothing changed.".into()
-                    } else {
-                        format!("{}\nNothing changed.", refused.join("\n"))
-                    }));
+                    refused.push("Nothing changed.".into());
+                    refused.extend(not_asked_here(too_long));
+                    return Ok(result(refused.join("\n")));
                 }
                 break;
             };
@@ -516,7 +529,7 @@ impl WenlanMcpServer {
         Ok(result(if total == 0 {
             "No tool disagreement is waiting for your decision.".into()
         } else {
-            let left = total - decided;
+            let left = total - decided - too_long;
             let mut summary = if left == 0 {
                 format!("Decided {decided}.")
             } else {
@@ -525,6 +538,7 @@ impl WenlanMcpServer {
             if skipped {
                 summary.push_str(" Run `wenlan memories decide` to see the rest.");
             }
+            refused.extend(not_asked_here(too_long));
             for reason in refused {
                 summary.push('\n');
                 summary.push_str(&reason);

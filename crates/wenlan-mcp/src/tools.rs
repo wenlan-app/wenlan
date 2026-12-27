@@ -10372,7 +10372,6 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     tool
 }
 
-/// A tool's own successful structured output read back as its typed shape.
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
 /// waits for the person".
@@ -10386,6 +10385,7 @@ fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
     result.content.push(ContentBlock::text(words));
 }
 
+/// A tool's own successful structured output read back as its typed shape.
 fn typed_structured<T: serde::de::DeserializeOwned>(result: &CallToolResult) -> Option<T> {
     if result.is_error == Some(true) {
         return None;

@@ -26,6 +26,8 @@ pub(crate) struct ChangeQuestion {
     pub(crate) answers: String,
     /// The same in a few lines, when the change is one rule and nothing else.
     short: Option<String>,
+    /// A rule holds a quote mark like those put around it.
+    quotes: bool,
 }
 
 impl ChangeQuestion {
@@ -35,8 +37,11 @@ impl ChangeQuestion {
 
     /// The words to ask with, or `None` when the box would cut them.
     pub(crate) fn for_the_box(&self) -> Option<String> {
-        // The box cuts a long line, but wraps a question of one line.
-        let one_line = self.short.as_ref().map(|short| short.replace('\n', " "));
+        // The box cuts a long line, but wraps a question of one line. In one
+        // line, a rule's own quote marks could blur where it ends.
+        let one_line = self.short.as_ref().filter(|_| !self.quotes);
+        let one_line = one_line.map(|short| short.replace('\n', " "));
+        // The whole form is for a box that shows more: none is known today.
         [self.short.clone(), one_line, Some(self.whole())]
             .into_iter()
             .flatten()
@@ -148,6 +153,11 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
         review: review.join("\n\n"),
         answers: answers(removed, added, reworded),
         short,
+        quotes: plan.changes.iter().any(|change| {
+            [&change.before, &change.after]
+                .iter()
+                .any(|text| text.contains(['“', '”']))
+        }),
     })
 }
 

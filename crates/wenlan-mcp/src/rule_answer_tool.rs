@@ -350,15 +350,35 @@ const BOX_COLUMNS: usize = 72;
 /// Whether the person sees all of `question` before they answer it. One the
 /// box would cut is never asked there: it waits in Wenlan.
 pub(crate) fn shows_whole(question: &str) -> bool {
-    // Chinese and other wide letters take two columns.
-    let columns =
-        |line: &str| -> usize { line.chars().map(|c| 1 + usize::from(!c.is_ascii())).sum() };
+    if question.chars().any(|c| c.is_control() && c != '\n') {
+        return false;
+    }
     let lines: Vec<&str> = question.lines().collect();
     match lines.as_slice() {
-        // Wrapping at words leaves some of each row empty: one row to spare.
-        [one] => columns(one) <= BOX_COLUMNS * (BOX_ROWS - 1),
+        [one] => wrapped_rows(one) <= BOX_ROWS,
         lines => lines.len() <= BOX_ROWS && lines.iter().all(|line| columns(line) <= BOX_COLUMNS),
     }
+}
+
+/// Chinese and other wide letters take two columns.
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| 1 + usize::from(!c.is_ascii())).sum()
+}
+
+/// The rows one line takes when it wraps at words. A word longer than a row
+/// starts on its own row and is broken.
+fn wrapped_rows(line: &str) -> usize {
+    let (mut rows, mut used) = (1, 0);
+    for word in line.split(' ') {
+        let width = columns(word);
+        if used > 0 && used + 1 + width <= BOX_COLUMNS {
+            used += 1 + width;
+            continue;
+        }
+        rows += usize::from(used > 0) + width.saturating_sub(1) / BOX_COLUMNS;
+        used = width - width.saturating_sub(1) / BOX_COLUMNS * BOX_COLUMNS;
+    }
+    rows
 }
 
 /// A question of one line stays one line, which the box wraps, not cuts.

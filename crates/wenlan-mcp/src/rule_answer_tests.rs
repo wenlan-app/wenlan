@@ -669,15 +669,20 @@ fn ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps() {
     let fits = crate::tools::rule_answer_tool::shows_whole;
     assert!(fits("One\n\nThree\nFour"));
     assert!(!fits("One\n\nThree\nFour\nFive"));
-    assert!(fits(&"a".repeat(216)));
-    assert!(!fits(&"a".repeat(217)));
+    assert!(fits(&"a".repeat(288)));
+    assert!(!fits(&"a".repeat(289)));
+    // Long words leave much of each row empty.
+    let paths = |n: usize| vec!["a".repeat(40); n].join(" ");
+    assert!(fits(&paths(4)));
+    assert!(!fits(&paths(5)));
+    assert!(!fits("A tab\tcan take eight columns"));
     assert!(!fits(&format!("One\n{}", "a".repeat(73))));
     assert!(fits(&format!("One\n{}", "字".repeat(36))));
     assert!(!fits(&format!("One\n{}", "字".repeat(37))));
 }
 
-#[tokio::test]
-async fn ux_chat_19_a_long_rule_is_asked_in_one_line() {
+#[test]
+fn ux_chat_19_a_long_rule_is_asked_in_one_line() {
     let rule = "Say what you checked and what you did not check, in plain words, at the end.";
     let question = gemini_change(&format!("Keep.\n{rule}\n"), "Keep.\n")
         .unwrap()
@@ -687,6 +692,10 @@ async fn ux_chat_19_a_long_rule_is_asked_in_one_line() {
         question,
         format!("Remove 1 rule from Gemini CLI? Claude Code asked for this. “{rule}”")
     );
+    // Its own quote marks could blur where it ends.
+    let rule = format!("{rule} Say “done” last.");
+    let quoted = gemini_change(&format!("Keep.\n{rule}\n"), "Keep.\n").unwrap();
+    assert_eq!(quoted.for_the_box(), None);
 }
 
 #[tokio::test]
@@ -1439,6 +1448,43 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     assert_eq!(text, format!("Decided 1. 2 left for later.\n{refusal}"));
     assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
     daemon.verify().await;
+}
+
+/// A memory the box would cut is not asked about, and the reply does not say
+/// the person left it.
+#[tokio::test]
+async fn ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"memories": [{
+                "source_id": "mem_long", "source": "memory", "title": "Schedule",
+                "content": "The weekly release goes out ".repeat(5),
+                "chunk_count": 1, "last_modified": 1, "pinned": false,
+                "on_hold": "Codex remembers it differently: Run on Friday.",
+            }]})),
+        )
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {}}),
+            |request| panic!("asked: {request}"),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(
+        said.starts_with("Decided 0.\n1 memory was not asked about here"),
+        "{said}"
+    );
 }
 
 #[tokio::test]
