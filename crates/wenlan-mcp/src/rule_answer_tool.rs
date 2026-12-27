@@ -340,6 +340,15 @@ fn refusal(message: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
+pub(super) fn is_codex(peer: &Peer<RoleServer>) -> bool {
+    peer.peer_info().is_some_and(|info| {
+        matches!(
+            info.client_info.name.as_str(),
+            "codex" | "codex-mcp-client" | "codexcli"
+        )
+    })
+}
+
 /// Ask through the host's own prompt. `None` when no answer came.
 pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
     ask_form(peer, format!("{question}\n{ONLY_YOU}"), None, false).await
@@ -500,7 +509,7 @@ impl Asked {
 /// `review` is a label and the text shown in a form field. With `choose` the
 /// person must also pick "Yes" in the form: these boxes come up one after the
 /// other, so a stray Enter on the box alone must not approve the next one.
-async fn ask_form(
+pub(super) async fn ask_form(
     peer: &Peer<RoleServer>,
     message: String,
     review: Option<(String, String)>,
@@ -652,13 +661,7 @@ impl WenlanMcpServer {
         let plan = plans
             .into_iter()
             .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
-        let codex = peer.peer_info().is_some_and(|info| {
-            matches!(
-                info.client_info.name.as_str(),
-                "codex" | "codex-mcp-client" | "codexcli"
-            )
-        });
-        let answer = ask_change(peer, change_question(&plan)?, codex, turn).await;
+        let answer = ask_change(peer, change_question(&plan)?, is_codex(peer), turn).await;
         let Ok(source) = plan_answer_source(ASK_TOOL_NAME, None, answer) else {
             return Some(Asked::unanswered(answer));
         };

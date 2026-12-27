@@ -147,7 +147,7 @@ pub async fn accept(
             Ok(_) => landed += 1,
             // The page moved under the answer: say how much landed.
             Err(error) if landed > 0 => {
-                tracing::warn!(%error, "A suggestion the person accepted did not land");
+                log::warn!("[page_ask] an accepted suggestion did not land: {error}");
                 break;
             }
             Err(error) => return Err(error),

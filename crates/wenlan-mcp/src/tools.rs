@@ -6044,6 +6044,16 @@ impl WenlanMcpServer {
         &self,
         params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
+        self.write_page_asking(params, None).await
+    }
+
+    /// With `peer`, a change that waits for the person is put in front of them
+    /// in the AI tool's own question box first.
+    async fn write_page_asking(
+        &self,
+        params: WritePageParams,
+        peer: Option<&Peer<RoleServer>>,
+    ) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
         // remote connection may not ask it to.
@@ -6133,7 +6143,7 @@ impl WenlanMcpServer {
                 // Typed end-to-end: a wire-shape drift on the daemon side fails at
                 // deserialize instead of silently returning the no-op "Refreshed"
                 // line. Same discipline as the other typed page responses.
-                let resp: wenlan_types::responses::PageWriteResponse = match client
+                let mut resp: wenlan_types::responses::PageWriteResponse = match client
                     .put_save(&path, &req)
                     .await
                 {
@@ -6176,6 +6186,13 @@ impl WenlanMcpServer {
                         );
                     }
                 };
+                let answered = match peer {
+                    Some(peer) => {
+                        self.ask_about_page_change(peer, &client, &page_id, &mut resp)
+                            .await
+                    }
+                    None => None,
+                };
                 // Ownership gate (spec §5.2): a human-owned page is never overwritten
                 // in place; the daemon stages a revision card. Surface that so the
                 // caller does not believe the prose was rewritten.
@@ -6211,7 +6228,11 @@ impl WenlanMcpServer {
                 let held_back = !resp.gated
                     && (!resp.edits_not_applied.is_empty() || !resp.sentence_proposals.is_empty());
                 let mut msg = format_update_page_response(&page_id, resp);
-                if held_back && !sent_person_asked && self.transport == TransportMode::Stdio {
+                if let Some(answered) = answered {
+                    msg.push('\n');
+                    msg.push_str(&answered);
+                } else if held_back && !sent_person_asked && self.transport == TransportMode::Stdio
+                {
                     msg.push('\n');
                     msg.push_str(PERSON_ASKED_RETRY_HINT);
                 }
@@ -8548,6 +8569,8 @@ pub use personal_rule_tools::{
 };
 #[path = "ai_memory_tool.rs"]
 mod ai_memory_tool;
+#[path = "page_ask_tool.rs"]
+mod page_ask_tool;
 #[path = "sentence_check_tool.rs"]
 mod sentence_check_tool;
 use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
@@ -9113,7 +9136,8 @@ impl WenlanMcpServer {
         // What the person asked for becomes their own text, which no undo
         // by code takes away.
         let persons_text = params.person_asked.is_some();
-        let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.write_page_asking(params, Some(&peer))).await;
         let mut result = result?;
         if let Some(crate::updated::CardNote::Page {
             page_id,

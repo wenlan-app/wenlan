@@ -72,6 +72,8 @@ enum Caller {
     Agent(&'static str),
     /// The app, scoped to one Space, with its person marker.
     InSpace(&'static str),
+    /// `wenlan-mcp`, connecting from this address.
+    AiTool(&'static str),
 }
 
 async fn call(
@@ -100,6 +102,17 @@ async fn call(
         Caller::Unmarked => {}
         Caller::Reader => request = request.header("x-agent-name", "sentence-route-contract"),
         Caller::Agent(name) => request = request.header("x-agent-name", name),
+        Caller::AiTool(peer) => {
+            request = request
+                .header("x-agent-name", "claude-code")
+                .header(
+                    wenlan_types::requests::CALLER_HEADER,
+                    wenlan_types::requests::MCP_CALLER_VALUE,
+                )
+                .extension(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+                    peer.parse().unwrap(),
+                ))
+        }
         Caller::InSpace(space) => {
             request = request
                 .header("x-wenlan-space", space)
@@ -773,4 +786,74 @@ async fn a_flag_that_asks_the_ai_with_no_model_is_just_a_flag() {
             .flagged
     );
     assert!(view.proposals.is_empty());
+}
+
+/// UX-WHO-2: the person's yes in their AI tool's question box lands exactly
+/// what it showed, once. Only `wenlan-mcp` on this computer can relay it.
+#[tokio::test]
+async fn ux_who_2_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed() {
+    const HERE: Caller = Caller::AiTool("127.0.0.1:50000");
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let id = page_with_my_line(&router, &db).await;
+    let before = sentences(&router, &id).await;
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        &format!("/api/pages/{id}/sentences/propose"),
+        Some(json!({
+            "sentence_hash": hash_of(&before, "Tokio runs async tasks on a runtime."),
+            "text": "Tokio runs async tasks on two runtimes.",
+        })),
+        Caller::Agent("claude-code"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let waiting = format!("/api/pages/{id}/ai-tool/waiting");
+    let answer = format!("/api/pages/{id}/ai-tool/answer");
+    let (status, body) = call(&router, Method::GET, &waiting, None, HERE).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asks: Vec<wenlan_types::page_ask::AiToolPageChange> = typed(body);
+    assert_eq!(asks.len(), 1);
+    assert_eq!(
+        asks[0].changes[0].new.as_deref(),
+        Some("Tokio runs async tasks on two runtimes.")
+    );
+
+    let yes =
+        |token: &str, source: &str| json!({ "id": asks[0].id, "token": token, "source": source });
+    let token = asks[0].token.as_str();
+    for (caller, body, expected) in [
+        (Caller::Person, yes(token, "host_prompt"), 422),
+        (Caller::Agent("claude-code"), yes(token, "host_prompt"), 422),
+        (
+            Caller::AiTool("192.168.1.9:50000"),
+            yes(token, "host_prompt"),
+            422,
+        ),
+        (HERE, yes(token, "card_button"), 422),
+        (HERE, yes("another", "host_prompt"), 409),
+    ] {
+        let (status, reply) = call(&router, Method::POST, &answer, Some(body), caller).await;
+        assert_eq!(status.as_u16(), expected, "{reply}");
+    }
+    assert_eq!(sentences(&router, &id).await.version, before.version);
+
+    let body = Some(yes(token, "host_prompt"));
+    let (status, reply) = call(&router, Method::POST, &answer, body.clone(), HERE).await;
+    assert_eq!(
+        (status, &reply["changed"]),
+        (StatusCode::OK, &json!(1)),
+        "{reply}"
+    );
+    let after = sentences(&router, &id).await;
+    assert_eq!(
+        after.sentences[0].text.trim(),
+        "Tokio runs async tasks on two runtimes."
+    );
+    assert_eq!(after.sentences[0].author, SentenceAuthor::Person);
+    let (status, _) = call(&router, Method::POST, &answer, body, HERE).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
