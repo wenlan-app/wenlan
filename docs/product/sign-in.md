@@ -80,6 +80,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   GitHub sign-in. For a lost computer, remove Wenlan on GitHub too.
 - A computer signed in to GitHub that never reached the account's service makes a
   deleted account again when it does. Sign it out first.
+- Two computers with the same copied data folder count as one in the account:
+  removing it signs out only the one that signed in last.
 - The library is kept in a repository with another name only from the terminal.
 - Taken back on GitHub (example 12), the person must bring the folder to it with
   Git before syncing goes on.

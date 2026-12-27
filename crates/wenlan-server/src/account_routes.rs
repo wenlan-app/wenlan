@@ -127,8 +127,12 @@ pub fn keep_signed_in(shared: SharedState, mut shutdown: tokio::sync::watch::Rec
                 return;
             };
             let _looking = LOOKING.lock().await;
+            let before = last;
             let answer = look(&shared, &account, &mut last, every).await;
-            failed = answer.is_err();
+            // One that found nothing due says nothing about the last one.
+            if last != before || answer.is_err() {
+                failed = answer.is_err();
+            }
             if let Err(error) = answer {
                 tracing::debug!("the Wenlan account: {error}");
             }
@@ -157,6 +161,12 @@ async fn look(
     }
     let on_github = here.state == GithubSignInState::SignedIn;
     let anew = account.due_anew().filter(|_| on_github);
+    // A session that ended is worth a new one soon.
+    let every = if state == AccountState::SignedIn {
+        every
+    } else {
+        every.min(AGAIN)
+    };
     // Also after one that failed: a service that hangs is not asked on and on.
     if last.is_some_and(|at| at.elapsed() < every && anew.is_none_or(|since| since < at)) {
         return Ok(());
