@@ -2023,7 +2023,7 @@ carrying the authority of agreement.
 | `core/post_write/page_removal.rs::page_in_scope` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write/page_revision.rs::accept_page_revision_card_with_edit` | `pub(super)` | no | no | — | `core/db.rs::get_page`, `core/db.rs::try_accept_page_revision`, `core/db/page_source_links.rs::restored_page_links` |
 | `core/post_write/page_revision.rs::resolve_page_revision_card` | `pub(super)` | no | no | — | `core/db.rs::get_page` |
-| `core/post_write/page_update.rs::project_latest_page` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/post_write/page_update.rs::project_latest_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write/page_update.rs::stage_page_revision_card_inner` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write/page_update.rs::update_page_impl` | `pub(super)` | no | no | — | `core/post_write/page_update.rs::update_page_db_impl` |
 | `core/reconcile.rs::write_revision` | `pub` | no | no | — | `core/ingest.rs::run_canonical_enrichment` |

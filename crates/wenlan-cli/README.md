@@ -282,7 +282,7 @@ wenlan steep run
 ```
 
 While automatic Steep does not update your pages, your next Claude Code or Codex
-conversation does, after your own request: it says which sentences a changed
+conversation does, just before it answers your first request: it says which sentences a changed
 decision made wrong, and Wenlan changes only those. `in-chat off` stops that;
 `status` says how much waits.
 

@@ -124,6 +124,7 @@ impl Phase {
             for item in [
                 "PRE_WRITE_GATE",
                 "merge_shrink_threshold",
+                "project_latest_page",
                 "stage_basis_preview_card",
             ] {
                 expected.insert(format!("pub(crate):page_update:{item}"));
@@ -534,7 +535,7 @@ pub(crate) use self::page_dispatch::update_page_growth_at_versions;
 pub use self::page_revision::{accept_pending_revision, accept_pending_revision_edited_with_knowledge_path, accept_pending_revision_with_knowledge_path, dismiss_pending_revision, dismiss_contradiction, PAGE_REVISION_OUTDATED};
 pub use self::page_create::resolve_page_creation_kind;
 pub use self::page_update::{PipelineStage, Writer, machine_write_requires_review, page_is_human_owned, stage_page_revision_card, stage_page_revision_card_proposed_by, stage_page_revision_card_with_citation_snapshot, stage_page_revision_card_with_citations, validate_person_asked, PERSON_ASKED, PERSON_ASKED_MAX_CHARS};
-pub(crate) use self::page_update::{PRE_WRITE_GATE, merge_shrink_threshold, stage_basis_preview_card};
+pub(crate) use self::page_update::{PRE_WRITE_GATE, merge_shrink_threshold, project_latest_page, stage_basis_preview_card};
 pub(crate) async fn log_activity_best_effort() {}
 "#;
     let children: BTreeSet<String> = CHILDREN.iter().map(|name| (*name).to_string()).collect();

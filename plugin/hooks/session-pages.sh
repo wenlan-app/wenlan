@@ -66,10 +66,9 @@ print(
     f"[wenlan] {waiting} item(s) in Wenlan are not in any page yet, and the user "
     f"leaves writing pages to you. Write at most {limit} of them into pages with "
     "the Wenlan steep workflow for new material: in a background agent if you can, "
-    "otherwise right after your first reply, so the user’s own request is never "
-    "delayed. The user may see only your last message: if you write one after this, "
-    "give the full answer to their request again, with which pages you wrote in one "
-    "short line under it. Skip it if the user asks you not to."
+    "otherwise as the last step of the user’s first request, when only your answer "
+    "is left to write, and only one if that request was short. Then answer their request in full, with which pages you wrote "
+    "in one short line under it. Skip it if the user asks you not to."
 )
 ' 2>/dev/null
 exit 0
