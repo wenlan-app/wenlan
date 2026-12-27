@@ -327,7 +327,14 @@ enum Commands {
         #[command(subcommand)]
         command: commands::wiki::WikiCommand,
     },
-    /// Keep a notes folder the same as its private GitHub repository.
+    /// See your Wenlan account: how you sign in, your library and your
+    /// computers.
+    Account {
+        #[command(subcommand)]
+        command: Option<commands::account::AccountCommand>,
+    },
+    /// Keep your library or a notes folder in your own private GitHub
+    /// repository.
     Github {
         #[command(subcommand)]
         command: Option<commands::github::GithubCommand>,
@@ -367,9 +374,9 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "skills", "memories", "sources", "github", "follow", "unfollow", "follows", "spaces",
-            "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys",
-            "steep", "outbox", "export", "entities", "tool",
+            "skills", "memories", "sources", "account", "github", "follow", "unfollow", "follows",
+            "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
+            "keys", "steep", "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -1291,6 +1298,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 cli.session.as_deref(),
             )
             .await?
+        }
+        Commands::Account { command } => {
+            commands::account::run(&client, command, format, cli.quiet).await?
         }
         Commands::Github { command } => {
             commands::github::run(&client, command, format, cli.quiet).await?

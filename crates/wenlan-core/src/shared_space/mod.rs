@@ -962,7 +962,7 @@ fn change_settings<T>(
 /// sharing settings: the library shared again from here (stopped and
 /// started, or another folder) is the same computer, so it stays the main
 /// one when it was.
-fn this_computer_id(settings_path: &Path) -> String {
+pub(crate) fn this_computer_id(settings_path: &Path) -> String {
     let file = settings_path.with_file_name("this-computer-id");
     if let Ok(id) = std::fs::read_to_string(&file) {
         let id = id.trim();

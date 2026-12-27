@@ -489,6 +489,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // The person's library in their own private repository, person only: its
     // name, where syncing stands and why it stopped. No page text.
     "/api/library/github", "/api/library/github/sync",
+    // The person's Wenlan account, person only: how they sign in, where the
+    // library is and their computers' names. Never the session, no page text.
+    "/api/account", "/api/account/computers/{id}",
     "/api/steep", "/api/distill", "/api/distill/{page_id}",
     "/api/ingest/text", "/api/ingest/webpage", "/api/ingest/webpage/create", "/api/ingest/memory", "/api/documents/{source}/{source_id}",
     // Fetches external public text, never reads the user's source store.

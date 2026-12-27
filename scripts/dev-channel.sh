@@ -504,13 +504,23 @@ backup_data() {
   echo "$dest"
 }
 
+# The person's sign-in to GitHub and to their Wenlan account.
+SIGN_IN_FILES=(github-sign-in.json account.json)
+
+forget_sign_in() {
+  local file
+  for file in "${SIGN_IN_FILES[@]}"; do
+    rm -f "$1/$file" "$1/.$file".*.tmp || return 1
+  done
+}
+
 copy_data_to() {
   local dest=$1 pages
   mkdir -p "$dest" || return 1
   clone_dir "$DATA_ROOT" "$dest/data" || return 1
-  # A copied GitHub sign-in outlives signing out, and an old one put back
-  # does not work any more.
-  rm -f "$dest/data/github-sign-in.json" "$dest/data"/.github-sign-in.json.*.tmp || return 1
+  # A copied sign-in outlives signing out, and an old one put back does not
+  # work any more.
+  forget_sign_in "$dest/data" || return 1
   clone_dir "$HOME_STATE" "$dest/home-wenlan" || return 1
   pages=$(external_pages)
   if [[ -n $pages && -d $pages ]]; then
@@ -568,10 +578,12 @@ restore_backup() {
     if [[ -d $to ]]; then mv "$to" "$aside/${names[$i]}"; fi
     mv "$to.restoring" "$to"
   done
-  # Backups leave the GitHub sign-in out, so the one of now stays.
-  if [[ -f $aside/data/github-sign-in.json && -d $src/data ]]; then
-    mv "$aside/data/github-sign-in.json" "$DATA_ROOT/" || say "could not keep the GitHub sign-in; sign in again"
-  fi
+  # Backups leave the sign-in out, so the one of now stays.
+  for file in "${SIGN_IN_FILES[@]}"; do
+    if [[ -f $aside/data/$file && -d $src/data ]]; then
+      mv "$aside/data/$file" "$DATA_ROOT/" || say "could not keep the sign-in; sign in again"
+    fi
+  done
   # Carry over queued writes newer than the backup.
   if [[ -d $aside/data/outbox && -d $src/data ]]; then
     mkdir -p "$DATA_ROOT/outbox"
@@ -1042,9 +1054,9 @@ try_run() {
   if [[ -f $PREVIEW_KEY ]]; then
     (umask 077; cp "$PREVIEW_KEY" "$data/person.key")
   fi
-  # Nor the real GitHub sign-in: it reaches real repositories, and renewing it
-  # in the copy would end the one your live Wenlan uses.
-  rm -f "$data/github-sign-in.json" "$data"/.github-sign-in.json.*.tmp
+  # Nor the real sign-in: it reaches real repositories, and renewing it or
+  # signing out in the copy would end the one your live Wenlan uses.
+  forget_sign_in "$data"
   # Shared Spaces name real folders (a Google Drive folder, say) and the
   # repo wiki names a real repository it commits to; the PR's code must
   # never write into them.

@@ -45,6 +45,10 @@ impl FakeGithub {
         Self { base, script }
     }
 
+    pub(crate) fn base(&self) -> String {
+        self.base.clone()
+    }
+
     pub(crate) fn urls(&self) -> GithubUrls {
         GithubUrls {
             device_code: format!("{}/device", self.base),
@@ -71,7 +75,7 @@ impl FakeGithub {
             .collect()
     }
 
-    fn slow(&self, by: Duration) {
+    pub(crate) fn slow(&self, by: Duration) {
         self.script.lock().unwrap().slow = by;
     }
 }

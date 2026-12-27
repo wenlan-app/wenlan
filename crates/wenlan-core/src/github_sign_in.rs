@@ -101,7 +101,14 @@ pub enum RepositoryAccess {
 /// A token, hidden from debug output.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-struct Secret(String);
+pub(crate) struct Secret(String);
+
+impl Secret {
+    /// For a header or a request's body. Never log it.
+    pub(crate) fn show(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

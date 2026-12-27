@@ -69,6 +69,8 @@ removed security crates/wenlan-server/src/team_library_routes.rs \b(human\(|pers
 # Saved keys, and links from outside this computer.
 path security crates/wenlan-core/src/github_*.rs
 path security crates/wenlan-server/src/github_*.rs
+path security crates/wenlan-core/src/account.rs
+path security crates/wenlan-server/src/account_routes.rs
 path security crates/wenlan-core/src/repo_wiki_github.rs
 path security crates/wenlan-core/src/rulesync_credentials.rs
 path security crates/wenlan-server/src/rulesync_routes/key_shares.rs

@@ -4,6 +4,7 @@
 //! Only the modules needed by `tests/` are re-exported here. The binary
 //! entry-point (`main.rs`) continues to own the daemon lifecycle.
 
+pub mod account_routes;
 pub mod activity_routes;
 pub mod activity_tag_routes;
 pub mod agent_presence;

@@ -14,7 +14,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
 use wenlan_core::github_sign_in::{GithubError, GithubSignIn};
-use wenlan_types::github_sign_in::GithubSignInStatus;
+use wenlan_types::github_sign_in::{GithubSignInState, GithubSignInStatus};
 
 use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
@@ -63,21 +63,34 @@ pub async fn check(
 ) -> Result<Json<GithubSignInStatus>, ServerError> {
     let sign_in = for_the_person(&state, &headers).await?;
     only_on_this_computer()?;
-    sign_in.check().await.map(Json).map_err(refusal)
+    let answer = sign_in.check().await.map_err(refusal)?;
+    if answer.state == GithubSignInState::SignedIn {
+        // Signing in to GitHub is signing in to Wenlan.
+        crate::account_routes::look_soon();
+    }
+    Ok(Json(answer))
 }
 
-/// POST /api/github/sign-out: forget the sign-in, or the waiting code, and
-/// stop keeping the library on GitHub from here. Also while the daemon listens beyond this computer: it only takes away.
+/// POST /api/github/sign-out: forget the sign-in, or the waiting code, sign
+/// out of the Wenlan account, and stop keeping the library on GitHub from
+/// here. Also while the daemon listens beyond this computer: it only takes
+/// away.
 pub async fn sign_out(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<GithubSignInStatus>, ServerError> {
     let sign_in = for_the_person(&state, &headers).await?;
+    crate::account_routes::sign_out(&state).await?;
+    Ok(Json(forget(&sign_in).await?))
+}
+
+/// Forget the sign-in here, and stop what runs on it.
+pub(crate) async fn forget(sign_in: &GithubSignIn) -> Result<GithubSignInStatus, ServerError> {
     let answer = sign_in.sign_out().map_err(refusal)?;
     tokio::task::spawn_blocking(crate::github_library_routes::stop)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
-    Ok(Json(answer))
+    Ok(answer)
 }
 
 fn only_on_this_computer() -> Result<(), ServerError> {
@@ -117,4 +130,4 @@ fn refusal(error: GithubError) -> ServerError {
 
 #[cfg(test)]
 #[path = "github_sign_in_routes_test.rs"]
-mod github_sign_in_routes_test;
+pub(crate) mod github_sign_in_routes_test;

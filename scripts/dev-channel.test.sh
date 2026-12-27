@@ -23,6 +23,7 @@ make_fixture() {
   echo "real db" >"$root/home/Library/Application Support/wenlan/memory.db"
   echo "real key" >"$root/home/Library/Application Support/wenlan/person.key"
   echo "real sign-in" >"$root/home/Library/Application Support/wenlan/github-sign-in.json"
+  echo "real sign-in" >"$root/home/Library/Application Support/wenlan/account.json"
   echo '{"spaces":{"x":{"folder":"/real/Google Drive/x"}}}' >"$root/home/Library/Application Support/wenlan/shared-spaces.json"
   echo '{"repo_root":"/real/repo"}' >"$root/home/Library/Application Support/wenlan/repo-wiki.json"
   echo "real page" >"$root/home/.wenlan/pages/one.md"
@@ -248,6 +249,7 @@ check "first update serves main" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]
 check "first update is served by the build" '[ "$(served_by "$root")" = "$(dev "$root")/builds/aaaaaaaa/wenlan-server" ]'
 check "first update keeps a backup of the real library" 'grep -q "real db" "$(dev "$root")"/backups/*/data/memory.db'
 check "no backup holds the GitHub sign-in" '[ -z "$(find "$(dev "$root")" -name "*github-sign-in*")" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/github-sign-in.json"'
+check "no backup holds the account" '[ -z "$(find "$(dev "$root")" -name "account.json")" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/account.json"'
 check "the pre-dev snapshot is kept" 'grep -q "real db" "$(dev "$root")/stable/snapshot/data/memory.db"'
 check "first update links the CLI at the build" \
   '[ "$(readlink "$root/home/.wenlan/bin/wenlan")" = "$(dev "$root")/builds/aaaaaaaa/wenlan" ]'
@@ -283,6 +285,7 @@ rc=0; run "$root" update --force >/dev/null 2>&1 || rc=$?
 check "double failure exits non-zero" '[ "$rc" -ne 0 ]'
 check "double failure restores the data from before the swap" '[ "$(db "$root")" = "written by main" ]'
 check "double failure keeps the GitHub sign-in of now" 'grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/github-sign-in.json"'
+check "double failure keeps the account of now" 'grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/account.json"'
 check "double failure carries over writes queued while the daemon was down" \
   '[ -f "$root/home/Library/Application Support/wenlan/outbox/q1.json" ] && [ ! -e "$root/home/Library/Application Support/wenlan/outbox/r1.json" ]'
 check "double failure keeps the damaged data aside" 'grep -q damaged "$(dev "$root")"/broken-*/data/memory.db'
@@ -473,6 +476,7 @@ check "PR copy does not get the real shared folders" '[ ! -e "$pr/home/Library/A
 check "PR copy does not get the real repo wiki" '[ ! -e "$pr/home/Library/Application Support/wenlan/repo-wiki.json" ] && grep -q "/real/repo" "$root/home/Library/Application Support/wenlan/repo-wiki.json"'
 check "PR copy does not get the real person key" '! grep -q "real key" "$pr/home/Library/Application Support/wenlan/person.key" && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key"'
 check "PR copy does not get the real GitHub sign-in" '[ ! -e "$pr/home/Library/Application Support/wenlan/github-sign-in.json" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/github-sign-in.json"'
+check "PR copy does not get the real account" '[ ! -e "$pr/home/Library/Application Support/wenlan/account.json" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/account.json"'
 check "real config still points at real pages" \
   'grep -q "\"$root/home/.wenlan/pages\"" "$root/home/Library/Application Support/wenlan/config.json"'
 check "real service untouched by try" '[ "$(served_by "$root")" = "$STABLE_EXE" ]'

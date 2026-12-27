@@ -8,6 +8,7 @@
 
 pub use wenlan_types;
 
+pub mod account;
 pub mod agent_cli_llm;
 pub mod ai_memory_import;
 pub mod attachments;

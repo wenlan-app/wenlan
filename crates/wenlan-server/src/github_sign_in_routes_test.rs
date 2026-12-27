@@ -18,7 +18,7 @@ const ROUTES: [(&str, &str); 4] = [
 ];
 
 /// A daemon whose GitHub is a local stand-in that says yes to everything.
-async fn daemon(root: &std::path::Path) -> SharedState {
+pub(crate) async fn daemon(root: &std::path::Path) -> SharedState {
     let github = axum::Router::new()
         .route(
             "/device",
@@ -54,7 +54,7 @@ async fn daemon(root: &std::path::Path) -> SharedState {
     Arc::new(tokio::sync::RwLock::new(state))
 }
 
-async fn ask(
+pub(crate) async fn ask(
     state: &SharedState,
     (method, path): (&str, &str),
     marker: bool,

@@ -123,12 +123,16 @@ async fn answer(
     problem: Option<FolderSyncProblem>,
 ) -> Result<Json<LibraryOnGithub>, ServerError> {
     let sign_in = state.read().await.github_sign_in.clone();
+    let of_the_account = crate::account_routes::repository_of_the_account(state).await;
     tokio::task::spawn_blocking(move || {
         let login = sign_in.and_then(|sign_in| sign_in.status().login);
         let library = connected().map(|(folder, repository)| status_at(&folder, repository));
         let other_folder = library_folder().filter(|_| library.is_none());
         Json(LibraryOnGithub {
-            suggested: login.map(|login| format!("{login}/{}", library::REPOSITORY)),
+            // Where the person's other computers have it, if they do.
+            suggested: login.map(|login| {
+                of_the_account.unwrap_or_else(|| format!("{login}/{}", library::REPOSITORY))
+            }),
             create: CREATE.into(),
             allow: ALLOW.into(),
             library,
@@ -211,6 +215,9 @@ async fn first(
         .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
     library_with(state, &folder, since).await?;
     look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
+    if connected().is_some() {
+        crate::account_routes::library_is(state, &repository).await;
+    }
     Ok(None)
 }
 

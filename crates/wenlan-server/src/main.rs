@@ -904,6 +904,10 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         Ok(sign_in) => server_state.github_sign_in = Some(sign_in),
         Err(error) => tracing::warn!("GitHub sign-in is not available: {error}"),
     }
+    match wenlan_core::account::Account::open(&wenlan_root) {
+        Ok(account) => server_state.account = Some(account),
+        Err(error) => tracing::warn!("The Wenlan account is not available: {error}"),
+    }
 
     server_state.bound_port = listener.local_addr()?.port();
     let telemetry = server_state.telemetry.clone();
@@ -951,6 +955,7 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         things_intake::start(shared.clone(), shutdown.subscribe());
         files_mirror::start(shared.clone(), shutdown.subscribe());
         daily_backup::start(shared.clone(), shutdown.subscribe());
+        wenlan_server::account_routes::keep_signed_in(shared.clone(), shutdown.subscribe());
         wenlan_server::github_folder_routes::keep_folders_the_same(
             shared.clone(),
             shutdown.subscribe(),

@@ -930,6 +930,33 @@ impl WenlanClient {
         Ok(())
     }
 
+    /// GET /api/account: the person's Wenlan account.
+    pub async fn account(&self) -> Result<wenlan_types::account::AccountStatus> {
+        self.get_local_as_person("/api/account").await
+    }
+
+    /// DELETE /api/account/computers/{id}: sign that computer out.
+    pub async fn remove_account_computer(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::account::AccountStatus> {
+        // The service gave it, but it goes into an address.
+        anyhow::ensure!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            "that is not a computer's id"
+        );
+        let path = format!("/api/account/computers/{id}");
+        self.local_as_person(reqwest::Method::DELETE, &path, None::<&()>)
+            .await
+    }
+
+    /// DELETE /api/account: delete the account and sign out here.
+    pub async fn delete_account(&self) -> Result<wenlan_types::account::AccountStatus> {
+        self.local_as_person(reqwest::Method::DELETE, "/api/account", None::<&()>)
+            .await
+    }
+
     /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
     pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
         self.get_json("/api/linked-vaults", true).await
