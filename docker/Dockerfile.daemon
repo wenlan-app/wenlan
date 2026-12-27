@@ -22,11 +22,14 @@ FROM node:24-trixie-slim AS web
 WORKDIR /src
 RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
 COPY package.json pnpm-lock.yaml ./
+# `pnpm install` runs this script (package.json, postinstall).
+COPY scripts/install-git-hooks.mjs ./scripts/
 RUN pnpm install --frozen-lockfile
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY tooling ./tooling
 COPY app/ui ./app/ui
 COPY app/public ./app/public
+COPY app/icons/128x128.png ./app/icons/
 COPY app/e2e ./app/e2e
 RUN pnpm build:web
 
@@ -63,6 +66,8 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 COPY --from=planner /src/recipe.json recipe.json
+# Our changed copy of one package, which Cargo.toml points to; the recipe leaves it out.
+COPY app/vendor ./app/vendor
 RUN cargo chef cook --release --recipe-path recipe.json -p wenlan-server
 COPY . .
 COPY --from=web /src/dist/web ./dist/web
