@@ -133,12 +133,18 @@ info page-id "${PAGE_ID:-none}"
 shot ui-1-welcome
 check welcome-shows -- "$UI" wait main 60 "Where do you want to start?"
 check welcome-start-empty -- "$UI" click main 10 "Start empty"
-# One click in 32 first starts never reached the app here (cause unknown,
-# 2026-12-27). A person would click again, so do that once and record it. A
-# welcome screen that survives the second click still fails the run.
+# On 2026-12-27 one of 32 first starts still showed this screen, usable and with no
+# error, after the click (cause unknown). A person would click again, so do that once
+# and record it. Never retry over the app's own error (setup.notesFirst.openFailed):
+# that is a product failure, and welcome-leaves below must fail on it.
 if ! "$UI" gone main 20 "Where do you want to start?" >/dev/null 2>&1; then
-    shot ui-1b-first-click-lost
-    info welcome-first-click-lost "still on the welcome screen after 20s; second click: $("$UI" click main 5 "Start empty" 2>&1 || true)"
+    shot ui-1b-after-first-click
+    "$UI" dump >"$GAUNTLET_OUT/logs/app-ui-after-first-click.txt" 2>&1 || true
+    if "$UI" wait main 1 "Could not open your pages" >/dev/null 2>&1; then
+        info welcome-second-click "not sent: the app says it could not open the pages"
+    else
+        info welcome-second-click "not past the welcome screen 20s after the first click; $("$UI" click main 5 "Start empty" 2>&1 || true)"
+    fi
 fi
 check welcome-leaves -- "$UI" gone main 60 "Where do you want to start?"
 shot ui-2-started
