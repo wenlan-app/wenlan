@@ -2086,9 +2086,45 @@ Arguments:
 
 - `<TOOL>` Possible values: `claude-code`, `codex`.
 
+### `wenlan account`
+
+See your Wenlan account: how you sign in, your library and your computers.
+
+```text
+wenlan account [OPTIONS] [COMMAND]
+```
+
+#### `wenlan account status`
+
+Show how you sign in, where your library is and your computers (the default).
+
+```text
+wenlan account status [OPTIONS]
+```
+
+#### `wenlan account remove`
+
+Sign another of your computers out. Its pages stay on it.
+
+```text
+wenlan account remove [OPTIONS] <COMPUTER>
+```
+
+Arguments:
+
+- `<COMPUTER>`: The computer's name, as `wenlan account` shows it.
+
+#### `wenlan account delete`
+
+Delete your Wenlan account. Your pages stay on your computers and in your own GitHub.
+
+```text
+wenlan account delete [OPTIONS]
+```
+
 ### `wenlan github`
 
-Keep a notes folder the same as its private GitHub repository.
+Keep your library or a notes folder in your own private GitHub repository.
 
 ```text
 wenlan github [OPTIONS] [COMMAND]
@@ -2138,6 +2174,22 @@ Arguments:
 
 - `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
 
+#### `wenlan github library`
+
+Keep your whole library in a private GitHub repository of its own, so your other computers have it too. Signs in first when needed; run again to bring both sides together now.
+
+```text
+wenlan github library [OPTIONS] [REPOSITORY]
+```
+
+Arguments:
+
+- `[REPOSITORY]`: `owner/name`; `<you>/wenlan` when left out.
+
+Options:
+
+- `--stop`: Stop on this computer. The pages stay here and on GitHub.
+
 #### `wenlan github sign-in`
 
 Sign in to GitHub with a short code.
@@ -2148,7 +2200,7 @@ wenlan github sign-in [OPTIONS]
 
 #### `wenlan github sign-out`
 
-Sign out on this computer. The notes stay on both sides.
+Sign out on this computer. The notes and pages stay on both sides.
 
 ```text
 wenlan github sign-out [OPTIONS]

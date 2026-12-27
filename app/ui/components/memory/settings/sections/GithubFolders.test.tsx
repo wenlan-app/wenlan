@@ -10,7 +10,6 @@ import {
   githubSignIn,
   githubSignInCheck,
   githubSignInStart,
-  githubSignOut,
   listFoldersOnGithub,
   listLinkedVaults,
   syncFolderWithGithub,
@@ -27,7 +26,6 @@ vi.mock("../../../../lib/tauri", () => ({
   githubSignIn: vi.fn(),
   githubSignInCheck: vi.fn(),
   githubSignInStart: vi.fn(),
-  githubSignOut: vi.fn(),
   listFoldersOnGithub: vi.fn(),
   listLinkedVaults: vi.fn(),
   syncFolderWithGithub: vi.fn(),
@@ -50,9 +48,9 @@ function vaults(github?: Partial<GithubFolderStatus>): LinkedVaults {
   };
 }
 
-function show() {
+function show(paused = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><GithubFolders /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><GithubFolders paused={paused} /></QueryClientProvider>);
 }
 
 /** What the daemon says the folder is now, whichever call asks. */
@@ -76,11 +74,10 @@ afterEach(() => {
 });
 
 describe("GithubFolders", () => {
-  it("shows nothing when no linked folder is on GitHub and nobody is signed in", async () => {
+  it("shows nothing when no linked folder is on GitHub", async () => {
     vi.mocked(listFoldersOnGithub).mockResolvedValue([]);
-    vi.mocked(githubSignIn).mockResolvedValue({ state: "signed_out" });
     const { container } = show();
-    await waitFor(() => expect(githubSignIn).toHaveBeenCalled());
+    await waitFor(() => expect(listFoldersOnGithub).toHaveBeenCalled());
     await act(async () => {});
     expect(container).toBeEmptyDOMElement();
   });
@@ -107,7 +104,6 @@ describe("GithubFolders", () => {
     await waitFor(() => expect(connectFolderToGithub).toHaveBeenCalledWith(PATH, true), { timeout: 4000 });
     expect(await screen.findByText("Synced")).toBeVisible();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText("Signed in as alex")).toBeVisible();
   });
 
   it("UX-SIGN-1: a code that ran out offers a new one", async () => {
@@ -229,9 +225,8 @@ describe("GithubFolders", () => {
     expect(screen.getByText(address)).toBeVisible();
   }, 10_000);
 
-  it("a stop that fails says so on that folder, also when the sign-in cannot be read", async () => {
+  it("a stop that fails says so on that folder", async () => {
     folderIs({});
-    vi.mocked(githubSignIn).mockRejectedValue(new Error("no"));
     vi.mocked(connectFolderToGithub).mockRejectedValue(new Error("no"));
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Stop syncing Journal" }));
@@ -244,30 +239,18 @@ describe("GithubFolders", () => {
     expect(await screen.findByText(/both versions are kept: plan \(other version, 2026-12-27\)\.md/)).toBeVisible();
   });
 
-  it("UX-SIGN-7: asks to sign in again once, not on every folder", async () => {
-    vi.mocked(githubSignIn).mockResolvedValue({ state: "sign_in_again", login: "alex" });
-    vi.mocked(githubSignInStart).mockResolvedValue(WAITING);
+  it("UX-SIGN-7: says Paused while the person must sign in, and asks nothing there", async () => {
     folderIs({ state: "stopped", problem: { why: "sign_in_again" } });
-    show();
-    fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
-    expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(await screen.findByText("WDJB-MJHT")).toBeVisible();
-    // Signed in again: the folder is looked at without another press.
-    folderIs({ state: "synced" });
-    vi.mocked(githubSignIn).mockResolvedValue(SIGNED_IN);
-    vi.mocked(githubSignInCheck).mockResolvedValue(SIGNED_IN);
-    await waitFor(() => expect(syncFolderWithGithub).toHaveBeenCalledWith(PATH), { timeout: 4000 });
-    expect(await screen.findByText("Synced")).toBeVisible();
+    show(true);
+    expect(await screen.findByText("Paused")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Try again|Sign in/ })).toBeNull();
   });
 
-  it("stops a folder and signs out with one press each", async () => {
+  it("stops a folder with one press", async () => {
     folderIs({});
-    vi.mocked(githubSignOut).mockResolvedValue({ state: "signed_out" });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Stop syncing Journal" }));
     await waitFor(() => expect(connectFolderToGithub).toHaveBeenCalledWith(PATH, false));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-    await waitFor(() => expect(githubSignOut).toHaveBeenCalled());
   });
 
   it("says so in general words when a newer Wenlan gives a reason it does not know", async () => {

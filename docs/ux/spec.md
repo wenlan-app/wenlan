@@ -5799,13 +5799,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   work from the terminal: `wenlan github`. Before the first send it says what
   goes where and waits for the person's yes.
   原文：同 UX-SIGN-1 的選擇卡。
-- **UX-SIGN-7** `shipped` Settings › Sync shows each linked notes folder that
-  belongs to a GitHub repository as one line with one button. Connecting shows
-  one step at a time: what is sent and where, the short code once, picking the
-  repository on GitHub. A person who must sign in again is asked once, not on
-  every folder.
+- **UX-SIGN-7** `shipped` Settings › Account, the first section, shows the
+  library and each linked notes folder that belongs to a GitHub repository as
+  one line with one button. Connecting shows one step at a time: what is sent
+  and where, the short code once, making the repository if there is none,
+  picking it on GitHub. A person who must sign in again is asked once, not on
+  every line.
   原文：「text heavy and multi lines of isnt the design style I like」（2026-12-27 06:09Z）；選擇卡「Yes, plan the build」（2026-12-27 06:38Z，對象：sign-in 草圖 4）
-- **UX-SIGN-8** `planned` Once signed in, Wenlan shows the person's picture and
+- **UX-SIGN-8** `shipped` Once signed in, Wenlan shows the person's picture and
   name. Both are taken from GitHub at sign-in only, and kept on this computer.
   原文：「And I don't see like your integration with we sign in. And the avatar stuff.」（2026-12-27 16:30Z）
 - **UX-SIGN-9** `shipped` The whole library can live in a private GitHub
@@ -5816,6 +5817,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the library syncs. Edits on two computers come together, and signing out
   leaves every page here and on GitHub.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
+- **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
+  their library is and which computers they use, and never holds a page. On a
+  second computer, signing in finds the library waiting, and one button brings
+  it there. The person can sign another computer out from any of them, and
+  delete the account; pages stay on the computers and in GitHub. When the
+  account's service cannot be reached, signing in and syncing work as before.
+  Built, and off until the service is live.
+  原文：「But I do want the Wenlan account. Don't you understand? I mean Wenlan.」（2026-12-27 16:52Z）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）；「And that's use your like your feedback then.」（2026-12-27 17:35Z，對象：帳號草圖 8）
 
 ## History
 

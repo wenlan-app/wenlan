@@ -10,7 +10,7 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
     let now = client.library_on_github().await?;
     if let Some(folder) = &now.other_folder {
         bail!(
-            "your library already syncs through {}. Stop that first in Settings, under Sync",
+            "your library already syncs through {}. Stop that first in Settings, under Account",
             one_line(folder)
         );
     }
@@ -123,6 +123,7 @@ mod library_test {
             create: "https://github.com/new".into(),
             allow: ALLOW_PAGE.into(),
             library: None,
+            starting: false,
             other_folder: None,
             problem: Some(FolderSyncProblem::NotAllowed),
         };

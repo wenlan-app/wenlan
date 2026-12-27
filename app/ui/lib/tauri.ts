@@ -6277,6 +6277,10 @@ export interface FolderOnGithub {
 export interface GithubSignIn {
   state: "signed_out" | "waiting" | "signed_in" | "sign_in_again";
   login?: string;
+  /** The name the person gave on GitHub, if any. */
+  name?: string;
+  /** Their picture there, as a `data:` address. */
+  picture?: string;
   /** While waiting: the short code, and the GitHub page to type it on. */
   code?: string;
   open?: string;
@@ -6344,6 +6348,71 @@ export async function githubSignInCheck(): Promise<GithubSignIn> {
 /** Forget the sign-in on this computer. */
 export async function githubSignOut(): Promise<GithubSignIn> {
   return invoke("github_sign_out");
+}
+
+/** Where the library is kept on GitHub, and where it could be. */
+export interface LibraryOnGithub {
+  /** `owner/wenlan`, or the one the person's other computers use. */
+  suggested?: string;
+  /** GitHub's page that makes that repository, filled in. */
+  create: string;
+  /** GitHub's page where the person lets Wenlan use it. */
+  allow: string;
+  library?: GithubFolderStatus;
+  /** Bringing both sides together the first time, which can take minutes. */
+  starting?: boolean;
+  /** The folder the library syncs through instead. */
+  other_folder?: string;
+  /** Why the repository just asked for could not be used. */
+  problem?: GithubFolderProblem;
+}
+
+export async function libraryOnGithub(): Promise<LibraryOnGithub> {
+  return invoke("library_on_github");
+}
+
+/** Keep the library in this private repository. The first time can take
+ *  minutes, and goes on without anyone waiting for it. */
+export async function keepLibraryOnGithub(repository: string): Promise<LibraryOnGithub> {
+  return invoke("keep_library_on_github", { repository });
+}
+
+/** Look at the library's repository now. */
+export async function syncLibraryWithGithub(mayDelete: MayDelete = {}): Promise<LibraryOnGithub> {
+  return invoke("sync_library_with_github", { mayDelete });
+}
+
+/** One computer signed in to the person's Wenlan account. */
+export interface AccountComputer {
+  /** The id the library's folder knows it by too. */
+  id: string;
+  name: string;
+  here: boolean;
+  seen_at: number;
+}
+
+/** The person's Wenlan account, as it stood at the last look. */
+export interface WenlanAccount {
+  /** `off`: this Wenlan has no account service to ask. */
+  state: "off" | "signed_out" | "signed_in" | "removed_elsewhere";
+  sign_ins: { provider: string; login: string }[];
+  /** Where the library is, as `github:alex/wenlan`. */
+  library?: string;
+  computers: AccountComputer[];
+}
+
+export async function wenlanAccount(): Promise<WenlanAccount> {
+  return invoke("wenlan_account");
+}
+
+/** Sign another computer out. Its pages stay there. */
+export async function removeAccountComputer(id: string): Promise<WenlanAccount> {
+  return invoke("remove_account_computer", { id });
+}
+
+/** Delete what the account's service knows, and sign out here. */
+export async function deleteAccount(): Promise<WenlanAccount> {
+  return invoke("delete_account");
 }
 
 /** Restart the daemon so it moves the pages folder. Rejects with a typed restart error. */

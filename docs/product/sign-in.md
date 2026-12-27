@@ -21,8 +21,10 @@ same shape later.
 7. Signing out stops it on this computer and leaves every note and page where it is.
 8. All of it works from the terminal too.
 9. The library gets a repository of its own, never one that holds something else.
+10. Your Wenlan account knows how you sign in, where your library is and which
+    computers you use. It never holds a page.
 
-Rules in full: [UX-SIGN-1 to 9](../ux/spec.md#signing-in-to-sync).
+Rules in full: [UX-SIGN-1 to 10](../ux/spec.md#signing-in-to-sync).
 
 ## Examples
 
@@ -44,17 +46,21 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 12 | Alex takes a note with a password in it back out of the GitHub history | Wenlan does not send it again; it stops and says why | test `what_was_taken_back_on_github_is_not_sent_again` |
 | 13 | Alex types `wenlan github connect` in the folder | They sign in if needed, read what goes where, say yes, and the folder is the same on both sides | test `ux_sign_6_the_question_names_both_places_and_what_is_sent` |
 | 14 | An AI tool runs `wenlan github connect` | Refused; it can only see how the folders stand | test `ux_sign_6_an_ai_tool_cannot_connect_a_folder` |
-| 15 | Alex presses Connect beside `journal` in Settings › Sync | They see what goes where, type the code once, pick the repository on GitHub, and the line says Synced | test `ux_sign_7_connect_shows_one_step_at_a_time` |
+| 15 | Alex presses Connect beside `journal` in Settings › Account | They see what goes where, type the code once, pick the repository on GitHub, and the line says Synced | test `ux_sign_7_connect_shows_one_step_at_a_time` |
 | 16 | Alex keeps the library in `alex/wenlan` on the laptop, then on a new desktop | The desktop has every page and memory | test `ux_sign_9_the_library_is_there_on_the_second_computer` |
 | 17 | Alex edits the same page on both computers | Both edits are on both computers | test `ux_sign_9_edits_on_both_computers_come_together` |
 | 18 | Alex picks a public repository, or one with other files in it | Refused with why; nothing is sent | test `ux_sign_9_only_a_private_repository_of_its_own_is_used` |
 | 19 | Wenlan's copy of the repository is lost on one computer | Wenlan makes the copy again; nothing is deleted on GitHub | test `ux_sign_4_a_lost_copy_deletes_nothing_on_github` |
 | 20 | Alex deletes the repository and makes it again, to clear its history | Wenlan stops; `wenlan github library` starts again from what is there | test `ux_sign_9_a_repository_made_again_gets_the_library_once_the_person_says_so` |
 | 21 | The library already syncs through a folder in Google Drive | Refused until Alex stops that | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
+| 22 | Alex signs in from Settings and has no repository yet | They type the code, make `alex/wenlan` on GitHub, let Wenlan use it, and the library says Synced | test `ux_sign_1_signing_in_leads_to_the_library` |
+| 23 | Alex signs in on a new computer | It says the library is waiting; one button brings it there | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
+| 24 | Alex removes the old laptop from the desktop | The laptop is signed out and stops syncing; its pages stay | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
+| 25 | The account's service is down | GitHub sign-in and syncing go on | test `ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_offline` |
 
 ## Where it falls short today
 
-- A folder shows in Settings › Sync only once it is linked in Wenlan. From the
+- A folder shows in Settings › Account only once it is linked in Wenlan. From the
   terminal, connecting links it too.
 - When both sides changed more than 20 files, a settings file whose name starts
   with a dot, or a link to another file, or when a file on one side has the name
@@ -67,7 +73,9 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - With the library, only pages and memories come along, and not those of a Space
   or page you share on its own, nor a linked notes folder's. Rules, skills and
   settings stay on each computer, and so do the files you imported.
-- The library can be kept on GitHub from the terminal only.
+- The Wenlan account is built but its service is not live yet. Until it is, a new
+  computer offers `alex/wenlan` by name, and computers cannot be removed.
+- The library is kept in a repository with another name only from the terminal.
 - Taken back on GitHub (example 12), the person must bring the folder to it with
   Git before syncing goes on.
 - Git LFS, a repository inside the folder and submodules are not handled:

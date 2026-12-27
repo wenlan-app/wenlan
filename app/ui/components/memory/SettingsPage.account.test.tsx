@@ -19,6 +19,8 @@ vi.mock("../../lib/tauri", () => ({
   shareLibrary: vi.fn(),
   stopSharingLibrary: vi.fn(),
   setLibraryMainDevice: vi.fn(),
+  libraryOnGithub: vi.fn(() => Promise.resolve({ create: "", allow: "" })),
+  wenlanAccount: vi.fn(() => Promise.resolve({ state: "off", sign_ins: [], computers: [] })),
   listFoldersOnGithub: vi.fn(() => Promise.resolve([])),
   listLinkedVaults: vi.fn(() => Promise.resolve({ vaults: [] })),
   githubSignIn: vi.fn(() => Promise.resolve({ state: "signed_out" })),
@@ -28,26 +30,26 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <SettingsPage section="sync" onBack={() => {}} onImport={() => {}} />
+      <SettingsPage section="account" onBack={() => {}} onImport={() => {}} />
     </QueryClientProvider>,
   );
 }
 
-describe("Settings > Sync tab", () => {
+describe("Settings > Account", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
   });
 
-  it("shows the title and the sync row", async () => {
+  it("shows the title, the way to sign in, and the cloud folder", async () => {
     renderPage();
-    expect(within(screen.getByRole("banner")).getByRole("heading", { name: "Sync" })).toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).getByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(await screen.findByText("Sync to other computers and phone")).toBeInTheDocument();
   });
 
-  it("sits right after Connections in the sidebar", () => {
-    const ids = SETTINGS_GROUPS.map((g) => g.id);
-    expect(ids[ids.indexOf("agents") + 1]).toBe("sync");
-    render(<SettingsSidebar hidden={false} mode="labels" active="sync" onSelect={() => {}} />);
-    expect(screen.getByRole("button", { name: "Sync" })).toHaveAttribute("data-active", "true");
+  it("comes first in the sidebar", () => {
+    expect(SETTINGS_GROUPS[0].id).toBe("account");
+    render(<SettingsSidebar hidden={false} mode="labels" active="account" onSelect={() => {}} />);
+    expect(screen.getByRole("button", { name: "Account" })).toHaveAttribute("data-active", "true");
   });
 });

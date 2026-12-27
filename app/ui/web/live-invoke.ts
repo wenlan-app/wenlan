@@ -1458,6 +1458,12 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   github_sign_in_start: () => post("/api/github/sign-in/start", {}, AS_PERSON),
   github_sign_in_check: () => post("/api/github/sign-in/check", {}, AS_PERSON),
   github_sign_out: () => post("/api/github/sign-out", {}, AS_PERSON),
+  library_on_github: () => get("/api/library/github", AS_PERSON),
+  keep_library_on_github: (a) => post("/api/library/github", { repository: a?.repository }, AS_PERSON),
+  sync_library_with_github: (a) => post("/api/library/github/sync", { may_delete: a?.mayDelete }, AS_PERSON),
+  wenlan_account: () => get("/api/account", AS_PERSON),
+  remove_account_computer: (a) => del(`/api/account/computers/${encodeURIComponent(String(a?.id))}`, AS_PERSON),
+  delete_account: () => del("/api/account", AS_PERSON),
   // The browser preview cannot restart the daemon: the move waits for a restart by hand.
   restart_daemon_to_move_pages: async (): Promise<never> => {
     throw "daemon-restart:isolated";

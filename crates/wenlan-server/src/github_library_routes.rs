@@ -135,6 +135,7 @@ async fn answer(
             }),
             create: CREATE.into(),
             allow: ALLOW.into(),
+            starting: library.is_none() && STARTING.load(Ordering::SeqCst) > 0,
             library,
             other_folder: other_folder.map(|folder| folder.to_string_lossy().into_owned()),
             problem,
