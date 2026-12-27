@@ -65,11 +65,13 @@ jobs:
         run: |
           set -euo pipefail
           workflows="repos/$GITHUB_REPOSITORY/actions/workflows"
-          read -r id ended < <(gh api "$workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
+          newest="$(gh api "$workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
             --jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]" and .display_title != "CI without Macs")][0]
-              | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure")) | "\(.id) \(.updated_at)"') || true
+              | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure")) | "\(.id) \(.updated_at)"')"
+          read -r id ended <<<"$newest"
           if [ -z "${id:-}" ]; then echo "No nightly run has just ended."; exit 0; fi
-          reported="$(gh api "$workflows/main-red-alert.yml/runs?event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].created_at // ""')"
+          reported="$(gh api "$workflows/main-red-alert.yml/runs?event=workflow_dispatch&per_page=10" \
+            --jq '[.workflow_runs[] | select(.conclusion == null or .conclusion == "success")][0].created_at // ""')"
           if [[ "$reported" > "$ended" ]]; then echo "Run $id was reported at $reported."; exit 0; fi
           result="$(python3 scripts/ci_runner_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$id")"
           printf '%s\n' "$result"

@@ -72,7 +72,7 @@ jobs:
             RUN_ID="$DISPATCHED_RUN" RUN_ATTEMPT="$(field run_attempt)" RUN_URL="$(field html_url)"
             CONCLUSION="$(field conclusion)" HEAD_SHA="$(field head_sha)" RUN_TITLE="$(field display_title)"
             RUN_EVENT="$(field event)" RUN_CREATED="$(field created_at)"
-            if [ "$(field head_branch)" != main ] || { [ "$CONCLUSION" != success ] && [ "$CONCLUSION" != failure ]; }; then
+            if [ "$(field head_branch)" != main ] || [ "$RUN_EVENT" = pull_request ] || { [ "$CONCLUSION" != success ] && [ "$CONCLUSION" != failure ]; }; then
               echo "Run $RUN_ID says nothing about main."
               exit 0
             fi
