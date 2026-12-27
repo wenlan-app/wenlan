@@ -12,7 +12,6 @@ import { EverydayUse } from "../../onboarding/EverydayUse";
 import { useGettingStartedState } from "../../onboarding/useGettingStartedState";
 import AddSourceMenu from "../sources/AddSourceMenu";
 import { LinkedVaultAsk } from "../sources/LinkedVaultAsk";
-import { LinkedVaultKept } from "../sources/LinkedVaultKept";
 import { onStartIntent, peekStartIntent, takeStartIntent } from "../../onboarding/startIntent";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { SourceContainerLocation } from "../sources/SourceContainer";
@@ -217,7 +216,7 @@ export function PagesOverview({
       {/* A changed source shows on the pages that cite it, never on Home (UX-HOME-4). */}
       {onOpenNoteSuggestion && !team && !isTeamMemberMode() && <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} />}
       {/* Asks once, the day after a vault is linked, whether the AI may change its notes. */}
-      {example || team || isTeamMemberMode() ? null : <><LinkedVaultAsk /><LinkedVaultKept /></>}
+      {example || team || isTeamMemberMode() ? null : <LinkedVaultAsk />}
       {/* The open checklist carries the same offer as a step; one place at a time. */}
       {web || onboarding || team ? null : (
         <WritePagesLine

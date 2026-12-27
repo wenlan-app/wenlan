@@ -60,8 +60,8 @@ fn vault_lines(vault: &LinkedVaultEntry) -> String {
     }
     if let Some(waiting) = &vault.conflicts {
         out.push_str(&format!(
-            "Linked vault {}: Git left a conflict in {}, so nothing is copied from there until you settle it. \
-             Keep the text you want and delete the lines with <<<<<<<, ======= and >>>>>>>.\n  {}\n",
+            "Linked vault {}: Git left a conflict in {}, not copied either way until settled. \
+             Keep the text you want and delete the <<<<<<<, ======= and >>>>>>> lines.\n  {}\n",
             vault.folder,
             counted(waiting.notes.len(), "note", "notes"),
             waiting.notes.join(", ")
@@ -101,8 +101,8 @@ mod tests {
              Put the notes back in the folder, or delete the pages too.\n  Japan.md, Trips/Rome.md\n\
              Linked vault travel: kept 1 note whose page file is gone from Wenlan, because many, or all, went at once. \
              Edit a note in the folder to bring its page back, or delete the note too.\n  Oslo.md\n\
-             Linked vault travel: Git left a conflict in 1 note, so nothing is copied from there until you settle it. \
-             Keep the text you want and delete the lines with <<<<<<<, ======= and >>>>>>>.\n  Bern.md\n"
+             Linked vault travel: Git left a conflict in 1 note, not copied either way until settled. \
+             Keep the text you want and delete the <<<<<<<, ======= and >>>>>>> lines.\n  Bern.md\n"
         );
         assert_eq!(
             waiting_lines(&["/notes/a.md".into()]),

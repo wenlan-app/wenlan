@@ -970,7 +970,9 @@ async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
     let beside = page_model_leaves_sentences(&get_json("/api/config").await?);
     let key = in_chat_key(beside);
     if on {
-        println!("The pages these conversations check go to Anthropic or OpenAI.");
+        println!(
+            "The pages your Claude Code and Codex conversations check go to Anthropic or OpenAI."
+        );
     }
     let saved = put_json("/api/config", &serde_json::json!({ key: on })).await?;
     anyhow::ensure!(
@@ -1817,6 +1819,7 @@ mod in_chat_tests {
         let line = in_chat_line(&on, Some(waiting));
         assert!(line.contains("(1 decision and 2 pages to check)"), "{line}");
         assert!(line.contains("`wenlan steep in-chat off`"), "{line}");
+        assert!(line.contains("go to Anthropic or OpenAI"), "{line}");
         let busy = serde_json::json!({"state": "question", "decisions": 0, "pages": 2});
         assert!(in_chat_line(&on, Some(busy))
             .contains("(2 pages left, and a conversation is at it now)"));
@@ -1824,7 +1827,9 @@ mod in_chat_tests {
         assert!(in_chat_line(&on, Some(done)).contains("(nothing waits now)"));
         assert!(in_chat_line(&on, None).contains("(how much waits could not be counted)"));
         let off = serde_json::json!({"pages_in_chat": false});
-        assert!(in_chat_line(&off, None).contains("`wenlan steep in-chat on`"));
+        let line = in_chat_line(&off, None);
+        assert!(line.contains("`wenlan steep in-chat on`"), "{line}");
+        assert!(line.contains("go to Anthropic or OpenAI"), "{line}");
     }
 
     #[test]
