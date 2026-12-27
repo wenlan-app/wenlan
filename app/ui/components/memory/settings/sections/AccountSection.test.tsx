@@ -105,7 +105,7 @@ describe("Settings › Account", () => {
     expect(keepLibraryOnGithub).not.toHaveBeenCalled();
     vi.mocked(keepLibraryOnGithub).mockResolvedValue({ ...NOT_KEPT, problem: { why: "not_allowed" } });
     press("Continue");
-    expect(await screen.findByRole("heading", { name: "Make a place for it on GitHub" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Make a place on GitHub" })).toBeVisible();
     expect(keepLibraryOnGithub).toHaveBeenCalledWith("alex/wenlan");
     press("Open GitHub");
     expect(openExternal).toHaveBeenLastCalledWith(PAGES.create);
@@ -218,6 +218,11 @@ describe("Settings › Account", () => {
     press("Continue");
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("status")).not.toBeEmptyDOMElement());
     expect(screen.queryByText(/ls-remote/)).toBeNull();
+    now({ library: { ...NOT_KEPT, problem: { why: "keeps_failing", said: "git push: fatal: no space" } } });
+    press("Close");
+    expect(await screen.findByText("That didn't work. Try again.")).toBeVisible();
+    expect(screen.queryByText(/git push/)).toBeNull();
+    press("Keep it in GitHub");
     // GitHub ended the sign-in meanwhile: a new code, and no riddle.
     vi.mocked(githubSignIn).mockResolvedValue({ ...SIGNED_IN, state: "sign_in_again" });
     vi.mocked(githubSignInCheck).mockResolvedValue(WAITING);
@@ -232,7 +237,7 @@ describe("Settings › Account", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Keep it in GitHub" }));
     vi.mocked(keepLibraryOnGithub).mockResolvedValueOnce({ ...NOT_KEPT, problem: { why: "not_allowed" } });
     press("Continue");
-    await screen.findByRole("heading", { name: "Make a place for it on GitHub" });
+    await screen.findByRole("heading", { name: "Make a place on GitHub" });
     vi.mocked(openExternal).mockRejectedValueOnce(new Error("no browser"));
     press("Open GitHub");
     expect(await screen.findByText(/github\.com\/new\?name=wenlan/)).toBeVisible();

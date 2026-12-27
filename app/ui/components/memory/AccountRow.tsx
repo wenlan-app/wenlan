@@ -35,6 +35,7 @@ export function AccountRow({ compact, onOpenSettings }: {
 
   const closed = () => {
     setSigningIn(false);
+    void queryClient.invalidateQueries({ queryKey: GITHUB_SIGN_IN_KEY });
     if (queryClient.getQueryData<GithubSignIn>(GITHUB_SIGN_IN_KEY)?.state === "signed_in") onOpenSettings("account");
   };
   const who = signIn.data;

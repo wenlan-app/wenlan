@@ -22,7 +22,7 @@ import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { AccountPicture } from "./AccountPicture";
 import { Computers } from "./Computers";
-import { GITHUB_SIGN_IN_KEY } from "./githubDialog";
+import { GITHUB_SIGN_IN_KEY, unreachable } from "./githubDialog";
 import GithubFolders from "./GithubFolders";
 import { GithubMark } from "./GithubMark";
 import { GithubRow, GithubState, why } from "./GithubRow";
@@ -61,6 +61,9 @@ export default function AccountSection() {
   const again = isKnown(who) && !signedIn;
   useCodeTypedLater(who, box !== null);
   const kept = library.data?.library;
+  /** Why the last try ended without the library there. It was one try, so
+   *  nothing "keeps" failing. */
+  const ended = library.data?.problem ?? null;
   const starting = library.data?.starting === true && !kept;
   const paused = who !== undefined && !signedIn;
 
@@ -162,7 +165,8 @@ export default function AccountSection() {
               title={t("account.keepInGithub")}
               description={library.data.suggested ?? ""}
               controlLayout="inline"
-              warning={library.data.problem ? why(library.data.problem, t, true) : null}
+              warning={ended && (ended.why !== "keeps_failing" ? why(ended, t, true)
+                : t(unreachable(ended.said ?? "") ? "githubFolder.unreachable" : "githubFolder.failed"))}
               control={(
                 <Button variant="secondary" size="sm" onClick={() => open("library")} aria-label={t("account.keepInGithub")}>
                   <GithubMark size={14} />

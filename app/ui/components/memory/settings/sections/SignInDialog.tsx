@@ -62,7 +62,7 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
     const timer = window.setTimeout(() => setPatient(false), ACCOUNT_ANSWERS_IN_MS);
     return () => window.clearTimeout(timer);
   }, [step]);
-  const asking = patient && (account.isPending || account.data?.state === "signed_out");
+  const asking = patient && (account.isPending || account.data?.state === "signed_out" || account.data?.state === "removed_elsewhere");
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -192,7 +192,7 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
       repository,
       lock: true,
       line: t("githubFolder.allowHint"),
-      status: failed ?? (syncing ? t("account.canClose") : pageLine(page, t)),
+      status: failed ?? code.failed ?? (syncing ? t("account.canClose") : pageLine(page, t)),
       children: (
         <>
           <button

@@ -29,7 +29,7 @@ export const LOOK_EVERY_MS = 5_000;
 export const TRANSFERS_AFTER_MS = 3_000;
 
 /** The daemon's `GithubError::TryLater`: only trying again can help. */
-const unreachable = (said: string) => said.startsWith("GitHub did not answer");
+export const unreachable = (said: string) => said.startsWith("GitHub did not answer");
 
 /** What to say when a step failed; the daemon says best what is wrong here. */
 export function words(error: unknown, t: TFunction): string {
