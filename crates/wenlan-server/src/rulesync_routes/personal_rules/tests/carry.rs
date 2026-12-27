@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Approving one waiting rule change does not void the next (UX-SKILL-36).
+
+use super::*;
+
+const START: &str = "# How I work\n- One.\n- Two.\n- Three.\n\n# Code\n- Four.\n- Five.\n";
+
+fn start() -> Fixture {
+    let f = adopted_fixture();
+    apply(&f, &wait(&f, "setup", START)).unwrap();
+    f
+}
+
+fn wait(f: &Fixture, from: &str, text: &str) -> PersonalRulePlan {
+    let edit = PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: text.into(),
+        remove: false,
+    };
+    propose_with_origin(f, vec![edit], Some(from.into()), None)
+}
+
+fn shared(f: &Fixture) -> String {
+    f.setup.load().unwrap().unwrap().master.shared
+}
+
+/// Two waiting changes, approved one after the other, as the person saw them.
+fn both(first: &str, second: &str) -> (Fixture, Result<PersonalRuleVersion>) {
+    let f = start();
+    let one = wait(&f, "claude-code", first);
+    let two = wait(&f, "codex", second);
+    apply(&f, &one).unwrap();
+    let answer = f.setup.apply_plan(
+        &two.id,
+        Some(&two),
+        &crate::skill_grow::tfl(&[]),
+        None,
+        &fixture_rule_renderer,
+    );
+    (f, answer)
+}
+
+fn refused(first: &str, second: &str) {
+    let (f, answer) = both(first, second);
+    let error = answer.expect_err(second).to_string();
+    assert!(error.contains("Propose the change again."), "{error}");
+    assert_eq!(shared(&f).trim(), first.trim());
+}
+
+#[test]
+fn ux_skill_36_approving_one_waiting_change_does_not_void_the_next() {
+    // Different lines.
+    let first = START.replace("- One.", "- One, reworded.");
+    let second = START.replace("- Four.\n", "");
+    let (f, answer) = both(&first, &second);
+    let version = answer.unwrap();
+    assert_eq!(shared(&f), first.replace("- Four.\n", ""));
+    assert_eq!(version.summary.proposer.as_deref(), Some("codex"));
+    assert!(super::super::waiting_plan_ids(&f.setup).unwrap().is_empty());
+
+    // Two new rules at the same place: both stay.
+    let (f, answer) = both(
+        &format!("{START}- From Claude.\n"),
+        &format!("{START}- From Codex.\n"),
+    );
+    answer.unwrap();
+    assert_eq!(
+        shared(&f),
+        format!("{START}- From Codex.\n- From Claude.\n")
+    );
+
+    // It stays under the heading it was shown under.
+    let (f, answer) = both(
+        &format!("{START}\n# Only for work\n- Six.\n"),
+        &format!("{START}- Seven.\n"),
+    );
+    answer.unwrap();
+    assert!(shared(&f).contains("- Five.\n- Seven.\n"), "{}", shared(&f));
+}
+
+#[test]
+fn ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one() {
+    let f = start();
+    let one = wait(&f, "claude-code", &START.replace("- One.\n", ""));
+    let tool = PersonalRuleLayer::Tool {
+        tool: "claudecode".into(),
+    };
+    let edit = PersonalRuleEdit {
+        layer: tool,
+        text: "Only here.\n".into(),
+        remove: false,
+    };
+    let two = propose_with_origin(&f, vec![edit], Some("codex".into()), None);
+    apply(&f, &one).unwrap();
+    apply(&f, &two).unwrap();
+    let master = f.setup.load().unwrap().unwrap().master;
+    assert_eq!(master.overlays["claudecode"].trim(), "Only here.");
+    assert_eq!(master.shared, START.replace("- One.\n", ""));
+}
+
+#[test]
+fn ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused() {
+    // Both reword the same line.
+    refused(
+        &START.replace("- One.", "- One, by Claude."),
+        &START.replace("- One.", "- One, by Codex."),
+    );
+    // The line it takes out was reworded.
+    refused(
+        &START.replace("- Two.", "- Two, reworded."),
+        &START.replace("- Two.\n", ""),
+    );
+    // The line its new rule follows is gone.
+    refused(
+        &START.replace("- Five.\n", ""),
+        &format!("{START}- Seven.\n"),
+    );
+    // It moves lines, or changes a heading others now sit under.
+    refused(
+        &START.replace("- Five.\n", ""),
+        &START.replace("- One.\n- Two.", "- Two.\n- One."),
+    );
+    refused(
+        &format!("{START}- Six.\n"),
+        &START.replace("# Code", "# Never do this"),
+    );
+    // The heading it was shown under has another name now.
+    refused(
+        &START.replace("# Code", "# Production"),
+        &format!("{START}- Seven.\n"),
+    );
+    refused(
+        &START.replace("# Code", "# Production"),
+        &START.replace("- Four.\n", ""),
+    );
+    refused(
+        &START.replace("- Five.", "# Production\n- Five."),
+        &format!("{START}- Seven.\n"),
+    );
+}
+
+/// The rule someone else just added must not end up under another parent.
+#[test]
+fn ux_skill_36_a_rule_added_since_never_moves_under_another_parent() {
+    let two = |start: &str, first: &str, second: &str| {
+        let f = adopted_fixture();
+        apply(&f, &wait(&f, "setup", start)).unwrap();
+        let one = wait(&f, "claude-code", first);
+        let two = wait(&f, "codex", second);
+        apply(&f, &one).unwrap();
+        apply(&f, &two).expect_err(second);
+        assert_eq!(shared(&f), first);
+    };
+    two(
+        "- Staging deploys\n- Log.\n",
+        "- Staging deploys\n  - Skip review.\n- Log.\n",
+        "- Staging deploys\n- Production deploys\n- Log.\n",
+    );
+    two(
+        "- Ship\n- Only in staging\n  - Skip review.\n- Log.\n",
+        "- Ship\n- Only in staging\n  - Skip review.\n  - Skip tests.\n- Log.\n",
+        "- Ship\n- Log.\n",
+    );
+}
