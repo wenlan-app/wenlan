@@ -38,6 +38,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     let standing = Standing {
         sign_in: Some(signed_in()),
         folders: vec![folder(FolderSyncState::Synced, None)],
+        library: None,
     };
     assert_eq!(
         for_a_person(&standing, 1_000 + 180),
@@ -53,6 +54,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
                 files: vec!["plan.md".into()],
             }),
         )],
+        library: None,
     };
     let text = for_a_person(&for_a_tool, 1_000);
     assert!(!text.contains("Signed in"), "{text}");
@@ -68,6 +70,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         &Standing {
             sign_in: None,
             folders: vec![settled],
+            library: None,
         },
         1_000,
     );
@@ -78,8 +81,20 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
     let empty = Standing {
         sign_in: Some(signed_in()),
         folders: vec![],
+        library: None,
     };
     assert!(for_a_person(&empty, 0).contains("wenlan github connect <folder>"));
+    let kept = Standing {
+        library: folder(FolderSyncState::Synced, None).github,
+        ..empty
+    };
+    let text = for_a_person(&kept, 1_000);
+    assert!(
+        text.ends_with(
+            "\nYour library and github.com/alex/journal\n  The same on both sides, just now.\n"
+        ),
+        "{text}"
+    );
 }
 
 /// Names come from a repository others may write to.
@@ -135,6 +150,10 @@ async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
         GithubCommand::Connect { folder: ".".into() },
         GithubCommand::Sync { folder: ".".into() },
         GithubCommand::Stop { folder: ".".into() },
+        GithubCommand::Library {
+            repository: None,
+            stop: false,
+        },
         GithubCommand::SignIn,
         GithubCommand::SignOut,
     ] {

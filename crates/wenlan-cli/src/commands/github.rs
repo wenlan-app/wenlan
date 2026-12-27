@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan github`: sign in to GitHub, and keep a notes folder the same as
-//! its private repository there. The daemon does the work; what changes
+//! `wenlan github`: sign in to GitHub, and keep a notes folder or the whole
+//! library the same as a private repository there. The daemon does the work; what changes
 //! something here is asked of the person in their own terminal.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+mod library;
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -44,9 +46,19 @@ pub enum GithubCommand {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Keep your whole library in a private GitHub repository of its own, so
+    /// your other computers have it too. Signs in first when needed; run again
+    /// to bring both sides together now.
+    Library {
+        /// `owner/name`; `<you>/wenlan` when left out.
+        repository: Option<String>,
+        /// Stop on this computer. The pages stay here and on GitHub.
+        #[arg(long, conflicts_with = "repository")]
+        stop: bool,
+    },
     /// Sign in to GitHub with a short code.
     SignIn,
-    /// Sign out on this computer. The notes stay on both sides.
+    /// Sign out on this computer. The notes and pages stay on both sides.
     SignOut,
 }
 
@@ -78,6 +90,14 @@ pub async fn run(
             );
             Ok(())
         }
+        GithubCommand::Library { repository, stop } => {
+            only_the_person(client, THE_PERSONS, "wenlan github library")?;
+            if stop {
+                library::stop(client).await
+            } else {
+                library::keep(client, repository).await
+            }
+        }
         GithubCommand::SignIn => {
             only_the_person(client, THE_PERSONS, "wenlan github sign-in")?;
             let before = client.github_sign_in().await?;
@@ -92,7 +112,7 @@ pub async fn run(
             only_the_person(client, THE_PERSONS, "wenlan github sign-out")?;
             client.github_sign_out().await?;
             println!(
-                "Signed out. Your notes stay here and on GitHub. To end Wenlan's access there \
+                "Signed out. Your notes and pages stay here and on GitHub. To end Wenlan's access there \
                  too, remove it at https://github.com/settings/installations"
             );
             Ok(())
@@ -106,17 +126,25 @@ struct Standing {
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in: Option<GithubSignInStatus>,
     folders: Vec<LinkedVaultEntry>,
+    /// The library's repository; only the person sees it too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library: Option<FolderSyncStatus>,
 }
 
 async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
-    let sign_in = if client.runs_for_an_ai_tool() {
-        None
+    let (sign_in, library) = if client.runs_for_an_ai_tool() {
+        (None, None)
     } else {
-        Some(without_the_code(client.github_sign_in().await?))
+        let sign_in = without_the_code(client.github_sign_in().await?);
+        (Some(sign_in), client.library_on_github().await?.library)
     };
     let mut folders = client.linked_vaults().await?.vaults;
     folders.retain(|link| link.github.is_some());
-    let standing = Standing { sign_in, folders };
+    let standing = Standing {
+        sign_in,
+        folders,
+        library,
+    };
     if quiet {
         return Ok(());
     }
@@ -148,6 +176,13 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
         out.push_str(&who(sign_in));
         out.push('\n');
     }
+    if let Some(library) = &standing.library {
+        out.push_str(&format!(
+            "\nYour library and github.com/{}\n  {}\n",
+            one_line(&library.repository),
+            stands(library, now)
+        ));
+    }
     for link in &standing.folders {
         if let Some(github) = &link.github {
             out.push_str(&format!(
@@ -158,10 +193,10 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
             ));
         }
     }
-    if standing.folders.is_empty() {
+    if standing.folders.is_empty() && standing.library.is_none() {
         out.push_str(
-            "No folder is connected. `wenlan github connect <folder>` keeps one the same as its \
-             private repository.\n",
+            "Nothing is kept on GitHub yet. `wenlan github library` keeps your whole library in a \
+             private repository, and `wenlan github connect <folder>` one notes folder.\n",
         );
     }
     out
@@ -263,7 +298,8 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
             let place = if *on_github { "on GitHub" } else { "here" };
             format!(
                 "{count} files are gone {place} at once, so none is deleted on the other side. \
-                 `wenlan github sync` asks what you want."
+                 `wenlan github sync` asks what you want, and `wenlan github library` does for \
+                 your library."
             )
         }
         BothChanged { files } => format!(
@@ -308,6 +344,16 @@ async fn sign_in(client: &WenlanClient) -> Result<GithubSignInStatus> {
     }
 }
 
+/// Sign in when needed, and say who that is.
+async fn signed_in(client: &WenlanClient) -> Result<()> {
+    let mut status = client.github_sign_in().await?;
+    if status.state != GithubSignInState::SignedIn {
+        status = sign_in(client).await?;
+    }
+    println!("{}\n", who(&status));
+    Ok(())
+}
+
 async fn connect(client: &WenlanClient, folder: &Path) -> Result<()> {
     let path = full_path(folder)?;
     let shown = one_line(&path);
@@ -319,11 +365,7 @@ async fn connect(client: &WenlanClient, folder: &Path) -> Result<()> {
                  then run this again"
             )
         })?;
-    let mut signed_in = client.github_sign_in().await?;
-    if signed_in.state != GithubSignInState::SignedIn {
-        signed_in = sign_in(client).await?;
-    }
-    println!("{}\n", who(&signed_in));
+    signed_in(client).await?;
     let links = client.linked_vaults().await?.vaults;
     let link = entry(&links, &path);
     let question = question(&shown, &repository, link.is_none());
@@ -390,25 +432,32 @@ async fn sync(client: &WenlanClient, folder: &Path) -> Result<()> {
 
 /// Look at the folder now, and settle what one answer can settle.
 async fn look(client: &WenlanClient, path: &str) -> Result<()> {
+    look_with(|may_delete| async move {
+        let answer = client.sync_folder_with_github(path, may_delete).await?;
+        standing_of(&answer, path)
+    })
+    .await
+}
+
+async fn look_with<F>(bring_together: impl Fn(MayDelete) -> F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<FolderSyncStatus>>,
+{
     println!("Looking at both sides.");
     let mut may_delete = MayDelete::default();
     loop {
-        let answer = client.sync_folder_with_github(path, may_delete).await?;
-        let github = standing_of(&answer, path)?;
+        let github = bring_together(may_delete).await?;
         println!("{}", stands(&github, chrono::Utc::now().timestamp()));
         match &github.problem {
             Some(FolderSyncProblem::NotAllowed) => {
-                print!("Pick just this repository there, then press Enter here. ");
-                std::io::stdout().flush()?;
-                let mut line = String::new();
-                if std::io::stdin().lock().read_line(&mut line)? == 0 {
+                if !waits_for_enter("Pick just this repository there, then press Enter here. ")? {
                     return Ok(());
                 }
             }
             Some(FolderSyncProblem::ManyGone { count, on_github }) => {
                 // More can go while this waits: then it asks again.
                 let (place, yes) = if *on_github {
-                    ("in this folder", &mut may_delete.in_folder)
+                    ("here", &mut may_delete.in_folder)
                 } else {
                     ("on GitHub", &mut may_delete.on_github)
                 };
@@ -421,6 +470,13 @@ async fn look(client: &WenlanClient, path: &str) -> Result<()> {
             _ => return Ok(()),
         }
     }
+}
+
+/// Whether the person pressed Enter, and did not end the input.
+fn waits_for_enter(say: &str) -> Result<bool> {
+    print!("{say}");
+    std::io::stdout().flush()?;
+    Ok(std::io::stdin().lock().read_line(&mut String::new())? > 0)
 }
 
 fn ask(question: &str) -> Result<bool> {

@@ -892,6 +892,39 @@ impl WenlanClient {
             .await
     }
 
+    /// GET /api/library/github: whether the library is kept on GitHub.
+    pub async fn library_on_github(&self) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
+        self.get_local_as_person("/api/library/github").await
+    }
+
+    /// POST /api/library/github: keep the library in this repository. The
+    /// first time can take as long as sending all of it.
+    pub async fn keep_library_on_github(
+        &self,
+        repository: &str,
+    ) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
+        let request = wenlan_types::github_folder::ConnectLibraryRequest {
+            repository: Some(repository.to_owned()),
+        };
+        self.post_json_as_person("/api/library/github", &request, None, true)
+            .await
+    }
+
+    /// POST /api/library/github/sync: bring both sides together now.
+    pub async fn sync_library_with_github(
+        &self,
+        may_delete: wenlan_types::github_folder::MayDelete,
+    ) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
+        let request = wenlan_types::github_folder::SyncLibraryRequest { may_delete };
+        self.post_json_as_person("/api/library/github/sync", &request, None, true)
+            .await
+    }
+
+    /// DELETE /api/library/shared: stop syncing the library from here.
+    pub async fn stop_syncing_library(&self) -> Result<()> {
+        self.delete_ok("/api/library/shared").await
+    }
+
     /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
     pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
         self.get_json("/api/linked-vaults", true).await
