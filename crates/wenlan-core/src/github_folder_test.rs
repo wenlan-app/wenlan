@@ -107,6 +107,7 @@ impl World {
         Computer {
             folder: Folder {
                 path,
+                holds: Holds::Notes,
                 repository: SLUG.into(),
                 may_delete: MayDelete::default(),
             },

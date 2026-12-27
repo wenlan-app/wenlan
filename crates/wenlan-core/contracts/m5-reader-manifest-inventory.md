@@ -615,6 +615,9 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | linked folders that belong to a GitHub repository, and its name; no page text |
 | `POST` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
 | `POST` | `/api/linked-vaults/github/sync` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
+| `GET` | `/api/library/github` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
+| `POST` | `/api/library/github` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
+| `POST` | `/api/library/github/sync` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
 | `GET` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |
 | `POST` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint_submission` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |
 | `POST` | `/api/llm/test` | main | no | not_applicable | `none` | — | no prose fields |

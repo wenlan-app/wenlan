@@ -133,10 +133,11 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
 }
 
 /// Whoever types the code decides which account signs in, and an AI tool that
-/// does not say it is one can read this.
+/// does not say it is one can read this. The picture is of no use in text.
 fn without_the_code(status: GithubSignInStatus) -> GithubSignInStatus {
     GithubSignInStatus {
         code: None,
+        picture: None,
         ..status
     }
 }
@@ -250,6 +251,9 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
         TakenBackOnGithub => "Commits were taken back on GitHub, and Wenlan does not send them \
                               again. Bring the folder to what GitHub has, or push it, with Git."
             .into(),
+        HoldsOtherFiles => {
+            "This repository holds other files. Your library needs an empty one of its own.".into()
+        }
         NotSupported => {
             "The folder uses Git LFS, a repository inside it or another part of Git that Wenlan \
              does not handle."

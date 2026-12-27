@@ -33,6 +33,7 @@ pub mod file_bytes;
 pub mod files_mirror;
 pub mod folder_check_routes;
 pub mod github_folder_routes;
+pub mod github_library_routes;
 pub mod github_sign_in_routes;
 mod host_activity;
 pub mod icon_supervisor;

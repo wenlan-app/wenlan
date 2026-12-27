@@ -40,6 +40,8 @@ use wenlan_types::github_folder::{FolderSyncProblem, MayDelete};
 use crate::github_sign_in::{GithubError, GithubSignIn, Lease, RepositoryAccess};
 use crate::repo_wiki;
 
+pub mod library;
+
 /// What a fetch brought, before it is looked at.
 const FETCHED: &str = "refs/wenlan/fetched";
 /// The folder's state that is being sent, until the folder is moved to it.
@@ -77,10 +79,23 @@ const NAMES: usize = 20;
 /// Holds the token for Git, so it is in no command line and no file.
 const TOKEN_ENV: &str = "WENLAN_GITHUB_TOKEN";
 
+/// Whose files a folder holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// The person's notes: no version of one is ever dropped.
+    Notes,
+    /// The library as Wenlan writes it, in a folder of Wenlan's own
+    /// ([`library`]). Each version of a page is a file of its
+    /// own that never changes, and the few other files are made again from
+    /// the library. So where both sides changed one, GitHub's stays.
+    Library,
+}
+
 /// A connected folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub path: PathBuf,
+    pub holds: Holds,
     /// `owner/name` on GitHub, as it was when the person connected it.
     pub repository: String,
     /// What the person said may go although it is many.
@@ -365,6 +380,7 @@ fn also_folders<'a>(files: &BTreeSet<&'a str>) -> Vec<&'a str> {
 /// The person's folder, found fit to sync.
 struct Here {
     dir: PathBuf,
+    holds: Holds,
     git_dir: PathBuf,
     /// `refs/heads/main`, here and on GitHub.
     branch: String,
@@ -460,6 +476,7 @@ impl Here {
         let id = &hex::encode(Sha256::digest(key))[..16];
         let here = Self {
             dir,
+            holds: folder.holds,
             git_dir,
             theirs: format!("refs/wenlan/github/{id}"),
             sent: format!("{SENT}/{id}"),
@@ -627,7 +644,10 @@ impl Here {
         // file, which would be taken for both.
         self.names_fit(&head)?;
         let tracked = self.notes_in(&head)?;
-        let gone = |changes: &[Change]| changes.iter().filter(|c| c.status == 'D').count();
+        let gone = |changes: &[Change]| {
+            let gone = |c: &&Change| c.status == 'D' && self.counts(&c.path);
+            changes.iter().filter(gone).count()
+        };
         let too_many = |gone: usize, agreed: usize| {
             gone > agreed
                 && ((gone > MANY_GONE && gone as f64 >= tracked as f64 * MANY_GONE_SHARE)
@@ -681,11 +701,14 @@ impl Here {
             done: Done {
                 sent,
                 received: received.len(),
-                kept: names(
-                    all.iter()
-                        .map(String::as_str)
-                        .filter(|name| is_beside_the_first(name, &all)),
-                ),
+                kept: match self.holds {
+                    Holds::Library => Vec::new(),
+                    Holds::Notes => names(
+                        all.iter()
+                            .map(String::as_str)
+                            .filter(|name| is_beside_the_first(name, &all)),
+                    ),
+                },
             },
         })
     }
@@ -935,11 +958,13 @@ impl Here {
                 }
                 .into());
             }
-            let still_writing = file.modified().is_ok_and(|at| {
-                now.duration_since(at)
-                    .unwrap_or_else(|ahead| ahead.duration())
-                    < SETTLE
-            });
+            // Wenlan puts a file of the library there in one step.
+            let still_writing = self.holds == Holds::Notes
+                && file.modified().is_ok_and(|at| {
+                    now.duration_since(at)
+                        .unwrap_or_else(|ahead| ahead.duration())
+                        < SETTLE
+                });
             if still_writing {
                 return Err(End::Busy((*path).to_owned()));
             }
@@ -1052,6 +1077,16 @@ impl Here {
     /// use under another name, no room for a second name, or so many files
     /// that something else is wrong.
     fn keep_both(&self, both: &[Both], ours: &str, theirs: &str) -> Result<Option<String>, End> {
+        if self.holds == Holds::Library {
+            let mut lines = String::new();
+            for both in both {
+                lines.push_str(&format!("0 {}\t{}\0", "0".repeat(40), both.path));
+                if let Some((mode, content)) = both.theirs {
+                    lines.push_str(&format!("{mode} {content} 0\t{}\0", both.path));
+                }
+            }
+            return Ok(Some(lines));
+        }
         let is_plain = |version: &Option<(&str, &str)>| {
             version.is_none_or(|(mode, _)| mode.starts_with("100"))
         };
@@ -1132,10 +1167,21 @@ impl Here {
             .collect())
     }
 
-    /// How many files it holds that are not the folder's settings.
+    /// Whether this file going counts towards too many: not a folder's
+    /// settings, and not what Wenlan makes again from the library.
+    fn counts(&self, name: &str) -> bool {
+        match self.holds {
+            Holds::Notes => !is_dotted(name),
+            Holds::Library => name
+                .strip_prefix(library::SYNC_DATA)
+                .is_some_and(|rest| rest.starts_with('/')),
+        }
+    }
+
+    /// How many files it holds that count.
     fn notes_in(&self, commit: &str) -> Result<usize, End> {
         let names = self.names_of(commit)?;
-        Ok(names.iter().filter(|name| !is_dotted(name)).count())
+        Ok(names.iter().filter(|name| self.counts(name)).count())
     }
 
     /// On a disk that takes `Note.md` and `note.md` for one, no commit may

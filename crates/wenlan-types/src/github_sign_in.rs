@@ -36,6 +36,12 @@ pub struct GithubSignInStatus {
     /// The GitHub name signed in with, also while it must sign in again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
+    /// The name the person gave on GitHub, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Their picture there, as a `data:` address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// While waiting: the short code to type on GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,

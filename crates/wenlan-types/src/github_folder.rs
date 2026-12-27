@@ -21,6 +21,8 @@ pub enum FolderSyncProblem {
     NotAllowed,
     /// The repository has another name or owner now.
     Moved,
+    /// The repository for the library holds something else.
+    HoldsOtherFiles,
     /// The person must sign in to GitHub again.
     SignInAgain,
     /// A merge, a rebase or the like is open in the folder.
@@ -126,4 +128,43 @@ pub struct SyncFolderRequest {
 pub struct MayDelete {
     pub in_folder: usize,
     pub on_github: usize,
+}
+
+/// The answer of every `/api/library/github` route: the person's library in a
+/// private repository of their own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryOnGithub {
+    /// The name Wenlan suggests, `owner/wenlan`, once signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<String>,
+    /// GitHub's page that makes that repository, filled in.
+    pub create: String,
+    /// GitHub's page where the person lets Wenlan use the repository.
+    pub allow: String,
+    /// Where the library stands, once it is kept on GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<FolderSyncStatus>,
+    /// The folder the library syncs through instead, such as one in Google
+    /// Drive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_folder: Option<String>,
+    /// Why the repository just asked for could not be used. Nothing changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<FolderSyncProblem>,
+}
+
+/// `POST /api/library/github`: keep the library in this repository.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectLibraryRequest {
+    /// `owner/name` on GitHub; the suggested one when left out.
+    pub repository: Option<String>,
+}
+
+/// `POST /api/library/github/sync`: bring both sides together now.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncLibraryRequest {
+    /// Counts for this one time.
+    pub may_delete: MayDelete,
 }

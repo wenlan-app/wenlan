@@ -50,6 +50,7 @@ impl FakeGithub {
             device_code: format!("{}/device", self.base),
             token: format!("{}/token", self.base),
             api: format!("{}/api", self.base),
+            pictures: format!("{}/pictures/", self.base),
         }
     }
 
@@ -118,10 +119,14 @@ fn answer(mut stream: std::net::TcpStream, script: &Mutex<Script>) {
         (next, slow)
     };
     std::thread::sleep(slow);
-    let body = body.to_string();
+    // `{"kind": …, "bytes": …}` stands for a file of that kind.
+    let (kind, body) = match (body["kind"].as_str(), body["bytes"].as_str()) {
+        (Some(kind), Some(bytes)) => (kind.to_owned(), bytes.to_owned()),
+        _ => ("application/json".to_owned(), body.to_string()),
+    };
     let _ = write!(
         stream,
-        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\nlocation: http://127.0.0.1:9/\r\n\
+        "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\nlocation: http://127.0.0.1:9/\r\n\
          content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
@@ -214,6 +219,52 @@ async fn ux_sign_1_a_short_code_becomes_a_sign_in() {
     let again = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
     assert_eq!(again.status().login.as_deref(), Some("alex"));
     assert_eq!(again.lease().await.unwrap().token(), "ghu_access1");
+}
+
+#[tokio::test]
+async fn ux_sign_8_the_name_and_picture_come_with_the_sign_in() {
+    let signs_in = |user: Value, picture: (u16, Value)| async move {
+        let fake = github(vec![tokens(1, 28_800)]);
+        let mut user = user;
+        if let Some(at) = user["avatar_url"].as_str() {
+            user["avatar_url"] = json!(at.replace("PICTURES/", &fake.urls().pictures));
+        }
+        fake.on("GET /api/user", vec![(200, user)])
+            .on("GET /pictures/7?v=4&s=96", vec![picture]);
+        let dir = tempfile::tempdir().unwrap();
+        let sign_in = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
+        sign_in.start().await.unwrap();
+        let status = sign_in.check().await.unwrap();
+        assert_eq!(status.state, GithubSignInState::SignedIn);
+        let again = GithubSignIn::open(dir.path(), fake.urls()).unwrap();
+        assert_eq!(again.status(), status, "kept across a restart");
+        sign_in.sign_out().unwrap();
+        assert_eq!(sign_in.status().picture, None);
+        (status, fake)
+    };
+    let alex = json!({"login": "alex", "name": " Alex Doe ", "avatar_url": "PICTURES/7?v=4"});
+    let picture = |kind: &str, bytes: &str| (200, json!({"kind": kind, "bytes": bytes}));
+
+    let (status, fake) = signs_in(alex.clone(), picture("image/png", "small")).await;
+    assert_eq!(status.name.as_deref(), Some("Alex Doe"));
+    assert_eq!(
+        status.picture.as_deref(),
+        Some("data:image/png;base64,c21hbGw=")
+    );
+    // The token goes to no one but GitHub's API.
+    let asked = fake.seen("GET /pictures/7?v=4&s=96");
+    assert!(asked.len() == 1 && !asked[0].all.contains("ghu_"));
+
+    // Without a usable picture the person is signed in all the same.
+    let elsewhere = json!({"login": "alex", "avatar_url": "https://evil.example/7?v=4"});
+    for (user, answer) in [
+        (alex.clone(), picture("image/svg+xml", "<svg/>")),
+        (alex.clone(), picture("image/png", &"x".repeat(200_000))),
+        (alex, (404, json!({"kind": "image/png", "bytes": "none"}))),
+        (elsewhere, picture("image/png", "small")),
+    ] {
+        assert_eq!(signs_in(user, answer).await.0.picture, None);
+    }
 }
 
 #[tokio::test]

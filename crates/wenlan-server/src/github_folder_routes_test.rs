@@ -17,7 +17,12 @@ async fn ask(path: &str, body: Value, agent: Option<&str>) -> (StatusCode, Value
     send("POST", path, body, agent).await
 }
 
-async fn send(method: &str, path: &str, body: Value, agent: Option<&str>) -> (StatusCode, Value) {
+pub(crate) async fn send(
+    method: &str,
+    path: &str,
+    body: Value,
+    agent: Option<&str>,
+) -> (StatusCode, Value) {
     let mut request = HttpRequest::builder()
         .method(method)
         .uri(path)

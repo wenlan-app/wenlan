@@ -23,6 +23,8 @@ fn signed_in() -> GithubSignInStatus {
     GithubSignInStatus {
         state: GithubSignInState::SignedIn,
         login: Some("alex".into()),
+        name: None,
+        picture: None,
         code: None,
         open: None,
         expires_in: None,

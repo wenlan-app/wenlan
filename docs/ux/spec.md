@@ -5805,6 +5805,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   repository on GitHub. A person who must sign in again is asked once, not on
   every folder.
   原文：「text heavy and multi lines of isnt the design style I like」（2026-12-27 06:09Z）；選擇卡「Yes, plan the build」（2026-12-27 06:38Z，對象：sign-in 草圖 4）
+- **UX-SIGN-8** `planned` Once signed in, Wenlan shows the person's picture and
+  name. Both are taken from GitHub at sign-in only, and kept on this computer.
+  原文：「And I don't see like your integration with we sign in. And the avatar stuff.」（2026-12-27 16:30Z）
+- **UX-SIGN-9** `shipped` The whole library can live in a private GitHub
+  repository of the person's own, `<name>/wenlan` when they pick nothing else,
+  and each computer signed in with it has the same pages and memories.
+  `wenlan github library` turns it on. Wenlan uses only a private repository
+  that is empty or already holds a Wenlan library, never one beside another way
+  the library syncs. Edits on two computers come together, and signing out
+  leaves every page here and on GitHub.
+  原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 
 ## History
 

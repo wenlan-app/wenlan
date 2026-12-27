@@ -486,6 +486,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // The person's own GitHub sign-in, person only: its state, the GitHub name
     // and a waiting code. Never a token, no library text.
     "/api/github/sign-in", "/api/github/sign-in/start", "/api/github/sign-in/check", "/api/github/sign-out",
+    // The person's library in their own private repository, person only: its
+    // name, where syncing stands and why it stopped. No page text.
+    "/api/library/github", "/api/library/github/sync",
     "/api/steep", "/api/distill", "/api/distill/{page_id}",
     "/api/ingest/text", "/api/ingest/webpage", "/api/ingest/webpage/create", "/api/ingest/memory", "/api/documents/{source}/{source_id}",
     // Fetches external public text, never reads the user's source store.

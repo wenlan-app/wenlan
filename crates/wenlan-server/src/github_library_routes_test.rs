@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Keeping the library on GitHub: the person only, and never beside another
+//! way the library already syncs.
+
+use super::*;
+use crate::github_folder_routes::github_folder_routes_test::send;
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+
+const LIBRARY: &str = "/api/library/github";
+const SYNC: &str = "/api/library/github/sync";
+
+/// As the settings file would be after the library was shared through it.
+fn syncs_through(folder: &Path) {
+    let path = settings_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = json!({"library": {
+        "member_id": "alex", "member_name": "Alex", "folder": folder, "device_id": "laptop",
+    }});
+    std::fs::write(path, store.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let named = json!({"repository": "alex/wenlan"});
+    for (method, path) in [("GET", LIBRARY), ("POST", LIBRARY), ("POST", SYNC)] {
+        let (status, _) = send(method, path, named.clone(), Some("claude-code")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{method} {path}");
+    }
+
+    let nothing = json!({"create": CREATE, "allow": ALLOW});
+    let (status, answer) = send("GET", LIBRARY, Value::Null, None).await;
+    assert_eq!((status, answer), (StatusCode::OK, nothing.clone()));
+    // Nobody is signed in here.
+    let mut again = nothing.clone();
+    again["problem"] = json!({"why": "sign_in_again"});
+    for body in [json!({}), named.clone()] {
+        let (status, answer) = send("POST", LIBRARY, body, None).await;
+        assert_eq!((status, &answer), (StatusCode::OK, &again));
+    }
+    let (status, _) = send("POST", SYNC, json!({}), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A folder the person chose, such as one in Google Drive, stays theirs.
+    let drive = scratch.path().join("Drive").join("Wenlan");
+    syncs_through(&drive);
+    let (_, answer) = send("GET", LIBRARY, Value::Null, None).await;
+    assert_eq!(answer["other_folder"], json!(drive));
+    let (status, answer) = send("POST", LIBRARY, named, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(answer["error"], LIBRARY_SYNCS_ELSEWHERE);
+    stop().unwrap();
+    assert_eq!(library_folder(), Some(drive));
+
+    let copy = library::folder_for(scratch.path(), "alex/wenlan").unwrap();
+    syncs_through(&copy);
+    let (_, answer) = send("GET", LIBRARY, Value::Null, None).await;
+    assert_eq!(
+        answer["library"],
+        json!({"repository": "alex/wenlan", "state": "not_yet"})
+    );
+    let other = json!({"repository": "alex/other"});
+    let (status, _) = send("POST", LIBRARY, other, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    stop().unwrap();
+    assert_eq!(library_folder(), None);
+}

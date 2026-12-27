@@ -4,8 +4,9 @@
 the same notes are on your other computer. **Promises:** `your-library`,
 `by-itself`, `go-back`.
 
-First comes a notes folder that is already a private repository on GitHub. The
-whole library, with Google, GitHub or iCloud, follows the same shape later.
+It keeps a notes folder that is already a private repository on GitHub, or the
+whole library in a private repository of its own. Google and iCloud follow the
+same shape later.
 
 ## What must be true
 
@@ -14,13 +15,14 @@ whole library, with Google, GitHub or iCloud, follows the same shape later.
 2. You pick on GitHub which repositories Wenlan may use. It never sees the others.
 3. An edit in the folder, on either computer or on GitHub, reaches the other
    sides by itself.
-4. Your notes go only to a repository that is private at that moment.
+4. Your notes and pages go only to a repository that is private at that moment.
 5. No edit is lost. When both sides changed the same note, both are kept.
 6. When Wenlan can't do it safely, it changes nothing and says why in one line.
-7. Signing out stops it on this computer and leaves every note where it is.
+7. Signing out stops it on this computer and leaves every note and page where it is.
 8. All of it works from the terminal too.
+9. The library gets a repository of its own, never one that holds something else.
 
-Rules in full: [UX-SIGN-1 to 7](../ux/spec.md#signing-in-to-sync).
+Rules in full: [UX-SIGN-1 to 9](../ux/spec.md#signing-in-to-sync).
 
 ## Examples
 
@@ -43,6 +45,11 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 13 | Alex types `wenlan github connect` in the folder | They sign in if needed, read what goes where, say yes, and the folder is the same on both sides | test `ux_sign_6_the_question_names_both_places_and_what_is_sent` |
 | 14 | An AI tool runs `wenlan github connect` | Refused; it can only see how the folders stand | test `ux_sign_6_an_ai_tool_cannot_connect_a_folder` |
 | 15 | Alex presses Connect beside `journal` in Settings › Sync | They see what goes where, type the code once, pick the repository on GitHub, and the line says Synced | test `ux_sign_7_connect_shows_one_step_at_a_time` |
+| 16 | Alex keeps the library in `alex/wenlan` on the laptop, then on a new desktop | The desktop has every page and memory | test `ux_sign_9_the_library_is_there_on_the_second_computer` |
+| 17 | Alex edits the same page on both computers | Both edits are on both computers | test `ux_sign_9_edits_on_both_computers_come_together` |
+| 18 | Alex picks a public repository, or one with other files in it | Refused with why; nothing is sent | test `ux_sign_9_only_a_private_repository_of_its_own_is_used` |
+| 19 | Wenlan's copy of the repository is lost on one computer | Nothing is deleted on GitHub | test `ux_sign_4_a_lost_copy_deletes_nothing_on_github` |
+| 20 | The library already syncs through a folder in Google Drive | Refused until Alex stops that | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 
 ## Where it falls short today
 
@@ -52,8 +59,13 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   with a dot, or a link to another file, or when a file on one side has the name
   of a folder on the other, Wenlan stops and names them. Nothing is lost, but
   the person must settle it with Git.
-- Tried with a stand-in for GitHub, not yet with the real one, and not on
-  Windows.
+- A notes folder was tried with the real GitHub on a Mac (2026-12-27): edits in
+  both directions, and both versions kept. Deleting, a restart while signed in
+  and Windows were not tried. The library was tried only with a stand-in for
+  GitHub.
+- With the library, only pages and memories come along. Rules, skills and
+  settings stay on each computer, and so do the files you imported.
+- The library can be kept on GitHub from the terminal only.
 - Taken back on GitHub (example 12), the person must bring the folder to it with
   Git before syncing goes on.
 - Git LFS, a repository inside the folder and submodules are not handled:
@@ -67,5 +79,5 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 
 ## Left out
 
-A Wenlan account, other code hosts, a separate place for each Space, and
+Other code hosts, a separate place for each Space, and
 choosing single files.

@@ -38,6 +38,10 @@ pub const FILE_NAME: &str = "github-sign-in.json";
 const RENEW_BEFORE_SECS: i64 = 15 * 60;
 /// How long GitHub may take to answer.
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// How long GitHub may take to give the picture. Signing in waits for it.
+const PICTURE_WAIT: Duration = Duration::from_secs(5);
+/// The largest picture kept. GitHub is asked for a small one.
+const LARGEST_PICTURE: usize = 100 * 1024;
 /// Seconds between two checks when GitHub names none.
 const CHECK_EVERY: u64 = 5;
 
@@ -49,6 +53,8 @@ pub struct GithubUrls {
     pub token: String,
     /// The API, without a slash at the end.
     pub api: String,
+    /// What the address of a person's picture must start with.
+    pub pictures: String,
 }
 
 impl Default for GithubUrls {
@@ -57,6 +63,7 @@ impl Default for GithubUrls {
             device_code: "https://github.com/login/device/code".into(),
             token: "https://github.com/login/oauth/access_token".into(),
             api: "https://api.github.com".into(),
+            pictures: "https://avatars.githubusercontent.com/".into(),
         }
     }
 }
@@ -111,10 +118,20 @@ struct Tokens {
     refresh: Secret,
 }
 
+/// Who signed in, as GitHub shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Person {
+    login: String,
+    /// The name they gave there, if any.
+    name: Option<String>,
+    /// Their picture as a `data:` address, so showing it asks nobody.
+    picture: Option<String>,
+}
+
 /// What the file holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
-    login: String,
+    person: Person,
     /// `None` once GitHub refused them: the person must sign in again.
     tokens: Option<Tokens>,
 }
@@ -218,13 +235,21 @@ impl GithubSignIn {
                 Some(saved) if saved.tokens.is_none() => GithubSignInState::SignInAgain,
                 Some(_) => GithubSignInState::SignedIn,
             },
-            login: inner.saved.as_ref().map(|saved| saved.login.clone()),
+            login: None,
+            name: None,
+            picture: None,
             code: None,
             open: None,
             expires_in: None,
             check_every: None,
             problem: inner.problem,
         };
+        if let Some(saved) = &inner.saved {
+            let person = saved.person.clone();
+            status.login = Some(person.login);
+            status.name = person.name;
+            status.picture = person.picture;
+        }
         if let Some(pending) = &inner.pending {
             status.state = GithubSignInState::Waiting;
             status.code = Some(pending.user_code.clone());
@@ -332,11 +357,11 @@ impl GithubSignIn {
             return Ok(());
         }
         match result {
-            Asked::SignedIn { login, tokens } => {
+            Asked::SignedIn { person, tokens } => {
                 inner.pending = None;
                 let unsaved = inner.unsaved;
                 let before = inner.saved.replace(Saved {
-                    login,
+                    person,
                     tokens: Some(tokens),
                 });
                 let saved = self.save(&mut inner);
@@ -397,33 +422,74 @@ impl GithubSignIn {
                 }
             }
         };
-        match self.login_of(&tokens).await {
-            Ok(Some(login)) => Asked::SignedIn { login, tokens },
+        match self.person_of(&tokens).await {
+            Ok(Some(person)) => Asked::SignedIn { person, tokens },
             // The person removed Wenlan on GitHub right after saying yes.
             Ok(None) => Asked::Ended(GithubSignInProblem::Refused),
             Err(_) => not_yet(Duration::ZERO, Some(tokens)),
         }
     }
 
-    /// The GitHub name these tokens belong to, or `None` when GitHub does not
-    /// take them.
-    async fn login_of(&self, tokens: &Tokens) -> Result<Option<String>, GithubError> {
+    /// Whose tokens these are, or `None` when GitHub does not take them.
+    async fn person_of(&self, tokens: &Tokens) -> Result<Option<Person>, GithubError> {
         #[derive(Deserialize)]
         struct User {
             login: String,
+            name: Option<String>,
+            avatar_url: Option<String>,
         }
         let answer = self
             .get(&format!("{}/user", self.urls.api), &tokens.access)
             .await?;
-        match answer.status().as_u16() {
+        let user: User = match answer.status().as_u16() {
             200 => answer
-                .json::<User>()
+                .json()
                 .await
-                .map(|user| Some(user.login))
-                .map_err(|_| GithubError::TryLater("the GitHub name".into())),
-            401 => Ok(None),
-            code => Err(GithubError::TryLater(code.to_string())),
+                .map_err(|_| GithubError::TryLater("the GitHub name".into()))?,
+            401 => return Ok(None),
+            code => return Err(GithubError::TryLater(code.to_string())),
+        };
+        let picture = match &user.avatar_url {
+            Some(address) => self.picture_at(address).await,
+            None => None,
+        };
+        let name = user
+            .name
+            .map(|name| name.trim().chars().take(100).collect());
+        Ok(Some(Person {
+            login: user.login,
+            name: name.filter(|name: &String| !name.is_empty()),
+            picture,
+        }))
+    }
+
+    /// The person's picture, asked for without the token. None when anything
+    /// about it is unusual: signing in works without one.
+    async fn picture_at(&self, address: &str) -> Option<String> {
+        use base64::Engine as _;
+        if !address.starts_with(&self.urls.pictures) {
+            return None;
         }
+        let join = if address.contains('?') { '&' } else { '?' };
+        let asked = self.client.get(format!("{address}{join}s=96"));
+        let mut answer = asked.timeout(PICTURE_WAIT).send().await.ok()?;
+        let kind = answer.headers().get("content-type")?.to_str().ok()?;
+        // No kind that can hold a script, such as SVG.
+        let kind = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+            .into_iter()
+            .find(|known| *known == kind)?;
+        if answer.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = answer.chunk().await.ok()? {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() > LARGEST_PICTURE {
+                return None;
+            }
+        }
+        let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(format!("data:{kind};base64,{text}"))
     }
 
     /// Forget the sign-in and any waiting code on this computer. GitHub only
@@ -653,7 +719,7 @@ enum Answer {
 /// What one check of the short code found.
 enum Asked {
     SignedIn {
-        login: String,
+        person: Person,
         tokens: Tokens,
     },
     NotYet {
@@ -701,7 +767,7 @@ fn read(root: &Path) -> Option<Saved> {
 
 /// Whether this is `owner/name` as GitHub writes it, and nothing else that
 /// would change the address asked.
-fn is_slug(slug: &str) -> bool {
+pub(crate) fn is_slug(slug: &str) -> bool {
     let part = |part: &str| {
         !part.is_empty()
             && part != "."

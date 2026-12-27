@@ -72,7 +72,7 @@ no AI session around it.
 - **A key or token shows up where it should not**: a log, a page, a rule or
   skill leaving a tool, usage statistics, an error message; or a saved key is
   sent to a different address than the one it was saved for.
-- **A connected notes folder reaches the wrong place**: another repository or
+- **A connected notes folder or the library reaches the wrong place**: another repository or
   address than the one the person connected, or one that is not private when
   Wenlan sends (`crates/wenlan-core/src/github_folder.rs`).
 - **A write into another tool's folder goes wrong**: it follows a link out of

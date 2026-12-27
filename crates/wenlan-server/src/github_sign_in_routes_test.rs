@@ -46,6 +46,7 @@ async fn daemon(root: &std::path::Path) -> SharedState {
     let urls = GithubUrls {
         device_code: format!("{base}/device"),
         token: format!("{base}/token"),
+        pictures: format!("{base}/pictures/"),
         api: base,
     };
     let mut state = crate::state::ServerState::new();

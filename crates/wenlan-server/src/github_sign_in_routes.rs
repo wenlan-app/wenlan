@@ -66,14 +66,18 @@ pub async fn check(
     sign_in.check().await.map(Json).map_err(refusal)
 }
 
-/// POST /api/github/sign-out: forget the sign-in, or the waiting code. Also
-/// while the daemon listens beyond this computer: it only takes away.
+/// POST /api/github/sign-out: forget the sign-in, or the waiting code, and
+/// stop keeping the library on GitHub from here. Also while the daemon listens beyond this computer: it only takes away.
 pub async fn sign_out(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<GithubSignInStatus>, ServerError> {
     let sign_in = for_the_person(&state, &headers).await?;
-    sign_in.sign_out().map(Json).map_err(refusal)
+    let answer = sign_in.sign_out().map_err(refusal)?;
+    tokio::task::spawn_blocking(crate::github_library_routes::stop)
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))??;
+    Ok(Json(answer))
 }
 
 fn only_on_this_computer() -> Result<(), ServerError> {
