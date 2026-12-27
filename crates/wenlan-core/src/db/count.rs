@@ -17,6 +17,25 @@ impl MemoryDB {
         let mut rows = query_count(&conn).await?;
         read_count(&mut rows).await
     }
+
+    /// When a page last changed, in Unix seconds; `None` without pages.
+    /// Entity pages don't count: the person never sees them as pages.
+    pub(crate) async fn newest_page_change(&self) -> Result<Option<i64>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT MAX(CAST(strftime('%s', last_modified) AS INTEGER)) FROM pages \
+                 WHERE status = 'active' AND COALESCE(creation_kind, '') <> 'entity'",
+                (),
+            )
+            .await
+            .map_err(|error| WenlanError::VectorDb(format!("newest page: {error}")))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(|error| WenlanError::VectorDb(format!("newest page row: {error}")))?;
+        Ok(row.and_then(|row| row.get::<Option<i64>>(0).unwrap_or(None)))
+    }
 }
 
 async fn query_count(conn: &libsql::Connection) -> Result<libsql::Rows, WenlanError> {

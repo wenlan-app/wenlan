@@ -3257,6 +3257,8 @@ fn repository_module_graph_matches_r4_25_group_6_census() {
     // fixtures. Both sessions and all three writes are pinned individually.
     // The recreated-page snapshot test adds two sessions and two writes: it
     // deletes a page and recreates it under the same id, Space and version.
+    // The stalled-pages tests set a page's change time with two more: a
+    // primary session and one execute.
     // The Steep test for a source in another Space makes that source
     // unreadable with two more: a primary session and one execute.
     assert_eq!(
