@@ -156,6 +156,9 @@ fn held_schema(tool: Option<&str>, has_newer: bool) -> ElicitationSchema {
         .enum_titles(titles)
         .expect("matching choices")
         .title("Which is true?")
+        // Picked beforehand, so Enter alone decides nothing.
+        .with_default("later")
+        .expect("one of the choices")
         .build();
     let mut schema = ElicitationSchema::new(std::collections::BTreeMap::from([(
         "choice".into(),
@@ -413,6 +416,10 @@ impl WenlanMcpServer {
             }
             question
                 .push_str("\nUntil you choose, no AI tool gets either. Only you can answer this.");
+            if !super::rule_answer_tool::shows_whole(&question) {
+                skipped = true;
+                continue;
+            }
             let response = peer
                 .create_elicitation_with_timeout(
                     ElicitRequestParams::FormElicitationParams {
