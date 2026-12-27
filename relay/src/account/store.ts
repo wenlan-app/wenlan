@@ -45,6 +45,7 @@ export class Accounts {
       this.db.prepare(`DELETE FROM devices WHERE account_id = (${mine}) AND (seen_at <= ?3 OR id NOT IN (
         SELECT id FROM devices WHERE account_id = (${mine}) ORDER BY seen_at DESC, id = ?4 DESC LIMIT ?5))`)
         .bind(who.provider, who.subject, this.now - SESSION_MS, device.id, MOST_DEVICES),
+      this.forgetEnded(),
     ]);
     return { session, here: { account: results[2].results[0].account_id, device: device.id } };
   }
@@ -125,12 +126,16 @@ export class Accounts {
    * for as long as one could have lasted. */
   private async end(whose: string, what: string, ...values: string[]): Promise<boolean> {
     const [, , deleted] = await this.db.batch([
-      this.db.prepare('DELETE FROM ended WHERE at <= ?1').bind(this.now - SESSION_MS),
+      this.forgetEnded(),
       this.db.prepare(`INSERT OR IGNORE INTO ended (session_hash, at) SELECT session_hash, ${this.now} FROM ${whose}`)
         .bind(...values),
       this.db.prepare(`DELETE FROM ${what}`).bind(...values),
     ]);
     return deleted.meta.changes > 0;
+  }
+
+  private forgetEnded(): D1PreparedStatement {
+    return this.db.prepare('DELETE FROM ended WHERE at <= ?1').bind(this.now - SESSION_MS);
   }
 
   private async changed(sql: string, ...values: (string | null)[]): Promise<boolean> {

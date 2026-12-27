@@ -105,7 +105,7 @@ async function signedIn(request: Request, accounts: Accounts): Promise<Here> {
 
 async function identity(env: AccountEnv, body: Record<string, unknown>): Promise<Identity> {
   const { provider, token } = body;
-  if (provider !== 'github' || typeof token !== 'string' || !/^ghu_[A-Za-z0-9_]{1,1020}$/.test(token)) {
+  if (provider !== 'github' || typeof token !== 'string' || !/^ghu_[\x21-\x7e]{1,4096}$/.test(token)) {
     throw new HttpFailure(400, 'invalid');
   }
   return githubIdentity(env, token);

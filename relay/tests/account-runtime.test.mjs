@@ -96,6 +96,13 @@ test('signing in on a second computer finds the same account and its library', a
   assert.deepEqual(names(other.account), ['MacBook']);
 });
 
+test('a longer kind of GitHub token signs in too', async () => {
+  // GitHub made its server tokens a dotted one in 2026, and names these next.
+  const token = `ghu_1_${'a'.repeat(300)}.${'b-c'.repeat(100)}.d`;
+  github[token] = github[ALEX_TOKEN];
+  assert.equal((await signIn(token)).status, 200);
+});
+
 test('two computers signing in at once make one account', async () => {
   await Promise.all(['c', 'd', 'e'].map(letter => signIn(ALEX_TOKEN, letter.repeat(32), letter)));
   const { account } = await signIn();
@@ -143,7 +150,9 @@ test('a removed computer is told so, and nobody removes another person\'s', asyn
   const left = await call('DELETE', `devices/${DESKTOP}`, { session: laptop.session });
   assert.deepEqual(names(left), ['MacBook']);
   assert.deepEqual(await call('GET', 'account', { session: desktop.session }), { status: 401, error: 'removed' });
+  await database.prepare('UPDATE ended SET at = ?').bind(Date.now() - 181 * 86_400_000).run();
   assert.equal((await signIn(ALEX_TOKEN, DESKTOP, 'Windows PC')).status, 200, 'and may sign in again');
+  assert.equal((await database.prepare('SELECT COUNT(*) AS n FROM ended').first()).n, 0);
   assert.equal((await call('POST', 'sign-out', { session: laptop.session })).status, 204);
   assert.deepEqual(await call('GET', 'account', { session: laptop.session }), { status: 401, error: 'signed_out' });
   assert.equal((await call('GET', 'account', { session: sam.session })).status, 200);
@@ -197,7 +206,7 @@ test('anything else is refused before GitHub is asked', async () => {
   const { session } = await signIn();
   asked = [];
   const body = { provider: 'github', token: ALEX_TOKEN, device_id: LAPTOP, device_name: 'MacBook' };
-  for (const wrong of [{ provider: 'gitlab' }, { token: 'ghu_two words' }, { token: 'gho_other' }, { token: `ghu_${'x'.repeat(1025)}` },
+  for (const wrong of [{ provider: 'gitlab' }, { token: 'ghu_two words' }, { token: 'gho_other' }, { token: `ghu_${'x'.repeat(4097)}` },
     { device_id: 'short' }, { device_name: ' \u0007 ' }, { device_name: 7 }]) {
     assert.equal((await call('POST', 'sign-in', { body: { ...body, ...wrong } })).status, 400, JSON.stringify(wrong));
   }
