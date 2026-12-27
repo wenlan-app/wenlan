@@ -505,11 +505,23 @@ and wait for evidence that people need them.
   the pages changed so far, and one page has one way back. One held to one
   Space checks none. A switch of its own, on by default, turns this off
   (`wenlan steep in-chat off`, or Settings under the On demand choice); `wenlan steep status` says how much waits. With
-  automatic Steep on nothing changes. Tests
+  automatic Steep on, UX-HAND-10 decides. Tests
   `ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts`,
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
+- **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is
+  not Claude (on this computer, or at the person's own address), or none
+  chosen, the background leaves the sentences a newer decision made wrong, and
+  the pages wait, marked outdated. A switch, off by default, lets the person's next Claude Code or
+  Codex conversation correct them as in UX-HAND-9: "Let chats correct pages" in
+  Settings, under the AI chosen for pages, or `wenlan steep in-chat on`. Both
+  say, before and after it is turned on, that the pages those chats check go to
+  Anthropic or OpenAI, and Settings no longer says that everything stays on
+  this computer. It is apart from the switch of UX-HAND-9: a yes given with no
+  AI of one's own does not count here. Test
+  `ux_hand_10: beside a model of their own, chats correct pages only once switched on, and the screen says where the text goes`.
+  選擇："Add a switch, off at first"（2026-12-26 23:22Z，問題：May Claude Code and Codex correct pages when the background AI runs on-device?）；原文："Off by default for the users but on for me"（2026-12-26 23:22Z）
 
 ## Home
 

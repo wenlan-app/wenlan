@@ -67,7 +67,7 @@ fn check_text(check: &SentenceCheck) -> String {
             "Nothing is left to check. Nothing more to do.".into()
         }
         (AiMemorySessionState::Off, _) => {
-            "The person turned this off, so nothing was checked. They can turn it on again with `wenlan steep in-chat on`.".into()
+            "This is off, so nothing was checked. The person can turn it on with `wenlan steep in-chat on`.".into()
         }
         (AiMemorySessionState::Automatic, _) => {
             "Automatic Steep checks the pages by itself. Nothing to do here.".into()

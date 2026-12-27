@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   setBackgroundAiEnabled: vi.fn(),
   getPagesInChat: vi.fn(),
   setPagesInChat: vi.fn(),
+  getPagesInChatBesideModel: vi.fn(),
+  setPagesInChatBesideModel: vi.fn(),
   listAgents: vi.fn(async () => []),
 }));
 vi.mock("../../../../lib/tauri", async (importOriginal) => {
@@ -96,6 +98,7 @@ describe("IntelligenceSection", () => {
     mocks.setBackgroundAiEnabled.mockResolvedValue(undefined);
     mocks.getPagesInChat.mockResolvedValue(true);
     mocks.setPagesInChat.mockResolvedValue(undefined);
+    mocks.getPagesInChatBesideModel.mockResolvedValue(false);
   });
 
   it("ux_hand_9: On demand, conversations keeping pages up to date is one switch", async () => {
@@ -186,6 +189,33 @@ describe("IntelligenceSection", () => {
     }));
     renderSection();
     expect(await screen.findByTestId("steep-trust")).toHaveTextContent("Everything stays on this computer.");
+  });
+
+  it("ux_hand_10: beside a model of their own, chats correct pages only once switched on, and the screen says where the text goes", async () => {
+    mocks.getResolvedRouting.mockResolvedValue(pinnedRouting({
+      everyday: { source: "on_device", model: "qwen3-4b-instruct-2507", mode: "pinned" },
+      synthesis: { source: "on_device", model: "qwen3-4b-instruct-2507", mode: "pinned", pin: "on_device" },
+    }));
+    mocks.setPagesInChatBesideModel.mockImplementation(async (on: boolean) => {
+      mocks.getPagesInChatBesideModel.mockResolvedValue(on);
+    });
+    renderSection();
+
+    const toggle = await screen.findByRole("button", { name: "Let chats correct pages" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText(/then go to Anthropic or OpenAI\./)).toBeInTheDocument();
+    await userEvent.click(toggle);
+    expect(mocks.setPagesInChatBesideModel).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(screen.getByTestId("steep-trust")).toHaveTextContent("Checked pages and their decisions go to Anthropic or OpenAI. Everyday work and Synthesis stay on this computer."));
+    cleanup();
+
+    // Claude corrects them by itself.
+    mocks.getResolvedRouting.mockResolvedValue(pinnedRouting({
+      synthesis: { source: "anthropic", model: "claude-sonnet-4-6", mode: "pinned", pin: "anthropic" },
+    }));
+    renderSection();
+    expect(await screen.findByTestId("steep-trust")).toHaveTextContent("to Anthropic");
+    expect(screen.queryByRole("button", { name: "Let chats correct pages" })).not.toBeInTheDocument();
   });
 
   it("keeps ordinary Background AI readiness out of the settings copy", async () => {

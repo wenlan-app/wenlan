@@ -6531,7 +6531,14 @@ fn release_promotion_contract_violations(
         "update-homebrew",
         "finalize-release",
     ] {
-        let job_text = serde_yaml::to_string(&release["jobs"][job_name]).unwrap_or_default();
+        let mut job_text = serde_yaml::to_string(&release["jobs"][job_name]).unwrap_or_default();
+        if job_text.contains("scripts/upload-release-asset.sh") {
+            // The two asset jobs check the tag in the script they share, before every upload.
+            job_text.push_str(
+                &std::fs::read_to_string(repo_root().join("scripts/upload-release-asset.sh"))
+                    .expect("read upload-release-asset.sh"),
+            );
+        }
         if !job_text.contains("/git/ref/tags/$RELEASE_TAG") || !job_text.contains("RELEASE_SHA") {
             violations.push(format!(
                 "publication job {job_name:?} does not revalidate the immutable receipt-derived tag"

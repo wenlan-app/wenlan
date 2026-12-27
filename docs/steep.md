@@ -111,7 +111,7 @@ Other workflows' pages keep their content unless the user asks to change it. Amb
 In Settings, under **Steeping**, choose a mode:
 
 - **On demand** (new installs start here) needs no background model. Your AI tool handles a requested organization goal and can work through new or stale material. Run `/wenlan steep` (`$wenlan steep` in Codex) to catch up on eligible new material and pages awaiting refresh. By itself, your next Claude Code or Codex conversation also corrects sentences that a newer decision made wrong, just before it answers your first request, and says in one line what changed. Your own sentences and locked pages only get a suggestion. Turn that off with `wenlan steep in-chat off`.
-- **Automatic** processes eligible background enrichment, synthesis, and page refresh while the computer is idle. Configure an AI service and assign it to background organization and/or page synthesis. It does not perform an unrequested goal-driven reorganization. Only Claude corrects single sentences that a newer decision made wrong. With any other model chosen for page synthesis, a page that is outdated only because of such a decision stays as it is, marked, until you run `/wenlan steep`.
+- **Automatic** processes eligible background enrichment, synthesis, and page refresh while the computer is idle. Configure an AI service and assign it to background organization and/or page synthesis. It does not perform an unrequested goal-driven reorganization. Only Claude corrects single sentences that a newer decision made wrong. With any other model chosen for page synthesis, a page that is outdated only because of such a decision stays as it is, marked, until you run `/wenlan steep`. Or let your Claude Code and Codex conversations correct those pages with `wenlan steep in-chat on`; the pages they check then go to Anthropic or OpenAI.
 
 In On demand, your AI tool checks each new sentence against its source when it runs Steep; until then, the sentence says “source not checked yet”. The “Not checked” mark on a whole page goes away once an AI has read the source of every sentence that cites one. Only Automatic checks the page as a whole.
 
@@ -123,7 +123,7 @@ From the CLI:
 wenlan steep configure --help  # Choose the task-specific model sources
 wenlan steep status           # Inspect each task’s off, ready, or paused state
 wenlan steep disable          # Stop model-backed background work; keep providers
-wenlan steep in-chat off      # On demand: stop conversations from working on pages unasked
+wenlan steep in-chat off      # stop conversations from working on pages unasked
 ```
 
 Use Activity to check processing status, and the affected page’s revision and history views to inspect changes. If a page has not updated, check whether its source change has reached Wenlan, its assigned model is ready, or a revision is waiting for review.

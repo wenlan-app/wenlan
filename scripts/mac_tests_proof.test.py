@@ -80,6 +80,7 @@ class MacTestsProof(unittest.TestCase):
         text = (diff("crates/a/src/lib.rs", "let x = 1;")
                 + diff("crates/a/src/b.rs", '#[cfg(target_os = "macos")]')
                 + diff("crates/wenlan-cli/src/commands/service.rs", "let x = 1;")
+                + diff("scripts/first-run/macos-app.sh", "launchctl print x")
                 + diff("app/icons/x.md", "macos"))
         self.assertEqual(mac_changes(text), ["crates/a/src/b.rs", "crates/wenlan-cli/src/commands/service.rs"])
 

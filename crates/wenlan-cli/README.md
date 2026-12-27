@@ -286,6 +286,12 @@ conversation does, just before it answers your first request: it says which sent
 decision made wrong, and Wenlan changes only those. `in-chat off` stops that;
 `status` says how much waits.
 
+With automatic Steep on and a page model on your computer or at your own
+address, or none, such sentences wait
+instead, because only Claude or Codex corrects them. `in-chat on` lets your
+conversations do it there too; the pages they check then go to Anthropic or
+OpenAI, so it is off until you turn it on.
+
 `run` does one full pass now instead of waiting for the background: it
 organizes what came in and writes new pages from it with the page model chosen
 in `configure`, then says how many pages it made. It also adds short recaps of

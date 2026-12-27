@@ -1148,6 +1148,10 @@ pub struct ConfigResponse {
     /// pages when no background AI does. Missing on an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages_in_chat: Option<bool>,
+    /// The same while a model that may not correct sentences does the background
+    /// work (on this computer or at the person's own address). Missing on an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_in_chat_beside_model: Option<bool>,
     /// The app's language as the app last told the daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_language: Option<String>,

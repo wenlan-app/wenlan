@@ -2000,6 +2000,15 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const updated = await put("/api/config", { pages_in_chat: a.on });
     if (updated?.pages_in_chat !== a.on) throw new Error("The daemon does not support this setting yet");
   },
+  get_pages_in_chat_beside_model: async () => {
+    const value = (await get("/api/config")).pages_in_chat_beside_model;
+    return typeof value === "boolean" ? value : null;
+  },
+  set_pages_in_chat_beside_model: async (a) => {
+    if (typeof a?.on !== "boolean") throw new Error("Invalid pages in chat setting");
+    const updated = await put("/api/config", { pages_in_chat_beside_model: a.on });
+    if (updated?.pages_in_chat_beside_model !== a.on) throw new Error("The daemon does not support this setting yet");
+  },
   get_space_folders: async () => {
     const value = (await get("/api/config")).space_folders;
     return typeof value === "boolean" ? value : null;

@@ -84,11 +84,14 @@ fn checked() -> MutexGuard<'static, Checked> {
     CHECKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Why no conversation checks now: the person turned it off, or Wenlan does it
-/// by itself with the model chosen for pages.
+/// Why no conversation checks now: it is off, or Wenlan does it by itself with
+/// the model chosen for pages. Beside a background that does not correct sentences
+/// it is off until the person turns that on (UX-HAND-10).
 fn not_now() -> Option<AiMemorySessionState> {
     let config = wenlan_core::config::load_config();
-    if config.background_ai_enabled() && config.synthesis_source.is_some() {
+    if config.page_model_leaves_sentences() {
+        (!config.pages_in_chat_beside_model()).then_some(AiMemorySessionState::Off)
+    } else if config.background_ai_enabled() {
         Some(AiMemorySessionState::Automatic)
     } else if !config.pages_in_chat() {
         Some(AiMemorySessionState::Off)

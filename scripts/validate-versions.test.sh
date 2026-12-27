@@ -295,7 +295,8 @@ import re
 import sys
 from pathlib import Path
 
-workflow = Path(sys.argv[1]).read_text()
+workflow_path = Path(sys.argv[1]).resolve()
+workflow = workflow_path.read_text()
 
 
 def job_body(job):
@@ -323,6 +324,9 @@ for job in ["promote-assets", "docker"]:
         or "ref: ${{ env.RELEASE_SHA }}" in packaging
     ):
         raise SystemExit(1)
+    # The upload script checks the tag before each file, so its text counts here.
+    if "scripts/upload-release-asset.sh " in packaging:
+        packaging += (workflow_path.parents[2] / "scripts/upload-release-asset.sh").read_text()
     if "/git/ref/tags/$RELEASE_TAG" not in packaging or "RELEASE_SHA" not in packaging:
         raise SystemExit(1)
 
