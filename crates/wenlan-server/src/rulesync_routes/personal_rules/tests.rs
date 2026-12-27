@@ -6483,6 +6483,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         kind: Default::default(),
         changes: Vec::new(),
         also_does: Vec::new(),
+        proposed_by: None,
     };
     let plans = vec![
         plan(&["Claude Code"], &["Codex"]),
@@ -6491,6 +6492,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         AiToolWaitingPlan {
             id: "proposed".into(),
             kind: AiToolPlanKind::Change,
+            proposed_by: Some("claude-code".into()),
             ..plan(&["Claude Code"], &[])
         },
         // UX-SKILL-40: a plan with "Also does" steps goes only to a caller
@@ -6520,8 +6522,19 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         with_changes: true,
         with_also: true,
         with_kept_blanks: true,
+        with_proposer: true,
     };
+    // A client from before `proposed_by` refuses it, so it is left out.
+    let before_proposer = ai_tool::WaitingQuery {
+        with_proposer: false,
+        ..all
+    };
+    assert_eq!(
+        ai_tool::for_caller(plans.clone(), &before_proposer)[2].proposed_by,
+        None
+    );
     let newer = ai_tool::for_caller(plans, &all);
+    assert_eq!(newer[2].proposed_by.as_deref(), Some("claude-code"));
     assert_eq!(newer.len(), 4);
     assert_eq!(newer[3].also_does.len(), 1);
     assert_eq!(newer[2].kind, AiToolPlanKind::Change);
@@ -6552,6 +6565,7 @@ fn ux_chat_19_only_clients_that_show_kept_blanks_get_the_whole_plan() {
     assert!(ai_tool::for_caller(listed.clone(), &old).is_empty());
     let current = ai_tool::WaitingQuery {
         with_kept_blanks: true,
+        with_proposer: true,
         ..old
     };
     assert_eq!(ai_tool::for_caller(listed.clone(), &current), listed);
@@ -6671,6 +6685,7 @@ fn the_same_proposal_again_returns_the_held_plan() {
             proposer: None,
             confirmer: None,
             answered_via: None,
+            plan_id: None,
             layers: Vec::new(),
         },
         rules: Vec::new(),
