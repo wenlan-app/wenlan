@@ -197,6 +197,7 @@ fn update_config_request(
         synthesis_source: None,
         background_ai_enabled: None,
         pages_in_chat: None,
+        pages_in_chat_beside_model: None,
         open_in: None,
         ui_language: None,
         page_map_auto_suggest: None,

@@ -7,8 +7,10 @@ import {
   getExternalLlm,
   getOnDeviceModel,
   getPagesInChat,
+  getPagesInChatBesideModel,
   getResolvedRouting,
   setPagesInChat,
+  setPagesInChatBesideModel,
   setSourcePin,
 } from "../../../../lib/tauri";
 import AnyProviderCard from "../../../intelligence/AnyProviderCard";
@@ -127,9 +129,11 @@ function externalVendor(endpoint: string): string | null {
 
 /** Says whether steeping in Automatic sends text off this computer, and which
  * work does. Built from the same routes the task rows show. */
-function SteepTrustRow({ jobs, externalEndpoint }: {
+function SteepTrustRow({ jobs, externalEndpoint, chats }: {
   jobs: { name: string; source: string | null }[];
   externalEndpoint: string | null;
+  /** Conversations correct pages beside the background AI (UX-HAND-10). */
+  chats: boolean;
 }) {
   const { t } = useTranslation();
   const sending: string[] = [];
@@ -145,11 +149,16 @@ function SteepTrustRow({ jobs, externalEndpoint }: {
     if (!vendors.includes(vendor)) vendors.push(vendor);
   }
   const separator = t("activityStatus.jobSeparator");
+  const chatsQuery = useQuery({ queryKey: ["pagesInChatBesideModel"], queryFn: getPagesInChatBesideModel, enabled: chats });
+  // Nothing is claimed until that is known.
+  if (chats && chatsQuery.data === undefined) return null;
+  const chatsSend = chats && chatsQuery.data === true;
   return (
     <p className="settings-row settings-steep-trust px-5 py-3" data-testid="steep-trust" style={metaLineStyle}>
+      {chatsSend && `${t("intelligence.steepTrustChats")} `}
       {sending.length === 0
-        ? t("intelligence.steepTrustLocal")
-        : t("intelligence.steepTrustCloud", { count: sending.length, jobs: sending.join(separator), vendor: vendors.join(separator) })}
+        ? t(chatsSend ? "intelligence.steepTrustWork" : "intelligence.steepTrustLocal")
+        : t(chatsSend ? "intelligence.steepTrustSends" : "intelligence.steepTrustCloud", { count: sending.length, jobs: sending.join(separator), vendor: vendors.join(separator) })}
     </p>
   );
 }
@@ -204,20 +213,22 @@ function SteepModeRow({ automatic, loading, saving, readiness, error, onChoose }
   );
 }
 
-/** On demand, whether the person's conversations keep the pages up to date by
- * themselves (UX-HAND-9). Nothing to show for a daemon older than that. */
-function PagesInChatRow() {
+/** Whether the person's conversations keep the pages up to date by themselves:
+ * On demand (UX-HAND-9), or `beside` a background that corrects no
+ * sentences (UX-HAND-10). Nothing to show for a daemon older than that. */
+function PagesInChatRow({ beside = false }: { beside?: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const pagesInChat = useQuery({ queryKey: ["pagesInChat"], queryFn: () => getPagesInChat() });
+  const queryKey = [beside ? "pagesInChatBesideModel" : "pagesInChat"];
+  const pagesInChat = useQuery({ queryKey, queryFn: () => (beside ? getPagesInChatBesideModel() : getPagesInChat()) });
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const on = pagesInChat.data;
   if (typeof on !== "boolean") return null;
   return (
     <SettingRow
-      title={t("intelligence.pagesInChatTitle")}
-      description={t("intelligence.pagesInChatDescription")}
+      title={t(beside ? "intelligence.pagesInChatBesideTitle" : "intelligence.pagesInChatTitle")}
+      description={t(beside ? "intelligence.pagesInChatBesideDescription" : "intelligence.pagesInChatDescription")}
       controlLayout="inline"
       enabled={on}
       valueUnknown={saving}
@@ -227,9 +238,9 @@ function PagesInChatRow() {
         if (saving) return;
         setSaving(true);
         setFailed(false);
-        setPagesInChat(!on)
+        (beside ? setPagesInChatBesideModel : setPagesInChat)(!on)
           .catch(() => setFailed(true))
-          .then(() => queryClient.invalidateQueries({ queryKey: ["pagesInChat"] }))
+          .then(() => queryClient.invalidateQueries({ queryKey }))
           .finally(() => setSaving(false));
       }}
     />
@@ -345,6 +356,9 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
 
   const everydayView = buildView("everyday");
   const synthesisView = buildView("synthesis");
+  // Only Claude corrects single sentences; the choice counts, not whether the
+  // service answers now.
+  const leavesSentences = isPinned && routing.synthesis.pin !== "anthropic";
 
   const pickSource = async (job: JobRowId, source: PinSource) => {
     await setSourcePin(job === "everyday" ? source : null, job === "synthesis" ? source : null);
@@ -409,10 +423,11 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
                 view={synthesisView} isPinned={isPinned} loading={routingQuery.isPending}
                 onPickSource={(source) => pickSource("synthesis", source)} onSetUp={() => setUpService("synthesis")}
               />
-              <SteepTrustRow jobs={[
+              {leavesSentences && <PagesInChatRow beside />}
+              {routingQuery.isSuccess && <SteepTrustRow chats={leavesSentences} jobs={[
                 { name: t("intelligence.everydayWork"), source: everydayView.connected && !everydayView.degraded ? everydayView.source : null },
                 { name: t("intelligence.synthesisWork"), source: synthesisView.connected && !synthesisView.degraded ? synthesisView.source : null },
-              ]} externalEndpoint={routedExternal?.endpoint ?? null} />
+              ]} externalEndpoint={routedExternal?.endpoint ?? null} />}
             </>
           )}
         </SettingsGroup>

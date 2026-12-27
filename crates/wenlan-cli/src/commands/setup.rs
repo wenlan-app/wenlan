@@ -947,17 +947,39 @@ async fn configure_enrichment(
     Ok(())
 }
 
-/// `wenlan steep in-chat on|off` (UX-HAND-9).
+/// Whether the background works but corrects no sentences: the page model is
+/// on this computer or at the person's own address, or none is chosen.
+fn page_model_leaves_sentences(cfg: &serde_json::Value) -> bool {
+    cfg["background_ai_enabled"].as_bool() == Some(true)
+        && cfg["synthesis_source"].as_str() != Some("anthropic")
+}
+
+/// The setting `in-chat` changes. Beside a background model it is one of its
+/// own, off at first, because the page text then leaves that model
+/// (UX-HAND-10).
+fn in_chat_key(beside: bool) -> &'static str {
+    if beside {
+        "pages_in_chat_beside_model"
+    } else {
+        "pages_in_chat"
+    }
+}
+
+/// `wenlan steep in-chat on|off` (UX-HAND-9, UX-HAND-10).
 async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
-    let saved = put_json("/api/config", &serde_json::json!({"pages_in_chat": on})).await?;
+    let beside = page_model_leaves_sentences(&get_json("/api/config").await?);
+    let key = in_chat_key(beside);
+    let saved = put_json("/api/config", &serde_json::json!({ key: on })).await?;
     anyhow::ensure!(
-        saved["pages_in_chat"].as_bool() == Some(on),
+        saved[key].as_bool() == Some(on),
         "the running Wenlan is older than this command and cannot change that; update Wenlan, then try again"
     );
     println!(
         "{}",
         if !on {
             "Off. Your Claude Code and Codex conversations no longer work on your pages by themselves."
+        } else if beside {
+            "On. When a newer decision makes a sentence wrong, your next Claude Code or Codex conversation corrects it, just before it answers your first request. The pages it checks go to Anthropic or OpenAI."
         } else {
             "On. While automatic Steep does not update your pages, your next Claude Code or Codex conversation does, just before it answers your first request."
         }
@@ -968,7 +990,12 @@ async fn set_pages_in_chat(on: bool) -> anyhow::Result<()> {
 /// Who keeps the pages true while nothing steeps in the background, and how
 /// much waits for it.
 fn in_chat_line(cfg: &serde_json::Value, waiting: Option<serde_json::Value>) -> String {
-    if cfg["pages_in_chat"].as_bool() == Some(false) {
+    let beside = page_model_leaves_sentences(cfg);
+    let on = cfg[in_chat_key(beside)].as_bool();
+    if beside && on != Some(true) {
+        return "Sentences that a newer decision made wrong wait, because only Claude or Codex corrects them. `wenlan steep in-chat on` lets your next Claude Code or Codex conversation do it; the pages it checks then go to Anthropic or OpenAI.".into();
+    }
+    if on == Some(false) {
         return "Your conversations do not work on your pages by themselves; turn that on with `wenlan steep in-chat on`.".into();
     }
     let count = |key: &str, one: &str| {
@@ -990,7 +1017,12 @@ fn in_chat_line(cfg: &serde_json::Value, waiting: Option<serde_json::Value>) -> 
         }
         Some(_) => format!("{} to check", waits.join(" and ")),
     };
-    format!("Your next Claude Code or Codex conversation corrects sentences that a newer decision made wrong ({waits}). Turn that off with `wenlan steep in-chat off`.")
+    let sent = if beside {
+        " The pages it checks go to Anthropic or OpenAI."
+    } else {
+        ""
+    };
+    format!("Your next Claude Code or Codex conversation corrects sentences that a newer decision made wrong ({waits}).{sent} Turn that off with `wenlan steep in-chat off`.")
 }
 
 async fn disable_enrichment() -> anyhow::Result<()> {
@@ -1095,7 +1127,7 @@ pub async fn print_enrichment_status() {
                     println!("Steep:");
                     print_job_route("Everyday organization", &routing["everyday"]);
                     print_job_route("Page synthesis", &routing["synthesis"]);
-                    // With no model chosen for pages, conversations do it here too.
+                    // Conversations correct sentences beside it when the person turned that on.
                     if let Ok(waiting) = get_json("/api/steep/sentences").await {
                         if waiting["state"] != "automatic" {
                             println!("  {}", in_chat_line(&cfg, Some(waiting)));
@@ -1795,5 +1827,24 @@ mod in_chat_tests {
         assert!(in_chat_line(&on, None).contains("(how much waits could not be counted)"));
         let off = serde_json::json!({"pages_in_chat": false});
         assert!(in_chat_line(&off, None).contains("`wenlan steep in-chat on`"));
+    }
+
+    #[test]
+    fn ux_hand_10_beside_an_own_model_status_says_where_the_text_would_go() {
+        let mut cfg = serde_json::json!({
+            "background_ai_enabled": true,
+            "synthesis_source": "on_device",
+            "pages_in_chat": true,
+            "pages_in_chat_beside_model": false,
+        });
+        let line = in_chat_line(&cfg, None);
+        assert!(line.contains("`wenlan steep in-chat on`"), "{line}");
+        assert!(line.contains("go to Anthropic or OpenAI"), "{line}");
+        cfg["pages_in_chat_beside_model"] = true.into();
+        let waiting = serde_json::json!({"state": "waiting", "decisions": 0, "pages": 1});
+        let line = in_chat_line(&cfg, Some(waiting));
+        assert!(line.contains("(1 page to check)"), "{line}");
+        assert!(line.contains("go to Anthropic or OpenAI"), "{line}");
+        assert!(line.contains("`wenlan steep in-chat off`"), "{line}");
     }
 }

@@ -119,6 +119,11 @@ pub struct Config {
     /// conversation works on their pages (UX-HAND-9). On unless turned off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages_in_chat: Option<bool>,
+    /// The same while the background works but does not correct sentences
+    /// (UX-HAND-10). Off unless turned on: page text then goes to Anthropic or
+    /// OpenAI, which someone with a model of their own may not want.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_in_chat_beside_model: Option<bool>,
     /// The app's language (`en`, `zh-Hans`, `zh-Hant`…), as the app last
     /// said. Titles Wenlan writes about conversations follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,6 +211,17 @@ impl Config {
 
     pub fn pages_in_chat(&self) -> bool {
         self.pages_in_chat.unwrap_or(true)
+    }
+
+    /// Whether the background works without correcting sentences: the model
+    /// chosen for pages may not ([`crate::llm_provider::LlmProvider::corrects_sentences`]),
+    /// or none is chosen.
+    pub fn page_model_leaves_sentences(&self) -> bool {
+        self.background_ai_enabled() && self.synthesis_source.as_deref() != Some("anthropic")
+    }
+
+    pub fn pages_in_chat_beside_model(&self) -> bool {
+        self.pages_in_chat_beside_model.unwrap_or(false)
     }
 
     pub fn background_ai_enabled(&self) -> bool {

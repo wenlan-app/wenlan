@@ -879,6 +879,10 @@ pub struct UpdateConfigRequest {
     /// pages when no background AI does. Omitted = preserve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages_in_chat: Option<bool>,
+    /// The same while a model that may not correct sentences does the background
+    /// work (on this computer or at the person's own address). Omitted = preserve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages_in_chat_beside_model: Option<bool>,
     /// The app's language (`en`, `zh-Hans`, `zh-Hant`…), which the titles
     /// and lines Wenlan writes about conversations follow. Omitted = preserve;
     /// `""` = clear.
