@@ -1407,7 +1407,7 @@ and wait for evidence that people need them.
   next box comes up approves nothing (Codex, which shows the rules in a form
   field, keeps its own buttons). A no goes on to the next; closing the box
   stops, and the AI tool says how many still wait. A change the box can't show
-  whole is counted, and the AI tool says it waits on the Rules screen and in
+  whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
   `wenlan rules review`. A yes to a change that no longer fits today's rules
   changes nothing and says so. Who may answer is unchanged: only the person, in the
   box. Tests
@@ -1418,6 +1418,8 @@ and wait for evidence that people need them.
   `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
   `ux_chat_23_a_change_that_no_longer_fits_says_so`,
   `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
+  `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
   `ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting`,
   `ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text`,
   `ux_chat_23_a_skill_the_box_cannot_show_is_listed_without_its_files` and

@@ -27,7 +27,7 @@ use wenlan_types::rulesync::{
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
 use super::WenlanMcpServer;
-use crate::client::WenlanError;
+use crate::client::{WenlanError, TOOL_SYNC_OFF};
 use crate::plan_answer::{
     plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER, ASK_TOOL_NAME,
     CARD_ANSWER_TOOL_NAME,
@@ -428,16 +428,16 @@ fn waits(count: usize) -> String {
 
 fn still_waiting(count: usize) -> String {
     format!(
-        "{} for the person's yes. {ONLY_YOU} Ask again, or answer on the Rules screen in the \
-         Wenlan app or in a terminal with `wenlan rules review`.",
+        "{} for the person's yes. {ONLY_YOU} Ask again, or answer on the Rules or Skills \
+         screen in the Wenlan app or in a terminal with `wenlan rules review`.",
         waits(count)
     )
 }
 
 fn cannot_ask_here(count: usize) -> String {
     format!(
-        "{} that can't be shown whole here. {ONLY_YOU} Answer on the Rules screen in the Wenlan \
-         app or in a terminal with `wenlan rules review`.",
+        "{} that can't be shown whole here. {ONLY_YOU} Answer on the Rules or Skills \
+         screen in the Wenlan app or in a terminal with `wenlan rules review`.",
         waits(count)
     )
 }
@@ -445,8 +445,8 @@ fn cannot_ask_here(count: usize) -> String {
 /// For an AI tool with no question box: asking again would open none.
 fn waits_in_wenlan(count: usize) -> String {
     format!(
-        "{} for the person's yes. {ONLY_YOU} Answer on the Rules screen in the Wenlan app or in \
-         a terminal with `wenlan rules review`.",
+        "{} for the person's yes. {ONLY_YOU} Answer on the Rules or Skills \
+         screen in the Wenlan app or in a terminal with `wenlan rules review`.",
         waits(count)
     )
 }
@@ -460,6 +460,8 @@ enum Asked {
     /// The person closed the box.
     Closed,
     NoAnswer,
+    /// Wenlan did not answer, so the box never came up.
+    NotReached,
 }
 
 impl Asked {
@@ -469,13 +471,14 @@ impl Asked {
             Asked::Refused(words) => Err(words),
             Asked::LeftWaiting | Asked::Closed => Ok(CHANGE_LEFT_WAITING),
             Asked::NoAnswer => Ok(NO_ANSWER),
+            Asked::NotReached => Err(NOT_REACHED),
         }
     }
 
     fn told(self) -> Told {
         let refused = matches!(self, Asked::Refused(_));
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
-        let waits = stops || matches!(self, Asked::LeftWaiting);
+        let waits = !matches!(self, Asked::Done(_) | Asked::Refused(GONE | OUT_OF_DATE));
         let (Ok(words) | Err(words)) = self.said();
         Told {
             words: words.to_string(),
@@ -624,6 +627,7 @@ impl WenlanMcpServer {
     ) -> Option<Result<&'static str, &'static str>> {
         self.ask_change_in_box(peer, plan_id, None)
             .await
+            .filter(|asked| !matches!(asked, Asked::NotReached))
             .map(Asked::said)
     }
 
@@ -642,10 +646,10 @@ impl WenlanMcpServer {
         if !self.host_prompt_reaches_the_person(peer) {
             return None;
         }
-        let plan = self
-            .waiting_plans()
-            .await
-            .ok()?
+        let Ok(plans) = self.waiting_plans().await else {
+            return Some(Asked::NotReached);
+        };
+        let plan = plans
             .into_iter()
             .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
         let codex = peer.peer_info().is_some_and(|info| {
@@ -682,11 +686,14 @@ impl WenlanMcpServer {
         peer: &Peer<RoleServer>,
         id: &str,
     ) -> Option<Result<&'static str, &'static str>> {
-        self.ask_skill_in_box(peer, id, None).await.map(Asked::said)
+        self.ask_skill_in_box(peer, id, None)
+            .await
+            .filter(|asked| !matches!(asked, Asked::NotReached))
+            .map(Asked::said)
     }
 
     /// The waiting skills an AI tool proposed. None from a daemon from before
-    /// this route.
+    /// this route, and none while tool sync is off.
     async fn waiting_skills(&self) -> Result<Vec<AiToolWaitingSkill>, WenlanError> {
         match self
             .client
@@ -694,6 +701,10 @@ impl WenlanMcpServer {
             .await
         {
             Err(WenlanError::Api { status: 404, .. }) => Ok(Vec::new()),
+            Err(WenlanError::Api {
+                reason: Some(reason),
+                ..
+            }) if reason == TOOL_SYNC_OFF => Ok(Vec::new()),
             skills => skills,
         }
     }
@@ -707,12 +718,10 @@ impl WenlanMcpServer {
         if !self.host_prompt_reaches_the_person(peer) {
             return None;
         }
-        let skill = self
-            .waiting_skills()
-            .await
-            .ok()?
-            .into_iter()
-            .find(|skill| skill.id == id)?;
+        let Ok(skills) = self.waiting_skills().await else {
+            return Some(Asked::NotReached);
+        };
+        let skill = skills.into_iter().find(|skill| skill.id == id)?;
         let opens = turn.map(Turn::opens).unwrap_or_default();
         let question = format!("{opens}{}\n{ONLY_YOU}", skill_question(&skill)?);
         let answer = ask_form(peer, question, None, turn.is_some()).await;
@@ -842,6 +851,9 @@ impl WenlanMcpServer {
                 if open > 1 {
                     said.push(still_waiting(open));
                 }
+                if unchecked {
+                    said.push(SKILLS_UNCHECKED.to_string());
+                }
                 return Ok(text(&said.join("\n")));
             }
         }
@@ -888,7 +900,7 @@ impl WenlanMcpServer {
         Told {
             words,
             refused,
-            waits: answer != Some(HostAnswer::Accept),
+            waits: refused || answer != Some(HostAnswer::Accept),
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),
         }
     }

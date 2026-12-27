@@ -972,6 +972,56 @@ async fn ux_chat_23_what_could_not_be_checked_is_said() {
     daemon.verify().await;
 }
 
+/// Tool sync off is no failure: no skill can be waiting.
+#[tokio::test]
+async fn ux_chat_23_tool_sync_off_reads_as_no_skill_waiting() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(SKILL_WAITING))
+        .and(query_param("with_unshown", "true"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(json!({"error": wenlan_core::rulesync_personal::SYNC_OFF})),
+        )
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (reply, _) = go_through_waiting(&daemon, json!({}), vec![]).await;
+    assert_eq!(
+        text_of(&reply),
+        crate::tools::rule_answer_tool::NOTHING_WAITING
+    );
+    daemon.verify().await;
+}
+
+/// Wenlan stops answering between two boxes: the second still waits.
+#[tokio::test]
+async fn ux_chat_23_a_change_that_could_not_be_reached_still_counts() {
+    let daemon = daemon_with_proposed_change(0).await;
+    for (body, status, times) in [(json!([waiting_skill()]), 200, 1), (json!({}), 422, 9)] {
+        Mock::given(method("GET"))
+            .and(path(SKILL_WAITING))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .up_to_n_times(times)
+            .mount(&daemon)
+            .await;
+    }
+    let decline = json!({"action": "decline"});
+    let answers = vec![decline.clone(), decline];
+    let (reply, _) = go_through_waiting(&daemon, json!({}), answers).await;
+    let said = text_of(&reply);
+    assert!(
+        said.contains("3 of 3: Wenlan could not be reached"),
+        "{said}"
+    );
+    assert!(!said.contains("no longer waiting"), "{said}");
+}
+
 /// Answered in the app while an earlier box was open.
 #[tokio::test]
 async fn ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting() {
