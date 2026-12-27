@@ -436,6 +436,19 @@ pub(crate) async fn waits_for_an_ai_tool(
             || only_replaced(db, page).await?))
 }
 
+/// Whether the page waits for the sentence check because this memory took the
+/// place of one it cites. The check puts it on the page; growing the page with
+/// it first would leave the old and the new answer side by side.
+pub(crate) async fn waits_for_this_memory(
+    db: &MemoryDB,
+    page: &Page,
+    memory_id: &str,
+) -> Result<bool, WenlanError> {
+    Ok(page.source_memory_ids.iter().any(|id| id == memory_id)
+        && page.stale_reason.as_deref() == Some("source_updated")
+        && only_replaced(db, page).await?)
+}
+
 /// The page's sources that changed since it was compiled.
 struct ChangedSources {
     points: Vec<SettledPoint>,

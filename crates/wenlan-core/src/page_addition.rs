@@ -17,8 +17,8 @@ pub(crate) enum Addition {
     Adds {
         content: String,
         /// The citations of the whole body, and a line for the changelog.
-        /// `None` when the page's own records do not match its text: then
-        /// all of them are worked out again later, as after any such edit.
+        /// `None` when the page has no records yet or they do not match its
+        /// text: then the background pass works all of them out.
         citations: Option<(String, String)>,
     },
     /// The page already says all of it.
@@ -40,23 +40,19 @@ fn marker_for(page: &Page, source_id: &str) -> u32 {
         .position(|id| id == source_id)
         .and_then(|at| u32::try_from(at + 1).ok())
         .unwrap_or(1);
-    let mut highest = 0;
-    let mut taken = false;
+    let mut used = HashSet::new();
     for ((start, end), occurrence) in marker_spans(&page.content).into_iter().zip(1u32..) {
         let written = page.content[start..end].trim_matches(|c: char| !c.is_ascii_digit());
         let number: u32 = written.parse().unwrap_or(0);
-        highest = highest.max(number);
-        taken |= number == place
-            && !page
-                .citations
-                .iter()
-                .any(|c| c.occurrence == occurrence && c.locator == source_id);
+        let its_own = page
+            .citations
+            .iter()
+            .any(|c| c.occurrence == occurrence && c.locator == source_id);
+        if !its_own {
+            used.insert(number);
+        }
     }
-    if taken {
-        highest + 1
-    } else {
-        place
-    }
+    (place..).find(|n| !used.contains(n)).unwrap_or(place)
 }
 
 /// Put what `answer` says into `page`, each sentence citing `source`. Every
@@ -94,7 +90,12 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
     }];
     let check = |text: &str| crate::citations::process_citation_output(text, &only);
     let passage = without(&passage, |unit| {
-        check(&cite_each_sentence(&unit.text)).2.verified == 0
+        let backed = if has_content_word(&unit.norm) {
+            check(&cite_each_sentence(&unit.text)).2.verified > 0
+        } else {
+            source.text.contains(&unit.norm)
+        };
+        !backed
     });
     if passage.is_empty() {
         return Addition::Refused("the new memory does not back the answer".into());
@@ -119,7 +120,9 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
     {
         return Addition::Refused(format!("with the answer in it, {damage}"));
     }
-    if !crate::citations::citations_line_up(&page.content, &page.citations) {
+    // A page with sources and no records still waits for its first ones.
+    let waits = page.citations.is_empty() && !page.source_memory_ids.is_empty();
+    if waits || !crate::citations::citations_line_up(&page.content, &page.citations) {
         return Addition::Adds {
             content,
             citations: None,
@@ -143,6 +146,14 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
         content,
         citations: Some((json, stats.summary())),
     }
+}
+
+/// Whether shared words can tell if a source backs it. "It is on." has none.
+fn has_content_word(sentence: &str) -> bool {
+    sentence.chars().any(crate::retrieval::integrity::is_cjk)
+        || sentence
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word.chars().count() >= 4)
 }
 
 fn count(spans: &[(usize, usize)]) -> u32 {

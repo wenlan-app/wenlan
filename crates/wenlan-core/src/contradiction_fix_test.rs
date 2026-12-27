@@ -20,7 +20,7 @@ const FIXED: &str = "Our banner says one brain for you.\n\n\
 const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#;
 
 /// What it adds to a page when a new memory joins.
-const ADDS: &str = "The new banner says one brain for you.";
+const ADDS: &str = "The new banner is blue.";
 
 /// A model that is set up and does not answer.
 const DOWN: &str = "down";
@@ -298,26 +298,27 @@ async fn ux_hand_12_a_page_that_grew_is_still_corrected_sentence_by_sentence() {
         Some("old"),
     )
     .await;
-    db.record_enrichment_step_at_version("new", "entity_extract", "ok", None, 1)
-        .await
-        .unwrap();
     let writer: Arc<dyn LlmProvider> = Arc::new(Model {
         reply: ANSWER,
         checks: Mutex::default(),
     });
-    let report = crate::post_ingest::run_page_growth_slice(
-        &db,
-        &writer,
-        &PromptRegistry::default(),
-        -1.0,
-        None,
-    )
-    .await
-    .unwrap();
-    assert!(report.committed && !report.terminal_no_match);
+    let prompts = PromptRegistry::default();
+    let grow = async |id: &str| {
+        db.record_enrichment_step_at_version(id, "entity_extract", "ok", None, 1)
+            .await
+            .unwrap();
+        crate::post_ingest::run_page_growth_slice(&db, &writer, &prompts, -1.0, None)
+            .await
+            .unwrap()
+            .llm_calls
+    };
+    // The decision itself reaches the page through the check, not twice.
+    assert_eq!(grow("new").await, 0);
+    save(&db, "near", ADDS, "fact", None).await;
+    assert_eq!(grow("near").await, 1);
     let grown = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(grown.stale_reason.as_deref(), Some("source_updated"));
-    let added = "\n\nThe new banner says one brain for you [2].";
+    let added = "\n\nThe new banner is blue [2].";
     assert_eq!(grown.content.replacen(added, "", 1), BODY);
 
     refresh(&db, ANSWER).await;

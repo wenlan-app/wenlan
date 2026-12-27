@@ -280,7 +280,9 @@ pub async fn run_page_growth_slice(
     }
 
     // A page that still says what a decision replaced is corrected first.
-    if crate::contradiction_fix::waits_for_an_ai_tool(db, &page, llm.as_ref()).await? {
+    if crate::contradiction_fix::waits_for_an_ai_tool(db, &page, llm.as_ref()).await?
+        || crate::contradiction_fix::waits_for_this_memory(db, &page, &input.source_id).await?
+    {
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
@@ -3356,19 +3358,43 @@ mod tests {
         assert!(page.citations.is_empty());
     }
 
+    /// The page says `text` and cites `source` for it, with its record.
+    async fn cite_one_source(db: &MemoryDB, page_id: &str, text: &str, source: &str) {
+        let numbered = [crate::citations::NumberedSource {
+            index: 1,
+            source_kind: "memory".into(),
+            locator: source.into(),
+            text: text.into(),
+        }];
+        let (content, records, stats) =
+            crate::citations::process_citation_output(&format!("{text} [1]."), &numbered);
+        crate::post_write::update_page(
+            db,
+            page_id,
+            UpdatePageRequest {
+                content,
+                source_memory_ids: vec![source.to_string()],
+                expected_version: None,
+                caller_id: None,
+                operation_id: None,
+            },
+            "distill",
+            false,
+            None,
+            Some((serde_json::to_string(&records).unwrap(), stats.summary())),
+        )
+        .await
+        .unwrap();
+    }
+
     /// A source joined by hand clears the page's citation records until a background
     /// pass puts them back. A page that grows before that keeps them all.
     #[tokio::test]
     async fn a_page_with_cleared_citation_records_grows_with_all_of_them() {
         let (db, _dir) = test_db().await;
-        let (page_id, _) = seed_growth_page(&db).await;
-        assert!(
-            grow_with(
-                &db,
-                "It keeps graph_stream off by default after the ablation."
-            )
-            .await
-        );
+        let (page_id, body) = seed_growth_page(&db).await;
+        let said = body.trim_end_matches(". ");
+        cite_one_source(&db, &page_id, said, "mem_shrink_v1").await;
         let text = "Hybrid search caches its reranker scores for one hour.";
         db.upsert_documents(vec![make_doc("mem_third", text)])
             .await
@@ -3400,7 +3426,7 @@ mod tests {
         ));
         let mut cited: Vec<_> = page.citations.iter().map(|c| c.locator.as_str()).collect();
         cited.sort_unstable();
-        assert_eq!(cited, ["mem_shrink_new", "mem_third"]);
+        assert_eq!(cited, ["mem_shrink_v1", "mem_third"]);
     }
 
     #[test]
@@ -3753,6 +3779,8 @@ mod tests {
         db.set_page_review_status(&page_id, "confirmed")
             .await
             .unwrap();
+
+        cite_one_source(&db, &page_id, v1_content, mem_v1).await;
 
         // The NEW triggering source is a folder document: source_agent='folder'
         // + the `{source_id}::{provenance}` id shape stamped by

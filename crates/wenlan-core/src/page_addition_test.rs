@@ -214,6 +214,7 @@ fn a_sentence_the_memory_does_not_back_is_left_out() {
     for answer in [
         format!("{night} Bananas are yellow."),
         format!("Text to add:\n\n{night}"),
+        format!("{night} It is on."),
         format!("```text\n{night}\n```"),
         format!("`bananas` are yellow.\n{night}"),
     ] {
@@ -228,7 +229,7 @@ fn a_sentence_the_memory_does_not_back_is_left_out() {
 #[test]
 fn a_number_the_text_uses_for_something_else_is_never_given_to_the_new_memory() {
     // This [3] stood for a source that is gone.
-    assert_eq!(marker_for(&page("Old text.[3]"), "new"), 4);
+    assert_eq!(marker_for(&page("Old text.[3] From [2024]."), "new"), 4);
     assert_eq!(marker_for(&page("Old text.[1]"), "new"), 3);
     // Already a source of the page: its own number.
     assert_eq!(marker_for(&page(BODY), "b"), 2);
@@ -236,15 +237,17 @@ fn a_number_the_text_uses_for_something_else_is_never_given_to_the_new_memory() 
 
 /// Saving only the new record would make the page lose its source links.
 #[test]
-fn a_page_whose_records_do_not_match_its_text_gets_them_all_worked_out_again() {
-    let mut page = page(BODY);
-    page.citations.pop();
-    let answer = "The export job runs every night at two.";
-    assert!(matches!(
-        add_to_page(&page, &source(), answer),
-        Addition::Adds {
-            citations: None,
-            ..
-        }
-    ));
+fn a_page_with_no_records_or_wrong_ones_gets_them_all_worked_out_again() {
+    let mut one_missing = page(BODY);
+    one_missing.citations.pop();
+    for page in [one_missing, page("No source numbers yet.")] {
+        let answer = "The export job runs every night at two.";
+        assert!(matches!(
+            add_to_page(&page, &source(), answer),
+            Addition::Adds {
+                citations: None,
+                ..
+            }
+        ));
+    }
 }
