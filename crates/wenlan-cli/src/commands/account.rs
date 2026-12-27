@@ -66,9 +66,9 @@ pub async fn run(
             only_the_person(client, THE_PERSONS, "wenlan account delete")?;
             signed_in(&client.account().await?)?;
             if ask(
-                "Delete your Wenlan account and sign out here? It forgets how you sign in, where \
-                 your library is and your computers, and cannot be undone. Your pages stay on your \
-                 computers and in your own GitHub.",
+                "Delete your Wenlan account? All your computers are signed out and stop syncing. \
+                 It forgets how you sign in, where your library is and your computers, and cannot \
+                 be undone. Your pages stay on your computers and in your own GitHub.",
             )? {
                 client.delete_account().await?;
                 println!("Your Wenlan account is deleted.");

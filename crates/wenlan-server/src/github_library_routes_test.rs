@@ -114,4 +114,20 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     drop(starting);
     library_with(&state, &copy, since).await.unwrap();
     assert_eq!(library_folder(), None);
+
+    // One that ended without the library there is said once the person looks,
+    // and forgotten once they stop.
+    let problem =
+        || async { send("GET", LIBRARY, Value::Null, None).await.1["problem"]["why"].clone() };
+    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::HoldsOtherFiles)));
+    assert_eq!(problem().await, "holds_other_files");
+    let starting = Starting::now();
+    assert_eq!(problem().await, Value::Null, "it is being tried again");
+    drop(starting);
+    stop().unwrap();
+    assert_eq!(problem().await, Value::Null);
+    *ended_with() = worth_saying(&Err(ServerError::Upstream("no answer".into())));
+    assert_eq!(problem().await, "keeps_failing");
+    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::NotAllowed)));
+    assert_eq!(problem().await, Value::Null, "a step the person is taking");
 }

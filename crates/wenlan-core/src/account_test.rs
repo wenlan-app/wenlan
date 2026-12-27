@@ -96,16 +96,43 @@ async fn ux_sign_10_signing_in_finds_the_library_and_the_other_computers_also_of
 #[tokio::test]
 async fn ux_sign_10_a_computer_removed_from_another_one_is_signed_out() {
     let world = World::signed_in().await;
-    world
-        .fake
-        .on(ACCOUNT, vec![(401, json!({"error": "signed_out"}))]);
-    let removed = world.account.refresh().await;
-    assert_eq!(removed, Err(AccountError::RemovedElsewhere));
+    let removed = vec![(401, json!({"error": "removed"}))];
+    world.fake.on(ACCOUNT, removed.clone());
+    world.fake.on("DELETE /v1/devices/desktop", removed);
+    // Every call answers it until all that runs on the sign-in is stopped,
+    // also after a restart in between.
+    let again = Account::at(world.root.path(), Some(world.fake.base())).unwrap();
+    for account in [&world.account, &again] {
+        let gone = Err(AccountError::RemovedElsewhere);
+        assert_eq!(account.refresh().await, gone);
+        assert_eq!(account.remove_computer("desktop").await, gone);
+        assert_eq!(account.status().state, AccountState::SignedIn);
+    }
+    world.account.removed().unwrap();
     assert_eq!(world.state(), AccountState::RemovedElsewhere);
     assert!(!world.file().exists());
     // Signing in again is all it takes.
     world.account.sign_in(&world.github).await.unwrap();
     assert_eq!(world.state(), AccountState::SignedIn);
+}
+
+#[tokio::test]
+async fn a_session_that_is_only_old_ends_without_a_word_about_removal() {
+    let world = World::signed_in().await;
+    for (code, error) in [(401, "something_new"), (404, "signed_out")] {
+        world
+            .fake
+            .on(ACCOUNT, vec![(code, json!({ "error": error }))]);
+        let unknown = world.account.refresh().await;
+        assert!(matches!(unknown, Err(AccountError::TryLater(_))));
+        assert_eq!(world.state(), AccountState::SignedIn, "{code} {error}");
+    }
+    world
+        .fake
+        .on(ACCOUNT, vec![(401, json!({"error": "signed_out"}))]);
+    assert_eq!(world.account.refresh().await, Err(AccountError::Ended));
+    assert_eq!(world.state(), AccountState::SignedOut);
+    assert!(!world.file().exists());
 }
 
 #[tokio::test]
@@ -119,6 +146,15 @@ async fn only_another_computer_of_the_person_can_be_removed() {
     world
         .fake
         .on("DELETE /v1/devices/desktop", vec![(200, left)]);
+    world.account.remove_computer("desktop").await.unwrap();
+    assert_eq!(world.account.status().computers.len(), 1);
+
+    // Removed by another computer a moment before.
+    let world = World::signed_in().await;
+    let gone = vec![(404, json!({"error": "not_found"}))];
+    world.fake.on("DELETE /v1/devices/desktop", gone);
+    let left = known(&[("laptop", true)]);
+    world.fake.on(ACCOUNT, vec![(200, left)]);
     world.account.remove_computer("desktop").await.unwrap();
     assert_eq!(world.account.status().computers.len(), 1);
 }

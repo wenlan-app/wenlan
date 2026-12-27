@@ -7,44 +7,83 @@ use crate::github_sign_in_routes::github_sign_in_routes_test::{ask, daemon};
 use axum::http::StatusCode;
 use axum::routing;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ACCOUNT: (&str, &str) = ("GET", "/api/account");
 
-/// The service: it knows Alex and two computers, until `gone`.
-async fn service(gone: Arc<AtomicBool>) -> String {
-    let known = json!({
-        "sign_ins": [{"provider": "github", "login": "alex"}],
-        "library": "github:alex/notes",
-        "computers": [
-            {"id": "laptop", "name": "MacBook", "here": true, "seen_at": 1},
-            {"id": "desktop", "name": "PC", "here": false, "seen_at": 1},
-        ],
-    });
-    let opened = json!({"session": "session-secret", "account": known});
-    let app = axum::Router::new()
-        .route("/v1/sign-in", routing::post(move || async { Json(opened) }))
-        .route(
-            "/v1/account",
-            routing::get(move || async move {
-                if gone.load(Ordering::SeqCst) {
-                    Err((
-                        StatusCode::UNAUTHORIZED,
-                        Json(json!({"error": "signed_out"})),
-                    ))
-                } else {
-                    Ok(Json(known))
-                }
-            }),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    base
+/// The service: it knows Alex and two computers, until it answers every
+/// session with `over`. It counts the sign-ins.
+#[derive(Default)]
+struct Service {
+    over: std::sync::Mutex<Option<&'static str>>,
+    sign_ins: AtomicUsize,
+}
+
+impl Service {
+    async fn start(self: &Arc<Self>) -> String {
+        let known = json!({
+            "sign_ins": [{"provider": "github", "login": "alex"}],
+            "library": "github:alex/notes",
+            "computers": [
+                {"id": "laptop", "name": "MacBook", "here": true, "seen_at": 1},
+                {"id": "desktop", "name": "PC", "here": false, "seen_at": 1},
+            ],
+        });
+        let opened = json!({"session": "session-secret", "account": known});
+        let me = self.clone();
+        let sign_in = move || async move {
+            me.sign_ins.fetch_add(1, Ordering::SeqCst);
+            *me.over.lock().unwrap() = None;
+            Json(opened)
+        };
+        let me = self.clone();
+        let session = move |method: axum::http::Method| async move {
+            let mut over = me.over.lock().unwrap();
+            if let Some(why) = *over {
+                return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": why }))));
+            }
+            if method == axum::http::Method::DELETE {
+                *over = Some("removed");
+            }
+            Ok(Json(known))
+        };
+        let app = axum::Router::new()
+            .route("/v1/sign-in", routing::post(sign_in))
+            .route("/v1/account", routing::any(session.clone()))
+            .route("/v1/library", routing::any(session.clone()))
+            .route("/v1/devices/{id}", routing::any(session));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        base
+    }
+
+    fn over(&self, why: &'static str) {
+        *self.over.lock().unwrap() = Some(why);
+    }
+
+    fn sign_ins(&self) -> usize {
+        self.sign_ins.load(Ordering::SeqCst)
+    }
 }
 
 async fn as_person(state: &SharedState, what: (&str, &str)) -> (StatusCode, Value) {
     ask(state, what, true, true, None).await
+}
+
+/// How the account and the GitHub sign-in stand.
+async fn both(state: &SharedState) -> [Value; 2] {
+    let account = as_person(state, ACCOUNT).await.1["state"].clone();
+    let github = as_person(state, ("GET", "/api/github/sign-in")).await.1["state"].clone();
+    [account, github]
+}
+
+async fn sign_in(state: &SharedState, account: &Arc<Account>, last: &mut Option<Instant>) {
+    as_person(state, ("POST", "/api/github/sign-in/start")).await;
+    as_person(state, ("POST", "/api/github/sign-in/check")).await;
+    // At once, however short ago the last look was.
+    look(state, account, last, EVERY).await.unwrap();
+    assert_eq!(both(state).await, ["signed_in", "signed_in"]);
 }
 
 #[tokio::test]
@@ -58,8 +97,8 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
     ) {
         return;
     }
-    let gone = Arc::new(AtomicBool::new(false));
-    std::env::set_var("WENLAN_ACCOUNT_URL", service(gone.clone()).await);
+    let service = Arc::new(Service::default());
+    std::env::set_var("WENLAN_ACCOUNT_URL", service.start().await);
     let state = daemon(root.path()).await;
     let account = Account::open(root.path()).unwrap();
     state.write().await.account = Some(account.clone());
@@ -76,31 +115,71 @@ async fn ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_bot
     look(&state, &account, &mut last, EVERY).await.unwrap();
     assert_eq!(as_person(&state, ACCOUNT).await.1["state"], "signed_out");
 
-    as_person(&state, ("POST", "/api/github/sign-in/start")).await;
-    as_person(&state, ("POST", "/api/github/sign-in/check")).await;
-    look(&state, &account, &mut last, EVERY).await.unwrap();
+    sign_in(&state, &account, &mut last).await;
     let (_, answer) = as_person(&state, ACCOUNT).await;
-    assert_eq!(answer["state"], "signed_in");
     assert_eq!(answer["computers"][1]["name"], "PC");
     assert!(!answer.to_string().contains("session-secret"));
     // This computer is offered the library the other one has.
     let (_, library) = as_person(&state, ("GET", "/api/library/github")).await;
     assert_eq!(library["suggested"], "alex/notes");
 
-    gone.store(true, Ordering::SeqCst);
+    // An old session is only renewed.
+    service.over("signed_out");
     look(&state, &account, &mut last, EVERY).await.unwrap();
+    assert_eq!(service.sign_ins(), 1, "not asked yet");
+    let now = Duration::ZERO;
+    look(&state, &account, &mut last, now).await.unwrap();
+    assert_eq!(service.sign_ins(), 2);
+    assert_eq!(both(&state).await, ["signed_in", "signed_in"]);
+
+    // Removed: whichever call hears it first, both end and stay so.
+    for heard_by in ["a look", "removing", "the library", "a restart"] {
+        service.over("removed");
+        match heard_by {
+            "a look" => {
+                let answer = look(&state, &account, &mut last, now).await;
+                assert!(answer.is_err());
+            }
+            "removing" => {
+                let remove = ("DELETE", "/api/account/computers/desktop");
+                let (status, _) = as_person(&state, remove).await;
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            "the library" => library_is(&state, "alex/notes").await,
+            _ => {
+                // Stopped after GitHub was signed out and before the rest.
+                sign_out_of_github(&state).await.unwrap();
+            }
+        }
+        look(&state, &account, &mut last, now).await.unwrap();
+        let account_now = match heard_by {
+            "a restart" => "signed_out",
+            _ => "removed_elsewhere",
+        };
+        assert_eq!(
+            both(&state).await,
+            [account_now, "signed_out"],
+            "{heard_by}"
+        );
+        sign_in(&state, &account, &mut last).await;
+    }
+
+    // Signing in again before the removal was heard: the person's word counts.
+    service.over("removed");
+    sign_in(&state, &account, &mut last).await;
+
+    let before = service.sign_ins();
+    let (status, answer) = as_person(&state, ("DELETE", "/api/account")).await;
     assert_eq!(
-        as_person(&state, ACCOUNT).await.1["state"],
-        "signed_in",
-        "not asked yet"
+        (status, &answer["state"]),
+        (StatusCode::OK, &json!("signed_out"))
     );
-    look(&state, &account, &mut last, Duration::ZERO)
-        .await
-        .unwrap();
-    assert_eq!(
-        as_person(&state, ACCOUNT).await.1["state"],
-        "removed_elsewhere"
-    );
-    let (_, github) = as_person(&state, ("GET", "/api/github/sign-in")).await;
-    assert_eq!(github["state"], "signed_out");
+    look(&state, &account, &mut last, now).await.unwrap();
+    assert_eq!(both(&state).await, ["signed_out", "signed_out"]);
+    assert_eq!(service.sign_ins(), before, "the account is not made again");
+
+    sign_in(&state, &account, &mut last).await;
+    as_person(&state, ("POST", "/api/github/sign-out")).await;
+    assert_eq!(both(&state).await, ["signed_out", "signed_out"]);
+    assert!(!root.path().join(wenlan_core::account::FILE_NAME).exists());
 }

@@ -151,7 +151,8 @@ pub struct LibraryOnGithub {
     /// Drive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_folder: Option<String>,
-    /// Why the repository just asked for could not be used. Nothing changed.
+    /// Why the repository just asked for could not be used, or why the last
+    /// first time ended without a library there. Nothing changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<FolderSyncProblem>,
 }
