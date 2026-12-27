@@ -76,6 +76,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   settings stay on each computer, and so do the files you imported.
 - The Wenlan account is built but its service is not live yet. Until it is, a new
   computer offers `alex/wenlan` by name, and computers cannot be removed.
+- Removing a computer works at its next look, so one that stays offline keeps its
+  GitHub sign-in. For a lost computer, remove Wenlan on GitHub too.
+- A computer signed in to GitHub that never reached the account's service makes a
+  deleted account again when it does. Sign it out first.
 - The library is kept in a repository with another name only from the terminal.
 - Taken back on GitHub (example 12), the person must bring the folder to it with
   Git before syncing goes on.

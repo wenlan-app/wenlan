@@ -40,7 +40,7 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 | Another device on the network | Nothing, on a default install | |
 | A web or phone AI app, through Web access | What the person allowed: one Space or the whole library, search only or search and write | Anything beyond that; anything after it is removed |
 | Wenlan's web service and its host | Carrying requests. It can read what passes through. It is not designed to keep the library or what passes through; `docs/PRIVACY.md` says that is not a guarantee about its hosts | |
-| Wenlan's account service (`relay/src/account/`, not live yet) | How a person signs in, where their library is, which computers they use. It reads a GitHub token once to learn whose it is and does not keep it | A page, a memory or a rule: it is never sent one. It cannot make a computer sync somewhere without that person's yes there |
+| Wenlan's account service (`relay/src/account/`, not live yet) | How a person signs in, where their library is, which computers they use. It is handed a GitHub token at each sign-in to learn whose it is, and neither keeps nor logs it. That token could open the repositories the person allowed for up to eight hours, so whoever controls the service while someone signs in could use it | A page, a memory or a rule: it is never sent one. It cannot make a computer sync somewhere without that person's yes there |
 | A team member | The Spaces their key covers | Other Spaces, other teams |
 | Whoever runs a team server | All content on that server | |
 | Text from outside: imported files, web pages, a teammate's pages, text an AI tool saved | Being shown and searched | Becoming a rule, a skill or an instruction without the person |
@@ -97,6 +97,10 @@ no AI session around it.
   to be the person; it is not a wall against malware. Decided by the
   maintainer on 2026-12-24: Wenlan adds no further locks against such a program (confirm
   codes, extra secrets, process checks).
+- **A computer the person removed from their account that never comes online
+  with Wenlan again.** Removing asks that computer to stop, and it does at its
+  next look. Its GitHub sign-in stays good until then. For a lost computer the
+  person removes Wenlan on GitHub, which ends it everywhere.
 - **Someone who has the computer itself**: administrator access, another
   person at the unlocked computer, or a stolen disk. Wenlan does not encrypt
   the library itself; that protection is left to the operating system's login

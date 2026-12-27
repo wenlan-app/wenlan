@@ -59,12 +59,14 @@ pub async fn remove_computer(
     Path(id): Path<String>,
 ) -> Result<Json<AccountStatus>, ServerError> {
     let account = for_the_person(&state, &headers).await?;
-    account.remove_computer(&id).await.map_err(refusal)?;
+    let answer = account.remove_computer(&id).await;
+    settle(&state, &account, answer).await?;
     Ok(Json(account.status()))
 }
 
 /// DELETE /api/account: delete what the service knows about the person, and
-/// sign out here. Pages and repositories stay as they are.
+/// sign out here. Pages and repositories stay as they are, and the person's
+/// other computers sign out at their next look.
 pub async fn delete_account(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -72,8 +74,11 @@ pub async fn delete_account(
     let account = for_the_person(&state, &headers).await?;
     // Before the account goes, or the next look would make it again.
     let _looking = LOOKING.lock().await;
-    account.delete().await.map_err(refusal)?;
+    let answer = account.delete().await;
+    settle(&state, &account, answer).await?;
     sign_out_of_github(&state).await?;
+    // The session goes last: with it, a look finishes what stopped halfway.
+    account.sign_out().await.map_err(refusal)?;
     Ok(Json(account.status()))
 }
 
@@ -84,6 +89,14 @@ pub(crate) fn look_soon() {
 
 /// One look, or one change that must not meet it, at a time.
 static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The person signed in to GitHub just now, which is signing in to Wenlan.
+pub(crate) async fn signed_in(state: &SharedState) {
+    if let Some(account) = state.read().await.account.clone() {
+        account.sign_in_anew();
+        look_soon();
+    }
+}
 
 /// Sign out of the account because the person signs out of GitHub: until
 /// there is another way to sign in, that is the same thing.
@@ -99,8 +112,9 @@ pub(crate) async fn sign_out(state: &SharedState) -> Result<(), ServerError> {
 pub fn keep_signed_in(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<bool>) {
     tokio::spawn(async move {
         let mut last: Option<Instant> = None;
+        let mut failed = false;
         loop {
-            let mut every = EVERY;
+            let mut every = if failed { AGAIN } else { EVERY };
             tokio::select! {
                 _ = LOOK.notified() => every = AGAIN,
                 _ = tokio::time::sleep(AGAIN) => {}
@@ -113,7 +127,9 @@ pub fn keep_signed_in(shared: SharedState, mut shutdown: tokio::sync::watch::Rec
                 return;
             };
             let _looking = LOOKING.lock().await;
-            if let Err(error) = look(&shared, &account, &mut last, every).await {
+            let answer = look(&shared, &account, &mut last, every).await;
+            failed = answer.is_err();
+            if let Err(error) = answer {
                 tracing::debug!("the Wenlan account: {error}");
             }
         }
@@ -125,37 +141,61 @@ async fn look(
     account: &Arc<Account>,
     last: &mut Option<Instant>,
     every: Duration,
-) -> Result<(), AccountError> {
+) -> Result<(), ServerError> {
     let Some(github) = shared.read().await.github_sign_in.clone() else {
         return Ok(());
     };
     let here = github.status();
-    match (account.status().state, here.state) {
+    let state = account.status().state;
+    match (state, here.state) {
         (AccountState::Off, _) => return Ok(()),
-        (AccountState::SignedIn, GithubSignInState::SignedOut) => return account.sign_out().await,
-        (AccountState::SignedIn, state) => {
-            if state == GithubSignInState::SignedIn && account.signed_in_as() != here.login {
-                account.sign_in(&github).await?;
-            } else if last.is_some_and(|at| at.elapsed() < every) {
-                return Ok(());
-            } else if account.refresh().await == Err(AccountError::RemovedElsewhere) {
-                // This computer stops syncing. Its pages stay.
-                return sign_out_of_github(shared)
-                    .await
-                    .map_err(|error| AccountError::NotSaved(error.to_string()));
-            }
+        (AccountState::SignedIn, GithubSignInState::SignedOut) => {
+            return account.sign_out().await.map_err(refusal);
         }
-        (_, GithubSignInState::SignedIn) => account.sign_in(&github).await?,
+        (AccountState::SignedIn, _) | (_, GithubSignInState::SignedIn) => {}
         _ => return Ok(()),
     }
+    let on_github = here.state == GithubSignInState::SignedIn;
+    let anew = account.due_anew().filter(|_| on_github);
+    // Also after one that failed: a service that hangs is not asked on and on.
+    if last.is_some_and(|at| at.elapsed() < every && anew.is_none_or(|since| since < at)) {
+        return Ok(());
+    }
     *last = Some(Instant::now());
+    let other = on_github && account.signed_in_as() != here.login;
+    let mut answer = if anew.is_some() || other || state != AccountState::SignedIn {
+        account.sign_in(&github).await
+    } else {
+        account.refresh().await
+    };
+    if on_github && answer == Err(AccountError::Ended) {
+        answer = account.sign_in(&github).await;
+    }
+    settle(shared, account, answer).await?;
     // One kept on GitHub since before there was an account.
     match crate::github_library_routes::connected() {
         Some((_, repository)) if account.status().library.is_none() => {
-            account.set_library(&place(&repository)).await
+            let answer = account.set_library(&place(&repository)).await;
+            settle(shared, account, answer).await
         }
         _ => Ok(()),
     }
+}
+
+/// What every answer of the service goes through: a computer the person
+/// removed from another one stops syncing, and its pages stay. The session
+/// goes last, so that a daemon stopped halfway is told once more.
+async fn settle(
+    state: &SharedState,
+    account: &Account,
+    answer: Result<(), AccountError>,
+) -> Result<(), ServerError> {
+    // One who signed in since is not signed out by an older answer.
+    if answer == Err(AccountError::RemovedElsewhere) && account.due_anew().is_none() {
+        sign_out_of_github(state).await?;
+        account.removed().map_err(refusal)?;
+    }
+    answer.map_err(refusal)
 }
 
 /// Tell the account that the person now keeps the library here. Without an
@@ -165,7 +205,8 @@ pub(crate) async fn library_is(state: &SharedState, repository: &str) {
         return;
     };
     if account.status().state == AccountState::SignedIn {
-        if let Err(error) = account.set_library(&place(repository)).await {
+        let answer = account.set_library(&place(repository)).await;
+        if let Err(error) = settle(state, &account, answer).await {
             tracing::debug!("the Wenlan account: {error}");
         }
     }
@@ -214,9 +255,10 @@ fn refusal(error: AccountError) -> ServerError {
         AccountError::NoSuchComputer => ServerError::NotFound(text),
         AccountError::TryLater(_) => ServerError::Upstream(text),
         AccountError::NotSaved(_) => ServerError::Internal(text),
-        AccountError::SignedOut | AccountError::RemovedElsewhere | AccountError::Github(_) => {
-            ServerError::ValidationError(text)
-        }
+        AccountError::SignedOut
+        | AccountError::RemovedElsewhere
+        | AccountError::Ended
+        | AccountError::Github(_) => ServerError::ValidationError(text),
     }
 }
 

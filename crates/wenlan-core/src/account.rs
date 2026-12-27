@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -36,9 +36,15 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 pub enum AccountError {
     #[error("You are not signed in to Wenlan.")]
     SignedOut,
-    /// The service does not take this computer's session any more.
+    /// The person signed this computer out from another one, or deleted the
+    /// account there. The caller stops what runs on the sign-in, and then
+    /// calls [`Account::removed`]; until then every call answers this.
     #[error("This computer was signed out of your Wenlan account.")]
     RemovedElsewhere,
+    /// The session is too old, or the service does not know it. Signing in
+    /// again is all it takes, and nothing else ends with it.
+    #[error("Your Wenlan account needs this computer to sign in again.")]
+    Ended,
     #[error("That is not one of your computers.")]
     NoSuchComputer,
     /// Nothing is known to be wrong: try later.
@@ -71,6 +77,9 @@ struct Saved {
 struct Inner {
     saved: Option<Saved>,
     removed_elsewhere: bool,
+    /// When the person signed in to GitHub, until that brought a session: it
+    /// counts for more than what the service last heard of this computer.
+    anew: Option<Instant>,
     /// Goes up with every sign-out, so an answer that comes late knows it is
     /// no longer wanted.
     sign_outs: u64,
@@ -94,7 +103,12 @@ impl Account {
     }
 
     fn at(root: &Path, service: Option<String>) -> Result<Arc<Self>, AccountError> {
-        let client = reqwest::Client::builder()
+        let mut client = reqwest::Client::builder();
+        if service.as_deref().is_some_and(is_here) {
+            // A proxy is another computer, and this call has no lock on it.
+            client = client.no_proxy();
+        }
+        let client = client
             .user_agent("wenlan")
             .timeout(ANSWER_LIMIT)
             // A redirect could take the token to another address.
@@ -148,6 +162,17 @@ impl Account {
         inner.saved.as_ref()?.signed_in_as.clone()
     }
 
+    /// The person signed in to GitHub just now: sign in here too, whatever
+    /// session there is.
+    pub fn sign_in_anew(&self) {
+        self.inner().anew = Some(Instant::now());
+    }
+
+    /// When [`Self::sign_in_anew`] was called, while its sign-in is due.
+    pub fn due_anew(&self) -> Option<Instant> {
+        self.inner().anew
+    }
+
     /// Sign this computer in with the GitHub sign-in it has.
     pub async fn sign_in(&self, github: &Arc<GithubSignIn>) -> Result<(), AccountError> {
         #[derive(Deserialize)]
@@ -158,17 +183,21 @@ impl Account {
         let since = self.inner().sign_outs;
         let signed_in_as = github.status().login;
         let device = crate::shared_space::this_computer_id(&self.root.join(FILE_NAME));
-        let opened: Opened = {
-            let lease = github.lease().await?;
-            let body = json!({
-                "provider": "github",
-                "token": lease.token(),
-                "device_id": device,
-                "device_name": crate::shared_space::library::computer_name(),
-            });
-            let answer = self.ask(Method::POST, "sign-in", None, Some(body)).await?;
-            read_answer(answer).await?
+        // The turn at GitHub is over before the service is asked: syncing
+        // waits for that turn, and the service may take its time. A token
+        // renewed meanwhile is refused, and the next look brings the new one.
+        let token = match tokio::time::timeout(ANSWER_LIMIT, github.lease()).await {
+            Ok(lease) => lease?.token().to_owned(),
+            Err(_) => return Err(AccountError::TryLater("GitHub is busy".into())),
         };
+        let body = json!({
+            "provider": "github",
+            "token": token,
+            "device_id": device,
+            "device_name": crate::shared_space::library::computer_name(),
+        });
+        let answer = self.ask(Method::POST, "sign-in", None, Some(body)).await?;
+        let opened: Opened = read_answer(answer).await?;
         let before = {
             let mut inner = self.inner();
             if inner.sign_outs == since {
@@ -179,6 +208,7 @@ impl Account {
                 };
                 self.write(&saved)?;
                 inner.removed_elsewhere = false;
+                inner.anew = None;
                 inner.saved.replace(saved).map(|saved| saved.session)
             } else {
                 // Signed out meanwhile: this session is not wanted.
@@ -213,8 +243,14 @@ impl Account {
         {
             return Err(AccountError::NoSuchComputer);
         }
-        self.change(Method::DELETE, &format!("devices/{id}"), None)
+        match self
+            .change(Method::DELETE, &format!("devices/{id}"), None)
             .await
+        {
+            // Another computer was quicker.
+            Err(AccountError::NoSuchComputer) => self.refresh().await,
+            answer => answer,
+        }
     }
 
     /// Forget the session here. The service is told on the side, because it
@@ -227,12 +263,20 @@ impl Account {
         Ok(())
     }
 
-    /// Delete all the service knows about the person, and sign out here.
+    /// Forget the session the service answered [`AccountError::RemovedElsewhere`]
+    /// to, once all that ran on the sign-in is stopped.
+    pub fn removed(&self) -> Result<(), AccountError> {
+        self.forget(true).map(|_| ())
+    }
+
+    /// Delete all the service knows about the person. This computer is still
+    /// to be signed out: every session of the account answers
+    /// [`AccountError::RemovedElsewhere`] from now on, this one too.
     pub async fn delete(&self) -> Result<(), AccountError> {
         let session = self.session()?;
         self.ask(Method::DELETE, "account", Some(&session), None)
-            .await?;
-        self.forget(false).map(|_| ())
+            .await
+            .map(|_| ())
     }
 
     fn session(&self) -> Result<Secret, AccountError> {
@@ -257,16 +301,14 @@ impl Account {
         let session = self.session()?;
         let known = match self.ask(method, path, Some(&session), body).await {
             Ok(answer) => read_answer(answer).await?,
-            Err(AccountError::RemovedElsewhere) => {
-                let current = self.session().is_ok_and(|now| now == session);
-                if current {
-                    self.forget(true)?;
+            Err(error @ (AccountError::RemovedElsewhere | AccountError::Ended)) => {
+                if self.session().is_ok_and(|now| now != session) {
+                    return Err(AccountError::TryLater("signed in again meanwhile".into()));
                 }
-                return Err(if current {
-                    AccountError::RemovedElsewhere
-                } else {
-                    AccountError::TryLater("signed in again meanwhile".into())
-                });
+                if error == AccountError::Ended {
+                    self.forget(false)?;
+                }
+                return Err(error);
             }
             Err(error) => return Err(error),
         };
@@ -297,6 +339,7 @@ impl Account {
         }
         inner.sign_outs += 1;
         inner.removed_elsewhere = removed_elsewhere;
+        inner.anew = None;
         Ok(inner.saved.take().map(|saved| saved.session))
     }
 
@@ -323,16 +366,32 @@ impl Account {
         if let Some(body) = body {
             request = request.json(&body);
         }
+        let deletes_one = path.starts_with("devices/");
         let answer = request
             .send()
             .await
             .map_err(|_| AccountError::TryLater("no connection".into()))?;
-        match answer.status() {
-            status if status.is_success() => Ok(answer),
-            // Only a computer with a session can lose it.
-            StatusCode::UNAUTHORIZED if session.is_some() => Err(AccountError::RemovedElsewhere),
-            status => Err(AccountError::TryLater(status.as_u16().to_string())),
+        let status = answer.status();
+        if status.is_success() {
+            return Ok(answer);
         }
+        #[derive(Deserialize)]
+        struct Refused {
+            error: String,
+        }
+        let why = answer.json::<Refused>().await.map(|refused| refused.error);
+        Err(match (status, why.as_deref()) {
+            // Only a computer with a session can lose it, and only the
+            // service's own word for it counts.
+            (StatusCode::UNAUTHORIZED, Ok("removed")) if session.is_some() => {
+                AccountError::RemovedElsewhere
+            }
+            (StatusCode::UNAUTHORIZED, Ok("signed_out")) if session.is_some() => {
+                AccountError::Ended
+            }
+            (StatusCode::NOT_FOUND, Ok("not_found")) if deletes_one => AccountError::NoSuchComputer,
+            _ => AccountError::TryLater(status.as_u16().to_string()),
+        })
     }
 }
 

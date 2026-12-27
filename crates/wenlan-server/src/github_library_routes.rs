@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -42,6 +43,29 @@ static STOPS: AtomicU64 = AtomicU64::new(0);
 /// How many first times are under way: sharing is not on yet, and can still
 /// be stopped.
 static STARTING: AtomicU64 = AtomicU64::new(0);
+
+/// Why the last first time ended without the library on GitHub. It can end
+/// long after the box that started it was closed, and Settings says it then.
+static ENDED_WITH: Mutex<Option<FolderSyncProblem>> = Mutex::new(None);
+
+fn ended_with() -> MutexGuard<'static, Option<FolderSyncProblem>> {
+    ENDED_WITH.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What is worth saying later. The two others are steps the person is still
+/// taking.
+fn worth_saying(
+    ended: &Result<Option<FolderSyncProblem>, ServerError>,
+) -> Option<FolderSyncProblem> {
+    match ended {
+        Ok(Some(FolderSyncProblem::NotAllowed | FolderSyncProblem::SignInAgain)) => None,
+        Ok(problem) => problem.clone(),
+        Err(ServerError::Upstream(said)) => {
+            Some(FolderSyncProblem::KeepsFailing { said: said.clone() })
+        }
+        Err(_) => None,
+    }
+}
 
 struct Starting;
 
@@ -108,6 +132,7 @@ pub(crate) fn on_or_starting() -> bool {
 /// The pages, the copy and the repository stay as they are.
 pub(crate) fn stop() -> Result<(), ServerError> {
     STOPS.fetch_add(1, Ordering::SeqCst);
+    *ended_with() = None;
     leave()
 }
 
@@ -128,6 +153,9 @@ async fn answer(
         let login = sign_in.and_then(|sign_in| sign_in.status().login);
         let library = connected().map(|(folder, repository)| status_at(&folder, repository));
         let other_folder = library_folder().filter(|_| library.is_none());
+        let starting = library.is_none() && STARTING.load(Ordering::SeqCst) > 0;
+        let nowhere = library.is_none() && other_folder.is_none() && !starting;
+        let problem = problem.or_else(|| ended_with().clone().filter(|_| nowhere));
         Json(LibraryOnGithub {
             // Where the person's other computers have it, if they do.
             suggested: login.map(|login| {
@@ -135,7 +163,7 @@ async fn answer(
             }),
             create: CREATE.into(),
             allow: ALLOW.into(),
-            starting: library.is_none() && STARTING.load(Ordering::SeqCst) > 0,
+            starting,
             library,
             other_folder: other_folder.map(|folder| folder.to_string_lossy().into_owned()),
             problem,
@@ -176,9 +204,17 @@ pub async fn connect(
     }
     // On its own, so that a page closed meanwhile does not end it halfway.
     let shared = state.clone();
-    let problem = tokio::spawn(async move { first(&shared, repository).await })
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))??;
+    let problem = tokio::spawn(async move {
+        *ended_with() = None;
+        let since = STOPS.load(Ordering::SeqCst);
+        let ended = first(&shared, repository).await;
+        if STOPS.load(Ordering::SeqCst) == since {
+            *ended_with() = worth_saying(&ended);
+        }
+        ended
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
     answer(&state, problem).await
 }
 

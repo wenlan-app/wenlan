@@ -65,8 +65,7 @@ pub async fn check(
     only_on_this_computer()?;
     let answer = sign_in.check().await.map_err(refusal)?;
     if answer.state == GithubSignInState::SignedIn {
-        // Signing in to GitHub is signing in to Wenlan.
-        crate::account_routes::look_soon();
+        crate::account_routes::signed_in(&state).await;
     }
     Ok(Json(answer))
 }
@@ -80,8 +79,11 @@ pub async fn sign_out(
     headers: HeaderMap,
 ) -> Result<Json<GithubSignInStatus>, ServerError> {
     let sign_in = for_the_person(&state, &headers).await?;
+    // GitHub first: a look at the account in between then signs out of it
+    // too, and never in again.
+    let answer = forget(&sign_in).await?;
     crate::account_routes::sign_out(&state).await?;
-    Ok(Json(forget(&sign_in).await?))
+    Ok(Json(answer))
 }
 
 /// Forget the sign-in here, and stop what runs on it.
