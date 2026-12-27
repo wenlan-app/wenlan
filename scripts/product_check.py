@@ -500,8 +500,9 @@ def skill_homes(s, name):
 
 def differ_skill(s):
     # One over the size limit stays in its own tool by design, so it can't show this.
-    scan, _ = s.cli_json("skills", "scan")
-    large = {row.get("name") for row in (scan or {}).get("skills") or [] if row.get("tooLarge")}
+    # `scan` looks at one tool's copy of each name, `list` at every copy.
+    large = {row.get("name") for look in ("scan", "list")
+             for row in (s.cli_json("skills", look)[0] or {}).get("skills") or [] if row.get("tooLarge")}
     copies = {n: ps for n, ps in skill_copies(s).items() if len(ps) >= 2 and n not in large}
     same = {}
     for n, ps in sorted(copies.items()):

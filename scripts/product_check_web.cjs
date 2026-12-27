@@ -107,10 +107,14 @@ function anotherBrowser() {
   const pages = (arg("--pages") || "").split("\n").filter(Boolean);
   if (shots) fs.mkdirSync(shots, { recursive: true });
   // PRODUCT_CHECK_BROWSER names a Chromium to use when Playwright's own is not installed.
-  const exe = process.env.PRODUCT_CHECK_BROWSER || (fs.existsSync(chromium.executablePath()) ? undefined : anotherBrowser());
+  const exe = process.env.PRODUCT_CHECK_BROWSER;
   let browser;
   try {
-    browser = await chromium.launch(exe ? { executablePath: exe } : {});
+    browser = await chromium.launch(exe ? { executablePath: exe } : {}).catch((e) => {
+      const other = !exe && /Executable doesn't exist/.test(String(e)) && anotherBrowser();
+      if (!other) throw e;
+      return chromium.launch({ executablePath: other });
+    });
   } catch (e) {
     process.stdout.write(JSON.stringify({ error: "no browser could start: " + clean(e) }) + "\n");
     process.exit(0);
