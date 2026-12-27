@@ -214,6 +214,28 @@ async fn a_short_fact_and_open_questions_are_not_enough_to_write_a_page() {
     assert_eq!(page_count(&db).await, 0);
 }
 
+/// A small model names a known page's title easily, so by itself Wenlan puts
+/// no single short item on that page; an AI tool can.
+#[tokio::test]
+async fn one_short_item_named_after_an_existing_page_is_set_aside() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "ep_1", BREAD_1, "claude-code", now).await;
+    row(&db, "ep_2", BREAD_2, "claude-code", now).await;
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: ep_1, ep_2", BODY);
+    let done = turn(&db, &model).await.expect("material waits");
+    let NewPageOutcome::Written { page_id } = done.outcome else {
+        panic!("expected a written note: {done:?}");
+    };
+
+    row(&db, "ep_bike", "The bike needs a new chain.", "codex", now).await;
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: ep_bike", BODY);
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert!(!page.source_memory_ids.contains(&"ep_bike".to_string()));
+}
+
 #[tokio::test]
 async fn questions_are_not_cited_when_a_long_fact_can_write_a_page() {
     let (db, _dir) = test_db().await;

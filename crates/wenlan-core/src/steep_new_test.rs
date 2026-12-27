@@ -408,6 +408,52 @@ async fn a_claim_takes_the_short_ids_a_compact_list_shows() {
     release_new(&claim.token).unwrap();
 }
 
+/// Benchmark 2026-12-27: 41 of 71 claims a nightly chat made were refused for
+/// too little text, though some named the page the short memory belonged to.
+#[tokio::test]
+async fn one_short_item_adds_to_the_page_on_its_topic_but_makes_no_page() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "first_a", BREAD_1).await;
+    capture(&db, "first_b", BREAD_2).await;
+    let first = claim_new(
+        &db,
+        &ReadScope::Global,
+        &["first_a".into(), "first_b".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    let page = commit_new(&db, &first.token, "Bread baking", BODY, "test", None)
+        .await
+        .unwrap();
+
+    capture(
+        &db,
+        "short_later",
+        "Rye bread rests a full day before slicing.",
+    )
+    .await;
+    let ids = ["short_later".to_string()];
+    let claim = |topic| claim_new_on(&db, &ReadScope::Global, &ids, None, Some(topic));
+    assert!(matches!(
+        claim("Bicycle repair").await,
+        Err(SteepError::Invalid(_))
+    ));
+    let held = claim("Bread baking").await.unwrap();
+    let refused = commit_new(
+        &db,
+        &held.token,
+        "Rye bread",
+        "Rye bread rests a full day before slicing. [1]",
+        "test",
+        None,
+    )
+    .await;
+    assert!(matches!(refused, Err(SteepError::Invalid(_))));
+    let added = attach_new(&db, &held.token, "test").await.unwrap();
+    assert_eq!(added.page_id, page.page_id);
+}
+
 #[tokio::test]
 async fn one_short_item_is_too_little_for_a_note_but_one_long_one_is_enough() {
     let (db, _dir) = test_db().await;
