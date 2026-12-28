@@ -1254,7 +1254,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 | Commands::Entities { .. }
                 | Commands::Pages { .. }
                 | Commands::Sources {
-                    command: commands::ingest::SourcesCommand::Remove { .. },
+                    command: commands::ingest::SourcesCommand::List
+                        | commands::ingest::SourcesCommand::Remove { .. },
                 },
             ) => client::WenlanClient::from_env_with_context(agent_name.as_deref(), Some(&space))?
                 .with_session(session.clone())?
