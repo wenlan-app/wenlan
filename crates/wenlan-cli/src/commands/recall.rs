@@ -23,6 +23,9 @@ pub async fn run(
         ResolvedFormat::Json => print_json(&response)?,
         ResolvedFormat::Table => {
             print!("{}", format_table(&response, client.base_url()));
+            if response.words_only {
+                println!("\n{}", wenlan_types::responses::WORDS_ONLY_NOTE);
+            }
             if response.results.is_empty()
                 && response
                     .supplemental_pages
@@ -158,6 +161,7 @@ mod tests {
     #[test]
     fn lists_compiled_pages_when_no_memory_matched() {
         let response = SearchMemoryResponse {
+            words_only: false,
             linked_pages: None,
             results: Vec::new(),
             took_ms: 3.0,
@@ -177,6 +181,7 @@ mod tests {
         let mut memory = super::super::tests::page("Travel dates", "mem_1");
         memory.source = "memory".to_string();
         let response = SearchMemoryResponse {
+            words_only: false,
             results: vec![memory],
             took_ms: 3.0,
             supplemental_pages: Some(vec![super::super::tests::page(
@@ -203,6 +208,7 @@ mod tests {
     #[test]
     fn says_so_when_nothing_matched_at_all() {
         let response = SearchMemoryResponse {
+            words_only: false,
             linked_pages: None,
             results: Vec::new(),
             took_ms: 3.0,

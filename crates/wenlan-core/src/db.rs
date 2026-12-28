@@ -61877,7 +61877,7 @@ impl MemoryDB {
         let score_map = crate::pages::fuse_page_channel_scores(
             &vector_ranked,
             &fts_ranked,
-            fts_matched_all_terms,
+            fts_matched_all_terms || !self.embedder_ready(),
         );
         let mut concept_map: std::collections::HashMap<String, Page> =
             std::collections::HashMap::new();
