@@ -10,6 +10,7 @@ import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewItem, 
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
 import { planParts, reviewItemWhy, RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
+import { ownPermissionChanges } from "./RulesNeedYou";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../../tooling/preview/rulesSetupFixture";
@@ -1221,7 +1222,7 @@ describe("setup review", () => {
         expect(review.queryByText("This edit is already kept in its tool.")).not.toBeInTheDocument();
         expect(review.queryByText("Cursor")).not.toBeInTheDocument();
       } else {
-        expect(review.getByText("A command or agent changed.")).toBeInTheDocument();
+        expect(review.getByText("A command, agent or setting changed.")).toBeInTheDocument();
         expect(review.getByText("Cursor · release")).toBeInTheDocument();
         expect(review.getByText("No puts Cursor back to the earlier version")).toBeInTheDocument();
       }
@@ -2299,6 +2300,28 @@ describe("Rules page review fixes from the real-setup walk", () => {
     expect(list).not.toHaveTextContent("Cursor");
     expect(screen.getByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/changes below|看下面/u);
+  });
+
+  it("UX-SKILL-17: permissions a tool changed for itself are one row that names them, with one answer", async () => {
+    const removed = ["git push", "npm publish", "make", "gh pr"].map((command) => `-allow ${command}\n`).join("");
+    const card: PullbackCard = { ...scope, id: "own", files: [codexRule], diff: removed, reason_code: "own_permissions_changed" };
+    daemon([card], [], [{ id: "codex", name: "Codex", state: "needs_review", counts }]);
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    const row = (await screen.findByText("Codex removed 4 of its own permissions")).closest("li")!;
+    expect(within(row).getByText("allow git push")).toBeInTheDocument();
+    expect(within(row).queryByText("allow gh pr")).toBeNull();
+    await user.click(within(row).getByRole("button", { name: "Show all 4" }));
+    expect(within(row).getByText("allow gh pr")).toBeInTheDocument();
+    expect(within(row).getAllByRole("button").map((button) => button.textContent)).toEqual(["Got it", "Show fewer"]);
+    await user.click(within(row).getByRole("button", { name: "Got it" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_review", { decision: { id: "own", action: "tool_only" } }));
+  });
+
+  it("UX-SKILL-17: what a tool may do now is named before what it lost", () => {
+    expect(ownPermissionChanges("-allow a\n-allow b\n+prompt b\n+allow c\n")).toEqual([
+      { kind: "removed", before: "allow a" }, { kind: "changed", before: "allow b", after: "prompt b" }, { kind: "added", after: "allow c" },
+    ]);
   });
 
   it("UX-SKILL-20: Keep in that tool only says what happened, in the list where the row was", async () => {

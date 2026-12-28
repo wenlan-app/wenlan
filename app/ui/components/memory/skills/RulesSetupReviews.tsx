@@ -766,6 +766,7 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   const tool = rulesSetupName(tools[file]?.name) || t("rulesSetup.thisTool");
   const names = [...new Set(card.files.map((path) => rulesSetupName(tools[path]?.name)).filter(Boolean))];
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
+  if (card.reason_code === "own_permissions_changed") return t("rulesSetup.need.permissionsChangedShort", { tool });
   // A row's line stays short; the card under it says where it was removed.
   if (card.reason_code === "rule_file_removed") return t("rulesSetup.need.fileDeleted", { tool: fileLabel || tool });
   if (card.reason_code === "read_when_needed_edit") {

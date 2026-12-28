@@ -316,6 +316,9 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools, c
           if (review && item.kind === "tool_edit" && item.card.reason_code === "rule_file_removed" && item.card.files.length === 1) {
             return <RemovedRow key={row.key} rowKey={row.key} item={item} review={review} onNote={onNote} skipped={row.tools.some((tool) => skipping.has(tool))} />;
           }
+          if (review && item.kind === "tool_edit" && item.card.reason_code === OWN_PERMISSIONS) {
+            return <OwnPermissionsRow key={row.key} rowKey={row.key} item={item} review={review} open={isOpen} onToggle={onToggle} onNote={onNote} />;
+          }
           if (review && item.kind === "skill_proposal") {
             if (item.proposal.twin) return <TwinSkillRow key={row.key} rowKey={row.key} item={item} open={isOpen} onToggle={onToggle} onNote={onNote} />;
             return <SkillRow key={row.key} rowKey={row.key} item={item} review={review} open={isOpen} onToggle={onToggle} onNote={onNote} />;
@@ -413,6 +416,78 @@ function MoveRow({ rowKey, item, review, open, onToggle, saidElsewhere }: {
         <PersonalRuleDetails plan={plan} inRow />
       </article></RulesSetupDiffArea>
     </Row>
+  );
+}
+
+const OWN_PERMISSIONS = "own_permissions_changed";
+const PERMISSIONS_SHOWN = 3;
+
+/** The permissions a card names. A line taken out right before its new
+ *  wording is one changed permission. */
+export function ownPermissionChanges(diff: string): { readonly kind: "removed" | "added" | "changed"; readonly before?: string; readonly after?: string }[] {
+  const lines = diff.split("\n").filter((line) => /^[-+]/u.test(line));
+  const changes: { kind: "removed" | "added" | "changed"; before?: string; after?: string }[] = [];
+  let open: string | undefined;
+  for (const line of lines) {
+    const text = line.slice(1);
+    if (line.startsWith("-")) {
+      if (open !== undefined) changes.push({ kind: "removed", before: open });
+      open = text;
+    } else {
+      changes.push(open === undefined ? { kind: "added", after: text } : { kind: "changed", before: open, after: text });
+      open = undefined;
+    }
+  }
+  if (open !== undefined) changes.push({ kind: "removed", before: open });
+  return changes;
+}
+
+/** Permissions a tool changed in its own file: one row that names them. Wenlan
+ *  neither copies nor puts back a permission, so there is one answer. */
+function OwnPermissionsRow({ rowKey, item, review, open, onToggle, onNote }: {
+  readonly rowKey: string; readonly item: RulesReviewItem & { kind: "tool_edit" }; readonly review: RulesReviewList;
+  readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
+}) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const tool = rulesSetupName(review.review_tools[item.card.files[0]]?.name) || t("rulesSetup.thisTool");
+  // What a tool may do now comes before what it may no longer do.
+  const changes = ownPermissionChanges(item.card.diff);
+  const ordered = [...changes.filter(({ kind }) => kind !== "removed"), ...changes.filter(({ kind }) => kind === "removed")];
+  const onlyRemoved = ordered.every(({ kind }) => kind === "removed");
+  const more = ordered.length > PERMISSIONS_SHOWN;
+  const words = ({ kind, before = "", after = "" }: (typeof ordered)[number]) => kind === "changed"
+    ? t("rulesSetup.need.permissionChanged", { before, after })
+    : onlyRemoved ? before : t(kind === "added" ? "rulesSetup.need.permissionAdded" : "rulesSetup.need.permissionRemoved", { permission: before || after });
+  async function seen() {
+    setBusy(true);
+    try {
+      const result = await applyRulesReview({ id: item.card.id, action: "tool_only" });
+      if (result.blocked.length) onNote({ failed: false, message: t("rulesSetup.reviewRemaining") });
+      else await dropAnswered(client, (other) => other.id === item.id);
+    } catch (error) {
+      onNote({ failed: true, message: t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed") });
+    } finally {
+      await refreshRulesSetup(client);
+      setBusy(false);
+    }
+  }
+  return (
+    <Row rowKey={rowKey} titleId={titleId} open={false}
+      title={t(onlyRemoved ? "rulesSetup.need.permissionsRemoved" : "rulesSetup.need.permissionsChanged", { tool, count: ordered.length })}
+      extra={<>
+        <p className="rules-need-sub rules-need-why">{t("rulesSetup.need.whyPermissions", { tool })}</p>
+        <ul className="rules-need-rules" aria-labelledby={titleId}>
+          {(open ? ordered : ordered.slice(0, PERMISSIONS_SHOWN)).map((change, index) => <li key={index}>{words(change)}</li>)}
+        </ul>
+      </>}
+      actions={<>
+        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void seen()}>{t("rulesSetup.need.gotIt")}</Button>
+        {more && <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>
+          {open ? t("rulesSetup.need.showFewer") : t("rulesSetup.need.showAll", { count: ordered.length })}</Button>}
+      </>} />
   );
 }
 

@@ -13975,7 +13975,7 @@ mod tests {
             .iter()
             .find(|card| card.diff.contains("defaultMode"))
             .unwrap();
-        assert!(permission.diff.contains("No other enrolled tool"));
+        assert_eq!(permission.reason_code, Some(Code::OwnPermissionsChanged));
         f.setup
             .review_using(
                 &PullbackDecision {

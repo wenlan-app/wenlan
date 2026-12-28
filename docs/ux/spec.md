@@ -3645,9 +3645,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   with the enrolled tools listed in the proposal, or answers No to put the
   managed entry back. Plain MCP definitions and
   compatible session-start command hooks can travel. Permission entries and
-  hooks that decide approvals stay local. Changes to an ordered permission
-  policy appear for review. No leaves permission entries and their order
-  in place. An accepted deletion settles that entry's receipt. Restore uses
+  hooks that decide approvals stay local. Permissions a tool changed in its
+  own file are one question per file, however many changed: it names each one
+  in plain words ("allow git push"), what the tool may do now before what it
+  lost. Wenlan neither copies nor puts back a permission, so it offers one
+  answer, Got it (`tool-only` in the terminal), and changes nothing in the
+  file. A permission changed after the question was read makes a new question.
+  An accepted deletion settles that entry's receipt. Restore uses
   the shared writer and the recorded fragments to undo managed changes while
   keeping independent edits. If a recorded fragment overlaps a newer edit,
   restore retains the backup for review.
@@ -3688,8 +3692,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `rulesync_personal_settings_uses_native_opencode_and_inline_codex_shapes`,
   `rulesync_personal_settings_blocks_only_the_conflicting_entry_and_retries`,
   `rulesync_personal_settings_stays_home_scoped_and_offers_new_entries`,
-  `rulesync_settings_changes_wait_in_to_review_without_sync` and
-  `ux_skill_17_rulesync_settings_merges_servers_and_only_previews_staged_additions`
+  `rulesync_settings_changes_wait_in_to_review_without_sync`,
+  `ux_skill_17_rulesync_settings_merges_servers_and_only_previews_staged_additions`,
+  `ux_skill_17_a_tools_own_permissions_wait_as_one_question`,
+  `UX-SKILL-17: permissions a tool changed for itself are one row that names them, with one answer`
   and `UX-SKILL-22`.
 
 - **UX-SKILL-18** `shipped` With `WENLAN_RULESYNC=1`, the personal

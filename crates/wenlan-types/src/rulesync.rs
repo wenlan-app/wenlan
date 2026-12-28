@@ -76,6 +76,9 @@ pub enum RulesSetupCode {
     /// A skill's change for this tool waits for an answer.
     SkillWaiting,
     PersonalFileEdit,
+    /// A tool changed permissions in its own file. Wenlan neither copies them
+    /// nor puts them back: the one answer, `tool_only`, marks them as seen.
+    OwnPermissionsChanged,
     CompetingPersonalFiles,
     RestoreReview,
     ShareRule,

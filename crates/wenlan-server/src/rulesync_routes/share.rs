@@ -5424,6 +5424,71 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_17_a_tools_own_permissions_wait_as_one_question() {
+        use super::super::review_list::local_queue;
+        use wenlan_types::rulesync::{PullbackAction, PullbackDecision, RulesReviewContent};
+
+        const RULES: &str = ".codex/rules/default.rules";
+        let f = Fixture::new();
+        let rule = |command: &str| {
+            format!("prefix_rule(pattern = [\"{command}\", \"run\"], decision = \"allow\")\n")
+        };
+        write(
+            &f,
+            &[(RULES, &["one", "two", "three", "four"].map(rule).concat())],
+        );
+        adopt(&f);
+        let waiting = || {
+            let items = local_queue(&f.setup).unwrap().items;
+            items
+                .into_iter()
+                .filter(|item| item.id.starts_with("setting-"))
+                .map(|item| match item.content {
+                    RulesReviewContent::ToolEdit { card } => (item.answers, card),
+                    content => panic!("{content:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(waiting().is_empty());
+
+        // Two removed and one added are one question that names all three.
+        let edited = ["one", "four", "five"].map(rule).concat();
+        write(&f, &[(RULES, &edited)]);
+        let [(answers, card)] = waiting().try_into().unwrap();
+        assert_eq!(answers, [PullbackAction::ToolOnly]);
+        assert_eq!(card.reason_code, Some(Code::OwnPermissionsChanged));
+        assert!(card.diff.contains("-allow two run\n"), "{}", card.diff);
+        assert!(card.diff.contains("-allow three run\n"), "{}", card.diff);
+        assert!(!card.diff.contains("one run"), "{}", card.diff);
+
+        // Putting a permission back is refused, because Wenlan never does it.
+        let answer = |id: &str, action| {
+            f.setup.review_using(
+                &PullbackDecision {
+                    id: id.into(),
+                    action,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+        };
+        let refused = answer(&card.id, PullbackAction::Revert).unwrap_err();
+        assert!(refused.to_string().contains("Codex"), "{refused:#}");
+
+        // One more removal after the list was read is a new question, so the
+        // answer to the old one settles nothing.
+        let later = ["one", "five"].map(rule).concat();
+        write(&f, &[(RULES, &later)]);
+        answer(&card.id, PullbackAction::ToolOnly).unwrap_err();
+        let [(_, card)] = waiting().try_into().unwrap();
+        assert!(card.diff.contains("-allow four run\n"), "{}", card.diff);
+
+        answer(&card.id, PullbackAction::ToolOnly).unwrap();
+        assert!(waiting().is_empty());
+        assert_eq!(f.text(RULES), later);
+    }
+
+    #[test]
     fn rulesync_share_backs_up_no_codex_file_with_a_literal_password() {
         const SECRET: &str = "hunter2codexpw";
         let f = Fixture::new();

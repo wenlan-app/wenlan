@@ -449,6 +449,43 @@ impl Entry {
         Ok(preview)
     }
 
+    /// A permission in plain words, e.g. `allow git push` for a Codex command
+    /// rule. Anything else shows as `preview` does.
+    pub fn permission_summary(&self) -> Result<String> {
+        let words = |part: &Value| match part {
+            Value::String(word) => Some(word.clone()),
+            // One of several words may stand here.
+            Value::Array(options) => Some(
+                options
+                    .iter()
+                    .map(Value::as_str)
+                    .collect::<Option<Vec<_>>>()?
+                    .join("|"),
+            ),
+            _ => None,
+        };
+        let rule = self.value.as_object().and_then(|rule| {
+            let known = |name: &String| ["pattern", "decision"].contains(&name.as_str());
+            if self.key.feature != Permission || !rule.keys().all(known) {
+                return None;
+            }
+            let command = rule
+                .get("pattern")?
+                .as_array()?
+                .iter()
+                .map(words)
+                .collect::<Option<Vec<_>>>()?
+                .join(" ");
+            // Codex allows a rule that names no decision.
+            let decision = rule.get("decision").map_or(Some("allow"), Value::as_str)?;
+            Some(printable(&format!("{decision} {command}")))
+        });
+        match rule {
+            Some(rule) => Ok(rule),
+            None => self.preview(),
+        }
+    }
+
     /// A hook in plain words: its event and the commands it runs,
     /// e.g. `Stop: ~/hooks/notify.sh`. None for anything but a hook.
     pub fn hook_summary(&self) -> Option<String> {

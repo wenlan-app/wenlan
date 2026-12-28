@@ -568,7 +568,14 @@ fn proposal(
         "{PROPOSAL_PREFIX}{}",
         fingerprint(&(&location.path, state, observed, &destinations, &blocked,))?
     );
-    let mut diff = String::new();
+    // Headed like every other card's change, so the Rules page can show it. Not
+    // line 1: that would read as the whole file going away.
+    let shown = location.display();
+    let mut diff = format!(
+        "--- {shown}\n+++ {shown}\n@@ -2,{} +2,{} @@\n",
+        u8::from(state.wanted.is_some()),
+        u8::from(observed.is_some())
+    );
     if let Some(entry) = &state.wanted {
         diff.push_str(&format!("-{}\n", entry.preview()?));
     }
@@ -645,6 +652,77 @@ fn awaits_review(
             .chain(state.before.iter())
             .chain(state.wanted.iter())
             .any(|entry| !reviewable(location.tool, entry)))
+}
+
+/// The permissions one tool changed in one of its own files and that still
+/// wait. Wenlan never copies a permission to another tool and never puts one
+/// back, so they are one card per file, not a question for each line.
+fn own_permission_changes<'a>(
+    location: &Location,
+    file: &'a LiveFile,
+    managed: &'a [Managed],
+) -> Vec<(&'a Managed, Option<&'a Entry>)> {
+    managed
+        .iter()
+        .filter(|state| state.key.feature == Feature::Permission)
+        .map(|state| (state, file.doc.entry(&state.key)))
+        .filter(|(state, current)| awaits_review(location, file, state, *current))
+        .collect()
+}
+
+/// One card for every permission a tool changed in one file. Its id covers
+/// each change, so an answer never settles one the person has not seen.
+fn own_permissions_card(
+    location: &Location,
+    changes: &[(&Managed, Option<&Entry>)],
+) -> Result<Option<PullbackCard>> {
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    let mut diff = String::new();
+    for (state, observed) in changes {
+        // What the file held last, which an earlier answer may have settled.
+        if let Some(before) = state.before.as_ref().or(state.wanted.as_ref()) {
+            diff.push_str(&format!("-{}\n", before.permission_summary()?));
+        }
+        if let Some(observed) = observed {
+            diff.push_str(&format!("+{}\n", observed.permission_summary()?));
+        }
+    }
+    Ok(Some(PullbackCard {
+        id: format!(
+            "{PROPOSAL_PREFIX}{}",
+            fingerprint(&(&location.path, "own permissions", changes))?
+        ),
+        files: vec![location.display()],
+        diff,
+        reason: format!(
+            "{} changed its own permissions. Wenlan does not copy permissions to other tools and does not put them back, so your answer only marks them as seen.",
+            tool_name(location.tool)
+        ),
+        reason_code: Some(Code::OwnPermissionsChanged),
+        diff_codes: Vec::new(),
+        kind: PullbackKind::Scope,
+        leaves_shared: Vec::new(),
+        empties_shared: Vec::new(),
+        changes_own_lines: Vec::new(),
+        only_in_its_tool: Vec::new(),
+        removed: Vec::new(),
+    }))
+}
+
+/// The restore record of an entry the person keeps as it is now.
+fn kept_receipt(
+    location: &Location,
+    file: &LiveFile,
+    state: &Managed,
+    current: Option<&Entry>,
+) -> Option<RecordedEntry> {
+    let current = current.filter(|entry| entry.can_reapply())?;
+    let live = snapshot_bytes(&file.snapshot).filter(|_| file.safe)?;
+    location
+        .record_review(state.receipt.as_ref()?, live, &file.doc, current)
+        .ok()
 }
 
 /// Personal MCP servers Wenlan manages, counted per tool id. An entry
@@ -1109,7 +1187,14 @@ impl Setup {
             if reserved(manifest, path) {
                 continue;
             }
-            for state in managed {
+            cards.extend(own_permissions_card(
+                location,
+                &own_permission_changes(location, file, managed),
+            )?);
+            for state in managed
+                .iter()
+                .filter(|state| state.key.feature != Feature::Permission)
+            {
                 let current = file.doc.entry(&state.key);
                 if awaits_review(location, file, state, current) {
                     cards.push(
@@ -1278,12 +1363,16 @@ impl Setup {
                             result.block(Code::ReviewNeeded, message);
                         }
                     }
-                } else {
+                } else if state.key.feature != Feature::Permission {
                     let proposal =
                         proposal(&view, manifest, &mut worktrees, location, state, current)?;
                     result.proposals.push(proposal.card);
                 }
             }
+            result.proposals.extend(own_permissions_card(
+                location,
+                &own_permission_changes(location, file, managed),
+            )?);
             // A managed first write can outlive the enrollment that selected this file.
             if file.snapshot == Snapshot::Absent && !can_create_settings(&self.home, path) {
                 continue;
@@ -1437,7 +1526,50 @@ impl Setup {
             if reserved(manifest, path) {
                 continue;
             }
-            for state in managed {
+            let permissions = own_permission_changes(location, file, managed);
+            if own_permissions_card(location, &permissions)?
+                .is_some_and(|card| card.id == request.id)
+            {
+                ensure!(
+                    matches!(
+                        request.action,
+                        PullbackAction::ToolOnly | PullbackAction::Dismiss
+                    ),
+                    "Wenlan does not copy permissions to other tools and does not put them back. Change them in {} itself.",
+                    tool_name(location.tool)
+                );
+                ensure!(
+                    root.read_personal_file(path, false)? == file.snapshot,
+                    "the tool edited this settings file again. Run rules sync."
+                );
+                let seen = permissions
+                    .iter()
+                    .map(|(state, current)| {
+                        (
+                            state.key.clone(),
+                            current.cloned(),
+                            kept_receipt(location, file, state, *current),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let entries = manifest
+                    .personal_settings
+                    .get_mut(path)
+                    .context("the settings file is no longer managed")?;
+                for (key, observed, receipt) in seen {
+                    for entry in entries.iter_mut().filter(|entry| entry.key == key) {
+                        entry.before = observed.clone();
+                        entry.wanted = observed.clone();
+                        entry.receipt = receipt.clone();
+                    }
+                }
+                self.save(manifest)?;
+                return Ok(Some(Vec::new()));
+            }
+            for state in managed
+                .iter()
+                .filter(|state| state.key.feature != Feature::Permission)
+            {
                 let current = file.doc.entry(&state.key);
                 if !awaits_review(location, file, state, current) {
                     continue;
@@ -1469,6 +1601,7 @@ impl Setup {
                     "Wenlan has no exact copy of the earlier {} to put back. Keep the change, or change it back in the tool.",
                     label(state)
                 );
+                let receipt = kept_receipt(location, file, state, current);
                 let wanted = if dismiss_write {
                     state.wanted.clone()
                 } else {
@@ -1485,13 +1618,7 @@ impl Setup {
                     entry.before = proposed.observed.clone();
                     entry.wanted = wanted;
                     if !dismiss_write {
-                        entry.receipt = entry.receipt.as_ref().and_then(|receipt| {
-                            let current = current.filter(|entry| entry.can_reapply())?;
-                            let live = snapshot_bytes(&file.snapshot).filter(|_| file.safe)?;
-                            location
-                                .record_review(receipt, live, &file.doc, current)
-                                .ok()
-                        });
+                        entry.receipt = receipt;
                     }
                 }
                 let mut blocked = Vec::new();

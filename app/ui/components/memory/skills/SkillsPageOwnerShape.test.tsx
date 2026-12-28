@@ -683,7 +683,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     await userEvent.click(within(row).getByRole("button", { name: "Review" }));
     const card = await within(row).findByRole("article");
     expect(card).toHaveTextContent("This file is missing from Claude Code. Your other tools still have it.");
-    expect(card).not.toHaveTextContent(/A command or agent changed|No puts/);
+    expect(card).not.toHaveTextContent(/A command, agent or setting changed|No puts/);
     expect(within(card).getAllByRole("button").filter((button) => !["Plain", "Exact"].includes(button.textContent ?? "")).map((button) => button.textContent))
       .toEqual(["Remove from all tools", "Remove from Claude Code only", "Put it back"]);
   });

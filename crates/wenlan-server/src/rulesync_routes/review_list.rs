@@ -426,7 +426,8 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             // A read-when-needed rule has one text for every tool.
             let mut answers = if card.reason_code == Some(RulesSetupCode::ReadWhenNeededEdit) {
                 vec![PullbackAction::AllTools]
-            } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+            } else if card.reason_code == Some(RulesSetupCode::OwnPermissionsChanged)
+                || card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
                 || !card.files.is_empty()
                     && card.files.iter().all(|file| {
                         card.removed.contains(file) && card.only_in_its_tool.contains(file)
