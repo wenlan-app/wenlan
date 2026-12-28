@@ -18,6 +18,23 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
+// What a line on a screen says about it: "waiting" while it is still loading, "failed" when
+// the screen could not be shown, null for anything else. `own` is a line only Wenlan writes (a
+// status or an alert); any other may be the person's own text, which can say anything.
+function says(text, own) {
+  if (/^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text)) return "waiting";
+  if (/^Wenlan is (still )?busy\. /.test(text)) return "waiting";
+  if (!own) return null;
+  if (/^Loading\b[^\n]{0,60}$/.test(text) || /^(Checking|Reading)\b[^\n]{0,60}…$/.test(text)) return "waiting";
+  return /^(Couldn['’]t|Could not) (load|open|read|check)\b/.test(text)
+    || /^(\w+ )?\w+ could(n['’]t| not) be loaded\b/.test(text) ? "failed" : null;
+}
+// For product_check.test.py: one JSON list of [line, own] in, what each says out.
+if (process.argv.includes("--says")) {
+  process.stdout.write(JSON.stringify(JSON.parse(arg("--says")).map(([line, own]) => says(line, own))) + "\n");
+  process.exit(0);
+}
+
 let chromium;
 try {
   // Playwright lives in the checkout's node_modules (the working folder), not
@@ -55,36 +72,58 @@ async function look(page) {
 }
 
 // Waits until the main area is no longer loading or busy for a moment, and throws if that
-// never comes: a screen still loading was not looked at. Skills can load with no line that
-// says so, so it also needs a tile or a line in their place. All waits share ten minutes, and
-// a screen that ran out once gets a short wait, so a slow library cannot use up the night.
+// never comes: a screen still loading was not looked at. Returns whether it then says that
+// something couldn't be shown; only the walk that judges that screen fails on it (`mustShow`).
+// Skills can load with no line that says so, so it also needs a tile or a line in their place.
+// All waits share ten minutes, and a screen that ran out once gets a short wait, so a slow
+// library cannot use up the night.
 const stuck = new Set();
+// Requests with no answer yet. A part of a screen can stay out until its answer is there, and
+// "networkidle" is over after the first page load: it does not wait for a screen opened later.
+const unanswered = new Set();
+function follow(page) {
+  page.on("request", (r) => {
+    // A reload drops what the old page asked for, and nothing says so.
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) unanswered.clear();
+    unanswered.add(r);
+  });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (r) => unanswered.delete(r));
+}
+// Screens whose requests were waited for. Later visits show what is kept and only refresh it.
+const visited = new Set();
 let patience = 600000;
 async function settled(page, what) {
   const start = Date.now();
   const most = stuck.has(what) || patience <= 0 ? 3000 : 60000;
+  let failed;
   for (let calm = 0; calm < 3;) {
     if (Date.now() - start > most) {
       stuck.add(what);
+      visited.add(what);
       patience -= Date.now() - start;
       throw new Error("still loading");
     }
     await page.waitForTimeout(200);
-    const waiting = await page.evaluate((skills) => {
+    const seen = await page.evaluate((skills) => {
       const main = document.querySelector("main") || document.body;
-      if (main.querySelector(".section-list[aria-busy=true]")) return true;
-      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
-        && !/No skills yet/.test(main.innerText || "")) return true;
-      return [...main.querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
-        if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
-        const text = (e.innerText || "").trim();
-        return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text) || /^Wenlan is (still )?busy\. /.test(text)
-          || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
-      });
+      const busy = !!main.querySelector(".section-list[aria-busy=true]")
+        || (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
+          && !/No skills yet/.test(main.innerText || ""));
+      const lines = [...main.querySelectorAll("[role=status], [role=alert], p, span, .spaces-state, .atlas-laying-out")]
+        .filter((e) => e.getClientRects().length && !e.closest("button, h1, h2, h3, .content-renderer, .rules-store-body"))
+        .map((e) => ({ text: (e.innerText || "").trim(), own: e.matches("[role=status], [role=alert], .spaces-state") }));
+      return { busy, lines };
     }, what === "Skills");
+    const waiting = (unanswered.size > 0 && !visited.has(what)) || seen.busy || seen.lines.some((l) => says(l.text, l.own) === "waiting");
+    failed = seen.lines.some((l) => says(l.text, l.own) === "failed");
     calm = waiting ? 0 : calm + 1;
   }
   patience -= Date.now() - start;
+  visited.add(what);
+  return failed;
+}
+function mustShow(failed) {
+  if (failed) throw new Error("the screen says something couldn't be shown");
 }
 
 // The one list of Spaces, folders and pages stands in the sidebar; its last row, More, opens
@@ -134,7 +173,7 @@ async function nav(page, label) {
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
-  await settled(page, label);
+  return settled(page, label);
 }
 
 // Errors never carry the one-time pass.
@@ -178,15 +217,18 @@ function anotherBrowser() {
   const out = { screens: [], skills: null, recent: null };
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    follow(page);
     await page.goto(url);
     await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
     const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
     for (const screen of ["Activity", "Pages", "Rules", "Skills", "Plugins", "Connectors", "Spaces", "Graph"]) {
       try {
-        await nav(page, screen);
+        const failed = await nav(page, screen);
         await shot(screen.toLowerCase());
         // Pages opens in the sidebar and leaves the main area as it was: looked at already.
-        if (screen !== "Pages") out.screens.push(Object.assign({ name: screen }, await look(page)));
+        if (screen === "Pages") continue;
+        mustShow(failed);
+        out.screens.push(Object.assign({ name: screen }, await look(page)));
       } catch (e) {
         out.screens.push({ name: screen, error: clean(e) });
       }
@@ -213,8 +255,9 @@ function anotherBrowser() {
           await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
           // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
           await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
-          await settled(page, "a skill");
+          const failed = await settled(page, "a skill");
           await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
+          mustShow(failed);
           out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
           out.skills.walked += 1;
         } catch (e) {
@@ -242,7 +285,7 @@ function anotherBrowser() {
       try {
         for (const t of pages) {
           await openPage(page, t);
-          await settled(page, "a page");
+          mustShow(await settled(page, "a page"));
         }
         await shot("recent");
         const listed = await page.evaluate(() => {
