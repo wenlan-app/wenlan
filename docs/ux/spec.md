@@ -1428,7 +1428,7 @@ and wait for evidence that people need them.
   Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
 - **UX-CHAT-23** `shipped` Facts a chat saves before the work has a Space do
   not stay behind. The handoff that makes the Space names what the AI tool saved
-  in no Space since it started, and saving one of them again for that Space moves
+  in no Space in the last six hours, and saving one of them again for that Space moves
   it instead of making a second copy. Preferences, facts that wait for you or
   that you confirmed or filed yourself, corrected facts, and facts the tool put
   on a page stay where they are. Tests

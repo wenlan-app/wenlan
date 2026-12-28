@@ -120,7 +120,12 @@ async fn handoff_tool_posts_the_shared_write_shape() {
 #[tokio::test]
 async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
     let made = "Made a new Space \"Zeewind\", because none has that name.";
-    for (warnings, named) in [(vec![made], true), (vec![], false)] {
+    for (warnings, versions, named) in [
+        (vec![made], 1, true),
+        (vec![], 1, false),
+        // Another tool corrected it before the handoff.
+        (vec![made], 2, false),
+    ] {
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/memory/store"))
@@ -150,6 +155,17 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
                     "enrichment_status": "raw", "supersede_mode": "hide",
                     "access_count": 0, "version": 1, "pending_revision": false
                 }
+            })))
+            .mount(&mock)
+            .await;
+        let version = serde_json::json!({
+            "source_id": "mem_loose", "title": "Posters", "content": "",
+            "memory_type": "fact", "confirmed": false, "supersedes": null, "last_modified": 1
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/memory/mem_loose/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "versions": vec![version; versions]
             })))
             .mount(&mock)
             .await;

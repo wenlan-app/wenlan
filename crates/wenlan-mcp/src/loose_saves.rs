@@ -58,19 +58,25 @@ impl LooseSaves {
             .retain(|save| !ids.iter().any(|id| id.as_ref() == save.id));
     }
 
-    /// What the handoff's reply says about the saves, when it made its Space.
-    /// Nothing for a Space that was there: other people may read it.
-    pub fn offer(&mut self, receipt: &HandoffReceipt) -> Option<serde_json::Value> {
+    /// Remembers the Space when this handoff made it, and returns the ids of
+    /// the saves to look at again before they are offered. None for a Space
+    /// that was there: other people may read it.
+    pub fn made_space(&mut self, receipt: &HandoffReceipt) -> Vec<String> {
         if !receipt
             .warnings
             .iter()
             .any(|warning| warning.starts_with(MADE_NEW_SPACE))
         {
-            return None;
+            return Vec::new();
         }
         self.made = Some(receipt.space.clone());
         self.saves.retain(|save| save.at.elapsed() < KEPT_FOR);
-        if self.saves.is_empty() {
+        self.saves.iter().map(|save| save.id.clone()).collect()
+    }
+
+    /// What the reply to the handoff that made the Space says about the saves.
+    pub fn offer(&self, receipt: &HandoffReceipt) -> Option<serde_json::Value> {
+        if self.made.as_deref() != Some(receipt.space.as_str()) || self.saves.is_empty() {
             return None;
         }
         let memories: Vec<serde_json::Value> = self
@@ -184,10 +190,11 @@ mod tests {
         saves.drop_ids(&["mem_cited".to_string()]);
 
         assert_eq!(saves.take("Zeewind", "Joost makes the posters"), None);
+        assert!(saves.made_space(&receipt(&[])).is_empty());
         assert!(saves.offer(&receipt(&[])).is_none());
-        let offer = saves
-            .offer(&receipt(&["Made a new Space \"Zeewind\", because …"]))
-            .unwrap();
+        let made = receipt(&["Made a new Space \"Zeewind\", because …"]);
+        assert_eq!(saves.made_space(&made), ["mem_stays"]);
+        let offer = saves.offer(&made).unwrap();
         assert_eq!(
             offer["memories"],
             serde_json::json!([{ "id": "mem_stays", "content": "Joost makes the posters" }])
