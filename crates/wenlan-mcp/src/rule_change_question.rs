@@ -53,8 +53,9 @@ impl ChangeQuestion {
 /// A hand edit of one rule, said in one line: "It adds “…”, after “…”." The
 /// box wraps one line instead of cutting it. `None` when there is more than
 /// one edit, or when a line, its spot or a quote mark in it can't be said
-/// that way without a doubt.
-pub(crate) fn one_hand_edit(before: &str, after: &str) -> Option<String> {
+/// that way without a doubt. `whole` is false when `before` and `after` hold
+/// only the changed lines.
+pub(crate) fn one_hand_edit(before: &str, after: &str, whole: bool) -> Option<String> {
     let change = PersonalRulePlanChange {
         layer: PersonalRuleLayer::Shared,
         before: before.into(),
@@ -88,6 +89,8 @@ pub(crate) fn one_hand_edit(before: &str, after: &str) -> Option<String> {
             format!("It adds at the end{place}: “{text}”")
         }
         Edit::Add { text, spot } => format!("It adds{place}, {spot}: “{text}”"),
+        // The new line can be a rule of its own, somewhere else.
+        Edit::Reword { was, now } if !whole => format!("It removes “{was}” and adds “{now}”"),
         Edit::Reword { was, now } => format!("It changes{place}: “{was}” to “{now}”"),
     };
     (!placed.holds_quotes() && !names_a_path(&said)).then_some(said)
