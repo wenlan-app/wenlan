@@ -550,7 +550,7 @@ mod tests {
         // The same zip with an edited file replaces that file, and the
         // replaced copy is not offered for undo.
         write_zip(&z, &[("week1/intro.md", b"# Intro, edited")]);
-        let edited = stage_uploads(&sources, &[z.clone()]).unwrap();
+        let edited = stage_uploads(&sources, std::slice::from_ref(&z)).unwrap();
         assert_eq!(edited.added, vec!["Course notes.zip/week1/intro.md"]);
         assert!(edited.paths.is_empty());
 
