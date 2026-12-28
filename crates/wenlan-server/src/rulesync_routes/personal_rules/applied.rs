@@ -979,11 +979,20 @@ pub(in crate::rulesync_routes) fn drop_merge_offers(setup: &Setup) -> Result<()>
     Ok(())
 }
 
+/// The most of the person's lines an AI tool's change may take out without
+/// asking them first (Qi-Xuan, 2026-12-27). More than this waits.
+const TAKE_OUT_UNASKED: usize = 5;
+
 /// What happened to a change an AI tool proposed, once Wenlan has looked at it.
 #[derive(Debug)]
 pub(crate) enum AiPlanOutcome {
     /// It went on. `id` names the change for Undo.
-    Applied { id: String, tools: Vec<String> },
+    /// `took_out` is the person's lines it took out, told word for word.
+    Applied {
+        id: String,
+        tools: Vec<String>,
+        took_out: Vec<String>,
+    },
     /// It waits for the person, for this reason (one plain sentence).
     Waits(String),
     /// The person undid or declined this same change before. It is not put on
@@ -997,14 +1006,21 @@ impl AiPlanOutcome {
     pub(crate) fn told(&self) -> String {
         let command = wenlan_types::rulesync::TO_REVIEW_COMMAND;
         match self {
-            Self::Applied { tools, .. } if tools.is_empty() => {
-                "Changed your rules. The person can undo it on the Rules page.".into()
-            }
-            Self::Applied { tools, .. } => {
-                let n = tools.len();
+            Self::Applied {
+                tools, took_out, ..
+            } => {
+                let reached = match tools.len() {
+                    0 => String::new(),
+                    1 => " in 1 tool".into(),
+                    n => format!(" in {n} tools"),
+                };
+                let gone = if took_out.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Took out: \"{}\".", took_out.join("\", \""))
+                };
                 format!(
-                    "Changed your rules in {n} tool{}. The person can undo it on the Rules page.",
-                    if n == 1 { "" } else { "s" }
+                    "Changed your rules{reached}.{gone} The person can undo it on the Rules page."
                 )
             }
             Self::Waits(why) => format!(
@@ -1051,36 +1067,93 @@ fn put_in_lines(plan: &PersonalRulePlan) -> Vec<String> {
     put_in
 }
 
-/// The lines a change put in, for the result line. The lines it reworded
-/// are shown with what they were (`told_texts`), not stored as lines.
+/// The person's lines a plan takes out for good, as they read.
+fn took_out_lines(plan: &PersonalRulePlan) -> Vec<String> {
+    plan.changes
+        .iter()
+        .flat_map(|change| line_diff(&change.before, &change.after).removed)
+        .map(|line| line.trim().to_owned())
+        .collect()
+}
+
+/// Whether taking lines out changes what a kept rule applies to: a heading,
+/// a line that opens a list or a parent item goes, and "Skip review." under
+/// "Only in staging" becomes a rule for everything. So does a heading or an
+/// opening line that turns into a rule. When Wenlan cannot tell, the person decides.
+fn turns_other_rules(plan: &PersonalRulePlan) -> bool {
+    let heading = |line: &str| line.trim_start().starts_with('#');
+    let opens = |line: &String| heading(line) || line.trim_end().ends_with([':', '：']);
+    plan.changes.iter().any(|change| {
+        let diff = line_diff(&change.before, &change.after);
+        diff.removed.iter().any(opens)
+            || diff
+                .replaced
+                .iter()
+                .any(|(was, now)| opens(was) && !opens(now) || heading(was) && !heading(now))
+            || (!diff.removed.is_empty()
+                && !wenlan_types::personal_rules::keeps_places(&change.before, &change.after))
+    })
+}
+
+/// Whether a layer keeps none of the lines it had: most likely an AI tool that
+/// sent only its new rule instead of the whole text.
+fn keeps_nothing(plan: &PersonalRulePlan) -> bool {
+    plan.changes.iter().any(|change| {
+        let had = change.before.lines().filter(|line| !line.trim().is_empty());
+        let gone = line_diff(&change.before, &change.after).removed.len();
+        gone > 0 && gone == had.count()
+    })
+}
+
+/// Stands in for the lines of a change that only took lines out, whose words
+/// `told_texts` shows and no line of the change stores.
+const TOOK_OUT_ONLY: &str = "Lines were taken out of your rules.";
+
+/// The lines a change put in, for the result line. The lines it reworded or
+/// took out are shown by `told_texts`, not stored as lines.
 fn changed_lines(plan: &PersonalRulePlan) -> Vec<String> {
     let mut put_in: Vec<String> = put_in_lines(plan)
         .into_iter()
         .map(|line| line.trim().to_owned())
         .collect();
     if put_in.is_empty() {
-        put_in.push("Your rules were put in a new order.".into());
+        let what = if plan.lines_taken_out() > 0 {
+            TOOK_OUT_ONLY
+        } else {
+            "Your rules were put in a new order."
+        };
+        put_in.push(what.into());
     }
     put_in
 }
 
-/// The result line's texts: each reworded line with what it was.
+/// The result line's texts: each reworded line with what it was, and each
+/// line taken out.
 fn told_texts(change: &AutoChange) -> Vec<String> {
+    let mut took_out = Vec::new();
     let mut was: BTreeMap<String, String> = BTreeMap::new();
     if let AutoTarget::AiRules { layers, .. } = &change.target {
         for layer in layers {
-            for (old, new) in line_diff(&layer.before, &layer.after).replaced {
+            let diff = line_diff(&layer.before, &layer.after);
+            for (old, new) in diff.replaced {
                 was.insert(new.trim().to_owned(), old.trim().to_owned());
             }
+            took_out.extend(
+                diff.removed
+                    .iter()
+                    .map(|line| format!("Took out: {}", line.trim())),
+            );
         }
     }
     change
         .lines
         .iter()
+        .filter(|line| took_out.is_empty() || line.text != TOOK_OUT_ONLY)
         .map(|line| match was.get(line.text.trim()) {
             Some(old) => format!("{} (was: {old})", line.text),
             None => line.text.clone(),
         })
+        .chain(took_out.iter().cloned())
         .collect()
 }
 
@@ -1145,12 +1218,16 @@ impl Setup {
                 "a tool's rule file needs a review first.".into(),
             ));
         }
-        // Lines taken out with nothing in their place are the person's to
-        // allow; adding a line or rewording one in place is not.
+        // A few lines taken out go on, told after with their words and Undo.
+        // Many, all a rule had, or lines from pages are the person's to allow.
         let taken_out = plan.lines_taken_out();
-        if taken_out > 0 {
+        let from_pages = if taken_out > 0 {
             let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-            let from_pages = page_lines_taken_out(&manifest, plan)?;
+            page_lines_taken_out(&manifest, plan)?
+        } else {
+            0
+        };
+        if taken_out > TAKE_OUT_UNASKED || from_pages > 0 || keeps_nothing(plan) {
             return Ok(AiPlanOutcome::Waits(match taken_out - from_pages {
                 0 if from_pages == 1 => "it would take out a line Wenlan added from a page.".into(),
                 0 => format!("it would take out {from_pages} lines Wenlan added from pages."),
@@ -1162,6 +1239,11 @@ impl Setup {
                      added from pages."
                 ),
             }));
+        }
+        if turns_other_rules(plan) {
+            return Ok(AiPlanOutcome::Waits(
+                "it may change what other rules apply to.".into(),
+            ));
         }
         if put_in_lines(plan)
             .iter()
@@ -1225,7 +1307,11 @@ impl Setup {
                 tools.push(name);
             }
         }
-        Ok(AiPlanOutcome::Applied { id, tools })
+        Ok(AiPlanOutcome::Applied {
+            id,
+            tools,
+            took_out: took_out_lines(plan),
+        })
     }
 
     /// Undo an AI tool's change: put back each layer it rewrote, while that

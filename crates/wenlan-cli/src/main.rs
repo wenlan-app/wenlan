@@ -588,6 +588,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         commands::rulesync::run_personal_rules(
             command,
+            matches!(cli.format, OutputFormat::Json),
             agent_name.as_deref(),
             cli.session.as_deref(),
         )

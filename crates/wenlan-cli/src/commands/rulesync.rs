@@ -125,8 +125,11 @@ pub enum PersonalRulesHistoryAction {
     },
 }
 
+/// `json` is a typed `--format json`. A proposal piped without it stays the
+/// plain text it always was.
 pub async fn run_personal_rules(
     command: &PersonalRulesCmd,
+    json: bool,
     agent_name: Option<&str>,
     explicit_session: Option<&str>,
 ) -> Result<()> {
@@ -153,6 +156,7 @@ pub async fn run_personal_rules(
                 command,
                 wenlan_types::personal_rules::PersonalRuleLayer::Shared,
                 has_ai_identity,
+                json,
             )
             .await
         }
@@ -162,11 +166,12 @@ pub async fn run_personal_rules(
                 command,
                 wenlan_types::personal_rules::PersonalRuleLayer::Tool { tool: name.clone() },
                 has_ai_identity,
+                json,
             )
             .await
         }
         PersonalRulesCmd::ReadWhenNeeded { command } => {
-            run_read_when_needed(&client, command, has_ai_identity).await
+            run_read_when_needed(&client, command, has_ai_identity, json).await
         }
         PersonalRulesCmd::History { command } => {
             run_personal_history(&client, command, has_ai_identity).await
@@ -178,6 +183,7 @@ async fn run_read_when_needed(
     client: &WenlanClient,
     command: &ReadWhenNeededCmd,
     has_ai_identity: bool,
+    json: bool,
 ) -> Result<()> {
     use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
     let ReadWhenNeededCmd::Item { name, command } = command else {
@@ -210,11 +216,11 @@ async fn run_read_when_needed(
                     edits: vec![edit],
                 })
                 .await?;
-            println!("{}", personal_rule_plan(&plan, client.base_url()));
+            show_proposed(&plan, json, client.base_url())?;
             return Ok(());
         }
     };
-    run_personal_layer(client, &action, layer, has_ai_identity).await
+    run_personal_layer(client, &action, layer, has_ai_identity, json).await
 }
 
 /// Who set a rule, in the words every surface uses: "Set by you · Dec 9",
@@ -306,11 +312,24 @@ fn read_when_needed_list(
     output
 }
 
+fn show_proposed(
+    plan: &wenlan_types::personal_rules::PersonalRulePlan,
+    json: bool,
+    base: &str,
+) -> Result<()> {
+    if json {
+        return crate::output::print_json(plan);
+    }
+    println!("{}", personal_rule_plan(plan, base));
+    Ok(())
+}
+
 async fn run_personal_layer(
     client: &WenlanClient,
     command: &PersonalRulesAction,
     layer: wenlan_types::personal_rules::PersonalRuleLayer,
     has_ai_identity: bool,
+    json: bool,
 ) -> Result<()> {
     use wenlan_types::personal_rules::PersonalRuleShowRequest;
     match command {
@@ -328,7 +347,7 @@ async fn run_personal_layer(
                     edits,
                 })
                 .await?;
-            println!("{}", personal_rule_plan(&plan, client.base_url()));
+            show_proposed(&plan, json, client.base_url())?;
             Ok(())
         }
         PersonalRulesAction::Apply { plan_id } => {
@@ -1523,7 +1542,23 @@ async fn run_inner(
             }
             let tools = review.review_tools;
             let all_items = review.items.clone();
-            let item = review_item(review.items, id)?;
+            let item = match review_item(review.items, id) {
+                Ok(item) => item,
+                Err(error) => {
+                    let history = client.personal_rule_history().await.unwrap_or_default();
+                    let Some(done) = already_applied(&history, id) else {
+                        return Err(error);
+                    };
+                    // An answer was not taken: a script must not read it as done.
+                    if answer.is_some() {
+                        bail!("{}", done.trim_end());
+                    }
+                    if !quiet {
+                        eprint!("{done}");
+                    }
+                    return Ok(());
+                }
+            };
             let twins = twin_plan_ids(&all_items, &item.id);
             if shows_item_without_answer(
                 &item.content,
@@ -3639,6 +3674,48 @@ fn with_spaces_item(
     }
 }
 
+/// A waiting rule change says what it changes in `diff`. The whole rules
+/// before and after it, once per change, only bury the IDs in the list.
+fn drop_whole_rule_texts(review: &mut serde_json::Value) {
+    let items = review
+        .get_mut("items")
+        .and_then(serde_json::Value::as_array_mut);
+    for item in items.into_iter().flatten() {
+        let changes = item
+            .pointer_mut("/plan/changes")
+            .and_then(serde_json::Value::as_array_mut);
+        for change in changes.into_iter().flatten() {
+            if let Some(change) = change.as_object_mut() {
+                change.remove("before");
+                change.remove("after");
+            }
+        }
+    }
+}
+
+/// What to say of an ID that is no longer waiting because its change was
+/// applied. `None` when it never was, or is the start of more than one.
+fn already_applied(
+    history: &[wenlan_types::personal_rules::PersonalRuleVersionSummary],
+    id: &str,
+) -> Option<String> {
+    let mut found = history.iter().filter(|version| {
+        let plan = version.plan_id.as_deref();
+        !id.is_empty() && plan.is_some_and(|plan| plan.starts_with(id))
+    });
+    let (version, None) = (found.next()?, found.next()) else {
+        return None;
+    };
+    let on = version
+        .time
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map_or_else(String::new, |at| {
+            let at = at.with_timezone(&chrono::Local);
+            format!(" on {}", at.format("%b %-d at %H:%M"))
+        });
+    Some(format!("Already applied{on}. Nothing is left to answer.\n"))
+}
+
 /// The review list as JSON, with the Spaces whose new rules wait as one more
 /// item (id `spaces`), as the terminal list and the web app show them.
 fn review_json_with_spaces(
@@ -3646,6 +3723,7 @@ fn review_json_with_spaces(
     spaces: &[wenlan_types::skills::SpaceRulesSuggestion],
 ) -> Result<serde_json::Value> {
     let mut value = serde_json::to_value(review)?;
+    drop_whole_rule_texts(&mut value);
     if !spaces.is_empty() {
         if let Some(items) = value
             .get_mut("items")
@@ -4623,6 +4701,47 @@ mod tests {
             "space_id": name, "space_name": name, "lines": vec![line; lines]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn ux_cli_11_the_json_list_shows_what_changes_not_the_whole_rules() {
+        let rules = "- A rule the person already has.\n".repeat(200);
+        let list: RulesReviewList = serde_json::from_value(serde_json::json!({
+            "review_tools": {},
+            "items": [{"id": "p1", "kind": "personal_plan", "answers": [], "plan": {
+                "id": "p1", "expires_at": 1, "proposer": null, "blocked_tools": [],
+                "changes": [{"layer": {"kind": "shared"}, "before": rules,
+                    "after": format!("{rules}- New.\n"), "diff": "+- New.",
+                    "affected_tools": ["codexcli"]}]
+            }}]
+        }))
+        .unwrap();
+        let json = review_json_with_spaces(&list, &[]).unwrap();
+        assert_eq!(json["items"][0]["id"], "p1");
+        assert_eq!(json["items"][0]["plan"]["changes"][0]["diff"], "+- New.");
+        assert!(json.to_string().len() < 1000, "{json}");
+    }
+
+    #[test]
+    fn ux_cli_11_an_applied_id_says_it_was_applied() {
+        let version = |plan: Option<&str>| {
+            serde_json::from_value::<wenlan_types::personal_rules::PersonalRuleVersionSummary>(
+                serde_json::json!({"id": "v", "time": 1, "cause": "change", "author": null,
+                    "proposer": null, "confirmer": null, "layers": [], "plan_id": plan}),
+            )
+            .unwrap()
+        };
+        let history = [
+            version(None),
+            version(Some("08e4aa")),
+            version(Some("a7f2")),
+        ];
+        let said = already_applied(&history, "08e4").unwrap();
+        assert!(said.starts_with("Already applied on "), "{said}");
+        assert_eq!(already_applied(&history, "e92e"), None);
+        assert_eq!(already_applied(&history, ""), None);
+        let twice = [version(Some("a1")), version(Some("a2"))];
+        assert_eq!(already_applied(&twice, "a"), None);
     }
 
     #[test]

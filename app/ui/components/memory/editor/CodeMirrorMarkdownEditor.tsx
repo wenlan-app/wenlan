@@ -50,6 +50,7 @@ import {
 } from "./writingPresentation";
 import { markdownBlocks } from "./markdownBlocks";
 import { openCellEditor, refreshTableLinks, runOnPage, type TableLabels } from "./tableEditing";
+import { materialCardsEditing } from "./materialCardsEditing";
 import { pageLayersEditing, setPageLayers } from "./pageLayersEditing";
 import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
 import { fixNow, fixNowAction, fixNowBusy, setFixNow } from "./fixNow";
@@ -714,6 +715,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 compositionHandlers(page),
               ],
             }),
+            materialCardsEditing(props.materialGrids),
             createSlashEditing({ labels: () => slashLabelsRef.current, blocked: actionsBlocked }).extension,
             mediaPaste({
               blocked: actionsBlocked,

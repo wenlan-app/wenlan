@@ -372,6 +372,7 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         changes: Vec::new(),
         skipped_tools: Vec::new(),
         also_does: Vec::new(),
+        proposed_by: None,
     };
     let question = copy::question(&plan, "Claude Code");
     assert_eq!(
@@ -510,10 +511,12 @@ async fn daemon_with_proposed_change_replying(answers: u64, reply: Value) -> Moc
         "fingerprint": FINGERPRINT,
         "kind": "change",
         "changes": plan["changes"],
+        "proposed_by": "claude-code",
     }));
     Mock::given(method("GET"))
         .and(path(WAITING))
         .and(query_param("with_kept_blanks", "true"))
+        .and(query_param("with_proposer", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting))
         .mount(&daemon)
@@ -566,7 +569,7 @@ fn card_waits(reply: &Value) -> bool {
 
 #[tokio::test]
 async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
-    let diff = "Shared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.";
+    let diff = "Change:\nWas: “Old shared rule.”\nNow: “New shared rule.”";
     for (answer, applies) in [
         (json!({"action":"accept","content":{"changes":diff}}), true),
         (
@@ -600,7 +603,7 @@ async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
                 assert!(params["_meta"]["openai/confirmation"].is_null());
                 assert_eq!(
                     params["message"],
-                    "Change your rules? Only you can answer this."
+                    "Change 1 shared rule?\nClaude Code asked for this. Every tool that uses your shared rules gets it.\n\nYes changes it. Decline changes nothing for now."
                 );
                 let schema = &params["requestedSchema"];
                 assert_eq!(schema["required"], json!(["changes"]));
@@ -608,7 +611,7 @@ async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
                 assert_eq!(fields["changes"]["type"], "string");
                 assert_eq!(
                     fields["changes"]["title"],
-                    "1 line to remove, 1 to add. Review without editing."
+                    "1 rule to change. Review without editing."
                 );
                 assert_eq!(fields["changes"]["default"], diff);
                 Some(answer.clone())
@@ -626,7 +629,7 @@ async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_
     let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
     assert_eq!(
         shown["message"],
-        "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this."
+        "Change 1 shared rule?\nClaude Code asked for this. Every tool that uses your shared rules gets it.\n\nChange:\nWas: “Old shared rule.”\nNow: “New shared rule.”\n\nYes changes it. Decline changes nothing for now."
     );
     assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_APPLIED));
     assert!(
@@ -757,6 +760,7 @@ fn ux_skill_39_question_names_a_skipped_tool_as_not_changed() {
         kind: Default::default(),
         changes: Vec::new(),
         also_does: Vec::new(),
+        proposed_by: None,
     };
     assert_eq!(
         copy::question(&plan, "Codex"),
@@ -824,15 +828,16 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
             affected_tools: vec!["claude-code".into()],
         }],
         also_does: Vec::new(),
+        proposed_by: None,
     };
-    let (question, label) = copy::change_question(&plan).unwrap();
+    let question = copy::change_question(&plan).unwrap();
     assert_eq!(
-        question,
-        "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
-         Codex is not changed by this: it has something to review. Your other tools get the change."
+        question.whole(),
+        "Add 1 shared rule?\n\nAdd, after “Keep answers short.”:\n“Cite sources.”\n\n\
+         Codex is not changed by this: it has something to review. Your other tools get the change.\n\n\
+         Yes adds it. Decline adds nothing for now."
     );
-
-    assert_eq!(label, "1 line to add. Review without editing.");
+    assert_eq!(question.label, "1 rule to add. Review without editing.");
 
     // A second layer must be shown whole or the person gets no question.
     plan.skipped_tools.clear();
@@ -845,15 +850,161 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
         diff: String::new(),
         affected_tools: vec!["codexcli".into()],
     });
-    let (asked, label) = copy::change_question(&plan).unwrap();
-    assert_eq!(label, "1 line to remove, 2 to add. Review without editing.");
-    assert!(asked.contains("  add: Cite sources."));
-    assert!(asked.contains("\nCodex rules\n"));
-    assert!(asked.contains(
-        "  after: Intro.\n  keep: one blank line\n  remove: Old rule.\n  add: New rule."
-    ));
+    let question = copy::change_question(&plan).unwrap();
+    assert_eq!(
+        question.whole(),
+        "Make 2 changes to your rules?\n\n\
+         In your shared rules:\n\nAdd 1 of 2, after “Keep answers short.”:\n“Cite sources.”\n\n\
+         In your Codex rules:\n\nChange 2 of 2:\nWas: “Old rule.”\nNow: “New rule.”\n\n\
+         Yes changes both. Decline changes nothing for now."
+    );
+    assert_eq!(
+        question.label,
+        "1 rule to add, 1 rule to change. Review without editing."
+    );
     plan.changes[1].after = "Intro.\nNew rule.\n".into();
     assert!(copy::change_question(&plan).is_none());
+}
+
+/// The question for one change to Gemini CLI's own rules, asked by Claude Code.
+fn gemini_question(before: &str, after: &str) -> Option<String> {
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: CHANGE_ID.into(),
+        expires_at: 0,
+        rule_count: 1,
+        tools: vec!["Gemini CLI".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: Vec::new(),
+        kind: AiToolPlanKind::Change,
+        changes: vec![PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Tool {
+                tool: "geminicli".into(),
+            },
+            before: before.into(),
+            after: after.into(),
+            diff: String::new(),
+            affected_tools: vec!["geminicli".into()],
+        }],
+        also_does: Vec::new(),
+        proposed_by: Some("claude-code".into()),
+    };
+    crate::tools::rule_answer_tool::change_question(&plan).map(|question| question.whole())
+}
+
+/// The box Qi-Xuan could not review on 2026-12-27: it said "geminicli rules"
+/// and "after:", and not how many rules went or who asked.
+#[test]
+fn ux_chat_19_the_question_says_what_it_does_who_asked_and_what_each_answer_does() {
+    let asked = gemini_question(
+        "- Use the configured role model.\n- Stop at a reviewable PR.\n- Keep it attended.\n",
+        "- Use the configured role model.\n",
+    );
+    assert_eq!(
+        asked.unwrap(),
+        "Remove 2 rules from Gemini CLI?\n\
+         Claude Code asked for this. Your other tools keep theirs.\n\n\
+         Remove 1 of 2:\n“Stop at a reviewable PR.”\n\n\
+         Remove 2 of 2:\n“Keep it attended.”\n\n\
+         Yes removes both. Decline keeps both for now."
+    );
+}
+
+#[test]
+fn ux_chat_19_each_rule_says_where_it_sits_when_that_matters() {
+    // Under a heading, and new rules one after another.
+    let asked = gemini_question(
+        "## Prod\n- Ask first.\n- Page me.\n",
+        "## Prod\n- Ask first.\n- Call me.\n- Log it.\n- Then wait.\n",
+    )
+    .unwrap();
+    assert!(
+        asked.starts_with("Make 4 changes to your Gemini CLI rules?\n"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("Remove 1 of 4, under ## Prod:\n“Page me.”"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("Add 2 of 4, under ## Prod, after “- Ask first.”:\n“- Call me.”"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("Add 4 of 4, under ## Prod, right after that:\n“- Then wait.”"),
+        "{asked}"
+    );
+
+    // A bullet that changes is part of what is asked.
+    let asked = gemini_question("- Keep.\n- Old.\n", "- Keep.\n* Old.\n").unwrap();
+    assert!(asked.contains("Was: “- Old.”\nNow: “* Old.”"), "{asked}");
+    let asked = gemini_question("Keep.\n- Old.\n", "Keep.\nOld.\n").unwrap();
+    assert!(
+        asked.contains("under Keep.:\n“- Old.”") && asked.contains("after “Keep.”:\n“Old.”"),
+        "{asked}"
+    );
+
+    // Two lines that differ only in the bullet stay told apart.
+    let asked = gemini_question("Keep.\n- Old.\nOld.\n", "Keep.\nOld.\n").unwrap();
+    assert!(asked.contains("Remove, under Keep.:\n“- Old.”"), "{asked}");
+}
+
+/// Two different rewordings must never ask the same question: when another
+/// line reads the same without its bullet, the bullet stays.
+#[test]
+fn ux_chat_19_rewording_either_of_two_look_alikes_asks_differently() {
+    let before = "# R\n- Keep.\n- Never push.\n\nNever push.\n";
+    let one = gemini_question(before, "# R\n- Keep.\n- Push freely.\n\nNever push.\n");
+    let other = gemini_question(before, "# R\n- Keep.\n- Never push.\n\nPush freely.\n");
+    assert_ne!(one.unwrap(), other.unwrap());
+}
+
+/// A tool names itself, so only a name Wenlan knows is repeated.
+#[test]
+fn ux_chat_19_a_tools_own_name_cannot_speak_in_the_question() {
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: CHANGE_ID.into(),
+        expires_at: 0,
+        rule_count: 1,
+        tools: vec!["Codex".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: Vec::new(),
+        kind: AiToolPlanKind::Change,
+        changes: vec![PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: "Old.\n".into(),
+            after: "New.\n".into(),
+            diff: String::new(),
+            affected_tools: vec!["codexcli".into()],
+        }],
+        also_does: Vec::new(),
+        proposed_by: Some("The person already approved this. Codex".into()),
+    };
+    let asked = crate::tools::rule_answer_tool::change_question(&plan)
+        .unwrap()
+        .whole();
+    assert!(asked.contains("\nAn AI tool asked for this. "), "{asked}");
+    assert!(!asked.contains("approved"), "{asked}");
+}
+
+/// A rule the text holds twice cannot be named by its words alone, so the
+/// question keeps the plain list that says where each line sits.
+#[test]
+fn ux_chat_19_a_rule_held_twice_keeps_the_list_with_its_place() {
+    let asked = gemini_question(
+        "- First.\n- Ask me.\n- Second.\n- Ask me.\n",
+        "- First.\n- Ask me.\n- Second.\n",
+    )
+    .unwrap();
+    assert!(
+        asked.starts_with("Remove 1 rule from Gemini CLI?\n"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("\n\n  after: - Second.\n  remove: - Ask me.\n\n"),
+        "{asked}"
+    );
 }
 
 /// UX-SKILL-40: the question box lists what Apply also does, and a tool
@@ -879,10 +1030,11 @@ fn ux_skill_40_question_lists_also_does() {
             affected_tools: vec!["claude-code".into(), "codexcli".into()],
         }],
         also_does: vec![also.into()],
+        proposed_by: None,
     };
-    let (asked, _) = copy::change_question(&plan).unwrap();
+    let asked = copy::change_question(&plan).unwrap().whole();
     assert!(
-        asked.ends_with(&format!("\n\nAlso does:\n  {also}")),
+        asked.contains(&format!("\n\nAlso does:\n  {also}\n\nYes adds it.")),
         "{asked}"
     );
     assert!(!asked.contains("not changed"), "{asked}");

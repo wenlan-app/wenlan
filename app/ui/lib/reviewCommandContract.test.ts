@@ -262,6 +262,11 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "read_text_file",
   // Finding an embed outside _attachments/ needs a real pages folder.
   "resolve_page_embed",
+  // A material card's original files are on the disk, which the fixtures do not have.
+  "list_page_files",
+  "settle_page_file",
+  "find_page_file",
+  "show_page_file",
   "rebuild_activities",
   "regenerate_narrative",
   "register_connected_agent",

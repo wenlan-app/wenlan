@@ -42,6 +42,7 @@ banner says one brain for you."
 | 14 | The AI says to drop a sentence, or cannot quote what the decision says otherwise | The page stays as it is | test `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed` |
 | 15 | Automatic Steep uses a model on your computer | It changes no sentence; the page waits, marked, until you run Steep in an AI tool or let chats correct pages | test `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence` |
 | 16 | A new memory joins a page | The page gains a short passage; nothing it said before changes | test `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` |
+| 17 | An open question is saved about something you settled | The settled decision still counts, in every tool | test `ux_chat_5_a_nights_reading_keeps_what_the_work_settled` |
 
 ## Where it falls short today
 
@@ -69,7 +70,7 @@ banner says one brain for you."
 - When a decision replaces one the page cites, only the sentences it contradicts
   change. Anything else the new decision says is not added to the page.
 - A sentence that is simply no longer true, with nothing said in its place, stays
-  until you or an AI tool you ask takes it out.
+  until you or an AI tool you ask takes it out. A page that cites the old decision stays marked as out of date.
 
 ## Left out
 

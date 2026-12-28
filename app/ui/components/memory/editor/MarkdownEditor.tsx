@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { ComponentType, RefAttributes } from "react";
 import { NativeMarkdownEditor } from "./NativeMarkdownEditor";
+import type { MaterialGrids } from "./materialCardsEditing";
 import type { PageLayersSettings } from "./pageLayersEditing";
 import type { SentenceProposalSettings } from "./sentenceProposals";
 import type { FixNowSettings } from "./fixNow";
@@ -147,6 +148,9 @@ export interface MarkdownEditorProps {
   /** Who said each sentence, and the ones that can't be backed up (UX-WHO-1,
    *  UX-WHO-4). The plain-text fallback editor does not draw them. */
   sentenceAuthorship?: SentenceAuthorshipSettings | null;
+  /** Draws a page's material cards. The plain-text fallback editor shows
+   *  their Markdown. */
+  materialGrids?: MaterialGrids | null;
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
