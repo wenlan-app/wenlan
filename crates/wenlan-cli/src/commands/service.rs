@@ -1987,22 +1987,24 @@ pub(super) async fn print_what_is_missing() {
     if let Some(problem) = wenlan_core::config::settings_problem() {
         println!("Settings: {problem}");
     }
-    let Ok(client) = lifecycle_http_client(std::time::Duration::from_secs(5)) else {
-        return;
-    };
-    let url = format!("{}/api/status", origin_host_from_env());
-    let Ok(answer) = client.get(url).send().await else {
-        return;
-    };
-    let status = answer
-        .json::<wenlan_types::responses::StatusResponse>()
-        .await;
-    if let Some(line) = status
-        .ok()
-        .and_then(|status| search_line(&status.embedding_model))
-    {
+    if let Some(line) = missing_search_model().await {
         println!("{line}");
     }
+}
+
+/// Why search finds exact words only, when it does.
+pub(super) async fn missing_search_model() -> Option<String> {
+    let client = lifecycle_http_client(std::time::Duration::from_secs(5)).ok()?;
+    let url = format!("{}/api/status", origin_host_from_env());
+    let status = client
+        .get(url)
+        .send()
+        .await
+        .ok()?
+        .json::<wenlan_types::responses::StatusResponse>()
+        .await
+        .ok()?;
+    search_line(&status.embedding_model)
 }
 
 /// Search without its model finds the words typed and nothing by meaning.

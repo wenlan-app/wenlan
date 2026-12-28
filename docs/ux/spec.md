@@ -6059,9 +6059,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in
   the library, or a pages folder the person chose themselves, still reports
-  the check as incomplete.
+  the check as incomplete. A folder connected since Wenlan started, a file left
+  out on purpose and a file waiting for a model are not problems.
   原文：真實環境測試 2026-12（新用戶第一次跑 `wenlan lint`）。
   Tests `ux_cli_13_an_empty_default_pages_report_exits_zero`,
+  `files_left_out_or_waiting_for_a_model_are_not_findings`,
+  `lint_knows_a_folder_added_since_the_start`,
   `missing_default_pages_root_is_a_clean_empty_library`,
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and
