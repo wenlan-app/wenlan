@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { createPageDraft, getPage, publishPageDraft, updatePageDraft, type Page } from "../../../lib/tauri";
+import { createPageDraft, getPage, listShares, publishPageDraft, renamePage, updatePage, updatePageDraft, type Page } from "../../../lib/tauri";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -17,6 +17,7 @@ vi.mock("../../../lib/tauri", () => ({
   createPageDraft: vi.fn(),
   discardPageDraft: vi.fn(),
   getPage: vi.fn(),
+  listShares: vi.fn(),
   publishPageDraft: vi.fn(),
   renamePage: vi.fn(),
   updatePage: vi.fn(),
@@ -31,20 +32,26 @@ beforeEach(() => {
     id: input.clientDraftId, title: input.title, content: input.content, space: input.space,
     version: 1, status: "draft", creation_kind: "authored",
   }) as Page);
+  vi.mocked(listShares).mockReset().mockResolvedValue([]);
+  vi.mocked(getPage).mockReset();
+  vi.mocked(updatePage).mockReset().mockResolvedValue({ outcome: "saved" });
+  vi.mocked(updatePageDraft).mockReset().mockImplementation(async (input) => ({
+    ...input, version: input.expectedVersion + 1, status: "draft", creation_kind: "authored",
+  }) as Page);
   vi.mocked(publishPageDraft).mockReset().mockImplementation(async (input) => ({
     id: input.id, title: "", content: "", version: 2, status: "active", creation_kind: "authored",
   }) as Page);
 });
 afterEach(() => vi.useRealTimers());
 
-async function renderEditor() {
+async function renderEditor(space: string | null = null) {
   const ref = createRef<PageDraftEditorHandle>();
   const onBack = vi.fn();
   const onPublished = vi.fn();
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <PageDraftEditor ref={ref} space={null} onBack={onBack} onOpenExisting={vi.fn()} onPublished={onPublished} />
+      <PageDraftEditor ref={ref} space={space} onBack={onBack} onOpenExisting={vi.fn()} onPublished={onPublished} />
     </QueryClientProvider>,
   );
   // The first CodeMirror mount in a cold worker can take over a second when
@@ -155,7 +162,7 @@ it("makes a named page with text an ordinary page in a pause, with the caret and
   const handover = takePageHandover(id);
   expect(handover).toMatchObject({ document: "Sow peas", focused: true, editor: { selection: { anchor: 3, head: 3 } } });
   expect(handover?.editor?.history).toMatchObject({ done: expect.arrayContaining([expect.anything()]) });
-  expect(handover?.base).toBeUndefined();
+  expect(handover?.base?.version).toBe(2);
   expect(takePageHandover(id)).toBeNull();
 });
 
@@ -179,6 +186,7 @@ it("waits while the find panel is open", async () => {
   const { body, view } = await renderEditor();
   vi.useFakeTimers({ shouldAdvanceTime: true });
   typeTitle("Garden plan");
+  body.focus();
   act(() => replaceDocument(view, "Sow peas"));
   pressKey(body, "f", { ctrlKey: true, metaKey: navigator.platform.includes("Mac") });
   const find = await screen.findByRole("textbox", { name: "Find" });
@@ -207,4 +215,99 @@ it("goes on in the ordinary page when another window made it one", async () => {
   expect(takePageHandover(id)).toMatchObject({
     document: "Sow peas and beans", base: { version: 1, content: "Sow peas" }, focused: true,
   });
+});
+
+/** A new page about to become an ordinary one, with the publish call held open. */
+async function publishing() {
+  const editor = await renderEditor();
+  let done!: (page: Page) => void;
+  vi.mocked(publishPageDraft).mockImplementation(() => new Promise((resolve) => { done = resolve; }));
+  vi.useFakeTimers();
+  typeTitle("Garden plan");
+  editor.body.focus();
+  act(() => replaceDocument(editor.view, "Sow peas"));
+  await pause();
+  expect(publishPageDraft).toHaveBeenCalledTimes(1);
+  const { id } = vi.mocked(publishPageDraft).mock.calls[0][0];
+  const page = { id, title: "Garden plan", content: "Sow peas", version: 2, status: "active", creation_kind: "authored" } as Page;
+  return { ...editor, id, page, publish: () => act(async () => { done(page); await vi.advanceTimersByTimeAsync(1); }) };
+}
+
+it("still saves words typed while the page becomes an ordinary page, and hands them over", async () => {
+  const { id, onPublished, publish, view } = await publishing();
+  act(() => replaceDocument(view, "Sow peas and beans"));
+  await pause();
+  expect(updatePageDraft).toHaveBeenCalledWith(expect.objectContaining({ content: "Sow peas and beans" }));
+  await publish();
+  expect(onPublished).toHaveBeenCalledWith(id, undefined, true);
+  expect(takePageHandover(id)).toMatchObject({ document: "Sow peas and beans", base: { version: 2, content: "Sow peas" } });
+});
+
+it("lets a word being composed finish before the ordinary page opens", async () => {
+  const { body, id, onPublished, publish, view } = await publishing();
+  fireEvent.compositionStart(body);
+  act(() => replaceDocument(view, "Sow peas ㄓㄨㄥ"));
+  await publish();
+  await pause();
+  expect(onPublished).not.toHaveBeenCalled();
+  act(() => replaceDocument(view, "Sow peas 中"));
+  fireEvent.blur(body);
+  await pause();
+  expect(onPublished).toHaveBeenCalledTimes(1);
+  expect(takePageHandover(id)).toMatchObject({ document: "Sow peas 中" });
+});
+
+it("saves the last words and a new name when the person leaves meanwhile", async () => {
+  const { id, onPublished, page, publish, ref, view } = await publishing();
+  act(() => replaceDocument(view, "Sow peas and beans"));
+  typeTitle("Garden plan 2027");
+  vi.mocked(renamePage).mockResolvedValue({} as never);
+  vi.mocked(getPage).mockResolvedValue({ ...page, title: "Garden plan 2027", version: 3 });
+  let left: Promise<boolean>;
+  act(() => { left = ref.current!.flush(); });
+  await publish();
+  await act(async () => { expect(await left).toBe(true); });
+  expect(renamePage).toHaveBeenCalledWith(id, "Garden plan 2027", 2);
+  expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Sow peas and beans", expectedVersion: 3 }));
+  expect(onPublished).not.toHaveBeenCalled();
+});
+
+it("opens the ordinary page when it changed elsewhere while the person was leaving", async () => {
+  const { id, onPublished, publish, ref, view } = await publishing();
+  act(() => replaceDocument(view, "Sow peas and beans"));
+  vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "changed" });
+  let left: Promise<boolean>;
+  act(() => { left = ref.current!.flush(); });
+  await publish();
+  await act(async () => { expect(await left).toBe(false); });
+  expect(onPublished).toHaveBeenCalledWith(id, undefined, true);
+  expect(takePageHandover(id)).toMatchObject({ document: "Sow peas and beans", base: { version: 2, content: "Sow peas" } });
+});
+
+it("tries a refused page again only after more is typed", async () => {
+  const { body, view } = await renderEditor();
+  vi.mocked(publishPageDraft).mockRejectedValue(new Error("offline"));
+  vi.useFakeTimers();
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await pause();
+  await pause();
+  expect(publishPageDraft).toHaveBeenCalledTimes(1);
+  act(() => replaceDocument(view, "Sow peas and beans"));
+  await pause();
+  expect(publishPageDraft).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a page in a shared Space to the person until they leave it", async () => {
+  vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Team" }] as never);
+  const { body, view } = await renderEditor("Team");
+  vi.useFakeTimers();
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await pause();
+  await pause();
+  expect(createPageDraft).toHaveBeenCalled();
+  expect(publishPageDraft).not.toHaveBeenCalled();
 });

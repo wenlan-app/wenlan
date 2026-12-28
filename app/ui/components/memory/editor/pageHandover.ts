@@ -9,8 +9,8 @@ import type { MarkdownEditorState } from "./MarkdownEditor";
 export interface PageHandover {
   /** The text on screen, which may be newer than the saved page. */
   readonly document: string;
-  /** What that text started from, when the page has changed since. */
-  readonly base?: { readonly version: number; readonly content: string };
+  /** The saved page that text started from. */
+  readonly base: { readonly version: number; readonly content: string };
   readonly editor: MarkdownEditorState | null;
   /** The caret was in the text. */
   readonly focused: boolean;

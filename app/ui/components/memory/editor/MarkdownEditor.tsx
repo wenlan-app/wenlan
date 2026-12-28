@@ -41,9 +41,11 @@ export interface MarkdownEditorHandle {
   /** Scroll so the heading whose words are `text` sits at the top, without
    *  moving the cursor. False when the page has no such heading. */
   revealHeading(text: string): boolean;
-  /** The caret and undo steps, for another editor to go on with. "busy" while
-   *  a menu, the find panel, a table cell or an unfinished word is open. */
-  exportState(): MarkdownEditorState | "busy" | null;
+  /** The caret and undo steps, for another editor to go on with. */
+  exportState(): MarkdownEditorState | null;
+  /** A menu, the find panel, a table cell, selected text or an unfinished word
+   *  would be lost if another editor took over now. */
+  isBusy(): boolean;
 }
 
 export interface MarkdownEditorState {
@@ -218,8 +220,11 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         revealHeading(text): boolean {
           return editorRef.current?.revealHeading(text) ?? false;
         },
-        exportState(): MarkdownEditorState | "busy" | null {
+        exportState(): MarkdownEditorState | null {
           return editorRef.current?.exportState() ?? null;
+        },
+        isBusy(): boolean {
+          return editorRef.current?.isBusy() ?? true;
         },
         requestCancel(): boolean {
           if (editorRef.current) return editorRef.current.requestCancel();

@@ -1893,7 +1893,7 @@ export default function PageDetail({
     const startDocument = goesOn ? carried.document : prepared.editorDocument;
     // Text begun before the page changed is saved against what it began from,
     // so the change is joined or asked about like any other edit elsewhere.
-    autosave.reset(goesOn && carried.base ? { ...sourcePage, ...carried.base } : sourcePage);
+    autosave.reset(goesOn ? { ...sourcePage, ...carried.base } : sourcePage);
     editorPageRef.current = sourcePage;
     setEditInitialHistory(goesOn ? carried.editor?.history : undefined);
     if (goesOn && carried.editor) lastSelectionRef.current = { pageId: sourcePage.id, selection: carried.editor.selection };
