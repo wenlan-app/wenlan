@@ -829,6 +829,14 @@ and wait for evidence that people need them.
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
+- **UX-WHO-16** `shipped` When you say no to a suggested change to one
+  sentence, the next AI tool on your computer that reads the page is told: the
+  sentence, what was suggested, the day, and your reason if you gave one. It is
+  asked not to suggest the same again unless you ask or something newer speaks
+  for it. Once the sentence itself changes, the no is no longer told. A no to a
+  draft of the whole page is not told yet. Tests
+  `ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence_changes`
+  and `read_page_carries_basis_basis_count_and_linked_changed`.
 - **UX-WHO-13** `shipped` Codex saves a decision, a plan or a lasting fact you
   settle or change, even when you mention it in passing while asking for
   something else. It puts the new one in place of the earlier one, answers

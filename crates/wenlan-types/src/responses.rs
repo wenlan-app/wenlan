@@ -987,6 +987,10 @@ pub struct PageReadResponse {
     /// the person's answer, so the page may be out of date.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_waiting: bool,
+    /// Suggestions the person said no to, for sentences the page still says,
+    /// newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turned_down: Vec<crate::authorship::TurnedDownChange>,
     /// The body in its three layers (short, the part for people, the details
     /// for AI), so a reader need not parse `page.content`. Older daemons omit
     /// it.

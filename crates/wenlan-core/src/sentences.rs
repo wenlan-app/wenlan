@@ -32,8 +32,8 @@ use wenlan_types::authorship::{
     ActorKind, AiEditMode, EvidenceState, HistoryActor, HistoryEntry, HistoryTarget, PageSentence,
     PageSentencesResponse, SentenceAcceptResponse, SentenceAuthor, SentenceAuthorship,
     SentenceCitation, SentenceFlagResponse, SentenceProposal, SentenceProposalStatus,
-    SentenceRecheckResponse, WeakReason, OP_SENTENCE_ACCEPT, OP_SENTENCE_FLAG, OP_SENTENCE_PROPOSE,
-    OP_SENTENCE_REJECT, OP_SENTENCE_REVERT,
+    SentenceRecheckResponse, TurnedDownChange, WeakReason, OP_SENTENCE_ACCEPT, OP_SENTENCE_FLAG,
+    OP_SENTENCE_PROPOSE, OP_SENTENCE_REJECT, OP_SENTENCE_REVERT,
 };
 use wenlan_types::authorship::{LastAiUpdate, SentenceRevertResponse};
 use wenlan_types::pages::PageCitation;
@@ -1032,6 +1032,68 @@ pub async fn sentences_waiting_if_read(db: &MemoryDB, page_id: &str) -> Vec<Stri
             log::warn!("[sentences] the suggestions of page {page_id} can't be read: {error}");
             Vec::new()
         })
+}
+
+/// The most turned-down suggestions a reader of the page is given.
+const MOST_TURNED_DOWN: usize = 5;
+
+/// The suggestions the person said no to, newest first, each once. Only for
+/// sentences the page still says: once a sentence changed, the no is about
+/// words that are gone.
+pub async fn turned_down(
+    db: &MemoryDB,
+    page_id: &str,
+) -> Result<Vec<TurnedDownChange>, WenlanError> {
+    let entries = db.list_sentence_history("page", page_id).await?;
+    let proposals = proposals_from(&entries, page_id);
+    if !proposals
+        .iter()
+        .any(|p| p.status == SentenceProposalStatus::Rejected)
+    {
+        return Ok(Vec::new());
+    }
+    let page = load_page(db, page_id).await?;
+    let on_page: HashMap<String, String> = authorship::sentence_units(&page.content)
+        .into_iter()
+        .map(|unit| (unit.hash, unit.text))
+        .collect();
+    let mut told: Vec<(&SentenceProposal, TurnedDownChange)> = Vec::new();
+    for entry in entries.iter().rev().filter(|e| e.op == OP_SENTENCE_REJECT) {
+        let id = str_field(entry, "proposal_id");
+        let Some(no) = proposals.iter().find(|p| Some(p.id.as_str()) == id) else {
+            continue;
+        };
+        let Some(sentence) = on_page.get(&no.sentence_hash) else {
+            continue;
+        };
+        let same = told
+            .iter_mut()
+            .find(|(p, _)| p.sentence_hash == no.sentence_hash && p.after == no.after);
+        if let Some((_, change)) = same {
+            // Turned down again without a word: the earlier reason stands.
+            change.why = change.why.take().or_else(|| entry.why.clone());
+        } else if told.len() < MOST_TURNED_DOWN {
+            let change = TurnedDownChange {
+                sentence: sentence.clone(),
+                suggested: no.after.clone(),
+                why: entry.why.clone(),
+                ts: entry.ts,
+            };
+            told.push((no, change));
+        }
+    }
+    Ok(told.into_iter().map(|(_, change)| change).collect())
+}
+
+/// [`turned_down`] for a reader that only shows them: a page whose history
+/// can't be read is shown without.
+pub async fn turned_down_if_read(db: &MemoryDB, page_id: &str) -> Vec<TurnedDownChange> {
+    turned_down(db, page_id).await.unwrap_or_else(|error| {
+        log::warn!(
+            "[sentences] the turned-down suggestions of page {page_id} can't be read: {error}"
+        );
+        Vec::new()
+    })
 }
 
 /// Whether a suggested update of the whole page from its changed sources waits
