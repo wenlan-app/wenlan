@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AboutYou } from "../../../lib/tauri";
-import { ABOUT_YOU_KEY, AboutYouView } from "./AboutYouView";
+import { ABOUT_YOU_KEY, AboutYouView, forgetUnsavedAboutYou, REFUSALS } from "./AboutYouView";
 
 const api = vi.hoisted(() => ({ getAboutYou: vi.fn(), saveAboutYou: vi.fn(), undoAboutYou: vi.fn() }));
 vi.mock("../../../lib/tauri", async (original) => ({ ...await original<object>(), ...api }));
@@ -20,7 +21,7 @@ function open() {
 }
 const box = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: "About you, text" });
 
-beforeEach(() => { for (const call of Object.values(api)) call.mockReset(); });
+beforeEach(() => { for (const call of Object.values(api)) call.mockReset(); forgetUnsavedAboutYou(); });
 
 describe("ux_you_4 About you page", () => {
   it("ux_you_4 says who sees it and saves what is typed", async () => {
@@ -31,7 +32,7 @@ describe("ux_you_4 About you page", () => {
     expect(screen.getByText("Only you and your AI tools. Never shared with a team.")).toBeInTheDocument();
     fireEvent.change(await box(), { target: { value: "- Learning to code" } });
     fireEvent.blur(await box());
-    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledWith("- Learning to code", "v1"));
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledWith("- Learning to code", "- New to code", expect.any(String)));
     expect(await box()).toHaveValue("- Learning to code");
   });
 
@@ -41,7 +42,7 @@ describe("ux_you_4 About you page", () => {
     const view = open();
     fireEvent.change(await box(), { target: { value: "- Painter" } });
     view.unmount();
-    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledWith("- Painter", "v0"));
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledWith("- Painter", "", expect.any(String)));
   });
 
   it("ux_you_4 shows a line said in a chat, and one click takes it back", async () => {
@@ -66,20 +67,112 @@ describe("ux_you_4 About you page", () => {
     expect(await screen.findByText(/Claude Code added 2 lines\./)).toBeInTheDocument();
   });
 
-  it("ux_you_4 never drops typed text when a chat changed the same line", async () => {
-    api.getAboutYou.mockResolvedValue(page("- Lives in Porto", "v1"));
+  it("ux_you_4 keeps a tool's line and what is typed while a save is on its way", async () => {
+    api.getAboutYou.mockResolvedValue(page("- Porto", "v1"));
+    let answer: (value: unknown) => void = () => {};
+    api.saveAboutYou.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
     open();
-    fireEvent.change(await box(), { target: { value: "- Lives in Braga" } });
-    act(() => { client.setQueryData(ABOUT_YOU_KEY, page("- Lives in Lisbon", "v2")); });
-    expect(await box()).toHaveValue("- Lives in Braga");
-    api.getAboutYou.mockResolvedValue(page("- Lives in Lisbon", "v2"));
-    api.saveAboutYou.mockRejectedValueOnce(new Error("changed"));
+    fireEvent.change(await box(), { target: { value: "- Braga" } });
     fireEvent.blur(await box());
-    expect(await screen.findByText("An AI tool changed the same line while you were typing.")).toBeInTheDocument();
-    api.saveAboutYou.mockResolvedValue({ page: page("- Lives in Braga", "v3"), told: "" });
-    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
-    await waitFor(() => expect(api.saveAboutYou).toHaveBeenLastCalledWith("- Lives in Braga", "v2"));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(await box()).toHaveValue("- Lives in Braga");
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledOnce());
+    fireEvent.change(await box(), { target: { value: "- Braga, by the river" } });
+    api.saveAboutYou.mockResolvedValue({ page: page("- Braga, by the river\n- New to code", "v4"), told: "" });
+    await act(async () => { answer({ page: page("- Braga\n- New to code", "v3"), told: "" }); });
+    expect(await box()).toHaveValue("- Braga, by the river");
+    fireEvent.blur(await box());
+    // The base is what was sent before, so Wenlan sees the tool's line as new.
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenLastCalledWith("- Braga, by the river", "- Braga", expect.any(String)));
+    await waitFor(async () => expect(await box()).toHaveValue("- Braga, by the river\n- New to code"));
+  });
+
+  it("ux_you_4 does not touch the editor when only spaces were tidied", async () => {
+    api.getAboutYou.mockResolvedValue(page("- Porto", "v1"));
+    api.saveAboutYou.mockResolvedValue({ page: page("- Porto\n-\n\n## Right now", "v2"), told: "" });
+    open();
+    const editor = await box();
+    fireEvent.change(editor, { target: { value: "- Porto\n- \n\n## Right now" } });
+    fireEvent.blur(editor);
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledOnce());
+    await act(async () => {});
+    expect(await box()).toBe(editor);
+    expect(editor).toHaveValue("- Porto\n- \n\n## Right now");
+  });
+
+  it("ux_you_4 keeps what could not be saved, through Undo and leaving the page", async () => {
+    api.getAboutYou.mockResolvedValue(page("- Porto", "v1", { last_change: { id: "c1", at: 1, by: "codex", added: ["Porto"] } }));
+    api.saveAboutYou.mockRejectedValue(new Error(JSON.stringify({ error: REFUSALS.tooLong })));
+    const view = open();
+    fireEvent.change(await box(), { target: { value: "- Porto and much more" } });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Not saved yet. That is too long for this page.")).toBeInTheDocument();
+    expect(api.undoAboutYou).not.toHaveBeenCalled();
+    view.unmount();
+    await act(async () => {});
+    api.saveAboutYou.mockResolvedValue({ page: page("- Porto and much more", "v2"), told: "" });
+    open();
+    expect(await box()).toHaveValue("- Porto and much more");
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenLastCalledWith("- Porto and much more", "- Porto", expect.any(String)));
+  });
+
+  it("ux_you_4 sends a save that got no answer again as it was, then what was typed since", async () => {
+    api.getAboutYou.mockResolvedValue(page("- Porto", "v1"));
+    api.saveAboutYou.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    open();
+    fireEvent.change(await box(), { target: { value: "- Porto\n- Pot" } });
+    fireEvent.blur(await box());
+    expect(await screen.findByText("Not saved yet. What you typed stays here and is tried again.")).toBeInTheDocument();
+    api.saveAboutYou.mockImplementation(async (text: string) => ({ page: page(text, text), told: "" }));
+    fireEvent.change(await box(), { target: { value: "- Porto\n- Potter" } });
+    fireEvent.blur(await box());
+    await waitFor(() => expect(api.saveAboutYou.mock.calls.map(([text, base]) => [text, base])).toEqual([
+      ["- Porto\n- Pot", "- Porto"], ["- Porto\n- Pot", "- Porto"], ["- Porto\n- Potter", "- Porto\n- Pot"],
+    ]), { timeout: 3000 });
+    const ids = api.saveAboutYou.mock.calls.map((call) => call[2]);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(screen.queryByText(/Not saved yet/)).not.toBeInTheDocument();
+  });
+
+  it("ux_you_4 saves what is typed after a refusal, also when the page was left", async () => {
+    api.getAboutYou.mockResolvedValue(page("", "v0"));
+    let refuse: (error: Error) => void = () => {};
+    api.saveAboutYou.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }));
+    const view = open();
+    fireEvent.change(await box(), { target: { value: "- Far too long" } });
+    fireEvent.blur(await box());
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledOnce());
+    fireEvent.change(await box(), { target: { value: "- Potter" } });
+    view.unmount();
+    api.saveAboutYou.mockResolvedValue({ page: page("- Potter", "v1"), told: "" });
+    refuse(new Error(REFUSALS.tooLong));
+    await waitFor(() => expect(api.saveAboutYou).toHaveBeenLastCalledWith("- Potter", "", expect.any(String)));
+  });
+
+  it("ux_you_4 keeps trying after the page was left, and leaves the reopened editor alone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.getAboutYou.mockResolvedValue(page("- Porto", "v1"));
+      api.saveAboutYou.mockRejectedValue(new TypeError("Failed to fetch"));
+      const view = open();
+      fireEvent.change(await box(), { target: { value: "- Potter" } });
+      view.unmount();
+      await act(async () => {});
+      open();
+      const editor = await box();
+      api.getAboutYou.mockResolvedValue(page("- Potter", "v2"));
+      api.saveAboutYou.mockResolvedValue({ page: page("- Potter", "v2"), told: "" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(api.saveAboutYou).toHaveBeenLastCalledWith("- Potter", "- Porto", expect.any(String));
+      expect(await box()).toBe(editor);
+      expect(screen.queryByText(/Not saved yet/)).not.toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("ux_you_4 says why the page can't open, in words Wenlan really answers with", async () => {
+    const answers = readFileSync("crates/wenlan-types/src/about_you.rs", "utf8");
+    for (const said of Object.values(REFUSALS)) expect(answers).toContain(said);
+    api.getAboutYou.mockRejectedValue(new Error(`HTTP GET returned 422: {"error":"${REFUSALS.recordBroken} Move it"}`));
+    open();
+    expect(await screen.findByText(/Couldn't open this page\. about-you\.json in Wenlan's folder can't be read\./)).toBeInTheDocument();
   });
 });

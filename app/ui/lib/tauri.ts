@@ -3341,9 +3341,10 @@ export interface AboutYouChanged { page: AboutYou; change?: AboutYouChange | nul
 export function getAboutYou(): Promise<AboutYou> {
   return invoke("get_about_you");
 }
-/** `version` is the one the edit started from. */
-export function saveAboutYou(text: string, version: string): Promise<AboutYouChanged> {
-  return invoke("save_about_you", { text, version });
+/** `base` is the text the edit started from; Wenlan merges what changed
+    since. The same `id` sent again is saved once. */
+export function saveAboutYou(text: string, base: string, id: string): Promise<AboutYouChanged> {
+  return invoke("save_about_you", { text, base, id });
 }
 export function undoAboutYou(id: string): Promise<AboutYouChanged> {
   return invoke("undo_about_you", { id });

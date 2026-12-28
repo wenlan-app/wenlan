@@ -18,14 +18,70 @@ const SAVE_PAUSE_MS = 700;
 /** A line said in a chat shows on the open page without a reload. */
 const LOOK_AGAIN_MS = 5_000;
 
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : typeof error === "string" ? error : "";
+/** Why Wenlan refused, in the words it answers with (`refusal` in wenlan-types). */
+export const REFUSALS = {
+  tooLong: "That is too long for this page.",
+  notAPage: "USER.md in Wenlan's folder is a link, a folder or too long to be this page.",
+  notText: "USER.md in Wenlan's folder is not plain text.",
+  recordBroken: "about-you.json in Wenlan's folder cannot be read.",
+  changedAgain: "That line changed again since.",
+  nothingToUndo: "There is nothing to undo on this page.",
+} as const;
+
+const REFUSALS_SAID = Object.values(REFUSALS);
+
+/** The reason in the person's language, and nothing for one they can't act on. */
+function reasonOf(t: TFunction, error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const known = (Object.keys(REFUSALS) as (keyof typeof REFUSALS)[]).find((name) => raw.includes(REFUSALS[name]));
+  return known ? t(`aboutYou.${known}`) : "";
+}
+
+/** As it is written to the file: no spaces left at the ends of lines. */
+const tidy = (text: string) => text.split("\n").map((line) => line.trimEnd()).join("\n").replace(/^\n+|\n+$/g, "");
+
+/** What was typed and is not saved yet, with the page it was typed on. Kept
+    outside the view, so leaving it while a save fails loses nothing. */
+let unsaved: { readonly text: string; readonly base: string } | null = null;
+/** A save that got no clear answer. It may have been written, so it is sent
+    again as it was before anything typed since. */
+let unanswered: { readonly text: string; readonly base: string; readonly id: string } | null = null;
+/** One save at a time, whichever view asked. */
+let sending: Promise<AboutYou> | null = null;
+export function forgetUnsavedAboutYou() { unsaved = null; unanswered = null; sending = null; }
+
+window.addEventListener("beforeunload", (event) => { if (unsaved) event.preventDefault(); });
+
+/** Save what is typed. Answers with the page as it then is. */
+function send(waiting: NonNullable<typeof unsaved>): Promise<AboutYou> {
+  const once = async (): Promise<AboutYou> => {
+    const save = unanswered ??= { ...(unsaved ?? waiting), id: `${Date.now()}-${Math.random()}` };
+    try {
+      const { page } = await saveAboutYou(save.text, save.base, save.id);
+      unanswered = null;
+      if (unsaved) unsaved = unsaved.text === save.text ? null : { text: unsaved.text, base: save.text };
+      return page;
+    } catch (error) {
+      // Refused, so it was not written and needn't be sent again as it was.
+      if (!REFUSALS_SAID.some((said) => String(error).includes(said))) throw error;
+      unanswered = null;
+      // What was typed since may be fine.
+      if (unsaved && unsaved.text !== save.text) return once();
+      throw error;
+    }
+  };
+  sending ??= (async () => {
+    const again = unanswered !== null;
+    const page = await once();
+    return again && unsaved ? once() : page;
+  })().finally(() => { sending = null; });
+  return sending;
 }
 
 /** What an AI tool or Wenlan did last, in one line. The person's own typing needs none. */
 function changeLine(t: TFunction, change: AboutYouChange): string | null {
   if (!change.by) return null;
-  const who = change.by === "wenlan" ? "Wenlan" : writerAgentName(t, change.by) ?? t("aboutYou.someTool");
+  const who = change.by === "wenlan" ? "Wenlan" : change.by === "unknown" ? t("aboutYou.terminal") : writerAgentName(t, change.by) ?? t("aboutYou.someTool");
   const added = change.added ?? [];
   const removed = change.removed ?? [];
   if (!added.length && !removed.length) return null;
@@ -46,7 +102,7 @@ export function AboutYouView({ onTitle }: { readonly onTitle?: (title: string) =
       <h1 className="page-draft-title" id="about-you-title">{title}</h1>
       <p className="about-you-only"><LockSimple aria-hidden="true" size={16} />{t("aboutYou.only")}</p>
       {page.data ? <Facts page={page.data} />
-        : page.isError ? <div className="page-draft-notice page-draft-notice-error" role="alert"><span>{t("aboutYou.loadFailed", { reason: reasonOf(page.error) })}</span><button type="button" onClick={() => void page.refetch()}>{t("aboutYou.retry")}</button></div>
+        : page.isError ? <div className="page-draft-notice page-draft-notice-error" role="alert"><span>{t("aboutYou.loadFailed", { reason: reasonOf(t, page.error) }).trim()}</span><button type="button" onClick={() => void page.refetch()}>{t("aboutYou.retry")}</button></div>
           : <p className="about-you-note" role="status">{t("aboutYou.loading")}</p>}
     </div>
   </section>;
@@ -57,100 +113,104 @@ function Facts({ page }: { readonly page: AboutYou }) {
   const client = useQueryClient();
   // The editor owns its text. It starts over only when the page changed
   // somewhere else and nothing typed here would be lost.
-  const [shown, setShown] = useState({ text: page.text, revision: 0 });
-  const [problem, setProblem] = useState<{ readonly kind: "save" | "undo"; readonly reason: string } | { readonly kind: "clash" } | null>(null);
-  const typed = useRef(page.text);
-  /** The text and version the page had when this editor last agreed with it. */
-  const agreed = useRef({ text: page.text, version: page.version });
+  const [shown, setShown] = useState(() => ({ text: unsaved?.text ?? page.text, revision: 0 }));
+  const [problem, setProblem] = useState<{ readonly kind: "save" | "undo"; readonly reason: string } | null>(null);
+  const typed = useRef(shown.text);
+  /** The page as this editor last had it, and the version it was; the version
+      is empty while the page holds something not shown here yet. */
+  const had = useRef({ text: unsaved?.base ?? page.text, version: unsaved ? "" : page.version });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const saving = useRef<Promise<void> | null>(null);
   const composing = useRef(false);
 
+  /** Show the page as it is now, or wait until what is typed here is saved. */
   const take = useCallback((next: AboutYou) => {
-    agreed.current = { text: next.text, version: next.version };
-    if (next.text !== typed.current) {
-      typed.current = next.text;
-      setShown((before) => ({ text: next.text, revision: before.revision + 1 }));
+    if (unsaved || sending) {
+      had.current.version = "";
+      return;
     }
+    const text = typed.current;
+    const same = tidy(next.text) === tidy(text);
+    // Blank lines and spaces are tidied in the file, never under the cursor.
+    had.current = { text: same ? text : next.text, version: next.version };
+    if (same) return;
+    typed.current = next.text;
+    setShown((before) => ({ text: next.text, revision: before.revision + 1 }));
   }, []);
 
   const save = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    while (saving.current) await saving.current;
-    const text = typed.current;
-    if (text === agreed.current.text || composing.current) return;
-    const run = (async () => {
-      try {
-        const { page: next } = await saveAboutYou(text, agreed.current.version);
-        client.setQueryData(ABOUT_YOU_KEY, next);
-        setProblem(null);
-        // A line an AI tool added meanwhile is in the answer. Blank lines at
-        // the ends are tidied on disk only, never under the cursor.
-        if (typed.current === text && next.text.trim() !== text.trim()) take(next);
-        else agreed.current = { text, version: next.version };
-      } catch (error) {
-        const now = await getAboutYou().catch(() => null);
-        setProblem(now && now.version !== agreed.current.version ? { kind: "clash" } : { kind: "save", reason: reasonOf(error) });
-      }
-    })();
-    saving.current = run;
-    await run;
-    saving.current = null;
-    if (typed.current !== text) timer.current = setTimeout(() => void save(), SAVE_PAUSE_MS);
-  }, [client, take]);
+    if (composing.current) return;
+    if (!unsaved) {
+      setProblem((before) => before?.kind === "save" ? null : before);
+      const now = client.getQueryData<AboutYou>(ABOUT_YOU_KEY);
+      if (now && now.version !== had.current.version) take(now);
+      return;
+    }
+    // Goes on after the page is left, until it is saved.
+    const wait = (ms: number) => { timer.current ??= setTimeout(() => void save(), ms); };
+    try {
+      const next = await send(unsaved);
+      // An older read still on its way must not replace what was just saved.
+      await client.cancelQueries({ queryKey: ABOUT_YOU_KEY });
+      client.setQueryData(ABOUT_YOU_KEY, next);
+      setProblem(null);
+      const left = unsaved as typeof unsaved;
+      had.current.text = left?.base ?? typed.current;
+      take(next);
+      if (left) wait(SAVE_PAUSE_MS);
+    } catch (error) {
+      const reason = reasonOf(t, error);
+      setProblem({ kind: "save", reason: reason || t("aboutYou.notWritten") });
+      if (!reason) wait(LOOK_AGAIN_MS);
+    }
+  }, [client, take, t]);
 
   const type = useCallback((text: string) => {
     typed.current = text;
+    const base = unsaved?.base ?? had.current.text;
+    unsaved = text === base && !unanswered ? null : { text, base };
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void save(), SAVE_PAUSE_MS);
   }, [save]);
 
-  // Leaving the page or the window saves what was typed last.
+  // What an earlier visit could not save is tried again; leaving the page or
+  // the window saves what was typed last.
+  const saveNow = useRef(save);
+  saveNow.current = save;
   useEffect(() => {
-    const leave = () => { void save(); };
-    window.addEventListener("pagehide", leave);
-    return () => { window.removeEventListener("pagehide", leave); leave(); };
-  }, [save]);
+    void saveNow.current();
+    const leave = () => void saveNow.current();
+    window.addEventListener("beforeunload", leave);
+    return () => { window.removeEventListener("beforeunload", leave); composing.current = false; void saveNow.current(); };
+  }, []);
 
   // The page changed in a chat: show it, unless something typed here waits.
   useEffect(() => {
-    if (page.version !== agreed.current.version && typed.current === agreed.current.text && !saving.current) take(page);
+    if (page.version !== had.current.version) take(page);
   }, [page, take]);
 
-  const settle = async (mine: boolean) => {
-    try {
-      const now = await getAboutYou();
-      client.setQueryData(ABOUT_YOU_KEY, now);
-      setProblem(null);
-      if (mine) {
-        agreed.current = { text: now.text, version: now.version };
-        await save();
-      } else take(now);
-    } catch (error) { setProblem({ kind: "save", reason: reasonOf(error) }); }
-  };
   const undo = async (id: string) => {
     await save();
+    // Typed on while an earlier save was on its way.
+    if (unsaved) await save();
+    // Not saved, so not safe to replace: the notice above says why.
+    if (unsaved) return;
     try {
       const { page: next } = await undoAboutYou(id);
+      await client.cancelQueries({ queryKey: ABOUT_YOU_KEY });
       client.setQueryData(ABOUT_YOU_KEY, next);
       setProblem(null);
       take(next);
-    } catch (error) { setProblem({ kind: "undo", reason: reasonOf(error) }); }
+    } catch (error) { setProblem({ kind: "undo", reason: reasonOf(t, error) }); }
   };
 
   const change = page.last_change;
   const line = change ? changeLine(t, change) : null;
   return <>
     {problem && <div className="page-draft-notices"><div className="page-draft-notice page-draft-notice-error" role="alert">
-      {problem.kind === "clash" ? <>
-        <span>{t("aboutYou.clash")}</span>
-        <button type="button" onClick={() => void settle(true)}>{t("aboutYou.keepMine")}</button>
-        <button type="button" onClick={() => void settle(false)}>{t("aboutYou.useTheirs")}</button>
-      </> : <>
-        <span>{t(problem.kind === "undo" ? "aboutYou.undoFailed" : "aboutYou.saveFailed", { reason: problem.reason })}</span>
-        {problem.kind === "save" && <button type="button" onClick={() => void save()}>{t("aboutYou.retry")}</button>}
-      </>}
+      <span>{t(problem.kind === "undo" ? "aboutYou.undoFailed" : "aboutYou.saveFailed", { reason: problem.reason }).trim()}</span>
+      {problem.kind === "save" && <button type="button" onClick={() => void save()}>{t("aboutYou.retry")}</button>}
     </div></div>}
     <div className="page-draft-content about-you-text" onBlur={() => void save()}>
       <MarkdownEditor
@@ -161,7 +221,7 @@ function Facts({ page }: { readonly page: AboutYou }) {
         onCancel={() => {}}
         onDocumentChange={type}
         onFallback={() => {}}
-        onSave={(text) => { typed.current = text; void save(); }}
+        onSave={(text) => { type(text); void save(); }}
         onStatusChange={(status) => {
           const ended = composing.current && !status.compositionActive;
           composing.current = status.compositionActive;

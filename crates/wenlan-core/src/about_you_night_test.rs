@@ -14,7 +14,7 @@ fn conv(said: &[&str], on_behalf: bool) -> FoundConversation {
         last_content: String::new(),
         first_at: 0,
         last_content_at: 0,
-        last_at: 0,
+        last_at: 10,
         automated: false,
         on_behalf,
         touched: Vec::new(),
@@ -99,4 +99,16 @@ fn ux_you_3_an_empty_page_starts_from_what_the_person_said_before() {
     assert_eq!(page.page().lines, ["Runs a ceramics studio"]);
     let next = NightPage::of(&page, vec!["I run a ceramics studio".into()]);
     assert!(!next.question("English").contains("B0"));
+}
+
+#[test]
+fn ux_you_3_an_older_chat_does_not_replace_a_newer_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut page = Store::open_in(dir.path(), 11, "2027-01-10".parse().unwrap()).unwrap();
+    page.save("- Lives in Lisbon", "").unwrap();
+    let night = NightPage::of(&page, Vec::new());
+    let answer = r#"{"about": [{"fact": "Lives in Porto", "line": "L0", "replaces": "A0"}]}"#;
+    assert!(night
+        .facts(answer, &[conv(&["I live in Porto"], false)])
+        .is_empty());
 }

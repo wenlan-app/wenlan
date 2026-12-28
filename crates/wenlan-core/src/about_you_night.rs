@@ -18,6 +18,8 @@ pub const MAX_BEFORE: usize = 30;
 #[derive(Debug, Clone, Default)]
 pub struct NightPage {
     lines: Vec<String>,
+    /// When each of them was written.
+    written_at: Vec<i64>,
     taken_off: Vec<String>,
     /// What the person said about themself before there was a page.
     before: Vec<String>,
@@ -28,6 +30,7 @@ impl NightPage {
     pub fn of(store: &Store, before: Vec<String>) -> Self {
         Self {
             lines: store.page().lines,
+            written_at: store.written_at(),
             taken_off: store.taken_off(),
             before: if store.is_new() { before } else { Vec::new() },
         }
@@ -129,6 +132,15 @@ there is no longer true, name it in \"replaces\". Give a plan its last day in \"
                 let replaces = fact
                     .replaces
                     .and_then(|id| answer_index(&id, 'A', self.lines.len()));
+                // What was said before a line was written does not make it out
+                // of date.
+                let said_at = answer_index(&fact.line, 'L', lines.len())
+                    .map(|n| conversations[lines[n].0].last_at);
+                if let (Some(n), Some(said_at)) = (replaces, said_at) {
+                    if self.written_at.get(n).is_some_and(|at| *at > said_at) {
+                        return None;
+                    }
+                }
                 // Two facts for one line: the first one stands.
                 if replaces.is_some_and(|n| !replaced.insert(n)) {
                     return None;

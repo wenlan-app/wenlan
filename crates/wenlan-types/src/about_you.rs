@@ -12,9 +12,10 @@ pub struct AboutYou {
     /// The facts on it, one line each, top to bottom.
     #[serde(default)]
     pub lines: Vec<String>,
-    /// Sent back with a save, so a save never covers a newer change.
+    /// Changes whenever the page does.
     pub version: String,
-    /// The last change, when Undo can still take it back.
+    /// What an AI tool or Wenlan changed last, while it still stands and Undo
+    /// can take it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_change: Option<AboutYouChange>,
     /// Changes Wenlan made by itself that nobody has told the person about.
@@ -43,8 +44,13 @@ pub struct AboutYouChange {
 #[serde(deny_unknown_fields)]
 pub struct AboutYouSaveRequest {
     pub text: String,
-    /// The version the edit started from.
-    pub version: String,
+    /// The page as the person's editor last had it, so what an AI tool wrote
+    /// since then is kept.
+    pub base: String,
+    /// The editor's own name for this save. Sent again after an answer that
+    /// never came, the save is made once.
+    #[serde(default)]
+    pub id: String,
 }
 
 /// `POST /api/about-you/change`: what an AI tool changes when the person says
@@ -125,8 +131,7 @@ pub fn told(change: &AboutYouChange) -> String {
 /// are, so none of them repeats a line of the page or a file's content.
 pub mod refusal {
     pub const TOO_LONG_PAGE: &str = "That is too long for this page.";
-    pub const CHANGED_SINCE: &str =
-        "The page changed since you opened it. Open it again, then make your change.";
+    pub const RECORD_BROKEN: &str = "about-you.json in Wenlan's folder cannot be read. Move it away, then try again. Your page in USER.md stays as it is.";
     pub const NOTHING_GIVEN: &str = "Give a fact to add or a line to remove.";
     pub const NOT_ON_PAGE: &str =
         "That line is not on the page. Read the page and give the line as it stands there.";
@@ -147,7 +152,7 @@ pub mod refusal {
     pub fn is_fixed(reason: &str) -> bool {
         [
             TOO_LONG_PAGE,
-            CHANGED_SINCE,
+            RECORD_BROKEN,
             NOTHING_GIVEN,
             NOT_ON_PAGE,
             NO_WORDS,

@@ -6067,17 +6067,18 @@ written by AI.
 - **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
   themself in chats that did not save it, and starts an empty page from what
   they said before. Only their own typed lines count, never a guess. A line
-  taken off does not come back from an old chat. Health, money and family stay
-  out unless the person asks an AI tool to add them. The next AI tool tells
-  the person once, with undo.
+  taken off does not come back from an old chat, and an older chat does not
+  replace a newer line. Health, money and family stay out unless the person asks
+  an AI tool to add them. The next AI tool tells the person once, with undo.
   Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself` and
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
   types like a page and saves as the person types. What an AI tool or Wenlan
   changed last stands under it with Undo. A line an AI tool adds while the
-  person types keeps both; the same line changed in both places is theirs to
-  settle, and nothing typed is lost. `wenlan about-you` shows and changes the
-  same page in the terminal.
+  person types stays; a line both changed reads as the person typed it. What
+  could not be saved is kept and tried again, and the page says why.
+  `wenlan about-you` shows and changes the same page in the terminal.
+  Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
 - **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
   a team Space, a shared page, search, export and library sync do not hold it.
   A teammate, a teammate's AI tool, a web connection limited to one Space and
