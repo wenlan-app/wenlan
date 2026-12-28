@@ -5973,14 +5973,18 @@ impl WenlanMcpServer {
             memory_type: None,
             space: effective_space(&params.space),
             confirmed: Some(false),
-            limit,
+            // The replaced notes among them are left out below.
+            limit: 100,
             held: false,
             noted_by: None,
             project: None,
             topic: None,
         };
-        let resp: ListMemoriesResponse =
+        let mut resp: ListMemoriesResponse =
             try_call!(self.client.post("/api/memory/list", &req), "list_pending");
+        // The person already replaced these with a newer note: nothing to ask.
+        resp.memories.retain(|memory| !memory.is_archived);
+        resp.memories.truncate(limit);
         let body = serde_json::to_string_pretty(&resp.memories)
             .unwrap_or_else(|e| format!("serialization error: {e}"));
         Ok(CallToolResult::success(vec![ContentBlock::text(body)]))
