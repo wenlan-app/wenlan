@@ -216,7 +216,16 @@ test("ux_chat_30 what waits stands beside what was made, and Undo leaves it out"
     ],
   });
   await expect(card.getByText("Waits for your OK")).toBeVisible();
-  await expect(card.getByText("Page updated")).toBeVisible();
+  await expect(card.getByText("Paddle → Stripe")).toBeVisible();
   await expect(card.getByText("Rule added")).toBeVisible();
   await expect(card.getByRole("button", { name: "Undo 1 of 2" })).toBeVisible();
+
+  // One changed rule among others is named by its words, not by its list.
+  const text = { count: 1, shown: [{ new: "Name the file in every answer." }] };
+  const mix = await show(page, {
+    ...APP,
+    items: [pageItem("Billing"), { kind: "rule", title: "Shared rules", action: "updated", said: "Rule updated", text, sent_to: [] }],
+  });
+  await expect(mix.getByText("Name the file in every answer.")).toBeVisible();
+  await expect(mix.getByText("Shared rules")).toHaveCount(0);
 });

@@ -549,6 +549,14 @@
     if (review.length) body.appendChild(element("div", "more", joined(review) + (review.length === 1 ? " needs" : " need") + " your review"));
   }
 
+  // One changed rule goes by its own words: "Shared rules" names none.
+  function ownWords(item) {
+    var text = item.kind === "rule" && item.text;
+    var only = text && text.count === 1 && text.shown && text.shown[0];
+    var words = only && (only.new || only.old);
+    return words ? Object.assign({}, item, { title: words }) : item;
+  }
+
   // Several: one line each. Four fit the height of one page with two changes.
   var LINES = 4;
   function renderSeveral(items, body) {
@@ -561,14 +569,15 @@
     if (items.length) body.appendChild(list);
     items.forEach(function (item, i) {
       var line = element("div", "line");
-      line.appendChild(nameOf(item));
+      line.appendChild(nameOf(ownWords(item)));
       var review = reviewNames(item);
       var text = item.text;
       var said = item.not_done ? item.said + ": " + item.not_done.charAt(0).toLowerCase() + item.not_done.slice(1) :
         review.length ? joined(review) + (review.length === 1 ? " needs" : " need") + " your review" :
         item.waiting ? item.said :
         item.left_out ? item.said + ", " + item.left_out :
-        alike && !renames ? (text ? text.brief || changeCount(text.count) : "") : item.said;
+        alike && !renames ? (text ? text.brief || changeCount(text.count) : "") :
+        item.action === "updated" && text && text.brief || item.said;
       if (said) {
         var end = element("span", "said" + (item.not_done ? " said-no" : ""), said);
         end.title = said;

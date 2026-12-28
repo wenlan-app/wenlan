@@ -1494,7 +1494,7 @@ and wait for evidence that people need them.
   A card with several changes stays as short as a card with
   one long change. It says what happened to all of them once ("30 pages updated", "4
   changes"), gives each item one line with its name and its change ("March →
-  April"), shows four lines, and the rest on "Show 26 more", scrolling
+  April"; one changed rule goes by its own words), shows four lines, and the rest on "Show 26 more", scrolling
   inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4", and
   then says "3 undone. “Office lease” stays."
   What waits for your OK stands on the same card, marked so, and is not counted as
