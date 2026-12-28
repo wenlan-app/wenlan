@@ -593,6 +593,7 @@ export default function PageDetail({
   const beginEditAttemptRef = useRef(0);
   const renameAttemptRef = useRef(0);
   const titleRenamePendingRef = useRef(false);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
   const autoEditIntentRef = useRef<{ pageId: string; mode: "read" | "edit" } | null>(null);
   const editorSessionEpochRef = useRef(0);
   const activeEditorSessionRef = useRef<{
@@ -2139,6 +2140,39 @@ export default function PageDetail({
     await flushEditor();
   };
 
+  // The page whose title is being typed in a field of its own, and whether its
+  // text was open for writing before that.
+  const renameFormRef = useRef<{ pageId: string; returnToEditor: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (renaming || titleRenamePending || renameMutation.isPending) return;
+    const form = renameFormRef.current;
+    renameFormRef.current = null;
+    if (form?.pageId !== pageId) return;
+    if (form.returnToEditor && !editing) {
+      // The map was opened meanwhile: the text opens when it closes.
+      if (canvasOpen) canvasReturnToEditorRef.current = true;
+      else {
+        void beginEditing(true);
+        // Opening the text clears the message; why no rename started stays.
+        if (actionError) setActionErrorMessage(actionError);
+      }
+    }
+    // The field had the focus and is gone: the title takes it back.
+    if (document.activeElement === document.body) titleButtonRef.current?.focus({ preventScroll: true });
+    // Runs when the field closes; beginEditing reads the page of that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renaming, titleRenamePending, renameMutation.isPending]);
+
+  // A refused name is fixed where it was typed, also when "Save title" was
+  // clicked and took the focus with it.
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const input = renameInputRef.current;
+    if (!input || !(renameError || renameRefused)) return;
+    const focused = document.activeElement;
+    if (focused === document.body || input.form?.contains(focused)) input.focus({ preventScroll: true });
+  }, [renameError, renameRefused]);
+
   const requestToggleCanvas = async () => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
     if (showCanvas) {
@@ -2935,6 +2969,7 @@ export default function PageDetail({
 
   const startRename = () => {
     if (!canRenamePage || renaming || renameDisabled) return;
+    renameFormRef.current = { pageId: page.id, returnToEditor: canvasReturnToEditorRef.current };
     renameAttemptRef.current += 1;
     setRenameTitle(page.title);
     setRenameExpectedVersion(page.version);
@@ -2945,6 +2980,7 @@ export default function PageDetail({
 
   const renameFromTitle = async () => {
     if (!canRenamePage || titleRenameDisabled || renaming || titleRenamePendingRef.current) return;
+    setActionErrorMessage(null);
     if (!editing) {
       startRename();
       return;
@@ -2958,6 +2994,7 @@ export default function PageDetail({
     const attempt = ++renameAttemptRef.current;
     titleRenamePendingRef.current = true;
     setTitleRenamePending(true);
+    renameFormRef.current = { pageId: originPageId, returnToEditor: true };
     const ownsEditorAttempt = () => mountedRef.current &&
       activePageIdRef.current === originPageId &&
       activeEditorSessionRef.current === originSession &&
@@ -3076,6 +3113,10 @@ export default function PageDetail({
       setRenameExpectedVersion(result.data.version);
       setRenameError(false);
       setRenameRefused(null);
+      // "Reload page" goes away with the message; the typed name keeps the caret.
+      if (document.activeElement === document.body || renameInputRef.current?.form?.contains(document.activeElement)) {
+        renameInputRef.current?.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -3315,6 +3356,7 @@ export default function PageDetail({
                 </label>
                 <input
                   autoFocus
+                  ref={renameInputRef}
                   id="page-rename-title"
                   aria-label={t("pageDetail.pageTitle")}
                   maxLength={500}
@@ -3339,7 +3381,8 @@ export default function PageDetail({
                       cancelRename();
                     }
                   }}
-                  disabled={renameMutation.isPending}
+                  // Not disabled: that drops the caret, and a refused title is fixed right here.
+                  readOnly={renameMutation.isPending}
                 />
                 <button type="submit" disabled={!renameTitle.trim() || renameTitle.trim() === page.title || renameExpectedVersion === null || renameMutation.isPending}>
                   {renameMutation.isPending ? t("pageDetail.renaming") : t("pageDetail.saveTitle")}
@@ -3363,6 +3406,7 @@ export default function PageDetail({
                 {canRenamePage ? (
                   <button
                     aria-label={t("pageDetail.renamePage")}
+                    ref={titleButtonRef}
                     className="page-detail-title-edit"
                     disabled={titleRenameDisabled || renaming}
                     onClick={() => void renameFromTitle()}
