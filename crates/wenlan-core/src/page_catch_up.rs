@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use crate::contradiction_fix::{
-    changed_sources, check_again, settle_changed_page, HELD, WAITS_FOR_AI_TOOL,
+    changed_sources, check_again, settle_changed_page, HELD, SOURCE_REMOVED, WAITS_FOR_AI_TOOL,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -220,9 +220,9 @@ pub(crate) async fn catch_up_now(
     }
     match before.stale_reason.as_deref() {
         Some("source_updated") => {}
-        // Marked for something adding and correcting cannot settle, such as a
-        // source that was deleted.
-        Some(_) => return Ok(left(WAITS_FOR_AI_TOOL)),
+        // Marked for something adding and correcting cannot settle.
+        Some(SOURCE_REMOVED) => return Ok(left(SOURCE_REMOVED)),
+        Some(_) => return Ok(left(HELD)),
         None if db.has_page_sources_changed(&before).await? => {
             db.set_page_stale(page_id, "source_updated").await?;
         }

@@ -534,6 +534,75 @@ async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
     );
 }
 
+/// Answers `calls` times, then goes away.
+struct GoesAway {
+    calls: std::sync::atomic::AtomicUsize,
+    model: Model,
+}
+
+#[async_trait]
+impl LlmProvider for GoesAway {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let left = self
+            .calls
+            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+        if left.is_err() {
+            return Err(LlmError::InferenceFailed("rate limited".into()));
+        }
+        self.model.generate(request).await
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "goes away"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+/// The source changed and nothing marked the page yet. The model goes away
+/// after the first passage: it stays, and so does the mark.
+#[tokio::test]
+async fn update_from_sources_keeps_what_landed_when_the_model_goes_away() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET stale_reason = NULL", ())
+        .await
+        .unwrap();
+    let llm: Arc<dyn LlmProvider> = Arc::new(GoesAway {
+        calls: 1.into(),
+        model: Model {
+            reply: NOTHING,
+            checks: Mutex::default(),
+        },
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        outcome.wrote && outcome.discard_reason.is_some(),
+        "{outcome:?}"
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains("The new banner is blue [2]."));
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
 /// The only sentence a newer decision contradicts is the person's own: they
 /// get a suggestion, and are not told the page was updated.
 #[tokio::test]

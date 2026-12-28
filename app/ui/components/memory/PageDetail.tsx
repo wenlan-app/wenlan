@@ -1762,7 +1762,7 @@ export default function PageDetail({
         // saying "already up to date" here would hide the failure.
         setRedistillNotice({
           kind: "warning",
-          message: waitsForAiTool(result.reason)
+          message: waitsForAiTool(result.reason) || result.reason === "source_removed"
             ? t("noteReview.waitsForAiTool")
             : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });

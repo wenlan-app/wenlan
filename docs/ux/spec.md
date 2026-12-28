@@ -550,8 +550,8 @@ and wait for evidence that people need them.
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
   an edited one says that is new, on a page the person edited too; every source
-  stays on the page. "Update from sources" does the same, all of it in one
-  press and with nothing to confirm first; on a page that follows other pages
+  stays on the page. "Update from sources" does the same, as much as
+  fits in a few minutes, with nothing to confirm first; on a page that follows other pages
   it makes a card. Two pages are
   still written anew, asked or not: one made from files alone, which
   follows them, and never with a version shorter than the page; and a locked

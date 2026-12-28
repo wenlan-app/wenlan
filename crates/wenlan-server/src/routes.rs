@@ -770,12 +770,16 @@ fn add_preview_outcome(
     if outcome.acknowledged {
         response["unchanged"] = serde_json::json!(true);
     }
-    if outcome.discard_reason.as_deref() == Some(wenlan_core::contradiction_fix::WAITS_FOR_AI_TOOL)
-    {
-        response["hint"] = serde_json::json!(
+    let hint = match outcome.discard_reason.as_deref() {
+        Some(wenlan_core::contradiction_fix::WAITS_FOR_AI_TOOL) => {
             "the model set up here may not change a page that exists; steep this page in your AI tool"
-        );
-    }
+        }
+        Some(wenlan_core::contradiction_fix::SOURCE_REMOVED) => {
+            "a source of this page was deleted, and the page may still say what it said; steep this page in your AI tool"
+        }
+        _ => return,
+    };
+    response["hint"] = serde_json::json!(hint);
 }
 
 fn distill_response_generated(response: &serde_json::Value) -> bool {
@@ -929,13 +933,10 @@ async fn handle_distill_inner(
                     "page_id": page_id,
                     "updated": outcome.wrote,
                 });
-                // Say WHY nothing was written when the citation gate
-                // discarded the rebuild — otherwise `updated: false`
-                // reads as "already up to date".
-                if !outcome.wrote {
-                    if let Some(reason) = outcome.discard_reason.clone() {
-                        response["reason"] = serde_json::json!(reason);
-                    }
+                // Why the page is still outdated, or why a rebuild was
+                // discarded; `updated: false` alone reads as "up to date".
+                if let Some(reason) = outcome.discard_reason.clone() {
+                    response["reason"] = serde_json::json!(reason);
                 }
                 add_preview_outcome(&mut response, &outcome);
                 return Ok(Json(response));
@@ -1272,12 +1273,10 @@ async fn handle_redistill_inner(
             "status": "ok",
             "updated": outcome.wrote,
         });
-        // Say WHY nothing was written when the citation gate discarded the
-        // rebuild — otherwise `updated: false` reads as "already up to date".
-        if !outcome.wrote {
-            if let Some(reason) = outcome.discard_reason.clone() {
-                response["reason"] = serde_json::json!(reason);
-            }
+        // Why the page is still outdated, or why a rebuild was discarded;
+        // `updated: false` alone reads as "already up to date".
+        if let Some(reason) = outcome.discard_reason.clone() {
+            response["reason"] = serde_json::json!(reason);
         }
         add_preview_outcome(&mut response, &outcome);
         Ok(Json(response))
@@ -2813,6 +2812,7 @@ mod redistill_contract_tests {
     #[tokio::test]
     async fn page_redistill_with_only_external_llm_runs_the_rebuild() {
         let (app, state, db, page_id, _tmp) = seeded_user_edited_page().await;
+        db.set_page_stale(&page_id, "source_updated").await.unwrap();
         // Only the external slot (Ollama / LM Studio) is populated; the
         // on-device (`llm`) and Anthropic routine (`api_llm`) slots stay None.
         let mock: Arc<dyn LlmProvider> = Arc::new(RebuildMockProvider { available: true });

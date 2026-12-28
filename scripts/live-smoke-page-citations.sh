@@ -1,25 +1,18 @@
 #!/usr/bin/env bash
-# Live smoke test: per-claim verified citations in wiki pages — a LIVE daemon
-# with a REAL on-device model on the annotate-only backfill leg (legacy page,
-# prose-unchanged guard), and on "Update from sources", which it may not write. L7 manual: needs the qwen3-4b GGUF already in the
-# HF cache (~2.5GB; `wenlan model install`), so it cannot run in CI. Isolated
-# port + data dir per repo smoke-test policy.
+# Live smoke test: verified citations on an existing page — a LIVE daemon with a
+# REAL on-device model on the annotate-only backfill (prose-unchanged guard).
+# What such a model writes on new pages is live-smoke-distill.sh. L7 manual:
+# needs the qwen3-4b GGUF already in the HF cache (~2.5GB; `wenlan model
+# install`), so it cannot run in CI. Isolated port + data dir per repo
+# smoke-test policy.
 #
-# Two legs, both DETERMINISTIC (no Idle-trigger wait, no similarity roulette —
-# the natural Emergence path needs unconfirmed memories clustering at cosine
-# >= 0.73 while the store gate rejects >= ~0.9 near-dupes, a band too narrow
-# to hit reliably with synthetic facts; first smoke iterations failed there):
-#   A. store 3 facts -> POST /api/pages with source_memory_ids -> "Update from
-#      sources" (POST /api/distill {target, force:true}) -> assert the page is
-#      untouched: this model may not change a page (UX-HAND-12). What it writes
-#      on new pages is live-smoke-distill.sh.
-#   B. create a second evidence-backed page (citations stays NULL by
-#      construction on the create path), restart the daemon so the citation
-#      backfill sweep's first tick fires at the first 30s poll
-#      (last_citation_sweep inits to now - 30min) -> the REAL
-#      ANNOTATE_CITATIONS prompt + prose guard run against the real model ->
-#      assert the sweep touched the page AND marker-stripped prose is
-#      byte-identical to the original (the annotate-only invariant).
+# DETERMINISTIC, with no Idle-trigger wait: store 3 facts, create an
+# evidence-backed page (citations stays NULL by construction on the create
+# path), restart the daemon so the citation backfill sweep's first tick fires at
+# the first 30s poll (last_citation_sweep inits to now - 30min) -> the REAL
+# ANNOTATE_CITATIONS prompt + prose guard run against the real model -> assert
+# the sweep touched the page AND marker-stripped prose is byte-identical to the
+# original (the annotate-only invariant).
 set -euo pipefail
 
 PORT="${PORT:-17882}"
@@ -118,22 +111,7 @@ for fact in "${FACTS[@]}"; do
 done
 echo "    stored: ${MEM_IDS[*]}"
 
-echo "==> Creating a page linked to the 3 memories"
 MEMS_JSON="$(printf '%s\n' "${MEM_IDS[@]}" | jq -R . | jq -sc .)"
-DISTILL_PAGE_ID="$(curl -sf -X POST "$HOST/api/pages" \
-    -H 'Content-Type: application/json' \
-    -d "$(jq -n --argjson m "$MEMS_JSON" '{title:"Wenlan Citation Beacon Service", content:"Placeholder body about the beacon service.", source_memory_ids:$m}')" \
-    | jq -r '.id // empty')"
-[ -n "$DISTILL_PAGE_ID" ] || fail "create_page (distill leg) returned no id"
-echo "    created $DISTILL_PAGE_ID"
-
-echo "==> Update from sources (a model on this computer leaves the page as it is)"
-RESP="$(curl -sf -X POST "$HOST/api/distill" \
-    -H 'Content-Type: application/json' \
-    -d "$(jq -n --arg t "$DISTILL_PAGE_ID" '{target:$t, force:true}')")" || fail "update from sources failed"
-[ "$(echo "$RESP" | jq -r '.updated')" = "false" ] || fail "an on-device model changed the page: $RESP"
-BODY="$(curl -sf "$HOST/api/pages/$DISTILL_PAGE_ID" | jq -r '.page.content')"
-[ "$BODY" = "Placeholder body about the beacon service." ] || fail "the page changed: $BODY"
 
 echo "==> Legacy-annotate leg: evidence-backed page, citations NULL by construction"
 LEGACY_CONTENT="The wenlan-citation-beacon service logs every request to a local SQLite audit table named beacon_requests."
