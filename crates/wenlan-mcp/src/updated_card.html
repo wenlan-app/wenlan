@@ -553,8 +553,9 @@
   function ownWords(item) {
     var text = item.kind === "rule" && item.text;
     var only = text && text.count === 1 && text.shown && text.shown[0];
-    var words = only && (only.new || only.old);
-    return words ? Object.assign({}, item, { title: words }) : item;
+    if (!only || item.waiting || item.not_done) return item;
+    var said = only.new && only.old ? item.said : only.new ? "Rule added" : "Rule removed";
+    return Object.assign({}, item, { title: only.new || only.old, said: said, own_words: true });
   }
 
   // Several: one line each. Four fit the height of one page with two changes.
@@ -569,13 +570,15 @@
     if (items.length) body.appendChild(list);
     items.forEach(function (item, i) {
       var line = element("div", "line");
-      line.appendChild(nameOf(ownWords(item)));
+      item = ownWords(item);
+      line.appendChild(nameOf(item));
       var review = reviewNames(item);
       var text = item.text;
       var said = item.not_done ? item.said + ": " + item.not_done.charAt(0).toLowerCase() + item.not_done.slice(1) :
         review.length ? joined(review) + (review.length === 1 ? " needs" : " need") + " your review" :
         item.waiting ? item.said :
         item.left_out ? item.said + ", " + item.left_out :
+        item.own_words ? item.said :
         alike && !renames ? (text ? text.brief || changeCount(text.count) : "") :
         item.action === "updated" && text && text.brief || item.said;
       if (said) {

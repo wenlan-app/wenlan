@@ -220,12 +220,34 @@ test("ux_chat_30 what waits stands beside what was made, and Undo leaves it out"
   await expect(card.getByText("Rule added")).toBeVisible();
   await expect(card.getByRole("button", { name: "Undo 1 of 2" })).toBeVisible();
 
-  // One changed rule among others is named by its words, not by its list.
-  const text = { count: 1, shown: [{ new: "Name the file in every answer." }] };
-  const mix = await show(page, {
-    ...APP,
-    items: [pageItem("Billing"), { kind: "rule", title: "Shared rules", action: "updated", said: "Rule updated", text, sent_to: [] }],
-  });
-  await expect(mix.getByText("Name the file in every answer.")).toBeVisible();
-  await expect(mix.getByText("Shared rules")).toHaveCount(0);
+  // One changed rule among others is named by its words, not by its list, and
+  // one taken out never reads as if it still stood.
+  const words = "Name the file in every answer.";
+  const beside = (change: object, more: object = {}) =>
+    show(page, {
+      ...APP,
+      items: [
+        pageItem("Billing"),
+        { kind: "rule", title: "Shared rules", action: "updated", said: "Rule updated", text: { count: 1, shown: [change] }, sent_to: [], ...more },
+      ],
+    });
+  for (const [change, said] of [
+    [{ new: words }, "Rule added"],
+    [{ old: words }, "Rule removed"],
+    [{ old: "Name files.", new: words }, "Rule updated"],
+  ] as const) {
+    const mix = await beside(change);
+    await expect(mix.getByText(words)).toBeVisible();
+    await expect(mix.getByText(said)).toBeVisible();
+    await expect(mix.getByText("Shared rules")).toHaveCount(0);
+  }
+  // Also where every line is a changed rule.
+  const rule = (title: string, change: object) =>
+    ({ kind: "rule", title, action: "updated", said: "Rule updated", text: { count: 1, shown: [change] }, sent_to: [] });
+  const rules = await show(page, { ...APP, items: [rule("Shared rules", { old: words }), rule("Codex rules", { new: "Be brief." })] });
+  await expect(rules.getByText("Rule removed")).toBeVisible();
+  await expect(rules.getByText("Rule added")).toBeVisible();
+  const waits = await beside({ old: words }, { waiting: true, said: "Waits for your OK" });
+  await expect(waits.getByText("Shared rules")).toBeVisible();
+  await expect(waits.getByText(words)).toHaveCount(0);
 });
