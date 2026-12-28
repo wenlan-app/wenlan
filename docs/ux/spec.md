@@ -1312,6 +1312,7 @@ and wait for evidence that people need them.
   `ux_chat_19_a_long_rule_is_asked_in_one_line`,
   `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,

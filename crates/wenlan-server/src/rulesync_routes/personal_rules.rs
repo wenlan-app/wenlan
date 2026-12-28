@@ -2965,6 +2965,9 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
         "Invalid saved rule changes."
     );
     let plain = |text: &str| text.len() <= 4_000 && !text.chars().any(char::is_control);
+    // A rule's own words: a tab or a very long line is a rule like any other,
+    // and refusing it here would leave all saved rules unreadable.
+    let one_line = |text: &str| !text.contains('\n');
     let mut change_ids = BTreeSet::new();
     for change in &manifest.auto_changes {
         ensure!(
@@ -2977,8 +2980,8 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
                 && change.lines.len() <= 2_000
                 && change.skipped_tools.iter().all(|tool| plain(tool))
                 && change.lines.iter().all(|line| {
-                    plain(&line.text)
-                        && plain(&line.source_text)
+                    one_line(&line.text)
+                        && one_line(&line.source_text)
                         && line.memory_ids.iter().all(|id| plain(id))
                         && line.session_ids.iter().all(|id| plain(id))
                 }),
@@ -2986,7 +2989,7 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
         );
     }
     ensure!(
-        manifest.auto_undone.iter().all(|entry| plain(entry)),
+        manifest.auto_undone.iter().all(|entry| one_line(entry)),
         "Invalid saved rule changes."
     );
     let mut ids = BTreeSet::new();
