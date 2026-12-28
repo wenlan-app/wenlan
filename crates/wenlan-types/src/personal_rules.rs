@@ -500,6 +500,10 @@ pub struct PersonalRuleVersionSummary {
     /// Where the person gave their yes, when not in Wenlan itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_via: Option<AnsweredVia>,
+    /// The waiting change this version came from, so its ID still means
+    /// something once it is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_id: Option<String>,
     pub layers: Vec<PersonalRuleLayer>,
 }
 
@@ -550,6 +554,10 @@ pub struct AiToolWaitingPlan {
     /// The plan's "Also does" lines, as plain text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_does: Vec<String>,
+    /// The AI tool that proposed the change. Sent only to a caller that asks
+    /// for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_by: Option<String>,
 }
 
 impl PersonalRulePlanChange {
@@ -936,6 +944,87 @@ pub(crate) fn hidden_char(c: char) -> bool {
         | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3
         | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 | 0xFFE8..=0xFFEE
         | 0x1F300..=0x1FAFF)
+}
+
+/// Each line of a rules text that is not blank or a heading, with where it
+/// sits: its headings, the line that introduces its list and the items it is
+/// nested in. `None` when a place would not name one spot.
+pub fn rule_places(text: &str) -> Option<Vec<(&str, String)>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let places = places(&lines)?;
+    Some(
+        lines
+            .into_iter()
+            .zip(places)
+            .filter(|(line, _)| !line.trim().is_empty() && !is_heading(line))
+            .collect(),
+    )
+}
+
+/// Whether every line a change keeps still sits where it did: under the same
+/// headings, list opening and parent items. False when that cannot be told
+/// (two places that read the same, tab indentation, a very long change), and
+/// when a line moved past another.
+pub fn keeps_places(before: &str, after: &str) -> bool {
+    let (Some(old), Some(new)) = (rule_places(before), rule_places(after)) else {
+        return false;
+    };
+    let same_line = |(a, b): &(&(&str, String), &(&str, String))| a.0 == b.0;
+    let start = old.iter().zip(&new).take_while(same_line).count();
+    let end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(same_line)
+        .count();
+    let same_place =
+        |a: &[(&str, String)], b: &[(&str, String)]| a.iter().zip(b).all(|(a, b)| a.1 == b.1);
+    if !same_place(&old[..start], &new[..start])
+        || !same_place(&old[old.len() - end..], &new[new.len() - end..])
+    {
+        return false;
+    }
+    let (old, new) = (&old[start..old.len() - end], &new[start..new.len() - end]);
+    let (rows, cols) = (old.len() + 1, new.len() + 1);
+    if rows.saturating_mul(cols) > MOST_COMPARED_CELLS {
+        return false;
+    }
+    let mut common = vec![0u32; rows * cols];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            common[i * cols + j] = if old[i].0 == new[j].0 {
+                common[(i + 1) * cols + j + 1] + 1
+            } else {
+                common[(i + 1) * cols + j].max(common[i * cols + j + 1])
+            };
+        }
+    }
+    // A line that only changed its indentation or bullet moved too.
+    let words = |line: &str| -> String {
+        line.trim()
+            .trim_start_matches([' ', '-', '*', '+'])
+            .to_owned()
+    };
+    let (mut gone, mut came) = (Vec::new(), std::collections::BTreeSet::new());
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i].0 == new[j].0 {
+            if old[i].1 != new[j].1 {
+                return false;
+            }
+            i += 1;
+            j += 1;
+        } else if j == new.len()
+            || i < old.len() && common[(i + 1) * cols + j] >= common[i * cols + j + 1]
+        {
+            gone.push(words(old[i].0));
+            i += 1;
+        } else {
+            came.insert(words(new[j].0));
+            j += 1;
+        }
+    }
+    !gone.iter().any(|line| came.contains(line))
 }
 
 /// For each line, where it sits: its headings, outermost first, the
@@ -1327,6 +1416,37 @@ pub mod refusal {
 
 #[cfg(test)]
 mod shown_lines_tests {
+    #[test]
+    fn a_kept_line_under_another_parent_has_not_kept_its_place() {
+        use super::keeps_places;
+        let rules = "- Ship\n- Only in staging\n  - Skip.\n- In prod\n  - Skip.\n- Log.\n";
+        assert!(keeps_places(rules, &rules.replace("- Log.\n", "")));
+        assert!(keeps_places(rules, &rules.replace("- Ship\n", "")));
+        // Its parent went, though the same words also sit elsewhere.
+        assert!(!keeps_places(
+            rules,
+            &rules.replace("- Only in staging\n", "")
+        ));
+        // A new parent came in between.
+        assert!(!keeps_places(
+            "- Staging\n  - Skip.\n",
+            "- Staging\n- Production\n  - Skip.\n"
+        ));
+        // It moved past a line that stayed.
+        assert!(!keeps_places(
+            "# Staging\n- Skip.\n- Log.\n# Prod\n- Page.\n- Ask.\n",
+            "# Staging\n# Prod\n- Page.\n- Skip.\n- Ask.\n"
+        ));
+        // It left its parent by its indentation alone.
+        assert!(!keeps_places(
+            "- In staging\n  - Ask.\n  - Skip.\n- Page.\n- Log.\n",
+            "- In staging\n  - Ask.\n- Skip.\n- Page.\n"
+        ));
+        // Tabs, or the same heading twice: it cannot tell.
+        assert!(!keeps_places("- A\n\t- B\n- C\n", "- A\n\t- B\n"));
+        assert!(!keeps_places("# A\n- B\n# A\n- C\n", "# A\n- B\n# A\n"));
+    }
+
     use super::*;
 
     fn try_shown(before: &str, after: &str) -> Option<Vec<String>> {

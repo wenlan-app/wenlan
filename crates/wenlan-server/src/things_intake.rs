@@ -981,8 +981,10 @@ pub async fn dream_with(
                 .get(&(thing.thing_id.clone(), from.session_id.clone()))
                 .cloned()
                 .unwrap_or((wenlan_types::WriteSpaceTarget::Uncategorized, None));
-            // A point replaces an earlier one only in the same Space.
+            // A point replaces an earlier one only in the same Space, and one
+            // still open never replaces a decision: asking changes nothing.
             let replaces = match point.replaces {
+                Some(p) if !point.decided && prior[p].decided => None,
                 Some(p)
                     if same_write_space(db, prior[p].space.as_deref(), point_space.as_deref())
                         .await =>

@@ -169,39 +169,35 @@ pub fn client_from_label(
 pub fn personal_rule_layer_title(layer: &PersonalRuleLayer) -> String {
     match layer {
         PersonalRuleLayer::Shared => "Shared rules".to_string(),
-        PersonalRuleLayer::Tool { tool } => format!("{} rules", display_client_name(tool, None)),
+        PersonalRuleLayer::Tool { tool } => format!("{} rules", rule_tool_name(tool)),
         PersonalRuleLayer::ReadWhenNeeded { name } => name.clone(),
     }
 }
 
-/// "Claude Code and Codex keep their own version and were not changed." for a
-/// rule plan's `kept_tools`, by the names the person sees.
-pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
-    use wenlan_types::rulesync_skill::SavedSkillTool as Tool;
-    const TOOLS: [Tool; 8] = [
-        Tool::ClaudeCode,
-        Tool::Codex,
-        Tool::GeminiCli,
-        Tool::Antigravity,
-        Tool::CopilotCli,
-        Tool::Cursor,
-        Tool::OpenCode,
-        Tool::MuseCode,
-    ];
+/// The name of an AI tool Wenlan knows, from the id its rules are kept under
+/// ("geminicli") or the one it connects with ("claude-code").
+pub fn known_tool_name(tool: &str) -> Option<&'static str> {
+    use wenlan_types::rulesync_skill::SavedSkillTool;
     let letters = |text: &str| -> String {
         text.chars()
             .filter(char::is_ascii_alphanumeric)
             .collect::<String>()
     };
-    let names: Vec<&str> = tools
+    SavedSkillTool::ALL
         .iter()
-        .map(|tool| {
-            TOOLS
-                .iter()
-                .find(|known| letters(tool).starts_with(&letters(known.agent_id())))
-                .map_or(tool.as_str(), |known| known.display_name())
-        })
-        .collect();
+        .find(|known| letters(tool).starts_with(&letters(known.agent_id())))
+        .map(|known| known.display_name())
+}
+
+/// [`known_tool_name`], or the name the tool gives itself.
+pub fn rule_tool_name(tool: &str) -> String {
+    known_tool_name(tool).map_or_else(|| display_client_name(tool, None), str::to_string)
+}
+
+/// "Claude Code and Codex keep their own version and were not changed." for a
+/// rule plan's `kept_tools`, by the names the person sees.
+pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
+    let names: Vec<String> = tools.iter().map(|tool| rule_tool_name(tool)).collect();
     let (last, rest) = names.split_last()?;
     Some(if rest.is_empty() {
         format!("{last} keeps its own version and was not changed.")
