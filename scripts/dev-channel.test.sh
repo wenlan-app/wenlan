@@ -582,6 +582,22 @@ printf '[%s]\n' "$(pr_json 60 abcdabcd66 wenlan-app/wenlan feat/u false)" >"$roo
 run "$root" previews >/dev/null 2>&1 || true
 check "a PR that changes thousands of files is built" '[ -s "$root/state/7960" ]'
 
+# 14c. A PR tried by hand comes before newer ones, follows its new commits and
+# keeps its place after that rebuild.
+root=$(make_fixture previews_tried)
+echo abcdabcd62 >"$root/state/pr_sha"
+run "$root" try 62 >/dev/null 2>&1 || true
+echo eeeeeeee62 >"$root/state/pr_sha"
+printf '[%s,%s]\n' "$(pr_json 63 eeeeeeee62 wenlan-app/wenlan feat/n false)" \
+  "$(pr_json 62 eeeeeeee62 wenlan-app/wenlan feat/o false)" >"$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7962
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand is rebuilt before newer PRs" \
+  '[ "$(cat "$(dev "$root")/pr/62/live-sha")" = eeeeeeee62 ] && [ ! -e "$(dev "$root")/pr/63" ]'
+check "a PR tried by hand keeps its place after a rebuild" '[ ! -e "$(dev "$root")/pr/62/auto" ]'
+WENLAN_DEV_MAX_PREVIEWS=2 run "$root" previews >/dev/null 2>&1 || true
+check "newer PRs still fill the places left" '[ -e "$(dev "$root")/pr/63/auto" ] && [ -s "$root/state/7962" ]'
+
 # 15. A PR that does not build is not built again until it gets a new commit.
 root=$(make_fixture previews_fail)
 echo deadbeef88 >"$root/state/pr_sha"

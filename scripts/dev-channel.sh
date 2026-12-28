@@ -74,7 +74,8 @@
 # $PREVIEW_DAYS days gets a tried copy at http://127.0.0.1:<7900 + N % 90>/,
 # rebuilt when the PR gets a new commit and started again after a restart.
 # A PR that changes only scripts, tests, docs or CI gets none: it would look like main
-# (it still counts as one of the newest $MAX_PREVIEWS).
+# (it still counts as one of the newest $MAX_PREVIEWS). A PR tried by hand comes
+# before the newest ones until it closes, and is rebuilt on its new commits too.
 # One PR is built per round, so main's own update never waits long; the
 # newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
 # PR that merged or closed, or that no longer gets a preview, has its server
@@ -1175,6 +1176,10 @@ pr_shows_nothing() {
   ! grep -qvE '^(scripts|docs|\.github|\.githooks|\.claude|\.agents)/|^[^/]+\.md$|(^|/)(AGENTS|CLAUDE|REFERENCE)\.md$|\.test\.[a-z]+$' <<<"$files"
 }
 
+# Whether PR $1 has a copy started by hand with `try`: it stays while the PR is
+# open, ahead of the newest ones, and follows the PR's new commits.
+is_pinned() { [[ -f $DEV_ROOT/pr/$1/live-sha && ! -e $DEV_ROOT/pr/$1/auto ]]; }
+
 # Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
 # for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
 # on the same port), and `complete` when the answer held every open PR.
@@ -1195,14 +1200,21 @@ open_prs() {
     json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
       "https://api.github.com/$query") || return 1
   fi
+  local dir pinned=""
+  for dir in "$DEV_ROOT"/pr/*/; do
+    dir=$(basename "$dir")
+    if is_pinned "$dir"; then pinned="$pinned $dir"; fi
+  done
   printf '%s' "$json" | /usr/bin/python3 -c '
 import json, sys, datetime
 slug, most, days = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+pinned = sys.argv[4].split()
 prs = json.load(sys.stdin)
 if not isinstance(prs, list):
     sys.exit(1)
 now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 ports = set()
+prs.sort(key=lambda pr: str(pr["number"]) not in pinned)
 for pr in prs:
     n, head = int(pr["number"]), pr["head"]
     print("open", n)
@@ -1223,7 +1235,7 @@ for pr in prs:
     print("want", n, sha)
 if len(prs) < 100:
     print("complete")
-' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS"
+' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS" "$pinned"
 }
 
 # Stops PR $1's server and removes its copy, worktree and build.
@@ -1322,7 +1334,7 @@ cmd_previews() {
       fi
     done
   fi
-  local built=0
+  local built=0 pinned
   while read -r kind n sha; do
     [[ $kind == want && $n =~ ^[0-9]+$ ]] || continue
     base="$DEV_ROOT/pr/$n"
@@ -1360,11 +1372,12 @@ cmd_previews() {
     # PRs still get their stopped previews started again.
     if ! disk_ok "the preview build of PR #$n"; then built=1; continue; fi
     built=1
+    pinned=0; if is_pinned "$n"; then pinned=1; fi
     set +e; ( set -e; try_run "$n" ) </dev/null; rc=$?; set -e
     if [[ $rc -eq 0 ]]; then
       rm -f "$base/failed-sha"
       # Marks a copy this command made, as opposed to a hand-run `try`.
-      touch "$base/auto"
+      [[ $pinned -eq 1 ]] || touch "$base/auto"
       notify "PR #$n preview is ready on port $(pr_port "$n")"
     else
       say "PR #$n has no preview for ${sha:0:8}; trying again in an hour or on its next commit"
