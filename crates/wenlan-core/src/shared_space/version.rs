@@ -505,6 +505,14 @@ pub trait Versioned {
     fn by_person(&self) -> bool;
 }
 
+/// Whether the version `sha`, which this computer wrote, is neither here nor
+/// what another version comes from: it was lost before anyone took it.
+pub(crate) fn is_lost<T: Versioned>(versions: &[T], sha: &str) -> bool {
+    !versions
+        .iter()
+        .any(|version| version.sha() == sha || version.parents().contains(&sha))
+}
+
 impl Versioned for PageVersion {
     fn sha(&self) -> &str {
         &self.sha

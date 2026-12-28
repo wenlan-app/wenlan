@@ -107,28 +107,43 @@ pub(super) async fn sync_from(
     };
     log::warn!("[github] the copy of {repository} is broken and is made anew: {end:?}");
     prepare_from(root, repository, Which::New, sign_in, url.clone()).await?;
-    sync_once(&folder, sign_in, url).await
+    match sync_once(&folder, sign_in, url).await {
+        // It was no damage after all. A failure is tried again less and less
+        // often, so all of it is not brought here every minute.
+        Err(End::Stopped(problem)) if only_in_pieces(&problem) => Err(End::Failed(format!(
+            "the new copy is no better: {problem:?}"
+        ))),
+        ended => ended,
+    }
 }
 
-/// Whether the pass ended because Wenlan's own copy is in pieces, as after a
-/// power cut. Nobody else uses that copy, so what the person would have to
-/// settle in a folder of their own is damage here.
-fn is_broken(folder: &Path, end: &End) -> bool {
+/// Nobody but Wenlan uses its copy, so what the person would have to settle
+/// in a folder of their own is damage there.
+fn only_in_pieces(problem: &FolderSyncProblem) -> bool {
     use FolderSyncProblem as Problem;
-    match end {
-        End::Stopped(
-            Problem::NotARepository
+    matches!(
+        problem,
+        Problem::NotARepository
             | Problem::NothingSavedYet
             | Problem::PointsElsewhere
             | Problem::MergeOpen
             | Problem::NoBranch
             | Problem::StagedChanges
-            | Problem::OtherBranch,
-        ) => true,
-        // Git reads all it has here, which takes a moment. A full disk or no
-        // connection is no damage.
-        End::Failed(_) => said(folder, &["fsck", "--no-dangling", "--no-progress"]).is_none(),
-        End::Stopped(_) | End::Later(_) | End::Busy(_) => false,
+    )
+}
+
+/// Whether the pass ended because Wenlan's own copy is in pieces, as after a
+/// power cut.
+fn is_broken(folder: &Path, end: &End) -> bool {
+    match end {
+        End::Stopped(problem) => only_in_pieces(problem),
+        // GitHub did not answer, before anything here was read.
+        End::Failed(said) if said.starts_with("git ls-remote") => false,
+        // Git reads all it has here, which takes a moment. A full disk is no
+        // damage, nor is a look that was cut off itself.
+        End::Failed(_) => plain_git_output(folder, &["fsck", "--no-dangling", "--no-progress"])
+            .is_ok_and(|output| output.status.code().is_some_and(|code| code != 0)),
+        End::Later(_) | End::Busy(_) => false,
     }
 }
 
@@ -275,16 +290,22 @@ impl Here {
     pub(super) fn mend(&self, changed: &BTreeSet<&str>, head: &str) -> Result<(), End> {
         for path in changed.iter().filter(|path| is_damaged(&self.dir, path)) {
             log::warn!("[github] {path} is damaged here and is not sent");
-            let kept = format!("{head}:{path}");
-            let kept = self.git(&["cat-file", "blob", &kept]).output()?;
             let file = self.dir.join(path);
-            if kept.status.success() {
-                let temp = self.git_dir.join("wenlan-file");
-                std::fs::write(&temp, &kept.stdout)?;
-                std::fs::rename(&temp, &file)?;
-            } else {
+            let sent = self.run(&["ls-tree", "--name-only", head, "--", path])?;
+            if sent.is_empty() {
                 std::fs::remove_file(&file)?;
+                continue;
             }
+            // Without it, the pass ends here and the copy is made anew.
+            let kept = self
+                .git(&["cat-file", "blob", &format!("{head}:{path}")])
+                .output()?;
+            if !kept.status.success() {
+                return Err(End::Failed(format!("git cat-file: {path} is damaged")));
+            }
+            let temp = self.git_dir.join("wenlan-file");
+            std::fs::write(&temp, &kept.stdout)?;
+            std::fs::rename(&temp, &file)?;
         }
         Ok(())
     }

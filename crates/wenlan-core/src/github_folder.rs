@@ -444,12 +444,19 @@ impl Here {
         let git_dir = ask(&["rev-parse", "--absolute-git-dir"])
             .map(|path| plain(Path::new(&path)))
             .ok_or(FolderSyncProblem::NotARepository)?;
-        let origin = repo_wiki::origin_url(&dir).and_then(|url| repo_wiki::github_slug(&url));
+        // In Wenlan's own copy the person's Git settings say nothing about it.
+        let own = folder.holds == Holds::Library;
+        let origin = if own {
+            ask(&["config", "--local", "remote.origin.url"])
+        } else {
+            repo_wiki::origin_url(&dir)
+        };
+        let origin = origin.and_then(|url| repo_wiki::github_slug(&url));
         if !origin.is_some_and(|slug| slug.eq_ignore_ascii_case(&folder.repository)) {
             return Err(FolderSyncProblem::PointsElsewhere.into());
         }
         clear_away(&git_dir.join("refs/wenlan"));
-        if folder.holds == Holds::Library {
+        if own {
             clear_away(&git_dir.join("refs"));
             for name in ["index.lock", "HEAD.lock", "packed-refs.lock", "config.lock"] {
                 remove_left_lock(&git_dir.join(name));
@@ -478,7 +485,10 @@ impl Here {
             return Err(FolderSyncProblem::NothingSavedYet.into());
         }
         // `main` here and `master` there, or a draft that belongs to `main`.
-        if ask(&["config", &format!("branch.{name}.merge")]).is_some_and(|merge| merge != branch) {
+        if !own
+            && ask(&["config", &format!("branch.{name}.merge")])
+                .is_some_and(|merge| merge != branch)
+        {
             return Err(FolderSyncProblem::OtherBranch.into());
         }
         // A hash, because not every name of a repository or a branch can be
@@ -765,7 +775,14 @@ impl Here {
         let before = self.commit_of(&self.theirs);
         // The person's own Git can have seen more: before the first look, or
         // while Wenlan was stopped.
-        let origin = self.commit_of(&self.origin());
+        let origin = match self.holds {
+            Holds::Notes => self.commit_of(&self.origin()),
+            // Wenlan's own copy only moves to what GitHub has, once it has
+            // left the empty commit every copy starts from.
+            Holds::Library => self
+                .commit_of(&format!("{}^", self.branch))
+                .and_then(|_| self.commit_of(&self.branch)),
+        };
         let Some(now) = listed.split_whitespace().next().map(str::to_owned) else {
             return match before.or(origin) {
                 Some(_) => Err(FolderSyncProblem::TakenBackOnGithub.into()),

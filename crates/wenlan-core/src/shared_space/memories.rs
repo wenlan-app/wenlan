@@ -914,10 +914,20 @@ impl MemPass<'_> {
         // the text, so the marker takes its place too.
         let holds_deleted_text =
             winner.meta.deleted && self.deleted_for_good.contains(id) && !winner.is_delete_marker();
+        // It went missing with the library's copy of the repository before it
+        // was sent: it is written again, or the memory came back.
+        let marker_lost = self.unread == 0
+            && self.deleted_for_good.contains(id)
+            && !winner.is_delete_marker()
+            && held.is_some_and(|held| held.deleted && version::is_lost(versions, &held.sha));
         match held {
             // The person deleted it here for good. It is not made again: the
             // others get a version that forgets it.
-            Some(before) if holds_deleted_text || (!before.deleted && !edited_since(before)) => {
+            Some(before)
+                if holds_deleted_text
+                    || marker_lost
+                    || (!before.deleted && !edited_since(before)) =>
+            {
                 if (winner.meta.deleted && !holds_deleted_text) || self.settings.read_only {
                     return Ok(Some(deleted(&winner.sha, &before.digest)));
                 }
