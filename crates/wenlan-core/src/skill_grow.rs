@@ -1348,6 +1348,23 @@ pub fn memory_pointer_section() -> String {
     format!("## {MEMORY_POINTER_HEADING}\n\n{MEMORY_POINTER_LINE}\n")
 }
 
+/// A rule file's text without the pointer Wenlan wrote into it, however often
+/// it is there. An earlier Wenlan can leave it behind, and it is not a rule of
+/// the person's to bring in.
+pub fn without_memory_pointer(text: &str) -> String {
+    let section = memory_pointer_section();
+    let mut text = text.to_owned();
+    while let Some((before, after)) = text.split_once(section.trim_end()) {
+        let (before, after) = (before.trim_end(), after.trim_start());
+        text = match (before.is_empty(), after.is_empty()) {
+            (true, _) => after.to_owned(),
+            (false, true) => format!("{before}\n"),
+            (false, false) => format!("{before}\n\n{after}"),
+        };
+    }
+    text
+}
+
 /// Whether a line is one of the person's preferences kept in no Space.
 pub fn is_person_preference_line(line: &SkillLine) -> bool {
     line.source_page_id.is_empty() && line.id.starts_with("preference:")
