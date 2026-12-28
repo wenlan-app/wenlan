@@ -26,7 +26,8 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
     );
     for (at, page) in pages.iter().enumerate() {
         let mut did = Vec::new();
-        if page.changed > 0 && pages[at + 1..].iter().any(|p| p.page_id == page.page_id) {
+        let edited_later = pages[at + 1..].iter().any(|p| p.page_id == page.page_id);
+        if page.changed > 0 && edited_later {
             did.push(format!(
                 "{} changed; the page was edited after that, so undo it by editing the page",
                 count(page.changed, "sentence", "sentences")
@@ -47,8 +48,26 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
             ));
         }
         out.push_str(&format!("\n- \"{}\": {}", page.title, did.join("; ")));
+        if page.changed > 0 && !edited_later {
+            out.push_str(&unchecked_words(page));
+        }
     }
     Some(out)
+}
+
+/// The check changes sentences of the text alone. The title and the summary
+/// stay, and may still say what the decision changed.
+fn unchecked_words(page: &CheckedPage) -> String {
+    let (which, summary) = match &page.summary {
+        Some(summary) => (
+            "title and summary were",
+            format!(" The summary says: \"{summary}\""),
+        ),
+        None => ("title was", String::new()),
+    };
+    format!(
+        " Its {which} not changed.{summary} If that still says what the decision changed, tell the user so in the same line and offer to correct it."
+    )
 }
 
 fn check_text(check: &SentenceCheck) -> String {
@@ -144,6 +163,7 @@ mod tests {
                     suggested: 0,
                     before: 3,
                     version: 5,
+                    summary: Some("We launch in March.".into()),
                 },
                 CheckedPage {
                     page_id: "page_2".into(),
@@ -152,6 +172,7 @@ mod tests {
                     suggested: 1,
                     before: 7,
                     version: 7,
+                    summary: Some("What I noted.".into()),
                 },
             ],
         };
@@ -161,6 +182,14 @@ mod tests {
             text.contains("\"My notes\": 1 suggestion waits for the user"),
             "{text}"
         );
+        // It changed the text alone: a title or summary may still say the old thing.
+        assert!(
+            text.contains(
+                "title and summary were not changed. The summary says: \"We launch in March.\""
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("What I noted."), "{text}");
         let mut edited = check.clone();
         edited.checked.push(CheckedPage {
             before: 6,
@@ -169,6 +198,7 @@ mod tests {
         });
         let text = check_text(&edited);
         assert_eq!(text.matches("restore_page_version").count(), 1, "{text}");
+        assert_eq!(text.matches("We launch in March.").count(), 1, "{text}");
         assert!(text.contains("version=6, expected_version=7"), "{text}");
         let nothing = check_text(&SentenceCheck {
             checked: Vec::new(),

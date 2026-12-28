@@ -47,7 +47,7 @@ async fn write(db: &MemoryDB, title: &str, body: &str, source: &str) -> String {
         wenlan_types::requests::CreateConceptRequest {
             title: title.into(),
             content: body.into(),
-            summary: None,
+            summary: Some("The launch is in March.".into()),
             entity_id: None,
             space: Some("wenlan".to_string()).into(),
             source_memory_ids: vec![source.into()],
@@ -164,6 +164,9 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         ("Launch plan", 1, 0)
     );
     assert_eq!(checked.version, page.version);
+    // The check changed the text alone, so it hands out the summary beside it.
+    assert_eq!(checked.summary.as_deref(), Some("The launch is in March."));
+    assert_eq!(page.summary, checked.summary);
     let before = db.list_page_history(&page_id, 5).await.unwrap();
     assert!(before
         .iter()
@@ -283,6 +286,7 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
         suggested: 0,
         before,
         version: before + 1,
+        summary: None,
     };
     let mut checked = Checked {
         pages: Vec::new(),

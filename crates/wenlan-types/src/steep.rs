@@ -258,6 +258,9 @@ pub struct CheckedPage {
     /// after it.
     pub before: i64,
     pub version: i64,
+    /// The page's summary, which the check never changes, as `title` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 /// `GET /api/steep/sentences` and the `next` under it: a conversation checks
