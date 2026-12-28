@@ -373,6 +373,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "ask_to_sync_rules",
     // The card's own link; every tool that shows a card is in this list.
     "card_click",
+    "card_undo",
     "ai_memory",
     "decide_held_memory",
     "offer_team_rule_change",
@@ -5740,6 +5741,11 @@ impl WenlanMcpServer {
             (false, _) => "Memory not found",
         }
         .to_string();
+        if resp.deleted {
+            crate::updated::note_change(crate::updated::CardNote::Forgotten {
+                restorable: resp.restorable,
+            });
+        }
         if resp.deleted && resp.restorable {
             let code = wenlan_types::undo::undo_code("memory", memory_id, 0);
             if let Some(line) = self.client.opener().undo_line(&code) {
@@ -7365,6 +7371,7 @@ impl WenlanMcpServer {
         if let (PageRemovalStatus::Archived, true, Some(version)) =
             (resp.status, resp.restorable, resp.version)
         {
+            crate::updated::note_change(crate::updated::CardNote::Archived { version });
             let code = wenlan_types::undo::undo_code("page-archived", page_id, version);
             if let Some(line) = self.client.opener().undo_line(&code) {
                 text.push_str(&format!("\n{line}"));
@@ -8708,6 +8715,10 @@ fn format_relation_ready_response(resp: CreateRelationResponse) -> String {
     text
 }
 
+fn folder_name(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
+}
+
 fn url_encode_simple(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -8760,6 +8771,9 @@ pub use research_tools::{
 mod read_source_tool;
 pub use read_source_tool::{ReadSourceKind, ReadSourceParams};
 
+#[path = "change_card.rs"]
+mod change_card;
+use change_card::PageCall;
 #[path = "page_look_tool.rs"]
 mod page_look_tool;
 pub use page_look_tool::{ReadPageLookParams, SetPageLookParams};
@@ -8891,6 +8905,10 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<CaptureParams>,
     ) -> Result<CallToolResult, McpError> {
         let content = params.content.clone();
+        let replaced = match params.supersedes.as_deref() {
+            Some(id) => self.memory_for_card(id).await,
+            None => None,
+        };
         let (result, note) = crate::updated::with_card_note(self.capture_impl(params)).await;
         let mut result = result?;
         if let Some(crate::updated::CardNote::Memory {
@@ -8900,7 +8918,7 @@ impl WenlanMcpServer {
             updated,
         }) = note
         {
-            let item = wenlan_types::receipt::memory_stored(
+            let mut item = wenlan_types::receipt::memory_stored(
                 &content,
                 gated,
                 updated,
@@ -8909,6 +8927,10 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
+            if !gated {
+                item.text = replaced
+                    .and_then(|old| wenlan_types::text_change::text_changes(&old, &content));
+            }
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -8929,9 +8951,20 @@ impl WenlanMcpServer {
     )]
     async fn save_source(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<SaveSourceParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.save_source_impl(params).await
+        let title = params.title.clone();
+        let mut result = self.save_source_impl(params).await?;
+        if result.is_error != Some(true) {
+            let item = wenlan_types::receipt::UpdatedItem::new(
+                wenlan_types::receipt::UpdatedKind::Source,
+                title,
+                self.updated_from(&peer),
+            );
+            self.show_on_card(&mut result, vec![item])?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -9147,9 +9180,17 @@ impl WenlanMcpServer {
     )]
     async fn forget(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<ForgetParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.forget_impl(&params.memory_id).await
+        let content = self.memory_for_card(&params.memory_id).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.forget_impl(&params.memory_id)).await;
+        let mut result = result?;
+        if let Some(crate::updated::CardNote::Forgotten { restorable }) = note {
+            self.show_forgotten(&peer, &mut result, params.memory_id, content, restorable)?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -9306,6 +9347,10 @@ impl WenlanMcpServer {
         // What the person asked for becomes their own text, which no undo
         // by code takes away.
         let persons_text = params.person_asked.is_some();
+        let before = match params.page_id.as_deref() {
+            Some(id) => self.page_for_card(id, session.as_deref()).await,
+            None => None,
+        };
         let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
         let mut result = result?;
         if let Some(crate::updated::CardNote::Page {
@@ -9345,10 +9390,13 @@ impl WenlanMcpServer {
                     wenlan_types::undo::undo_code("page", &page_id, version),
                 );
             }
-            crate::updated::attach_updated(
-                &mut result,
-                &crate::updated::UpdatedCard::new(vec![item]),
-            )?;
+            if change == wenlan_types::SavedPageChange::Updated {
+                self.describe_page_change(&mut item, before, session.as_deref(), !persons_text)
+                    .await;
+            }
+            let card = crate::updated::UpdatedCard::new(vec![item]);
+            crate::updated::attach_updated(&mut result, &card)?;
+            self.offer_undo(&mut result, &card);
         }
         Ok(result)
     }
@@ -9450,9 +9498,14 @@ impl WenlanMcpServer {
     )]
     async fn rename_page(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<RenamePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.rename_page_impl(params).await
+        let before = self.page_for_card(&params.page_id, None).await;
+        let mut result = self.rename_page_impl(params).await?;
+        self.show_page_call(&peer, &mut result, PageCall::Rename, before, None)
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -9467,9 +9520,14 @@ impl WenlanMcpServer {
     )]
     async fn restore_page_version(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<RestorePageVersionParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.restore_page_version_impl(params).await
+        let before = self.page_for_card(&params.page_id, None).await;
+        let mut result = self.restore_page_version_impl(params).await?;
+        self.show_page_call(&peer, &mut result, PageCall::PutBack, before, None)
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -9501,9 +9559,19 @@ impl WenlanMcpServer {
     )]
     async fn delete_page(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<DeletePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.delete_page_impl(&params.page_id).await
+        let page = self.page_for_card(&params.page_id, None).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.delete_page_impl(&params.page_id)).await;
+        let mut result = result?;
+        let archived = match note {
+            Some(crate::updated::CardNote::Archived { version }) => Some(version),
+            _ => None,
+        };
+        self.show_archive(&peer, &mut result, page, archived)?;
+        Ok(result)
     }
 
     #[tool(
@@ -9748,6 +9816,7 @@ impl WenlanMcpServer {
             .map(|name| name.trim().to_string())
             .filter(|name| !name.is_empty() && *name != skill_name)
             .collect();
+        let before = self.skill_for_card(&skill_name).await;
         let mut result = self.save_skill_from(params, &extensions).await?;
         // A proposed skill reaches no tool until the person accepts it: in
         // Wenlan, or in this app's own question box on this computer
@@ -9766,7 +9835,7 @@ impl WenlanMcpServer {
                 skill_action = if proposal.changes.is_some() {
                     "updated"
                 } else {
-                    "saved"
+                    "created"
                 };
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
@@ -9802,7 +9871,15 @@ impl WenlanMcpServer {
                     result.content.push(ContentBlock::text("Your earlier suggestion was outdated and set aside. Check that you read the current skill."));
                 }
                 saved = true;
-                skill_action = "updated";
+                skill_action = if delivery.as_ref().is_some_and(|report| {
+                    report
+                        .message
+                        .starts_with(wenlan_types::rulesync_skill::SKILL_ADDED)
+                }) {
+                    "created"
+                } else {
+                    "updated"
+                };
                 unchanged = delivery.as_ref().is_some_and(|report| {
                     report.message == wenlan_types::rulesync_skill::SKILL_UNCHANGED
                 });
@@ -9848,13 +9925,19 @@ impl WenlanMcpServer {
             result.content.push(ContentBlock::text(said));
         }
         if result.is_error != Some(true) && !unchanged {
-            let item = wenlan_types::receipt::skill_saved(
+            let mut item = wenlan_types::receipt::skill_saved(
                 skill_name,
                 (skill_action != "saved").then_some(skill_action),
                 !saved,
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
+            if let (true, "updated", Some(before)) = (saved, skill_action, before) {
+                item.text = self
+                    .skill_for_card(&item.title)
+                    .await
+                    .and_then(|after| wenlan_types::text_change::text_changes(&before, &after));
+            }
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9940,9 +10023,14 @@ impl WenlanMcpServer {
     )]
     async fn create_folder(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<CreateFolderParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.create_folder_impl(params).await
+        let name = params.name.clone();
+        let said = None;
+        let mut result = self.create_folder_impl(params).await?;
+        self.show_folder(&peer, &mut result, &name, "created", said)?;
+        Ok(result)
     }
 
     #[tool(
@@ -9957,9 +10045,14 @@ impl WenlanMcpServer {
     )]
     async fn rename_folder(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<RenameFolderParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.rename_folder_impl(params).await
+        let name = params.name.clone();
+        let said = Some(format!("Renamed from {}", folder_name(&params.path)));
+        let mut result = self.rename_folder_impl(params).await?;
+        self.show_folder(&peer, &mut result, &name, "renamed", said)?;
+        Ok(result)
     }
 
     #[tool(
@@ -9974,9 +10067,14 @@ impl WenlanMcpServer {
     )]
     async fn delete_folder(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<DeleteFolderParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.delete_folder_impl(params).await
+        let name = folder_name(&params.path).to_owned();
+        let said = None;
+        let mut result = self.delete_folder_impl(params).await?;
+        self.show_folder(&peer, &mut result, &name, "removed", said)?;
+        Ok(result)
     }
 
     #[tool(
@@ -9991,9 +10089,15 @@ impl WenlanMcpServer {
     )]
     async fn move_page(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<MovePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.move_page_impl(params).await
+        let before = self.page_for_card(&params.page_id, None).await;
+        let folder = params.folder_path.clone();
+        let mut result = self.move_page_impl(params).await?;
+        self.show_page_call(&peer, &mut result, PageCall::Folder, before, Some(folder.as_str()))
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -10008,9 +10112,14 @@ impl WenlanMcpServer {
     )]
     async fn set_page_space(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<SetPageSpaceParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.set_page_space_impl(params).await
+        let before = self.page_for_card(&params.page_id, None).await;
+        let mut result = self.set_page_space_impl(params).await?;
+        self.show_page_call(&peer, &mut result, PageCall::Space, before, None)
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -10352,6 +10461,22 @@ impl WenlanMcpServer {
         Ok(self.card_links.click(&params.key))
     }
     #[tool(
+        description = "Used only by Wenlan's card when the person presses Undo.",
+        annotations(
+            title = "Undo what this card shows",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn card_undo(
+        &self,
+        Parameters(params): Parameters<crate::card_click::CardUndoParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.card_undo_impl(&params.key).await)
+    }
+    #[tool(
         description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
         annotations(
             read_only_hint = false,
@@ -10690,6 +10815,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
 const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     // Opens this computer's browser.
     "card_click",
+    "card_undo",
     "ai_memory",
     "decide_held_memory",
     // A saved rule is written into the always-read files of the AI tools
@@ -11189,12 +11315,16 @@ impl ServerHandler for WenlanMcpServer {
         if let Some(folder_space) = &self.folder_space {
             folder_space.refresh(&self.client).await;
         }
+        let tool = request.name.clone();
         let tcc = ToolCallContext::new(self, request, context);
         let mut result =
             crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
                 .await?;
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
+        }
+        if self.draws_cards() {
+            crate::updated::fill_empty_card(&tool, &mut result);
         }
         Ok(result)
     }
@@ -21416,6 +21546,7 @@ mod tests {
             ("ask_to_sync_rules", (false, false, false)),
             ("answer_rule_plan", (false, false, false)),
             ("card_click", (true, false, false)),
+            ("card_undo", (false, false, false)),
             ("ai_memory", (false, true, false)),
             ("decide_held_memory", (false, true, false)),
             ("offer_team_rule_change", (false, false, true)),
@@ -21870,6 +22001,7 @@ mod tests {
             "ask_to_sync_rules",
             "answer_rule_plan",
             "card_click",
+            "card_undo",
             "ai_memory",
             "decide_held_memory",
             "offer_team_rule_change",
@@ -21979,6 +22111,7 @@ mod tests {
         // Shows and changes nothing that belongs to a Space.
         const NO_SPACE: &[&str] = &[
             "card_click",
+            "card_undo",
             "list_pending_imports",
             "search_skills",
             "theme",

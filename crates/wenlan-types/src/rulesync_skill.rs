@@ -10,6 +10,8 @@ pub const MAX_SAVED_SKILL_FILE_BYTES: usize = 256 * 1024;
 pub const MAX_SAVED_SKILL_BYTES: usize = 512 * 1024;
 pub const PENDING_SKILLS_COMMAND: &str = crate::rulesync::TO_REVIEW_COMMAND;
 
+/// The first word of what a save says when the skill is new.
+pub const SKILL_ADDED: &str = "Added";
 /// What a save says when the skill already held exactly that text.
 pub const SKILL_UNCHANGED: &str = "Already the same as the saved skill; nothing changed.";
 

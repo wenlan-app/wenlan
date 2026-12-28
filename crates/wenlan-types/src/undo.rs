@@ -1,5 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Stable short identifiers for undoable changes.
+//! Stable short identifiers for undoable changes, and what the card's Undo
+//! button takes back.
+
+/// One change the Undo on a card takes back. Each names the version it undoes,
+/// so an item that changed again since stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UndoStep {
+    /// Put version `back_to` of a page back over version `version`.
+    PageText {
+        id: String,
+        version: i64,
+        back_to: i64,
+    },
+    PageTitle {
+        id: String,
+        version: i64,
+        title: String,
+    },
+    PageSpace {
+        id: String,
+        version: i64,
+        space: Option<String>,
+    },
+    ArchivedPage {
+        id: String,
+        version: i64,
+    },
+    ForgottenMemory {
+        id: String,
+    },
+}
 
 /// A short code for a change. Callers must refuse collisions.
 pub fn undo_code(kind: &str, id: &str, version: i64) -> String {

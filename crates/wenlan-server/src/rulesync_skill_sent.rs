@@ -1247,7 +1247,11 @@ pub(crate) struct FlowResult {
 
 impl FlowResult {
     pub fn told(&self, name: &str) -> String {
-        let verb = if self.added { "Added" } else { "Updated" };
+        let verb = if self.added {
+            wenlan_types::rulesync_skill::SKILL_ADDED
+        } else {
+            "Updated"
+        };
         let to = if self.added { "to" } else { "in" };
         let tools = if self.tools == 1 { "tool" } else { "tools" };
         format!(

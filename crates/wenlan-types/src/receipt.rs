@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared plain-text receipts.
+use crate::text_change::{signed_line_changes, TextChanges};
+use crate::undo::UndoStep;
 use serde::{Deserialize, Serialize};
 
 pub const UPDATED_RESULT_META_KEY: &str = "wenlan/updated";
@@ -13,6 +15,8 @@ pub enum UpdatedKind {
     Skill,
     Page,
     Memory,
+    Folder,
+    Source,
 }
 
 impl UpdatedKind {
@@ -22,6 +26,19 @@ impl UpdatedKind {
             Self::Skill => "Skill",
             Self::Page => "Page",
             Self::Memory => "Memory",
+            Self::Folder => "Folder",
+            Self::Source => "Source",
+        }
+    }
+
+    fn plural(self) -> &'static str {
+        match self {
+            Self::Rule => "rules",
+            Self::Skill => "skills",
+            Self::Page => "pages",
+            Self::Memory => "memories",
+            Self::Folder => "folders",
+            Self::Source => "sources",
         }
     }
 }
@@ -72,11 +89,26 @@ pub struct UpdatedItem {
     /// Saved, but on a page marked not for AI tools: no tool is told it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_for_ai_tools: bool,
+    /// What happened, as the card says it: "Page updated", "Renamed from Budget".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    /// Which of its sentences changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextChanges>,
+    /// Why it did not happen. `action` then names what was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_done: Option<String>,
+    /// What the card's Undo takes back.
+    #[serde(skip)]
+    pub undo: Option<UndoStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatedCard {
     pub count: usize,
+    /// The card's title when it has more than one item, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
     pub items: Vec<UpdatedItem>,
     /// A rule change waiting for the person's answer, which the card asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +144,21 @@ impl UpdatedItem {
             sent_to: Vec::new(),
             waiting: false,
             not_for_ai_tools: false,
+            said: None,
+            text: None,
+            not_done: None,
+            undo: None,
+        }
+    }
+
+    /// "updated", "archived": the word for what happened, or was asked for.
+    fn verb(&self) -> &str {
+        match (self.kind, self.action.as_deref()) {
+            (UpdatedKind::Memory | UpdatedKind::Source, Some("created") | None) => "saved",
+            (UpdatedKind::Memory, Some("updated")) => "replaced",
+            (_, Some("created")) => "added",
+            (_, Some(action)) => action,
+            (_, None) => "saved",
         }
     }
 
@@ -129,20 +176,66 @@ impl UpdatedItem {
         let ending_changed = !before.is_empty()
             && !after.is_empty()
             && before.ends_with('\n') != after.ends_with('\n');
-        self.changes = Some(rule_changes(diff, ending_changed));
+        let changes = rule_changes(diff, ending_changed);
+        self.text = signed_line_changes(&changes);
+        self.changes = Some(changes);
         self.before = (!before.is_empty()).then_some(before);
         self.after = (!after.is_empty()).then_some(after);
     }
 }
 
 impl UpdatedCard {
-    pub fn new(items: Vec<UpdatedItem>) -> Self {
+    /// What did not happen comes first.
+    pub fn new(mut items: Vec<UpdatedItem>) -> Self {
+        items.sort_by_key(|item| item.not_done.is_none());
+        for item in items.iter_mut().filter(|item| !item.waiting) {
+            if item.not_done.is_some() {
+                item.said = Some(format!("Not {}", item.verb()));
+            } else if item.said.is_none() {
+                item.said = Some(format!("{} {}", item.kind.label(), item.verb()));
+            }
+        }
         Self {
             count: items.len(),
+            headline: headline(&items),
             items,
             waiting_plan: None,
         }
     }
+
+    /// A card for a call that changed nothing it can show, so that its place
+    /// in the chat is never an empty box.
+    pub fn nothing() -> Self {
+        Self {
+            count: 0,
+            headline: Some("No change to show".into()),
+            items: Vec::new(),
+            waiting_plan: None,
+        }
+    }
+}
+
+/// "6 pages updated", "2 of 3 pages archived" or "4 changes".
+fn headline(items: &[UpdatedItem]) -> Option<String> {
+    let (first, rest) = items.split_first()?;
+    if rest.is_empty() || items.iter().any(|item| item.waiting) {
+        return None;
+    }
+    let all = items.len();
+    let done = items.iter().filter(|item| item.not_done.is_none()).count();
+    let alike = rest
+        .iter()
+        .all(|item| item.kind == first.kind && item.verb() == first.verb());
+    let count = if done == all {
+        all.to_string()
+    } else {
+        format!("{done} of {all}")
+    };
+    Some(match (alike, done == all) {
+        (true, _) => format!("{count} {} {}", first.kind.plural(), first.verb()),
+        (false, true) => format!("{count} changes"),
+        (false, false) => format!("{count} changes made"),
+    })
 }
 
 pub fn short_first_line(content: &str, max_chars: usize) -> String {
