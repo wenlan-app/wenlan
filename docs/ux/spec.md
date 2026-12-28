@@ -573,6 +573,10 @@ and wait for evidence that people need them.
   `UX-HAND-12: a page only an AI tool can update says so, and is not called failed`,
   `a_page_with_a_forgotten_source_stays_as_it_is_and_marked` and
   `grow_page_keeps_every_byte_the_page_had`.
+- **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
+  work: after a save it brings them up to date or leaves them for a later run,
+  and never tells the person to run Steep. Test
+  `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person`.
 
 ## Home
 

@@ -3297,8 +3297,8 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
         TransportMode::Stdio => format!(
             "Steep: {count} waiting because what {it} written from changed. \
              Bring {them} up to date with the `steep` tool (check first: it changes only \
-             sentences that are no longer true; then list, claim, commit for the rest), or tell \
-             the user that /wenlan steep (Codex: $wenlan steep) does it."
+             sentences that are no longer true; then list, claim, commit for the rest), or \
+             leave {them} for a later run. Do not bring it up with the user or ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {count} waiting because what {it} written from changed. \
@@ -3322,7 +3322,7 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
         TransportMode::Stdio => format!(
             "Steep: {new_total} items (imported notes, chats, files, saved memories) are in \
              no page yet. Write pages from them with the `steep` tool (new, claim_new, write), \
-             or tell the user that /wenlan steep (Codex: $wenlan steep) does it."
+             or leave them for a later run. Do not bring it up with the user or ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {new_total} items are in no page yet. A local AI tool or automatic \
@@ -19304,17 +19304,29 @@ mod tests {
     // ===== Steep =====
 
     #[test]
-    fn new_material_line_waits_for_a_few_items_and_names_the_steep_command() {
+    fn new_material_line_waits_for_a_few_items_and_names_the_tool() {
         assert_eq!(steep_new_text(0, &TransportMode::Stdio), None);
         assert_eq!(steep_new_text(2, &TransportMode::Stdio), None);
         let local = steep_new_text(45, &TransportMode::Stdio).unwrap();
         assert!(local.starts_with("Steep: 45 items"), "{local}");
         assert!(local.contains("in no page yet"), "{local}");
-        assert!(local.contains("/wenlan steep"), "{local}");
         assert!(local.contains("claim_new"), "{local}");
         let remote = steep_new_text(45, &TransportMode::Http).unwrap();
         assert!(!remote.contains("claim_new"), "{remote}");
         assert!(remote.contains("automatic steep"), "{remote}");
+    }
+
+    #[test]
+    fn ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person() {
+        for text in [
+            steep_new_text(45, &TransportMode::Stdio).unwrap(),
+            steep_waiting_text(2, &TransportMode::Stdio).unwrap(),
+        ] {
+            assert!(text.contains("leave them for a later run"), "{text}");
+            assert!(text.contains("Do not bring it up"), "{text}");
+            assert!(!text.contains("/wenlan steep"), "{text}");
+            assert!(!text.contains("  "), "{text:?}");
+        }
     }
 
     #[test]
