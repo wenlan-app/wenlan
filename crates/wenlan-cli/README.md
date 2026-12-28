@@ -126,7 +126,8 @@ Everything an AI tool can do to a page through the MCP server, under the same na
 ```bash
 wenlan pages read "project roadmap"
 wenlan pages write --title "Project roadmap" --file roadmap.md
-wenlan pages write "project roadmap" --file roadmap.md   # replace the text
+wenlan pages write "project roadmap" --replace "in May" --with "in June"   # change some words
+wenlan pages write "project roadmap" --file roadmap.md --from-version 4    # replace the whole text
 wenlan pages rename "project roadmap" "Roadmap 2027"
 wenlan pages move "Roadmap 2027" plans/2027               # folders are created as needed
 wenlan pages rename-folder plans/2027 2027-roadmap        # its pages follow
@@ -135,6 +136,8 @@ wenlan pages history "Roadmap 2027"
 wenlan pages restore "Roadmap 2027" <version>
 wenlan pages links "Roadmap 2027"
 ```
+
+Replacing the whole text needs the version your text was made from, which `wenlan pages read` shows. If the page changed since, nothing is written.
 
 These commands act as an AI tool does, so the same limits apply. `wenlan pages delete` cannot remove a page a person wrote; delete those in the app.
 
@@ -939,7 +942,7 @@ Arguments:
 
 #### `wenlan pages write`
 
-Create a page, or replace the text of an existing one (the write_page tool). Text comes from --file or stdin.
+Create a page, or change an existing one (the write_page tool). Text comes from --file or stdin, unless --replace changes only some words.
 
 ```text
 wenlan pages write [OPTIONS] [PAGE]
@@ -947,14 +950,17 @@ wenlan pages write [OPTIONS] [PAGE]
 
 Arguments:
 
-- `[PAGE]`: An existing page to replace: its title, part of it, or its id. Leave out to create a page.
+- `[PAGE]`: An existing page to change: its title, part of it, or its id. Leave out to create a page.
 
 Options:
 
 - `--title <TITLE>`: Title for a new page.
 - `--file <PATH>`: Read the text from this file instead of stdin.
 - `--summary <SUMMARY>`: One-sentence summary.
-- `--source <ID>`: Add a saved source an existing page relies on, by its id (a saved link's id is its address). Repeat for more.
+- `--source <ID>`: Add a saved source an existing page relies on, by its id (a saved link's id is its address). Not with --replace. Repeat for more.
+- `--from-version <N>`: The version of the page your text was made from, as `wenlan pages read` shows it. Needed to replace the whole text; nothing is written if the page changed since.
+- `--replace <WORDS>`: Change only these words of the page, copied exactly; they must be there once. Needs --with.
+- `--with <WORDS>`: What the --replace words become. Empty takes them out.
 
 #### `wenlan pages rename`
 

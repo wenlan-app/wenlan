@@ -172,10 +172,11 @@ result does not imply that a new row was created.
    non-empty. `source_memory_ids` are optional; pass them only when the page
    is built from memories you can name by id.
 3. Updating a page the user named: confirm the exact title with `list_pages`
-   for the Space (never fuzzy-match), call `read_page`, keep `page.version`
-   and `page.source_memory_ids`, edit the current body, then call
-   `write_page` with `page_id`, the edited `content`, `expected_version` set
-   to that version, and the existing `source_memory_ids`.
+   for the Space (never fuzzy-match), call `read_page` and keep
+   `page.version`. Then call `write_page` with `page_id`, `expected_version`
+   set to that version, and `changes`: the words to change and what they
+   become. Only to rewrite most of the page, send the whole edited `content`
+   and the existing `source_memory_ids` instead.
 4. A refusal saying the page moved means it changed after your read: read it
    again and redo the edit once. A refusal that the user wrote or edited the
    page, or a `gated` result, means it is protected: stop and tell the user it
