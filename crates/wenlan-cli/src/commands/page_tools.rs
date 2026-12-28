@@ -1610,13 +1610,22 @@ fn cited_numbers(page: &Value, source_id: &str) -> Vec<u64> {
 
 fn page_as_text(answer: &Value) -> String {
     let page = answer.get("page").unwrap_or(&Value::Null);
-    let mut out = format!("# {}\n\n", title_of(page));
-    out.push_str(
-        page.get("content")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim_end(),
-    );
+    let title = title_of(page);
+    let content = page.get("content").and_then(Value::as_str).unwrap_or("");
+    // Most pages open with their own title; a second one would be copied back
+    // into the page by whoever edits this output.
+    let own_title = content
+        .trim_start()
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("# "))
+        .is_some_and(|line| line.trim() == title);
+    let mut out = if own_title {
+        String::new()
+    } else {
+        format!("# {title}\n\n")
+    };
+    out.push_str(content.trim_end());
     out.push('\n');
     let sources = answer
         .get("sources")
@@ -1964,6 +1973,11 @@ pub(crate) mod tests {
             text,
             "# Install notes\n\nOne line.\n\nSources:\n  - Release checklist\n"
         );
+        // A page that opens with its own title does not get it twice.
+        let text = page_as_text(&json!({
+            "page": { "title": "Install notes", "content": "# Install notes\n\nOne line.\n" },
+        }));
+        assert_eq!(text, "# Install notes\n\nOne line.\n");
     }
 
     #[test]
