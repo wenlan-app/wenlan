@@ -796,27 +796,35 @@ pub fn run_pages(
                 }
                 return Ok(());
             }
-            let text = session.call_text("delete_page", json!({ "page_id": id }))?;
+            let text = session
+                .call_text("delete_page", json!({ "page_id": id }))
+                .map_err(|refused| {
+                    let theirs = refused.to_string().contains("so only they can remove it");
+                    let in_space = caller.space.is_some()
+                        || std::env::var("WENLAN_SPACE").is_ok_and(|name| !name.trim().is_empty());
+                    let without = match (yes, in_space) {
+                        (true, true) => "`--yes` and without a Space (`--space` or WENLAN_SPACE)",
+                        (true, false) => "`--yes`",
+                        (false, true) => "a Space (`--space` or WENLAN_SPACE)",
+                        (false, false) => return refused,
+                    };
+                    if !theirs {
+                        return refused;
+                    }
+                    anyhow!(
+                        "Only a person can delete a page that may hold their own writing. Run it again without {without}, in your own terminal. Nothing was changed."
+                    )
+                })?;
             if !quiet
                 && format == ResolvedFormat::Table
                 && !text.contains("is not active; nothing was archived")
             {
-                let opener = super::receipt::opener(caller_host(caller));
-                let mut item = wenlan_types::receipt::page_saved(
-                    &id,
-                    title_of(&current),
-                    Some("removed"),
-                    None,
-                    false,
-                    "Terminal",
-                    &opener,
-                );
                 let code = undo_code_in(&text);
                 let undoable = code.is_some();
-                if let Some(code) = code {
-                    item.set_undo(&opener, code);
-                }
-                println!("{}", super::receipt::text(vec![item]));
+                println!(
+                    "{}",
+                    removed_receipt(caller_host(caller), &id, title_of(&current), code)
+                );
                 if !undoable && text.contains("Its history is kept") {
                     println!("Its history is kept; you can restore it from the archive.");
                 }
@@ -1391,9 +1399,83 @@ fn folder_deleted(folder: &str, archived: u64) -> String {
     format!("Deleted the folder {folder}. {pages}")
 }
 
+/// The receipt of a page that went to Archived pages.
+fn removed_receipt(host: &str, id: &str, title: &str, undo: Option<String>) -> String {
+    let opener = super::receipt::opener(host);
+    let mut item = wenlan_types::receipt::page_saved(
+        id,
+        title,
+        Some("removed"),
+        None,
+        false,
+        "Terminal",
+        &opener,
+    );
+    if let Some(code) = undo {
+        item.set_undo(&opener, code);
+    }
+    super::receipt::text(vec![item])
+}
+
+/// `wenlan pages delete` and `delete-folder` in the person's own terminal.
+pub async fn delete_as_person(
+    client: &crate::client::WenlanClient,
+    action: &PageToolAction,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    match action {
+        PageToolAction::DeleteFolder { folder, .. } => {
+            delete_folder_as_person(client, folder, format, quiet).await
+        }
+        PageToolAction::Delete { page, .. } => {
+            delete_page_as_person(client, page, format, quiet).await
+        }
+        _ => unreachable!("only the two deletes come here"),
+    }
+}
+
+/// The person archives a page, one they wrote too, as from its menu in the
+/// app. It can be undone.
+async fn delete_page_as_person(
+    client: &crate::client::WenlanClient,
+    wanted: &str,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let id = if looks_like_page_id(wanted) {
+        wanted.to_string()
+    } else {
+        let pages: Vec<Value> = client
+            .pages_as_person("active")
+            .await?
+            .into_iter()
+            .map(|page| json!({ "page_id": page.id, "title": page.title }))
+            .collect();
+        pick_page(&pages, wanted)?
+    };
+    let title = client.page_as_person(&id).await?.title;
+    if !confirm(&format!("Delete the page \"{title}\"?"), false, "delete")? {
+        if !quiet {
+            println!("Nothing deleted.");
+        }
+        return Ok(());
+    }
+    let removed = client.delete_page_as_person(&id).await?;
+    let text = match (format, removed.version) {
+        (ResolvedFormat::Json, _) => serde_json::to_string(&removed)?,
+        (ResolvedFormat::Table, Some(version)) => {
+            let code = wenlan_types::undo::undo_code("page-archived", &id, version);
+            removed_receipt(client.base_url(), &id, &title, Some(code))
+        }
+        (ResolvedFormat::Table, None) => format!("Page \"{title}\" is already archived."),
+    };
+    show(format, quiet, &text)
+}
+
 /// `wenlan pages delete-folder` in the person's own terminal: theirs, as in
 /// the app, so pages they wrote may go to Archived pages too.
-pub async fn delete_folder_as_person(
+async fn delete_folder_as_person(
     client: &crate::client::WenlanClient,
     folder: &str,
     format: ResolvedFormat,

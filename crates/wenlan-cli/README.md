@@ -136,7 +136,7 @@ wenlan pages restore "Roadmap 2027" <version>
 wenlan pages links "Roadmap 2027"
 ```
 
-These commands act as an AI tool does, so the same limits apply. `wenlan pages delete` cannot remove a page a person wrote; delete those in the app.
+These commands act as an AI tool does, so the same limits apply, except that you can delete a page you wrote: type `wenlan pages delete` in your own terminal and answer yes. It goes to Archived pages and prints how to undo it. With `--yes`, or when an AI tool runs it, a page a person wrote stays.
 
 **`wenlan memories pending | confirm | forget | history`**
 

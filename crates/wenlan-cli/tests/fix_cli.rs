@@ -95,21 +95,12 @@ fn daemon(
     common::spawn_stub(routes)
 }
 
-/// The person types the command in their own terminal: the fix is asked for
-/// and both lines and the undo are printed. Only Linux has `script -qec`.
+/// What the person sees when they run `cmd` with `args` in a terminal of their
+/// own and type `typed`. Only Linux has `script -qec`.
 #[cfg(target_os = "linux")]
-#[test]
-fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
+fn in_terminal(cmd: &Command, args: &[&str], typed: &str) -> String {
+    use std::io::Write as _;
     use std::process::Stdio;
-    let data = tempfile::tempdir().unwrap();
-    let (host, requests) = daemon(
-        data.path(),
-        CONTENT,
-        Some(with_key(
-            json!({"version": 5, "replacement": "March"}).to_string(),
-        )),
-    );
-    let cmd = person(&host, data.path());
     let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
     let mut line = String::from(
         "env -u WENLAN_SESSION -u CODEX_THREAD_ID -u WENLAN_SPACE -u WENLAN_AGENT_NAME ",
@@ -120,24 +111,94 @@ fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
         }
     }
     line.push_str(&quote(cmd.get_program()));
-    for arg in [
-        "fix",
-        "Atlas",
-        "--text",
-        "Marhc",
-        "--note",
-        "-ish, fix the spelling",
-    ] {
+    for arg in args {
         line.push_str(&format!(" '{arg}'"));
     }
-    let output = std::process::Command::new("script")
+    let mut script = std::process::Command::new("script")
         .args(["-qec", &line, "/dev/null"])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
+    let mut keys = script.stdin.take().unwrap();
+    keys.write_all(typed.as_bytes()).unwrap();
+    let output = script.wait_with_output().unwrap();
+    drop(keys);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Deleting a page they wrote is the person's own act too: typed in their
+/// terminal and answered there, it goes with the person key and can be undone.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted() {
+    for (typed, archived) in [("n\n", false), ("y\n", true)] {
+        let data = tempfile::tempdir().unwrap();
+        let health = health(data.path());
+        let mut routes = vec![("GET /api/health", health); 6];
+        routes.extend([
+            (
+                "GET /api/pages?status=active&knowledge_only=true&limit=200&offset=0",
+                with_key(json!({ "pages": [page(CONTENT)] }).to_string()),
+            ),
+            (
+                "GET /api/pages/page_atlas",
+                with_key(json!({ "page": page(CONTENT) }).to_string()),
+            ),
+            (
+                "DELETE /api/pages/page_atlas",
+                with_key(json!({"status":"archived","restorable":true,"version":5}).to_string()),
+            ),
+        ]);
+        let (host, requests) = common::spawn_stub(routes);
+        let text = in_terminal(
+            &person(&host, data.path()),
+            &["pages", "delete", "atlas"],
+            typed,
+        );
+        assert!(
+            text.contains("Delete the page \"Project Atlas\"? [y/N]"),
+            "{text}"
+        );
+        let deleted = requests
+            .try_iter()
+            .any(|(line, _)| line == "DELETE /api/pages/page_atlas");
+        assert_eq!(deleted, archived, "{text}");
+        if archived {
+            let code = wenlan_types::undo::undo_code("page-archived", "page_atlas", 5);
+            assert!(text.contains(&format!("wenlan undo {code}")), "{text}");
+        } else {
+            assert!(text.contains("Nothing deleted."), "{text}");
+        }
+    }
+}
+
+/// The person types the command in their own terminal: the fix is asked for
+/// and both lines and the undo are printed.
+#[cfg(target_os = "linux")]
+#[test]
+fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
+    let data = tempfile::tempdir().unwrap();
+    let (host, requests) = daemon(
+        data.path(),
+        CONTENT,
+        Some(with_key(
+            json!({"version": 5, "replacement": "March"}).to_string(),
+        )),
+    );
+    let text = in_terminal(
+        &person(&host, data.path()),
+        &[
+            "fix",
+            "Atlas",
+            "--text",
+            "Marhc",
+            "--note",
+            "-ish, fix the spelling",
+        ],
+        "",
+    );
     let code = wenlan_types::undo::undo_code("page", "page_atlas", 5);
     assert!(
         text.contains("After:  Atlas ships in March, after the beta.")
