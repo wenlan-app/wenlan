@@ -151,9 +151,7 @@ pub(in crate::rulesync_routes) fn attach(
 ) -> Result<()> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    let held = plans
-        .get_mut(plan_id)
-        .context("This plan has expired. Propose the change again.")?;
+    let held = plans.get_mut(plan_id).context(PLAN_GONE)?;
     held.auto = Some(auto);
     save_plans(setup, &plans, &seen)
 }
