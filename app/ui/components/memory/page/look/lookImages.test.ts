@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LookData } from "../../../../lib/tauri";
 import { INNER_HELPER_SCRIPT } from "./lookDocument";
-import { LOOK_IMAGE_MAX_BYTES, withLookFiles, withLookImages, type LookImageReader } from "./lookImages";
+import { LOOK_FILES_WAIT_MS, LOOK_IMAGE_MAX_BYTES, withLookFiles, withLookImages, type LookImageReader } from "./lookImages";
 
 const PNG = new Uint8Array([137, 80, 78, 71]);
 
@@ -47,11 +47,22 @@ describe("UX-LOOK-11 the original files a page names, inside its look", () => {
     ]);
   });
 
-  it("gives no picture to a look that names sites, and none past the limit", async () => {
-    expect((await withLookFiles(named(), false, files)).page.files?.map((file) => file.url)).toEqual(["", "", ""]);
+  it("gives nothing to a look that may not have them, and no picture past the limit", async () => {
+    expect((await withLookFiles(named(), false, files)).page.files).toEqual([]);
     const full = named();
     full.page.images = [{ src: "a", alt: "", url: `data:image/png;base64,${"A".repeat(16 * 1024 * 1024)}` }];
     expect((await withLookFiles(full, true, files)).page.files?.[0].url).toBe("");
+  });
+
+  it("does not wait for a slow disk", async () => {
+    vi.useFakeTimers();
+    const never = () => new Promise<never>(() => {});
+    const slowList = withLookFiles(named(), true, { ...files, list: never });
+    const slowPicture = withLookFiles(named(), true, { ...files, fetchBlob: never });
+    await vi.advanceTimersByTimeAsync(LOOK_FILES_WAIT_MS);
+    vi.useRealTimers();
+    expect((await slowList).page.files).toEqual([]);
+    expect((await slowPicture).page.files?.map((file) => file.url)).toEqual(["", "", ""]);
   });
 
   it("asks about no file when the page names none, and shows the look when they cannot be read", async () => {

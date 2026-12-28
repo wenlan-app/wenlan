@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { getPageLookData, reportPageLookError, type LookData, type PageLook } from "../../../../lib/tauri";
-import { withLookFiles, withLookImages } from "./lookImages";
+import { asksForFiles, withLookFiles, withLookImages } from "./lookImages";
 import { LookFrame } from "./LookFrame";
 import { allowedSites, allowSites, declaredSites } from "./lookSites";
 import { loadingKey, loadingValue } from "./usePageLook";
@@ -14,6 +14,8 @@ function mark(pageId: string, lookId: number | null) {
     else window.localStorage.setItem(loadingKey(pageId), loadingValue(lookId));
   } catch { /* the guard only works where storage does */ }
 }
+
+const FILES_ERROR = "The look stopped with an error. Its message is left out, because the look was showing original files.";
 
 /**
  * Shows a page's look filled with the page's current data. If the data cannot
@@ -33,10 +35,10 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
   onCheck?: (text: string, occurrence: number, done: boolean) => void;
 }) {
   const declared = useMemo(() => declaredSites(look.html), [look.html]);
-  const offline = declared.length === 0;
+  const files = declared.length === 0 && asksForFiles(look.html);
   const query = useQuery({
-    queryKey: ["page-look-data", pageId, version, offline],
-    queryFn: async () => withLookFiles(await withLookImages(await getPageLookData(pageId)), offline),
+    queryKey: ["page-look-data", pageId, version, files],
+    queryFn: async () => withLookFiles(await withLookImages(await getPageLookData(pageId)), files),
     retry: false,
     staleTime: 0,
   });
@@ -67,7 +69,9 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
   const data = useMemo(() => (query.data && adjust ? adjust(query.data) : query.data), [query.data, adjust]);
   if (!data) return null;
   const report = (message: string) => {
-    void reportPageLookError(pageId, message).catch(() => undefined);
+    // An AI tool can read this message, and a look can write anything into it.
+    const holdsFiles = data.page.files?.some((file) => file.url);
+    void reportPageLookError(pageId, holdsFiles ? FILES_ERROR : message).catch(() => undefined);
   };
   return (
     <>

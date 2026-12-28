@@ -1794,7 +1794,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   sounds the page names, laid out however the person asked: each one's name,
   whether it changed or is gone, and what the page says was picked or dropped.
   A picture can be shown; a video or sound is named, not played. A look that
-  names sites (UX-LOOK-9) gets no picture from a file outside the pages folder.
+  names sites (UX-LOOK-9) is told nothing about these files.
 - **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
   from your Spaces and pages (newest first, never their text), and Private
   home opens on it. The night line stays above it. The view is part of the

@@ -550,7 +550,12 @@ fn files_as_text(files: &[PageFile]) -> String {
 /// What `--fine` did: a stopped file that is still gone is followed, but not fine.
 fn followed_as_text(file: &PageFile) -> String {
     if file.state == PageFileState::Ok {
-        return "Done. Wenlan follows the file as it is now.".into();
+        let mut out = "Done. Wenlan follows the file as it is now.".to_owned();
+        if !file.new_files.is_empty() {
+            out.push_str(" It now also holds: ");
+            out.push_str(&few_names(&file.new_files).join(", "));
+        }
+        return out;
     }
     format!(
         "Wenlan follows this file again.\n{}",
@@ -1896,6 +1901,8 @@ pub(crate) mod tests {
             on: None,
         });
         let mut folder = original("Paintings", "/f/paintings/", PageFileState::Ok);
+        folder.new_files = vec!["4.png".into()];
+        assert!(followed_as_text(&folder).ends_with("It now also holds: 4.png"));
         folder.new_files = (0..102).map(|at| format!("{at}.png")).collect();
         let text = files_as_text(&[folder]);
         assert!(
