@@ -371,6 +371,8 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    // The card's own link; every tool that shows a card is in this list.
+    "card_click",
     "ai_memory",
     "decide_held_memory",
     "offer_team_rule_change",
@@ -534,7 +536,7 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
 /// then by the read-when-needed layer in the two personal-rules tools (268),
 /// then by `read_skill`'s (232),
-/// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
+/// then by `ask_to_sync_rules`'s (165), `answer_rule_plan`'s (68) and `card_click`'s (59),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
 /// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
@@ -870,6 +872,7 @@ pub struct WenlanMcpServer {
     /// Stdio only: the working rules read once at start, put into the
     /// instructions so a tool with no rule file still follows them.
     startup_rules: Option<String>,
+    card_links: crate::card_click::CardLinks,
 }
 
 // ===== Parameter Structs =====
@@ -8800,7 +8803,14 @@ impl WenlanMcpServer {
             folder_space: None,
             team_library: None,
             startup_rules: None,
+            card_links: crate::card_click::CardLinks::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opening_with(mut self, open: crate::card_click::OpenInBrowser) -> Self {
+        self.card_links = crate::card_click::CardLinks::opening_with(open);
+        self
     }
 
     /// Let the folder this server was started in pick the Space when the
@@ -10325,6 +10335,22 @@ impl WenlanMcpServer {
         self.answer_rule_plan_impl(&meta, params).await
     }
     #[tool(
+        description = "Used only by Wenlan's card when the person clicks its link.",
+        annotations(
+            title = "Open the page you clicked in your browser",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn card_click(
+        &self,
+        Parameters(params): Parameters<crate::card_click::CardClickParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.card_links.click(&params.key))
+    }
+    #[tool(
         description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
         annotations(
             read_only_hint = false,
@@ -10661,6 +10687,8 @@ fn web_write_description(name: &str) -> Option<&'static str> {
 }
 
 const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
+    // Opens this computer's browser.
+    "card_click",
     "ai_memory",
     "decide_held_memory",
     // A saved rule is written into the always-read files of the AI tools
@@ -11161,8 +11189,13 @@ impl ServerHandler for WenlanMcpServer {
             folder_space.refresh(&self.client).await;
         }
         let tcc = ToolCallContext::new(self, request, context);
-        crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
-            .await
+        let mut result =
+            crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
+                .await?;
+        if self.transport == TransportMode::Stdio {
+            self.card_links.add_keys(&mut result);
+        }
+        Ok(result)
     }
 
     async fn list_tools(
@@ -21380,6 +21413,7 @@ mod tests {
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
             ("answer_rule_plan", (false, false, false)),
+            ("card_click", (true, false, false)),
             ("ai_memory", (false, true, false)),
             ("decide_held_memory", (false, true, false)),
             ("offer_team_rule_change", (false, false, true)),
@@ -21833,6 +21867,7 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "card_click",
             "ai_memory",
             "decide_held_memory",
             "offer_team_rule_change",
@@ -21940,7 +21975,12 @@ mod tests {
             "set_page_space",
         ];
         // Shows and changes nothing that belongs to a Space.
-        const NO_SPACE: &[&str] = &["list_pending_imports", "search_skills", "theme"];
+        const NO_SPACE: &[&str] = &[
+            "card_click",
+            "list_pending_imports",
+            "search_skills",
+            "theme",
+        ];
         // Not proven either way yet. Move a tool out of here once it is; do not
         // add a new one.
         const UNCHECKED: &[&str] = &[

@@ -170,7 +170,10 @@
 (function () {
   var initializedSent = false;
   var opensLinks = false;
+  var callsTools = false;
   var linkRequest = 1;
+  var waitingForHost = {};
+  var clickKeys = {};
 
   function kindLabel(kind) {
     switch (kind) {
@@ -398,6 +401,40 @@
     } catch (_) { return null; }
   }
 
+  function askHost(method, params) {
+    return new Promise(function (resolve) {
+      var id = ++linkRequest;
+      waitingForHost[id] = resolve;
+      postToParent({ jsonrpc: "2.0", id: id, method: method, params: params });
+    });
+  }
+
+  function failed(reply) {
+    return !!reply.error || !!(reply.result && reply.result.isError);
+  }
+
+  // Nothing opened, because the app would not or the person said no; the app
+  // answers both alike. Name the address, and open it no other way.
+  function showAddress(link) {
+    var row = link.closest(".item") || link.parentNode;
+    if (row.querySelector(".address")) return;
+    row.appendChild(paragraph("note address", "To see it, open this in your browser: " + link.href));
+    reportSize();
+  }
+
+  // Wenlan runs on this computer and opens its own page in the browser. Asked
+  // first, since the Claude app's Code tab refuses every link that is not
+  // https. The key stands for this card's link; the call names no address.
+  function openLink(link) {
+    var key = clickKeys[link.href];
+    (key && callsTools
+      ? askHost("tools/call", { name: "card_click", arguments: { key: key } })
+      : askHost("ui/open-link", { url: link.href })
+    ).then(function (reply) {
+      if (failed(reply)) showAddress(link);
+    });
+  }
+
   // An embedded card often may not open a new tab itself: ask the host to.
   document.addEventListener("click", function (event) {
     var link = event.target.closest && event.target.closest("a[href]");
@@ -405,9 +442,9 @@
     if (window.openai && typeof window.openai.openExternal === "function") {
       event.preventDefault();
       window.openai.openExternal({ href: link.href });
-    } else if (opensLinks) {
+    } else if (opensLinks || (callsTools && clickKeys[link.href])) {
       event.preventDefault();
-      postToParent({ jsonrpc: "2.0", id: ++linkRequest, method: "ui/open-link", params: { url: link.href } });
+      if (event.isTrusted) openLink(link);
     }
   });
 
@@ -595,6 +632,11 @@
     return null;
   }
 
+  function keysFrom(meta) {
+    var keys = meta && meta["wenlan/card-keys"];
+    if (keys) clickKeys = keys;
+  }
+
   function tryOpenAiToolOutput() {
     if (!window.openai) return;
     setMaxHeight(window.openai.maxHeight);
@@ -611,17 +653,26 @@
       var dimensions = msg.result && msg.result.hostContext && msg.result.hostContext.containerDimensions;
       if (dimensions) setMaxHeight(dimensions.maxHeight);
       initializedSent = true;
-      opensLinks = !!(msg.result && msg.result.hostCapabilities && msg.result.hostCapabilities.openLinks);
+      var can = msg.result && msg.result.hostCapabilities;
+      opensLinks = !!(can && can.openLinks);
+      callsTools = !!(can && can.serverTools);
       postToParent({
         jsonrpc: "2.0",
         method: "ui/notifications/initialized"
       });
       return;
     }
+    if (msg.method === undefined && waitingForHost[msg.id]) {
+      var answered = waitingForHost[msg.id];
+      delete waitingForHost[msg.id];
+      answered(msg);
+      return;
+    }
     if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.containerDimensions) {
       setMaxHeight(msg.params.containerDimensions.maxHeight);
     }
     if (msg.method === "ui/notifications/tool-result" && msg.params) {
+      keysFrom(msg.params._meta);
       var found = cardFrom(msg.params._meta, msg.params.structuredContent);
       if (found) render(found);
     }
