@@ -1470,4 +1470,10 @@ async fn a_summary_of_its_own_only_swaps_the_wrong_words() {
         .await
         .unwrap();
     assert_eq!(at("Old.", -1).await, Some(Some("New.".into())));
+    // One the person wrote in between is never passed over for an older one.
+    let mine = |text: &str| Some(text.to_string());
+    super::note_summaries(&db, "page_a", Some((6, mine("Mine."))), (7, mine("Mine!")))
+        .await
+        .unwrap();
+    assert_eq!(at("Mine!", 5).await, Some(mine("Mine.")));
 }
