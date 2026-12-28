@@ -27,6 +27,10 @@ const CONFIRMED_KEY: &str = "contradiction_fix_confirmed_v1:";
 /// an earlier one that it reads like.
 const UNNAMED_KEY: &str = "contradiction_fix_unnamed_v1:";
 
+/// How many memories, and how many Brief lines, an AI tool is shown that may
+/// still give a replaced answer.
+const STILL_SAID: usize = 3;
+
 /// Remember a decision that is about to be confirmed; no-op for any other
 /// memory and for one that already was.
 pub(super) async fn note_confirmation(
@@ -258,6 +262,34 @@ impl MemoryDB {
         forget_unnamed(&conn, saved)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("checked unnamed decision: {e}")))
+    }
+
+    /// What of `space` may still give the answer of `replaced`, now that
+    /// `saved` took its place. Only its own Space: another may say so for
+    /// itself.
+    pub async fn still_said(
+        &self,
+        saved: &str,
+        replaced: &str,
+        space: &str,
+    ) -> Result<wenlan_types::responses::StillSaid, WenlanError> {
+        let (Some(now), Some(was)) = (
+            self.get_memory_detail(saved).await?,
+            self.get_memory_detail(replaced).await?,
+        ) else {
+            return Ok(Default::default());
+        };
+        let scope = crate::read_scope::ReadScope::Space(space.to_string());
+        let was = was.content;
+        Ok(wenlan_types::responses::StillSaid {
+            memories: self
+                .earlier_decisions(saved, &was, Some(&was), &scope, STILL_SAID)
+                .await?,
+            brief_lines: self.brief_lines_like(space, &was, STILL_SAID).await?,
+            space: space.to_string(),
+            now: now.content,
+            was,
+        })
     }
 
     /// The lines of the Space's Brief that share the most words with the text of

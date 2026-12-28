@@ -17,6 +17,7 @@ use wenlan_core::sources::{compute_effective_confidence, truncate_for_title};
 use wenlan_types::requests::{
     ConfirmRequest, ListMemoriesRequest, SearchMemoryRequest, StoreMemoryRequest,
 };
+use wenlan_types::responses::StillSaid;
 use wenlan_types::responses::{
     ConfirmResponse, ForgetMemoryResponse, ListMemoriesResponse, NearDuplicate,
     RestoreMemoryResponse, SearchMemoryResponse, StoreMemoryResponse,
@@ -1505,15 +1506,8 @@ async fn handle_store_memory_inner(
     }))
 }
 
-/// What may still say what a decision replaced (UX-WHO-15).
-#[derive(Default)]
-struct StillSaid {
-    memories: Vec<wenlan_types::responses::EarlierDecision>,
-    brief_lines: Vec<wenlan_types::responses::EarlierBriefLine>,
-}
-
-/// Only in the decision's own Space: another may say so for itself. Best
-/// effort: the decision is already saved.
+/// What may still say what a decision replaced (UX-WHO-15). Best effort: the
+/// decision is already saved.
 async fn still_said(
     db: &wenlan_core::db::MemoryDB,
     saved: &str,
@@ -1523,23 +1517,12 @@ async fn still_said(
     let Some(space) = space else {
         return StillSaid::default();
     };
-    let scope = &wenlan_core::read_scope::ReadScope::Space(space.to_string());
-    let read = async {
-        let Some(old) = db.get_memory_detail(replaced).await? else {
-            return Ok(StillSaid::default());
-        };
-        let old = old.content;
-        Ok::<_, wenlan_core::WenlanError>(StillSaid {
-            memories: db
-                .earlier_decisions(saved, &old, Some(&old), scope, EARLIER_DECISIONS)
-                .await?,
-            brief_lines: db.brief_lines_like(space, &old, EARLIER_DECISIONS).await?,
+    db.still_said(saved, replaced, space)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("[memory] what still says the replaced decision not read: {error}");
+            StillSaid::default()
         })
-    };
-    read.await.unwrap_or_else(|error| {
-        tracing::warn!("[memory] what still says the replaced decision not read: {error}");
-        StillSaid::default()
-    })
 }
 
 /// Splits a flat Vec<SearchResult> (as returned by `search_memory_cross_rerank`)

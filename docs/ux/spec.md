@@ -855,12 +855,15 @@ and wait for evidence that people need them.
   three lines of the Space's Brief, which it corrects. When the tool links none
   and an earlier one shares half its words, the check that corrects pages asks
   once whether the new one replaces it, and links one only when the answer
-  quotes what changed; never one you confirmed. Similar words alone never link
-  two decisions. Tests
+  quotes what changed; never one you confirmed. The conversation that answered
+  is then told, once, what else may still say the old answer: other memories,
+  which it may forget with a way to restore them, and lines of the Brief, which
+  it corrects. Similar words alone never link two decisions. Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
   `ux_who_15_a_changed_decision_is_shown_what_still_says_the_old_one`,
   `ux_who_15_capture_names_the_brief_lines_that_may_keep_the_old_answer`,
-  `ux_who_15_a_decision_nobody_named_is_asked_about_once`.
+  `ux_who_15_a_decision_nobody_named_is_asked_about_once`,
+  `ux_who_15_a_check_names_what_else_still_gives_the_old_answer`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same

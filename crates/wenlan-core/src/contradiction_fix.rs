@@ -164,6 +164,9 @@ pub struct FixReport {
     /// What no other try would settle either: a sentence or point too long
     /// for the model.
     pub too_long: usize,
+    /// A decision that was found to replace another: its id, the other's, and
+    /// their Space.
+    pub replaced: Option<(String, String, String)>,
     /// Where to go on, when the model went away part way.
     so_far: Option<SoFar>,
 }
@@ -273,9 +276,12 @@ async fn link_next_unnamed_decision(
     let facts = space_facts().await?;
     let mut earlier = Vec::new();
     let mut text = String::new();
+    let mut its_space = String::new();
+    let mut report = FixReport::default();
     if let Some(saved) = db.get_memory_detail(&id).await? {
         if let (None, Some(space)) = (&saved.supersedes, own_space(&facts, saved.space.clone())) {
-            let scope = ReadScope::Space(space);
+            let scope = ReadScope::Space(space.clone());
+            its_space = space;
             let near = db
                 .earlier_decisions(&id, &saved.content, None, &scope, CLOSEST_DECISIONS)
                 .await?;
@@ -292,6 +298,7 @@ async fn link_next_unnamed_decision(
         if let Some(replaced) = ask_replaced(&text, &earlier, model).await? {
             let old = &earlier[replaced].source_id;
             if db.replace_with_saved(&id, old).await? {
+                report.replaced = Some((id.clone(), old.clone(), its_space));
                 let ids = [id.clone(), old.clone()];
                 let what = "updated with new reasoning";
                 if let Err(error) = db
@@ -304,7 +311,7 @@ async fn link_next_unnamed_decision(
         }
     }
     db.checked_unnamed_decision(&id).await?;
-    Ok(Some(FixReport::default()))
+    Ok(Some(report))
 }
 
 /// Which of `earlier` the decision takes the place of, by index: the closest,

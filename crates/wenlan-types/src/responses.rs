@@ -78,6 +78,19 @@ pub struct StoreMemoryResponse {
     pub earlier_brief_lines: Vec<EarlierBriefLine>,
 }
 
+/// What may still give the answer a decision replaced (UX-WHO-15).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StillSaid {
+    pub space: String,
+    /// The new decision, and the one it took the place of.
+    pub now: String,
+    pub was: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories: Vec<EarlierDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub brief_lines: Vec<EarlierBriefLine>,
+}
+
 /// A line of a Brief, as an AI tool is shown it to correct.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EarlierBriefLine {

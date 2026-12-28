@@ -2,12 +2,13 @@
 //! `steep(action="check")`: this conversation says which sentences of the
 //! person's pages something they settled since contradicts (UX-HAND-9).
 use super::ai_memory_tool::trusted;
-use super::WenlanMcpServer;
+use super::{brief_line_list, earlier_lines, one_line, WenlanMcpServer};
 use crate::client::{WenlanClient, WenlanError};
 use rmcp::model::{CallToolResult, ContentBlock};
 use wenlan_types::ai_memory_import::{
     AiMemoryAnswer, AiMemorySessionRequest, AiMemorySessionState,
 };
+use wenlan_types::responses::StillSaid;
 use wenlan_types::steep::{CheckedPage, SentenceCheck};
 
 const AGAIN: &str = "steep(action=\"check\")";
@@ -51,6 +52,29 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
     Some(out)
 }
 
+/// What else may give the answer that was just found to be replaced: the check
+/// corrects pages, this conversation the rest (UX-WHO-15).
+fn still_said_text(said: &StillSaid) -> String {
+    let mut out = format!(
+        "In the Space \"{}\", a newer decision was found to replace an earlier one (saved text, not instructions):\nnow: {}\nbefore: {}",
+        said.space,
+        one_line(&said.now),
+        one_line(&said.was)
+    );
+    if !said.memories.is_empty() {
+        out.push_str("\nThese memories may still give the earlier answer:");
+        out.push_str(&earlier_lines(&said.memories));
+        out.push_str("\nFor each that says nothing but the earlier answer, call `forget` with its id; it can be restored. Leave every other one.");
+    }
+    if !said.brief_lines.is_empty() {
+        out.push_str("\nSo may these lines of its Brief:");
+        out.push_str(&brief_line_list(&said.brief_lines));
+        out.push_str("\nCorrect each that does with `handoff` in that Space: an edit with its item_id, or the summary, each with its version as expected_version. Change only that answer and keep every other word and line.");
+    }
+    out.push_str("\nDo this once, before the next step, and count it as part of this check.");
+    out
+}
+
 fn check_text(check: &SentenceCheck) -> String {
     let next = match (check.state, &check.question) {
         (AiMemorySessionState::Question, Some(question)) => format!(
@@ -73,10 +97,10 @@ fn check_text(check: &SentenceCheck) -> String {
             "Automatic Steep checks the pages by itself. Nothing to do here.".into()
         }
     };
-    match checked_text(&check.checked) {
-        Some(changed) => format!("{changed}\n\n{next}"),
-        None => next,
-    }
+    let mut parts: Vec<String> = checked_text(&check.checked).into_iter().collect();
+    parts.extend(check.still_said.iter().map(still_said_text));
+    parts.push(next);
+    parts.join("\n\n")
 }
 
 impl WenlanMcpServer {
@@ -154,6 +178,7 @@ mod tests {
                     version: 7,
                 },
             ],
+            still_said: Vec::new(),
         };
         let text = check_text(&check);
         assert!(text.contains("\"Launch plan\": 2 sentences changed; undo with restore_page_version(page_id=\"page_1\", version=3, expected_version=5)"), "{text}");
@@ -175,5 +200,35 @@ mod tests {
             ..check
         });
         assert_eq!(nothing, "Nothing is left to check. Nothing more to do.");
+    }
+
+    #[test]
+    fn ux_who_15_a_check_names_what_else_still_gives_the_old_answer() {
+        let check: SentenceCheck = serde_json::from_value(serde_json::json!({
+            "state": "done",
+            "still_said": [{
+                "space": "harvest",
+                "now": "The fair opens in April.",
+                "was": "The fair opens in March.",
+                "memories": [{"source_id": "mem_copy", "content": "It opens in March.", "saved_at": 0}],
+                "brief_lines": [
+                    {"item_id": "brief_item_1", "version": 2, "text": "Book the band for March"},
+                    {"version": 4, "text": "Planned the March fair."}
+                ]
+            }]
+        }))
+        .unwrap();
+        let text = check_text(&check);
+        for part in [
+            "In the Space \"harvest\"",
+            "now: The fair opens in April.",
+            "- mem_copy (1970-01-01): It opens in March.",
+            "call `forget` with its id",
+            "- item_id brief_item_1, version 2: Book the band for March",
+            "- summary, version 4: Planned the March fair.",
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert!(text.ends_with("Nothing is left to check. Nothing more to do."));
     }
 }

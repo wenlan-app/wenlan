@@ -276,6 +276,10 @@ pub struct SentenceCheck {
     /// What this check changed so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<CheckedPage>,
+    /// Beside the pages, what may still give an answer this check found to be
+    /// replaced. Told once (UX-WHO-15).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub still_said: Vec<crate::responses::StillSaid>,
 }
 
 /// Why a conversation gets no sentence to check, in fixed words.

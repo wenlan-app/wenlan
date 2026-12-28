@@ -1502,7 +1502,21 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
     db.set_created_at_for_test("old", 1).await;
 
     db.note_unnamed_decision("new").await.unwrap();
-    super::check_next(&db, &yes, None).await.unwrap().unwrap();
+    let report = super::check_next(&db, &yes, None).await.unwrap().unwrap();
+    let (saved, old, space) = report.replaced.expect("it replaced one");
+    assert_eq!((saved.as_str(), old.as_str()), ("new", "old"));
+    // What else may still say it is for the conversation to correct.
+    save(
+        &db,
+        "copy",
+        "The banner says the living library now.",
+        "fact",
+        None,
+    )
+    .await;
+    let said = db.still_said(&saved, &old, &space).await.unwrap();
+    assert_eq!(said.was, "The banner says the living library.");
+    assert!(said.memories.iter().all(|m| m.source_id == "copy"));
     let new = db.get_memory_detail("new").await.unwrap().unwrap();
     assert_eq!(new.supersedes.as_deref(), Some("old"));
     // It counts as settled now, so its pages are next.
