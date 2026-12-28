@@ -3911,7 +3911,7 @@ pub async fn handle_restore_page_version(
         minor: None,
         person_asked,
     };
-    let (outcome, write) = handle_refresh_page_inner(
+    let (outcome, mut write) = handle_refresh_page_inner(
         State(state),
         Path(id.clone()),
         header_space.as_deref(),
@@ -3930,6 +3930,15 @@ pub async fn handle_restore_page_version(
         {
             tracing::warn!("[session] failed to stamp page {id} with {session}: {error}");
         }
+    }
+    // A version keeps the text and sources, not the summary, so the one from
+    // the undone rewrite stays and may say what the text no longer does.
+    let summary = page.summary.as_deref().map(str::trim).unwrap_or_default();
+    if outcome == wenlan_core::post_write::WriteOutcome::Wrote && !summary.is_empty() {
+        write.warnings.push(format!(
+            "The page's summary did not go back with the text; it still says \"{summary}\". If \
+             that no longer fits, write the page again with this text and a summary that does."
+        ));
     }
     Ok(Json(wenlan_types::responses::RestorePageVersionResponse {
         restored_from: req.version,
