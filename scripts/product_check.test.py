@@ -7,6 +7,7 @@ The journeys themselves run against a real scratch daemon (scripts/product-check
 """
 
 import glob
+import io
 import json
 import os
 import re
@@ -335,6 +336,28 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(fresh={"background_page": {"status": pc.NOT_YET}}), runs()), (["background-page"], []))
         # A web-only past problem belongs to no promise.
         self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
+
+    def test_a_library_that_was_not_tried_is_no_pass(self):
+        s = mock.Mock(no_model=None)
+        self.assertEqual(pc.opens_again(s)[0], pc.UNCHECKED)
+
+    def test_only_a_library_that_does_not_open_is_broken(self):
+        """The second start decides, with a stand-in for the daemon script and Wenlan."""
+        for second, result in (("echo 'daemon exited during start; last log lines:'; exit 1", pc.NOT_YET),
+                               ("echo 'port 17985 already answers'; exit 1", pc.UNCHECKED),
+                               ("echo 'ready: kill 1'; exec sleep 60", pc.TRUE)):
+            with tempfile.TemporaryDirectory() as d:
+                script = os.path.join(d, "real-data-daemon.sh")
+                with open(script, "w") as f:
+                    f.write("if [ -e %s/again ]; then %s; fi\ntouch %s/again\necho 'ready: kill 1'\nexec sleep 60\n" % (d, second, d))
+                mine = mock.Mock(env={"WENLAN_HOST": "http://127.0.0.1:0"})
+                mine.search_by_meaning.return_value = False
+                mine.cli_json.return_value = (["Probe Orchard"], "")
+                s = mock.Mock(no_model=d, env={"WENLAN_BIN": d, "WENLAN_PORT": "17981"})
+                with mock.patch.object(pc, "__file__", os.path.join(d, "x.py")), \
+                        mock.patch.object(pc, "Setup", return_value=mine), \
+                        mock.patch.object(pc.urllib.request, "urlopen", return_value=io.BytesIO(b'{"source_id": "m"}')):
+                    self.assertEqual(pc.opens_again(s)[0], result)
 
     def test_a_refresh_that_was_tried_gives_a_result(self):
         with mock.patch.object(pc, "web_walk", return_value={"refresh": [{"what": "Pages", "same": True}]}):

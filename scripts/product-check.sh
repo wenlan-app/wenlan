@@ -11,7 +11,8 @@
 #   --fresh        a new setup: two AI tools with the same two rules and one
 #                  skill in one tool, then `wenlan setup --basic --yes`; plus a
 #                  scratch teammate (port 17983) that the memory check joins to
-#                  a loopback scratch team on port 18281
+#                  a loopback scratch team on port 18281,
+#                  and an install without a search model (port 17985)
 #   --your-setup   a private copy of this person's database, pages, AI tools'
 #                  rules, skills and Codex agents, and rules sync
 #                  (scripts/real-data-copy.sh); never writes the real folders
@@ -79,7 +80,7 @@ while (($#)); do
     --since) SINCE+=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
     --same-library) SINCE+=(--same-library "$2" "$3"); shift 3 ;;
     --data) COPY_FROM=(--data "$2"); shift 2 ;;
-    -h|--help) sed -n '4,63p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,64p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -191,7 +192,7 @@ ready() {
 check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
-  local name="$1" dir="$2" port="$3" member="${4:-}"
+  local name="$1" dir="$2" port="$3" member="${4:-}" bare="${5:-}"
   # The daemons stop when this subshell does. One that has exited is only waited
   # for: its pid may be another program's by now. Not local: the trap reads them.
   daemon=""; mate_daemon=""
@@ -210,6 +211,7 @@ check_setup() (
   # The web walk uses Playwright from a checkout's node_modules, on the setup's
   # own daemon, which serves the built web screens.
   [[ -n $WEB_FROM ]] && web+=(--web-from "$WEB_FROM")
+  [[ -n $bare ]] && web+=(--no-model "$bare")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
     start_daemon "$member" $((port + 2)); mate_daemon=$!
@@ -265,9 +267,15 @@ if ((FRESH)); then
   fi
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
-  run_step check_setup fresh "$dir" 17981 "$mate" || true
+  # An install whose search model is not there yet: nothing in it, and no model.
+  bare="$(mktemp -d "$SCRATCH/no-model.XXXXXX")"
+  new_setup "$bare"
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$bare" >>"$LOGF" 2>&1 \
+    || log "fresh: the setup without a model was not sealed; see $LOGF"
+  run_step check_setup fresh "$dir" 17981 "$mate" "$bare" || true
   if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
     remove_setup "$mate"
+    remove_setup "$bare"
     remove_setup "$dir"
   fi
 fi
