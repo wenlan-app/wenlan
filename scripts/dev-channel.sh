@@ -1095,7 +1095,6 @@ cmd_try() {
   lock
   # A copy tried by hand is yours to keep: `previews` no longer removes it
   # while the PR stays open.
-  rm -f "$DEV_ROOT/pr/$n/auto"
   disk_ok "PR #$n" || die "not enough free disk to build PR #$n; see $LOG"
   if pr_src_is_ours "$n"; then mkdir -p "$DEV_ROOT/pr/$n"; touch "$DEV_ROOT/pr/$n/by-hand"; fi
   try_run "$n"
@@ -1143,8 +1142,10 @@ try_stop() {
 cmd_try_stop() {
   local n=${1:?usage: try-stop <PR number>}
   try_stop "$n"
+  # From here on it is an ordinary preview, which may go to make room.
   rm -f "$DEV_ROOT/pr/$n/by-hand"
-  say "PR #$n stopped (its copy is in $DEV_ROOT/pr/$n; it may go to make room for newer PRs)"
+  [[ ! -d $DEV_ROOT/pr/$n ]] || touch "$DEV_ROOT/pr/$n/auto"
+  say "PR #$n stopped (while the PR is among the newest, the next round starts it again)"
 }
 
 # Runs a command for at most SECONDS: then TERM, and a minute later KILL for its
