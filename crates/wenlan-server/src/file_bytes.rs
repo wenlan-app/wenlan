@@ -77,7 +77,7 @@ async fn receive(
 
 /// POST /api/attachments/upload?name=
 ///
-/// `POST /api/attachments` for bytes: checks that they are a real image or
+/// `POST /api/attachments` for bytes: checks that they are a real image, sound or
 /// video and keeps them in the pages folder's `_attachments/`.
 pub async fn handle_upload_attachment(
     State(state): State<SharedState>,
@@ -118,8 +118,8 @@ pub async fn handle_upload_chat_export(
 
 /// GET /api/attachments/file?name=[&page_id=]
 ///
-/// The bytes of the image or video `GET /api/attachments/resolve` finds, with
-/// ranges so a video can be scrubbed. An SVG is a document too: opened by its
+/// The bytes of the image, video or sound `GET /api/attachments/resolve` finds,
+/// with ranges so it can be scrubbed. An SVG is a document too: opened by its
 /// address it may run nothing and load nothing.
 ///
 /// Only for the person's own pages in a browser, which names no Space. Pictures
@@ -168,19 +168,13 @@ pub(crate) async fn serve_media(
     Ok(response)
 }
 
+/// An SVG shows only here: a material card's original is never a document.
 fn content_type(path: &std::path::Path) -> Option<&'static str> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "heic" => "image/heic",
-        "svg" => "image/svg+xml",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        _ => return None,
-    })
+    let is_svg = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
+    if is_svg {
+        return Some("image/svg+xml");
+    }
+    wenlan_core::page_files::media_type(path.to_str()?)
 }

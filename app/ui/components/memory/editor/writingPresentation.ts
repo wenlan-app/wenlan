@@ -35,6 +35,7 @@ import {
   mediaEmbedUrl,
   parseMediaEmbed,
   primeAttachmentsDir,
+  soundName,
   subscribeAttachmentsDir,
   videoSource,
   type AttachmentKind,
@@ -201,12 +202,25 @@ class ImageWidget extends WidgetType {
       && other.open === this.open && other.width === this.width;
   }
 
-  // A click on an image opens its source; a video keeps its own controls.
+  // A click on an image opens its source; a player keeps its own controls.
   ignoreEvent(event: Event): boolean {
-    return this.kind === "video" || event.type !== "mousedown";
+    return this.kind !== "image" || event.type !== "mousedown";
   }
 
   toDOM(): HTMLElement {
+    if (this.kind === "audio") {
+      const sound = document.createElement("span");
+      sound.className = `page-attachment-audio${this.open ? " cm-writing-image-open" : ""}`;
+      const name = sound.appendChild(document.createElement("span"));
+      name.textContent = this.alt;
+      name.setAttribute("aria-hidden", "true");
+      const audio = sound.appendChild(document.createElement("audio"));
+      audio.src = this.source;
+      audio.controls = true;
+      audio.preload = "metadata";
+      if (this.alt) audio.setAttribute("aria-label", this.alt);
+      return sound;
+    }
     if (this.kind === "video") {
       const video = document.createElement("video");
       video.className = `cm-writing-image cm-writing-video${this.open ? " cm-writing-image-open" : ""}`;
@@ -804,8 +818,10 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           const target = state.sliceDoc(url.from, url.to);
           const source = mediaSource(target);
           if (!source) return;
-          const alt = state.sliceDoc(opening.to, closingLabel.from);
-          const kind = attachmentKind(attachmentName(target) ?? "") ?? "image";
+          const written = state.sliceDoc(opening.to, closingLabel.from);
+          const file = attachmentName(target) ?? "";
+          const kind = attachmentKind(file) ?? "image";
+          const alt = kind === "audio" ? soundName(written, file) : written;
           if (!mediaIsRevealed(state, node.from, node.to, contentFocused)) {
             addConcealment(node.from, node.to, new ImageWidget(source, alt, kind));
             return;
@@ -1075,12 +1091,13 @@ function buildWritingRanges(view: EditorView): WritingRanges {
       const embed = parseMediaEmbed(match[1]);
       const source = embed && mediaEmbedUrl(embed, state.facet(writingPageId));
       if (!embed || !source) continue;
+      const alt = embed.kind === "audio" ? soundName(embed.alt, embed.name) : embed.alt;
       if (!mediaIsRevealed(state, from, to, contentFocused)) {
-        addConcealment(from, to, new ImageWidget(source, embed.alt, embed.kind, false, embed.width));
+        addConcealment(from, to, new ImageWidget(source, alt, embed.kind, false, embed.width));
         continue;
       }
       decorations.push(
-        Decoration.widget({ widget: new ImageWidget(source, embed.alt, embed.kind, true, embed.width), side: -1 }).range(from),
+        Decoration.widget({ widget: new ImageWidget(source, alt, embed.kind, true, embed.width), side: -1 }).range(from),
       );
       addMarkClass(from, to, "cm-writing-media-source");
     }
@@ -1136,7 +1153,7 @@ function parseCalloutHeader(
   };
 }
 
-/** Where a rendered image or video loads from, or null when it stays as text. */
+/** Where a rendered image, video or sound loads from, or null when it stays as text. */
 function mediaSource(target: string): string | null {
   const attachment = attachmentName(target);
   if (!attachment) return safeRemoteImageSource(target);
@@ -1148,7 +1165,7 @@ function mediaSource(target: string): string | null {
 const MEDIA_LINE = /^!\[[^\]\n]*\]\(([^)\s]+)\)\s*$/;
 
 /**
- * Backspace on an empty line under an image or video removes both lines, so
+ * Backspace on an empty line under an image, video or sound removes both lines, so
  * one key undoes a drop. Elsewhere Backspace keeps its ordinary meaning.
  */
 function deleteMediaLineAbove(view: EditorView): boolean {
@@ -1246,7 +1263,7 @@ function markerIsRevealed(
 }
 
 /**
- * An image or video stays shown while the caret only touches it, so Backspace
+ * An image, video or sound stays shown while the caret only touches it, so Backspace
  * after it or Delete before it removes the whole Markdown line as one unit.
  */
 function mediaIsRevealed(

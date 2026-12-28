@@ -6360,7 +6360,7 @@ export interface AttachedFile {
   /** Root-relative link target, `_attachments/<name>`. */
   path: string;
   absolute_path: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio";
   bytes: number;
   /** The Markdown line that shows the file in a page. */
   markdown: string;
@@ -6374,7 +6374,7 @@ export async function pageAttachmentsDir(): Promise<string> {
 
 /** Where an Obsidian embed's file is, found anywhere in the pages folder;
  *  with the page it is on, a file in that page's own folder wins. Null when no
- *  image or video by that name exists. The app lets the webview load that one
+ *  image, video or sound by that name exists. The app lets the webview load that one
  *  file. */
 export async function resolvePageEmbed(name: string, pageId?: string | null): Promise<string | null> {
   return invoke("resolve_page_embed", { name, pageId: pageId ?? null });
