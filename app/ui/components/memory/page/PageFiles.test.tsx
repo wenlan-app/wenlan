@@ -77,6 +77,14 @@ describe("material cards", () => {
     expect(screen.getByRole("button", { name: "Find it" })).toBeInTheDocument();
   });
 
+  it("UX-MATERIAL-2 says on a very big folder's card how many files are not checked", async () => {
+    api.listPageFiles.mockResolvedValue([file("Gorge paintings", "/f/gorge/", "ok", { kind: "folder", not_checked: 3214 })]);
+    const { container } = show(() => {});
+    expect(await screen.findByText("This folder is very big: changes to 3214 of its files are not noticed.")).toBeInTheDocument();
+    expect(container.querySelectorAll(".material-card__limit")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Look" })).toBeNull();
+  });
+
   it("UX-MATERIAL-3 settles the files one after another", async () => {
     api.findPageFile.mockResolvedValue(["/f/moved/hall.png"]);
     api.getPage.mockResolvedValue({ ...page, version: 4 });
