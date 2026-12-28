@@ -1489,9 +1489,10 @@ pub(crate) enum CandidateOutcome {
     Discarded { discard_reason: String },
     /// The model calls ran out while reading long sources; what was read is kept.
     Reading,
-    /// No synthesis attempted: empty source list, all sources orphaned, or
-    /// empty LLM output.
+    /// No synthesis attempted: empty source list or all sources orphaned.
     Unavailable,
+    /// The model answered with no text.
+    Empty,
 }
 
 /// Limit for compact secondary source previews. Candidate synthesis and its
@@ -1977,7 +1978,7 @@ pub(crate) async fn synthesize_candidate_body(
         .to_string();
     if body.is_empty() {
         log::warn!("[refresh] empty LLM output for '{title}', skipping");
-        return Ok(CandidateOutcome::Unavailable);
+        return Ok(CandidateOutcome::Empty);
     }
 
     // Verify [N] markers against the numbered sources; out-of-range markers are
@@ -2219,6 +2220,18 @@ async fn refresh_page_with_prompt(
     .await?
     {
         CandidateOutcome::Unavailable => return Ok(RefreshOutcome::default()),
+        CandidateOutcome::Empty => {
+            // One empty answer can be a hiccup. After a second one the page
+            // waits for a change, as after a refused rewrite.
+            if reason == RefreshReason::SourceChanged {
+                let refused = refused_rewrite(&page, &page_fence);
+                let mut failed = db.steep_leases().failed();
+                if !failed.insert(format!("{refused}:empty")) {
+                    failed.insert(refused);
+                }
+            }
+            return Ok(RefreshOutcome::default());
+        }
         // A person who asked is told; only the background has a next turn.
         CandidateOutcome::Reading if reason != RefreshReason::SourceChanged => {
             return Err(WenlanError::Llm(format!(
@@ -4637,6 +4650,15 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             .await
             .unwrap();
         assert!(refresh(whole).await, "a changed source tries again");
+
+        // One empty answer is asked again, a second one is not.
+        db.set_page_stale("page_cut", "source_updated")
+            .await
+            .unwrap();
+        assert!(!refresh("").await);
+        assert!(next_stale_page(&db, None).await.unwrap().is_some());
+        assert!(!refresh("").await);
+        assert!(next_stale_page(&db, None).await.unwrap().is_none());
     }
 
     #[tokio::test]
