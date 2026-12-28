@@ -196,13 +196,13 @@ export const REPLACE = [
   // Nothing here reads one; an environment variable next to curl is the likely cause.
   {
     file: "wenlan/references/setup.md",
-    from: ['  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break'],
-    to: ["  curl -fsS -m 3 http://127.0.0.1:7878/api/health && break"],
+    from: ['    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break'],
+    to: ["    curl -fsS -m 3 http://127.0.0.1:7878/api/health && break"],
   },
   {
     file: "wenlan/references/setup.md",
-    from: ['  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then'],
-    to: ["  if curl -fsS -m 3 http://127.0.0.1:7878/api/health >/dev/null 2>&1; then"],
+    from: ['    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then'],
+    to: ["    curl -fsS -m 3 http://127.0.0.1:7878/api/health >/dev/null 2>&1; then"],
   },
   {
     file: "wenlan/references/setup.md",
