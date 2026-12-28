@@ -83,7 +83,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - With the library, pages, memories, rules and skills come along, but not those of
   a Space or page you share on its own, nor a linked notes folder's. Settings
   stay on each computer, and so do the files you imported.
-- A picture or video placed in a page comes along up to 20 MB each and 500 MB
+- A picture or video placed in a page comes along up to 20 MB each and 200 MB
   in all. The rest stay on their computer, as do files put in the folder by
   hand and `![[name]]`, and Wenlan does not say so yet. A picture stays on
   GitHub after its page is deleted.

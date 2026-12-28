@@ -23,7 +23,7 @@ pub(crate) const PICTURES_DIR: &str = "pictures";
 const LARGEST: u64 = 20 * 1024 * 1024;
 /// What all pictures in the folder may take. All of it can go to GitHub in
 /// one push, which has half an hour.
-const ROOM: u64 = 500 * 1024 * 1024;
+const ROOM: u64 = 200 * 1024 * 1024;
 
 /// Gives the folder the pictures called `names` that it lacks, and takes the
 /// ones that are missing here.
