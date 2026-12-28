@@ -7717,6 +7717,7 @@ impl WenlanMcpServer {
                 );
             }
         }
+        crate::query_output::trim_page_read(&mut value);
         Ok(CallToolResult::structured(value))
     }
 
