@@ -70,6 +70,7 @@ pub mod team;
 pub mod team_library;
 pub mod theme;
 pub mod things;
+pub mod this_computer;
 pub mod trust_scan;
 pub mod undo;
 pub mod zotero;

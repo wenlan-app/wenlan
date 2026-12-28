@@ -9,6 +9,116 @@ use crate::commands::service;
 pub(crate) const NO_SERVICE_HINT: &str =
     "Wenlan is not running and no background service is set up — run `wenlan start`";
 
+/// Something answers at Wenlan's address on this computer, and it is not
+/// Wenlan: another program took the port, so Wenlan itself is not running.
+#[derive(Debug)]
+pub struct AnotherProgram {
+    base_url: String,
+}
+
+impl std::fmt::Display for AnotherProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Another program is using Wenlan's address, {}, so Wenlan is not running. \
+             Stop that program, then run `wenlan start`.",
+            self.base_url
+        )
+    }
+}
+
+impl std::error::Error for AnotherProgram {}
+
+/// Wenlan on this computer took the request and closed the connection before
+/// it answered, so nobody knows whether a write was done.
+#[derive(Debug)]
+pub struct StoppedMidway {
+    pub reading: bool,
+}
+
+impl std::fmt::Display for StoppedMidway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.reading {
+            "Wenlan closed the connection before it answered. `wenlan status` says whether \
+             it is running; then try again."
+        } else {
+            "Wenlan closed the connection before it answered, so this may not have been \
+             done. `wenlan status` says whether it is running; check before you try again."
+        })
+    }
+}
+
+impl std::error::Error for StoppedMidway {}
+
+/// Whether the error, or anything under it, is [`AnotherProgram`].
+pub fn is_another_program(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<AnotherProgram>())
+}
+
+/// Ask what answers at a local `base_url`. `Some` only when something does
+/// and it does not speak as Wenlan: every Wenlan answers its health check
+/// with JSON that says whether its library is open. No answer, a slow or an
+/// empty one, or another host is `None`, so the caller keeps the error it had.
+pub(crate) async fn another_program_at(base_url: &str) -> Option<AnotherProgram> {
+    if !is_local_daemon_url(base_url) {
+        return None;
+    }
+    let base_url = base_url.trim_end_matches('/');
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        // A proxy's own answer says nothing about this computer.
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let another = match http.get(format!("{base_url}/api/health")).send().await {
+        Ok(response) => response.bytes().await.is_ok_and(|body| {
+            !body.is_empty() && !wenlan_types::responses::health_is_wenlans(&body)
+        }),
+        // Nothing there, or too slow to say what it is.
+        Err(error) if error.is_connect() || error.is_timeout() => false,
+        Err(_) => {
+            let address = base_url.to_owned();
+            tokio::task::spawn_blocking(move || answers_without_http(&address))
+                .await
+                .unwrap_or(false)
+        }
+    };
+    another.then(|| AnotherProgram {
+        base_url: base_url.to_owned(),
+    })
+}
+
+/// Whether the first bytes sent back to an HTTP request are not HTTP (an SSH
+/// or database server, say). A connection that only closes proves nothing: a
+/// Wenlan that is stopping does that too.
+fn answers_without_http(base_url: &str) -> bool {
+    use std::io::{Read as _, Write as _};
+    let Some(address) = reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.socket_addrs(|| None).ok())
+        .and_then(|addresses| addresses.into_iter().next())
+    else {
+        return false;
+    };
+    let wait = Duration::from_secs(1);
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, wait) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(wait));
+    // It may answer before it reads, so a failed write is not the end.
+    let _ = stream.write_all(b"GET /api/health HTTP/1.0\r\n\r\n");
+    let mut first = [0u8; 5];
+    let mut read = 0;
+    while read < first.len() {
+        match stream.read(&mut first[read..]) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => read += count,
+        }
+    }
+    read > 0 && !b"HTTP/".starts_with(&first[..read])
+}
+
 /// Whether an anyhow error contains the transport-level connection failure.
 pub fn is_connect_failure(error: &anyhow::Error) -> bool {
     connect_failure_line(error, &crate::client::origin_host_from_env()).is_some()
@@ -52,14 +162,26 @@ pub fn connect_failure_line(error: &anyhow::Error, base_url: &str) -> Option<Str
     Some(line)
 }
 
-/// One line for a connect failure, the whole chain for anything else.
+/// The one plain line for a failure that has one: Wenlan cannot be reached, or
+/// a file could not be written because the disk is full.
+pub fn plain_line(error: &anyhow::Error, base_url: &str) -> Option<String> {
+    connect_failure_line(error, base_url).or_else(|| {
+        error
+            .chain()
+            .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .any(|cause| cause.kind() == std::io::ErrorKind::StorageFull)
+            .then(|| wenlan_types::responses::DISK_FULL.to_owned())
+    })
+}
+
+/// One line for a failure that has one, the whole chain for anything else.
 pub(crate) fn display_error(error: &anyhow::Error) -> String {
     display_error_at(error, &crate::client::origin_host_from_env())
 }
 
 /// [`display_error`] for a named daemon address.
 pub(crate) fn display_error_at(error: &anyhow::Error, base_url: &str) -> String {
-    connect_failure_line(error, base_url).unwrap_or_else(|| format!("{error:#}"))
+    plain_line(error, base_url).unwrap_or_else(|| format!("{error:#}"))
 }
 
 pub(crate) fn autostart_allowed(env_no_autostart: Option<&str>, recovery_enabled: bool) -> bool {
@@ -104,20 +226,34 @@ pub(crate) fn connect_failure_hint(base_url: &str) -> String {
     hint
 }
 
+/// Wenlan was left off on purpose or never set up, so nothing was started.
+/// Its sentence names the command that starts it.
+#[derive(Debug)]
+pub(crate) struct NotStarted(&'static str);
+
+impl std::fmt::Display for NotStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NotStarted {}
+
 pub(crate) async fn recover(base_url: &str) -> Result<()> {
     if !is_local_daemon_url(base_url) {
         anyhow::bail!("recovery is only supported for a loopback daemon");
     }
     if service::autostart_off_marker_exists() {
-        anyhow::bail!(
-            "Wenlan was switched off with `wenlan stop` — run `wenlan open` to turn it back on"
-        );
+        return Err(NotStarted(
+            "Wenlan was switched off with `wenlan stop` — run `wenlan open` to turn it back on",
+        )
+        .into());
     }
     // Says so when the service is there but cannot be reached from here.
     #[cfg(target_os = "linux")]
     service::no_service_manager()?;
     if !service::registered() {
-        anyhow::bail!(NO_SERVICE_HINT);
+        return Err(NotStarted(NO_SERVICE_HINT).into());
     }
 
     eprintln!(
@@ -277,6 +413,16 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.contains("Wenlan is not running"), "{shown}");
+    }
+
+    #[test]
+    fn ux_cli_4_a_file_that_does_not_fit_names_the_full_disk() {
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let error = anyhow::Error::from(wenlan_core::WenlanError::from(full)).context("saving");
+        assert_eq!(
+            super::display_error_at(&error, LOCAL),
+            wenlan_types::responses::DISK_FULL
+        );
     }
 
     #[test]

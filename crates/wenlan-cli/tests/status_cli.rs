@@ -10,7 +10,9 @@ const HEALTH: &str = r#"{"status":"ok","db_initialized":true,"version":"9.9.9"}"
 
 fn status(routes: Vec<(&'static str, String)>) -> Value {
     let (base, _requests) = spawn_stub(routes);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wenlan"))
+    // Found at run time: the Mac tests run on another machine than the build.
+    let out = assert_cmd::Command::cargo_bin("wenlan")
+        .unwrap()
         .args(["--format", "json", "status"])
         .env("WENLAN_HOST", base)
         .env("WENLAN_NO_AUTOSTART", "1")
@@ -34,7 +36,10 @@ fn json_status_lists_what_waits_and_says_when_it_could_not_check() {
     assert_eq!(held["waiting"][0]["folder"], "/v");
 
     // An older daemon has no such routes: nothing waits, and no failure.
+    // A missing route is asked about once more: is this Wenlan at all?
     let older = status(vec![
+        ("GET /api/health", HEALTH.into()),
+        ("GET /api/health", HEALTH.into()),
         ("GET /api/health", HEALTH.into()),
         (
             "GET /api/linked-vaults",

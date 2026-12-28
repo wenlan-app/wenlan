@@ -17,7 +17,7 @@ use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -32,7 +32,7 @@ use wenlan_types::page_files::{
 const BLOCK: u64 = 64 * 1024;
 const SAMPLE_BLOCKS: u64 = 64;
 /// Files of one folder that are remembered, so a folder of frames cannot fill the
-/// library. A change to a file past these is not noticed.
+/// library. A change to a file past these is not noticed, and the card says so.
 const FOLDER_ENTRIES: usize = 5_000;
 /// How long one page's files may take before they read as not looked at.
 const LOOK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -74,7 +74,14 @@ pub enum Seen {
     },
     /// Name and size of everything directly in the folder. Files added later
     /// are not a change to what the card describes.
-    Folder { entries: Vec<(String, u64)> },
+    Folder {
+        entries: Vec<(String, u64)>,
+        /// When each entry was last changed, in the same order: a file replaced
+        /// by one of the same size shows only here. Empty in a row from before
+        /// dates were kept, until the next look.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dates: Vec<i64>,
+    },
 }
 
 fn on_disk(path: &str) -> Option<PathBuf> {
@@ -527,7 +534,7 @@ fn mtime_ns(metadata: &std::fs::Metadata) -> i64 {
 
 fn see(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<Seen> {
     if metadata.is_dir() {
-        let mut entries = Vec::new();
+        let mut found = Vec::new();
         for entry in std::fs::read_dir(path)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -535,13 +542,16 @@ fn see(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<Seen> {
                 continue;
             }
             // Follows a link, like the file the person sees in the folder.
-            let len = std::fs::metadata(entry.path())
-                .map(|found| if found.is_file() { found.len() } else { 0 })
-                .unwrap_or(0);
-            entries.push((name, len));
+            // A folder's own date changes with what is in it, which is not followed.
+            let (len, date) = std::fs::metadata(entry.path())
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .map_or((0, 0), |file| (file.len(), mtime_ns(&file)));
+            found.push(((name, len), date));
         }
-        entries.sort();
-        return Ok(Seen::Folder { entries });
+        found.sort();
+        let (entries, dates) = found.into_iter().unzip();
+        return Ok(Seen::Folder { entries, dates });
     }
     if !metadata.is_file() {
         return Err(std::io::Error::from(ErrorKind::Unsupported));
@@ -562,8 +572,9 @@ impl Seen {
     /// What is kept: the first files of a very big folder. They are compared with
     /// all that is there, so files added later do not push one out of sight.
     fn without_excess(mut self) -> Self {
-        if let Self::Folder { entries } = &mut self {
+        if let Self::Folder { entries, dates } = &mut self {
             entries.truncate(FOLDER_ENTRIES);
+            dates.truncate(FOLDER_ENTRIES);
         }
         self
     }
@@ -573,6 +584,8 @@ struct Look {
     state: PageFileState,
     changed_files: Vec<String>,
     new_files: Vec<String>,
+    /// How many files of a very big folder are past those that are followed.
+    not_checked: usize,
     /// What to remember instead of what was remembered.
     remember: Option<Seen>,
 }
@@ -583,6 +596,7 @@ impl Look {
             state,
             changed_files: Vec::new(),
             new_files: Vec::new(),
+            not_checked: 0,
             remember: None,
         }
     }
@@ -619,6 +633,10 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
     };
     match (before, &now) {
         (None, _) => Look {
+            not_checked: match &now {
+                Seen::Folder { entries, .. } => entries.len().saturating_sub(FOLDER_ENTRIES),
+                Seen::File { .. } => 0,
+            },
             remember: Some(now.without_excess()),
             ..Look::just(PageFileState::Ok)
         },
@@ -636,7 +654,18 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
                 ..Look::just(PageFileState::Ok)
             }
         }
-        (Some(Seen::Folder { entries: then }), Seen::Folder { entries: is }) => {
+        (
+            Some(Seen::Folder {
+                entries: then,
+                dates: then_dates,
+            }),
+            Seen::Folder {
+                entries: is,
+                dates: is_dates,
+            },
+        ) => {
+            let is_now: HashMap<&(String, u64), i64> =
+                is.iter().zip(is_dates.iter().copied()).collect();
             let known: HashSet<&String> = then.iter().map(|(name, _)| name).collect();
             // Of a very big folder only the first files were remembered.
             let new_files = if then.len() < FOLDER_ENTRIES {
@@ -649,13 +678,26 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
             } else {
                 Vec::new()
             };
-            let is: HashSet<&(String, u64)> = is.iter().collect();
             let changed: Vec<String> = then
                 .iter()
-                .filter(|entry| !is.contains(entry))
-                .map(|(name, _)| name.clone())
+                .enumerate()
+                .filter(|(at, entry)| match is_now.get(entry) {
+                    Some(date) => then_dates.get(*at).is_some_and(|then| then != date),
+                    None => true,
+                })
+                .map(|(_, (name, _))| name.clone())
                 .collect();
+            let not_checked = if is.len() <= FOLDER_ENTRIES {
+                0
+            } else {
+                is.iter().filter(|(name, _)| !known.contains(name)).count()
+            };
+            let dates_missing = then_dates.is_empty() && !then.is_empty();
             Look {
+                remember: (changed.is_empty() && dates_missing).then(|| Seen::Folder {
+                    entries: then.clone(),
+                    dates: then.iter().map(|entry| is_now[entry]).collect(),
+                }),
                 state: if changed.is_empty() {
                     PageFileState::Ok
                 } else {
@@ -663,7 +705,7 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
                 },
                 changed_files: changed,
                 new_files,
-                remember: None,
+                not_checked,
             }
         }
         _ => Look::just(PageFileState::Changed),
@@ -770,6 +812,7 @@ pub async fn look_at_page_files(
             also_in: Vec::new(),
             dropped: file.dropped,
             said: file.said,
+            not_checked: look.not_checked,
         });
     }
     Ok(files)
@@ -801,6 +844,7 @@ pub async fn settle_page_file(
         also_in: Vec::new(),
         dropped: file.dropped.clone(),
         said: file.said.clone(),
+        not_checked: 0,
     };
     if action == PageFileAction::Stop {
         db.stop_page_file(page_id, path).await?;
@@ -854,10 +898,10 @@ fn is_same(path: &Path, metadata: &std::fs::Metadata, seen: &Seen) -> bool {
                 && digest(path, *len).is_ok_and(|now| now == *then)
         }
         Seen::File { .. } => false,
-        Seen::Folder { entries } => {
+        Seen::Folder { entries, .. } => {
             metadata.is_dir()
                 && !entries.is_empty()
-                && matches!(see(path, metadata), Ok(Seen::Folder { entries: now })
+                && matches!(see(path, metadata), Ok(Seen::Folder { entries: now, .. })
                     if entries.iter().all(|entry| now.binary_search(entry).is_ok()))
         }
     }

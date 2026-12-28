@@ -2019,6 +2019,14 @@ Options:
 
 - `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder). Pass --space to put the pages in one Space. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
 
+#### `wenlan sources list`
+
+The folders and files Wenlan reads, and what is wrong with one it cannot.
+
+```text
+wenlan sources list [OPTIONS]
+```
+
 #### `wenlan sources remove`
 
 Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.

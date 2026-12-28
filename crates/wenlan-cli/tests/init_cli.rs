@@ -85,6 +85,11 @@ fn binding(space: &str, repo_root: &Path) -> String {
 /// none and answers "no such route".
 const STATUS_CALL: (&str, String) = ("(health or Steep)", String::new());
 
+fn health_call() -> (&'static str, String) {
+    let health = json!({"status": "ok", "db_initialized": true, "version": "9.9.9"});
+    ("GET /api/health", health.to_string())
+}
+
 /// The repository's top level as `wenlan` reads it.
 fn top(repo: &Path) -> PathBuf {
     std::fs::canonicalize(repo).expect("canonical repo path")
@@ -311,6 +316,7 @@ fn ux_cli_4_init_outside_a_repository_names_the_command_that_fits() {
 fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
+        health_call(),
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
@@ -335,6 +341,7 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
 fn status_in_a_repository_wenlan_does_not_know_names_init() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
+        health_call(),
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,

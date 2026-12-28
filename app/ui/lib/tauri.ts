@@ -4830,6 +4830,8 @@ export interface PageFile {
   dropped?: { reason: string; picked?: string; on?: PageFileUse };
   /** What this page says came of it. */
   said?: string;
+  /** How many files of a very big folder are not followed. */
+  not_checked?: number;
 }
 
 export async function listPageFiles(pageId: string): Promise<PageFile[]> {

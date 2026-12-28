@@ -39,6 +39,7 @@ pub mod db;
 pub mod decay;
 mod derived_artifact_state;
 pub mod diagrams;
+pub mod disk;
 pub mod document_enrichment;
 #[cfg(test)]
 mod drift_guard;
@@ -77,6 +78,7 @@ pub mod onboarding;
 pub mod origin;
 mod page_addition;
 pub mod page_body;
+mod page_catch_up;
 pub mod page_check;
 pub mod page_files;
 pub mod page_history;
