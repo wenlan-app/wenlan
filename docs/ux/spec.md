@@ -3140,7 +3140,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   character, and no longer than one rule line), no other tool changed the
   same lines, and the file holds no key; a line of prose is a fact, not a
   rule, and is not spread. A deletion, or an edit to a shared line, still asks
-  once whether to use it in all tools or only that tool. When Wenlan cannot
+  once whether to use it in all tools or only that tool, and either answer
+  leaves later rule changes working. When Wenlan cannot
   tell where lines came from, competing edits wait for `wenlan rules review`;
   a replacement stays with its tool while waiting for the same scope answer.
   A tool whose rules file has an edit waiting for review is never written, so
@@ -3155,6 +3156,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Tests: `ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo`,
   `ux_skill_10_only_a_plain_added_list_line_is_shared_without_a_card`,
   `ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo`,
+  `ux_skill_10_a_reworded_rule_used_in_all_tools_does_not_block_later_rules`,
   `ux_skill_10_a_tool_with_an_edit_waiting_is_named_not_claimed`,
   `ux_skill_10_shared_lines_name_the_tools_that_were_skipped`,
   and the
