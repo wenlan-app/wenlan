@@ -1737,14 +1737,17 @@ pub struct LinkedVaultEntry {
     /// Notes whose pages are gone, kept in the vault for the same reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_notes: Option<KeptNotes>,
+    /// Notes Git left a conflict in, which wait until the person settles it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicts: Option<KeptNotes>,
 }
 
-/// Notes a linked vault keeps on one side after many went from the other.
+/// Notes of a linked vault that wait for the person.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct KeptNotes {
     /// Paths in the vault.
     pub notes: Vec<String>,
-    /// When the latest of them went, in seconds since the epoch.
+    /// When the latest of them began to wait, in seconds since the epoch.
     pub since: u64,
 }
 
