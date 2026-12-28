@@ -107,6 +107,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   deleted account again when it does. Sign it out first.
 - Two computers with the same copied data folder count as one in the account:
   removing it signs out only the one that signed in last.
+- A notes folder on another branch of a library's repository is refused only where
+  that library is on this computer. Elsewhere each keeps to its own branch.
 - The library is kept in a repository with another name only from the terminal.
   Until the account's service is live, such a computer that signs out and in
   again must name it there once more; Settings offers `alex/wenlan`.

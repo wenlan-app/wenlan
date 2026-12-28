@@ -237,8 +237,13 @@ pub(crate) async fn look_in_turn(
         may_delete,
         ..folder
     };
+    let holds_the_library = folder.holds == Holds::Notes
+        && crate::github_library_routes::connected()
+            .is_some_and(|(_, library)| library.eq_ignore_ascii_case(&folder.repository));
     let sign_in = shared.read().await.github_sign_in.clone();
     let pass = match sign_in {
+        // Also before GitHub shows that it does, and whatever the branch.
+        _ if holds_the_library => Pass::Stopped(FolderSyncProblem::HoldsLibrary),
         Some(sign_in) if folder.holds == Holds::Library => {
             let root = wenlan_core::config::data_root();
             library::sync(&root, &folder.repository, may_delete, which, &sign_in).await
