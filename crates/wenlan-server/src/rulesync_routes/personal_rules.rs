@@ -218,7 +218,7 @@ fn canonical_layer(layer: PersonalRuleLayer) -> Result<PersonalRuleLayer> {
             let is = |name: &str| wenlan_types::personal_rules::tool_name_key(name) == alias;
             is(target.id) || is(target.agent) || is(target.tool.display_name())
         })
-        .context("Unknown AI tool.")?;
+        .context(refusal::UNKNOWN_TOOL)?;
     Ok(PersonalRuleLayer::Tool {
         tool: target.id.to_owned(),
     })
@@ -314,7 +314,7 @@ fn show_layer_text(
     let text = match layer {
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => {
-            ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
+            ensure!(personal_target(tool).is_some(), refusal::UNKNOWN_TOOL);
             if !for_history && master.kept_own_rule_files.contains(tool) {
                 let name =
                     personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
@@ -2467,8 +2467,13 @@ fn perform_bring_in_undo(
     Ok(applied)
 }
 
+/// The plan is not held any more. Which of these happened is not kept.
+const PLAN_GONE: &str =
+    "This change is no longer waiting: it was already answered, replaced, out of date or expired. \
+     If it is still needed, propose it again.";
+
 fn fresh_plan_id(id: &str) -> Result<Uuid> {
-    Uuid::parse_str(id).context("This plan has expired. Propose the change again.")
+    Uuid::parse_str(id).context(PLAN_GONE)
 }
 
 fn load_plans(setup: &Setup) -> Result<(BTreeMap<String, HeldPlan>, Snapshot)> {
@@ -2613,10 +2618,7 @@ fn find_plan(setup: &Setup, id: &str, consume: bool) -> Result<HeldPlan> {
     let id = fresh_plan_id(id)?.simple().to_string();
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    let held = plans
-        .get(&id)
-        .cloned()
-        .context("This plan has expired. Propose the change again.")?;
+    let held = plans.get(&id).cloned().context(PLAN_GONE)?;
     if consume {
         plans.remove(&id);
         save_plans(setup, &plans, &seen)?;
@@ -2630,9 +2632,7 @@ fn consume_applied(setup: &Setup, id: &str) -> Result<()> {
     let id = fresh_plan_id(id)?.simple().to_string();
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    let held = plans
-        .remove(&id)
-        .context("This plan has expired. Propose the change again.")?;
+    let held = plans.remove(&id).context(PLAN_GONE)?;
     if let Some(pages) = held.pages.as_ref().filter(|pages| is_offer(pages)) {
         drop_offers_like(&mut plans, pages, None);
     }
