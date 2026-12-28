@@ -113,14 +113,15 @@ fn holds(text: &str, piece: &str) -> bool {
     })
 }
 
-/// The rows of `table` that hold each piece of `words`, and how many pieces
-/// no row holds: two characters across the border of two words are often no
-/// word, so those don't count against a row.
+/// The rows of `table` that hold each piece of `words`. A word no row holds
+/// counts against the rows that lack it, as in [`rank_hits`]. Every second
+/// pair of a run lies across the border of two words and is often no word, so
+/// of the pairs no row holds only half are kept.
 async fn rows_holding(
     conn: &libsql::Connection,
     table: SearchedTable,
     words: &[UnspacedWord],
-) -> Result<(Vec<Vec<(i64, f64)>>, usize), libsql::Error> {
+) -> Result<Vec<Vec<(i64, f64)>>, libsql::Error> {
     let pieces: Vec<&str> = words
         .iter()
         .flat_map(|word| word.pieces.iter().map(String::as_str))
@@ -143,21 +144,21 @@ async fn rows_holding(
             }
         }
     }
-    // An older row still holds the word when it stands alone in it.
-    let mut first = 0;
+    let mut matches = Vec::new();
     for word in words {
-        let found = &mut found[first..first + word.pieces.len()];
-        first += word.pieces.len();
+        let mut held: Vec<_> = found.drain(..word.pieces.len()).collect();
+        // An older row still holds the word when it stands alone in it.
         for (rowid, bm25) in rows_matching(conn, table, &format!("\"{}\"", word.whole)).await? {
             if rowid < oldest {
-                found.iter_mut().for_each(|rows| rows.push((rowid, bm25)));
+                held.iter_mut().for_each(|rows| rows.push((rowid, bm25)));
             }
         }
+        held.retain(|rows| !rows.is_empty());
+        let nowhere = word.pieces.len() - held.len();
+        held.resize(held.len() + nowhere.div_ceil(2), Vec::new());
+        matches.extend(held);
     }
-    let looked_for = found.len();
-    found.retain(|rows| !rows.is_empty());
-    let nowhere = looked_for - found.len();
-    Ok((found, nowhere))
+    Ok(matches)
 }
 
 /// The rows of `table` whose word index matches `term`, with their bm25.
@@ -300,14 +301,10 @@ async fn word_hits(
     for term in terms {
         matches_by_word.push(rows_matching(conn, table, &term).await.map_err(failed)?);
     }
-    let mut nowhere = 0;
     if !unspaced.is_empty() {
-        let (matches, missing) = rows_holding(conn, table, &unspaced).await.map_err(failed)?;
-        matches_by_word.extend(matches);
-        nowhere = missing;
+        matches_by_word.extend(rows_holding(conn, table, &unspaced).await.map_err(failed)?);
     }
-    let words = matches_by_word.len() + nowhere;
-    Ok((rank_hits(total, &matches_by_word), words))
+    Ok((rank_hits(total, &matches_by_word), matches_by_word.len()))
 }
 
 #[cfg(test)]
