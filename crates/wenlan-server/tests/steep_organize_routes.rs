@@ -224,6 +224,7 @@ async fn a_group_named_after_an_existing_page_attaches_to_it() {
     let existing = claim.existing_page.expect("the topic names the page");
     assert_eq!(existing.page_id, page.id);
     assert!(claim.note.contains("\"attach\""), "{}", claim.note);
+    assert!(!claim.note.contains("\"write\""), "{}", claim.note);
 
     let (status, body) = send(
         &app,

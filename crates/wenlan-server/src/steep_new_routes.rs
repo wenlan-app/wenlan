@@ -58,10 +58,12 @@ pub const LINK_TARGETS_NOTE: &str = "Where the note talks about one of the pages
 link_targets, link it once as [[Title]], with the title exactly as given. Link no other \
 titles.";
 
-/// Added to the note when a page on the subject already exists.
+/// The whole note when a page on the subject already exists: told to write a
+/// page as well, a caller could make a second one.
 pub const EXISTING_PAGE_NOTE: &str = "A page on this subject already exists: existing_page. \
 Do not write a second page. Commit with action \"attach\" and the token: the sources go \
-into that page, which then waits to be rewritten with all its sources.";
+into that page, which then waits to be rewritten with all its sources. If the \
+sources do not belong on that page, commit with action \"release\" instead.";
 
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids. One item under 800 characters makes no page by itself: claim it with others, or under the title in page_titles it belongs to. When nothing fits, stop here.";
@@ -205,13 +207,13 @@ pub async fn handle_steep_new_claim(
     )
     .await
     .map_err(steep_error)?;
-    let mut note = NEW_PAGE_NOTE.to_string();
-    if !claim.link_targets.is_empty() {
-        note = format!("{note} {LINK_TARGETS_NOTE}");
-    }
-    if claim.existing_page.is_some() {
-        note = format!("{EXISTING_PAGE_NOTE} {note}");
-    }
+    let note = if claim.existing_page.is_some() {
+        EXISTING_PAGE_NOTE.to_string()
+    } else if claim.link_targets.is_empty() {
+        NEW_PAGE_NOTE.to_string()
+    } else {
+        format!("{NEW_PAGE_NOTE} {LINK_TARGETS_NOTE}")
+    };
     let warnings = claim.thin_group.then(|| {
         format!(
             "Thin group: only {} sources were claimed while plenty of material is still waiting. Continue if they form a real topic; otherwise release and regroup.",
