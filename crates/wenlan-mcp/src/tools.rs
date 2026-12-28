@@ -19628,6 +19628,7 @@ mod tests {
         let list = wenlan_types::SteepNewListResponse {
             items,
             total: 9_850,
+            all_left: false,
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,
