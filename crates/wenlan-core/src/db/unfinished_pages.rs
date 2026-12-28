@@ -87,13 +87,22 @@ const COMPARED_CHARS: usize = 20_000;
 /// English; they part the words that say what it is about.
 const FUNCTION_CHARS: &str = "的了是在和與与要有沒没嗎吗呢吧啊我你您他她它們们這这那哪什麼么怎誰谁不也都就把被給给從从到對对說说寫写";
 
+/// Words of asking, which search's own list of common words keeps.
+const ASKING_WORDS: &[&str] = &[
+    "i", "me", "my", "we", "us", "our", "you", "your", "can", "could", "should", "would", "about",
+    "please", "tell", "show",
+];
+
 /// The parts of a text that say what it is about: words without the common
 /// ones and, where words have no space between them, each pair of characters.
 fn pieces(text: &str) -> Vec<String> {
     let mut pieces = Vec::new();
     let text = text.to_lowercase();
     for word in text.split(|c: char| !c.is_alphanumeric() || FUNCTION_CHARS.contains(c)) {
-        if word.is_empty() || crate::retrieval::fts_query::stopwords().contains(word) {
+        if word.is_empty()
+            || ASKING_WORDS.contains(&word)
+            || crate::retrieval::fts_query::stopwords().contains(word)
+        {
             continue;
         }
         let chars: Vec<char> = word.chars().collect();
@@ -114,7 +123,8 @@ fn unspaced(text: &str) -> bool {
 /// The same word, or one that begins the other ("counter", "counters"). Short
 /// words count only whole: "car" is not "care".
 fn same_word(a: &str, b: &str) -> bool {
-    a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
+    let shorter = a.chars().count().min(b.chars().count());
+    a == b || (shorter >= 4 && (a.starts_with(b) || b.starts_with(a)))
 }
 
 /// Whether a draft is what `query` asks about: the query names its title, or
@@ -133,7 +143,7 @@ fn fits_query(query: &str, title: &str, content: &str) -> bool {
     let start: String = content.chars().take(COMPARED_CHARS).collect();
     let page = format!("{title}\n{start}").to_lowercase();
     let on_page = pieces(&page);
-    let found = asked
+    let found: Vec<&String> = asked
         .iter()
         .filter(|asked| {
             if unspaced(asked) {
@@ -142,12 +152,15 @@ fn fits_query(query: &str, title: &str, content: &str) -> bool {
                 on_page.iter().any(|word| same_word(asked, word))
             }
         })
-        .count();
-    // Pairs of characters also fall across two words, so fewer of them match.
+        .collect();
     if asked.iter().any(|piece| unspaced(piece)) {
-        found * 2 >= asked.len()
+        // Pairs of characters also fall across two words, so fewer of them
+        // match. One common word, or one character, is no topic by itself.
+        found.len() * 2 >= asked.len()
+            && found.len() >= asked.len().min(2)
+            && found.iter().any(|piece| piece.chars().count() > 1)
     } else {
-        found * 3 >= asked.len() * 2
+        found.len() * 3 >= asked.len() * 2
     }
 }
 
@@ -182,6 +195,12 @@ mod tests {
         // A one-word title is no name, but it is found by that word alone.
         assert!(!fits_query("the auth plan for the API", "Plan", "Buy milk"));
         assert!(fits_query("plan", "Plan", "Buy milk"));
+        // The words of asking are no topic.
+        let mine = "can you check my notes about the API";
+        assert!(!fits_query(mine, "My notes", "Buy milk"));
+        let roses = "I decided on roses, and wrote about them";
+        assert!(!fits_query("what did I decide about pricing", "", roses));
+        assert!(fits_query("tell me about roses", "", roses));
     }
 
     #[test]
@@ -198,6 +217,16 @@ mod tests {
         for query in ["花園", "花園要漆什麼顏色", "這是什麼", "下週的旅行安排"]
         {
             assert!(!fits_query(query, "廚房計畫", body), "{query}");
+        }
+        let diary = "今天很累，因為工作沒做完，下次早點來。";
+        for query in [
+            "怎麼做",
+            "這是為什麼",
+            "為什麼壞了",
+            "今天的天氣",
+            "今天有什麼會議",
+        ] {
+            assert!(!fits_query(query, "日記", diary), "{query}");
         }
     }
 
