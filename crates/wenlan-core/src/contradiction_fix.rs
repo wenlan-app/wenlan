@@ -1333,9 +1333,18 @@ async fn change_in_place(
     if !sources.iter().any(|id| id == memory_id) {
         sources.push(memory_id.to_string());
     }
-    let (content, citations) =
-        crate::sentences::body_with_replaced_sentence(&current, hash, text, &sources, memory_id)
-            .map_err(|e| e.to_string())?;
+    let replaced: Vec<String> = db
+        .walk_supersede_chain(memory_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|entry| entry.source_id)
+        .filter(|id| id != memory_id)
+        .collect();
+    let (content, citations) = crate::sentences::body_with_replaced_sentence(
+        &current, hash, text, &sources, memory_id, &replaced,
+    )
+    .map_err(|e| e.to_string())?;
     // Boxed: a page write is deep, and the refresh that gets here is too. On a
     // worker thread's 2 MB stack a debug build ran out.
     let result = Box::pin(crate::post_write::update_page(
