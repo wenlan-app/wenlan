@@ -141,6 +141,9 @@ LINES = [
     {"id": "team-page", "promise": "team-brain",
      "text": "A teammate's AI tool finds a page you shared.",
      "checks": [], "why": "No check yet."},
+    {"id": "opens-again", "promise": "your-library",
+     "text": "Your library opens again after a restart, also when the search model could not load.",
+     "checks": ["opens_again"]},
     {"id": "ways-out", "promise": "your-library",
      "text": "Nothing leaves the computer except in the ways the privacy page lists.",
      "checks": [], "why": "No check yet."},
@@ -935,7 +938,7 @@ def web_recent_all(s):
                                                       or "no probe pages were opened"), []
     if not recent.get("found"):
         return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
-    proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
+    proof = ["%d probe pages opened and closed again; Recent shows %d of the last three" % (recent["opened"], recent["shown"])]
     due = min(recent["opened"], RECENT_LISTED)
     if recent["shown"] < due:
         return NOT_YET, "Recent shows %d of the last %d pages opened." % (recent["shown"], due), proof
@@ -1269,6 +1272,77 @@ def wait_until(check, seconds=180):
         time.sleep(5)
         got = check()
     return got
+
+
+def opens_again(s):
+    """An install without its search model (offline, or still downloading) saves something with
+    a name in it and stops; the library must open at the next start, with the memory in it."""
+    folder, env_file = s.no_model, os.path.join(s.no_model or "", "scratch.env")
+    if not folder:
+        return UNCHECKED, "Not tried: there is no setup without a search model here.", []
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real-data-daemon.sh")
+    env = dict(os.environ, WENLAN_BIN_DIR=s.env["WENLAN_BIN"])
+    port = str(int(s.env["WENLAN_PORT"]) + 4)
+    log = os.path.join(folder, "opens-again.log")
+
+    def said(start):
+        with open(log, errors="replace") as f:
+            f.seek(start)
+            return f.read()
+
+    def stop(daemon):
+        if daemon.poll() is None:
+            daemon.terminate()  # the script stops its daemon before it ends
+        daemon.wait(timeout=60)
+
+    def start():
+        """The daemon script once its daemon answers, else what it said when it gave up."""
+        with open(log, "a") as f:
+            at = f.tell()
+            daemon = subprocess.Popen(["bash", script, folder, "--port", port], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        end = time.time() + 300
+        while "ready: kill" not in said(at):
+            if daemon.poll() is not None or time.time() > end:
+                stop(daemon)
+                return None, " ".join(said(at).split())
+            time.sleep(1)
+        return daemon, ""
+
+    daemon, why = start()
+    if not daemon:
+        return UNCHECKED, "Not tried: the setup without a search model did not start.", [why[-300:]]
+    try:
+        mine = Setup(env_file)
+        if mine.search_by_meaning():
+            return UNCHECKED, "Not tried: the search model loaded, so this was no install without one.", []
+        body = {"content": "Probe Orchard uses blue signs.", "memory_type": "fact",
+                "entity": "Probe Orchard", "entity_type": "project", "source_agent": "claude-code"}
+        request = urllib.request.Request(mine.env["WENLAN_HOST"] + "/api/memory/store", json.dumps(body).encode(),
+                                         {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=60) as got:
+            memory = json.load(got)["source_id"]
+        # The name is linked in the background after the save.
+        named = wait_until(lambda: "Probe Orchard" in json.dumps(mine.cli_json("entities", "list")[0]), 60)
+    finally:
+        stop(daemon)
+    if not named:
+        return UNCHECKED, "Not tried: the project's name was not saved with the memory.", []
+    proof = ["without a search model: saved \"%s\" about the project Probe Orchard, stopped Wenlan" % body["content"]]
+    daemon, why = start()
+    if not daemon and "daemon exited during start" not in why:  # a taken port, say, or a slow computer
+        return UNCHECKED, "Not tried: the setup could not be started a second time.", proof + [why[-300:]]
+    if not daemon:
+        return NOT_YET, ("After something with a name was saved without the search model, "
+                         "the library did not open again."), proof + ["started again: " + why[-300:]]
+    try:
+        kept = mine.holds(memory)
+    finally:
+        stop(daemon)
+    proof.append("started again: it opened, and the memory is %s" % ("there" if kept else "gone"))
+    if not kept:
+        return NOT_YET, "The library opened again, but what was saved without the search model is gone.", proof
+    return TRUE, "The library opened again after something was saved without the search model.", proof
 
 
 TEAM_HEADING = "%s team guard" % PROBE
@@ -2114,12 +2188,12 @@ JOURNEYS = {
     "memory_private": memory_private, "confirm_in_tool": confirm_in_tool,
     "team_reach": team_reach, "team_lock": team_lock,
     "first_day": first_day, "real_answers": real_answers, "weak_source": weak_source, "page_catches_up": page_catches_up, "background_page": background_page,
-    "page_back": page_back,
+    "page_back": page_back, "opens_again": opens_again,
 }
 # Only on a fresh setup with a scratch teammate: a copy of a real setup never gets a team.
 TEAM_ONLY = ("team_reach", "team_lock")
 # Tried on one setup only: a new install, or the copy the questions belong to.
-ONE_SETUP = {"first_day": "fresh", "background_page": "fresh", "real_answers": "your-setup"}
+ONE_SETUP = {"first_day": "fresh", "opens_again": "fresh", "background_page": "fresh", "real_answers": "your-setup"}
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
@@ -2139,7 +2213,7 @@ def links_outside(home, root):
 RUN_ORDER = ["need_you", "first_day", "real_answers", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "team_reach", "team_lock", "background_page"]
+             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "opens_again", "team_reach", "team_lock", "background_page"]
 
 
 def run(args):
@@ -2147,6 +2221,7 @@ def run(args):
     s.web_from = args.web_from
     s.questions = args.questions
     s.setup_name = args.setup
+    s.no_model = args.no_model
     s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     # A second scratch setup on a scratch team this setup hosts (fresh runs only).
     s.member_expected = bool(args.member_env)
@@ -2272,33 +2347,56 @@ def got_worse(runs, out):
     return lines_of(worse)
 
 
-def since_release(runs, expected, before, nights):
+def tried(runs, setup):
+    """One setup's results, or None when nothing could be tried there."""
+    for r in runs:
+        if r["setup"] == setup and any(j["status"] != UNCHECKED for j in r["journeys"].values()):
+            return r["journeys"]
+    return None
+
+
+def since_release(runs, expected, before, nights, same=None):
     """What stops a release (docs/RELEASING.md, "The release stop"): the lines of a promise
     that got worse than the last release, and those whose check has no result now or nothing
     to compare a flawed one with. `before` holds the last release's own runs of these same
-    checks; a setup it could not run (an old build cannot open a newer library) goes by the
-    posted `nights` before it. A line with no check never stops one."""
+    checks. A setup it could not run (an old build cannot open a newer library) goes by `same`
+    (its runs, this build's runs) on one older library that both open, so that a change in the
+    library is not taken for a worse build; without them, by the posted `nights` before it.
+    A line with no check never stops one."""
     now = {r["setup"]: r["journeys"] for r in runs}
     then = {r["setup"]: r["journeys"] for r in before
             if any(j["status"] != UNCHECKED for j in r["journeys"].values())}
+    private = {c for x in LINES if x["id"] in PRIVATE for c in x["checks"]}
     worse, not_run = set(), set()
     for setup in expected:
-        old = then.get(setup) or nights.get(setup, {})
+        old, new = then.get(setup), now.get(setup, {})
+        older = not old and same and tried(same[0], setup)
+        if older:  # a build that could not open that library either has no results: never a pass
+            old, new = older, tried(same[1], setup) or {}
+        old = old or nights.get(setup, {})
         for c in {c for x in LINES for c in x["checks"]}:
             if ONE_SETUP.get(c, setup) != setup or (c in TEAM_ONLY and setup != "fresh"):
                 continue
             j = now.get(setup, {}).get(c)
             if j and was_busy(c, j):
                 continue
-            b = old.get(c)
+            b, night = old.get(c), nights.get(setup, {}).get(c)
             if not j or j["status"] == UNCHECKED:
                 # A setup may lack what a check needs (two AI tools, say): then the last
                 # release has no result there either, and the other setup's one counts.
-                tried = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
-                if (b and b["status"] != UNCHECKED) or not tried:
+                elsewhere = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
+                if (b and b["status"] != UNCHECKED) or (older and night) or not elsewhere:
                     not_run.add(c)
             elif b and b["status"] != UNCHECKED:
-                if fell(b, j):
+                n = new.get(c)
+                if not n or n["status"] == UNCHECKED:
+                    not_run.add(c)
+                elif fell(b, n):
+                    worse.add(c)
+                # Today's library is excused only for a flaw this build shows on the older one
+                # too, and never when something private got out.
+                elif older and (fell(b, j) or night and fell(night, j) if c in private
+                                else fell(n, j) and fell(night or b, j)):
                     worse.add(c)
             elif j["status"] != TRUE:
                 not_run.add(c)
@@ -2433,7 +2531,9 @@ def page(args):
     release = None
     if args.since:
         green, text = release_mark(*since_release(runs, expected, runs_in(args.before),
-                                                  past_nights(args.out, args.since_time)[0]), args.since,
+                                                  past_nights(args.out, args.since_time)[0],
+                                                  [runs_in(x) for x in args.same_library] if args.same_library else None),
+                                   args.since,
                                    screens_seen(runs))
         release = {"green": green, "text": text}
         md += ["", "Next release: %s." % text]
@@ -2543,6 +2643,7 @@ def main(argv=None):
     r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
     r.add_argument("--out", required=True)
     r.add_argument("--member-env", help="a second scratch setup's scratch.env: it joins a scratch team this setup starts")
+    r.add_argument("--no-model", help="a sealed scratch setup without a search model, for opens_again")
     r.add_argument("--questions", help="a private JSON list of {question, expect: [ids]} for real_answers")
     r.add_argument("--web-from", help="a checkout whose node_modules holds Playwright, for the web_* journeys")
     p = sub.add_parser("page")
@@ -2552,6 +2653,8 @@ def main(argv=None):
     p.add_argument("--date")
     p.add_argument("--since", help="the last release, e.g. v0.0.0: also says whether the next one may go out")
     p.add_argument("--before", help="with --since: the results of this check on that release's own build")
+    p.add_argument("--same-library", nargs=2, metavar=("OLD", "NEW"),
+                   help="with --since: both builds' results on one older library, when that release cannot open today's")
     p.add_argument("--since-time", help="with --since: when it was made, as results folders are named")
     j = sub.add_parser("judge")
     j.add_argument("--out", required=True)

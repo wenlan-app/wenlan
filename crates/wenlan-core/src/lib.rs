@@ -80,6 +80,7 @@ pub mod onboarding;
 pub mod origin;
 mod page_addition;
 pub mod page_body;
+mod page_catch_up;
 pub mod page_check;
 pub mod page_files;
 pub mod page_history;

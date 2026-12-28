@@ -24901,7 +24901,8 @@ impl MemoryDB {
     /// Dual-write (M2 PR-1) for a `pages.citations` blob write: reasserts
     /// one `cites` edge per citation in the new blob, mirroring
     /// `backfill_edges_from_page_citations`'s classification exactly, and
-    /// retracts a citation dropped from the blob.
+    /// retracts a citation dropped from the blob. One still in it, but marked
+    /// historical because its memory is in another Space, keeps its edge.
     ///
     /// G6 Stage 2 PR 2b (item 4): the D7 refcount check that used to gate
     /// this retraction on whether `page_sources`/`page_evidence` still
@@ -24950,6 +24951,16 @@ impl MemoryDB {
             .iter()
             .filter(|c| !new_keys.contains(&(c.source_kind.as_str(), c.locator.as_str())))
         {
+            // Still cited, only not one this page's readers can open: a memory
+            // of another Space. It stays one of the page's sources, or the next
+            // write would leave it out for good.
+            if citations.iter().any(|kept| kept.locator == dropped.locator)
+                && Self::resolve_memory_space(conn, &dropped.locator)
+                    .await?
+                    .is_some_and(|other| other != space)
+            {
+                continue;
+            }
             let dst_kind = if dropped.source_kind == "memory" {
                 "memory"
             } else {
@@ -62216,13 +62227,15 @@ impl MemoryDB {
 
             // G6 Stage 2 PR 2b: recomputed from `edges` -- the frozen
             // `page_sources` table can no longer be trusted to reflect a fresh
-            // link.
+            // link. A file's edge is `external`, as the page's code locations
+            // are, so of those only what is or was just made a source counts:
+            // left out, the page's files dropped off its list.
             let source_ids = {
                 let mut rows = conn
                     .query(
-                        "SELECT dst_id FROM edges \
+                        "SELECT dst_id, dst_kind FROM edges \
                      WHERE edge_type = 'cites' AND src_kind = 'page' AND src_id = ?1 \
-                       AND dst_kind = 'memory' AND valid_until IS NULL \
+                       AND dst_kind IN ('memory', 'external') AND valid_until IS NULL \
                      ORDER BY json_extract(payload, '$.linked_at') ASC, dst_id ASC",
                         libsql::params![page_id],
                     )
@@ -62234,11 +62247,29 @@ impl MemoryDB {
                 while let Some(row) = rows.next().await.map_err(|e| {
                     WenlanError::VectorDb(format!("link_page_source source list row: {e}"))
                 })? {
-                    ids.push(row.get::<String>(0).map_err(|e| {
-                        WenlanError::VectorDb(format!("link_page_source source id: {e}"))
-                    })?);
+                    let read = |at| {
+                        row.get::<String>(at).map_err(|e| {
+                            WenlanError::VectorDb(format!("link_page_source source id: {e}"))
+                        })
+                    };
+                    let id = read(0)?;
+                    if read(1)? == "memory"
+                        || source_ids.contains(&id)
+                        || legacy_source_ids.contains(&id)
+                    {
+                        ids.push(id);
+                    }
                 }
-                ids
+                // A page without citation records reads "[1]" as the first of
+                // this list, so what it has stays in its order.
+                let mut kept = legacy_source_ids.clone();
+                kept.retain(|id| ids.contains(id));
+                for id in ids {
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
+                }
+                kept
             };
             if source_ids != legacy_source_ids {
                 let source_ids_json = serde_json::to_string(&source_ids).map_err(|e| {

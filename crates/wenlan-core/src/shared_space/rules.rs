@@ -21,6 +21,9 @@
 //!
 //! Edits made on two computers are put together ([`joined`]). Where both
 //! changed the same line, both lines stay: a rule is never dropped by a sync.
+//! Which AI tools a rule is for is put together too ([`joined_tools`]); with
+//! no tool left, each computer keeps its own until the person makes them the
+//! same.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -420,32 +423,67 @@ fn is_heading(line: &str) -> bool {
 
 /// `theirs` with what `mine` changed since `base`, when both changed. Line by
 /// line where that is possible; otherwise a block taken out of `mine` leaves
-/// `theirs`, and a new one goes under the heading it has in `mine`.
-fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> String {
+/// `theirs`, and a new one goes under the heading it has in `mine`. `None`
+/// when only the person can say what it should be: the two sides leave no AI
+/// tool that may have it, or the two together are no rule Wenlan can keep.
+fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
     if *part == Part::Undone {
         let all: BTreeSet<&str> = theirs.lines().chain(mine.lines()).collect();
-        return all.into_iter().map(|line| format!("{line}\n")).collect();
+        return Some(all.into_iter().map(|line| format!("{line}\n")).collect());
     }
     // A part one side removed and the other changed stays, as changed.
     if theirs.is_empty() || mine.is_empty() {
-        return format!("{theirs}{mine}");
+        return Some(format!("{theirs}{mine}"));
     }
     if !part.has_header() {
-        return joined_texts(base, theirs, mine);
+        return Some(joined_texts(base, theirs, mine));
     }
     // When it applies is one answer: the one that changed, and the other
     // computer's when both did.
-    let parted = |text| str::split_once(text, "\n\n").unwrap_or((text, ""));
-    let ((base_when, base), (when, theirs_text), (my_when, mine)) =
-        (parted(base), parted(theirs), parted(mine));
+    let parted = |text| {
+        let (header, text) = str::split_once(text, "\n\n").unwrap_or((text, ""));
+        let (when, only) = header.split_once('\n').unwrap_or((header, ""));
+        (when, only, text)
+    };
+    let (base_when, base_only, base) = parted(base);
+    let (when, only, theirs) = parted(theirs);
+    let (my_when, my_only, mine) = parted(mine);
     let when = if when == base_when { my_when } else { when };
-    let text = joined_texts(base, theirs_text, mine);
+    let only = joined_tools(base_only, only, my_only)?;
+    let text = joined_texts(base, theirs, mine);
     if text.trim().is_empty() {
-        return String::new();
+        return Some(String::new());
     }
     // As the rules here keep it, or the two sides never say the same.
-    ReadWhenNeeded::parse_document(&format!("{when}\n\n{text}"))
-        .map_or_else(|_| theirs.to_owned(), |rule| rule.document())
+    ReadWhenNeeded::parse_document(&format!("{when}\n{only}\n\n{text}"))
+        .ok()
+        .map(|rule| rule.document())
+}
+
+/// The `Only:` line for the AI tools a rule is for, where an empty line is
+/// every tool: the ones both sides have, and the ones either added to `base`.
+/// Which tools get a rule is the person's to say, so no other tool gets it.
+/// `None` when no tool is left.
+fn joined_tools(base: &str, one: &str, other: &str) -> Option<String> {
+    let tools = |line: &str| -> Option<BTreeSet<String>> {
+        let names = line.strip_prefix("Only:")?.split(',');
+        Some(names.map(|name| name.trim().to_owned()).collect())
+    };
+    let both = match (tools(base), tools(one), tools(other)) {
+        (_, None, None) => return Some(String::new()),
+        // One side is for every tool; the other says which, unless it only
+        // added some itself.
+        (base, None, Some(some)) | (base, Some(some), None) => {
+            if base.is_some_and(|base| base.is_subset(&some)) {
+                return Some(String::new());
+            }
+            some
+        }
+        (None, Some(one), Some(other)) => &one & &other,
+        (Some(base), Some(one), Some(other)) => &(&one & &other) | &(&(&one | &other) - &base),
+    };
+    let both: Vec<String> = both.into_iter().collect();
+    (!both.is_empty()).then(|| format!("Only: {}", both.join(", ")))
 }
 
 fn joined_texts(base: &str, theirs: &str, mine: &str) -> String {
@@ -592,8 +630,8 @@ struct Step {
 }
 
 /// The newest versions, and their text put together the same way on every
-/// computer.
-fn tip_of<'a>(part: &Part, versions: &'a [RuleVersion]) -> (Vec<&'a RuleVersion>, String) {
+/// computer; `None` when they cannot be ([`joined`]).
+fn tip_of<'a>(part: &Part, versions: &'a [RuleVersion]) -> (Vec<&'a RuleVersion>, Option<String>) {
     let head = head_of(versions);
     let leaves: Vec<&RuleVersion> = head.map(|head| head.leaves).unwrap_or_default();
     let mut tip = leaves
@@ -605,14 +643,20 @@ fn tip_of<'a>(part: &Part, versions: &'a [RuleVersion]) -> (Vec<&'a RuleVersion>
             let base = super::common_base(versions, leaves[0], other)
                 .map(|base| base.file.text.as_str())
                 .unwrap_or_default();
-            tip = joined(part, base, &tip, &other.file.text);
+            let Some(text) = joined(part, base, &tip, &other.file.text) else {
+                return (leaves, None);
+            };
+            tip = text;
         }
     }
-    (leaves, tip)
+    (leaves, Some(tip))
 }
 
 fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>) -> Step {
     let (leaves, tip) = tip_of(part, versions);
+    let Some(tip) = tip else {
+        return apart(mine, &leaves, held);
+    };
     let one = leaves.iter().all(|leaf| leaf.file.text == tip);
     // What both sides said last. A version that is gone from the folder says
     // nothing about that; the ones it replaced do.
@@ -621,15 +665,19 @@ fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>)
             return Some(held.text.clone());
         }
         let earlier = still_there(versions, &held.before);
-        (!earlier.is_empty()).then(|| tip_of(part, &earlier).1)
+        (!earlier.is_empty())
+            .then(|| tip_of(part, &earlier).1)
+            .flatten()
     });
     let want = match base {
         _ if leaves.is_empty() => mine.to_owned(),
         Some(base) if base == mine => tip.clone(),
         Some(base) if base == tip => mine.to_owned(),
-        Some(base) => joined(part, &base, &tip, mine),
         None if mine.is_empty() => tip.clone(),
-        None => joined(part, "", &tip, mine),
+        base => match joined(part, base.as_deref().unwrap_or(""), &tip, mine) {
+            Some(text) => text,
+            None => return Step::default(),
+        },
     };
     let mut step = Step::default();
     if want != tip || !one {
@@ -650,6 +698,24 @@ fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>)
         step.take = Some(want);
     }
     step
+}
+
+/// What to do while the folder's newest versions cannot be put together: each
+/// computer keeps its own, and only what the person changes here since is
+/// written, so that the versions can agree again.
+fn apart(mine: &str, leaves: &[&RuleVersion], held: Option<&RHeld>) -> Step {
+    match held {
+        Some(held) if held.text != mine && leaves.iter().any(|leaf| leaf.sha == held.sha) => Step {
+            write: Some(Write {
+                parents: vec![held.sha.clone()],
+                text: mine.to_owned(),
+                only_joins: false,
+            }),
+            in_step: Some(None),
+            take: None,
+        },
+        _ => Step::default(),
+    }
 }
 
 /// Put `mine`, the person's rules on this computer, and the library folder

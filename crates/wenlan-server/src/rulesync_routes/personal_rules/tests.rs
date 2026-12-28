@@ -1380,11 +1380,17 @@ fn legacy_donor_receipts_are_recovered_or_refused_without_losing_local_lines() {
     }
 }
 
+/// A record that still names a shared rule taken out long ago is refused as
+/// it is. Loading the setup forgets that name, so the person is not stuck
+/// and the rule does not come back.
 #[test]
-fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
+fn stale_legacy_shared_donor_is_forgotten_instead_of_resurrected() {
     use super::super::tests::{accept_local_rule_additions, CODEX};
 
     let fixture = adopted_fixture();
+    let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+        .unwrap()
+        .to_owned();
     let line = "A portable donor rule.\n";
     accept_local_rule_additions(&fixture, line);
     share_fixture_rules(&fixture);
@@ -1430,12 +1436,9 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
         .expect("a stale donor cannot be safely restored");
     assert!(error.to_string().contains("origin"), "{error:#}");
     let restored = fixture.setup.restore().unwrap();
-    assert!(
-        restored.blocked.iter().any(|item| item.contains("origin")),
-        "{restored:?}"
-    );
-    assert_eq!(fixture.text(CODEX), before);
+    assert!(restored.blocked.is_empty(), "{restored:?}");
     assert!(!before.contains(line));
+    assert_eq!(fixture.text(CODEX), original);
 }
 
 #[test]

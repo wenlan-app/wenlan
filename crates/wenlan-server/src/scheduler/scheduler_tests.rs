@@ -3173,6 +3173,7 @@ fn maintenance_provider_selection_honors_exact_external_pin() {
     assert_eq!(selected.name(), "available-external");
 }
 
+/// An id with `::` in it is a file's.
 async fn store_test_memory(db: &wenlan_core::db::MemoryDB, id: &str, content: &str) {
     db.upsert_documents(vec![wenlan_types::RawDocument {
         source: "memory".to_string(),
@@ -3181,7 +3182,7 @@ async fn store_test_memory(db: &wenlan_core::db::MemoryDB, id: &str, content: &s
         content: content.to_string(),
         last_modified: chrono::Utc::now().timestamp(),
         memory_type: Some("fact".to_string()),
-        source_agent: Some("test".to_string()),
+        source_agent: Some(if id.contains("::") { "folder" } else { "test" }.to_string()),
         confirmed: Some(true),
         ..Default::default()
     }])
@@ -4518,8 +4519,8 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         "mem_dup_a",
         "mem_dup_b",
         "mem_dup_c",
-        "mem_machine",
-        "mem_human",
+        "docs::mem_machine",
+        "docs::mem_human",
     ] {
         store_test_memory(&db, id, source).await;
         db.update_memory_space(id, "work").await.unwrap();
@@ -4545,7 +4546,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         &db,
         "Machine stale page",
         "Old machine-owned prose.",
-        &["mem_machine"],
+        &["docs::mem_machine"],
         "research",
     )
     .await;
@@ -4553,7 +4554,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         &db,
         "Human stale page",
         "Human-written prose must remain untouched.",
-        &["mem_human"],
+        &["docs::mem_human"],
         "authored",
     )
     .await;
@@ -4561,7 +4562,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         &db,
         "Orphan source",
         "This page links to [[Missing Topic]].",
-        &["mem_machine"],
+        &["docs::mem_machine"],
         "research",
     )
     .await;
@@ -4570,7 +4571,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
     db.update_page_content(
         &page_human_stale,
         "Human-written prose must remain untouched.",
-        &["mem_human"],
+        &["docs::mem_human"],
         "fs_edit",
     )
     .await
@@ -4580,7 +4581,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
     db.update_page_content(
         &page_human_stale,
         "Human-written prose must remain untouched.",
-        &["mem_human"],
+        &["docs::mem_human"],
         "fs_edit",
     )
     .await
@@ -4651,7 +4652,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
 
     let first_stale = run_stage(wenlan_core::maintenance::MaintenanceStage::StalePage).await;
     let second_stale = run_stage(wenlan_core::maintenance::MaintenanceStage::StalePage).await;
-    // The machine page is rewritten. The person's page goes sentence by
+    // The machine page, made from a file alone, is rewritten. The person's page goes sentence by
     // sentence (UX-WHO-2): its only sentence is theirs, so nothing is
     // written, no whole-page card is staged, and the change is settled.
     assert_eq!(

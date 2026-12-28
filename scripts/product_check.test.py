@@ -7,9 +7,11 @@ The journeys themselves run against a real scratch daemon (scripts/product-check
 """
 
 import glob
+import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -283,8 +285,8 @@ class PageTest(unittest.TestCase):
                 out.append({"setup": setup, "journeys": mine})
             return out
 
-        def stops(now, then, nights=None):
-            return pc.since_release(now, ["fresh", "your-setup"], then, nights or {})
+        def stops(now, then, nights=None, same=None):
+            return pc.since_release(now, ["fresh", "your-setup"], then, nights or {}, same)
 
         partly, unchecked = {"status": pc.PARTLY}, {"status": pc.UNCHECKED}
         # Lines without a check stop nothing, and a flaw the last release had is not new.
@@ -304,6 +306,29 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1], {"your-setup": {"keys": partly}}), ([], []))
         self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1],
                                {"your-setup": {"keys": {"status": pc.TRUE}}}), (["keys"], []))
+        # On one older library both builds have the same flaw: today's library has it, not the build.
+        nights = {"your-setup": {c: {"status": pc.TRUE} for c in checks}}
+        now, flawed = runs(your_setup={"asks": partly}), runs(your_setup={"asks": partly})[1:]
+        self.assertEqual(stops(now, runs()[:1], nights), (["asks-rarely"], []))
+        self.assertEqual(stops(now, runs()[:1], nights, (flawed, flawed)), ([], []))
+        # There, too, a worse build and a check without a result stop it, whatever today's library says.
+        self.assertEqual(stops(runs(), runs()[:1], nights, (runs()[1:], flawed)), (["asks-rarely"], []))
+        gone = runs(your_setup={"asks": unchecked})[1:]
+        self.assertEqual(stops(runs(), runs()[:1], nights, (runs()[1:], gone)), ([], ["asks-rarely"]))
+        # No result on today's library is never a pass, and something private getting out there always stops it.
+        self.assertEqual(stops(runs()[:1] + gone, runs()[:1], nights, (flawed, flawed)), ([], ["asks-rarely"]))
+        leak = runs(your_setup={"keys": partly})
+        self.assertEqual(stops(leak, runs()[:1], nights, (leak[1:], leak[1:])), (["keys"], []))
+        fixed = runs()[1:]
+        self.assertEqual(stops(leak, runs()[:1], {"your-setup": {"keys": partly}}, (fixed, fixed)), (["keys"], []))
+        # A flaw that only today's library shows is still new, and a check that ran on earlier nights still counts.
+        self.assertEqual(stops(now, runs()[:1], nights, (fixed, fixed)), (["asks-rarely"], []))
+        self.assertEqual(stops(runs()[:1] + gone, runs()[:1], nights, (gone, gone)), ([], ["asks-rarely"]))
+        # A build that could not try that library either is no comparison, and one that opens today's needs none.
+        self.assertEqual(stops(now, runs()[:1], nights, ([], flawed)), (["asks-rarely"], []))
+        # But this build not opening a library the last release opens is never a pass.
+        self.assertIn("keys", stops(runs(), runs()[:1], nights, (fixed, []))[1])
+        self.assertEqual(stops(now, runs(), nights, (flawed, flawed)), (["asks-rarely"], []))
         # The background waits while the computer is in use: no result stops nothing, a lost page does.
         busy = dict(unchecked, summary="Not tried: the background waits while the computer is in use")
         self.assertEqual(stops(runs(fresh={"background_page": busy}), runs()), ([], []))
@@ -312,6 +337,32 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(fresh={"background_page": {"status": pc.NOT_YET}}), runs()), (["background-page"], []))
         # A web-only past problem belongs to no promise.
         self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
+
+    def test_a_library_that_was_not_tried_is_no_pass(self):
+        s = mock.Mock(no_model=None)
+        self.assertEqual(pc.opens_again(s)[0], pc.UNCHECKED)
+
+    def test_only_a_library_that_does_not_open_is_broken(self):
+        """The second start decides, with a stand-in for the daemon script and Wenlan."""
+        for second, result in (("echo 'daemon exited during start; last log lines:'; exit 1", pc.NOT_YET),
+                               ("echo 'port 17985 already answers'; exit 1", pc.UNCHECKED),
+                               ("echo 'ready: kill 1'; exec sleep 60", pc.TRUE)):
+            with tempfile.TemporaryDirectory() as d:
+                script = os.path.join(d, "real-data-daemon.sh")
+                with open(script, "w") as f:
+                    f.write("if [ -e %s/again ]; then %s; fi\ntouch %s/again\necho 'ready: kill 1'\nexec sleep 60\n" % (d, second, d))
+                mine = mock.Mock(env={"WENLAN_HOST": "http://127.0.0.1:0"})
+                mine.search_by_meaning.return_value = False
+                mine.cli_json.return_value = (["Probe Orchard"], "")
+                s = mock.Mock(no_model=d, env={"WENLAN_BIN": d, "WENLAN_PORT": "17981"})
+                with mock.patch.object(pc, "__file__", os.path.join(d, "x.py")), \
+                        mock.patch.object(pc, "Setup", return_value=mine), \
+                        mock.patch.object(pc.urllib.request, "urlopen", return_value=io.BytesIO(b'{"source_id": "m"}')):
+                    self.assertEqual(pc.opens_again(s)[0], result)
+
+    def test_a_refresh_that_was_tried_gives_a_result(self):
+        with mock.patch.object(pc, "web_walk", return_value={"refresh": [{"what": "Pages", "same": True}]}):
+            self.assertEqual(pc.web_refresh_same(None)[0], pc.TRUE)
 
     def test_the_release_mark_fits_and_tells_long_lists_apart(self):
         self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))
@@ -680,6 +731,24 @@ class WebTest(unittest.TestCase):
         del s.web_seen
         s.web_from = None
         self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
+
+
+class ScreenLinesTest(unittest.TestCase):
+    def test_a_screen_still_checking_or_showing_an_error_is_not_taken_as_opened(self):
+        # Both passed as "opened" on the night of 2026-12-28.
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_web.cjs")
+        lines = [
+            ("Checking what this changes…", True, "waiting"), ("Loading skills…", False, "waiting"),
+            ("Couldn’t open this skill.", True, "failed"), ("Couldn’t check what Yes changes.", True, "failed"),
+            ("Could not load recent activity.", True, "failed"), ("Pages couldn't be loaded.", True, "failed"),
+            ("Spaces could not be loaded", True, "failed"),
+            # The person's own text can say the same.
+            ("Couldn't open the garden gate.", False, None), ("Reading the notes…", False, None),
+            ("Checks each change before it lands.", True, None),
+        ]
+        out = subprocess.run(["node", script, "--says", json.dumps([[t, own] for t, own, _ in lines])],
+                             stdout=subprocess.PIPE, check=True)
+        self.assertEqual(json.loads(out.stdout.decode()), [want for _, _, want in lines])
 
 
 class Waiting(object):

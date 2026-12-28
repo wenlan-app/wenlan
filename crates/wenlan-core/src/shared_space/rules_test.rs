@@ -181,7 +181,7 @@ fn a_rule_keeps_all_its_headings_and_a_title_that_says_something_else() {
         "\n## Repo B\n### Tests\n",
     );
     let mine = format!("{work}{home}- pnpm test\n- cargo test\n");
-    let text = joined(&SHARED, "", work, &mine);
+    let text = joined(&SHARED, "", work, &mine).unwrap();
     let under_b = text.split_once("## Repo B").unwrap().1;
     for rule in ["### Tests", "- pnpm test", "- cargo test"] {
         assert!(under_b.contains(rule), "{rule}: {text}");
@@ -190,7 +190,7 @@ fn a_rule_keeps_all_its_headings_and_a_title_that_says_something_else() {
     // A missing heading goes into the section it belongs in.
     let more = "## Repo A\n### Lint\n- clippy\n";
     assert_eq!(
-        joined(&SHARED, "", &mine, more),
+        joined(&SHARED, "", &mine, more).unwrap(),
         "## Repo A\n### Tests\n- pnpm test\n\n### Lint\n\n- clippy\n\n## Repo B\n### Tests\n\
          - pnpm test\n- cargo test\n"
     );
@@ -199,7 +199,8 @@ fn a_rule_keeps_all_its_headings_and_a_title_that_says_something_else() {
         "",
         "# On the Mac\n- zsh\n",
         "# On Windows\n- pwsh\n",
-    );
+    )
+    .unwrap();
     assert_eq!(text, "# On the Mac\n- zsh\n\n# On Windows\n\n- pwsh\n");
 }
 
@@ -207,10 +208,10 @@ fn a_rule_keeps_all_its_headings_and_a_title_that_says_something_else() {
 fn when_a_rule_applies_and_what_it_says_are_put_together_apart() {
     let when = |applies: &str, text: &str| format!("When: {applies}\n\n{text}\n");
     let (base, theirs) = (when("Now", "PX"), when("Now", "PX, Mac"));
-    let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PX, PC"));
+    let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PX, PC")).unwrap();
     assert_eq!(text, "When: Later\n\nPX, Mac\n\nPX, PC\n");
     let theirs = when("Soon", "PX");
-    let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PY"));
+    let text = joined(&self::when("x"), &base, &theirs, &when("Later", "PY")).unwrap();
     assert_eq!(text, "When: Soon\n\nPY\n");
 }
 
@@ -221,7 +222,7 @@ fn a_rule_read_when_needed_that_each_side_emptied_by_half_is_gone() {
         "When: Now\nOnly: codexcli\n\nPX.\n",
         "When: Now\nOnly: codexcli\n\nPY.\n",
     );
-    assert_eq!(joined(&when("x"), base, theirs, mine), "");
+    assert_eq!(joined(&when("x"), base, theirs, mine).unwrap(), "");
 }
 
 #[test]
@@ -238,6 +239,110 @@ fn a_rule_read_when_needed_that_two_computers_changed_comes_to_rest() {
     let kept = ReadWhenNeeded::parse_document(text).unwrap().document();
     assert_eq!(*text, kept, "saving it here changes nothing");
     assert!(text.contains("the Mac") && text.contains("the PC") && !text.contains("PY"));
+}
+
+/// `When: Now`, and `Only:` these tools.
+fn rule_for(tools: &str, text: &str) -> String {
+    let only = if tools.is_empty() {
+        String::new()
+    } else {
+        format!("Only: {tools}\n")
+    };
+    format!("When: Now\n{only}\n{text}\n")
+}
+
+#[test]
+fn ux_sign_12_a_rule_kept_to_one_ai_tool_reaches_no_other_by_a_sync() {
+    let joined = |base: &str, theirs: &str, mine: &str| {
+        let base = if base == "new" {
+            String::new()
+        } else {
+            rule_for(base, "PX.")
+        };
+        let text = |tools| rule_for(tools, "PX.");
+        super::joined(&when("x"), &base, &text(theirs), &text(mine))
+    };
+    for (base, one, other, both) in [
+        // One side changed it, also to more tools.
+        ("", "", "codexcli", "codexcli"),
+        ("codexcli", "codexcli", "", ""),
+        ("codexcli", "codexcli", "claudecode", "claudecode"),
+        // Both did, or each had one of its own.
+        ("new", "", "codexcli", "codexcli"),
+        ("codexcli", "", "claudecode", "claudecode"),
+        ("codexcli", "", "claudecode, codexcli", ""),
+        // What either side added stays, and what either took out goes.
+        (
+            "codexcli",
+            "claudecode, codexcli",
+            "codexcli, geminicli",
+            "claudecode, codexcli, geminicli",
+        ),
+        (
+            "claudecode, codexcli",
+            "claudecode, codexcli, geminicli",
+            "codexcli",
+            "codexcli, geminicli",
+        ),
+        (
+            "new",
+            "claudecode, codexcli",
+            "codexcli, geminicli",
+            "codexcli",
+        ),
+    ] {
+        let want = Some(rule_for(both, "PX."));
+        assert_eq!(joined(base, one, other), want, "{base:?} {one:?} {other:?}");
+        assert_eq!(joined(base, other, one), want, "{base:?} {other:?} {one:?}");
+    }
+    assert_eq!(joined("new", "claudecode", "codexcli"), None);
+    assert_eq!(joined("", "claudecode", "codexcli"), None);
+
+    // One computer keeps it to a tool while the other says when it applies.
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.set(when("x"), &rule_for("", "PX."));
+    settle(&mut mac, &mut pc);
+    mac.set(when("x"), &rule_for("codexcli", "PX."));
+    pc.set(when("x"), "When: Later\n\nPX.\n");
+    pc.sync();
+    settle(&mut mac, &mut pc);
+    assert_eq!(pc.rules[&when("x")], "When: Later\nOnly: codexcli\n\nPX.\n");
+}
+
+#[test]
+fn a_rule_for_no_ai_tool_in_common_stays_apart_until_the_person_edits_it() {
+    let (codex, claude) = (rule_for("codexcli", "PX."), rule_for("claudecode", "PY."));
+    for at_once in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mac = Computer::new(dir.path(), "mac");
+        let mut pc = Computer::new(dir.path(), "pc");
+        mac.set(when("x"), &codex);
+        pc.set(when("x"), &claude);
+        if at_once {
+            // The Mac's version arrives only after the PC wrote its own.
+            mac.sync();
+            let new = dir.path().join(&all_files(dir.path())[0]);
+            let away = dir.path().join("away");
+            std::fs::rename(&new, &away).unwrap();
+            pc.sync();
+            std::fs::rename(&away, &new).unwrap();
+        }
+        for _ in 0..3 {
+            pc.sync();
+            mac.sync();
+        }
+        let written = files(dir.path());
+        assert!(mac.look().is_empty() && pc.look().is_empty());
+        assert_eq!(files(dir.path()), written, "a quiet pass writes nothing");
+        assert_eq!(mac.rules[&when("x")], codex);
+        assert_eq!(pc.rules[&when("x")], claude);
+
+        pc.set(when("x"), &codex);
+        settle(&mut mac, &mut pc);
+        assert_eq!(mac.rules[&when("x")], codex, "{at_once}");
+    }
 }
 
 #[test]
