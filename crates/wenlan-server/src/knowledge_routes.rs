@@ -44,7 +44,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 
 /// POST /api/attachments
 ///
-/// Copy an image or video on this computer into the pages folder's
+/// Copy an image, video or sound on this computer into the pages folder's
 /// `_attachments/` and return the Markdown line that shows it. Reads only the
 /// named file, and only when its bytes are real media.
 pub async fn handle_attach_file(
@@ -89,7 +89,7 @@ pub struct ResolveEmbedQuery {
 
 /// GET /api/attachments/resolve?name=[&page_id=]
 ///
-/// The image or video an `![[name]]` embed shows: an exact path from the
+/// The image, video or sound an `![[name]]` embed shows: an exact path from the
 /// pages folder, else (with `page_id`) the same path from that page's folder,
 /// else a file of that name, in the page's folder first, then the one with
 /// the shortest path. Never a hidden folder, a symbolic link, or anything

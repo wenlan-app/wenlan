@@ -48,7 +48,7 @@ fn rules_from_another_computer_reach_every_tool_here_and_name_no_author() {
         &[
             (SHARED, &shared),
             (when("release"), item),
-            (Part::Undone, "be brief\n"),
+            (Part::Undone, "be\tbrief\n"),
             (when("broken"), "no when line"),
         ],
     )
@@ -57,7 +57,7 @@ fn rules_from_another_computer_reach_every_tool_here_and_name_no_author() {
     let now = here(&f);
     assert_eq!(now[&SHARED], shared);
     assert_eq!(now[&when("release")], item);
-    assert_eq!(now[&Part::Undone], "be brief\n");
+    assert_eq!(now[&Part::Undone], "be\tbrief\n");
     assert!(!now.contains_key(&when("broken")));
     for tool in [CLAUDE, CODEX] {
         assert!(f.text(tool).contains("From the other computer."), "{tool}");

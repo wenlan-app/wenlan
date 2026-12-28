@@ -681,7 +681,7 @@ pub struct SearchPagesRequest {
 
 // ===== Attachments =====
 
-/// Copy an image or video on this computer into the pages folder.
+/// Copy an image, video or sound on this computer into the pages folder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachFileRequest {
     /// Absolute path of the file on the daemon's computer.

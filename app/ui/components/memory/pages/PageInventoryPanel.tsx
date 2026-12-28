@@ -673,6 +673,12 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
   </form>;
   // Under More: what the list has no room for, or the person put away, and the pages in no folder.
   const moreOpen = !moreFolded;
+  const moreRef = useRef<HTMLDivElement>(null);
+  // More stands at the foot of the window, so what it holds would open out of sight below it.
+  const showMore = () => requestAnimationFrame(() => moreRef.current?.scrollIntoView?.({
+    block: "nearest",
+    behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  }));
   const hasArchived = useHasArchived(!!sidebar?.onOpenArchived);
   const looseInMore = !list.looseShown;
   const currentRow = selectedPage && currentPageId ? openBareSpace ?? list.rowHolding(pageFolderPath(selectedPage))?.key : undefined;
@@ -689,8 +695,8 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
       <ul className="notes-inventory-collections">{!treeFilter && list.shown.map(row => renderRow(row))}</ul>
       {list.looseShown && !treeFilter && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loosePages(pages).map(renderPage)}</ul>}
       {scope.team && <JoinedTeamPages variant="sidebar" onOpenPage={sidebar?.onOpenTeamPage}/>}
-      <div data-sidebar-more data-drop={rowDrag.target?.to === "more" ? "true" : undefined}>
-        <button type="button" className="notes-page-button notes-inventory-page notes-inventory-more" aria-expanded={moreOpen} aria-current={currentInMore && !moreOpen ? "true" : undefined} data-active={currentInMore && !moreOpen ? "true" : undefined} onClick={() => { setMoreFolded(moreOpen); setTreeQuery(""); }}><DotsThree aria-hidden="true" size={16}/><span className="notes-page-title">{list.hidden.length > 0 ? t("sidebar.moreSpaces", { count: list.hidden.length }) : t("sidebar.more")}</span></button>
+      <div ref={moreRef} data-sidebar-more data-drop={rowDrag.target?.to === "more" ? "true" : undefined}>
+        <button type="button" className="notes-page-button notes-inventory-page notes-inventory-more" aria-expanded={moreOpen} aria-current={currentInMore && !moreOpen ? "true" : undefined} data-active={currentInMore && !moreOpen ? "true" : undefined} onClick={() => { setMoreFolded(moreOpen); setTreeQuery(""); if (!moreOpen) showMore(); }}><DotsThree aria-hidden="true" size={16}/><span className="notes-page-title">{list.hidden.length > 0 ? t("sidebar.moreSpaces", { count: list.hidden.length }) : t("sidebar.more")}</span></button>
         {moreOpen && <>
           {list.all.length + loose.length > 0 || treeFilter ? <TileSearch value={treeQuery} onChange={setTreeQuery} label={t("pages.folders.filterTree")} /> : null}
           <ul className="notes-inventory-collections">{hidden.map(row => renderRow(row, holdsMatch(row) ? treeFilter : null))}</ul>
@@ -704,13 +710,15 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
       </div>
     </>;
   };
-  // A Space or folder just made with no room in the list shows under More, opened.
+  // A folder just made is brought into view; with no room in the list it stands under More, opened.
   const madeFolder = useRef<string | null>(null);
   useEffect(() => {
-    if (!madeFolder.current) return;
-    const hidden = list.hidden.some(row => row.folder?.path === madeFolder.current);
-    if (hidden) setMoreFolded(false);
-    if (hidden || list.shown.some(row => row.folder?.path === madeFolder.current)) madeFolder.current = null;
+    const made = madeFolder.current && list.all.find(row => row.folder?.path === madeFolder.current);
+    if (!made) return;
+    const row = scrollRef.current?.querySelector(`[data-row="${CSS.escape(made.key)}"]`);
+    if (!row && moreFolded) { setMoreFolded(false); return; }
+    madeFolder.current = null;
+    row?.scrollIntoView?.({ block: "nearest" });
   });
   const movingPage = movingPageId ? pages.find(page => page.id === movingPageId) : undefined;
   return <section aria-label={fileTree ? undefined : t("sidebar.notes")} className={`notes-list-panel notes-inventory-panel${fileTree ? " notes-inventory-panel--file-tree" : ""}${sidebar ? " notes-inventory-panel--sidebar" : ""}`}>
