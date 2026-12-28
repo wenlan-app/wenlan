@@ -510,9 +510,12 @@ pub(crate) struct ChangedSources {
     /// The memories whose text the page may not have yet: edited since, or put
     /// on the page since. One that took the place of a source of the page is
     /// not here: the sentence check brings it in, and beside the old answer it
-    /// would read as two.
+    /// would read as two. While the sources were only replaced, just those put
+    /// on the page since.
     pub(crate) to_add: Vec<crate::page_catch_up::SourceToAdd>,
-    /// Something changed, and nothing here says what.
+    /// Something changed, and nothing here says what. Not seen beside another
+    /// change: a memory put on the page in the second it was written, or taken
+    /// off and put back, is missed then.
     unexplained: bool,
 }
 

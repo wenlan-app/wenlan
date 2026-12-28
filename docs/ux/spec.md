@@ -449,7 +449,8 @@ and wait for evidence that people need them.
   current another way, and nobody has to start it. When a source of a page
   changes, Wenlan by itself does not write that page anew (UX-HAND-12 names the
   two exceptions): it changes only what the source now contradicts, and adds
-  what is new as in UX-HAND-12. A settled decision is one
+  what is new as in UX-HAND-12. With automatic organizing off nothing is added
+  by itself, and the page stays marked. A settled decision is one
   that replaced an earlier memory, or one the person said yes to (confirmed, or
   saved with their own words); words that only look alike never count, and
   something only considered changes nothing. Wenlan checks it against the pages
