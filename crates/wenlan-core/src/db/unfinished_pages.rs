@@ -4,8 +4,9 @@
 //! A new page stays a draft until the person leaves it, and search reads only
 //! finished pages, so a tool asked about the page on the person's screen said
 //! there was none. A draft has no vector and may stop mid-sentence, so it never
-//! ranks among the finished pages: the few that fit the words come beside them,
-//! named as unfinished. A team member's draft on a shared server is theirs
+//! ranks among the finished pages: the few the question names come beside them,
+//! as unfinished. Only names are compared: any two everyday words are somewhere
+//! in a longer page, so its text would offer it for questions it has no part in. A team member's draft on a shared server is theirs
 //! alone and never comes along.
 
 use super::MemoryDB;
@@ -18,7 +19,7 @@ use wenlan_types::responses::LinkedPage;
 const DRAFTS_READ: usize = 200;
 
 impl MemoryDB {
-    /// The person's own drafts that fit `query`, newest first, at most `cap`,
+    /// The person's own drafts that `query` names, newest first, at most `cap`,
     /// under the same Space and tier rules as a finished page.
     pub async fn unfinished_pages_for(
         &self,
@@ -42,7 +43,10 @@ impl MemoryDB {
             // A title alone says nothing a tool could use.
             !page.content.trim().is_empty()
                 && !members.contains(&page.id)
-                && fits_query(query, &page.title, &page.content)
+                && names_page(
+                    query,
+                    &super::page_drafts::initial_note_title(&page.title, &page.content),
+                )
         });
         Ok(self
             .pages_within_source_tier(drafts, caller_trust)
@@ -79,9 +83,6 @@ impl MemoryDB {
         Ok(ids)
     }
 }
-
-/// How much of a draft is compared with the question.
-const COMPARED_CHARS: usize = 20_000;
 
 /// Characters a Chinese question is built around, as `the` and `what` are in
 /// English; they part the words that say what it is about.
@@ -127,143 +128,90 @@ fn same_word(a: &str, b: &str) -> bool {
     a == b || (shorter >= 4 && (a.starts_with(b) || b.starts_with(a)))
 }
 
-/// A text as its words only, lowercase, so that it can be looked for whole.
+/// A text as its words only, lowercase.
 fn plain(text: &str) -> String {
     let text = text.to_lowercase();
     let words: Vec<&str> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
-    format!(" {} ", words.join(" "))
+    words.join(" ")
 }
 
-/// Whether the question says the page's name. A name with a single word of its
-/// own ("My notes", "Plan") is said by chance too often, so it has to be the
-/// whole question.
-fn says_title(query: &str, title: &str) -> bool {
-    let (asked, name) = (plain(query), plain(title));
-    if name.trim().is_empty() {
+/// Whether `query` names the page called `title`: it is the title, it says all
+/// of a title with two or more words of its own, or it asks for nothing that is
+/// not in the title ("find my plan", "Plan"). A title of common words only
+/// ("To do") is said in too many questions, so the question has to be it.
+fn names_page(query: &str, title: &str) -> bool {
+    let name = plain(title);
+    if name.is_empty() {
         return false;
     }
-    if asked == name {
+    if plain(query) == name {
         return true;
     }
-    pieces(title).len() != 1
-        && if unspaced(&name) {
-            name.trim().chars().count() > 2 && asked.contains(name.trim())
-        } else {
-            name.trim().contains(' ') && asked.contains(&name)
-        }
-}
-
-/// Whether a draft is what `query` asks about: the query says its title, or at
-/// least half of what it is about is on the page. Two topics need two matches,
-/// and one character is no topic by itself.
-fn fits_query(query: &str, title: &str, content: &str) -> bool {
-    if says_title(query, title) {
-        return true;
-    }
-    let asked = pieces(query);
-    let start: String = content.chars().take(COMPARED_CHARS).collect();
-    let page = format!("{title}\n{start}").to_lowercase();
-    let on_page = pieces(&page);
-    let is_topic = |piece: &&String| piece.chars().count() > 1;
-    let found: Vec<&String> = asked
-        .iter()
-        .filter(|asked| {
-            if unspaced(asked) {
-                page.contains(asked.as_str())
-            } else {
-                on_page.iter().any(|word| same_word(asked, word))
-            }
-        })
-        .collect();
-    let topics = asked.iter().filter(is_topic).count();
-    found.iter().any(is_topic) && found.len() >= topics.min(2) && found.len() * 2 >= asked.len()
+    // One character is no topic: "裡" is left over from "在哪裡".
+    let topics = |text: &str| -> Vec<String> {
+        let mut pieces = pieces(text);
+        pieces.retain(|piece| piece.chars().count() > 1);
+        pieces
+    };
+    let within = |words: &[String], all: &[String]| {
+        !words.is_empty()
+            && words
+                .iter()
+                .all(|word| all.iter().any(|a| same_word(word, a)))
+    };
+    let (asked, name) = (topics(query), topics(title));
+    within(&asked, &name) || (name.len() > 1 && within(&name, &asked))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fits_query;
+    use super::names_page;
     use crate::db::tests::test_db;
     use crate::read_scope::ReadScope;
 
     #[test]
-    fn a_draft_fits_when_it_is_named_or_holds_most_of_the_words() {
-        let body = "Paint the cabinets green. Ask Mira about the countertop.";
-        for query in [
-            "kitchen plan",
-            "what does my Kitchen Plan say about tiles",
-            "countertops",
-            "cabinet paint colour",
-        ] {
-            assert!(fits_query(query, "Kitchen plan", body), "{query}");
-        }
-        for query in [
-            "garden plan",
-            "what is the",
-            "",
-            "kitchen lease contract",
-            "ask",
-        ] {
-            let fits = fits_query(query, "Kitchen plan", "Paint it, taskbar and all.");
-            assert!(!fits, "{query}");
-        }
-        assert!(!fits_query("anything", "", "Other words"));
-        // A one-word title is no name, but it is found by that word alone.
-        assert!(!fits_query("the auth plan for the API", "Plan", "Buy milk"));
-        assert!(fits_query("plan", "Plan", "Buy milk"));
-        // The words of asking are no topic.
-        let mine = "can you check my notes about the API";
-        assert!(!fits_query(mine, "My notes", "Buy milk"));
-        let roses = "I decided on roses, and wrote about them";
-        assert!(!fits_query("what did I decide about pricing", "", roses));
-        for query in ["tell me about roses", "read my draft about roses"] {
-            assert!(fits_query(query, "", roses), "{query}");
-        }
-        for query in ["what's my plan", "find my plan"] {
-            assert!(fits_query(query, "Plan", "Buy milk"), "{query}");
-        }
-        // A name made of such words is still a name.
-        for query in ["about us", "what does the About us page say"] {
-            assert!(fits_query(query, "About us", "Buy milk"), "{query}");
-        }
-        assert!(fits_query("draft", "Draft", "Buy milk"));
-    }
-
-    #[test]
-    fn a_draft_fits_a_question_in_chinese() {
-        let body = "把櫥櫃漆成綠色，檯面問問小美。";
-        for query in [
-            "我的廚房計畫寫了什麼",
-            "櫥櫃",
-            "櫥櫃要漆什麼顏色",
-            "廚房的櫥櫃顏色",
-            "櫥櫃怎麼樣",
-        ] {
-            assert!(fits_query(query, "廚房計畫", body), "{query}");
-        }
-        for query in ["花園", "花園要漆什麼顏色", "這是什麼", "下週的旅行安排"]
-        {
-            assert!(!fits_query(query, "廚房計畫", body), "{query}");
-        }
-        let diary = "今天很累，因為工作沒做完，下次早點來。";
-        for query in [
-            "怎麼做",
-            "這是為什麼",
-            "為什麼壞了",
-            "今天的天氣",
-            "今天有什麼會議",
-        ] {
-            assert!(!fits_query(query, "日記", diary), "{query}");
-        }
+    fn a_question_names_a_page_by_its_title() {
         for (query, title) in [
+            ("kitchen plan", "Kitchen plan"),
+            ("what does my Kitchen Plan say about tiles", "Kitchen plan"),
+            ("the kitchen page", "Kitchen plan"),
+            ("kitchens", "Kitchen plan"),
+            ("what's my plan", "Plan"),
+            ("find my plan", "Plan"),
+            ("about us", "About us"),
+            ("draft", "Draft"),
+            ("我的廚房計畫寫了什麼", "廚房計畫"),
+            ("廚房計畫", "廚房計畫"),
             ("計畫在哪裡", "計畫"),
             ("API 計畫寫到哪裡", "API 計畫"),
             ("我是誰", "我是誰"),
             ("貓", "貓"),
         ] {
-            assert!(fits_query(query, title, diary), "{query}");
+            assert!(names_page(query, title), "{query} / {title}");
+        }
+    }
+
+    #[test]
+    fn an_everyday_question_names_no_page() {
+        for (query, title) in [
+            ("garden plan", "Kitchen plan"),
+            ("kitchen lease contract", "Kitchen plan"),
+            ("the auth plan for the API", "Plan"),
+            ("can you check my notes about the API", "My notes"),
+            ("what did we decide about pricing", "Meeting with Sam"),
+            ("what is the", "Kitchen plan"),
+            ("what do I need to do today", "To do"),
+            ("tell me about us history", "About us"),
+            ("", "Kitchen plan"),
+            ("anything", ""),
+            ("怎麼做", "日記"),
+            ("今天的天氣", "日記"),
+            ("花園要漆什麼顏色", "廚房計畫"),
+        ] {
+            assert!(!names_page(query, title), "{query} / {title}");
         }
     }
 
