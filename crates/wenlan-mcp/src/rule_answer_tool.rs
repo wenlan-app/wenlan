@@ -102,14 +102,21 @@ const NOT_TURNED_ON: &str =
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 /// Without it an AI tool that never saw the box takes the change for one
 /// nobody approved, and tells the person so.
-pub(crate) const SAID_YES: &str = "The person said yes in the question box.";
+pub(crate) const SAID_YES: &str =
+    "The person said yes in the question box, which only they see, not you.";
 pub(crate) const CHANGE_APPLIED: &str =
-    "Changed: the person said yes in the question box. Your AI tools get the new rules.";
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
-    "Changed: the person said yes in the question box. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
@@ -129,7 +136,8 @@ const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting?tool_edits_only=true";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str =
-    "Saved: the person said yes in the question box. Your AI tools get the skill.";
+    "Saved: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the skill.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 
@@ -272,13 +280,29 @@ fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
         .collect()
 }
 
+/// The words to ask with, or `None` when the box would cut them: the change
+/// line by line, or an edit of one rule in one line, which the box wraps.
 fn review_question(card: &AiToolRuleReview) -> Option<String> {
-    let mut lines = vec![card.reason.clone()];
-    lines.extend(wenlan_types::personal_rules::review_question_lines(
+    let listed = wenlan_types::personal_rules::review_question_lines(
         &card.before,
         &card.after,
         !card.only_changed_lines,
-    )?);
+    )?;
+    let one_line = || {
+        // Of only the changed lines, nothing says where they sit.
+        let said = (!card.only_changed_lines)
+            .then(|| rule_change_question::one_hand_edit(&card.before, &card.after))??;
+        Some(review_said(card, vec![said]).replace('\n', " "))
+    };
+    Some(review_said(card, listed))
+        .filter(|question| shows_whole(question))
+        .or_else(one_line)
+        .filter(|question| shows_whole(question))
+}
+
+fn review_said(card: &AiToolRuleReview, change: Vec<String>) -> String {
+    let mut lines = vec![card.reason.clone()];
+    lines.extend(change);
     if card.leaves_shared {
         lines.push(format!(
             "If you keep it in {} only, Wenlan stops updating that tool's rules file.",
@@ -295,7 +319,7 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
         ));
     }
     lines.push(ONLY_YOU.into());
-    Some(lines.join("\n"))
+    lines.join("\n")
 }
 
 fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
@@ -948,12 +972,7 @@ impl WenlanMcpServer {
             Err(_) => return Some((REVIEWS_UNCHECKED.to_string(), true)),
         };
         let card = match waiting.cards.first() {
-            Some(card)
-                if waiting.first_askable
-                    && review_question(card).is_some_and(|asked| shows_whole(&asked)) =>
-            {
-                card
-            }
+            Some(card) if waiting.first_askable && review_question(card).is_some() => card,
             _ => return Some((review_not_asked(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
