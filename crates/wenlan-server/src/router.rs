@@ -177,7 +177,8 @@ fn allow_wenlan_origin() -> AllowOrigin {
 /// Runs a save in its own task, so it finishes when the client goes away (a
 /// reload during a save, an AI tool that stops waiting). Stopped halfway, the
 /// database could hold a page's new text while its file was put back to the
-/// old, and the same save sent again would not find the first one.
+/// old, and the same save sent again would not find the first one. A claim or
+/// a wait for the next question is not here: it is for its caller alone.
 async fn finish_saves(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -186,7 +187,9 @@ async fn finish_saves(
     let saves = !req.method().is_safe()
         && (path.starts_with("/api/pages")
             || path.ends_with("/update-page")
-            || path.starts_with("/api/steep/")
+            || path == "/api/steep/commit"
+            || path == "/api/steep/new/commit"
+            || path == "/api/steep/new/organize"
             || path == "/api/memory/store"
             || path.starts_with("/api/memory/revision/"));
     if !saves {

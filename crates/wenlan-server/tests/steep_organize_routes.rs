@@ -266,6 +266,7 @@ async fn a_group_named_after_an_existing_page_attaches_to_it() {
 /// save finished without it, and the second answer names what was saved.
 #[tokio::test]
 async fn a_save_whose_caller_hung_up_is_not_made_twice() {
+    const MEMORY: &str = "The studio closes on the first Friday of every month";
     let (app, _dir, db) = common::test_app().await;
     let now = chrono::Utc::now().timestamp();
     for (id, text) in [("hang_mira", MIRA), ("hang_kiln", KILN)] {
@@ -291,18 +292,34 @@ async fn a_save_whose_caller_hung_up_is_not_made_twice() {
         "title": "Mira's kiln",
         "content": text.join("\n\n"),
     });
-    let memory = json!({"content": "The studio closes on the first Friday of every month"});
-
+    let scope = wenlan_core::read_scope::ReadScope::Uncategorized;
+    let saved = async |uri: &str| {
+        if uri == "/api/memory/store" {
+            let found = db.standing_memory_with_content(MEMORY, &scope).await;
+            return found.unwrap().is_some();
+        }
+        !db.list_pages("active", 10, 0).await.unwrap().is_empty()
+    };
     let saves = [
         ("/api/steep/new/commit", page),
-        ("/api/memory/store", memory),
+        ("/api/memory/store", json!({"content": MEMORY})),
     ];
     let mut again = Vec::new();
     for (uri, body) in saves {
+        // One poll starts the save; then its caller is gone.
         let first = send(&app, Method::POST, uri, Some(body.clone()));
-        tokio::time::timeout(std::time::Duration::from_millis(5), first)
-            .await
-            .expect_err("the caller hangs up before the answer");
+        tokio::select! {
+            biased;
+            answer = first => panic!("no answer yet: {answer:?}"),
+            () = std::future::ready(()) => {}
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while !saved(uri).await {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the save finishes without its caller");
         again.push(send(&app, Method::POST, uri, Some(body)).await);
     }
     let (status, body) = &again[0];
