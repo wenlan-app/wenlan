@@ -56,13 +56,17 @@ pub enum CodeRewriteOutcome {
 
 /// Rewrite at most one `code_changed` note with `llm`. `None` when no note
 /// was waiting that this run may take (none judged `stale`, or each one held
-/// by an on-demand caller, waiting on a card, or already failed as it is).
+/// by an on-demand caller, waiting on a card, or already failed as it is), or
+/// when `llm` may not change pages by itself: the note waits for an AI tool.
 pub async fn rewrite_one_code_page(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<CodeRewriteOutcome>, WenlanError> {
+    if !llm.corrects_sentences() {
+        return Ok(None);
+    }
     for (page, stale, _) in db.list_steep_code_pages().await? {
         if stale == 0 {
             continue;
