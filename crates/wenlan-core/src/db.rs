@@ -24901,7 +24901,8 @@ impl MemoryDB {
     /// Dual-write (M2 PR-1) for a `pages.citations` blob write: reasserts
     /// one `cites` edge per citation in the new blob, mirroring
     /// `backfill_edges_from_page_citations`'s classification exactly, and
-    /// retracts a citation dropped from the blob.
+    /// retracts a citation dropped from the blob. One still in it, but marked
+    /// historical because its memory is in another Space, keeps its edge.
     ///
     /// G6 Stage 2 PR 2b (item 4): the D7 refcount check that used to gate
     /// this retraction on whether `page_sources`/`page_evidence` still
