@@ -558,73 +558,6 @@ async fn space_is_private(space: Option<&str>) -> bool {
     .unwrap_or(false)
 }
 
-/// Moves the standing memory with this whole text from no Space to `space`.
-/// `None`, with nothing changed, when there is none to move safely: `space`
-/// is shared with other people, the memory waits for the person, or a page
-/// cites it and could no longer read it. The save then goes on as usual.
-async fn file_loose_copy(
-    db: &wenlan_core::db::MemoryDB,
-    headers: &HeaderMap,
-    req: &StoreMemoryRequest,
-    space: Option<&str>,
-) -> Result<Option<StoreMemoryResponse>, ServerError> {
-    let Some(space) = space else {
-        return Ok(None);
-    };
-    if !space_is_private(Some(space)).await {
-        return Ok(None);
-    }
-    let loose = wenlan_core::read_scope::ReadScope::Uncategorized;
-    let Some(id) = db
-        .standing_memory_with_content(&req.content, &loose)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let Some(memory) = db.get_memory_detail(&id).await? else {
-        return Ok(None);
-    };
-    if memory.on_hold.is_some()
-        || memory.pending_revision
-        || !db.get_pages_for_memory(&id).await?.is_empty()
-    {
-        return Ok(None);
-    }
-    db.update_memory_space(&id, space).await?;
-    let agent = extract_agent_name(headers, req.source_agent.as_deref());
-    if let Err(error) = db
-        .log_agent_activity(
-            &agent,
-            "refine",
-            std::slice::from_ref(&id),
-            None,
-            &format!("moved to {space}"),
-        )
-        .await
-    {
-        tracing::warn!("Failed to log agent refine activity: {error}");
-    }
-    Ok(Some(StoreMemoryResponse {
-        source_id: id,
-        chunks_created: 0,
-        memory_type: memory.memory_type.unwrap_or_else(|| "fact".into()),
-        entity_id: None,
-        quality: None,
-        warnings: vec![format!(
-            "This was already saved, in no Space. It is now in {space}; no second copy was made."
-        )],
-        near_duplicate: None,
-        gated: false,
-        extraction_method: String::new(),
-        enrichment: String::new(),
-        hint: String::new(),
-        space: Some(space.to_string()),
-        space_source: Some(wenlan_types::WriteSpaceSource::Request),
-        write_outcome: Some(WriteOutcome::ResolvedExisting),
-        earlier_decisions: Vec::new(),
-    }))
-}
-
 async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -707,24 +640,6 @@ async fn handle_store_memory_inner(
         return Err(ServerError::ValidationError(
             wenlan_types::save_refusal::DUPLICATE.into(),
         ));
-    }
-
-    // The same text, now for a Space the caller named: the copy a chat left in
-    // no Space goes there instead of being saved a second time (UX-CHAT-23).
-    if req.supersedes.is_none()
-        && resolved_write_space.source == wenlan_types::WriteSpaceSource::Request
-        && caller_scope == wenlan_core::read_scope::ReadScope::Global
-    {
-        if let Some(response) = file_loose_copy(
-            &db,
-            &headers,
-            &req,
-            resolved_write_space.space_name.as_deref(),
-        )
-        .await?
-        {
-            return Ok(Json(response));
-        }
     }
 
     // Validate caller-supplied memory_type — parse and keep it as-is. Profile
@@ -4637,70 +4552,6 @@ mod novelty_store_tests {
         let saved = db.get_memory_detail(&saved).await.unwrap().unwrap();
         assert_eq!(saved.supersedes, None);
         assert!(duplicate(store(with_email, "one", Some("  ")).await));
-    }
-
-    /// The first chat about something saves facts before its Space exists.
-    /// Saving one again for the Space moves it, so a later chat finds it
-    /// there. One a page cites stays where that page can read it.
-    #[tokio::test]
-    async fn saving_a_loose_fact_again_for_a_space_moves_it() {
-        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
-        db.create_space("Zeewind", None, false).await.unwrap();
-        let store = |text: &str, space: Option<&str>| {
-            let mut request = store_request(text, None);
-            request.space = space.map(str::to_string).into();
-            let state = state.clone();
-            async move {
-                handle_store_memory(
-                    State(state),
-                    HeaderMap::new(),
-                    crate::space_header::SpaceHeader(None),
-                    Json(request),
-                )
-                .await
-                .unwrap()
-                .0
-            }
-        };
-        let posters = "Joost makes the posters for the summer concert";
-        let loose = store(posters, None).await;
-        assert_eq!(loose.space, None);
-        let moved = store(posters, Some("Zeewind")).await;
-        assert_eq!(moved.source_id, loose.source_id);
-        assert_eq!(moved.write_outcome, Some(WriteOutcome::ResolvedExisting));
-        assert!(
-            moved.warnings[0].contains("now in Zeewind"),
-            "{:?}",
-            moved.warnings
-        );
-        let saved = db
-            .get_memory_detail(&loose.source_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(saved.space.as_deref(), Some("Zeewind"));
-
-        let price = "Tickets for the summer concert cost 12 euro";
-        let cited = store(price, None).await;
-        db.create_page(
-            "Summer concert",
-            None,
-            "Tickets cost 12 euro. [1]",
-            None,
-            None,
-            &[&cited.source_id],
-            "2027-01-01T00:00:00Z",
-        )
-        .await
-        .unwrap();
-        let copy = store(price, Some("Zeewind")).await;
-        assert_ne!(copy.source_id, cited.source_id);
-        let kept = db
-            .get_memory_detail(&cited.source_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_ne!(kept.space.as_deref(), Some("Zeewind"));
     }
 
     #[tokio::test]

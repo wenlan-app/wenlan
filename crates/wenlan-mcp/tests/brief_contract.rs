@@ -138,12 +138,21 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
             })))
             .mount(&mock)
             .await;
+        Mock::given(method("POST"))
+            .and(path("/api/documents/mem_loose/space"))
+            .and(body_json(serde_json::json!({ "space_name": "Zeewind" })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
+            )
+            .expect(u64::from(named))
+            .mount(&mock)
+            .await;
         let server = make_server(&mock);
-        let saved = server
-            .capture_impl(CaptureParams {
+        let capture = |space: Option<&str>| {
+            server.capture_impl(CaptureParams {
                 content: "Joost makes the posters for the concert".into(),
                 memory_type: None,
-                space: None,
+                space: space.map(str::to_string),
                 session: None,
                 confidence: None,
                 supersedes: None,
@@ -155,8 +164,8 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
                 entity_id: None,
                 unasked: None,
             })
-            .await
-            .expect("capture succeeds");
+        };
+        let saved = capture(None).await.expect("capture succeeds");
         assert_ne!(saved.is_error, Some(true), "{saved:?}");
         let result = server
             .handoff_impl(UpdateBriefParams {
@@ -179,7 +188,7 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
         if named {
             assert_eq!(loose["memories"][0]["id"], "mem_loose");
             assert_eq!(
-                loose["memories"][0]["text"],
+                loose["memories"][0]["content"],
                 "Joost makes the posters for the concert"
             );
             assert!(loose["next_step"]

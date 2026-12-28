@@ -863,9 +863,7 @@ pub struct WenlanMcpServer {
     /// Stdio only: when this connection last heard how much material is in no
     /// page yet (`STEEP_NEW_LINE_EVERY`).
     steep_new_said: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
-    /// What this connection saved in no Space: id and how the text starts.
-    /// The handoff that makes the first Space for the work offers them.
-    loose_saves: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    loose_saves: std::sync::Arc<std::sync::Mutex<crate::loose_saves::LooseSaves>>,
     user_id: Option<String>,
     /// This connection's own strict Space pin (a team server's member
     /// connection), applied around every call (`lock_state::with_session_pin`).
@@ -4647,6 +4645,12 @@ impl WenlanMcpServer {
                 .map(|lines| lines.into_iter().map(Into::into).collect()),
         };
 
+        if !unasked {
+            if let Some(moved) = self.move_loose_save(&req).await {
+                return Ok(moved);
+            }
+        }
+
         let resp: StoreMemoryResponse = if unasked {
             try_call!(
                 client.post_save_with_header(
@@ -4667,7 +4671,14 @@ impl WenlanMcpServer {
             updated: req.supersedes.is_some(),
         });
 
-        self.note_loose_save(&resp, &req.content);
+        // A web app, a team member or a locked tool has one Space given to it.
+        if self.transport == TransportMode::Stdio
+            && self.tool_profile != ToolProfile::WebWrite
+            && !crate::lock_state::is_locked()
+            && self.agent_identity.team_member().is_none()
+        {
+            self.loose_saves().note(&resp, &req);
+        }
 
         // A capture that replaces a memory can leave notes waiting for steep.
         let mut saved = format_capture_success(&resp);
@@ -4681,58 +4692,43 @@ impl WenlanMcpServer {
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
 
-    /// Remembers a memory this connection saved in no Space, and forgets one
-    /// that got its Space since.
-    fn note_loose_save(&self, saved: &StoreMemoryResponse, text: &str) {
-        const KEPT: usize = 20;
-        let mut loose = self
-            .loose_saves
+    fn loose_saves(&self) -> std::sync::MutexGuard<'_, crate::loose_saves::LooseSaves> {
+        self.loose_saves
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        loose.retain(|(id, _)| *id != saved.source_id);
-        if saved.space.is_none() && !saved.gated {
-            let (start, _) = crate::query_output::clip_chars(text.trim(), 100);
-            loose.push((saved.source_id.clone(), start.to_string()));
-            let extra = loose.len().saturating_sub(KEPT);
-            loose.drain(..extra);
-        }
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The first chat about something saves facts before its Space exists.
-    /// The handoff that makes the Space names them, so they don't stay where
-    /// a chat that reads the Space never looks (UX-CHAT-23). `None` for a
-    /// Space that was there already: it may be shared with other people.
-    fn loose_saves_for(
-        &self,
-        receipt: &wenlan_types::brief::HandoffReceipt,
-    ) -> Option<serde_json::Value> {
-        let made = receipt
-            .warnings
-            .iter()
-            .any(|warning| warning.starts_with(wenlan_types::brief::MADE_NEW_SPACE));
-        if !made {
+    /// A capture that repeats, for the Space a handoff of this connection just
+    /// made, a text the connection saved in no Space: that memory moves there
+    /// (UX-CHAT-23). `None` when it is anything else, or the move failed, and
+    /// the save goes on as usual.
+    async fn move_loose_save(&self, req: &StoreMemoryRequest) -> Option<CallToolResult> {
+        if req.supersedes.is_some() {
             return None;
         }
-        let loose = self
-            .loose_saves
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if loose.is_empty() {
+        let wenlan_types::WriteSpaceTarget::Named(space) = &req.space else {
             return None;
+        };
+        let save = self.loose_saves().take(space, &req.content)?;
+        let body = wenlan_types::requests::SetDocumentSpaceRequest {
+            space_name: space.clone(),
+        };
+        // What it replaced goes first: left behind, it would read as current
+        // wherever the newer one is out of sight.
+        for id in save.replaced.iter().chain([&save.id]) {
+            let moved: Result<wenlan_types::responses::SuccessResponse, _> = self
+                .client
+                .post(&format!("/api/documents/{id}/space"), &body)
+                .await;
+            if let Err(error) = moved {
+                tracing::warn!("moving {id} to its Space failed: {error}");
+                return None;
+            }
         }
-        let memories: Vec<serde_json::Value> = loose
-            .iter()
-            .map(|(id, text)| serde_json::json!({ "id": id, "text": text }))
-            .collect();
-        Some(serde_json::json!({
-            "next_step": format!(
-                "These were saved before \"{0}\" existed, so a chat that reads \"{0}\" does \
-                 not find them. For each that belongs to it, call capture again with exactly \
-                 the same full text and space \"{0}\": that moves it, without a second copy.",
-                receipt.space
-            ),
-            "memories": memories,
-        }))
+        Some(CallToolResult::success(vec![ContentBlock::text(format!(
+            "Moved {} to Space {space}. No second copy was made, and the rest of it is as it was saved.",
+            save.id
+        ))]))
     }
 
     pub async fn save_source_impl(
@@ -5864,6 +5860,7 @@ impl WenlanMcpServer {
         // knows which tool's session asked.
         let client = self.session_client(None).await;
         let resp: ForgetMemoryResponse = try_call!(client.delete(&path), "delete");
+        self.loose_saves().drop_ids(&[memory_id]);
 
         let mut text = match (resp.deleted, resp.restorable) {
             (true, true) => "Memory forgotten: it is out of search and pages, and can be restored",
@@ -6212,6 +6209,8 @@ impl WenlanMcpServer {
         &self,
         params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
+        // A page reads only its own Space's sources, so what it cites stays.
+        self.loose_saves().drop_ids(&params.source_memory_ids);
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
         // remote connection may not ask it to.
@@ -8450,7 +8449,7 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
-        let loose = self.loose_saves_for(&receipt);
+        let loose = self.loose_saves().offer(&receipt);
         let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         if let Some(loose) = loose {

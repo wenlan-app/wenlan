@@ -2,6 +2,7 @@ pub mod auth;
 pub mod client;
 pub mod folder_space;
 pub mod lock_state;
+mod loose_saves;
 mod map_tree;
 pub mod plan_answer;
 mod query_output;
