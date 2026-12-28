@@ -9650,3 +9650,77 @@ async fn a_call_refused_because_background_ai_is_off_is_not_charged_or_failed() 
         "{states:?}"
     );
 }
+
+/// UX-CHAT-29: a yes in the box to words an AI tool wrote makes them the rule
+/// the box named. One kept in a Space was not asked as a rule, so its rule
+/// waits and the reply says so.
+#[tokio::test]
+async fn ux_chat_29_a_yes_in_the_box_makes_only_the_rule_it_named() {
+    use crate::memory_routes::{handle_confirm_memory, ConfirmBody};
+    use wenlan_types::requests::{CALLER_HEADER, MCP_CALLER_VALUE};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    approve_project_master(&scratch, &space.name, &["Review every edit"]);
+    let said = [
+        ("everywhere", "Answer in short lines", None),
+        ("in-space", "Name the file first", Some(space.name.as_str())),
+    ];
+    for (id, text, space) in said {
+        scratch
+            .db
+            .upsert_documents(vec![wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: id.into(),
+                title: text.into(),
+                content: text.into(),
+                memory_type: Some("preference".into()),
+                space: space.map(str::to_string),
+                source_agent: Some("codex".into()),
+                confirmed: Some(false),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        assert!(!scratch.db.memory_in_own_words(id, text).await.unwrap());
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert("x-agent-name", HeaderValue::from_static("claude-code"));
+    headers.insert(CALLER_HEADER, HeaderValue::from_static(MCP_CALLER_VALUE));
+    let peer = Some(axum::Extension(axum::extract::ConnectInfo(
+        std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+    )));
+    let shared = || std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
+    for (id, text, space) in said {
+        let shown = scratch.db.get_memory_detail(id).await.unwrap().unwrap();
+        let yes = ConfirmBody::Waiting(wenlan_types::requests::WaitingMemoryYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_content: text.into(),
+            shown_space: shown.space,
+            shown_type: shown.memory_type,
+        });
+        let reply = handle_confirm_memory(
+            axum::extract::State(scratch.shared.clone()),
+            headers.clone(),
+            peer,
+            axum::extract::Path(id.into()),
+            Some(Json(yes)),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(reply.confirmed);
+        assert_eq!(reply.rule_plan.is_some(), space.is_some(), "{id}");
+        assert_eq!(shared().contains(text), space.is_none(), "{id}");
+    }
+}

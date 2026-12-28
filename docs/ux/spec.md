@@ -1286,9 +1286,10 @@ and wait for evidence that people need them.
   are the AI tool's own. The box never hides what it asks about (2026-12-27:
   Claude Code showed three lines and folded the rest, and one Enter took out
   six rules nobody saw): a change of one rule is asked in a few lines ("Change
-  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  1 rule for all your AI tools? Claude Code asked for this.", then "Was:" and "Now:"), and a
   question longer than four rows of an 80-column window is not asked in the box
-  but waits in Wenlan. So today only a change of one rule comes up there; the
+  but waits in Wenlan. So today only a change of one rule comes up there whole; a
+  longer one comes as a summary (UX-CHAT-30). The
   longer form above is for an AI tool whose box shows it whole, and none is
   known yet. This holds for every box: the sync offer, skills,
   rule-file reviews and memories on hold. A hand edit of one rule in a tool's own
@@ -1296,8 +1297,8 @@ and wait for evidence that people need them.
   outside Wenlan. It adds at the end: “…”"), with few words around it, so that a
   rule of about 60 characters fits in both wordings, below a short heading. When the rules
   changed after the edit, only its own lines are known: one reworded or removed rule is asked about with
-  those, an added one, or one the rules hold twice, waits in Wenlan because nothing says where it sits. In every box the person picks the
-  answer in the form, and it starts on the one that changes nothing ("Not now",
+  those, an added one, or one the rules hold twice, waits in Wenlan because nothing says where it sits. In every box with a form
+  (all but the two buttons of UX-CHAT-32) the person picks the answer, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
   the AI tool is told it was done and that the person said yes in the box, which only
   they see, and for a rule how to take it back (`wenlan rules history restore`; the
@@ -1309,8 +1310,7 @@ and wait for evidence that people need them.
   Wenlan, and the AI tool says so. The model cannot answer it, and the web
   card button never does: the daemon refuses any yes for it that did not come
   from the question box. Answered in Wenlan only: a restore, a change that
-  would replace newer lines, an edit to page rules, a change too long to read
-  whole in one box (about 4,000 characters), and a change a plain question
+  would replace newer lines, an edit to page rules, and a change a plain question
   cannot show safely: one that adds or removes a heading or a blank line,
   moves a kept line under another item, puts a line back differing only in
   trailing spaces, text holding a code fence, comment or underline line, tab
@@ -1343,7 +1343,7 @@ and wait for evidence that people need them.
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
   `ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change`,
   `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
-  `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
+  `ux_chat_19_ai_tool_cannot_answer_a_restore_or_a_conflict_and_sums_up_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
   `ux_chat_19_a_heading_change_or_a_repeated_place_is_not_shown`,
   `ux_chat_19_indentation_and_parents_are_shown_and_an_unnamed_copy_is_not`,
@@ -1488,6 +1488,73 @@ and wait for evidence that people need them.
   `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
   `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
   `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.
+- **UX-CHAT-30** `shipped` A rule change too long for the AI tool's question box
+  is asked there as a summary, not split up and not sent elsewhere. In at most
+  four lines the box names everything a yes does: how many rules it adds,
+  rewords and removes, each by how it starts when there is room and always so
+  for the removed ones, the heading each one sits under (without its "#", and not when it is the only one), who
+  gets it, tools it leaves out, and any extra step, then "Read all:" with the
+  address where all of it is read (UX-CHAT-25), short enough for one line. Who
+  gets a rule is said in the same words in every box: "all your AI tools", with
+  "except …" for any that does not. A rule put where a different one went out counts as one
+  added and one removed. If that would be cut, there is no such address, or the
+  change is to a read-when-needed rule or to more than one set of rules, it waits
+  in Wenlan as before. A yes counts only for the version the box summed up, and is taken back like any
+  other (UX-CHAT-19). A change the box can show whole is still shown whole (UX-CHAT-19). Tests
+  `ux_chat_30_a_long_change_is_asked_as_a_summary`,
+  `ux_chat_19_ai_tool_cannot_answer_a_restore_or_a_conflict_and_sums_up_a_long_change` and
+  `ux_chat_30_a_yes_to_the_summary_applies_that_change`.
+  原文：Qi-Xuan 2026-12-28（"I'm just afraid if the change is too much, then it
+  becomes really long. No one."；「may your yes count for a long change from a
+  summary? … only if the summary names everything your yes does」→ "Yes"）。
+- **UX-CHAT-29** `shipped` A memory that waits for the person's yes (a
+  preference, tool problem or lesson, UX-CHAT-5) is asked about in the AI tool
+  on this computer, in its own question box: right after a preference is saved,
+  when the person wants to confirm one, or one after the other when they ask
+  what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
+  after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
+  counts only for those words, kept there and of that kind: if any of it changed
+  meanwhile, nothing is confirmed.
+  A preference outside every Space is asked as "Make this a rule for all your AI
+  tools?", and the yes makes it one. In a Space the box names the Space, and a
+  rule for all tools waits for a yes of its own, which the reply says.
+  If only adding the rule fails, the AI tool says the memory is confirmed and the
+  rule is not there yet.
+  A no leaves the memory waiting (UX-CHAT-32); closing the box stops.
+  One the box would cut, or with hidden letters, is not asked there and is said
+  to wait. An AI tool still can't confirm one itself, and over the web nothing
+  changes. Tests
+  `ux_chat_29_each_waiting_memory_is_asked_and_answered_on_its_own`,
+  `ux_chat_29_confirming_one_asks_the_person_there_and_then`,
+  `ux_chat_29_a_yes_whose_rule_failed_says_both_parts` and
+  `ux_chat_29_a_yes_in_the_box_confirms_only_the_memory_it_showed`.
+  原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
+  should be able to be approved here, making our life easier."）。
+- **UX-CHAT-32** `shipped` A yes-or-no question in an AI tool's own box has just
+  that tool's two buttons, no menu above them, and its last line says what each
+  does: "Accept makes this change. Decline changes nothing." This holds only
+  where the box was seen to start on the no, so that a stray Enter never says
+  yes: today Claude Code's terminal from 2.1.339. Everywhere else (Codex, older
+  versions, the Code tab of the Claude app, any tool not tried) the person picks
+  "Yes" in a choice that starts on "Not now". A question with more than two
+  answers keeps its named answers. Tests
+  `ux_chat_32_two_buttons_only_where_the_box_starts_on_no`,
+  `ux_chat_32_accept_is_the_yes_where_the_box_has_two_buttons` and
+  `ux_chat_30_a_long_change_is_asked_as_a_summary`.
+  原文：Qi-Xuan 2026-12-28（"What u think about the uiux" 附兩張問題框截圖；
+  "making our life easier"）。
+- **UX-CHAT-31** `shipped` When an AI tool on this computer is asked to archive a
+  page only the person may archive (one they wrote, edited or locked), its own
+  question box asks them there and then, with the page's name, its Space and that it can be
+  restored later. A yes archives that page as it was when named, and the reply
+  gives the Undo; a page changed meanwhile, or any other answer, archives
+  nothing. A name the box would cut, or with hidden letters, is not asked there.
+  Over the web nothing changes, and deleting for good stays in Wenlan. Tests
+  `ux_chat_31_archiving_the_persons_page_is_asked_in_the_box`,
+  `ux_chat_31_a_title_the_box_cannot_show_is_not_asked` and
+  `ux_chat_31_a_yes_in_the_box_archives_only_the_page_it_named`.
+  原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
+  should be able to be approved here, making our life easier."）。
 
 ## The big map
 

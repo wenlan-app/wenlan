@@ -84,7 +84,9 @@ async fn archive(
         headers,
         SpaceHeader(space.map(str::to_string)),
         who,
+        None,
         Path(id.into()),
+        None,
     )
     .await
     .map(PageResponse::into_test_json)
@@ -358,4 +360,49 @@ async fn a_replayed_restore_names_nobody() {
             ("archive".to_string(), Some("manual_edit".to_string())),
         ]
     );
+}
+
+/// The person's yes in their AI tool's box archives the page it named; a tool
+/// without the box's proof, and a page changed since, archive nothing.
+#[tokio::test]
+async fn ux_chat_31_a_yes_in_the_box_archives_only_the_page_it_named() {
+    use wenlan_types::requests::{ArchivePageYes, CALLER_HEADER, MCP_CALLER_VALUE};
+    let (_tmp, db, state) = server().await;
+    const WORK: Option<&str> = Some("Alpha");
+    let version = page_in(&db, PAGE, "Alpha").await;
+    let peer = Some(axum::Extension(axum::extract::ConnectInfo(
+        std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+    )));
+    let mut boxed = ai_headers();
+    boxed.insert(CALLER_HEADER, HeaderValue::from_static(MCP_CALLER_VALUE));
+    let archive = |headers: HeaderMap, title: &str, space: Option<&str>, version: i64| {
+        handle_archive_page(
+            State(state.clone()),
+            headers,
+            SpaceHeader(None),
+            TeamActor::default(),
+            peer,
+            Path(PAGE.into()),
+            Some(Json(ArchivePageYes {
+                source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+                shown_title: title.into(),
+                shown_space: space.map(str::to_string),
+                shown_version: version,
+            })),
+        )
+    };
+    assert!(archive(ai_headers(), PAGE, WORK, version).await.is_err());
+    assert!(archive(boxed.clone(), "Other", WORK, version)
+        .await
+        .is_err());
+    assert!(archive(boxed.clone(), PAGE, WORK, version + 1)
+        .await
+        .is_err());
+    assert!(archive(boxed.clone(), PAGE, None, version).await.is_err());
+    let page = db.get_page(PAGE).await.unwrap().unwrap();
+    assert_eq!(page.status, "active");
+    let done = archive(boxed, PAGE, WORK, version).await.unwrap();
+    assert!(done.into_test_json().restorable);
+    let page = db.get_page(PAGE).await.unwrap().unwrap();
+    assert_eq!(page.status, "archived");
 }

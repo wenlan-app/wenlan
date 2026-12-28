@@ -768,7 +768,9 @@ pub async fn handle_archive_page(
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     crate::team_actor::TeamActor(member): crate::team_actor::TeamActor,
+    peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
     Path(id): Path<String>,
+    yes: Option<Json<wenlan_types::requests::ArchivePageYes>>,
 ) -> Result<PageResponse<PageRemovalResponse, MemberRemoval>, ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
@@ -779,12 +781,33 @@ pub async fn handle_archive_page(
         )
     };
     let agent = extract_agent_name(&headers, None);
-    let (remover, actor) = match &member {
-        Some(member) => {
+    // The person's yes in their AI tool's question box (UX-CHAT-31) is their
+    // own archive, of the page the box named and no later version of it.
+    let said_yes_to = yes.as_ref().map(|Json(yes)| yes.shown_version);
+    if let Some(Json(yes)) = yes {
+        crate::ai_memory_import::require_memory_answer(&headers, peer, yes.source)?;
+        let as_shown = db.get_page(&id).await?.is_some_and(|page| {
+            page.title == yes.shown_title
+                && page.space == yes.shown_space
+                && page.version == yes.shown_version
+        });
+        if member.is_some() || !as_shown {
+            return Err(ServerError::Conflict(
+                "This page changed. Ask again to see it as it is now.".into(),
+            ));
+        }
+    }
+    let (remover, actor) = match (&member, said_yes_to) {
+        (None, Some(version)) => {
+            let remover = wenlan_core::post_write::PageRemover::PersonAt(version);
+            let actor = remover_actor(&remover);
+            (Some(remover), actor)
+        }
+        (Some(member), _) => {
             member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
             (None, member.edited_by())
         }
-        None => {
+        (None, None) => {
             let remover = page_remover(&headers, &agent);
             let actor = remover_actor(&remover);
             (Some(remover), actor)
@@ -815,7 +838,8 @@ pub async fn handle_archive_page(
 /// Who an archive or restore is recorded as (`page_history.actor`).
 fn remover_actor(remover: &wenlan_core::post_write::PageRemover<'_>) -> String {
     match remover {
-        wenlan_core::post_write::PageRemover::Person => {
+        wenlan_core::post_write::PageRemover::Person
+        | wenlan_core::post_write::PageRemover::PersonAt(_) => {
             wenlan_core::db::page_history_actor::PERSON_ACTOR.to_string()
         }
         wenlan_core::post_write::PageRemover::Member(actor) => (*actor).to_string(),

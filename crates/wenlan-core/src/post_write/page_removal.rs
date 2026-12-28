@@ -18,6 +18,9 @@ use wenlan_types::responses::PageRemovalErrorCode;
 pub enum PageRemover<'a> {
     /// The person, with their own gesture in the app.
     Person,
+    /// The person, for the page as a question showed it to them, at this
+    /// version: any later one stays.
+    PersonAt(i64),
     /// A team member in person, forwarded by the team gate and pinned to the
     /// Space it checked; named by their history actor. Archives as the
     /// person does, and may never delete for good.
@@ -32,7 +35,7 @@ impl PageRemover<'_> {
     /// The name the `agent_activity` row carries.
     pub fn audit_name(&self) -> &str {
         match self {
-            Self::Person => "person",
+            Self::Person | Self::PersonAt(_) => "person",
             Self::Member(member) => member,
             Self::Ai(agent) | Self::MemberAi(agent) => agent,
         }
@@ -163,6 +166,7 @@ pub async fn archive_page_as(
     }
     let expected_version = match remover {
         PageRemover::Person => None,
+        PageRemover::PersonAt(version) => Some(version),
         PageRemover::Member(_) => Some(page.version),
         PageRemover::Ai(_) | PageRemover::MemberAi(_) => {
             if page_holds_persons_work(db, &page).await? {

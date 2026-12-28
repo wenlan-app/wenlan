@@ -537,12 +537,12 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
-/// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
+/// and `decide_held_memory`'s (108), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26033;
+const DESCRIPTION_BUDGET_CHARS: usize = 26080;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -2979,9 +2979,10 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
     if !resp.gated && resp.memory_type == "preference" && resp.space.is_none() {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
-             says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
-             app, or in their own terminal with `wenlan memories confirm {}`, typing yes \
-             themselves; you cannot confirm it for them.",
+             says yes. Where decide_held_memory is listed, call it now with memory_id {0}: it \
+             asks them right here. Otherwise tell them it is waiting: they confirm it on its \
+             card in the Wenlan app, or in their own terminal with `wenlan memories confirm \
+             {0}`, typing yes themselves; you cannot confirm it for them.",
             resp.source_id
         ));
     }
@@ -3490,6 +3491,20 @@ fn page_write_citations_refused_result(
          the source that says it, keep its wording close to that source, or drop a marker \
          you cannot back, then write again."
     ))]))
+}
+
+/// The page is no longer as the question named it, seen before or during the
+/// archive.
+fn page_changed_meanwhile(error: &WenlanError) -> bool {
+    matches!(error, WenlanError::Api { status, reason, .. }
+        if *status == 409
+            || reason.as_deref().is_some_and(|reason| reason.starts_with("page_changed")))
+}
+
+/// The daemon kept this page because only the person may archive it.
+fn is_the_persons_page(error: &WenlanError) -> bool {
+    matches!(error, WenlanError::Api { reason: Some(reason), .. }
+        if reason.split(':').next() == Some("page_is_the_persons"))
 }
 
 /// `delete_page` refused because the page holds the person's work, or the
@@ -7309,6 +7324,16 @@ impl WenlanMcpServer {
     }
 
     pub async fn delete_page_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
+        self.delete_page_asking(page_id, None).await
+    }
+
+    /// Archive the page. One only the person may archive is asked about in
+    /// the question box of `peer`, when there is one (UX-CHAT-31).
+    async fn delete_page_asking(
+        &self,
+        page_id: &str,
+        peer: Option<&Peer<RoleServer>>,
+    ) -> Result<CallToolResult, McpError> {
         if self.remote_write_blocked() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Delete operations are not available over remote connections. \
@@ -7337,11 +7362,27 @@ impl WenlanMcpServer {
         );
         let path = format!("/api/pages/{}", page_id);
         let client = self.session_client(None).await;
+        let mut said_yes = false;
         let resp: PageRemovalResponse = match client.delete(&path).await {
             Ok(resp) => resp,
             Err(error) => {
-                return Ok(page_removal_refused_result(&error)
-                    .unwrap_or_else(|| tool_error(error, "delete_page")));
+                let asked = match peer {
+                    Some(peer) if is_the_persons_page(&error) => {
+                        self.ask_to_archive(peer, page_id).await
+                    }
+                    _ => None,
+                };
+                match asked {
+                    Some(Ok(resp)) => {
+                        said_yes = true;
+                        resp
+                    }
+                    Some(Err(told)) => return Ok(told),
+                    None => {
+                        return Ok(page_removal_refused_result(&error)
+                            .unwrap_or_else(|| tool_error(error, "delete_page")))
+                    }
+                }
             }
         };
         let mut text = match (resp.status, resp.restorable) {
@@ -7366,7 +7407,74 @@ impl WenlanMcpServer {
                 text.push_str(&format!("\n{line}"));
             }
         }
+        if said_yes {
+            text = format!("{} {text}", rule_answer_tool::SAID_YES);
+        }
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    }
+
+    /// Ask the person to archive a page that may hold their own writing, and
+    /// archive it on their yes. `None` when they could not be asked here;
+    /// `Err` is what to tell the AI tool when nothing was archived.
+    async fn ask_to_archive(
+        &self,
+        peer: &Peer<RoleServer>,
+        page_id: &str,
+    ) -> Option<Result<PageRemovalResponse, CallToolResult>> {
+        if !self.can_ask_about_memories(peer) {
+            return None;
+        }
+        let client = self.session_client(None).await;
+        let path = format!("/api/pages/{page_id}");
+        let read: wenlan_types::responses::PageReadResponse = client.get(&path).await.ok()?;
+        let page = read.page.page;
+        // Two Spaces can hold a page of this name.
+        let space = page
+            .space
+            .as_deref()
+            .filter(|space| !space.is_empty() && *space != UNFILED_SPACE_ID);
+        if page.title.trim().is_empty()
+            || ai_memory_tool::cannot_be_quoted(&page.title)
+            || space.is_some_and(ai_memory_tool::cannot_be_quoted)
+        {
+            return None;
+        }
+        let form = self.box_form(peer);
+        let asks = format!(
+            "Archive the page “{}”{}?",
+            page.title,
+            space.map_or(String::new(), |space| format!(" in “{space}”")),
+        );
+        let question = form.lay_out(
+            &[
+                &asks,
+                "Some of it may be your own writing. You can restore it later.",
+            ],
+            "archives it",
+        )?;
+        let answer = form.ask(peer, question).await?;
+        if answer != crate::plan_answer::HostAnswer::Accept {
+            let left = "The person did not say yes, so the page stays. Nothing was changed.";
+            return Some(Err(CallToolResult::success(vec![ContentBlock::text(left)])));
+        }
+        let yes = wenlan_types::requests::ArchivePageYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_title: page.title,
+            shown_space: page.space,
+            shown_version: page.version,
+        };
+        let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
+        let archived = client
+            .post_with_header(&format!("{path}/archive"), &yes, name, value)
+            .await;
+        Some(archived.map_err(|error| match error {
+            error if page_changed_meanwhile(&error) => {
+                CallToolResult::error(vec![ContentBlock::text(
+                    "The page changed while the person was asked. Nothing was archived; ask again.",
+                )])
+            }
+            error => tool_error(error, "delete_page"),
+        }))
     }
 
     fn page_sources_path(&self, page_id: &str) -> String {
@@ -9186,8 +9294,16 @@ impl WenlanMcpServer {
     )]
     async fn confirm_memory(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<ConfirmMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
+        // One only the person may confirm is asked about right here.
+        if self.can_ask_about_memories(&peer)
+            && self.waiting_memory(&params.memory_id).await.is_some()
+        {
+            let said = self.ask_about_waiting(&peer, vec![params.memory_id]).await;
+            return Ok(CallToolResult::success(vec![ContentBlock::text(said)]));
+        }
         self.confirm_memory_impl(&params.memory_id).await
     }
 
@@ -9479,7 +9595,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Remove a page by id only when the user explicitly asks. It is archived with its history, so the user can restore it; a page the user wrote, edited or review-locked is refused. To refresh an existing page while preserving its page_id and version history, use write_page.",
+        description = "Remove a page by id only when the user explicitly asks. It is archived with its history, so the user can restore it; for one the user wrote, edited or locked they are asked first. To refresh an existing page while preserving its page_id and version history, use write_page.",
         annotations(
             title = "Delete page",
             read_only_hint = false,
@@ -9490,9 +9606,10 @@ impl WenlanMcpServer {
     )]
     async fn delete_page(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<DeletePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.delete_page_impl(&params.page_id).await
+        self.delete_page_asking(&params.page_id, Some(&peer)).await
     }
 
     #[tool(
@@ -10341,7 +10458,7 @@ impl WenlanMcpServer {
         self.ai_memory_impl(&peer, params).await
     }
     #[tool(
-        description = "Ask the person to decide a held memory. Only they can choose.",
+        description = "Ask the person about memories on hold or waiting for their yes, or only memory_id. Only they can choose.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -10351,9 +10468,9 @@ impl WenlanMcpServer {
     async fn decide_held_memory(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<DecideHeldMemoryParams>,
+        Parameters(params): Parameters<DecideHeldMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.decide_held_memory_impl(&peer).await
+        self.decide_held_memory_impl(&peer, params).await
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",

@@ -551,6 +551,11 @@ pub struct AiToolWaitingPlan {
     /// by display name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_tools: Vec<String>,
+    /// Other tools that will not get the change: they keep their own version
+    /// of their rule file, or Wenlan no longer writes it. Sent only to a
+    /// caller that asks about long changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out_tools: Vec<String>,
     /// The plan's "Also does" lines, as plain text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_does: Vec<String>,
