@@ -519,6 +519,7 @@ pub async fn run_doctor(repair: bool) -> anyhow::Result<()> {
     println!();
     print_data_root();
     let daemon_version = print_daemon_health().await;
+    super::service::print_what_is_missing().await;
     super::home_bin::print_doctor_binaries(daemon_version, repair);
     #[cfg(target_os = "macos")]
     print_daemon_log_paths();
