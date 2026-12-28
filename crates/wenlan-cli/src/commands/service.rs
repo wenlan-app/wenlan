@@ -298,11 +298,15 @@ async fn start_for_this_session() -> Result<Started> {
     };
     let started = tokio::select! {
         started = wait_for_first_health(SERVICE_LABEL, &log_marks) => started?,
-        status = exited => anyhow::bail!(
-            "Wenlan stopped right after it started ({}). Its output is in {}.",
-            status?,
-            log_path.display()
-        ),
+        status = exited => {
+            let status = status?;
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            anyhow::bail!(
+                "Wenlan stopped right after it started. {}. All its output is in {}.",
+                last_words(&log).unwrap_or(&format!("It ended with {status}")),
+                log_path.display()
+            )
+        }
     };
     eprintln!(
         "This system cannot keep Wenlan running in the background (no systemd user session). After this computer restarts, run `wenlan start` again."
@@ -316,6 +320,15 @@ async fn start_for_this_session() -> Result<Started> {
         },
         started => started,
     })
+}
+
+/// Why the daemon ended, as it said last: `Error: <why>`.
+#[cfg(any(target_os = "linux", test))]
+fn last_words(log: &str) -> Option<&str> {
+    log.lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Error: "))
+        .map(|why| why.trim_end_matches('.'))
 }
 
 /// Whether this computer has a background service that can be asked about.
@@ -2663,6 +2676,16 @@ mod tests {
         assert!(note.contains("210 MB embedding model"), "{note}");
         assert!(note.contains("`wenlan status`"), "{note}");
         assert!(note.contains("If it stays down"), "{note}");
+    }
+
+    #[test]
+    fn a_start_that_fails_repeats_the_daemons_last_words() {
+        let log = " INFO starting\nError: The library is newer. Upgrade Wenlan.\n";
+        assert_eq!(
+            last_words(log),
+            Some("The library is newer. Upgrade Wenlan")
+        );
+        assert_eq!(last_words(" INFO starting\n"), None);
     }
 
     #[test]
