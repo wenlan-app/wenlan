@@ -510,11 +510,10 @@ and wait for evidence that people need them.
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
-- **UX-HAND-13** `shipped` With automatic Steep off, Claude Code may write one
-  new page from saved material that is in no page yet: after long work, just
-  before its answer, with one line about it under the answer. Never after a
-  short request, nor when the same chat already read notes or checked pages.
-  The answer to the person's own request always comes last, so no helper works
+- **UX-HAND-13** `shipped` With automatic Steep off, Claude Code may write up
+  to three new pages from saved material that is in no page yet, and one when
+  the request is short: just before its answer, with one line about them under
+  it. The answer to the person's own request always comes last, so no helper works
   on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
   `plugin/hooks/test-session-pages.sh`.
 - **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is

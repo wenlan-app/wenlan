@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SessionStart hook: when material in Wenlan is not in any page yet and the
 # person left page writing to their AI tool (steeping "On demand"), ask this
-# conversation to write one of those pages, so they get written as a side
+# conversation to write a few of those pages, so they get written as a side
 # effect of using Claude Code instead of a command the person has to remember.
 #
 # The pages are written here, in the person's own conversation, by the model
@@ -65,16 +65,15 @@ except Exception:
 if waiting <= 0:
     sys.exit(0)
 
+limit = min(3, waiting)
 print(
     f"[wenlan] {waiting} item(s) in Wenlan are not in any page yet, and the user "
-    "leaves writing pages to you. If their first request is long work, write one page "
-    "as its last step, when only your answer is left to write. Use the Wenlan steep "
-    "workflow for new material, cut short: claim one group, do its tasks yourself in this "
-    "conversation with no helper or background agent, because its report would come after "
-    "your answer, and refresh no pages. Write none when the request is short, or when you "
-    "read notes or check pages for Wenlan in this conversation; a later one carries on. "
-    "Then answer their request in full, with the page you wrote in one short line under "
-    "it instead of the workflow’s report. Skip it if the user asks you not to."
+    f"leaves writing pages to you. Write at most {limit} of them into pages with "
+    "the Wenlan steep workflow for new material, as the last step of the user’s first "
+    "request, when only your answer is left to write, and only one if that request was "
+    "short. Do its tasks yourself, with no helper or background agent: its report would "
+    "come after your answer. Then answer their request in full, with which pages you wrote "
+    "in one short line under it instead of the workflow’s report. Skip it if the user asks you not to."
 )
 ' 2>/dev/null
 exit 0

@@ -70,16 +70,21 @@ printf '{"background_ai_enabled": false}' >"$tmpbase/config.json"
 printf '{"items": [], "total": 12, "held": 2}' >"$tmpbase/new.json"
 out="$(run)"
 case "$out" in
-    *"10 item(s) in Wenlan are not in any page yet"*"write one page as its last step"*) got=yes ;;
+    *"10 item(s) in Wenlan are not in any page yet"*"at most 3 of them"*) got=yes ;;
     *) got="$out" ;;
 esac
-check "On demand with waiting material asks for one page after long work" yes "$got"
+check "On demand with waiting material asks for at most three pages" yes "$got"
 # A helper reports after the answer, so its report would be the last thing the person reads.
-case "$out" in *"no helper or background agent"*"refresh no pages"*"Write none when the request is short"*"answer their request in full"*) got=yes ;; *) got="$out" ;; esac
+case "$out" in *"only your answer is left to write"*"no helper or background agent"*"answer their request in full"*) got=yes ;; *) got="$out" ;; esac
 check "the answer comes last and is not held up" yes "$got"
 for from in resume compact; do
     check "silent when a conversation goes on ($from)" "" "$(printf '{"session_id":"abc-123", "source": "%s"}' "$from" | WENLAN_HOST="$host" bash "$HOOK")"
 done
+
+printf '{"items": [], "total": 2, "held": 0}' >"$tmpbase/new.json"
+out="$(run)"
+case "$out" in *"at most 2 of them"*) got=yes ;; *) got="$out" ;; esac
+check "never asks for more pages than are waiting" yes "$got"
 
 printf '{"items": [], "total": 4, "held": 4}' >"$tmpbase/new.json"
 check "silent when every waiting item is already being written" "" "$(run)"
