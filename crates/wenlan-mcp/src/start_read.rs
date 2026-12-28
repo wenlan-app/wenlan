@@ -228,7 +228,7 @@ impl WenlanMcpServer {
                     .client
                     .space_names()
                     .await
-                    .unwrap_or_default()
+                    .ok_or(WenlanError::NoAnswer)?
                     .into_iter()
                     .collect();
                 spaces.sort();

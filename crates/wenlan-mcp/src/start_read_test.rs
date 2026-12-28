@@ -152,6 +152,11 @@ async fn ux_hand_14_with_no_brief_the_space_or_the_space_names_come() {
             "suggested": false, "starred": false, "sort_order": 0, "memory_count": 0,
             "entity_count": 0, "created_at": 0.0, "updated_at": 0.0})
     };
+    // The Spaces cannot be read: that is said, not taken for having none.
+    assert_eq!(
+        read(&mock).await.not_read.last().unwrap(),
+        "current work: call brief"
+    );
     let both = serde_json::json!([space("work"), space("home")]);
     answer(&mock, "GET", "/api/spaces", both).await;
     let work = read(&mock).await.current_work.unwrap();
@@ -162,6 +167,7 @@ async fn ux_hand_14_with_no_brief_the_space_or_the_space_names_come() {
 /// The owner's web AI app gets the same start, with Wenlan's own skill.
 #[tokio::test]
 async fn ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = daemon().await;
     let held = serde_json::json!({"skills": [skill("deliver", "Finish what was asked.")]});
     answer(&mock, "GET", HELD_SKILLS_PATH, held).await;
