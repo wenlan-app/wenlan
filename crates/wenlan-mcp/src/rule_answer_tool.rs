@@ -280,37 +280,50 @@ fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
         .collect()
 }
 
+/// Said where the box has no choice that puts a hand edit back.
+const PUT_BACK_ELSEWHERE: &str =
+    "To put it back instead: `wenlan rules review`, or the Rules screen.";
+
 /// The words to ask with, or `None` when the box would cut them: the change
 /// line by line, or an edit of one rule in one line, which the box wraps.
 fn review_question(card: &AiToolRuleReview) -> Option<String> {
+    // Nothing in only the changed lines says where an added one sits.
+    if card.only_changed_lines && card.before.trim().is_empty() {
+        return None;
+    }
     let listed = wenlan_types::personal_rules::review_question_lines(
         &card.before,
         &card.after,
         !card.only_changed_lines,
     )?;
-    let one_line = || {
-        // Of only the changed lines, nothing says where they sit.
-        let said = (!card.only_changed_lines)
-            .then(|| rule_change_question::one_hand_edit(&card.before, &card.after))??;
-        Some(review_said(card, vec![said]).replace('\n', " "))
-    };
-    Some(review_said(card, listed))
-        .filter(|question| shows_whole(question))
-        .or_else(one_line)
-        .filter(|question| shows_whole(question))
+    let one_line =
+        rule_change_question::one_hand_edit(&card.before, &card.after, !card.only_changed_lines);
+    // Without room for where else to put it back, the reply to "Leave it
+    // waiting" still says it.
+    [true, false].into_iter().find_map(|put_back| {
+        let wrapped = one_line
+            .clone()
+            .map(|said| review_said(card, vec![said], put_back).replace('\n', " "));
+        [Some(review_said(card, listed.clone(), put_back)), wrapped]
+            .into_iter()
+            .flatten()
+            .find(|question| shows_whole(question))
+    })
 }
 
-fn review_said(card: &AiToolRuleReview, change: Vec<String>) -> String {
+/// The box holds four rows, so the words around the change are few: only the
+/// person sees it, and it need not say that only they can answer.
+fn review_said(card: &AiToolRuleReview, change: Vec<String>, put_back: bool) -> String {
     let mut lines = vec![card.reason.clone()];
     lines.extend(change);
     if card.leaves_shared {
         lines.push(format!(
-            "If you keep it in {} only, Wenlan stops updating that tool's rules file.",
+            "Kept in {} only: no more rule updates there.",
             card.tool
         ));
     }
-    if card.only_changed_lines {
-        lines.push("To put it back instead, answer on the Rules screen in Wenlan or run `wenlan rules review`.".to_string());
+    if card.only_changed_lines && put_back {
+        lines.push(PUT_BACK_ELSEWHERE.to_string());
     }
     if card.tool_only_moves {
         lines.push(format!(
@@ -318,7 +331,6 @@ fn review_said(card: &AiToolRuleReview, change: Vec<String>) -> String {
             card.tool
         ));
     }
-    lines.push(ONLY_YOU.into());
     lines.join("\n")
 }
 
