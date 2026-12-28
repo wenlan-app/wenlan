@@ -1704,6 +1704,14 @@ impl WenlanClient {
         }
     }
 
+    /// Whether the library has any written page the caller can see.
+    pub async fn has_pages(&self) -> Result<bool> {
+        let inventory: wenlan_types::responses::PageInventoryResponse = self
+            .get_json("/api/pages?limit=1&knowledge_only=true", true)
+            .await?;
+        Ok(!inventory.pages.is_empty())
+    }
+
     /// GET /api/pages/{id} — one page with its live-file metadata.
     pub async fn read_page(&self, id: &str) -> Result<PageReadResponse> {
         self.announce_session().await;
