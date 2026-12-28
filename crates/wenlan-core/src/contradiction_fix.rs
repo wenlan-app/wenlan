@@ -158,8 +158,6 @@ pub struct FixReport {
     /// What no other try would settle either: a sentence or point too long
     /// for the model.
     pub too_long: usize,
-    /// Whether a passage with what a source says that is new was added.
-    pub added: bool,
     /// Where to go on, when the model went away part way.
     so_far: Option<SoFar>,
 }
@@ -167,7 +165,7 @@ pub struct FixReport {
 impl FixReport {
     /// Whether the page was changed or something was filed for the person.
     pub fn did_something(&self) -> bool {
-        self.added || self.changed + self.proposed + self.staged > 0
+        self.changed + self.proposed + self.staged > 0
     }
 }
 
@@ -263,7 +261,8 @@ pub async fn settle_page(
 }
 
 /// [`settle_page`] for a page whose sources also changed in another way than
-/// by being replaced.
+/// by being replaced, once what they say that is new was added to it
+/// ([`crate::page_catch_up`]).
 pub(crate) async fn settle_changed_page(
     db: &MemoryDB,
     page_id: &str,
@@ -273,9 +272,7 @@ pub(crate) async fn settle_changed_page(
     settle(db, page_id, &[], model, knowledge_path, true).await
 }
 
-/// `all_changes` settles the page whatever way its sources changed. What they
-/// say that is new is added first ([`crate::page_catch_up`]), one source a
-/// turn, since the background gives each turn one model call.
+/// `all_changes` settles the page whatever way its sources changed.
 async fn settle(
     db: &MemoryDB,
     page_id: &str,
@@ -308,26 +305,19 @@ async fn settle(
     let mut settles = false;
     let mut stays = false;
     if page.stale_reason.as_deref() == Some("source_updated") {
-        let blocked = page.refresh_blocked_reason.is_some();
         let changed = changed_sources(db, &page).await?;
+        let news = crate::page_catch_up::news(db, page_id, &changed.to_add).await?;
+        let mut blocked = page.refresh_blocked_reason.is_some();
+        if blocked && news.next.is_some() && !page.review_required {
+            // The background adds that first; checking sentences is not enough.
+            db.clear_page_refresh_blocked_reason_at_fence(page_id, page.version, &fence)
+                .await?;
+            blocked = false;
+        }
         let follows = db.page_has_basis(page_id).await?;
         settles = blocked || all_changes || (changed.only_replaced && !follows);
         if settles {
-            let news = crate::page_catch_up::news(db, page_id, &changed.to_add).await?;
-            if let Some(source) = &news.next {
-                let prompts = crate::prompts::PromptRegistry::default();
-                let add = crate::page_catch_up::add_next(
-                    db,
-                    model,
-                    &prompts,
-                    &page,
-                    source,
-                    &fence,
-                    knowledge_path,
-                );
-                return add_first(db, &page, fence.source_revision, unfinished, model, add).await;
-            }
-            stays = follows || news.refused || changed.incomplete();
+            stays = follows || news.refused || news.next.is_some() || changed.incomplete();
             points = changed.points;
         }
         if blocked {
@@ -445,47 +435,17 @@ async fn settle(
     Ok(Some(report))
 }
 
-/// One turn of [`settle`] that adds a passage; the next goes on from there.
-async fn add_first(
-    db: &MemoryDB,
-    page: &Page,
-    revision: i64,
-    unfinished: Unfinished,
-    model: &dyn LlmProvider,
-    add: impl std::future::Future<Output = Result<crate::page_catch_up::Added, WenlanError>>,
-) -> Result<Option<FixReport>, WenlanError> {
-    use crate::page_catch_up::Added;
-    let added = match Box::pin(add).await {
-        Ok(added) => added,
-        Err(error) if !model.is_available() => return Err(error),
-        Err(error) => {
-            log::warn!(
-                "[contradiction-fix] page {} is tried again later: {error}",
-                page.id
-            );
-            Added::Moved
-        }
-    };
-    still_outdated(db, page, true).await?;
-    if added == Added::Moved {
+/// Have the sentence check take the page up again, although no source changed
+/// since it last did.
+pub(crate) async fn check_again(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
+    if let Some(unfinished) = all_unfinished(db).await?.remove(page_id) {
         let again = Unfinished {
-            revision,
+            revision: -1,
             ..unfinished
         };
-        try_again(db, &page.id, again).await?;
-    } else {
-        let next = Unfinished {
-            revision,
-            after: Some(0),
-            so_far: None,
-            ..unfinished
-        };
-        set_unfinished(db, &page.id, Some(next)).await?;
+        set_unfinished(db, page_id, Some(again)).await?;
     }
-    Ok(Some(FixReport {
-        added: added == Added::Wrote,
-        ..FixReport::default()
-    }))
+    Ok(())
 }
 
 /// What [`settle_page`] does with a model that may not correct sentences: a
@@ -585,11 +545,13 @@ pub(crate) async fn changed_sources(
             continue;
         };
         // Older than the page, or a new memory the page has gained since.
-        let gained = evidence.iter().any(|edge| {
+        let gained = evidence.iter().find(|edge| {
             edge.link_reason.as_deref() == Some("page_growth")
                 && edge.locator.as_deref() == Some(id.as_str())
                 && edge.linked_at >= memory.last_modified
         });
+        explained |= gained.is_some_and(|edge| edge.linked_at >= compiled);
+        let gained = gained.is_some();
         let is_memory = kinds.get(id).is_some_and(|kind| kind == "memory");
         if is_memory && !db.memory_stands(id).await? {
             gone = true;
@@ -601,7 +563,6 @@ pub(crate) async fn changed_sources(
                     && edge.linked_at > compiled
                     && edge.linked_at >= memory.last_modified
             });
-        explained |= gained;
         if (memory.last_modified < compiled && !joined) || gained {
             continue;
         }
@@ -620,15 +581,15 @@ pub(crate) async fn changed_sources(
         edited |= !joined;
         // Edited after it took another's place, that is news too. An accepted
         // one is dated a second after the one it replaced.
-        let own_news = times == 0
-            || db.replacements_since(id, memory.last_modified - 2).await? == 0
-            || !db.replaced_a_source_of(id, &page.id).await?;
-        if is_memory && own_news {
+        let never_said = times == 0 || !db.replaced_a_source_of(id, &page.id).await?;
+        if is_memory
+            && (never_said || db.replacements_since(id, memory.last_modified - 2).await? == 0)
+        {
             to_add.push(crate::page_catch_up::SourceToAdd {
                 id: memory.source_id.clone(),
                 text: memory.content.clone(),
                 last_modified: memory.last_modified,
-                maybe_unchanged: !joined && memory.last_modified == compiled,
+                put_on_since: joined && never_said,
             });
         }
         points.push(point(db, memory).await?);
@@ -637,7 +598,9 @@ pub(crate) async fn changed_sources(
     let changes = usize::try_from(page.sources_updated_count).unwrap_or(0);
     only_replaced &= replacements > 0 && !unreadable && changes <= replacements;
     if only_replaced {
-        to_add.retain(|source| !source.maybe_unchanged);
+        // The others did not change, or the sentence check brings them in.
+        to_add.retain(|source| source.put_on_since);
+        only_replaced = to_add.is_empty();
     }
     let unexplained = !explained && points.is_empty() && !unreadable && !gone;
     Ok(ChangedSources {

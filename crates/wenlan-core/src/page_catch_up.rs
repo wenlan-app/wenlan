@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use crate::contradiction_fix::{changed_sources, settle_changed_page, HELD};
+use crate::contradiction_fix::{changed_sources, check_again, settle_changed_page, HELD};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmProvider, LlmRequest};
@@ -36,8 +36,8 @@ const OFFERED_KEY: &str = "page_catch_up_offered_v1:";
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Offered {
     sources: Vec<String>,
-    /// Those of them that could not be added: the page is not up to date while
-    /// one is among what changed.
+    /// Those that could not be added: the page is not up to date while one is
+    /// among what changed. Each is offered twice, as one answer can go wrong.
     refused: Vec<String>,
 }
 
@@ -71,7 +71,7 @@ pub(crate) async fn news<'a>(
 }
 
 /// Offer `source` to the page and remember that.
-pub(crate) async fn add_next(
+async fn add_next(
     db: &MemoryDB,
     llm: &dyn LlmProvider,
     prompts: &PromptRegistry,
@@ -83,9 +83,15 @@ pub(crate) async fn add_next(
     let added = add(db, llm, prompts, page, source, fence, knowledge_path).await?;
     if added != Added::Moved {
         let mut offered = offered(db, &page.id).await?;
-        offered.sources.push(source.version_key());
+        let version = source.version_key();
+        let before = offered.refused.len();
+        offered.refused.retain(|refused| *refused != version);
+        let again = added == Added::Refused && offered.refused.len() == before;
         if added == Added::Refused {
-            offered.refused.push(source.version_key());
+            offered.refused.push(version.clone());
+        }
+        if !again {
+            offered.sources.push(version);
         }
         let key = format!("{OFFERED_KEY}{}", page.id);
         db.set_app_metadata(&key, &serde_json::to_string(&offered)?)
@@ -123,17 +129,6 @@ pub(crate) async fn catch_up(
         return Ok(nothing());
     }
 
-    let corrects = llm.corrects_sentences();
-    if corrects {
-        let settle = settle_changed_page(db, page_id, llm.as_ref(), knowledge_path);
-        if let Some(report) = Box::pin(settle).await? {
-            return Ok(RefreshOutcome {
-                wrote: report.did_something(),
-                reading: !report.did_something(),
-                ..nothing()
-            });
-        }
-    }
     let changed = changed_sources(db, &page).await?;
     let news = news(db, page_id, &changed.to_add).await?;
     if let Some(source) = news.next {
@@ -153,6 +148,17 @@ pub(crate) async fn catch_up(
             ..nothing()
         });
     }
+    let corrects = llm.corrects_sentences();
+    if corrects {
+        let settle = settle_changed_page(db, page_id, llm.as_ref(), knowledge_path);
+        if let Some(report) = Box::pin(settle).await? {
+            return Ok(RefreshOutcome {
+                wrote: report.did_something(),
+                acknowledged: !report.did_something(),
+                ..nothing()
+            });
+        }
+    }
     let settled = !news.refused
         && !changed.incomplete()
         && !db.page_has_basis(page_id).await?
@@ -170,6 +176,7 @@ pub(crate) async fn catch_up(
     }
     db.set_page_refresh_blocked_reason_at_fence(page_id, HELD, &fence)
         .await?;
+    check_again(db, page_id).await?;
     Ok(RefreshOutcome {
         discard_reason: Some(HELD.to_string()),
         ..nothing()
@@ -187,8 +194,8 @@ pub(crate) struct SourceToAdd {
     pub(crate) id: String,
     pub(crate) text: String,
     pub(crate) last_modified: i64,
-    /// Saved in the second the page was written, so it may be in it already.
-    pub(crate) maybe_unchanged: bool,
+    /// Put on the page after it was written, with nothing on it to correct.
+    pub(crate) put_on_since: bool,
 }
 
 impl SourceToAdd {
@@ -198,7 +205,7 @@ impl SourceToAdd {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Added {
+enum Added {
     Wrote,
     /// The page says all of it already, or it is about something else.
     Nothing,

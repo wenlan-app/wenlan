@@ -552,7 +552,7 @@ async fn a_page_that_could_not_take_the_news_is_not_called_up_to_date() {
     let after = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(after.content, BODY);
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
-    assert_eq!(*asked.lock().unwrap(), 1);
+    assert_eq!(*asked.lock().unwrap(), 2);
 }
 
 /// A decision that took the place of one this page never had: there is no old
@@ -642,6 +642,38 @@ async fn a_page_that_keeps_failing_does_not_hold_up_the_next() {
         assert_eq!(bad.content, BODY);
         assert_eq!(bad.stale_reason.as_deref(), Some("source_updated"));
     }
+}
+
+/// A chat that checks sentences finds a held page a memory was put on since:
+/// it is not up to date without that text, which the background adds.
+#[tokio::test]
+async fn a_memory_put_on_a_held_page_still_reaches_it() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says the living library. The new banner is blue.";
+    db.update_memory("old", text).await.unwrap();
+    db.age_memories(60).await;
+    refresh_as(&db, NOTHING, |model| Arc::new(Untried(model))).await;
+    let held = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(held.refresh_blocked_reason.is_some());
+    save(&db, "one", "The new banner is blue and wide.", "fact", None).await;
+    db.link_page_source("page_a", "one", "steep_attach")
+        .await
+        .unwrap();
+    let chat = Model {
+        reply: NOTHING,
+        checks: Mutex::default(),
+    };
+    while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
+    let waiting = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(waiting.content, held.content);
+    assert_eq!(waiting.stale_reason.as_deref(), Some("source_updated"));
+
+    refresh_as(&db, NOTHING, |model| Arc::new(Untried(model))).await;
+    while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason, None);
 }
 
 /// Something changed and nothing shows what: only a reader can tell.
@@ -1228,19 +1260,22 @@ async fn a_refused_page_is_checked_against_an_edited_source_too() {
         text: "Teams come first.".into(),
         replaced: None,
     }];
-    // What it adds first, then the check.
-    for _ in 0..2 {
-        super::settle_page(&db, "page_a", &also, &model, None)
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    let checks = model.checks.lock().unwrap();
+    super::settle_page(&db, "page_a", &also, &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    // The background adds what the source says before that is checked too, and
+    // the decision the caller brought is not lost over it.
+    let checks = model.checks.lock().unwrap().clone();
+    assert!(checks[0].contains("Teams come first."), "{}", checks[0]);
+    let checks = refresh(&db, NOTHING).await;
     assert!(
-        checks[0].contains("The banner says a library."),
-        "{}",
-        checks[0]
+        checks.iter().any(|c| c.contains("a library.")),
+        "{checks:?}"
     );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content.replacen(ADDED, "", 1), BODY);
+    assert_eq!(after.stale_reason, None);
 }
 
 #[tokio::test]

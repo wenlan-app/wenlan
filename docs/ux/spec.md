@@ -459,9 +459,9 @@ and wait for evidence that people need them.
   change needs a new sentence, and must quote the words it corrects and the words
   of the decision that say otherwise. Only Claude, or the person's own Claude Code
   or Codex, makes these changes. A model on this computer or behind an address of
-  the person's own changes none: a page with a source that was replaced or
-  edited then stays as it is, marked, until the person runs Steep in an AI
-  tool. So does a page with a source that is gone or cannot be read, a changed
+  the person's own changes none: the sentences of a page with a source that was
+  replaced or edited then stay as they are, and the page stays marked, until
+  the person runs Steep in an AI tool. So does a page with a source that is gone or cannot be read, a changed
   file beside other sources, or news that could not be added, and one that
   follows another page: a page is called up to date only when all of that is
   settled. A change someone undid is not made again for
