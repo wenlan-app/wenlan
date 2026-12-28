@@ -7,6 +7,7 @@ use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
 mod applied;
+mod carry;
 mod real_shapes;
 mod stuck_tool;
 
@@ -2055,7 +2056,7 @@ fn a_space_rule_added_after_the_preview_keeps_a_waiting_shared_rule_plan() {
 
 /// A change waiting since before an update carries a signature the new version
 /// can't check. It still applies when the rules are as the person saw them,
-/// and is still refused when they are not.
+/// and is still refused when its place in them changed.
 #[test]
 fn a_change_waiting_since_before_an_update_still_applies() {
     let before_the_update = |fixture: &Fixture, id: &str| {
@@ -2078,10 +2079,11 @@ fn a_change_waiting_since_before_an_update_still_applies() {
     let plan = propose(&fixture, edits);
     before_the_update(&fixture, &plan.id);
     let mut manifest = fixture.setup.load().unwrap().unwrap();
-    manifest
+    // The line the new rule follows reads differently now.
+    manifest.master.shared = manifest
         .master
         .shared
-        .push_str("An independent new rule.\n");
+        .replace("Second rule.", "Another rule.");
     fixture.setup.save(&manifest).unwrap();
     let error = apply(&fixture, &plan).unwrap_err().to_string();
     assert!(error.contains("Propose the change again"), "{error}");
@@ -2096,10 +2098,11 @@ fn reloaded_plan_refuses_changed_shared_text() {
     let (edits, _, _) = shared_and_claude_edits(&fixture);
     let plan = propose(&fixture, edits);
     let mut manifest = fixture.setup.load().unwrap().unwrap();
-    manifest
+    // The line the new rule follows reads differently now.
+    manifest.master.shared = manifest
         .master
         .shared
-        .push_str("An independent new rule.\n");
+        .replace("Second rule.", "Another rule.");
     fixture.setup.save(&manifest).unwrap();
     let fresh = Setup::new(fixture.setup.home.clone(), fixture.setup.data.clone());
     let error = fresh

@@ -224,7 +224,16 @@ pub async fn handle_attachment_file(
     let found = find_embed(&state, space, view, query).await?;
     let mime = content_type(&found.absolute)
         .ok_or_else(|| ServerError::NotFound("embed not found".into()))?;
-    let mut response = tower_http::services::ServeFile::new(&found.absolute)
+    serve_media(&found.absolute, mime, request).await
+}
+
+/// One media file with ranges, as something that can only be shown.
+pub(crate) async fn serve_media(
+    path: &std::path::Path,
+    mime: &'static str,
+    request: Request,
+) -> Result<Response, ServerError> {
+    let mut response = tower_http::services::ServeFile::new(path)
         .try_call(request)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?

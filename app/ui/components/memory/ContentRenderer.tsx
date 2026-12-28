@@ -15,6 +15,7 @@ import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
 import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
+import { MaterialCard } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
 interface ContentRendererProps {
@@ -58,7 +59,7 @@ function mermaidSource(node: HastNode | undefined): string | null {
 
 /** An image or video a page shows from the pages folder's `_attachments/`;
  * any other image link renders as before. */
-function MarkdownImage({ src, alt, embed, width }: { src?: string; alt?: string; embed?: string; width?: number }) {
+export function MarkdownImage({ src, alt, embed, width }: { src?: string; alt?: string; embed?: string; width?: number }) {
   if (embed) return <EmbedMedia inner={embed} alt={alt ?? ""} width={width} />;
   const name = attachmentName(src);
   if (!name) return <img src={src} alt={alt ?? ""} />;
@@ -100,6 +101,12 @@ export const markdownComponents = {
     const embed = node?.properties?.dataEmbed;
     const width = Number(node?.properties?.width) || undefined;
     return <MarkdownImage src={src} alt={alt} embed={typeof embed === "string" ? embed : undefined} width={width} />;
+  },
+  div: ({ node, className, children }: { node?: { properties?: Record<string, unknown> }; className?: string; children?: React.ReactNode }) => {
+    const card = node?.properties?.dataMaterial;
+    return typeof card === "string"
+      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[] }}>{children}</MaterialCard>
+      : <div className={className}>{children}</div>;
   },
   pre: ({ node, children }: { node?: HastNode; children?: React.ReactNode }) => {
     const source = mermaidSource(node);

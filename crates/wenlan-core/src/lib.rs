@@ -78,6 +78,7 @@ pub mod origin;
 mod page_addition;
 pub mod page_body;
 pub mod page_check;
+pub mod page_files;
 pub mod page_history;
 pub mod page_look;
 pub mod page_map_improve;

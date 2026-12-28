@@ -5,7 +5,8 @@
 //! AI tool may replace it outright or the person accepted it, and a decision
 //! the person said yes to: confirmed, or saved with their own words. A night's
 //! own point carries `confirmed` without anybody's yes, so what counts is the
-//! `confirmed` stability. Words that only look alike are never enough.
+//! `confirmed` stability. Words that only look alike are never enough, and a
+//! point still open settles nothing, whatever it replaced.
 
 use super::{MemoryDB, WenlanError};
 use crate::contradiction_fix::HELD;
@@ -43,7 +44,7 @@ pub(super) async fn note_confirmation(
 fn settled() -> String {
     format!(
         "m.source = 'memory' AND m.chunk_index = 0 AND m.pending_revision = 0
-         AND COALESCE(m.is_recap, 0) = 0
+         AND COALESCE(m.is_recap, 0) = 0 AND m.is_open_question = 0
          AND {self_ok} AND {not_held} AND {not_hidden} AND NOT {archived}
          AND (m.supersedes IS NOT NULL
               OR (m.memory_type = 'decision'
