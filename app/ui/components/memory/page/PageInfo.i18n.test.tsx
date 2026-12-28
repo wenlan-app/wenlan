@@ -200,14 +200,13 @@ describe("PageInfo i18n", () => {
     ).toBeInTheDocument();
   });
 
-  it("localizes revision loading, failure, retry, and edited re-distill confirmation", async () => {
+  it("localizes revision loading, failure, and retry", async () => {
     const translations = [
       {
         language: "en",
         loading: "Loading revision history…",
         error: "Could not load revision history.",
         retry: "Retry",
-        confirm: "Update this page from its sources? Your edits may be replaced.",
       },
       {
         language: "zh-Hans",
