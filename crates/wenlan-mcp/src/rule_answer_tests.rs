@@ -228,7 +228,7 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     assert_eq!(
         text_of(&reply),
         format!(
-            "The person said yes in the question box. Turned on. Your rules now go to your \
+            "The person said yes in the question box, which only they see, not you. Turned on. Your rules now go to your \
              tools and stay in sync.\n{KEY_NOTICE}"
         )
     );
@@ -344,7 +344,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     assert_eq!(
         text_of(&reply),
         format!(
-            "The person said yes in the question box. Turned on. Your rules now go to your \
+            "The person said yes in the question box, which only they see, not you. Turned on. Your rules now go to your \
              tools and stay in sync.\n{KEY_NOTICE}"
         )
     );
@@ -1307,6 +1307,38 @@ async fn ux_mem_9_forged_model_call_cannot_take_back_without_host_answer() {
     daemon.verify().await;
 }
 
+/// Codex reads the text and the structured part, and was told both "This waits
+/// for the person" and "Changed". After an answer the reply says one thing.
+#[tokio::test]
+async fn ux_chat_19_a_reply_after_an_answer_says_one_thing() {
+    for (answer, applied) in [("accept", true), ("decline", false)] {
+        let daemon = daemon_with_proposed_change(u64::from(applied)).await;
+        let mut plan = proposed_plan_body();
+        plan["told"] = "This waits for the person: it takes out a heading.".into();
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(plan))
+            .with_priority(1)
+            .mount(&daemon)
+            .await;
+        let (reply, _) = propose_answering(&daemon, Some(answer)).await;
+        assert!(!reply.to_string().contains("This waits for"), "{reply}");
+        let result = &reply["result"];
+        let repeated: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        // The receipt's card is added only to the structured part.
+        let mut read = result["structuredContent"].clone();
+        read.as_object_mut().unwrap().remove("updated");
+        assert_eq!(repeated, read);
+        assert_eq!(repeated["warning"].is_null(), applied, "{reply}");
+        // Only the terminal takes back a change the person approved.
+        assert_eq!(
+            text_of(&reply).contains("wenlan rules history restore"),
+            applied
+        );
+    }
+}
+
 /// An AI tool never sees the box. It once took an approved change for one that
 /// went on without the person, and told them so. Only words said after a
 /// picked yes may say it.
@@ -1357,14 +1389,14 @@ async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
             "undo-tool",
             json!({"tool":"codex"}),
             json!({"tool":"codex","taken_back":2}),
-            "The person said yes in the question box. Took back 2 memories from Codex",
+            "The person said yes in the question box, which only they see, not you. Took back 2 memories from Codex",
         ),
         (
             json!({"action":"stop"}),
             "undo",
             Value::Null,
             json!({"undone":null}),
-            "The person said yes in the question box. Turned off",
+            "The person said yes in the question box, which only they see, not you. Turned off",
         ),
     ] {
         Mock::given(method("POST"))

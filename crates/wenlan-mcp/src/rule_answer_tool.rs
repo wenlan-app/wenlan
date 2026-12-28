@@ -92,14 +92,21 @@ const NOT_TURNED_ON: &str =
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 /// Without it an AI tool that never saw the box takes the change for one
 /// nobody approved, and tells the person so.
-pub(crate) const SAID_YES: &str = "The person said yes in the question box.";
+pub(crate) const SAID_YES: &str =
+    "The person said yes in the question box, which only they see, not you.";
 pub(crate) const CHANGE_APPLIED: &str =
-    "Changed: the person said yes in the question box. Your AI tools get the new rules.";
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
-    "Changed: the person said yes in the question box. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
@@ -119,7 +126,8 @@ const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str =
-    "Saved: the person said yes in the question box. Your AI tools get the skill.";
+    "Saved: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the skill.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 

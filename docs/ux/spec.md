@@ -1289,8 +1289,10 @@ and wait for evidence that people need them.
   rule-file reviews and memories on hold. In every box the person picks the
   answer in the form, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
-  the AI tool is told it was done and that the person said yes in the box, which it
-  cannot see; nothing else is told that way. A text sent
+  the AI tool is told it was done and that the person said yes in the box, which only
+  they see, and for a rule how to take it back (`wenlan rules history restore`; the
+  Rules page has no Undo for it). Nothing else is told that way, and no part of a rule
+  change's reply still says it waits. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1338,7 +1340,8 @@ and wait for evidence that people need them.
   `ux_chat_19_lists_that_read_alike_are_told_apart_or_refused`,
   `ux_chat_19_each_change_names_the_line_it_follows`,
   `ux_chat_19_no_two_results_read_as_the_same_question`,
-  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes` and
+  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes`,
+  `ux_chat_19_a_reply_after_an_answer_says_one_thing` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
