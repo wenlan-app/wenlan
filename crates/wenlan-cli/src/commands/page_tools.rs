@@ -474,10 +474,11 @@ fn files_as_text(files: &[PageFile]) -> String {
     let (mut changed, mut missing, mut unseen) = (false, false, false);
     for file in files {
         let word = match file.state {
-            PageFileState::Ok => {
+            PageFileState::Ok if file.not_checked == 0 => {
                 fine += 1;
                 continue;
             }
+            PageFileState::Ok => "Partly checked",
             PageFileState::Changed => "Changed",
             PageFileState::Missing => "Missing",
             PageFileState::NotHere => "Not on this computer",
@@ -493,6 +494,12 @@ fn files_as_text(files: &[PageFile]) -> String {
         out.push_str(&format!("{word}: {}\n  {}\n", file.card, file.path));
         if !file.changed_files.is_empty() {
             out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
+        }
+        if file.not_checked > 0 {
+            out.push_str(&format!(
+                "  This folder is very big: changes to {} of its files are not noticed.\n",
+                file.not_checked
+            ));
         }
     }
     out.push_str(&match (fine, out.is_empty()) {
@@ -1851,6 +1858,7 @@ pub(crate) mod tests {
             kind: wenlan_types::page_files::PageFileKind::Video,
             state,
             changed_files: Vec::new(),
+            not_checked: 0,
         }
     }
 
@@ -1879,6 +1887,17 @@ pub(crate) mod tests {
         assert!(followed_as_text(gone)
             .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
         assert!(files_as_text(&[]).contains("no material cards"));
+    }
+
+    #[test]
+    fn ux_material_2_a_very_big_folder_says_what_is_not_checked() {
+        let mut frames = original("Frames", "/f/frames", PageFileState::Ok);
+        frames.not_checked = 3214;
+        assert_eq!(
+            files_as_text(&[frames]),
+            "Partly checked: Frames\n  /f/frames\n  \
+             This folder is very big: changes to 3214 of its files are not noticed.\n"
+        );
     }
 
     #[test]
