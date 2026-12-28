@@ -1737,6 +1737,7 @@ impl LlmProvider for ClaudeCliProvider {
 pub struct MockProvider {
     response: Option<String>,
     backend: LlmBackend,
+    corrects: bool,
 }
 
 #[cfg(test)]
@@ -1745,13 +1746,20 @@ impl MockProvider {
         Self {
             response: Some(response.to_string()),
             backend: LlmBackend::OnDevice,
+            corrects: false,
         }
     }
     pub fn unavailable() -> Self {
         Self {
             response: None,
             backend: LlmBackend::OnDevice,
+            corrects: false,
         }
+    }
+    /// A model that may change a page that exists, as Claude may.
+    pub fn that_corrects(mut self) -> Self {
+        self.corrects = true;
+        self
     }
     pub fn with_backend(mut self, backend: LlmBackend) -> Self {
         self.backend = backend;
@@ -1776,6 +1784,10 @@ impl LlmProvider for MockProvider {
         self.backend
     }
 
+    fn corrects_sentences(&self) -> bool {
+        self.corrects
+    }
+
     fn kind(&self) -> &'static str {
         "mock"
     }
@@ -1793,6 +1805,7 @@ impl LlmProvider for MockProvider {
 pub struct SequencedMockProvider {
     responses: Vec<String>,
     cursor: std::sync::atomic::AtomicUsize,
+    corrects: bool,
 }
 
 #[cfg(test)]
@@ -1801,7 +1814,14 @@ impl SequencedMockProvider {
         Self {
             responses: responses.into_iter().map(|s| s.to_string()).collect(),
             cursor: std::sync::atomic::AtomicUsize::new(0),
+            corrects: false,
         }
+    }
+
+    /// A model that may change a page that exists, as Claude may.
+    pub fn that_corrects(mut self) -> Self {
+        self.corrects = true;
+        self
     }
 
     /// Total number of `generate` calls served so far.
@@ -1828,6 +1848,9 @@ impl LlmProvider for SequencedMockProvider {
     }
     fn name(&self) -> &str {
         "sequenced-mock"
+    }
+    fn corrects_sentences(&self) -> bool {
+        self.corrects
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice

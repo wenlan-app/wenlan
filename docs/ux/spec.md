@@ -543,8 +543,9 @@ and wait for evidence that people need them.
   change nothing, and an answer the memory does not back is not used. A model
   that is not Claude (on this computer, or at the person's own address) cannot
   tell well enough what belongs on a page, so by itself it adds nothing to one, puts no
-  source on it and does not write one again whose code changed: it writes new pages, an outdated page stays whole and says that
-  an AI tool can update it, and what belongs on a page that exists is listed
+  source on it and does not write one again whose code changed: it writes new pages, a page whose source changed stays whole and says that
+  an AI tool can update it, one whose code changed is offered to the next AI
+  tool that steeps, and what belongs on a page that exists is listed
   under "Not written yet" and offered to the next AI tool that steeps. A newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what

@@ -119,8 +119,10 @@ async fn save_declined_memberships(
 #[cfg(test)]
 mod tests {
     use crate::db::MemoryDB;
+    use crate::llm_provider::{LlmProvider, MockProvider};
     use crate::tuning::DistillationConfig;
     use libsql::params;
+    use std::sync::Arc;
 
     fn vec_to_sql(v: &[f32]) -> String {
         let mut s = String::with_capacity(v.len() * 10);
@@ -302,6 +304,54 @@ mod tests {
         assert_eq!(report.candidates_processed, 2);
         assert_eq!(report.attached, 2);
         assert_eq!(detect_link_count(&db).await, 6);
+    }
+
+    #[tokio::test]
+    async fn ux_hand_12_closeness_puts_nothing_on_a_page_unless_the_model_may_judge() {
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let embedding = unit_vec(7);
+        insert_page(
+            &db,
+            "detect_judge_page",
+            "Judged topic",
+            "judge_space",
+            &embedding,
+        )
+        .await;
+        insert_candidate_cluster(
+            &db,
+            "detect_judge_mem",
+            "judge_space",
+            "Judged topic",
+            &embedding,
+            3,
+            chrono::Utc::now().timestamp(),
+        )
+        .await;
+
+        for (llm, links) in [
+            (MockProvider::new("unused"), 0),
+            (MockProvider::new("unused").that_corrects(), 3),
+        ] {
+            let llm: Arc<dyn LlmProvider> = Arc::new(llm);
+            crate::refinery::run_periodic_steep_phase_with_api(
+                &db,
+                None,
+                None,
+                Some(&llm),
+                None,
+                &crate::prompts::PromptRegistry::default(),
+                &crate::tuning::RefineryConfig::default(),
+                &crate::tuning::ConfidenceConfig::default(),
+                &tuning_with_bound(5),
+                None,
+                crate::refinery::TriggerKind::Backstop,
+                crate::refinery::Phase::Detect,
+            )
+            .await
+            .unwrap();
+            assert_eq!(detect_link_count(&db).await, links);
+        }
     }
 
     #[tokio::test]

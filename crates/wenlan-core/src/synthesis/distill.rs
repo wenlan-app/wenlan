@@ -4961,12 +4961,20 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         // and starts with "- " (summary extraction works). WITHOUT the attach,
         // this would emit a REAL duplicate page — making the no-duplicate
         // assertions load-bearing, not masked by the guard rejecting junk text.
-        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
-            "- Tokio is an asynchronous runtime for the Rust programming language.\n\
+        let answer = "- Tokio is an asynchronous runtime for the Rust programming language.\n\
              - It provides a multi-threaded work-stealing scheduler, an async TCP and UDP \
-             socket API, and a reactor backed by the operating system event queue.",
-        ));
+             socket API, and a reactor backed by the operating system event queue.";
         let prompts = PromptRegistry::default();
+
+        // A model that may not judge what belongs on a page leaves it alone.
+        let weak: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer));
+        let r = distill_one_cluster(&db, &weak, &prompts, &cluster, None)
+            .await
+            .unwrap();
+        assert!(r.is_none());
+        assert!(db.get_page_evidence("seed_tokio").await.unwrap().is_empty());
+
+        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer).that_corrects());
         let r = distill_one_cluster(&db, &llm, &prompts, &cluster, None)
             .await
             .unwrap();
@@ -5110,21 +5118,30 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             page_min_cluster_size: 1,
             ..Default::default()
         };
-        let llm: Arc<dyn LlmProvider> = Arc::new(SequencedMockProvider::new(vec![
+        let answers = [
             "Tokio is an asynchronous runtime for Rust programs with a scheduler, reactor, and async network APIs. It coordinates tasks across worker threads, exposes timers and channels, and lets services process many connections without assigning one operating-system thread to every request [1].",
             "tokio runtime notes",
-        ]));
+        ];
+        let prompts = PromptRegistry::default();
 
-        let result = distill_one_cluster_with_tuning(
-            &db,
-            &llm,
-            &PromptRegistry::default(),
-            &cluster,
-            &tuning,
-            None,
-        )
-        .await
-        .unwrap();
+        // A model that may not judge what belongs on a page leaves it alone.
+        let weak: Arc<dyn LlmProvider> = Arc::new(SequencedMockProvider::new(answers.to_vec()));
+        let result = distill_one_cluster_with_tuning(&db, &weak, &prompts, &cluster, &tuning, None)
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+        assert!(db
+            .get_page_evidence("seed_tokio_title")
+            .await
+            .unwrap()
+            .is_empty());
+
+        let llm: Arc<dyn LlmProvider> =
+            Arc::new(SequencedMockProvider::new(answers.to_vec()).that_corrects());
+        let result = distill_one_cluster_with_tuning(&db, &llm, &prompts, &cluster, &tuning, None)
+            .await
+            .unwrap();
 
         assert!(
             result.is_none(),
@@ -5139,6 +5156,54 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             .filter_map(|row| row.locator)
             .collect();
         assert!(evidence.contains(&"mem_title_guard".to_string()));
+    }
+
+    #[tokio::test]
+    async fn ux_hand_12_a_page_that_has_some_of_the_memories_gets_the_rest_only_from_a_model_that_may_judge(
+    ) {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        let on_page = "Backups run every night at two in the morning.";
+        let new = "Backups are kept for thirty days in the second region.";
+        upsert_test_sources(&db, &[("mem_on", on_page), ("mem_new", new)], Some("work")).await;
+        db.insert_page_with_kind(
+            "page_backups",
+            "Backups",
+            None,
+            on_page,
+            None,
+            Some("work"),
+            &["mem_on"],
+            &chrono::Utc::now().to_rfc3339(),
+            "distilled",
+            "confirmed",
+            Some("work"),
+            None,
+        )
+        .await
+        .unwrap();
+        let cluster = crate::db::DistillationCluster {
+            source_ids: vec!["mem_on".into(), "mem_new".into()],
+            contents: vec![on_page.into(), new.into()],
+            entity_id: None,
+            entity_name: Some("Backups".into()),
+            space: Some("work".into()),
+            estimated_tokens: 40,
+            centroid_embedding: None,
+        };
+
+        for (llm, sources) in [
+            (MockProvider::new("unused"), 1),
+            (MockProvider::new("unused").that_corrects(), 2),
+        ] {
+            let llm: Arc<dyn LlmProvider> = Arc::new(llm);
+            let written =
+                distill_one_cluster(&db, &llm, &PromptRegistry::default(), &cluster, None)
+                    .await
+                    .unwrap();
+            assert!(written.is_none());
+            let evidence = db.get_page_evidence("page_backups").await.unwrap();
+            assert_eq!(evidence.len(), sources, "{evidence:?}");
+        }
     }
 
     const FORCED_SOURCE_TEXT: &str = "Tokio is an async runtime for Rust programs";
