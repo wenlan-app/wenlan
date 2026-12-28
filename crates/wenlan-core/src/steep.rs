@@ -318,6 +318,9 @@ pub enum SteepError {
     /// the caller can fix the text and commit again.
     #[error("{0}")]
     CitationGate(String),
+    /// The writer may only write new pages, and this one is on that subject.
+    #[error("a page on this already exists: {0}")]
+    PageExists(String),
     #[error(transparent)]
     Db(#[from] WenlanError),
 }
@@ -335,6 +338,7 @@ impl SteepError {
             SteepError::TokenGone => "steep_token_gone",
             SteepError::Invalid(_) => "steep_invalid",
             SteepError::CitationGate(_) => "steep_citations",
+            SteepError::PageExists(_) => "steep_page_exists",
         })
     }
 }
@@ -625,6 +629,8 @@ pub async fn list_work(
             blocked_reason: page
                 .refresh_blocked_reason
                 .clone()
+                // It waits for the caller, so nothing is in the way.
+                .filter(|reason| reason != crate::contradiction_fix::WAITS_FOR_AI_TOOL)
                 .or_else(|| over_cap.then(source_limit_note))
                 .or_else(|| shared_with_others.then(|| OTHERS_READ_THE_PAGE.into())),
             leased_by: db

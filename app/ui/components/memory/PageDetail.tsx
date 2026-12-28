@@ -154,7 +154,7 @@ import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewri
 import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInventory";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { PageAutosave } from "./editor/pageAutosave";
-import { NoteReviewNotice } from "./page/NoteReviewNotice";
+import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
@@ -2611,7 +2611,7 @@ export default function PageDetail({
   const basisRefs = page.basis ?? [];
   // A note that relies on other notes is not rebuilt by itself: the daemon says
   // "blocked: has_basis" for that normal state, which reads as a plain update.
-  const datelineBlocked = Boolean(page.refresh_blocked_reason) && page.refresh_blocked_reason !== "has_basis";
+  const datelineBlocked = isBlockingRefreshReason(page.refresh_blocked_reason);
   // A note can be rebuilt from its memories or from notes it still relies on.
   const canUpdateFromSources = sourceCount > 0
     || basisRefs.some((entry) => entry.state !== "deleted" && entry.state !== "unavailable");
@@ -4017,6 +4017,8 @@ export default function PageDetail({
                   ? t("noteReview.sourceSelectionChanged")
                 : datelineBlocked
                   ? t("pageDetail.dateline.updateBlocked")
+                  : waitsForAiTool(page.refresh_blocked_reason)
+                    ? t("noteReview.waitsForAiTool")
                   : t("noteReview.sourceUpdated")}
             </span>}
             <PageTruthBadges cutoverLive={cutoverLive} truth={page.truth} citations={page.citations} />

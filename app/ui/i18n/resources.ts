@@ -55,6 +55,7 @@ const en = {
     "reviewChanges": "Review changes",
     "sourceConflict": "A source conflict needs attention.",
     "updateBlocked": "The update could not finish; the current page was kept.",
+    "waitsForAiTool": "A source changed. Ask your AI tool to update this page.",
     "sourceUpdated": "A source changed; the current page was kept.",
     "sourceSelectionChanged": "The Zotero collection or selection changed. Your saved work is retained; review the updated research.",
     "selectionImpactTitle": "Zotero change details",
@@ -4880,6 +4881,7 @@ const en = {
     reason: {
       tooShort: "Too little to write a page from",
       sourcesDidNotMatch: "The page did not match its sources",
+      pageExists: "A page on this already exists. Ask your AI tool to add it",
       other: "Writing stopped before the page was done",
     },
   },
@@ -4946,6 +4948,7 @@ const zhHans = {
     "reviewChanges": "审阅更改",
     "sourceConflict": "来源存在冲突，需要处理。",
     "updateBlocked": "更新未能完成；已保留当前页面。",
+    "waitsForAiTool": "来源已更改。请让你的 AI 工具更新此页面。",
     "sourceUpdated": "来源已更改；已保留当前页面。",
     "sourceSelectionChanged": "Zotero 文集或选取范围已更改。已保留你保存的内容，请审阅更新后的研究。",
     "selectionImpactTitle": "Zotero 更改详情",
@@ -9707,6 +9710,7 @@ const zhHans = {
     reason: {
       tooShort: "材料太少，写不成一页",
       sourcesDidNotMatch: "写出来的内容和来源对不上",
+      pageExists: "已有这个主题的页面。请让你的 AI 工具加进去",
       other: "还没写完就停了",
     },
   },
@@ -9773,6 +9777,7 @@ const zhHant = {
     "reviewChanges": "審閱變更",
     "sourceConflict": "來源有衝突，需要處理。",
     "updateBlocked": "更新未能完成；已保留目前頁面。",
+    "waitsForAiTool": "來源已變更。請讓你的 AI 工具更新此頁面。",
     "sourceUpdated": "來源已變更；已保留目前頁面。",
     "sourceSelectionChanged": "Zotero 文集或選取範圍已變更。已保留你儲存的內容，請審閱更新後的研究。",
     "selectionImpactTitle": "Zotero 變更詳情",
@@ -14534,6 +14539,7 @@ const zhHant = {
     reason: {
       tooShort: "材料太少，寫不成一頁",
       sourcesDidNotMatch: "寫出來的內容和來源對不上",
+      pageExists: "已有這個主題的頁面。請讓你的 AI 工具加進去",
       other: "還沒寫完就停了",
     },
   },
