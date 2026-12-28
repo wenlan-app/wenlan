@@ -880,7 +880,7 @@ async fn handle_store_memory_inner(
             .map_err(|error| ServerError::Internal(error.to_string()))?;
         // Told once: a call that names a further copy is not asked again.
         let still_said = if first && !caller_is_person(&headers) {
-            still_said(&db, saved, target, space.as_deref(), &caller_scope).await
+            still_said(&db, saved, target, space.as_deref()).await
         } else {
             StillSaid::default()
         };
@@ -1319,7 +1319,7 @@ async fn handle_store_memory_inner(
             Some(_) if pending_revision => said,
             Some(replaced) => {
                 let space = persisted_space.as_deref();
-                still_said(&origin_db, &source_id, replaced, space, &caller_scope).await
+                still_said(&origin_db, &source_id, replaced, space).await
             }
             None => StillSaid {
                 memories: origin_db
@@ -1512,14 +1512,18 @@ struct StillSaid {
     brief_lines: Vec<wenlan_types::responses::EarlierBriefLine>,
 }
 
-/// Best effort: the decision is already saved.
+/// Only in the decision's own Space: another may say so for itself. Best
+/// effort: the decision is already saved.
 async fn still_said(
     db: &wenlan_core::db::MemoryDB,
     saved: &str,
     replaced: &str,
     space: Option<&str>,
-    scope: &wenlan_core::read_scope::ReadScope,
 ) -> StillSaid {
+    let Some(space) = space else {
+        return StillSaid::default();
+    };
+    let scope = &wenlan_core::read_scope::ReadScope::Space(space.to_string());
     let read = async {
         let Some(old) = db.get_memory_detail(replaced).await? else {
             return Ok(StillSaid::default());
@@ -1529,10 +1533,7 @@ async fn still_said(
             memories: db
                 .earlier_decisions(saved, &old, Some(&old), scope, EARLIER_DECISIONS)
                 .await?,
-            brief_lines: match space {
-                Some(space) => db.brief_lines_like(space, &old, EARLIER_DECISIONS).await?,
-                None => Vec::new(),
-            },
+            brief_lines: db.brief_lines_like(space, &old, EARLIER_DECISIONS).await?,
         })
     };
     read.await.unwrap_or_else(|error| {

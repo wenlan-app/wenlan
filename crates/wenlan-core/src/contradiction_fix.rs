@@ -288,7 +288,8 @@ async fn link_next_unnamed_decision(
         }
     }
     if !earlier.is_empty() {
-        for replaced in ask_replaced(&text, &earlier, model).await? {
+        // One at most: a second would be forgotten whole, with nobody asked.
+        if let Some(replaced) = ask_replaced(&text, &earlier, model).await? {
             let old = &earlier[replaced].source_id;
             if db.replace_with_saved(&id, old).await? {
                 let ids = [id.clone(), old.clone()];
@@ -306,12 +307,13 @@ async fn link_next_unnamed_decision(
     Ok(Some(FixReport::default()))
 }
 
-/// Which of `earlier` the decision takes the place of, by index.
+/// Which of `earlier` the decision takes the place of, by index: the closest,
+/// when there are several.
 async fn ask_replaced(
     decision: &str,
     earlier: &[wenlan_types::responses::EarlierDecision],
     model: &dyn LlmProvider,
-) -> Result<Vec<usize>, WenlanError> {
+) -> Result<Option<usize>, WenlanError> {
     let mut question = String::from(
         "A new decision was saved. Which of the earlier decisions below does it take the \
          place of: it settles the same question with another answer, so nobody should \
@@ -326,7 +328,7 @@ async fn ask_replaced(
     for (i, earlier) in earlier.iter().enumerate() {
         question.push_str(&format!("D{i}: {}\n", earlier.content));
     }
-    for _ in 0..2 {
+    for again in [false, true] {
         let answer = model
             .generate(LlmRequest {
                 system_prompt: Some(
@@ -339,15 +341,20 @@ async fn ask_replaced(
                 label: Some("things_read_page".into()),
                 timeout_secs: Some(300),
             })
-            .await
-            .map_err(|e| WenlanError::Llm(e.to_string()))?;
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            // The background gives a turn one call.
+            Err(_) if again => break,
+            Err(error) => return Err(WenlanError::Llm(error.to_string())),
+        };
         if let Some(found) = parse_replaced(&answer, decision, earlier) {
-            return Ok(found);
+            return Ok(found.into_iter().min());
         }
     }
     // Asked again and again it would keep every other check from its turn.
     log::warn!("[contradiction-fix] the answer about replaced decisions could not be read");
-    Ok(Vec::new())
+    Ok(None)
 }
 
 /// `None` when the answer cannot be read. One that was not shown, or does not

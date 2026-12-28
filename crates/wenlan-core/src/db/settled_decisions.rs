@@ -318,7 +318,7 @@ impl MemoryDB {
     /// as that one: it is forgotten, and can be restored. A memory names only
     /// one that it replaced, and a second one kept standing or linked behind it
     /// would come back when the other is forgotten. `false` when `replaced`
-    /// replaced one itself, which would then come back.
+    /// is in another Space, or replaced one itself, which would then come back.
     pub async fn replace_with_saved(
         &self,
         saved: &str,
@@ -371,7 +371,9 @@ impl MemoryDB {
                          UPDATE memories SET supersedes = COALESCE(?3, ?2)
                           WHERE source_id = ?1 AND source = 'memory' AND supersedes IS ?3
                             AND ?1 NOT IN (SELECT id FROM earlier)
-                            AND (?3 IS NULL OR (SELECT COUNT(*) FROM earlier) = 1)
+                            AND (?3 IS NULL OR ((SELECT COUNT(*) FROM earlier) = 1
+                                 AND EXISTS (SELECT 1 FROM memories m
+                                              WHERE m.source_id = ?2 AND m.space IS memories.space)))
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
                                            AND m.memory_type = 'decision' AND {stands})

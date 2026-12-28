@@ -3009,7 +3009,8 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             "\nIf the new decision takes the place of one of these, or one still gives the answer \
              it just replaced, call capture again with exactly the same arguments but supersedes \
              set to that id: the copy just saved then replaces it and nothing is stored twice. \
-             One call for each. If it replaces none, do nothing.",
+             One call for each. After the first, a named one is forgotten whole, so name it only \
+             when all it says is the old answer. If it replaces none, do nothing.",
         );
     }
     if !resp.earlier_brief_lines.is_empty() {
