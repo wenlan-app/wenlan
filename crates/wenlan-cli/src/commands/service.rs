@@ -176,6 +176,18 @@ pub async fn start(no_menubar: bool) -> Result<()> {
 /// already answers for this data root is left as it is: nothing is restarted,
 /// and the icon the daemon shows is not touched.
 pub(crate) async fn start_background() -> Result<Started> {
+    let started = start_or_find_running().await;
+    if matches!(started, Err(_) | Ok(Started::Pending { .. }))
+        && wenlan_core::disk::is_full(&wenlan_core::config::data_root())
+    {
+        anyhow::bail!(
+            "This computer's disk is full, so Wenlan could not start. Free some space, then run `wenlan start`."
+        );
+    }
+    started
+}
+
+async fn start_or_find_running() -> Result<Started> {
     #[cfg(target_os = "linux")]
     if no_service_manager()? {
         return start_for_this_session().await;

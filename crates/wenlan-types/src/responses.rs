@@ -9,6 +9,11 @@ use crate::{Space, WriteOutcome, WriteSpaceSource};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// What a request that failed because the disk is full answers, whatever the
+/// database or a file said about it. Holds no submitted text or path.
+pub const DISK_FULL: &str =
+    "This computer's disk is full, so Wenlan could not finish this. Free some space, then try again.";
+
 /// Whether a refusal in JSON has Wenlan's own shape: a machine reason, or an
 /// error that says something. Many servers answer with a bare "Not Found" or
 /// "Unauthorized", and that does not say who spoke.

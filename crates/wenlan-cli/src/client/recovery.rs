@@ -141,14 +141,26 @@ pub fn connect_failure_line(error: &anyhow::Error, base_url: &str) -> Option<Str
     Some(line)
 }
 
-/// One line for a connect failure, the whole chain for anything else.
+/// The one plain line for a failure that has one: Wenlan cannot be reached, or
+/// a file could not be written because the disk is full.
+pub fn plain_line(error: &anyhow::Error, base_url: &str) -> Option<String> {
+    connect_failure_line(error, base_url).or_else(|| {
+        error
+            .chain()
+            .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .any(|cause| cause.kind() == std::io::ErrorKind::StorageFull)
+            .then(|| wenlan_types::responses::DISK_FULL.to_owned())
+    })
+}
+
+/// One line for a failure that has one, the whole chain for anything else.
 pub(crate) fn display_error(error: &anyhow::Error) -> String {
     display_error_at(error, &crate::client::origin_host_from_env())
 }
 
 /// [`display_error`] for a named daemon address.
 pub(crate) fn display_error_at(error: &anyhow::Error, base_url: &str) -> String {
-    connect_failure_line(error, base_url).unwrap_or_else(|| format!("{error:#}"))
+    plain_line(error, base_url).unwrap_or_else(|| format!("{error:#}"))
 }
 
 pub(crate) fn autostart_allowed(env_no_autostart: Option<&str>, recovery_enabled: bool) -> bool {
@@ -380,6 +392,16 @@ mod tests {
             "{shown}"
         );
         assert!(!shown.contains("Wenlan is not running"), "{shown}");
+    }
+
+    #[test]
+    fn ux_cli_4_a_file_that_does_not_fit_names_the_full_disk() {
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let error = anyhow::Error::from(wenlan_core::WenlanError::from(full)).context("saving");
+        assert_eq!(
+            super::display_error_at(&error, LOCAL),
+            wenlan_types::responses::DISK_FULL
+        );
     }
 
     #[test]
