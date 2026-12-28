@@ -1017,6 +1017,58 @@ async fn ux_chat_23_a_change_that_no_longer_fits_says_so() {
     daemon.verify().await;
 }
 
+/// Wenlan refuses with 409 for a passing reason too: when the same change
+/// still waits, the reply does not call it another one.
+#[tokio::test]
+async fn ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": ["Codex"], "fingerprint": FINGERPRINT, "kind": "change",
+            "changes": proposed_plan_body()["changes"],
+        }])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(ANSWER))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "busy"})))
+        .mount(&daemon)
+        .await;
+    let (reply, _) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![yes()]).await;
+    assert!(is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(
+        said.starts_with("Wenlan could not make the change"),
+        "{said}"
+    );
+}
+
+/// A rule-file review is told when the box is closed before its turn, and
+/// next to a sync offer nobody was asked about.
+#[tokio::test]
+async fn ux_chat_23_a_waiting_review_is_never_left_out() {
+    let daemon = daemon_with_each_waiting(0, 0).await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/review/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 2, "first_reason": "Codex's rules file changed.",
+            "first_askable": false, "cards": [],
+        })))
+        .mount(&daemon)
+        .await;
+    let (reply, _) =
+        go_through_waiting(&daemon, json!({}), vec![json!({"action": "cancel"})]).await;
+    let said = text_of(&reply);
+    assert!(said.contains("3 changes still wait"), "{said}");
+    assert!(said.contains("2 rule questions wait."), "{said}");
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let said = text_of(&client.call_tool(ASK_TOOL_NAME, json!({})).await);
+    assert!(said.contains("Send your 3 rules to"), "{said}");
+    assert!(said.contains("2 rule questions wait."), "{said}");
+}
+
 /// Without the box the AI tool never says nothing waits when something does.
 #[tokio::test]
 async fn ux_chat_23_without_the_box_waiting_changes_are_counted() {

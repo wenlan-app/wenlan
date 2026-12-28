@@ -607,6 +607,7 @@ impl WenlanMcpServer {
             ?source,
             "Relaying the person's answer to a waiting rule change"
         );
+        let (shown_id, shown) = (plan_id.clone(), fingerprint.clone());
         let request = AiToolAnswerRequest {
             plan_id,
             fingerprint,
@@ -629,7 +630,16 @@ impl WenlanMcpServer {
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
-            Err(WenlanError::Api { status: 409, .. }) => Err(CHANGED),
+            // Wenlan says 409 to most failures, a passing one included, so
+            // what waits now tells which it was.
+            Err(WenlanError::Api { status: 409, .. }) => Err(match self.waiting_plans().await {
+                Ok(plans) => match plans.iter().find(|plan| plan.id == shown_id) {
+                    None => OUT_OF_DATE,
+                    Some(plan) if plan.fingerprint != shown => CHANGED,
+                    Some(_) => NOT_TURNED_ON,
+                },
+                Err(_) => NOT_TURNED_ON,
+            }),
             Err(_) => Err(NOT_TURNED_ON),
         }
     }
@@ -647,12 +657,6 @@ impl WenlanMcpServer {
             .await
             .filter(|asked| !matches!(asked, Asked::NotReached))
             .map(Asked::said)
-    }
-
-    async fn still_waits(&self, plan_id: &str) -> bool {
-        self.waiting_plans()
-            .await
-            .map_or(true, |plans| plans.iter().any(|plan| plan.id == plan_id))
     }
 
     async fn ask_change_in_box(
@@ -681,11 +685,6 @@ impl WenlanMcpServer {
             Ok(reply) if reply.team_copy_left => Asked::Done(CHANGE_APPLIED_TEAM_LEFT),
             Ok(_) => Asked::Done(CHANGE_APPLIED),
             Err(refused) if refused == NOT_TURNED_ON => Asked::Refused(NOT_CHANGED),
-            // A change that no longer fits today's rules is taken off the
-            // list, so "ask again" would send the person in a circle.
-            Err(refused) if refused == CHANGED && !self.still_waits(plan_id).await => {
-                Asked::Refused(OUT_OF_DATE)
-            }
             Err(refused) => Asked::Refused(refused),
         })
     }
@@ -873,6 +872,9 @@ impl WenlanMcpServer {
                 if unchecked {
                     said.push(SKILLS_UNCHECKED.to_string());
                 }
+                if with_reviews {
+                    said.extend(self.reviews_left(0).await);
+                }
                 return Ok(text(&said.join("\n")));
             }
         }
@@ -942,7 +944,11 @@ impl WenlanMcpServer {
             _ => return Some((review_not_asked(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
-            return Some((CHANGE_LEFT_WAITING.to_string(), false));
+            let mut words = CHANGE_LEFT_WAITING.to_string();
+            if waiting.count > 1 {
+                words = format!("{words}\n{}", review_not_asked(&waiting));
+            }
+            return Some((words, false));
         };
         let request = AiToolRuleReviewAnswer {
             id: card.id.clone(),
@@ -968,7 +974,19 @@ impl WenlanMcpServer {
             Err(WenlanError::Api { status: 409, .. }) => (CHANGED, true),
             Err(_) => (NOT_CHANGED, true),
         };
-        Some((words.to_string(), refused))
+        // The one just answered is off the list, unless it failed.
+        let left = self.reviews_left(usize::from(refused)).await;
+        let words = std::iter::once(words.to_string()).chain(left);
+        Some((words.collect::<Vec<_>>().join("\n"), refused))
+    }
+
+    /// The rule-file reviews nobody was asked about, after `asked` of them.
+    async fn reviews_left(&self, asked: usize) -> Option<String> {
+        match self.waiting_reviews().await {
+            Ok(waiting) if waiting.count > asked => Some(review_not_asked(&waiting)),
+            Ok(_) => None,
+            Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
+        }
     }
 
     async fn waiting_reviews(&self) -> Result<AiToolRuleReviews, WenlanError> {
@@ -1007,16 +1025,16 @@ impl WenlanMcpServer {
         if unchecked {
             said.push(SKILLS_UNCHECKED.to_string());
         }
-        if let Some(offer) = offer {
-            return self.offer_not_asked(peer, offer, said);
-        }
         if with_reviews {
             match self.waiting_reviews().await {
                 Ok(reviews) if reviews.count > 0 => said.push(review_not_asked(&reviews)),
                 Ok(_) => {}
-                Err(_) if said.is_empty() => return Ok(refusal(NOT_REACHED)),
+                Err(_) if said.is_empty() && offer.is_none() => return Ok(refusal(NOT_REACHED)),
                 Err(_) => said.push(REVIEWS_UNCHECKED.to_string()),
             }
+        }
+        if let Some(offer) = offer {
+            return self.offer_not_asked(peer, offer, said);
         }
         if said.is_empty() {
             said.push(NOTHING_WAITING.to_string());
@@ -1105,6 +1123,8 @@ impl WenlanMcpServer {
                 }
                 (message, false)
             }
+            // Nobody proposes the offer again: Wenlan does by itself.
+            Err(refused) if refused == OUT_OF_DATE => (GONE.to_string(), true),
             Err(refused) => (refused.to_string(), true),
         }
     }
