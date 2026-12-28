@@ -849,6 +849,10 @@ async fn handle_store_memory_inner(
     // The same text again, now naming what it replaces: the saved copy takes
     // that one's place instead of being stored twice.
     if let (Some(saved), Some(target)) = (&already_saved, req.supersedes.as_deref()) {
+        let first = !db
+            .get_memory_detail(saved)
+            .await?
+            .is_some_and(|saved| saved.supersedes.is_some());
         if pending_revision || !db.replace_with_saved(saved, target).await? {
             return Err(ServerError::ValidationError(
                 wenlan_types::save_refusal::CANNOT_REPLACE.into(),
@@ -874,6 +878,12 @@ async fn handle_store_memory_inner(
             .get_memory_space(saved)
             .await
             .map_err(|error| ServerError::Internal(error.to_string()))?;
+        // Told once: a call that names a further copy is not asked again.
+        let still_said = if first && !caller_is_person(&headers) {
+            still_said(&db, saved, target, space.as_deref(), &caller_scope).await
+        } else {
+            StillSaid::default()
+        };
         return Ok(Json(StoreMemoryResponse {
             source_id: saved.clone(),
             chunks_created: 0,
@@ -889,7 +899,8 @@ async fn handle_store_memory_inner(
             space_source: space.is_some().then_some(resolved_write_space.source),
             space,
             write_outcome: Some(WriteOutcome::ResolvedExisting),
-            earlier_decisions: Vec::new(),
+            earlier_decisions: still_said.memories,
+            earlier_brief_lines: still_said.brief_lines,
         }));
     }
     let final_supersedes = req.supersedes.clone();
@@ -1302,21 +1313,41 @@ async fn handle_store_memory_inner(
     // A decision seldom shares its words with the one it changes, and only the
     // tool that was in the conversation knows that it does. Best effort: the
     // memory is already stored.
-    let earlier_decisions = if memory_type_str == "decision"
-        && supersedes_for_activity.is_none()
-        && trust_level == "full"
-        && !caller_is_person(&headers)
-    {
-        origin_db
-            .earlier_decisions(&source_id, &req.content, &caller_scope, EARLIER_DECISIONS)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!("[memory] earlier decisions not read: {error}");
-                Vec::new()
-            })
-    } else {
-        Vec::new()
-    };
+    let mut said = StillSaid::default();
+    if memory_type_str == "decision" && trust_level == "full" && !caller_is_person(&headers) {
+        said = match supersedes_for_activity.as_deref() {
+            Some(_) if pending_revision => said,
+            Some(replaced) => {
+                let space = persisted_space.as_deref();
+                still_said(&origin_db, &source_id, replaced, space, &caller_scope).await
+            }
+            None => StillSaid {
+                memories: origin_db
+                    .earlier_decisions(
+                        &source_id,
+                        &req.content,
+                        None,
+                        &caller_scope,
+                        EARLIER_DECISIONS,
+                    )
+                    .await
+                    .unwrap_or_else(|error| {
+                        tracing::warn!("[memory] earlier decisions not read: {error}");
+                        Vec::new()
+                    }),
+                ..said
+            },
+        };
+        // The tool may link one now; what it leaves is asked once later on.
+        if supersedes_for_activity.is_none()
+            && !wenlan_core::db::MemoryDB::reads_like(&req.content, said.memories.clone())
+                .is_empty()
+        {
+            if let Err(error) = origin_db.note_unnamed_decision(&source_id).await {
+                tracing::warn!("[memory] unnamed decision not kept: {error}");
+            }
+        }
+    }
 
     // Log agent activity
     let db = {
@@ -1469,8 +1500,45 @@ async fn handle_store_memory_inner(
         write_outcome: Some(WriteOutcome::Created),
         near_duplicate: near_duplicate_response.map(|(near_duplicate, _)| near_duplicate),
         gated: pending_revision,
-        earlier_decisions,
+        earlier_decisions: said.memories,
+        earlier_brief_lines: said.brief_lines,
     }))
+}
+
+/// What may still say what a decision replaced (UX-WHO-15).
+#[derive(Default)]
+struct StillSaid {
+    memories: Vec<wenlan_types::responses::EarlierDecision>,
+    brief_lines: Vec<wenlan_types::responses::EarlierBriefLine>,
+}
+
+/// Best effort: the decision is already saved.
+async fn still_said(
+    db: &wenlan_core::db::MemoryDB,
+    saved: &str,
+    replaced: &str,
+    space: Option<&str>,
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> StillSaid {
+    let read = async {
+        let Some(old) = db.get_memory_detail(replaced).await? else {
+            return Ok(StillSaid::default());
+        };
+        let old = old.content;
+        Ok::<_, wenlan_core::WenlanError>(StillSaid {
+            memories: db
+                .earlier_decisions(saved, &old, Some(&old), scope, EARLIER_DECISIONS)
+                .await?,
+            brief_lines: match space {
+                Some(space) => db.brief_lines_like(space, &old, EARLIER_DECISIONS).await?,
+                None => Vec::new(),
+            },
+        })
+    };
+    read.await.unwrap_or_else(|error| {
+        tracing::warn!("[memory] what still says the replaced decision not read: {error}");
+        StillSaid::default()
+    })
 }
 
 /// Splits a flat Vec<SearchResult> (as returned by `search_memory_cross_rerank`)
@@ -5297,6 +5365,91 @@ mod gated_store_tests {
             super::unasked_save_refusal(&settled, false),
             Some(wenlan_types::save_refusal::UNASKED_IN_SHARED_SPACE)
         );
+    }
+
+    /// Another AI tool saved the old answer in its own words, and the Brief
+    /// says it too: the tool that changed the decision is shown both, once.
+    #[tokio::test]
+    async fn ux_who_15_a_changed_decision_is_shown_what_still_says_the_old_one() {
+        let (state, _tmp) = build_state_with_db().await;
+        let app = crate::router::build_router(state.clone());
+        let db = state.read().await.db.clone().unwrap();
+        db.create_space("harvest", None, false).await.unwrap();
+        let line = "Book the band for the March opening";
+        let request: wenlan_types::BriefUpdateRequest = serde_json::from_value(serde_json::json!({
+            "space": "harvest", "caller_id": "codex", "operation_id": "op-1",
+            "summary": {"text": "The harvest fair opens in March.", "expected_version": 0},
+            "mutations": [
+                {"kind": "add", "text": line, "state": "active"},
+                {"kind": "add", "text": "Paint the harvest cart", "state": "active"},
+            ],
+        }))
+        .unwrap();
+        db.apply_brief_update(&request).await.unwrap();
+        let save = |content: &str, kind: &str, supersedes: Option<&str>| {
+            let body = serde_json::json!({
+                "content": content, "memory_type": kind, "space": "harvest",
+                "supersedes": supersedes,
+            });
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .header("x-agent-name", "codex")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+                    .await
+                    .unwrap();
+                let text = String::from_utf8(bytes.to_vec()).unwrap();
+                assert_eq!(status, StatusCode::OK, "{text}");
+                serde_json::from_str::<wenlan_types::responses::StoreMemoryResponse>(&text).unwrap()
+            }
+        };
+        let old = save("The harvest fair opens in March", "decision", None).await;
+        let copy = save("Stalls: the fair starts in March this year", "fact", None).await;
+        let words = "The harvest fair opens in April";
+        let new = save(words, "decision", Some(&old.source_id)).await;
+        let shown: Vec<_> = new.earlier_decisions.iter().map(|d| &d.source_id).collect();
+        assert_eq!(shown, [&copy.source_id]);
+        let lines: Vec<_> = new
+            .earlier_brief_lines
+            .iter()
+            .map(|line| (line.item_id.is_some(), line.text.as_str()))
+            .collect();
+        assert_eq!(lines, [(false, "The harvest fair opens in March.")]);
+
+        let again = save(words, "decision", Some(&copy.source_id)).await;
+        assert_eq!(again.source_id, new.source_id, "nothing is stored twice");
+        assert!(again.earlier_decisions.is_empty() && again.earlier_brief_lines.is_empty());
+        // An answer that got lost is asked for again.
+        save(words, "decision", Some(&copy.source_id)).await;
+        let found = search_source_ids(app.clone(), "when does the harvest fair open").await;
+        assert_eq!(found, [new.source_id.as_str()]);
+        // Neither old one can come back in front of the new one.
+        for earlier in [&old.source_id, &copy.source_id] {
+            let done = db.replace_with_saved(earlier, &new.source_id).await;
+            assert!(!done.unwrap());
+        }
+        // Neither forgetting nor restoring the old one brings back the copy.
+        let forget = |id: String| {
+            let db = db.clone();
+            async move { db.forget_memory(&id, "person", "test").await.unwrap() }
+        };
+        forget(old.source_id.clone()).await;
+        let found = search_source_ids(app.clone(), "when does the harvest fair open").await;
+        assert_eq!(found, [new.source_id.as_str()]);
+        db.restore_forgotten_memory(&old.source_id, "person")
+            .await
+            .unwrap();
+        // The new one forgotten: the earlier one counts again.
+        forget(new.source_id.clone()).await;
+        let found = search_source_ids(app.clone(), "when does the harvest fair open").await;
+        assert_eq!(found, [old.source_id.as_str()]);
     }
 
     /// A changed decision seldom repeats the words of the one it replaces, so

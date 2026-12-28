@@ -1446,3 +1446,74 @@ async fn a_summary_of_its_own_only_swaps_the_wrong_words() {
         "Opens in May, for $12."
     );
 }
+
+/// The tool that saved the new decision never said that it replaces the old
+/// one: the model is asked once, and the pages follow in the same pass.
+#[tokio::test]
+async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let model = |reply| Model {
+        reply,
+        checks: Mutex::default(),
+    };
+    let none = model(r#"{"replaced": []}"#);
+    assert!(super::check_next(&db, &none, None).await.unwrap().is_none());
+
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", None).await;
+    let created = |id: &'static str, at: i64| {
+        let conn = &db.conn;
+        async move {
+            let sql = "UPDATE memories SET created_at = ?2 WHERE source_id = ?1";
+            let conn = conn.lock().await;
+            conn.execute(sql, libsql::params![id, at]).await.unwrap();
+        }
+    };
+    created("old", 1).await;
+    let near = |text: &str| {
+        MemoryDB::reads_like(
+            text,
+            vec![wenlan_types::responses::EarlierDecision {
+                source_id: "old".into(),
+                content: "The banner says the living library.".into(),
+                saved_at: 0,
+            }],
+        )
+        .len()
+    };
+    assert_eq!((near(text), near("Ines runs the gate on Fridays.")), (1, 0));
+    // A wrong quote, one it was not shown, no answer at all or a no: nothing
+    // changes, and it is not asked again.
+    for answer in [
+        r#"{"replaced": [{"decision": "D0", "was": "a red wall", "now": "one brain"}]}"#,
+        r#"{"replaced": [{"decision": "D7", "was": "living library", "now": "one brain"}]}"#,
+        "no idea",
+        r#"{"replaced": []}"#,
+    ] {
+        db.note_unnamed_decision("new").await.unwrap();
+        assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+        let asked = super::check_next(&db, &model(answer), None).await.unwrap();
+        assert!(asked.is_some());
+        assert_eq!(super::waiting(&db).await.unwrap().decisions, 0);
+        let new = db.get_memory_detail("new").await.unwrap().unwrap();
+        assert_eq!(new.supersedes, None);
+    }
+
+    let yes =
+        model(r#"{"replaced": [{"decision": "D0", "was": "living library", "now": "one brain"}]}"#);
+    // One saved since is never the one replaced.
+    created("old", i64::MAX).await;
+    db.note_unnamed_decision("new").await.unwrap();
+    super::check_next(&db, &yes, None).await.unwrap().unwrap();
+    assert!(yes.checks.lock().unwrap().is_empty());
+    created("old", 1).await;
+
+    db.note_unnamed_decision("new").await.unwrap();
+    super::check_next(&db, &yes, None).await.unwrap().unwrap();
+    let new = db.get_memory_detail("new").await.unwrap().unwrap();
+    assert_eq!(new.supersedes.as_deref(), Some("old"));
+    // It counts as settled now, so its pages are next.
+    let waiting = super::waiting(&db).await.unwrap();
+    assert!(waiting.decisions + waiting.pages >= 1);
+}
