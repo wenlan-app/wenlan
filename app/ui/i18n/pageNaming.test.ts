@@ -38,6 +38,8 @@ const KEPT: Record<Rule, Record<string, string>> = {
     "sourceAccess.keptNotes_one": "notes in the person's vault, beside their pages",
     "sourceAccess.keptNotes_other": "notes in the person's vault, beside their pages",
     "sourceAccess.keptNotesBody": "notes in the person's vault, beside their pages",
+    "sourceAccess.gitConflict_one": "notes in the person's vault",
+    "sourceAccess.gitConflict_other": "notes in the person's vault",
     "sourceContainer.vaultWrites": "notes in the person's vault",
     "sourceContainer.aiVaultHeading": "notes in the person's vault",
     "sourceContainer.aiFromFile": "notes in the person's vault",

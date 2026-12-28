@@ -223,7 +223,7 @@ fn linked_vaults_response(
             .linked_vaults
             .iter()
             .map(|link| {
-                let (kept_pages, kept_notes) = wenlan_core::linked_vault::held_notes(
+                let held = wenlan_core::linked_vault::held_notes(
                     link,
                     &pages,
                     &wenlan_core::linked_vault::state_dir(),
@@ -234,8 +234,9 @@ fn linked_vaults_response(
                     folder: link.folder.clone(),
                     ai_edits: link.ai_edits,
                     linked_at: link.linked_at,
-                    kept_pages,
-                    kept_notes,
+                    kept_pages: held.kept_pages,
+                    kept_notes: held.kept_notes,
+                    conflicts: held.conflicts,
                 }
             })
             .collect(),
