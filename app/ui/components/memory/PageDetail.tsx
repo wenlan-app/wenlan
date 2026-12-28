@@ -2139,12 +2139,30 @@ export default function PageDetail({
     const form = renameFormRef.current;
     renameFormRef.current = null;
     if (form?.pageId !== pageId) return;
-    if (form.returnToEditor && !editing) void beginEditing(true);
+    if (form.returnToEditor && !editing) {
+      // The map was opened meanwhile: the text opens when it closes.
+      if (canvasOpen) canvasReturnToEditorRef.current = true;
+      else {
+        void beginEditing(true);
+        // Opening the text clears the message; why no rename started stays.
+        setActionErrorMessage(actionError);
+      }
+    }
     // The field had the focus and is gone: the title takes it back.
     if (document.activeElement === document.body) titleButtonRef.current?.focus({ preventScroll: true });
     // Runs when the field closes; beginEditing reads the page of that moment.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renaming, titleRenamePending, renameMutation.isPending]);
+
+  // A refused name is fixed where it was typed, also when "Save title" was
+  // clicked and took the focus with it.
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const input = renameInputRef.current;
+    if (!input || !(renameError || renameRefused)) return;
+    const focused = document.activeElement;
+    if (focused === document.body || input.form?.contains(focused)) input.focus({ preventScroll: true });
+  }, [renameError, renameRefused]);
 
   const requestToggleCanvas = async () => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
@@ -3324,6 +3342,7 @@ export default function PageDetail({
                 </label>
                 <input
                   autoFocus
+                  ref={renameInputRef}
                   id="page-rename-title"
                   aria-label={t("pageDetail.pageTitle")}
                   maxLength={500}

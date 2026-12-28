@@ -449,6 +449,42 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     expect(tauriMocks.updatePage).not.toHaveBeenCalled();
   });
 
+  it("says why no rename started, with the page open for writing again", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Page editor" });
+    tauriMocks.getPage.mockRejectedValueOnce(new Error("daemon offline"));
+
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+
+    expect(await screen.findByRole("textbox", { name: "Page editor" })).toBeInTheDocument();
+    expect(await screen.findByText("Could not rename this page. Reload and try again.")).toBeInTheDocument();
+  });
+
+  it("keeps the map open when a rename ends under it", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Page editor" });
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await screen.findByRole("textbox", { name: "Page title" });
+
+    await user.click(screen.getByRole("button", { name: /mind map/i }));
+    await user.click(screen.getByRole("button", { name: "Cancel rename" }));
+
+    expect(await screen.findByRole("button", { name: "Rename page" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Page editor" })).toBeNull();
+  });
+
   it("keeps the page line when the title is the document's own first heading", async () => {
     // Earlier tests here open the same page: start with no recorded visit.
     localStorage.clear();
