@@ -40,6 +40,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         sign_in: Some(signed_in()),
         folders: vec![folder(FolderSyncState::Synced, None)],
         library: None,
+        library_coming: None,
     };
     assert_eq!(
         for_a_person(&standing, 1_000 + 180),
@@ -56,6 +57,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             }),
         )],
         library: None,
+        library_coming: None,
     };
     let text = for_a_person(&for_a_tool, 1_000);
     assert!(!text.contains("Signed in"), "{text}");
@@ -72,6 +74,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             sign_in: None,
             folders: vec![settled],
             library: None,
+            library_coming: None,
         },
         1_000,
     );
@@ -83,11 +86,30 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         sign_in: Some(signed_in()),
         folders: vec![],
         library: None,
+        library_coming: None,
     };
     assert!(for_a_person(&empty, 0).contains("wenlan github connect <folder>"));
-    let kept = Standing {
-        library: folder(FolderSyncState::Synced, None).github,
+    let coming = |problem| library::Coming {
+        repository: "alex/notes".into(),
+        problem,
+    };
+    let starting = Standing {
+        library_coming: Some(coming(None)),
         ..empty
+    };
+    let text = for_a_person(&starting, 0);
+    assert!(text.ends_with("\nYour library and github.com/alex/notes\n  On its way there.\n"));
+    let failed = Standing {
+        library_coming: Some(coming(Some(FolderSyncProblem::NotAllowed))),
+        ..starting
+    };
+    let text = for_a_person(&failed, 0);
+    assert!(text.contains("Not there yet. Wenlan may not use"), "{text}");
+    assert!(!text.contains("Nothing is kept"), "{text}");
+    let kept = Standing {
+        library_coming: None,
+        library: folder(FolderSyncState::Synced, None).github,
+        ..failed
     };
     let text = for_a_person(&kept, 1_000);
     assert!(
