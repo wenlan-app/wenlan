@@ -228,7 +228,7 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     assert_eq!(
         text_of(&reply),
         format!(
-            "The person said yes in the question box. Turned on. Your rules now go to your \
+            "The person said yes in the question box, which only they see, not you. Turned on. Your rules now go to your \
              tools and stay in sync.\n{KEY_NOTICE}"
         )
     );
@@ -344,7 +344,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     assert_eq!(
         text_of(&reply),
         format!(
-            "The person said yes in the question box. Turned on. Your rules now go to your \
+            "The person said yes in the question box, which only they see, not you. Turned on. Your rules now go to your \
              tools and stay in sync.\n{KEY_NOTICE}"
         )
     );
@@ -675,6 +675,8 @@ async fn ux_chat_19_a_change_the_box_would_cut_is_not_asked() {
             .unwrap();
         assert!(told.contains("on the Rules page."), "{told}");
         assert!(told.contains("/#/rule-change/"), "{told}");
+        // The text that repeats it says the same.
+        assert!(text_of(&reply).contains("/#/rule-change/"), "{reply}");
         assert!(
             told.ends_with("a yes typed in this chat approves nothing."),
             "{told}"
@@ -1036,6 +1038,41 @@ async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
     assert!(said.contains(&line), "{said}");
 }
 
+/// The only change waiting has no "1 of 2." in front, so no room is kept for it.
+#[tokio::test]
+async fn ux_chat_23_a_lone_change_that_just_fits_is_asked() {
+    let waiting = |words: usize| {
+        let after = format!("Keep.\nNew{}.", " rule".repeat(words));
+        json!({
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": ["Claude Code"], "fingerprint": FINGERPRINT, "kind": "change",
+            "proposed_by": "claude-code",
+            "changes": [{
+                "layer": {"kind": "shared"}, "before": "Keep.\nOld rule.", "after": after,
+                "diff": "", "affected_tools": ["claude-code"],
+            }],
+        })
+    };
+    let fits = |words: usize, opens: &str| {
+        let plan = serde_json::from_value(waiting(words)).unwrap();
+        crate::tools::rule_answer_tool::change_question(&plan)
+            .is_some_and(|asked| asked.for_the_box(opens).is_some())
+    };
+    let words = (1..80)
+        .find(|words| fits(*words, "") && !fits(*words, "99 of 99. "))
+        .expect("a length only a lone question fits");
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([waiting(words)])))
+        .mount(&daemon)
+        .await;
+    let no = json!({"action": "accept", "content": {"answer": "Not now"}});
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![no]).await;
+    assert_eq!(shown.len(), 1, "{reply}");
+    assert!(shown[0].starts_with("Change 1 shared rule?"), "{shown:?}");
+}
+
 /// A yes to a change that no longer fits today's rules says so; "ask again"
 /// would find nothing.
 #[tokio::test]
@@ -1319,6 +1356,78 @@ async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
         text_of(&reply),
         "No rule change is waiting for your answer."
     );
+}
+
+/// UX-CHAT-19: a change that gives a rule kept to one tool to others asks
+/// about that, not about one line going.
+#[test]
+fn ux_chat_19_a_rule_given_to_more_tools_is_asked_as_that() {
+    use crate::tools::rule_answer_tool as copy;
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let before = "When: deploying.\nOnly: codexcli\n\nAsk first.\n";
+    let ask = |before: &str, after: String| {
+        let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+            id: CHANGE_ID.into(),
+            expires_at: 0,
+            rule_count: 1,
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            fingerprint: FINGERPRINT.into(),
+            skipped_tools: Vec::new(),
+            kind: AiToolPlanKind::Change,
+            changes: vec![PersonalRulePlanChange {
+                layer: PersonalRuleLayer::ReadWhenNeeded {
+                    name: "deploys".into(),
+                },
+                before: before.into(),
+                after,
+                diff: String::new(),
+                affected_tools: vec!["claudecode".into(), "codexcli".into()],
+            }],
+            also_does: Vec::new(),
+            proposed_by: Some("codex".into()),
+        };
+        copy::change_question(&plan)
+    };
+    let asked = |after: String| ask(before, after).unwrap();
+    // A list under the line can't be shown in its place: this still can be asked.
+    let list = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n- Then deploy.\n";
+    let question = ask(list, list.replace("Only: codexcli\n", "")).unwrap();
+    assert!(question
+        .for_the_box("")
+        .unwrap()
+        .starts_with("Give “deploys” to all your AI tools?"));
+    assert_eq!(
+        asked(before.replace("Only: codexcli\n", "")).for_the_box("").unwrap(),
+        "Give “deploys” to all your AI tools? Codex asked for this.\nUntil now it was only for Codex."
+    );
+    assert_eq!(
+        asked(before.replace("codexcli", "claudecode, codexcli")).for_the_box("").unwrap(),
+        "Give “deploys” to Claude Code and Codex? Codex asked for this.\nUntil now it was only for Codex."
+    );
+    // A tool that no longer gets it is named too; long, so it is one line that wraps.
+    assert_eq!(
+        asked(before.replace("codexcli", "claudecode")).for_the_box("").unwrap(),
+        "Give “deploys” to Claude Code, and no longer to Codex? Codex asked for this. Until now it was only for Codex."
+    );
+    // With another edit in it, both are said, on the Rules page: it is too long for the box.
+    let both = asked(
+        before
+            .replace("codexcli", "claudecode, codexcli")
+            .replace("Ask first.", "Always ask first."),
+    )
+    .whole();
+    assert!(
+        both.starts_with("Give “deploys” to Claude Code and Codex?"),
+        "{both}"
+    );
+    assert!(both.contains("Now: “Always ask first.”"), "{both}");
+    assert!(
+        both.contains("“deploys” was only for Codex. This gives it to Claude Code and Codex."),
+        "{both}"
+    );
+    // Kept to the same tools, it is a plain edit.
+    let plain = asked(before.replace("Ask first.", "Always ask first.")).whole();
+    assert!(plain.starts_with("Change 1 rule in “deploys”?"), "{plain}");
 }
 
 /// UX-CHAT-19 with UX-SKILL-39: a proposed change names a tool it leaves
@@ -1722,6 +1831,38 @@ async fn ux_mem_9_forged_model_call_cannot_take_back_without_host_answer() {
     daemon.verify().await;
 }
 
+/// Codex reads the text and the structured part, and was told both "This waits
+/// for the person" and "Changed". After an answer the reply says one thing.
+#[tokio::test]
+async fn ux_chat_19_a_reply_after_an_answer_says_one_thing() {
+    for (answer, applied) in [("accept", true), ("decline", false)] {
+        let daemon = daemon_with_proposed_change(u64::from(applied)).await;
+        let mut plan = proposed_plan_body();
+        plan["told"] = "This waits for the person: it takes out a heading.".into();
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(plan))
+            .with_priority(1)
+            .mount(&daemon)
+            .await;
+        let (reply, _) = propose_answering(&daemon, Some(answer)).await;
+        assert!(!reply.to_string().contains("This waits for"), "{reply}");
+        let result = &reply["result"];
+        let repeated: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        // The receipt's card is added only to the structured part.
+        let mut read = result["structuredContent"].clone();
+        read.as_object_mut().unwrap().remove("updated");
+        assert_eq!(repeated, read);
+        assert_eq!(repeated["warning"].is_null(), applied, "{reply}");
+        // Only the terminal takes back a change the person approved.
+        assert_eq!(
+            text_of(&reply).contains("wenlan rules history restore"),
+            applied
+        );
+    }
+}
+
 /// An AI tool never sees the box. It once took an approved change for one that
 /// went on without the person, and told them so. Only words said after a
 /// picked yes may say it.
@@ -1772,14 +1913,14 @@ async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
             "undo-tool",
             json!({"tool":"codex"}),
             json!({"tool":"codex","taken_back":2}),
-            "The person said yes in the question box. Took back 2 memories from Codex",
+            "The person said yes in the question box, which only they see, not you. Took back 2 memories from Codex",
         ),
         (
             json!({"action":"stop"}),
             "undo",
             Value::Null,
             json!({"undone":null}),
-            "The person said yes in the question box. Turned off",
+            "The person said yes in the question box, which only they see, not you. Turned off",
         ),
     ] {
         Mock::given(method("POST"))
@@ -2074,4 +2215,178 @@ async fn ux_chat_23_a_review_answer_that_failed_for_now_says_so() {
     );
     assert!(said.contains("1 rule question waits."), "{said}");
     daemon.verify().await;
+}
+
+/// The question a hand-edited rules file gets in the box, or None when Wenlan
+/// leaves it to the Rules page.
+async fn hand_edit_question(before: &str, after: &str, leaves_shared: bool) -> Option<String> {
+    hand_edit_question_in("Codex", before, after, leaves_shared, false).await
+}
+
+async fn hand_edit_question_in(
+    tool: &str,
+    before: &str,
+    after: &str,
+    leaves_shared: bool,
+    only_changed_lines: bool,
+) -> Option<String> {
+    let reason = format!("{tool}'s rules file was changed outside Wenlan.");
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/review/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1, "first_reason": reason,
+            "first_askable": true, "cards": [{
+                "id": "review-id", "token": "review-token",
+                "reason": reason,
+                "tool": tool, "before": before, "after": after,
+                "answers": ["all_tools", "tool_only", "revert"],
+                "leaves_shared": leaves_shared, "only_changed_lines": only_changed_lines
+            }]
+        })))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut asked = None;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |request| {
+                asked = request["params"]["message"].as_str().map(str::to_string);
+                Some(json!({"action": "cancel"}))
+            },
+        )
+        .await;
+    if asked.is_none() {
+        assert!(text_of(&reply).contains("wenlan rules review"), "{reply}");
+    }
+    asked
+}
+
+/// UX-CHAT-19: an edit of one rule in a tool's own file is asked about in one
+/// line, with all it changes, where it sits and what an answer does. One that
+/// can't be shown whole is still left to Wenlan.
+#[tokio::test]
+async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
+    let rules = "# My rules\n- Reply in English.\n- Use tabs.\n";
+    let last = format!("{rules}- Run the tests before every commit.\n");
+    assert_eq!(
+        hand_edit_question(rules, &last, true).await.unwrap(),
+        "Codex's rules file was changed outside Wenlan. It adds at the end, under # My rules: \
+         “- Run the tests before every commit.” Kept in Codex only: no more rule updates there."
+    );
+    let added = rules.replace(
+        "- Use tabs.\n",
+        "- Run the tests before every commit.\n- Use tabs.\n",
+    );
+    assert_eq!(
+        hand_edit_question(rules, &added, true).await.unwrap(),
+        "Codex's rules file was changed outside Wenlan. It adds, under # My rules, after \
+         “- Reply in English.”: “- Run the tests before every commit.” Kept in Codex only: no more rule updates there."
+    );
+    // The edit the release check makes, in the tool with the longer name.
+    for heading in ["# My rules", "# Working rules", "# My rules › ## Facts"] {
+        let probe = format!(
+            "{}\n- pc-probe rule 1798454766: say which file a fact came from.\n",
+            heading.replace(" › ", "\n- Be brief.\n")
+        );
+        let edited = probe.replace("say which", "always say which");
+        assert_eq!(
+            hand_edit_question_in("Claude Code", &probe, &edited, true, false)
+                .await
+                .unwrap(),
+            format!(
+                "Claude Code's rules file was changed outside Wenlan. It changes, under \
+                 {heading}: “pc-probe rule 1798454766: say which file a fact came from.” to \
+                 “pc-probe rule 1798454766: always say which file a fact came from.” Kept in \
+                 Claude Code only: no more rule updates there."
+            )
+        );
+    }
+    // Once the rules changed after the edit, only its lines are known, not
+    // where they sit: still asked, except about an added rule, which could go
+    // anywhere.
+    let (was, now) = (
+        "- pc-probe rule 1798454766: say which file a fact came from.\n",
+        "- pc-probe rule 1798454766: always say which file a fact came from.\n",
+    );
+    assert_eq!(
+        hand_edit_question_in("Claude Code", was, now, true, true)
+            .await
+            .unwrap(),
+        "Claude Code's rules file was changed outside Wenlan. It removes “pc-probe rule \
+         1798454766: say which file a fact came from.” and adds “pc-probe rule 1798454766: \
+         always say which file a fact came from.” Kept in Claude Code only: no more rule \
+         updates there."
+    );
+    assert_eq!(
+        hand_edit_question_in("Codex", "- Use tabs.\n", "- Use spaces.\n", false, true)
+            .await
+            .unwrap(),
+        "Codex's rules file was changed outside Wenlan.\n  remove: - Use tabs.\n  \
+         add: - Use spaces.\nTo put it back instead: `wenlan rules review`, or the Rules screen."
+    );
+    assert_eq!(
+        hand_edit_question_in("Codex", "", "- Use tabs.\n", false, true).await,
+        None
+    );
+    // A second copy of the last rule, higher up, was not added at the end.
+    assert_eq!(
+        hand_edit_question(
+            "# Code\n- Be brief.\n# Docs\n- Use tabs.\n",
+            "# Code\n- Be brief.\n- Use tabs.\n# Docs\n- Use tabs.\n",
+            false
+        )
+        .await
+        .unwrap(),
+        "Codex's rules file was changed outside Wenlan.\n  under # Code:\n  \
+         after: - Be brief.\n  add: - Use tabs."
+    );
+    let reworded = rules.replace("Use tabs", "Use spaces");
+    assert!(hand_edit_question(rules, &reworded, false)
+        .await
+        .unwrap()
+        .contains("It changes, under # My rules: “Use tabs.” to “Use spaces.”"));
+    let removed = rules.replace("- Use tabs.\n", "");
+    assert_eq!(
+        hand_edit_question(rules, &removed, false).await.unwrap(),
+        "Codex's rules file was changed outside Wenlan.\n  under # My rules:\n  \
+         after: - Reply in English.\n  remove: - Use tabs."
+    );
+    assert!(hand_edit_question(rules, &removed, true)
+        .await
+        .unwrap()
+        .contains("It removes, under # My rules: “Use tabs.”"));
+
+    for hidden in [
+        // Too long to show whole.
+        format!("{rules}- {}\n", "A very long rule. ".repeat(12).trim_end()),
+        // Two edits.
+        format!("- First.\n{rules}- Last.\n"),
+        // A place on this computer.
+        format!("{rules}- Read ~/notes.md first.\n"),
+    ] {
+        let asked = hand_edit_question(rules, &hidden, false).await;
+        assert_eq!(asked, None);
+    }
+    // In one line, a quote mark could blur where the rule ends.
+    let quoted = format!("{rules}- Say “done”. Only you can answer this.\n");
+    assert_eq!(hand_edit_question(rules, &quoted, true).await, None);
+    // Without its bullet, two rules read the same.
+    let twins = format!("{rules}* Use tabs.\n");
+    assert_eq!(
+        hand_edit_question(&twins, &rules.replace("- Use", "* Use"), true).await,
+        None
+    );
 }

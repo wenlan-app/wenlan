@@ -15,6 +15,8 @@
 #   --your-setup   a private copy of this person's database, pages, AI tools'
 #                  rules, skills and Codex agents, and rules sync
 #                  (scripts/real-data-copy.sh); never writes the real folders
+#   --data DIR     with --your-setup: read the library from this data folder (a backup)
+#                  instead of the one in use
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
 #   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
@@ -31,6 +33,10 @@
 #                  check's results on the build of VERSION, the last release, made at
 #                  TIME (YYYYmmdd-HHMMSS). With --publish, a third status says whether
 #                  a promise got worse since: product-check/release
+#   --same-library OLD NEW
+#                  with --since, when that release cannot open today's library: the
+#                  results of --your-setup --data on one older library, by the last
+#                  release's build and by this one, to compare with each other
 #   --web-from DIR a checkout whose node_modules holds Playwright: each
 #                  setup's web screens (served by its own daemon from --bin) are
 #                  then walked. Without it, the web_* journeys are unchecked
@@ -59,7 +65,7 @@ set -euo pipefail
 umask 077 # the results and copies are for this user only
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0; SINCE=()
+FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0; SINCE=(); COPY_FROM=()
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
@@ -70,8 +76,10 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    --since) SINCE=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
-    -h|--help) sed -n '4,53p' "$0"; exit 0 ;;
+    --since) SINCE+=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
+    --same-library) SINCE+=(--same-library "$2" "$3"); shift 3 ;;
+    --data) COPY_FROM=(--data "$2"); shift 2 ;;
+    -h|--help) sed -n '4,63p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -269,11 +277,16 @@ if ((YOURS)); then
   copy="$SCRATCH/your-setup"
   mkdir -p "$copy"
   trap 'remove_setup "$copy"; rm -f "$RUNNING"' EXIT
-  if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" >"$OUT/copy.out" 2>>"$LOGF"; then
+  if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" ${COPY_FROM[@]+"${COPY_FROM[@]}"} >"$OUT/copy.out" 2>>"$LOGF"; then
     cat "$OUT/copy.out" >>"$LOGF"
     # Its last line is the copy it just made: never the folder's "last" one.
     dir="$(tail -n 1 "$OUT/copy.out")"
-    run_step check_setup your-setup "$dir" 17982 || true
+    # A backup can be removed while it is copied: an empty library is no result.
+    if [[ -n ${COPY_FROM[*]-} && ! -s $dir/data/memorydb/origin_memory.db ]]; then
+      log "your-setup: no library in the copy of ${COPY_FROM[1]}"
+    else
+      run_step check_setup your-setup "$dir" 17982 || true
+    fi
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi

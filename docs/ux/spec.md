@@ -1243,7 +1243,12 @@ and wait for evidence that people need them.
   ends with the receipt's Undo line (UX-CLI-19), the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
-  (a change that takes out more than 5 of the person's lines, or every line
+  (a change that gives a read-when-needed rule kept to some AI tools to more
+  of them, by leaving out, widening or rewriting its `Only:` line, asked
+  as "Give “<rule>” to all your AI tools?" or to the tools it names, with any
+  tool that loses it and who had it until now, and said the same way on its
+  Rules page row before it is opened; a change
+  that takes out more than 5 of the person's lines, or every line
   a rule had, with nothing in their place: up to 5 go on, and the reply and
   the result line show each one as "Took out: …"; a line counts as reworded
   only when it sits in a diff hunk
@@ -1286,11 +1291,18 @@ and wait for evidence that people need them.
   but waits in Wenlan. So today only a change of one rule comes up there; the
   longer form above is for an AI tool whose box shows it whole, and none is
   known yet. This holds for every box: the sync offer, skills,
-  rule-file reviews and memories on hold. In every box the person picks the
+  rule-file reviews and memories on hold. A hand edit of one rule in a tool's own
+  file whose line by line form is too long is said in one line, which the box wraps ("Codex's rules file was changed
+  outside Wenlan. It adds at the end: “…”"), with few words around it, so that a
+  rule of about 60 characters fits in both wordings, below a short heading. When the rules
+  changed after the edit, only its own lines are known: one reworded or removed rule is asked about with
+  those, an added one, or one the rules hold twice, waits in Wenlan because nothing says where it sits. In every box the person picks the
   answer in the form, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
-  the AI tool is told it was done and that the person said yes in the box, which it
-  cannot see; nothing else is told that way. A text sent
+  the AI tool is told it was done and that the person said yes in the box, which only
+  they see, and for a rule how to take it back (`wenlan rules history restore`; the
+  Rules page has no Undo for it). Nothing else is told that way, and no part of a rule
+  change's reply still says it waits. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1310,8 +1322,10 @@ and wait for evidence that people need them.
   `ux_chat_19_a_change_the_box_would_cut_is_not_asked`,
   `ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps`,
   `ux_chat_19_a_long_rule_is_asked_in_one_line`,
+  `ux_chat_19_a_hand_edit_of_one_rule_fits_the_box`,
   `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
@@ -1338,7 +1352,10 @@ and wait for evidence that people need them.
   `ux_chat_19_lists_that_read_alike_are_told_apart_or_refused`,
   `ux_chat_19_each_change_names_the_line_it_follows`,
   `ux_chat_19_no_two_results_read_as_the_same_question`,
-  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes` and
+  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes`,
+  `ux_chat_19_a_reply_after_an_answer_says_one_thing`,
+  `ux_chat_19_a_rule_kept_to_one_tool_never_reaches_more_unasked`,
+  `ux_chat_19_a_rule_given_to_more_tools_is_asked_as_that` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
@@ -1623,8 +1640,8 @@ and wait for evidence that people need them.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
 - **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
-  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`. It works when
-  the tab loads and when the address changes in a tab already open. An old
+  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`; a waiting rule
+  change has `#/rule-change/ID` (UX-CHAT-25). It works when the tab loads and when the address changes in a tab already open. An old
   address of a memory, skill or rule that is gone opens that kind's list
   (Memories in Settings, Skills, or Rules) with one plain line saying it is no longer here, never a blank screen; when the
   list could not be read, Wenlan says that instead of calling the item gone.
@@ -3187,7 +3204,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   character, and no longer than one rule line), no other tool changed the
   same lines, and the file holds no key; a line of prose is a fact, not a
   rule, and is not spread. A deletion, or an edit to a shared line, still asks
-  once whether to use it in all tools or only that tool. When Wenlan cannot
+  once whether to use it in all tools or only that tool, and either answer
+  leaves later rule changes working. When Wenlan cannot
   tell where lines came from, competing edits wait for `wenlan rules review`;
   a replacement stays with its tool while waiting for the same scope answer.
   A tool whose rules file has an edit waiting for review is never written, so
@@ -3202,6 +3220,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Tests: `ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo`,
   `ux_skill_10_only_a_plain_added_list_line_is_shared_without_a_card`,
   `ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo`,
+  `ux_skill_10_a_reworded_rule_used_in_all_tools_does_not_block_later_rules`,
   `ux_skill_10_a_tool_with_an_edit_waiting_is_named_not_claimed`,
   `ux_skill_10_shared_lines_name_the_tools_that_were_skipped`,
   and the

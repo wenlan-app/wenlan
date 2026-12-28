@@ -460,7 +460,7 @@ impl Opener<'_> {
         self.terminal(crate::rulesync_skill::PENDING_SKILLS_COMMAND)
     }
 
-    /// Where a waiting rule change is answered; it has no address of its own.
+    /// Where a waiting rule change is answered, when it has no link of its own.
     pub fn answer_rule_line(&self) -> Option<String> {
         if self.team_member {
             return None;

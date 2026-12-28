@@ -17,7 +17,7 @@ import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
   AlsoDoesLines, SkillProposalDetails, hidesPlainText, isSkillPreview, skillConsequences, toolsLine, type SkillPreview, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
-  reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
+  planScopeChanges, reviewItemWhy, savedToolName, sharedChangeCount, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
@@ -363,6 +363,7 @@ function PlanRow({ rowKey, plan, same, review, open, onToggle, saidElsewhere }: 
   // A title that already counts the shared changes does not say them again,
   // unless plain text the count leaves out changed too.
   const parts = plan.proposer && sharedChangeCount(plan) > 0 && !plan.changes.some(({ diff }) => hidesPlainText(diff)) ? [] : planParts(t, i18n.resolvedLanguage, plan);
+  const scopes = planScopeChanges(t, i18n.resolvedLanguage, plan);
   const title = reviewItemTitle(t, { id: plan.id, kind: "personal_plan", plan, answers: [] }, { items: [], review_tools: {} });
   const updates = toolsLine(t, i18n.resolvedLanguage, "rulesSetup.need.updates", planReachTools(plan).map(targetDisplayName));
   return (
@@ -374,8 +375,8 @@ function PlanRow({ rowKey, plan, same, review, open, onToggle, saidElsewhere }: 
       </>}
       extra={<>
         {updates.length > 0 && <FitText className="rules-need-sub rules-need-why" texts={updates} />}
-        {parts.length > 0 && <ul className="rules-need-parts">
-          {parts.map((part) => <li key={part}>{part}</li>)}
+        {parts.length + scopes.length > 0 && <ul className="rules-need-parts">
+          {[...parts, ...scopes].map((part) => <li key={part}>{part}</li>)}
         </ul>}
         <AlsoDoesLines plan={plan} className="rules-need-parts rules-need-also" />
         <SkipLines plan={plan} review={review} ownId={plan.id} saidElsewhere={saidElsewhere} />

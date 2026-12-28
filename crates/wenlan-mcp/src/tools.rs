@@ -10191,9 +10191,7 @@ impl WenlanMcpServer {
                 let told = format!(
                     "{told}{open}Tell them where: a yes typed in this chat approves nothing."
                 );
-                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
-                    map.insert("told".into(), told.into());
-                }
+                replace_told(&mut result, &told, false);
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10585,15 +10583,30 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
 /// model only the structured part, so it is said there too, in place of "this
 /// waits for the person".
 fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    replace_told(result, words, applied);
+    result.content.push(ContentBlock::text(words));
+}
+
+/// Put `words` in the structured part. The text that repeats that part changes
+/// with it: a tool that reads both was told two opposite things.
+fn replace_told(result: &mut CallToolResult, words: &str, applied: bool) {
+    let before = result.structured_content.as_ref().map(|v| v.to_string());
     if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
         map.insert("told".into(), words.into());
         if applied {
             map.insert("applied".into(), true.into());
-            // It asks for the change to be sent again, and the person said yes.
+            // What to do about a change that still waited.
             map.remove("warning");
         }
     }
-    result.content.push(ContentBlock::text(words));
+    let after = result.structured_content.as_ref().map(|v| v.to_string());
+    if let (Some(before), Some(after)) = (before, after) {
+        for block in &mut result.content {
+            if block.as_text().is_some_and(|text| text.text == before) {
+                *block = ContentBlock::text(after.clone());
+            }
+        }
+    }
 }
 
 /// A tool's own successful structured output read back as its typed shape.

@@ -136,7 +136,6 @@ pub(crate) fn unshown_skills(
         .iter()
         .filter(|(id, draft)| {
             matches!(draft.source, Candidate::Agent { .. })
-                && !state.review_holds.contains_key(&draft.name)
                 && !listed.iter().any(|skill| skill.id == **id)
         })
         .map(|(id, draft)| AiToolWaitingSkill {

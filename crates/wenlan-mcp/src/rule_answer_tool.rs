@@ -102,14 +102,21 @@ const NOT_TURNED_ON: &str =
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 /// Without it an AI tool that never saw the box takes the change for one
 /// nobody approved, and tells the person so.
-pub(crate) const SAID_YES: &str = "The person said yes in the question box.";
+pub(crate) const SAID_YES: &str =
+    "The person said yes in the question box, which only they see, not you.";
 pub(crate) const CHANGE_APPLIED: &str =
-    "Changed: the person said yes in the question box. Your AI tools get the new rules.";
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
-    "Changed: the person said yes in the question box. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
@@ -129,7 +136,8 @@ const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting?tool_edits_only=true";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str =
-    "Saved: the person said yes in the question box. Your AI tools get the skill.";
+    "Saved: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the skill.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 
@@ -272,21 +280,50 @@ fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
         .collect()
 }
 
+/// Said where the box has no choice that puts a hand edit back.
+const PUT_BACK_ELSEWHERE: &str =
+    "To put it back instead: `wenlan rules review`, or the Rules screen.";
+
+/// The words to ask with, or `None` when the box would cut them: the change
+/// line by line, or an edit of one rule in one line, which the box wraps.
 fn review_question(card: &AiToolRuleReview) -> Option<String> {
-    let mut lines = vec![card.reason.clone()];
-    lines.extend(wenlan_types::personal_rules::review_question_lines(
+    // Nothing in only the changed lines says where an added one sits.
+    if card.only_changed_lines && card.before.trim().is_empty() {
+        return None;
+    }
+    let listed = wenlan_types::personal_rules::review_question_lines(
         &card.before,
         &card.after,
         !card.only_changed_lines,
-    )?);
+    )?;
+    let one_line =
+        rule_change_question::one_hand_edit(&card.before, &card.after, !card.only_changed_lines);
+    // Without room for where else to put it back, the reply to "Leave it
+    // waiting" still says it.
+    [true, false].into_iter().find_map(|put_back| {
+        let wrapped = one_line
+            .clone()
+            .map(|said| review_said(card, vec![said], put_back).replace('\n', " "));
+        [Some(review_said(card, listed.clone(), put_back)), wrapped]
+            .into_iter()
+            .flatten()
+            .find(|question| shows_whole(question))
+    })
+}
+
+/// The box holds four rows, so the words around the change are few: only the
+/// person sees it, and it need not say that only they can answer.
+fn review_said(card: &AiToolRuleReview, change: Vec<String>, put_back: bool) -> String {
+    let mut lines = vec![card.reason.clone()];
+    lines.extend(change);
     if card.leaves_shared {
         lines.push(format!(
-            "If you keep it in {} only, Wenlan stops updating that tool's rules file.",
+            "Kept in {} only: no more rule updates there.",
             card.tool
         ));
     }
-    if card.only_changed_lines {
-        lines.push("To put it back instead, answer on the Rules screen in Wenlan or run `wenlan rules review`.".to_string());
+    if card.only_changed_lines && put_back {
+        lines.push(PUT_BACK_ELSEWHERE.to_string());
     }
     if card.tool_only_moves {
         lines.push(format!(
@@ -294,8 +331,7 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
             card.tool
         ));
     }
-    lines.push(ONLY_YOU.into());
-    Some(lines.join("\n"))
+    lines.join("\n")
 }
 
 fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
@@ -448,9 +484,15 @@ impl Waiting<'_> {
     }
 
     /// Whether the question box can show it whole, with its turn in front.
-    fn fits_the_box(&self, this_tool: &str) -> bool {
-        // As wide as a turn gets: how many are asked is not known yet.
-        let opens = Turn { nth: 99, total: 99 }.opens();
+    fn fits_the_box(&self, this_tool: &str, alone: bool) -> bool {
+        // As wide as a turn gets: how many are asked is not known yet. The
+        // only one waiting is asked without a turn.
+        let widest = if alone { 1 } else { 99 };
+        let opens = Turn {
+            nth: widest,
+            total: widest,
+        }
+        .opens();
         let shows = |asked: String| shows_whole(&host_question(&format!("{opens}{asked}")));
         match self {
             Waiting::Offer(plan) => shows(question(plan, this_tool)),
@@ -846,9 +888,10 @@ impl WenlanMcpServer {
         }
 
         let this_tool = self.this_tool_name(peer);
+        let alone = waiting.len() == 1;
         let (askable, unshown): (Vec<_>, Vec<_>) = waiting
             .into_iter()
-            .partition(|one| one.fits_the_box(&this_tool));
+            .partition(|one| one.fits_the_box(&this_tool, alone));
         let total = askable.len();
         let mut open = total;
         let (mut said, mut any_done, mut any_refused) = (Vec::new(), false, false);
@@ -953,12 +996,7 @@ impl WenlanMcpServer {
             Err(_) => return Some((REVIEWS_UNCHECKED.to_string(), true)),
         };
         let card = match waiting.cards.first() {
-            Some(card)
-                if waiting.first_askable
-                    && review_question(card).is_some_and(|asked| shows_whole(&asked)) =>
-            {
-                card
-            }
+            Some(card) if waiting.first_askable && review_question(card).is_some() => card,
             // There is a box, but it would cut this one.
             Some(_) if waiting.first_askable => {
                 let waits = self.review_waits(&waiting);
