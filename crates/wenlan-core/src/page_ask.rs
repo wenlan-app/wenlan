@@ -4,8 +4,8 @@
 //!
 //! A change the box cannot show honestly is not listed, and is answered in
 //! Wenlan: too long for one question, hidden characters, a link or an HTML
-//! tag, a change that shows no words (only source numbers moved), or a page
-//! that changed since.
+//! tag, a change of more than sentences (a code fence, a sign, indentation),
+//! only source numbers moved, or a page that changed since.
 
 use crate::authorship::{align, sentence_units, AlignOp, SentenceUnit};
 use crate::db::MemoryDB;
@@ -23,8 +23,20 @@ const MOST_ASKED_TEXT: usize = 4_000;
 /// Room for the words the question puts around each sentence.
 const LINE_WORDS: usize = 40;
 
+/// What a yes to one ask lands.
+enum Lands {
+    /// The waiting card, with the body that was shown.
+    Card(String),
+    Suggestions(Vec<SentenceProposal>),
+}
+
 /// Everything on `page_id` the question box can ask about.
 pub async fn waiting(db: &MemoryDB, page_id: &str) -> Result<Vec<AiToolPageChange>, WenlanError> {
+    let asks = asks(db, page_id).await?;
+    Ok(asks.into_iter().map(|(ask, _)| ask).collect())
+}
+
+async fn asks(db: &MemoryDB, page_id: &str) -> Result<Vec<(AiToolPageChange, Lands)>, WenlanError> {
     let page = db
         .get_page(page_id)
         .await?
@@ -59,14 +71,15 @@ pub async fn waiting(db: &MemoryDB, page_id: &str) -> Result<Vec<AiToolPageChang
         };
         if let Some(changes) = page_changes(&page.content, &body) {
             let exact = [card.card_id.as_str(), &page.content, &body];
-            asks.extend(ask(
+            let shown = ask(
                 &card.card_id,
                 &page.title,
                 about,
                 changes,
                 page.version,
                 &exact,
-            ));
+            );
+            asks.extend(shown.map(|ask| (ask, Lands::Card(body.clone()))));
         }
     }
 
@@ -79,20 +92,24 @@ pub async fn waiting(db: &MemoryDB, page_id: &str) -> Result<Vec<AiToolPageChang
         } else {
             AiToolPageAbout::Page
         };
-        let changes = suggested
-            .iter()
-            .map(|p| line(Some(&p.before), Some(&p.after)))
-            .collect();
+        let changes = PageChanges {
+            lines: suggested
+                .iter()
+                .map(|p| line(Some(&p.before), Some(&p.after)))
+                .collect(),
+            sources: false,
+        };
         let mut exact = vec![page.content.as_str()];
         exact.extend(suggested.iter().flat_map(|p| [p.id.as_str(), &p.after]));
-        asks.extend(ask(
+        let shown = ask(
             SENTENCE_SUGGESTIONS,
             &page.title,
             about,
             changes,
             page.version,
             &exact,
-        ));
+        );
+        asks.extend(shown.map(|ask| (ask, Lands::Suggestions(suggested))));
     }
     Ok(asks)
 }
@@ -106,10 +123,10 @@ pub async fn accept(
     token: &str,
     knowledge_path: Option<&Path>,
 ) -> Result<usize, WenlanError> {
-    let Some(shown) = waiting(db, page_id)
+    let Some((shown, lands)) = asks(db, page_id)
         .await?
         .into_iter()
-        .find(|ask| ask.id == id)
+        .find(|(ask, _)| ask.id == id)
     else {
         return Err(WenlanError::NotFound(
             "This change is not waiting for an answer here. Please answer it in Wenlan.".into(),
@@ -121,21 +138,26 @@ pub async fn accept(
                 .into(),
         ));
     }
-    if id != SENTENCE_SUGGESTIONS {
-        crate::post_write::accept_pending_revision_with_knowledge_path(
-            db,
-            id,
-            "human",
-            knowledge_path,
-        )
-        .await?;
-        return Ok(shown.changes.len());
-    }
-    let proposals = crate::sentences::page_sentences(db, page_id)
-        .await?
-        .proposals;
+    let suggestions = match lands {
+        Lands::Card(body) => {
+            if db.staged_card_body(id).await?.as_ref() != Some(&body) {
+                return Err(WenlanError::Conflict(
+                    "The change was rewritten while it was answered. Nothing changed.".into(),
+                ));
+            }
+            crate::post_write::accept_pending_revision_with_knowledge_path(
+                db,
+                id,
+                "human",
+                knowledge_path,
+            )
+            .await?;
+            return Ok(shown.changes.len());
+        }
+        Lands::Suggestions(suggestions) => suggestions,
+    };
     let mut landed = 0;
-    for proposal in newest_per_sentence(proposals) {
+    for proposal in suggestions {
         let accepted = crate::sentences::accept_sentence_proposal(
             db,
             page_id,
@@ -172,19 +194,29 @@ fn ask(
     id: &str,
     title: &str,
     about: AiToolPageAbout,
-    changes: Vec<AiToolPageLine>,
+    changes: PageChanges,
     version: i64,
     exact: &[&str],
 ) -> Option<AiToolPageChange> {
+    let PageChanges {
+        lines: changes,
+        sources: sources_change,
+    } = changes;
     let texts = || changes.iter().flat_map(|c| [&c.now, &c.new]).flatten();
     let length: usize = texts().map(|t| LINE_WORDS + t.chars().count()).sum();
-    // A box that draws Markdown would hide a link's address or an HTML tag.
+    // A box that draws Markdown would hide a link's address or an HTML tag,
+    // and draw an entity ("&zwnj;") as something else.
     let hidden = |text: &str| {
-        let next = |(at, _): (usize, &str)| text[at + 1..].chars().next();
+        let after = |sign: char| text.split(sign).skip(1);
         text.chars().any(|c| c.is_control() || is_invisible(c))
             || text.contains("](")
-            || (text.match_indices('<').filter_map(next))
-                .any(|c| c.is_alphabetic() || matches!(c, '!' | '/' | '?'))
+            || after('<')
+                .any(|rest| rest.starts_with(|c: char| c.is_alphabetic() || "!/?".contains(c)))
+            || after('&').any(|rest| {
+                rest.split_once(';').is_some_and(|(name, _)| {
+                    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '#')
+                })
+            })
     };
     if changes.is_empty() || length > MOST_ASKED_TEXT || hidden(title) || texts().any(|t| hidden(t))
     {
@@ -202,51 +234,96 @@ fn ask(
         title: title.into(),
         about,
         changes,
+        sources_change,
         token: hex::encode(hash.finalize()),
     })
 }
 
+/// The change from one body to another as the box shows it.
+#[derive(Debug, PartialEq)]
+struct PageChanges {
+    lines: Vec<AiToolPageLine>,
+    /// A sentence that stays the same cites other sources.
+    sources: bool,
+}
+
 /// Every sentence `after` adds, changes or takes out, in page order. `None`
-/// when something else changes too that the sentences would not show.
-fn page_changes(before: &str, after: &str) -> Option<Vec<AiToolPageLine>> {
-    // A line of signs only (a table rule, a code fence) is in no sentence.
-    let signs = |body: &str| -> Vec<String> {
-        body.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.chars().any(char::is_alphanumeric))
-            .map(String::from)
-            .collect()
-    };
-    if signs(before) != signs(after) {
-        return None;
-    }
+/// when something else changes too that the sentences would not show: signs,
+/// a code fence, indentation or spacing around or inside a sentence that stays.
+fn page_changes(before: &str, after: &str) -> Option<PageChanges> {
     let units = (sentence_units(before), sentence_units(after));
     let (old, new) = (norms(&units.0), norms(&units.1));
-    let mut out = Vec::new();
-    let (mut removed, mut added) = (Vec::new(), Vec::new());
-    // A sentence rewritten past recognition is one change, as in the page's
-    // history: removals and additions in one place pair up in order.
-    let flush = |out: &mut Vec<_>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
-        for at in 0..removed.len().max(added.len()) {
-            let now = removed.get(at).map(|&o| old[o]);
-            out.push(line(now, added.get(at).map(|&n| new[n])));
-        }
-        removed.clear();
-        added.clear();
+    let mut out = PageChanges {
+        lines: Vec::new(),
+        sources: false,
     };
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    // Where the last pair of matching sentences ended on each side.
+    let mut at = (0, 0);
     for op in align(&old, &new) {
-        match op {
-            AlignOp::Equal(..) => flush(&mut out, &mut removed, &mut added),
-            AlignOp::Replace(o, n) => {
-                flush(&mut out, &mut removed, &mut added);
-                out.push(line(Some(old[o]), Some(new[n])));
+        let (o, n) = match op {
+            AlignOp::Equal(o, n) | AlignOp::Replace(o, n) => (o, n),
+            AlignOp::Delete(o) => {
+                removed.push(o);
+                continue;
             }
-            AlignOp::Delete(o) => removed.push(o),
-            AlignOp::Insert(n) => added.push(n),
+            AlignOp::Insert(n) => {
+                added.push(n);
+                continue;
+            }
+        };
+        let (was, is) = (&units.0[o], &units.1[n]);
+        let between = (&before[at.0..was.start], &after[at.1..is.start]);
+        between_matches(between, (&units.0, &removed), (&units.1, &added))?;
+        at = (was.end, is.end);
+        flush(&mut out.lines, (&old, &mut removed), (&new, &mut added));
+        if matches!(op, AlignOp::Replace(..)) {
+            out.lines.push(line(Some(old[o]), Some(new[n])));
+        } else if was.text != is.text {
+            let words = crate::citations::strip_markers;
+            if words(&was.text) != words(&is.text) {
+                return None;
+            }
+            out.sources = true;
         }
     }
-    flush(&mut out, &mut removed, &mut added);
+    let between = (before[at.0..].trim_end(), after[at.1..].trim_end());
+    between_matches(between, (&units.0, &removed), (&units.1, &added))?;
+    flush(&mut out.lines, (&old, &mut removed), (&new, &mut added));
     Some(out)
+}
+
+/// Whether what stands between two matching sentences changes only by the
+/// sentences `gone` and `come`, which the box shows. A sign or a code fence
+/// next to one of those could move unseen, so then it does not.
+fn between_matches(
+    (was, is): (&str, &str),
+    (old, gone): (&[SentenceUnit], &[usize]),
+    (new, come): (&[SentenceUnit], &[usize]),
+) -> Option<()> {
+    if gone.is_empty() && come.is_empty() {
+        return (was == is).then_some(());
+    }
+    let signs = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
+    let in_units = |units: &[SentenceUnit], ids: &[usize]| -> usize {
+        ids.iter().map(|&at| signs(&units[at].text)).sum()
+    };
+    (signs(was) == in_units(old, gone) && signs(is) == in_units(new, come)).then_some(())
+}
+
+/// A sentence rewritten past recognition is one change, as in the page's
+/// history: removals and additions in one place pair up in order.
+fn flush(
+    out: &mut Vec<AiToolPageLine>,
+    (old, removed): (&[&str], &mut Vec<usize>),
+    (new, added): (&[&str], &mut Vec<usize>),
+) {
+    for at in 0..removed.len().max(added.len()) {
+        let now = removed.get(at).map(|&o| old[o]);
+        out.push(line(now, added.get(at).map(|&n| new[n])));
+    }
+    removed.clear();
+    added.clear();
 }
 
 fn norms(units: &[SentenceUnit]) -> Vec<&str> {

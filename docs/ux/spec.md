@@ -1433,26 +1433,29 @@ and wait for evidence that people need them.
   `write_page` and the change needs your yes (a locked page, a page that holds
   your sentences, or one of your sentences), that tool's own question box asks
   you right there, once for the whole page: "You locked “Spring launch plan”.
-  Change it?" or "You wrote this sentence in “…”. Change it?" Under it, each
+  Change it?" or "This sentence in “…” is yours. Change it?" Under it, each
   sentence that changes: "Now: “…”" and "New: “…”", "Add:" or "Take out:",
-  numbered when there are several, and "Only you can answer this." You pick
+  numbered when there are several, a line when other sentences get other
+  sources, and "Only you can answer this." You pick
   "Yes" or "Not now"; neither is picked for you. A yes lands exactly what the
   box showed, once, as accepting it on the page does, and the AI tool says so:
-  "Done. Both lines are changed. The old version is in the page's history."
+  "Done. Both changes are on the page. The old version is in the page's
+  history."
   Anything else leaves it waiting on the page in Wenlan, and the AI tool does
   not ask again by itself. Only the box's answer counts, relayed only from
   Wenlan's own connection on this computer, with the risk named in UX-CHAT-17.
   Answered on the page only: a change too long to read whole (about 4,000
   characters), one with hidden characters, a link or an HTML tag in a changed
-  sentence, one that changes lines without words (a table rule, a code fence)
-  or only source numbers, a page that changed since, a page AI tools read
+  sentence, one that also changes what no sentence shows (a sign, a code fence,
+  indentation) or only source numbers, a page that changed since, a page AI tools read
   rules from, and a change made in the background or by an AI tool with no
   question box. Tests
   `ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once`,
   `ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences`,
   `ux_chat_24_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed`,
   `ux_chat_24_a_yes_in_the_question_box_lands_the_page_change`,
-  `ux_chat_24_only_a_picked_yes_changes_the_page` and
+  `ux_chat_24_only_a_picked_yes_changes_the_page`,
+  `ux_chat_24_a_suggestion_that_already_waited_is_asked_about_too` and
   `ux_chat_24_codex_shows_the_changes_inside_its_form`.
   原文：Qi-Xuan 2026-12-27（chose "Yes, all three" for the three sketches; this
   is the second, "yes in the chat"）。

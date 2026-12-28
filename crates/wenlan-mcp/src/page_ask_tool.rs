@@ -17,8 +17,9 @@ use crate::client::{WenlanClient, WenlanError};
 use crate::plan_answer::{HostAnswer, AI_TOOL_MARKER};
 
 const LEFT_WAITING: &str = "The person was asked here and left it waiting, so nothing of theirs changed. Do not ask again or try another way. They can still accept it on the page in Wenlan.";
+const ANSWERED: &str = "The person said yes, but the change no longer waited: it was answered or replaced in Wenlan meanwhile. read_page to see how the page reads now, and tell them.";
 const CHANGED: &str = "The person said yes, but the page changed meanwhile, so the change did not land. Tell them, read_page again and make the change on the current text.";
-const NOT_LANDED: &str = "The person said yes, but Wenlan could not make the change. It still waits on the page in Wenlan; tell them.";
+const NOT_LANDED: &str = "The person said yes, but Wenlan did not confirm the change. read_page to see whether it is there, and tell them.";
 
 fn question(ask: &AiToolPageChange) -> String {
     let one = ask.changes.len() == 1;
@@ -26,13 +27,13 @@ fn question(ask: &AiToolPageChange) -> String {
     match ask.about {
         AiToolPageAbout::Locked => format!("You locked “{title}”. Change it?"),
         AiToolPageAbout::YourSentences if one => {
-            format!("You wrote this sentence in “{title}”. Change it?")
+            format!("This sentence in “{title}” is yours. Change it?")
         }
         AiToolPageAbout::YourSentences => {
-            format!("You wrote these sentences in “{title}”. Change them?")
+            format!("These sentences in “{title}” are yours. Change them?")
         }
         AiToolPageAbout::HoldsYourSentences => {
-            format!("“{title}” has sentences you wrote. Change it?")
+            format!("“{title}” has sentences of your own. Change it?")
         }
         AiToolPageAbout::Page => format!("Change “{title}”?"),
     }
@@ -52,16 +53,20 @@ fn shown_changes(ask: &AiToolPageChange) -> String {
             format!("Change {} of {total}\n{lines}", at + 1)
         }
     });
-    blocks.collect::<Vec<_>>().join("\n\n")
+    let mut blocks: Vec<String> = blocks.collect();
+    if ask.sources_change {
+        blocks.push("It also changes which sources other sentences name.".into());
+    }
+    blocks.join("\n\n")
 }
 
 /// What the AI tool tells the person once their yes landed.
 fn done(changed: usize, total: usize) -> String {
     let what = match (changed, total) {
-        (1, 1) => "The line is changed.".to_string(),
-        (2, 2) => "Both lines are changed.".to_string(),
-        (all, total) if all == total => format!("All {total} lines are changed."),
-        (some, total) => format!("{some} of {total} lines are changed; the page moved on meanwhile, so the rest still wait on it."),
+        (1, 1) => "The change is on the page.".to_string(),
+        (2, 2) => "Both changes are on the page.".to_string(),
+        (all, total) if all == total => format!("All {total} changes are on the page."),
+        (some, total) => format!("{some} of {total} changes are on the page; it changed meanwhile, so the rest still wait there."),
     };
     format!("The person said yes here. Tell them: Done. {what} The old version is in the page's history.")
 }
@@ -70,7 +75,8 @@ impl WenlanMcpServer {
     /// Ask about what this write left waiting for the person, and bring
     /// `response` up to date with their answer. Returns what to tell the AI
     /// tool, or `None` when nobody was asked: nothing waits, this AI tool has
-    /// no question box, or the box cannot show all of the change.
+    /// no question box, the box cannot show all of the change, or nobody
+    /// answered it.
     pub(super) async fn ask_about_page_change(
         &self,
         peer: &Peer<RoleServer>,
@@ -80,7 +86,12 @@ impl WenlanMcpServer {
     ) -> Option<String> {
         let id = match &response.revision_card_id {
             Some(card) => card.as_str(),
-            None if !response.sentence_proposals.is_empty() => SENTENCE_SUGGESTIONS,
+            // The second: this write asks for what already waits.
+            None if !response.sentence_proposals.is_empty()
+                || (response.edits_not_applied.iter()).any(|edit| edit.proposal_id.is_some()) =>
+            {
+                SENTENCE_SUGGESTIONS
+            }
             None => return None,
         };
         if !self.host_prompt_reaches_the_person(peer) {
@@ -106,8 +117,11 @@ impl WenlanMcpServer {
             let message = format!("{question}\n\n{changes}\n\n{ONLY_YOU}");
             ask_form(peer, message, None, true).await
         };
-        if answer != Some(HostAnswer::Accept) {
-            return Some(LEFT_WAITING.into());
+        match answer {
+            Some(HostAnswer::Accept) => {}
+            Some(_) => return Some(LEFT_WAITING.into()),
+            // The box failed or nobody came: as if there were none.
+            None => return None,
         }
         let total = ask.changes.len();
         let request = AiToolPageAnswerRequest {
@@ -125,12 +139,13 @@ impl WenlanMcpServer {
             .await;
         match landed {
             Ok(reply) => {
-                now_on_the_page(response);
+                if reply.changed == total {
+                    now_on_the_page(response);
+                }
                 Some(done(reply.changed, total))
             }
-            Err(WenlanError::Api {
-                status: 404 | 409, ..
-            }) => Some(CHANGED.into()),
+            Err(WenlanError::Api { status: 404, .. }) => Some(ANSWERED.into()),
+            Err(WenlanError::Api { status: 409, .. }) => Some(CHANGED.into()),
             Err(_) => Some(NOT_LANDED.into()),
         }
     }
@@ -141,14 +156,21 @@ fn now_on_the_page(response: &mut PageWriteResponse) {
     if response.gated {
         // They say why the page was left as it was.
         response.warnings.clear();
-        response.next_step.clear();
     }
+    response
+        .warnings
+        .retain(|w| !w.contains("waits as proposal"));
+    response
+        .edits_not_applied
+        .retain(|edit| edit.proposal_id.is_none());
+    response.next_step = if response.edits_not_applied.is_empty() {
+        String::new()
+    } else {
+        "The changes left in edits_not_applied were dropped, not made. Tell the person.".into()
+    };
     response.gated = false;
     response.revision_card_id = None;
     response.write_outcome = Some(PageWriteOutcome::Wrote);
     response.version = None;
     response.sentence_proposals.clear();
-    response
-        .edits_not_applied
-        .retain(|edit| edit.proposal_id.is_none());
 }

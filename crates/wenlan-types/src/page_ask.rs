@@ -15,9 +15,10 @@ pub const SENTENCE_SUGGESTIONS: &str = "sentences";
 pub enum AiToolPageAbout {
     /// The page is locked.
     Locked,
-    /// Every sentence it changes is the person's own.
+    /// Every sentence it changes is the person's own: one they wrote, edited
+    /// or accepted.
     YourSentences,
-    /// The page holds sentences the person wrote.
+    /// The page holds sentences of the person's own.
     HoldsYourSentences,
     Page,
 }
@@ -40,6 +41,9 @@ pub struct AiToolPageChange {
     pub title: String,
     pub about: AiToolPageAbout,
     pub changes: Vec<AiToolPageLine>,
+    /// It also changes which sources a sentence it leaves alone cites.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sources_change: bool,
     /// Names this exact change over this exact page version.
     pub token: String,
 }

@@ -106,7 +106,9 @@ async fn ux_chat_24_a_yes_in_the_question_box_lands_the_page_change() {
     // Neither is picked for the person.
     assert!(choice.get("default").is_none(), "{shown}");
     assert!(
-        text.contains("Done. Both lines are changed. The old version is in the page's history."),
+        text.contains(
+            "Done. Both changes are on the page. The old version is in the page's history."
+        ),
         "{text}"
     );
     for gone in ["gated", "revision", "waits"] {
@@ -132,6 +134,53 @@ async fn ux_chat_24_only_a_picked_yes_changes_the_page() {
         );
         daemon.verify().await;
     }
+}
+
+/// The person's sentence already had this suggestion, so the write only names
+/// it: the box asks all the same, and after a yes nothing says it waits.
+#[tokio::test]
+async fn ux_chat_24_a_suggestion_that_already_waited_is_asked_about_too() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true,
+            "write_outcome": "unchanged",
+            "edits_not_applied": [
+                {"sentence_hash": "h1", "before": "I like tea.", "after": "I like coffee.", "proposal_id": "sp_1"},
+            ],
+            "warnings": ["1 change(s) were not applied: \"I like tea.\" (waits as proposal sp_1)"],
+            "next_step": "changes with a proposal_id wait for them to accept in the Wenlan app",
+        })))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_x/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": "sentences",
+            "title": "Me",
+            "about": "your_sentences",
+            "changes": [{"now": "I like tea.", "new": "I like coffee."}],
+            "token": "t1",
+        }])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"changed": 1})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let yes = json!({"action": "accept", "content": {"answer": "Yes"}});
+    let (text, shown) = write_from("claude-code", &daemon, yes).await;
+    let message = shown["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("This sentence in “Me” is yours. Change it?"),
+        "{message}"
+    );
+    assert!(text.contains("Done. The change is on the page."), "{text}");
+    for gone in ["sp_1", "wait"] {
+        assert!(!text.contains(gone), "{gone}: {text}");
+    }
+    daemon.verify().await;
 }
 
 /// Codex scrolls its form, not the message above it, so the changes go in the
