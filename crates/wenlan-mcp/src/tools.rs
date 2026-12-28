@@ -1435,7 +1435,7 @@ pub struct DistillParams {
     pub target: Option<String>,
 
     #[schemars(
-        description = "Internal single-page rebuild used by steep after explicit target-specific authorization. Regenerates AI-written prose from current sources; authored text and review locks retain their proposal protections. The old page and protection remain intact if generation fails or is discarded. Only valid for a single page id; other targets return a hint without rebuilding. Requires an available daemon model."
+        description = "Update one page from its current sources now: adds what they say that is new and corrects what they contradict; every other sentence stays, and the person's own sentences and locked pages get proposals. Only valid for a single page id; other targets return a hint. Requires an available daemon model."
     )]
     #[serde(default)]
     pub force: Option<bool>,
@@ -9152,7 +9152,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`, `personal`) scopes to that space. With `force=true` on a page target, regenerates the AI's sentences; changes to the person's become proposals. Rebuild may send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to synthesize, distill, or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one, nothing distills in the background.",
+        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`) scopes to that space. With `force=true` on a page target, adds or corrects only what its sources changed (a page made only from files is rewritten); changes to the person's sentences become proposals. May send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to distill or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one it doesn't.",
         annotations(
             title = "Distill",
             read_only_hint = false,

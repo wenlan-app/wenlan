@@ -1408,6 +1408,8 @@ pub struct RefreshOutcome {
     pub acknowledged: bool,
     /// Id of the staged revision card, present iff `gated`.
     pub revision_card_id: Option<String>,
+    /// Suggestions filed beside sentences of the person's own.
+    pub suggested: usize,
     /// Why the synthesis was discarded without a write (for example, failed
     /// citation verification or source context exceeding the model input
     /// budget). Also persisted on
@@ -2215,8 +2217,14 @@ async fn refresh_page_with_prompt(
         CandidateOutcome::Verified(candidate) => candidate,
     };
 
-    // A locked page only gets a card, which the person judges.
-    if reason == RefreshReason::SourceChanged && !page.review_required {
+    // A card, on a locked page or one that follows others, is for the person
+    // to judge.
+    let lands = match reason {
+        RefreshReason::SourceChanged => !page.review_required,
+        RefreshReason::UserForced => !page.review_required && !has_basis,
+        RefreshReason::Explicit => false,
+    };
+    if lands {
         if let Some(lost) = loses_text(&page, &candidate.content) {
             log::warn!("[refresh] page '{page_id}' stays as it is: {lost}");
             return record_refresh_discard(db, page_id, &page_fence, lost).await;
@@ -2399,8 +2407,7 @@ async fn refresh_page_with_prompt(
         gated: result.gated,
         acknowledged: result.acknowledged || settled,
         revision_card_id: result.revision_card_id,
-        discard_reason: None,
-        reading: false,
+        ..RefreshOutcome::default()
     })
 }
 
@@ -2443,13 +2450,12 @@ pub async fn deep_distill_single(
     .await
 }
 
-/// User-forced Re-distill of a single page (the Re-distill routes). Same
-/// contract as [`deep_distill_single`], except a `user_edited` page is rebuilt
-/// in place instead of being staged as a revision card. Edit protection is
-/// never cleared ahead of generation: `user_edited`, `stale_reason`, and any
-/// pending revision card survive a provider failure, a dropped future, and
-/// discarded or unavailable output. Only the UPDATE that lands the new body
-/// releases them, under the source-revision fence read before generation.
+/// "Update from sources" on a single page (the Re-distill routes): it adds and
+/// corrects as the background does ([`crate::page_catch_up`]). Only a page made
+/// from files alone is written again, and one that is locked or follows other
+/// pages as a card. Edit protection is never cleared ahead of generation:
+/// `user_edited`, `stale_reason`, and any pending revision card survive a
+/// provider failure, a dropped future, and discarded or unavailable output.
 pub async fn force_redistill_single(
     db: &MemoryDB,
     llm: Option<&Arc<dyn LlmProvider>>,
@@ -2471,15 +2477,7 @@ pub async fn force_redistill_single(
         }
     };
 
-    refresh_page(
-        db,
-        llm,
-        prompts,
-        page_id,
-        RefreshReason::UserForced,
-        knowledge_path,
-    )
-    .await
+    crate::page_catch_up::catch_up_now(db, llm, prompts, page_id, knowledge_path).await
 }
 
 /// Apply a merge result based on the stability tier of the involved memories.
@@ -5431,6 +5429,18 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         }
     }
 
+    /// The rewrite "Update from sources" makes of a page it may write again.
+    async fn forced_refresh(
+        db: &crate::db::MemoryDB,
+        llm: Option<&Arc<dyn LlmProvider>>,
+        prompts: &PromptRegistry,
+        page_id: &str,
+        path: Option<&std::path::Path>,
+    ) -> Result<RefreshOutcome, WenlanError> {
+        let reason = RefreshReason::UserForced;
+        refresh_page(db, llm.unwrap(), prompts, page_id, reason, path).await
+    }
+
     fn forced_rebuild_provider(
         db: &Arc<crate::db::MemoryDB>,
         page_id: &'static str,
@@ -5456,7 +5466,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5518,7 +5528,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_same", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5563,7 +5573,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         );
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5601,7 +5611,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_discard", MidGeneration::Discard);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5641,10 +5651,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, page_id, mid_generation);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome =
-            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), page_id, None)
-                .await
-                .unwrap();
+        let outcome = forced_refresh(&db, Some(&llm), &PromptRegistry::default(), page_id, None)
+            .await
+            .unwrap();
         let generations = provider.observed.lock().await.len();
         assert!(generations >= 1, "the provider ran and recreated the page");
 
@@ -5745,7 +5754,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_race", MidGeneration::HumanEdit);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5784,7 +5793,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_draft", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let err = force_redistill_single(
+        let err = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5827,7 +5836,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_authored", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5882,7 +5891,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider =
             forced_rebuild_provider(&db, "page_fresh_blocked_authored", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5950,7 +5959,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             100_000,
         ));
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
+        forced_refresh(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
             .await
             .unwrap();
         let prompt = provider.calls().join("\n");
@@ -5989,10 +5998,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         db.mark_page_basis("ours", "private", version, "test")
             .await
             .unwrap();
-        let outcome =
-            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
-                .await
-                .unwrap();
+        let outcome = forced_refresh(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
+            .await
+            .unwrap();
         assert!(!outcome.wrote && outcome.discard_reason.is_some());
     }
 
@@ -6054,7 +6062,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider =
             forced_rebuild_provider(&db, "page_fresh_blocked_basis", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -6086,7 +6094,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         db.set_page_stale("page_fresh_blocked_basis", "source_updated")
             .await
             .unwrap();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),

@@ -34897,7 +34897,7 @@ impl MemoryDB {
             .await?;
             conn.execute(
                 "UPDATE pages
-                 SET stale_reason = 'source_updated',
+                 SET stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                      refresh_blocked_reason = NULL,
                      sources_updated_count = COALESCE(sources_updated_count, 0) + ?1,
                      source_revision = COALESCE(source_revision, 0) + 1,
@@ -53760,7 +53760,7 @@ impl MemoryDB {
                 for page_id in affected_pages {
                     conn.execute(
                         "UPDATE pages
-                     SET stale_reason = 'source_updated',
+                     SET stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                          refresh_blocked_reason = NULL,
                          sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                          source_revision = COALESCE(source_revision, 0) + 1
@@ -56671,6 +56671,8 @@ impl MemoryDB {
                     conn.execute(
                         "UPDATE pages SET title=?1, summary=?2, content=?3,
                              source_memory_ids=?4, version=version+1,
+                             stale_reason=CASE WHEN stale_reason='source_removed' AND ?4<>'[]'
+                                          THEN NULL ELSE stale_reason END,
                              last_compiled=?5, last_modified=?5,
                              embedding=vector32(?6), citations=NULL,
                              source_revision=COALESCE(source_revision, 0)+1
@@ -56693,6 +56695,8 @@ impl MemoryDB {
                     conn.execute(
                         "UPDATE pages SET title=?1, summary=?2, content=?3,
                              source_memory_ids=?4, version=version+1,
+                             stale_reason=CASE WHEN stale_reason='source_removed' AND ?4<>'[]'
+                                          THEN NULL ELSE stale_reason END,
                              last_compiled=?5, last_modified=?5, citations=NULL,
                              source_revision=COALESCE(source_revision, 0)+1
                          WHERE id=?6 AND status='active'
@@ -59937,7 +59941,7 @@ impl MemoryDB {
                        source_memory_ids = ?1, \
                        version = version + 1, \
                        citations = NULL, \
-                       stale_reason = 'source_updated', \
+                       stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END, \
                        sources_updated_count = COALESCE(sources_updated_count, 0) + ?2, \
                        source_revision = COALESCE(source_revision, 0) + 1, \
                        last_modified = ?3 \
@@ -62279,7 +62283,7 @@ impl MemoryDB {
                 conn.execute(
                     "UPDATE pages
                  SET source_memory_ids = ?1, citations = NULL,
-                     stale_reason = 'source_updated',
+                     stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                      sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                      source_revision = COALESCE(source_revision, 0) + 1
                  WHERE id = ?2",
@@ -62479,7 +62483,7 @@ impl MemoryDB {
                 conn.execute(
                     "UPDATE pages
                      SET source_memory_ids = ?1, citations = NULL,
-                         stale_reason = 'source_updated',
+                         stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                          sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                          source_revision = COALESCE(source_revision, 0) + 1
                      WHERE id = ?2",
@@ -62941,7 +62945,7 @@ impl MemoryDB {
                 conn.execute(
                     "UPDATE pages
                      SET citations = NULL,
-                         stale_reason = 'source_updated',
+                         stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                          sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                          source_revision = COALESCE(source_revision, 0) + 1
                      WHERE id = ?1",
@@ -63726,13 +63730,15 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Mark a page as stale with a specific reason.
+    /// Mark a page as stale with a specific reason. A deleted source keeps its mark when another one
+    /// changes: until the page is written again it still says what that one said.
     pub async fn set_page_stale(&self, page_id: &str, reason: &str) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
         Self::reject_page_draft_on_conn(&conn, page_id).await?;
         conn.execute(
             "UPDATE pages
-             SET stale_reason = ?1,
+             SET stale_reason = CASE WHEN ?1 = 'source_updated' AND stale_reason = 'source_removed'
+                                THEN stale_reason ELSE ?1 END,
                  refresh_blocked_reason = NULL,
                  source_revision = COALESCE(source_revision, 0) + 1
              WHERE id = ?2",
