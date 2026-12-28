@@ -55,6 +55,18 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     expect(screen.queryByRole("button", { name: "Expand Empty" })).toBeNull();
   });
 
+  it("ux_you_4 puts About you first in the person's own list, and nowhere on a team's side", async () => {
+    const onOpenAboutYou = vi.fn();
+    const view = render(shell({ sidebar: { ...sidebar(), onOpenAboutYou } }));
+    await userEvent.click(await screen.findByRole("button", { name: "About you" }));
+    expect(onOpenAboutYou).toHaveBeenCalledOnce();
+    expect(document.querySelector(".notes-list-scroll button")).toHaveTextContent("About you");
+    view.unmount();
+    render(shell({ sidebar: sidebar() }));
+    await waitFor(() => expect(rows()).toEqual(LIST));
+    expect(screen.queryByRole("button", { name: "About you" })).toBeNull();
+  });
+
   it("remembers the folders the person opened after a reload", async () => {
     const first = render(shell({ sidebar: sidebar() }));
     await userEvent.click(await screen.findByRole("button", { name: "Expand Notes" }));

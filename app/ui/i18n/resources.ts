@@ -1,3 +1,4 @@
+import { enAboutYou, hansAboutYou, hantAboutYou } from "../components/memory/about/aboutYouCopy";
 import { enAppearance, hansAppearance, hantAppearance } from "../components/memory/settings/sections/appearanceCopy";
 import { enZoteroDisconnect, hansZoteroDisconnect, hantZoteroDisconnect } from "../components/memory/sources/zoteroDisconnectCopy";
 import { enResearchDispute, hansResearchDispute, hantResearchDispute } from "../components/memory/researchDisputeCopy";
@@ -4912,6 +4913,7 @@ const en = {
   originalPage: enOriginalPage,
   pageLook: enPageLook,
   repoWiki: enRepoWiki,
+  aboutYou: enAboutYou,
 };
 
 const zhHans = {
@@ -9738,6 +9740,7 @@ const zhHans = {
   originalPage: hansOriginalPage,
   pageLook: hansPageLook,
   repoWiki: hansRepoWiki,
+  aboutYou: hansAboutYou,
 };
 
 const zhHant = {
@@ -14564,6 +14567,7 @@ const zhHant = {
   originalPage: hantOriginalPage,
   pageLook: hantPageLook,
   repoWiki: hantRepoWiki,
+  aboutYou: hantAboutYou,
 };
 
 const joinedTeamCopy = {

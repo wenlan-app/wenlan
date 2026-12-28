@@ -285,6 +285,11 @@ enum Commands {
         #[command(subcommand)]
         action: Option<commands::curate::CurateAction>,
     },
+    /// Read or change your About you page, the facts every AI tool of yours starts with.
+    AboutYou {
+        #[command(subcommand)]
+        cmd: Option<commands::about_you::AboutYouCmd>,
+    },
     /// Manage registered agents (list / show / edit).
     #[command(hide = true)]
     Agents {
@@ -374,9 +379,30 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "skills", "memories", "sources", "account", "github", "follow", "unfollow", "follows",
-            "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
-            "keys", "steep", "outbox", "export", "entities", "tool",
+            "about-you",
+            "skills",
+            "memories",
+            "sources",
+            "account",
+            "github",
+            "follow",
+            "unfollow",
+            "follows",
+            "spaces",
+            "repo",
+            "undo",
+            "backup",
+            "fix",
+            "activity",
+            "curate",
+            "lint",
+            "models",
+            "keys",
+            "steep",
+            "outbox",
+            "export",
+            "entities",
+            "tool",
         ],
     ),
 ];
@@ -1487,6 +1513,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Commands::Curate { action } => {
             commands::curate::run(&client, format, cli.quiet, action).await?
+        }
+        Commands::AboutYou { cmd } => {
+            commands::about_you::run(&client, format, cli.quiet, cmd).await?
         }
         Commands::Agents { cmd } => commands::agents::run(&client, format, cli.quiet, cmd).await?,
         Commands::Spaces { cmd } => {

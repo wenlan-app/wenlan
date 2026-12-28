@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `about_you`: read and change the person's page of facts about themself
+//! (UX-YOU-1). It belongs to no Space, so only their own AI tools reach it,
+//! like their personal rules.
+
+use super::{query_success, TransportMode, WenlanMcpServer};
+use crate::client::WenlanError;
+use rmcp::{model::CallToolResult, ErrorData as McpError};
+use serde::Deserialize;
+use wenlan_types::about_you::{
+    AboutYou, AboutYouChangeRequest, AboutYouChanged, AboutYouFact, AboutYouUndoRequest,
+};
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AboutYouParams {
+    /// Facts the person just told you about themself.
+    #[serde(default)]
+    pub add: Vec<AboutYouFactParam>,
+    /// Lines the person asks to take off, as they stand on the page.
+    #[serde(default)]
+    pub remove: Vec<String>,
+    /// The id of a change to take back, or `last`.
+    #[serde(default)]
+    pub undo: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AboutYouFactParam {
+    /// One short sentence in the person's language, like "New to code".
+    pub fact: String,
+    /// The person's own words it comes from, quoted exactly.
+    pub said: String,
+    /// The line on the page this fact makes out of date, as it stands there.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// For a plan that ends: the last day it is true, YYYY-MM-DD.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// True only when a line that was taken off the page was just said again.
+    #[serde(default)]
+    pub said_again: bool,
+}
+
+impl WenlanMcpServer {
+    pub async fn about_you_impl(&self, params: AboutYouParams) -> Result<CallToolResult, McpError> {
+        if self.transport != TransportMode::Stdio && !self.owner_web_reads_personal_rules() {
+            return Err(McpError::invalid_params(
+                "About you is available only to the person's own AI tools.",
+                None,
+            ));
+        }
+        let changing = !params.add.is_empty() || !params.remove.is_empty();
+        if changing && params.undo.is_some() {
+            return Err(McpError::invalid_params(
+                "Undo a change, or make one, not both in one call.",
+                None,
+            ));
+        }
+        if let Some(id) = params.undo {
+            let request = AboutYouUndoRequest {
+                id: (id != "last").then_some(id),
+            };
+            return answer(
+                self.client
+                    .post::<_, AboutYouChanged>("/api/about-you/undo", &request)
+                    .await,
+            );
+        }
+        if !changing {
+            return answer(self.client.get::<AboutYou>("/api/about-you").await);
+        }
+        let request = AboutYouChangeRequest {
+            add: params
+                .add
+                .into_iter()
+                .map(|fact| AboutYouFact {
+                    fact: fact.fact,
+                    said: fact.said,
+                    replaces: fact.replaces,
+                    until: fact.until,
+                    said_again: fact.said_again,
+                })
+                .collect(),
+            remove: params.remove,
+        };
+        answer(
+            self.client
+                .post::<_, AboutYouChanged>("/api/about-you/change", &request)
+                .await,
+        )
+    }
+}
+
+fn answer<T: serde::Serialize>(result: Result<T, WenlanError>) -> Result<CallToolResult, McpError> {
+    match result {
+        Ok(value) => query_success(value),
+        Err(error) => {
+            let why = match error {
+                WenlanError::Api {
+                    reason: Some(reason),
+                    ..
+                } => reason,
+                _ => "Wenlan did not answer.".to_owned(),
+            };
+            Ok(CallToolResult::error(vec![
+                rmcp::model::ContentBlock::text(format!("{why} The page did not change.")),
+            ]))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "about_you_tool_test.rs"]
+mod tests;
