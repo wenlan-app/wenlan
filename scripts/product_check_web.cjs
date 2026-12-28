@@ -231,8 +231,9 @@ function anotherBrowser() {
           await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
           // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
           await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
-          mustShow(await settled(page, "a skill"));
+          const failed = await settled(page, "a skill");
           await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
+          mustShow(failed);
           out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
           out.skills.walked += 1;
         } catch (e) {
