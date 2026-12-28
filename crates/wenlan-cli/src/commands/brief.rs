@@ -136,7 +136,16 @@ pub async fn run(
                 .await?;
             if !quiet {
                 match format {
-                    ResolvedFormat::Json => print_json(&response)?,
+                    ResolvedFormat::Json => {
+                        print_json(&response)?;
+                        // The data alone says there is no Brief, not what to do.
+                        if response.state != BriefReadState::Ready {
+                            eprint!(
+                                "{}",
+                                format_brief(&response, &BriefPlainView::default(), false)
+                            );
+                        }
+                    }
                     ResolvedFormat::Table => {
                         // The same lines the web shows (the night's plain lines,
                         // else the short cut). A daemon without the route, or a
