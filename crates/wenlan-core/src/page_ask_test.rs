@@ -42,6 +42,12 @@ fn a_change_the_sentences_would_not_show_is_never_beside_one_they_do() {
     assert_eq!((changes.lines.len(), changes.sources), (1, false));
     let changes = page_changes(before, &typo.replace("[1]", "[2]")).unwrap();
     assert_eq!((changes.lines.len(), changes.sources), (1, true));
+    // A changed sentence that loses its source, and Windows line ends.
+    let less = before.replace("End here.[1]", "End there.");
+    assert!(page_changes(before, &less).unwrap().sources);
+    let windows = before.replace('\n', "\r\n");
+    assert_eq!(page_changes(&windows, &typo).unwrap().lines.len(), 1);
+    assert_eq!(page_changes("a.\n\nb.\n  c.\n", "a.\n\nc.\n"), None);
     for (was, is) in [
         ("✅", "❌"),
         ("\n  b", "\nb"),

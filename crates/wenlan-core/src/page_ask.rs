@@ -84,7 +84,8 @@ async fn asks(db: &MemoryDB, page_id: &str) -> Result<Vec<(AiToolPageChange, Lan
     }
 
     let suggested = newest_per_sentence(sentences.proposals.clone());
-    if !suggested.is_empty() {
+    // Line breaks in one would land as more than the sentence it shows.
+    if !suggested.is_empty() && !suggested.iter().any(|p| p.after.trim().contains('\n')) {
         let about = if locked {
             AiToolPageAbout::Locked
         } else if suggested.iter().all(|p| is_persons(&p.sentence_hash)) {
@@ -97,7 +98,9 @@ async fn asks(db: &MemoryDB, page_id: &str) -> Result<Vec<(AiToolPageChange, Lan
                 .iter()
                 .map(|p| line(Some(&p.before), Some(&p.after)))
                 .collect(),
-            sources: false,
+            sources: suggested
+                .iter()
+                .any(|p| marks(&p.before) != marks(&p.after)),
         };
         let mut exact = vec![page.content.as_str()];
         exact.extend(suggested.iter().flat_map(|p| [p.id.as_str(), &p.after]));
@@ -243,7 +246,7 @@ fn ask(
 #[derive(Debug, PartialEq)]
 struct PageChanges {
     lines: Vec<AiToolPageLine>,
-    /// A sentence that stays the same cites other sources.
+    /// A sentence cites other sources than before.
     sources: bool,
 }
 
@@ -251,6 +254,8 @@ struct PageChanges {
 /// when something else changes too that the sentences would not show: signs,
 /// a code fence, indentation or spacing around or inside a sentence that stays.
 fn page_changes(before: &str, after: &str) -> Option<PageChanges> {
+    let (before, after) = (before.replace("\r\n", "\n"), after.replace("\r\n", "\n"));
+    let (before, after) = (before.as_str(), after.as_str());
     let units = (sentence_units(before), sentence_units(after));
     let (old, new) = (norms(&units.0), norms(&units.1));
     let mut out = PageChanges {
@@ -277,20 +282,24 @@ fn page_changes(before: &str, after: &str) -> Option<PageChanges> {
         between_matches(between, (&units.0, &removed), (&units.1, &added))?;
         at = (was.end, is.end);
         flush(&mut out.lines, (&old, &mut removed), (&new, &mut added));
+        out.sources |= marks(&was.text) != marks(&is.text);
+        let words = crate::citations::strip_markers;
         if matches!(op, AlignOp::Replace(..)) {
             out.lines.push(line(Some(old[o]), Some(new[n])));
-        } else if was.text != is.text {
-            let words = crate::citations::strip_markers;
-            if words(&was.text) != words(&is.text) {
-                return None;
-            }
-            out.sources = true;
+        } else if words(&was.text) != words(&is.text) {
+            return None;
         }
     }
     let between = (before[at.0..].trim_end(), after[at.1..].trim_end());
     between_matches(between, (&units.0, &removed), (&units.1, &added))?;
     flush(&mut out.lines, (&old, &mut removed), (&new, &mut added));
     Some(out)
+}
+
+/// The source numbers of a sentence, in order.
+fn marks(text: &str) -> Vec<&str> {
+    let spans = crate::citations::marker_spans(text).into_iter();
+    spans.map(|(start, end)| &text[start..end]).collect()
 }
 
 /// Whether what stands between two matching sentences changes only by the
@@ -303,6 +312,16 @@ fn between_matches(
 ) -> Option<()> {
     if gone.is_empty() && come.is_empty() {
         return (was == is).then_some(());
+    }
+    // The indentation of the sentence that stays after them.
+    let indent = |text: &str| {
+        let (_, last) = text.rsplit_once('\n')?;
+        last.trim().is_empty().then(|| last.to_string())
+    };
+    if let (Some(was), Some(is)) = (indent(was), indent(is)) {
+        if was != is {
+            return None;
+        }
     }
     let signs = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
     let in_units = |units: &[SentenceUnit], ids: &[usize]| -> usize {

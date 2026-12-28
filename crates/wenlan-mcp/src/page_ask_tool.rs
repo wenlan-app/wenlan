@@ -18,19 +18,19 @@ use crate::client::{WenlanClient, WenlanError};
 use crate::plan_answer::{HostAnswer, AI_TOOL_MARKER};
 
 const LEFT_WAITING: &str = "The person was asked here and left it waiting, so nothing of theirs changed. Do not ask again or try another way. They can still accept it on the page in Wenlan.";
-const ANSWERED: &str = "The person said yes, but the change no longer waited: it was answered or replaced in Wenlan meanwhile. read_page to see how the page reads now, and tell them.";
-const CHANGED: &str = "The person said yes, but the page changed meanwhile, so the change did not land. Tell them, read_page again and make the change on the current text.";
+const MOVED_ON: &str = "The person said yes, but the page or the waiting change moved on in Wenlan meanwhile, so nothing landed from here. Tell them, read_page again, and if the change is still missing make it on the current text.";
 const NOT_LANDED: &str = "The person said yes, but Wenlan did not confirm the change. read_page to see whether it is there, and tell them.";
 
 /// The whole question, or `None` when no box can show all of it.
 fn question(ask: &AiToolPageChange) -> Option<String> {
     [false, true]
         .into_iter()
-        .map(|shorten| worded(ask, shorten))
+        .filter_map(|shorten| worded(ask, shorten))
         .find(|question| shows_whole(&host_question(question)))
 }
 
-fn worded(ask: &AiToolPageChange, shorten: bool) -> String {
+/// `None` when the change would not read as what it is.
+fn worded(ask: &AiToolPageChange, shorten: bool) -> Option<String> {
     let title = inner_quotes(&ask.title);
     let opens = match ask.about {
         AiToolPageAbout::Locked => format!("You locked “{title}”. "),
@@ -47,29 +47,33 @@ fn worded(ask: &AiToolPageChange, shorten: bool) -> String {
     for change in &ask.changes {
         asks.push(match (&change.now, &change.new) {
             (Some(now), Some(new)) => {
+                // An "…" of its own would look like words left out here.
+                if new.contains('…') && !now.contains('…') {
+                    return None;
+                }
                 let (now, new) = if shorten {
                     around_the_change(now, new)
                 } else {
                     (now.clone(), new.clone())
                 };
-                format!(
-                    "change “{}” to “{}”",
-                    inner_quotes(&now),
-                    inner_quotes(&new)
-                )
+                let (now, new) = (inner_quotes(&now), inner_quotes(&new));
+                if now == new {
+                    return None;
+                }
+                format!("change “{now}” to “{new}”")
             }
             (Some(now), None) => format!("take out “{}”", inner_quotes(now)),
             (None, new) => format!("add “{}”", inner_quotes(new.as_deref().unwrap_or_default())),
         });
     }
     if ask.sources_change {
-        asks.push("change which sources other sentences name".into());
+        asks.push("change which sources are cited".into());
     }
     let mut asks = asks.join("; ");
     if let Some(first) = asks.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    format!("{opens}{asks}?")
+    Some(format!("{opens}{asks}?"))
 }
 
 /// A sentence's own quotes, as they read inside the question's.
@@ -80,9 +84,24 @@ fn inner_quotes(text: &str) -> String {
 /// Unchanged words kept on each side of what changes in a long sentence.
 const WORDS_AROUND: usize = 3;
 
+/// `text` in words with the space after each; Chinese and Japanese, which
+/// have none, letter by letter.
+fn words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut starts = true;
+    for letter in text.chars() {
+        let alone = letter >= '\u{2e80}';
+        match words.last_mut() {
+            Some(word) if !starts && !alone => word.push(letter),
+            _ => words.push(letter.to_string()),
+        }
+        starts = alone || letter == ' ';
+    }
+    words
+}
+
 /// Both sentences without the words far from what changes, marked by "…".
 fn around_the_change(now: &str, new: &str) -> (String, String) {
-    let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
     let (now, new) = (words(now), words(new));
     let least = now.len().min(new.len());
     let start = (0..least).take_while(|&i| now[i] == new[i]).count();
@@ -94,12 +113,12 @@ fn around_the_change(now: &str, new: &str) -> (String, String) {
         end.saturating_sub(WORDS_AROUND),
     );
     let cut = |words: &[String]| {
-        let kept = words[skip..words.len() - drop].join(" ");
+        let kept = words[skip..words.len() - drop].concat();
         let (before, after) = (
             if skip > 0 { "… " } else { "" },
             if drop > 0 { " …" } else { "" },
         );
-        format!("{before}{kept}{after}")
+        format!("{before}{}{after}", kept.trim_end())
     };
     (cut(&now), cut(&new))
 }
@@ -179,8 +198,9 @@ impl WenlanMcpServer {
                 }
                 Some(done(reply.changed, total))
             }
-            Err(WenlanError::Api { status: 404, .. }) => Some(ANSWERED.into()),
-            Err(WenlanError::Api { status: 409, .. }) => Some(CHANGED.into()),
+            Err(WenlanError::Api {
+                status: 404 | 409, ..
+            }) => Some(MOVED_ON.into()),
             Err(_) => Some(NOT_LANDED.into()),
         }
     }
@@ -192,9 +212,7 @@ fn now_on_the_page(response: &mut PageWriteResponse) {
         // They say why the page was left as it was.
         response.warnings.clear();
     }
-    response
-        .warnings
-        .retain(|w| !w.contains("waits as proposal"));
+    response.warnings.retain(|w| !w.contains("as proposal"));
     response
         .edits_not_applied
         .retain(|edit| edit.proposal_id.is_none());
@@ -238,8 +256,7 @@ mod tests {
             ask(&long("March"), &long("April")).as_deref(),
             Some(
                 "This sentence in “Plan” is yours. Change “… word launch in ‘March’ end end \
-                 end …” to “… word launch in ‘April’ end end end …”; change which sources \
-                 other sentences name?"
+                 end …” to “… word launch in ‘April’ end end end …”; change which sources are cited?"
             )
         );
         assert_eq!(ask(before.trim(), after.trim()), None);
@@ -248,5 +265,13 @@ mod tests {
             around_the_change("a a", "a a a"),
             ("a a".to_string(), "a a a".to_string())
         );
+        // Chinese has no spaces to cut at.
+        let long = |month: &str| format!("{}{month}上線{}。", "字".repeat(90), "尾".repeat(90));
+        assert!(ask(&long("三月"), &long("四月"))
+            .unwrap()
+            .contains("Change “… 字字字三月上線 …” to “… 字字字四月上線 …”"));
+        // These would not read as what they are.
+        assert_eq!(ask("We pay Anna and stay.", "… and stay."), None);
+        assert_eq!(ask("Say “a”.", "Say ‘a’."), None);
     }
 }

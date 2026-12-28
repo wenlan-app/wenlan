@@ -41,7 +41,7 @@ pub struct AiToolPageChange {
     pub title: String,
     pub about: AiToolPageAbout,
     pub changes: Vec<AiToolPageLine>,
-    /// It also changes which sources a sentence it leaves alone cites.
+    /// It also changes which sources a sentence cites.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sources_change: bool,
     /// Names this exact change over this exact page version.

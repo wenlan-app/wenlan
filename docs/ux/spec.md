@@ -1455,7 +1455,7 @@ and wait for evidence that people need them.
   April 14.”; take out “Anna writes it.”? Only you can answer this." The other
   openings are "This sentence in “…” is yours." and "“…” has sentences of your
   own." A long sentence is shown around what changes, with "…" for the words
-  that stay. The question says so when other sentences get other sources. You
+  that stay. The question says so when a sentence gets other sources. You
   pick "Yes" or "Not now", which is picked beforehand. A yes lands exactly what
   waited, once, as accepting it on the page does, and the AI tool says so:
   "Done. Both changes are on the page. The old version is in the page's
