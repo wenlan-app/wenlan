@@ -407,6 +407,32 @@ fn ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs() {
 }
 
 #[test]
+fn ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error() {
+    let runtime = IsolatedRuntime::new();
+    let address = another_program("");
+    let said = |args: &[&str]| {
+        let output = cli_with_isolated_runtime(&runtime)
+            .env("WENLAN_HOST", &address)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap().trim().to_string()
+    };
+    assert_eq!(
+        said(&["spaces", "add", "garden"]),
+        "Error: Wenlan closed the connection before it answered, so this may not have been \
+         done. `wenlan status` says whether it is running; check before you try again."
+    );
+    // A read has nothing half done.
+    assert_eq!(
+        said(&["recall", "garden"]),
+        "Error: Wenlan closed the connection before it answered. `wenlan status` says whether \
+         it is running; then try again."
+    );
+}
+
+#[test]
 fn connect_errors_are_one_plain_line_across_cli_commands() {
     let runtime = IsolatedRuntime::new();
     fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();

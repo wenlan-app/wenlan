@@ -5567,10 +5567,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   running. When another program on this computer took Wenlan's address, the
   terminal and the AI tools say that and what to do, never that program's own
   answer, and a capture is kept as it is when Wenlan is off. `wenlan status`
-  names the command that starts a stopped Wenlan. A proxy set
-  in the environment never hides a Wenlan that runs here. When something cannot be
+  names the command that starts a stopped Wenlan. When something cannot be
   saved or started because the disk is full, the terminal and the AI tools say
-  the disk is full and to free some space. A command other tools have and
+  the disk is full and to free some space; when Wenlan may not write in its
+  pages folder, they say that, and `wenlan doctor` names the folder. When
+  Wenlan goes away before it answers a save, the terminal says it may not have
+  been done. A proxy set in the environment never hides a Wenlan that runs
+  here. A command other tools have and
   Wenlan does not (`update`, `logs`, `save`) names the one that does it.
   `wenlan sources list` names the connected folders and what is wrong with one
   that cannot be read.
@@ -5583,6 +5586,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs`,
   `ux_cli_4_only_the_daemons_own_failure_on_a_full_disk_is_about_the_disk`,
   `ux_cli_4_a_file_that_does_not_fit_names_the_full_disk`,
+  `ux_cli_4_a_pages_folder_that_takes_no_file_is_noticed`,
+  `ux_cli_4_only_a_refused_file_is_about_the_locked_pages_folder`,
+  `ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error`,
   `ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it`,
   `ux_cli_4_a_damaged_settings_file_is_named`,
   `ux_cli_4_status_says_when_search_has_no_model`,

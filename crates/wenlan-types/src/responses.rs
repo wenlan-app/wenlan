@@ -14,6 +14,17 @@ use std::collections::HashMap;
 pub const DISK_FULL: &str =
     "This computer's disk is full, so Wenlan could not finish this. Free some space, then try again.";
 
+/// What a request that failed because the pages folder takes no new file
+/// answers. Holds no submitted text or path.
+pub const PAGES_FOLDER_LOCKED: &str =
+    "Wenlan may not write in its pages folder, so it could not finish this. Give your user account write access to that folder, then try again. `wenlan doctor` names the folder.";
+
+/// Whether a failure's message is a fixed sentence of Wenlan's that says what
+/// is wrong with this computer and what to do.
+pub fn says_what_to_fix(message: &str) -> bool {
+    message == DISK_FULL || message == PAGES_FOLDER_LOCKED
+}
+
 /// Whether a refusal in JSON has Wenlan's own shape: a machine reason, or an
 /// error that says something. Many servers answer with a bare "Not Found" or
 /// "Unauthorized", and that does not say who spoke.

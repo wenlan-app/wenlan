@@ -550,6 +550,14 @@ fn print_data_root() {
     if let Some(warning) = scratch_data_root_warning(&root, tmpdir.as_deref()) {
         println!("{warning}");
     }
+    let pages = config::load_config().knowledge_path_or_default();
+    println!("Pages folder: {}", pages.display());
+    if wenlan_core::pages_folder::refuses_new_files(&pages) {
+        println!(
+            "  This terminal may not write there. If Wenlan cannot either, pages are not \
+             saved: give your user account write access to that folder."
+        );
+    }
 }
 
 /// Warns when the data root sits in a directory the OS may empty on its own.
