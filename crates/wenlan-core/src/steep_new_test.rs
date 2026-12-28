@@ -270,6 +270,30 @@ async fn claim_then_write_creates_a_cited_note_and_the_items_leave_the_list() {
     ));
 }
 
+/// An AI tool that got no answer sends the same page again, sometimes while the
+/// first save still runs: one page, and the first answer both times.
+#[tokio::test]
+async fn the_same_page_sent_again_is_saved_once() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "w_a", BREAD_1).await;
+    capture(&db, "w_b", BREAD_2).await;
+    let items = ["w_a".into(), "w_b".into()];
+    let claim = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    let send = || commit_new(&db, &claim.token, "Bread", BODY, "claude-code", None);
+
+    let (first, second) = tokio::join!(send(), send());
+    let later = send().await.unwrap();
+    let first = first.unwrap();
+    assert_eq!(first.outcome, "created");
+    for again in [second.unwrap(), later] {
+        assert_eq!(again.outcome, "created");
+        assert_eq!(again.page_id, first.page_id);
+    }
+    assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn a_new_note_refuses_citations_that_would_be_historical_on_arrival() {
     let (db, _dir) = test_db().await;

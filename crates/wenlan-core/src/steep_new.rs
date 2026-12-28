@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use wenlan_types::requests::CreateConceptRequest;
@@ -33,8 +33,8 @@ use wenlan_types::steep::SteepCodeAnswer;
 use wenlan_types::steep::SteepSource;
 use wenlan_types::steep_new::{
     SteepExistingPage, SteepNewItem, SteepNewLinksResponse, SteepOrganizeCommitResponse,
-    SteepOrganizeWork, STEEP_NEW_KIND_CAPTURE, STEEP_NEW_KIND_CHAT, STEEP_NEW_KIND_FILE,
-    STEEP_NEW_KIND_NOTE,
+    SteepOrganizeWork, STEEP_NEW_ACTION_ATTACH, STEEP_NEW_ACTION_WRITE, STEEP_NEW_KIND_CAPTURE,
+    STEEP_NEW_KIND_CHAT, STEEP_NEW_KIND_FILE, STEEP_NEW_KIND_NOTE,
 };
 
 use crate::db::MemoryDB;
@@ -109,7 +109,20 @@ struct Holds {
     by_token: HashMap<String, NewClaim>,
     /// item id -> token holding it.
     by_item: HashMap<String, String>,
+    /// token -> its save, running or done ([`save_once`]).
+    saves: HashMap<String, Save>,
 }
+
+/// What a claim's token saved, so that the same call sent again (the caller
+/// got no answer and tried again) gets the first answer, not a second page.
+struct Save {
+    /// Held while a save runs; a second call waits here.
+    done: Arc<tokio::sync::Mutex<Option<SavedCall>>>,
+    until: Instant,
+}
+
+/// The call that saved, and its answer.
+type SavedCall = (Vec<String>, NewPageCommit);
 
 impl Holds {
     fn expire(&mut self, now: Instant) {
@@ -122,6 +135,7 @@ impl Holds {
         for token in gone {
             self.drop_token(&token);
         }
+        self.saves.retain(|_, save| save.until > now);
     }
 
     fn drop_token(&mut self, token: &str) -> Option<NewClaim> {
@@ -1720,12 +1734,57 @@ async fn sources_as_claimed(
     Ok(ids)
 }
 
+/// Run one save of a claim once. The same `call` sent again with the same
+/// token waits for a save still running and gets its answer. A refused save
+/// may run again; another call after a save that worked finds the token gone.
+async fn save_once(
+    token: &str,
+    call: Vec<String>,
+    save: impl std::future::Future<Output = Result<NewPageCommit, SteepError>>,
+) -> Result<NewPageCommit, SteepError> {
+    let done = {
+        let mut holds = holds();
+        let now = Instant::now();
+        holds.expire(now);
+        if !holds.by_token.contains_key(token) && !holds.saves.contains_key(token) {
+            return Err(SteepError::TokenGone);
+        }
+        holds
+            .saves
+            .entry(token.to_string())
+            .or_insert_with(|| Save {
+                done: Arc::default(),
+                until: now + NEW_PAGE_HOLD,
+            })
+            .done
+            .clone()
+    };
+    let mut done = done.lock().await;
+    match done.as_ref() {
+        Some((earlier, saved)) if *earlier == call => return Ok(saved.clone()),
+        Some(_) => return Err(SteepError::TokenGone),
+        None => {}
+    }
+    let saved = save.await?;
+    *done = Some((call, saved.clone()));
+    Ok(saved)
+}
+
 /// Add a claim's sources to its `existing_page` instead of writing a second
 /// page on the same subject. The page then waits, out of date with its
 /// sources, for a rewrite that uses all of them (steep's own worklist, or
 /// Automatic mode). The claim ends either way but on a refusal for no
 /// existing page, which keeps it so the caller writes the page instead.
 pub async fn attach_new(
+    db: &MemoryDB,
+    token: &str,
+    agent: &str,
+) -> Result<NewPageCommit, SteepError> {
+    let call = vec![STEEP_NEW_ACTION_ATTACH.to_string()];
+    save_once(token, call, attach_claimed(db, token, agent)).await
+}
+
+async fn attach_claimed(
     db: &MemoryDB,
     token: &str,
     agent: &str,
@@ -1832,6 +1891,21 @@ async fn attach_sources(
 /// Write one note from a claim. The hold is kept when the citation check
 /// refuses the text, so the caller fixes it and commits again.
 pub async fn commit_new(
+    db: &MemoryDB,
+    token: &str,
+    title: &str,
+    content: &str,
+    agent: &str,
+    knowledge_path: Option<&Path>,
+) -> Result<NewPageCommit, SteepError> {
+    let call = [STEEP_NEW_ACTION_WRITE, title, content]
+        .map(str::to_string)
+        .to_vec();
+    let write = write_claimed(db, token, title, content, agent, knowledge_path);
+    save_once(token, call, write).await
+}
+
+async fn write_claimed(
     db: &MemoryDB,
     token: &str,
     title: &str,
