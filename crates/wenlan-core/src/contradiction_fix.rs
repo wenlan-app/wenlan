@@ -1253,18 +1253,31 @@ async fn summary_follows(
     let Some(summary) = before.summary.as_deref() else {
         return Ok(());
     };
-    let mut again = from_page(&before.content).as_deref() == Some(summary);
+    let taken_from_page = from_page(&before.content).as_deref() == Some(summary);
+    let mut again = taken_from_page;
     let mut swapped = summary.to_string();
     for (was, now) in swaps {
-        // "5" or "no" may stand for something else there.
-        if was.chars().filter(|c| c.is_alphanumeric()).count() < 4 && !was.contains(is_cjk) {
+        // "5" or "no" may stand for something else there; "May" and "$15" do not.
+        let letters = was.chars().filter(|c| c.is_alphanumeric()).count();
+        let telling = letters >= 4
+            || was.contains(is_cjk)
+            || (letters >= 3 && was.starts_with(char::is_uppercase))
+            || (was.contains(|c: char| c.is_ascii_digit())
+                && was.contains(|c: char| !c.is_ascii_digit()));
+        if !telling || whole_words(&swapped, was).is_none() {
             continue;
         }
-        let Some(at) = whole_words(&swapped, was) else {
-            continue;
-        };
         match now {
-            Some(now) => swapped.replace_range(at..at + was.len(), now),
+            // "Moved from March to April" has the new answer already.
+            Some(now) if whole_words(&swapped, now).is_some() => {}
+            Some(now) => {
+                while let Some(at) = whole_words(&swapped, was) {
+                    swapped.replace_range(at..at + was.len(), now);
+                    if now.contains(was.as_str()) {
+                        break;
+                    }
+                }
+            }
             None => again = true,
         }
     }
@@ -1276,8 +1289,9 @@ async fn summary_follows(
     };
     let new = if again {
         from_page(&now.content).filter(|text| {
-            text.starts_with(char::is_alphanumeric)
-                && text.ends_with(['.', '!', '?', '。', '！', '？'])
+            taken_from_page
+                || (text.starts_with(char::is_alphanumeric)
+                    && text.ends_with(['.', '!', '?', '。', '！', '？']))
         })
     } else {
         Some(swapped)

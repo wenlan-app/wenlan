@@ -1434,4 +1434,15 @@ async fn a_summary_of_its_own_only_swaps_the_wrong_words() {
     assert_eq!(follow(own, "5", Some("6")).await, own);
     assert!(!follow(own, "fees", None).await.contains("fees"));
     assert_eq!(follow(own, "stall", Some("tent")).await, own);
+    let both = "Moved from March to April.";
+    assert_eq!(follow(both, "March", Some("April")).await, both);
+    let may = "Opens in May, for $15.";
+    assert_eq!(
+        follow(may, "May", Some("June")).await,
+        "Opens in June, for $15."
+    );
+    assert_eq!(
+        follow(may, "$15", Some("$12")).await,
+        "Opens in May, for $12."
+    );
 }
